@@ -32,7 +32,6 @@ type Probe = { readonly coordinate: number; readonly state: Justification };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const SEPARATORS = new Set([0x20, 0xa0, 0x13_61, 0x1_01_00, 0x1_01_01, 0x1_03_9f, 0x1_09_1f]);
 const SPACE_SEPARATOR = /^\p{Zs}$/u;
 const TOGGLES = [0, 1] as const;
 const F2DOT14 = 2 ** 14;
@@ -206,7 +205,7 @@ class Justification extends Data.Class<
 
 const alternate = (style: CharacterStyle) => Option.filter(Record.get(style.features, Layout.justificationAlternates), Number.isGreaterThan(0));
 const rescaled = (glyph: ShapedText['glyphs'][number], ratio: number): ShapedText['glyphs'][number] => ({ ...glyph, xOffset: glyph.xOffset * ratio, scale: glyph.scale * ratio, extents: Option.map(glyph.extents, (box) => ({ ...box, xBearing: box.xBearing * ratio, width: box.width * ratio })) });
-const isWordSpace = (text: string, cluster: number) => SEPARATORS.has(text.codePointAt(cluster) ?? 0);
+const isWordSpace = (text: string, cluster: number) => CharacterStyle.separators.has(text.codePointAt(cluster) ?? 0);
 const isLetter = (text: string, { class: kind, xAdvance, cluster }: ShapedText['glyphs'][number]) => kind !== 'MARK' && xAdvance !== 0 && !SPACE_SEPARATOR.test(String.fromCodePoint(text.codePointAt(cluster) ?? 0));
 const divideOr = (value: number, divisor: number, fallback: number) => Option.getOrElse(Number.divide(value, divisor), () => fallback);
 const bases = ({ face, font, style, script, words, paragraph }: Pick<Justification, 'face' | 'font' | 'style' | 'script' | 'words' | 'paragraph'>, shaped: ShapedText) => {
