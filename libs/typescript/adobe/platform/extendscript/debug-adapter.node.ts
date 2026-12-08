@@ -17,7 +17,7 @@ interface SessionState {
     readonly maps: Record.ReadonlyRecord<string, LineMap>;
     readonly caught: boolean;
     readonly frames: number;
-    readonly stop: Stop;
+    readonly stop: 'entry' | 'breakpoint' | 'step' | 'pause';
     readonly error: Stopped['error'];
 }
 interface Handler {
@@ -26,15 +26,13 @@ interface Handler {
 type BreakpointSet = ReturnType<typeof buildBreakpointSet>;
 type LineMap = ReturnType<typeof buildLineMap>;
 type Listener = Record<'OnESTKBreak' | 'OnESTKPrint' | 'OnESTKExit' | 'OnESTKEngineName' | 'OnESTKLaunchConnectRequest' | 'OnESTKBreakConnectRequest', (body: unknown) => void>;
-type Command = 'continue' | 'break' | 'halt' | 'stepover' | 'stepinto' | 'stepout';
-type Stop = 'entry' | 'breakpoint' | 'step' | 'pause';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const THREAD = 1;
 const CAUGHT = 'caught';
 const LEAF_TYPES = new Set(['undefined', 'null', 'boolean', 'number', 'string', 'error', 'Function']);
-const RESUME_COMMANDS = { continue: ['continue', 'breakpoint'], next: ['stepover', 'step'], stepIn: ['stepinto', 'step'], stepOut: ['stepout', 'step'], pause: ['break', 'pause'] } as const satisfies Record.ReadonlyRecord<string, readonly [Command, Stop]>;
+const RESUME_COMMANDS = { continue: ['continue', 'breakpoint'], next: ['stepover', 'step'], stepIn: ['stepinto', 'step'], stepOut: ['stepout', 'step'], pause: ['break', 'pause'] } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -69,7 +67,7 @@ const ProtocolModule = Schema.Struct({
     GetBreakpoints: fn<(specifier: string, engine: string) => Promise<unknown>>(),
     GetOrSetFrame: fn<(specifier: string, engine: string, get: boolean, frame: number) => Promise<unknown>>(),
     GetProperties: fn<(specifier: string, engine: string, options: { readonly object: string; readonly all: boolean; readonly max: number }) => Promise<unknown>>(),
-    SendDebugCommand: fn<(specifier: string, engine: string, command: Command, options?: { readonly shutdown?: boolean }) => Promise<void>>(),
+    SendDebugCommand: fn<(specifier: string, engine: string, command: 'continue' | 'break' | 'halt' | 'stepover' | 'stepinto' | 'stepout', options?: { readonly shutdown?: boolean }) => Promise<void>>(),
     Eval: fn<(specifier: string, engine: string, options: { readonly source: string; readonly debug: number; readonly file?: string; readonly breakpoints?: BreakpointSet }) => Promise<unknown>>(),
     DeliverDirectMessage: fn<(listener: Listener, xml: string) => void>(),
 });
@@ -456,7 +454,7 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
             ),
             ...Record.map(
                 RESUME_COMMANDS,
-                Effect.fnUntraced(function* ([command, stop]: readonly [Command, Stop]) {
+                Effect.fnUntraced(function* ([command, stop]) {
                     const { specifier, engine } = yield* requireHost;
                     yield* invoke(`${command} in ${specifier}`, () => protocol.SendDebugCommand(specifier, engine, command));
                     yield* patch({ stop, frames: 0, error: Option.none() });
