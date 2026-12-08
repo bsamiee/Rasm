@@ -20,6 +20,7 @@
     "exports": {
         "./content-ui": "./content-ui.ts",
         "./localization": "./localization.ts",
+        "./shortcut": "./shortcut.ts",
         "./zoom": "./zoom.ts",
         "./package.json": "./package.json"
     },
@@ -30,6 +31,7 @@
         "exports": {
             "./content-ui": "./dist/content-ui.js",
             "./localization": "./dist/localization.js",
+            "./shortcut": "./dist/shortcut.js",
             "./zoom": "./dist/zoom.js",
             "./package.json": "./package.json"
         },
