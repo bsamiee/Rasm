@@ -16,14 +16,13 @@ import { Fixture } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const { makePair, makeReceiver, makeSender, outcome, tolerance, vectors } = Fixture;
 const second = Duration.toMillis('1 second');
 const bodyDigest = 'ae858931f67887e8150d6f96c9fe03062c1df36b4464c4ddc8e002c084d5d198';
 const clocks = {
-    early: -Duration.toMillis(tolerance) - second,
-    soon: -Duration.toMillis(tolerance),
-    edge: Duration.toMillis(tolerance),
-    late: Duration.toMillis(tolerance) + second,
+    early: -Duration.toMillis(Fixture.tolerance) - second,
+    soon: -Duration.toMillis(Fixture.tolerance),
+    edge: Duration.toMillis(Fixture.tolerance),
+    late: Duration.toMillis(Fixture.tolerance) + second,
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -31,11 +30,11 @@ const clocks = {
 it.effect.each(['standard', 'binary', 'tailscale', 'github'] as const)(
     'accepts the timestamp of scheme row %s at the tolerance in either direction and refuses one a second past it',
     Effect.fnUntraced(function* (row) {
-        const { scheme, secret, id, at, bytes, accepted, late } = vectors[row];
-        const { sender, receiver } = yield* makePair(scheme, secret);
+        const { scheme, secret, id, at, bytes, accepted, late } = Fixture.vectors[row];
+        const { sender, receiver } = yield* Fixture.makePair(scheme, secret);
         const signedAt = Duration.toMillis(Duration.seconds(at));
         const headers = yield* Effect.andThen(TestClock.setTime(signedAt), sender.sign(id, bytes));
-        const results = yield* Effect.all(Record.map(clocks, (offset) => Effect.andThen(TestClock.setTime(signedAt + offset), outcome(receiver.verify(headers, bytes)))));
+        const results = yield* Effect.all(Record.map(clocks, (offset) => Effect.andThen(TestClock.setTime(signedAt + offset), Fixture.outcome(receiver.verify(headers, bytes)))));
         assert.deepStrictEqual(results, { early: late, soon: accepted, edge: accepted, late });
     }, Effect.provide(layer)),
 );
@@ -43,18 +42,18 @@ it.effect.each(['standard', 'binary', 'tailscale', 'github'] as const)(
 it.effect.each([Scheme.standard, Scheme.stripe])(
     'accepts either secret of a sender signing with two in the $signatureHeader header syntax',
     Effect.fnUntraced(function* (scheme) {
-        const { id, bytes, secret, foreign } = vectors.standard;
+        const { id, bytes, secret, foreign } = Fixture.vectors.standard;
         const [bothSender, singleSender, bothReceiver, former, latter, mixed, stranger] = yield* Effect.all([
-            makeSender(scheme, secret, foreign),
-            makeSender(scheme, secret),
-            makeReceiver(scheme, secret, foreign),
-            makeReceiver(scheme, secret),
-            makeReceiver(scheme, foreign),
-            makeReceiver(scheme, vectors.svix.secret, foreign),
-            makeReceiver(scheme, vectors.svix.secret),
+            Fixture.makeSender(scheme, secret, foreign),
+            Fixture.makeSender(scheme, secret),
+            Fixture.makeReceiver(scheme, secret, foreign),
+            Fixture.makeReceiver(scheme, secret),
+            Fixture.makeReceiver(scheme, foreign),
+            Fixture.makeReceiver(scheme, Fixture.vectors.svix.secret, foreign),
+            Fixture.makeReceiver(scheme, Fixture.vectors.svix.secret),
         ]);
         const [doubled, single] = yield* Effect.all([bothSender.sign(id, bytes), singleSender.sign(id, bytes)]);
-        const results = yield* Effect.forEach([former.verify(doubled, bytes), latter.verify(doubled, bytes), mixed.verify(doubled, bytes), bothReceiver.verify(single, bytes), stranger.verify(doubled, bytes), latter.verify(single, bytes)], outcome);
+        const results = yield* Effect.forEach([former.verify(doubled, bytes), latter.verify(doubled, bytes), mixed.verify(doubled, bytes), bothReceiver.verify(single, bytes), stranger.verify(doubled, bytes), latter.verify(single, bytes)], Fixture.outcome);
         assert.deepStrictEqual(results, ['verified', 'verified', 'verified', 'verified', 'Mismatch', 'Mismatch']);
     }, Effect.provide(layer)),
 );
@@ -62,28 +61,28 @@ it.effect.each([Scheme.standard, Scheme.stripe])(
 it.effect(
     'verifies with a public key and refuses constructing a Sender with a verify-only public key',
     Effect.fnUntraced(function* () {
-        const { id, bytes, secret } = vectors.standard;
+        const { id, bytes, secret } = Fixture.vectors.standard;
         const [signer, verifier, shared, refusedSender] = yield* Effect.all([
-            makeSender(Scheme.standard, vectors.ed25519.secret),
-            makeReceiver(Scheme.standard, vectors.ed25519.public),
-            makeReceiver(Scheme.standard, secret),
-            Effect.match(makeSender(Scheme.standard, vectors.ed25519.public), { onSuccess: Function.constant('built'), onFailure: ({ _tag }) => _tag }),
+            Fixture.makeSender(Scheme.standard, Fixture.vectors.ed25519.secret),
+            Fixture.makeReceiver(Scheme.standard, Fixture.vectors.ed25519.public),
+            Fixture.makeReceiver(Scheme.standard, secret),
+            Effect.match(Fixture.makeSender(Scheme.standard, Fixture.vectors.ed25519.public), { onSuccess: Function.constant('built'), onFailure: ({ _tag }) => _tag }),
         ]);
         const signed = yield* signer.sign(id, bytes);
-        const [verified, mismatched] = yield* Effect.all([outcome(verifier.verify(signed, bytes)), outcome(shared.verify(signed, bytes))]);
+        const [verified, mismatched] = yield* Effect.all([Fixture.outcome(verifier.verify(signed, bytes)), Fixture.outcome(shared.verify(signed, bytes))]);
         assert.deepStrictEqual([verified, refusedSender, mismatched], ['verified', 'IllegalArgumentError', 'Mismatch']);
     }, Effect.provide(layer)),
 );
 
 it.effect.each([
-    { label: 'standard', scheme: Scheme.standard, change: Headers.set('webhook-id', 'replayed'), expected: [vectors.standard.id, vectors.standard.id, 'Mismatch'] },
+    { label: 'standard', scheme: Scheme.standard, change: Headers.set('webhook-id', 'replayed'), expected: [Fixture.vectors.standard.id, Fixture.vectors.standard.id, 'Mismatch'] },
     { label: 'github', scheme: Scheme.github, change: Headers.set('x-github-delivery', 'replayed'), expected: [bodyDigest, bodyDigest, bodyDigest] },
     { label: 'tailscale', scheme: Scheme.tailscale, change: Function.identity, expected: [bodyDigest, bodyDigest, bodyDigest] },
 ])(
     'keys a $label delivery by its signed id or body SHA-256',
     Effect.fnUntraced(function* ({ scheme, change, expected }) {
-        const { id, bytes, secret } = vectors.standard;
-        const { sender, receiver } = yield* makePair(scheme, secret);
+        const { id, bytes, secret } = Fixture.vectors.standard;
+        const { sender, receiver } = yield* Fixture.makePair(scheme, secret);
         const [initial, repeated] = yield* Effect.all([sender.sign(id, bytes), Effect.andThen(TestClock.adjust('1 minute'), sender.sign(id, bytes))]);
         const keys = yield* Effect.forEach([initial, repeated, change(initial)], (headers) => receiver.verify(headers, bytes).pipe(Effect.unwrapReason('WebhookError'), Effect.match({ onSuccess: Struct.get('id'), onFailure: Struct.get('_tag') })));
         assert.deepStrictEqual(keys, expected);
@@ -94,17 +93,17 @@ it.effect(
     'preserves structural Equal.equals across Scheme, HttpSignature, Destination, and Endpoint and handles padded Base64 in equals-separated schemes',
     Effect.fnUntraced(function* () {
         const padded = new Scheme({ ...Scheme.tailscale, encoding: Base64 });
-        const { id, bytes, secret } = vectors.tailscale;
-        const { sender, receiver } = yield* makePair(padded, secret);
+        const { id, bytes, secret } = Fixture.vectors.tailscale;
+        const { sender, receiver } = yield* Fixture.makePair(padded, secret);
         const headers = yield* sender.sign(id, bytes);
-        const parsed = Result.getOrThrow(Scheme.tailscale.parse(Headers.fromInput({ [Scheme.tailscale.signatureHeader]: vectors.tailscale.signed }), bytes));
+        const parsed = Result.getOrThrow(Scheme.tailscale.parse(Headers.fromInput({ [Scheme.tailscale.signatureHeader]: Fixture.vectors.tailscale.signed }), bytes));
         assert.strictEqual(Equal.equals(Scheme.keyed('x-sig', 'v1', { timestamp: 't' }), Scheme.keyed('x-sig', 'v1', { timestamp: 't' })), true);
         assert.strictEqual(Equal.equals(HttpSignature.make({ algorithm: 'ed25519' }), HttpSignature.ed25519), true);
         assert.strictEqual(Equal.equals(Destination.make(), Destination.publicOnly), true);
         assert.strictEqual(Equal.equals(Endpoint.make({ protocol: Scheme.standard, payload: Schema.Json }), Endpoint.make({ protocol: Scheme.standard, payload: Schema.Json })), true);
         assert.deepStrictEqual(parsed.signatures.map(Struct.get('label')), ['v1']);
         assert.strictEqual(Option.getOrUndefined(Headers.get(headers, padded.signatureHeader))?.endsWith('='), true);
-        assert.strictEqual(yield* outcome(receiver.verify(headers, bytes)), 'verified');
+        assert.strictEqual(yield* Fixture.outcome(receiver.verify(headers, bytes)), 'verified');
     }, Effect.provide(layer)),
 );
 
@@ -112,7 +111,7 @@ it.effect(
     'builds and verifies a Tailscale webhook with Mac and Digest services alone',
     Effect.fnUntraced(
         function* () {
-            const { secret, at, bytes, signed } = vectors.tailscale;
+            const { secret, at, bytes, signed } = Fixture.vectors.tailscale;
             const receiver = yield* Receiver.make({ endpoint: Tailscale, secrets: [Redacted.make(secret)] });
             yield* Duration.seconds(at).pipe(Duration.toMillis, TestClock.setTime);
             const delivery = yield* receiver.verify(Headers.fromInput({ [Scheme.tailscale.signatureHeader]: signed }), bytes);
