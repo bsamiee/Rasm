@@ -164,13 +164,13 @@ class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: 
     verify(
         keys: Array.NonEmptyReadonlyArray<Key>,
         message: HttpServerRequest.HttpServerRequest | HttpClientResponse.HttpClientResponse,
-        tolerance: Duration.Input,
+        tolerance: Duration.Duration,
     ): Effect.Effect<Pick<VerifiedSignature, 'label' | 'components' | 'parameters'>, CryptoError.CryptoError | HttpSecurityError | HttpServerError.HttpServerError | HttpClientError.HttpClientError> {
         return Effect.gen({ self: this }, function* () {
             yield* Effect.fromOption(Headers.get(message.headers, 'signature'), () => unsigned('signature'));
             const now = yield* DateTime.now;
             const nowSeconds = DateTime.toEpochSeconds(now);
-            const toleranceSeconds = Math.max(0, Math.floor(Duration.toSeconds(Duration.fromInputUnsafe(tolerance))));
+            const toleranceSeconds = Math.max(0, Math.floor(Duration.toSeconds(tolerance)));
             const descriptor: MessageDescriptor = HttpServerRequest.TypeId in message ? requestOf(message) : { kind: 'response', status: message.status, fields: fieldsOf(message.headers), request: requestOf(message.request) };
             const candidates = yield* dictionaryOf(message.headers, 'signature-input').pipe(
                 Effect.map((dictionary) =>
