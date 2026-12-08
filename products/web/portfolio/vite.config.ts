@@ -5,7 +5,7 @@ import { pdfjs } from '@rasm/pdf/viewer/vite';
 import { checks } from '@rasm/vite/checks';
 import { nodeServer } from '@rasm/web-hosting/vite/node';
 import { siteAssets } from '@rasm/web-hosting/vite/site-assets';
-import { ingest } from '@rasm/web-media/vite';
+import { ingest } from '@rasm/web-media/ingest/vite';
 import { defineConfig, type PluginOption } from 'vite';
 import { Labels } from '#/media/labels';
 import theme from '#/theme.config';

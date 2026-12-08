@@ -31,6 +31,7 @@
         "./ingest/metadata": "./ingest/metadata.ts",
         "./ingest/placeholder": "./ingest/placeholder.ts",
         "./ingest/probe": "./ingest/probe.ts",
+        "./ingest/vite": "./ingest/vite.ts",
         "./ingest/worker": "./ingest/worker.ts",
         "./view/audio-player": "./view/audio-player.ts",
         "./view/audio-player.css": "./view/audio-player.css",
@@ -45,7 +46,6 @@
         "./view/picture.css": "./view/picture.css",
         "./view/video-player": "./view/video-player.ts",
         "./view/video-player.css": "./view/video-player.css",
-        "./vite": "./vite.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -63,6 +63,7 @@
             "./ingest/metadata": "./dist/ingest/metadata.js",
             "./ingest/placeholder": "./dist/ingest/placeholder.js",
             "./ingest/probe": "./dist/ingest/probe.js",
+            "./ingest/vite": "./dist/ingest/vite.js",
             "./ingest/worker": "./dist/ingest/worker.js",
             "./view/audio-player": "./dist/view/audio-player.js",
             "./view/audio-player.css": "./view/audio-player.css",
@@ -77,7 +78,6 @@
             "./view/picture.css": "./view/picture.css",
             "./view/video-player": "./dist/view/video-player.js",
             "./view/video-player.css": "./view/video-player.css",
-            "./vite": "./dist/vite.js",
             "./package.json": "./package.json"
         },
         "access": "public"

@@ -9,7 +9,7 @@ import { MetadataEngine } from '#/ingest/metadata';
 const ingest: PluginOption = [
     emitFiles.plugin({ root: new URL('.', import.meta.resolve(`@6over3/zeroperl-ts/${MetadataEngine.wasm.file}`)), include: [MetadataEngine.wasm.file], dest: MetadataEngine.wasm.folder }),
     {
-        name: '@rasm/web-media/vite',
+        name: '@rasm/web-media/ingest/vite',
         enforce: 'pre',
         applyToEnvironment: ({ config: { consumer } }) => consumer === 'client',
         resolveId: { filter: { id: /^node:/u }, handler: (id, importer) => (importer === fileURLToPath(import.meta.resolve('@6over3/zeroperl-ts')) ? { id, external: true } : undefined) },
@@ -18,7 +18,7 @@ const ingest: PluginOption = [
                 rolldownOptions: {
                     plugins: [
                         {
-                            name: '@rasm/web-media/vite:scan',
+                            name: '@rasm/web-media/ingest/vite:scan',
                             transform: { filter: { id: new RegExp(`^${RegExp.escape(fileURLToPath(import.meta.resolve('#/ingest/worker')))}$`, 'u') }, handler: (code) => `${code}\nimport ${Codegen.literal('#/ingest/runner')};` },
                         },
                     ],
