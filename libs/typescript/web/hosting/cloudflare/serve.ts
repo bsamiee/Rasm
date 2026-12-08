@@ -1,4 +1,3 @@
-import { layer } from '@effect/platform-cloudflare/CloudflareCluster';
 import { env, exports } from 'cloudflare:workers';
 import { type Array, Config, Effect, Function, Layer, Match, Option, Predicate, Record, Redacted, Schema, Struct, UndefinedOr } from 'effect';
 import { FetchHttpClient, HttpMiddleware, HttpRouter } from 'effect/http';
@@ -60,7 +59,7 @@ const serve = Function.flow(
                                 Match.valueTags(binding, {
                                     Queue: () => Effect.promise(() => import('@effect/platform-cloudflare/CloudflarePersistedQueue')).pipe(Effect.map((persisted) => persisted.layer(namespaces))),
                                     Workflow: () => Effect.promise(() => import('@effect/platform-cloudflare/CloudflareWorkflowEngine')).pipe(Effect.map((engine) => engine.layer(namespaces))),
-                                    DurableObject: ({ entities }) => Effect.succeed(layer({ ...namespaces, entities })),
+                                    DurableObject: ({ entities }) => Effect.promise(() => import('@effect/platform-cloudflare/CloudflareCluster')).pipe(Effect.map((cluster) => cluster.layer({ ...namespaces, entities }))),
                                 }),
                             ),
                         ),
