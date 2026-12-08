@@ -1,42 +1,113 @@
-import type { OpenTui } from '@effect/ui-opentui';
-import { Array, Option, Schema } from 'effect';
-import { RouterStack, type View } from 'effect/ui';
+import { OpenTui } from '@effect/ui-opentui';
+import type { ColorScheme } from '@rasm/color/scheme';
+import { Array, Option, Predicate, Record, Schema } from 'effect';
+import { RouterStack, UiSchema, type View } from 'effect/ui';
 import { KeyMap } from '#/keymap';
-import type { Theme } from '#/theme';
+import { Overlay } from '#/overlay';
+import { Theme } from '#/theme';
 import { KeyHints } from '#/widgets/hints';
-import { Progress } from '#/widgets/progress';
+import { CommandPalette } from '#/widgets/palette';
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [CONSTANTS] -----------------------------------------------------------------------
 
-type Panel<Msg, R = never> = { readonly title?: string | undefined; readonly width?: number | `${number}%` | undefined; readonly content: OpenTui.NoTextInput<Msg, R> };
+const ground = { bars: 'panel', panes: 'canvas' } as const satisfies Record.ReadonlyRecord<string, (typeof ColorScheme.Ground)['Type']>;
+
+const STEPS = { next: 1, previous: -1 } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Pane = Schema.Literals(['sidebar', 'main', 'inspector']);
 
+const Side = Pane.pick(['sidebar', 'inspector']);
+
+const Event = UiSchema.TaggedEnum({ Focused: { pane: Pane }, Toggled: { pane: Side }, Executed: { id: CommandPalette.Command.fields.id } });
+
+class Props extends Schema.Opaque<Props>()(
+    Schema.Struct({
+        title: Schema.String,
+        subtitle: Schema.String.pipe(Schema.optionalKey),
+        focus: Pane,
+        titles: Schema.Record(Pane, Schema.String.pipe(Schema.optionalKey)).pipe(Schema.optionalKey),
+        hidden: Side.pipe(Schema.Array, Schema.optionalKey),
+        toggles: Schema.Record(Side, Schema.String.pipe(Schema.optionalKey)).pipe(Schema.optionalKey),
+        palette: CommandPalette.props.pipe(Schema.optionalKey),
+    }),
+) {}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const arrange = ({ focus, hidden = [] }: Props) => {
+    const order = Array.difference(Pane.literals, hidden);
+    return { order, focused: Array.contains(order, focus) ? focus : 'main' };
+};
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const AppShell = {
+const component = OpenTui.component({ name: 'AppShell', props: Props, model: Schema.Null, message: Event, events: Event, slots: [...Pane.literals, 'header', 'status'], reads: { theme: Theme.shared, viewport: Overlay.shared.viewport } }).make({
+    init: () => null,
+    update: ($, event) => $.emit(event),
+    onPropsChange: (props) => {
+        const { focused } = arrange(props);
+        return focused === props.focus ? undefined : Event.Focused({ pane: focused });
+    },
+    subscriptions: ({ props }) => {
+        const { order, focused } = arrange(props);
+        return [
+            Predicate.isTupleOfAtLeast(order, 2) &&
+                KeyMap.subscribe(
+                    Record.collect(STEPS, (on, step) => {
+                        const pane = KeyMap.cycle(order, focused, step);
+                        return { on, message: Event.Focused({ pane }), desc: props.titles?.[pane] };
+                    }),
+                    'fallback',
+                ),
+            KeyMap.subscribe(
+                Side.literals.flatMap((pane) =>
+                    Option.fromUndefinedOr(props.toggles?.[pane]).pipe(
+                        Option.map((chord) => ({ on: { chord }, message: Event.Toggled({ pane }), desc: props.titles?.[pane] })),
+                        Option.toArray,
+                    ),
+                ),
+            ),
+        ];
+    },
+    view: (h) => {
+        const { theme, viewport } = h.reads;
+        const { title, subtitle, titles, palette } = h.props;
+        const { order, focused } = arrange(h.props);
+        const placed = Option.exists(viewport, ({ width }) => width < Theme.measure) ? Array.of(focused) : order;
+        const bar = { ...theme.stack('row', 'group'), ...theme.inset('inset'), backgroundColor: theme.color(ground.bars, ground.bars), justifyContent: 'space-between', flexShrink: 0, overflow: 'hidden' } as const;
+        const line = { wrapMode: 'none', truncate: true } as const;
+        return h.box.style({ flexDirection: 'column', ...Option.getOrUndefined(viewport) }).children(
+            h.box
+                .style(bar)
+                .children(
+                    h.box
+                        .style({ ...theme.stack('row', 'inset'), overflow: 'hidden' })
+                        .children(h.text.style({ ...theme.text('foreground', { ground: ground.bars, emphasis: { bold: true } }), ...line }).children(title), subtitle !== undefined && h.text.style({ ...theme.text('muted', { ground: ground.bars }), ...line }).children(subtitle)),
+                    h.box.style({ flexShrink: 0 }).children(h.slots.header),
+                ),
+            h.box.style({ flexDirection: 'row', flexGrow: 1 }).children(
+                Pane.literals.map((pane) =>
+                    h.box
+                        .key(pane)
+                        .style({ ...theme.frame({ ground: ground.panes, focused: pane === focused }), ...theme.inset('inset'), flexDirection: 'column', flexBasis: 0, flexGrow: Array.contains(Side.literals, pane) ? 1 : placed.length, visible: Array.contains(placed, pane) })
+                        .title(titles?.[pane])
+                        .on('mousedown', Event.Focused({ pane }))
+                        .children(h.slots[pane]),
+                ),
+            ),
+            h.box.style(bar).children(h.box.style({ flexShrink: 0 }).children(h.slots.status), KeyHints(h, { props: { ground: ground.bars } })),
+            palette !== undefined && CommandPalette(h, { props: palette, onEmit: { Executed: ({ id }) => Event.Executed({ id }), Dismissed: () => undefined } }),
+        );
+    },
+});
+
+const AppShell = Object.assign(component, {
     Pane,
-    panes: (shown: Readonly<Record<Exclude<(typeof Pane)['Type'], 'main'>, boolean>>): Array.NonEmptyReadonlyArray<(typeof Pane)['Type']> =>
-        Array.prepend(
-            Pane.literals.filter((pane): pane is Exclude<(typeof Pane)['Type'], 'main'> => pane !== 'main' && shown[pane]),
-            'main',
-        ),
-    keys: <Msg>({ next, previous, sidebar, inspector }: { readonly next: Msg; readonly previous: Msg; readonly sidebar?: Msg | undefined; readonly inspector?: Msg | undefined }) =>
-        KeyMap.subscribe([
-            { on: 'next', message: next },
-            { on: 'previous', message: previous },
-            ...Option.fromUndefinedOr(sidebar).pipe(
-                Option.map((message) => ({ on: { chord: 'mod+b' }, message })),
-                Option.toArray,
-            ),
-            ...Option.fromUndefinedOr(inspector).pipe(
-                Option.map((message) => ({ on: { chord: 'mod+i' }, message })),
-                Option.toArray,
-            ),
-        ]),
-    screens: <Msg, Route, N extends View.Content<never, unknown>>(h: OpenTui.H<Msg>, { entries, screen }: { readonly entries: RouterStack.Stack<Route>; readonly screen: RouterStack.ScreensOptions<Route, N>['screen'] }) =>
+    Side,
+    ground,
+    screens: <Msg, Route, N extends View.Content<never, unknown>>(h: OpenTui.H<Msg>, { entries, screen }: RouterStack.ScreensOptions<Route, N>) =>
         RouterStack.Screens(h, {
             entries,
             screen: (s, entry, covered) =>
@@ -46,51 +117,7 @@ const AppShell = {
                     .prop('flexGrow', 1)
                     .children(screen(s, entry, covered)),
         }),
-    view: <Msg, RS = never, RM = never, RI = never, RO = never>(
-        h: OpenTui.H<Msg>,
-        options: {
-            readonly theme: Theme;
-            readonly title: string;
-            readonly subtitle?: string | undefined;
-            readonly focus: (typeof Pane)['Type'];
-            readonly sidebar?: Panel<Msg, RS> | undefined;
-            readonly main: Omit<Panel<Msg, RM>, 'width'>;
-            readonly inspector?: Panel<Msg, RI> | undefined;
-            readonly status: { readonly mode: string; readonly route?: string | undefined; readonly detail?: string | undefined; readonly activity?: (typeof Progress.props)['Type'] | undefined };
-            readonly overlay?: OpenTui.NoTextInput<Msg, RO> | undefined;
-            readonly onFocus?: ((pane: (typeof Pane)['Type']) => Msg) | undefined;
-        },
-    ) => {
-        const { theme, status } = options;
-        const bar = { width: '100%', height: 1, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingX: 1, gap: 2, backgroundColor: theme.color('elevated') } as const;
-        const pane = <R>(name: (typeof Pane)['Type'], { title, content, width }: Panel<Msg, R>) => {
-            const box = h.box
-                .style({ ...theme.frame({ focused: name === options.focus }), flexDirection: 'column', focusable: true, ...(width === undefined ? { flexGrow: name === 'main' ? 1 : 0 } : { width, flexShrink: 0 }) })
-                .title(title)
-                .children(content);
-            return options.onFocus === undefined ? box : box.on('mousedown', options.onFocus(name));
-        };
-        return h.box
-            .style({ width: '100%', height: '100%', flexDirection: 'column', backgroundColor: theme.color('canvas') })
-            .children(
-                h.box
-                    .style(bar)
-                    .children(
-                        h.box.style({ flexDirection: 'row', gap: 1 }).children(h.text.style(theme.text('foreground', { emphasis: { bold: true } })).children(options.title), options.subtitle !== undefined && h.text.style(theme.text('muted')).children(options.subtitle)),
-                        status.route !== undefined && h.text.style(theme.text('secondary')).children(status.route),
-                    ),
-                h.box.style({ flexGrow: 1, width: '100%', flexDirection: 'row' }).children(options.sidebar !== undefined && pane('sidebar', options.sidebar), pane('main', options.main), options.inspector !== undefined && pane('inspector', options.inspector)),
-                h.box
-                    .style(bar)
-                    .children(
-                        h.text.style(theme.text('accent', { emphasis: { bold: true } })).children(status.mode),
-                        KeyHints(h, {}),
-                        Option.fromUndefinedOr(status.activity).pipe(Option.match({ onNone: () => status.detail !== undefined && h.text.style(theme.text('muted')).children(status.detail), onSome: (activity) => Progress(h, { props: activity }) })),
-                    ),
-                options.overlay ?? false,
-            );
-    },
-};
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

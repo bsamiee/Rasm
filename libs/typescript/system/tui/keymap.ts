@@ -123,7 +123,7 @@ class KeyMap extends Context.Service<
     // --- [OPERATIONS]
 
     static readonly subscribe = <const Rows extends readonly { readonly on: keyof typeof ACTIONS | { readonly chord: string }; readonly message: unknown; readonly desc?: string | undefined }[]>(rows: Rows, priority: (typeof PRIORITY)[number] = 'default'): Subscription.Subscription<Rows[number]['message'], KeyMap> =>
-        Subscription.direct('@rasm/tui/KeyMap', [priority, ...rows.map(({ on }) => (Predicate.isString(on) ? on : on.chord))], rows, (context, { drawn, emit, enter }) => {
+        Subscription.direct('@rasm/tui/KeyMap', [priority, ...rows.flatMap(({ on, desc }) => [Predicate.isString(on) ? on : on.chord, desc ?? null])], rows, (context, { drawn, emit, enter }) => {
             const keymap = Context.get(context, KeyMap);
             return keymap.register({
                 scope: Context.get(context, KeyMap.Scope),
