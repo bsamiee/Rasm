@@ -26,20 +26,6 @@ const files = (context: BrowserContext) => context.route(`${FILES}/**`, (route) 
 
 const rendered = () => document.fonts.ready.then(() => Promise.all([...document.images].map((image) => image.decode())));
 
-const still = (element: Element): Promise<void> => {
-    const settled = (): Promise<void> => {
-        const running = element.getAnimations({ subtree: true }).filter((animation) => animation instanceof CSSTransition && animation.playState === 'running');
-        return running.length > 0
-            ? Promise.allSettled(running.map(({ finished }) => finished)).then(settled)
-            : Promise.resolve().then(() =>
-                  element.getAnimations({ subtree: true }).forEach((animation) => {
-                      animation.pause();
-                  }),
-              );
-    };
-    return settled();
-};
-
 const scene = Effect.fnUntraced(function* (
     {
         name,
@@ -60,7 +46,6 @@ const scene = Effect.fnUntraced(function* (
     },
     { page, context, extension, scale, outputDir }: { readonly page: Page; readonly context: BrowserContext; readonly extension: Extension; readonly scale: number; readonly outputDir: string },
 ) {
-    const shown = Option.map(Option.fromUndefinedOr(shows), (role) => page.getByRole(role));
     const open = (at: string, html: string) =>
         context
             .route(at, (route) => route.fulfill({ contentType: 'text/html', body: html }))
@@ -70,20 +55,16 @@ const scene = Effect.fnUntraced(function* (
     yield* Effect.promise(() => page.setViewportSize({ width: SCREENSHOT.width / scale, height: SCREENSHOT.height / scale }));
     yield* Effect.promise(() => page.emulateMedia(colorScheme === undefined ? {} : { colorScheme }));
     yield* body === undefined ? Effect.promise(() => page.goto(url)) : Effect.promise(() => open(url, body));
-    yield* shown.pipe(
-        Option.map((locator) => Effect.promise(() => extension.act(page).then(() => expect(locator).toBeVisible()))),
+    yield* Option.fromUndefinedOr(shows).pipe(
+        Option.map((role) => Effect.promise(() => extension.act(page).then(() => expect(page.getByRole(role)).toBeVisible()))),
         Effect.transposeOption,
     );
     yield* Option.fromUndefinedOr(after).pipe(
         Option.map((step) => Effect.promise(() => step({ page, extension, open }))),
         Effect.transposeOption,
     );
-    yield* shown.pipe(
-        Option.map((locator) => Effect.promise(() => locator.evaluate(still))),
-        Effect.transposeOption,
-    );
     yield* Effect.promise(() => page.evaluate(rendered));
-    yield* Effect.promise(() => page.screenshot({ path: join(outputDir, `screenshot-${index + 1}-${name}.png`), scale: 'device' }));
+    yield* Effect.promise(() => page.screenshot({ path: join(outputDir, `screenshot-${index + 1}-${name}.png`), scale: 'device', animations: 'disabled' }));
 });
 
 const tile = Effect.fnUntraced(
