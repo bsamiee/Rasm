@@ -1,6 +1,6 @@
 import { createRequire, findPackageJSON } from 'node:module';
 import { dirname, isAbsolute, posix, relative } from 'node:path';
-import { normalizePath } from '@nx/devkit';
+import { escapeGlob, normalizePath } from '@nx/devkit';
 import { Array, Option, Result, Schema, UndefinedOr } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -36,6 +36,10 @@ const ancestorsOrSelf = (at: string): readonly string[] => [at, ...ancestors(at)
 
 const relativize = (workspaceRoot: string, absolutePath: string): string => normalizePath(relative(workspaceRoot, absolutePath)) || '.';
 
+const fileset = (path: string, ...globs: readonly string[]): string => posix.join('{workspaceRoot}', escapeGlob(path), ...globs);
+
+const projectAt = (root: string): string => `directory:${escapeGlob(root)}`;
+
 const readPackageManifest = (moduleUrl: string): PackageManifest =>
     Option.fromUndefinedOr(findManifest(moduleUrl)).pipe(
         Result.fromOption(() => new Error(`No package.json found for module ${moduleUrl}`)),
@@ -57,6 +61,8 @@ const paths = {
     ancestors,
     ancestorsOrSelf,
     relativize,
+    fileset,
+    projectAt,
     readPackageManifest,
 } as const;
 

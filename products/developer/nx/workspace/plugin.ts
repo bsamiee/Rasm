@@ -2,6 +2,7 @@ import { basename, join, posix } from 'node:path';
 import { execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { escapeGlob, readJsonFile, type TargetConfiguration } from '@nx/devkit';
+import { paths } from '@rasm/nx/paths';
 import { createPlugin } from '@rasm/nx/plugin';
 import { Array, Cause, Config, Console, Effect, Match, Option, Order, Predicate, Record, Schema, String, UndefinedOr } from 'effect';
 
@@ -103,12 +104,7 @@ const plugin = createPlugin({
                                                       executor: nxExecutor('run'),
                                                       options: { commands: envFlags.map((envFlag) => ['mise', ...envFlag, 'lock', '--check']) },
                                                       cache: true,
-                                                      inputs: [
-                                                          ...['mise*.toml', 'miserc.toml', 'mise*.lock'].map((name) => posix.join('{workspaceRoot}', mise.dir, name)),
-                                                          ...(mise.dir === '.config' ? ['{workspaceRoot}/.config/mise/locks/**/*'] : []),
-                                                          '{workspaceRoot}/rust-toolchain.toml',
-                                                          { runtime: 'mise --version' },
-                                                      ],
+                                                      inputs: [...['mise*.toml', 'miserc.toml', 'mise*.lock'].map((name) => paths.fileset(mise.dir, name)), ...(mise.dir === '.config' ? ['{workspaceRoot}/.config/mise/locks/**/*'] : []), '{workspaceRoot}/rust-toolchain.toml', { runtime: 'mise --version' }],
                                                       metadata: {
                                                           description: `Reports tool rows of ${mise.config} and each locked environment that their lock lacks for a locked platform`,
                                                           help: { command: 'mise lock --help', example: { args: ['--check'] } },

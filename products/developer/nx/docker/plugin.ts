@@ -40,7 +40,7 @@ const buildUpgradeRow = (upgradeExecutor: string, hasImages: boolean, dockerfile
     tool: 'docker',
     target: {
         executor: upgradeExecutor,
-        inputs: [...(hasImages ? [{ json: '{projectRoot}/package.json', fields: ['nx.metadata.docker.images'] }] : []), ...dockerfiles.map((dockerfile) => posix.join('{workspaceRoot}', escapeGlob(dockerfile)))],
+        inputs: [...(hasImages ? [{ json: '{projectRoot}/package.json', fields: ['nx.metadata.docker.images'] }] : []), ...dockerfiles.map((dockerfile) => paths.fileset(dockerfile))],
         metadata: {
             description: 'Upgrades image tag pins in nx.metadata.docker.images and Dockerfile FROM instructions via regctl',
             help: { command: 'regctl tag ls --help', example: { options: { dryRun: true } } },

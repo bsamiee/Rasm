@@ -91,7 +91,7 @@ describe('@rasm/nx-unreal projects and metadata', () => {
         const first = await workspace.write(base).graph(plugin);
         const second = await workspace.write({ 'games[2]/Other/Other.uproject': '{ "FileVersion": 3, "EngineAssociation": "../../Engine", "Plugins": [{ "Name": "Marker", "Enabled": true }] }' }).graph(plugin);
 
-        expect(first.nodes['Marker']?.data.targets?.['build']?.outputs).toStrictEqual(['{workspaceRoot}/games[1]/Plugins/Marker/Saved/package']);
+        expect(first.nodes['Marker']?.data.targets?.['build']?.outputs).toStrictEqual([String.raw`{workspaceRoot}/games\[1\]/Plugins/Marker/Saved/package`]);
         expect(first.nodes['Marker']?.data.targets?.['build']?.inputs).toContain(String.raw`{workspaceRoot}/games\[1\]/Plugins/Marker/**/*`);
         expect(second.nodes['Marker']?.data.targets?.['install']?.options).toMatchObject({ users: ['games[1]/Game/Game.uproject', 'games[2]/Other/Other.uproject'] });
         await expect(workspace.graph(plugin, { outputPath: '' })).rejects.toSatisfy(refused(/outputPath/u));

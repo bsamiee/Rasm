@@ -22,7 +22,6 @@ class Options extends Schema.Opaque<Options>()(Schema.Struct(Struct.Record(['out
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const locate = (base: string, at: string) => posix.relative(base, at) || '.';
-const workspacePath = (at: string) => posix.join('{workspaceRoot}', at);
 const emit = <A, B>(selected: readonly A[], make: (held: Array.NonEmptyReadonlyArray<A>) => readonly B[]) => Array.match(selected, { onEmpty: Array.empty<B>, onNonEmpty: make });
 const describe = (description: string, command: string, ...args: string[]) => ({ description, help: { command, example: { args } } });
 const configured = <R extends { readonly configuration: { readonly name: string } }>(held: Array.NonEmptyReadonlyArray<R>, optionsOf: (row: R) => object) => ({
@@ -80,7 +79,7 @@ const plugin = createPlugin({
                     const source = new CMakeTree({ workspaceRoot, tree });
                     const configureTarget = context.targetName('configure');
                     const host = [...HOST, context.platformInput];
-                    const hashed = (files: readonly string[]) => [...SOURCES, ...Array.dedupe(files).map(workspacePath), ...host];
+                    const hashed = (files: readonly string[], ...filesets: readonly string[]) => [...SOURCES, ...Array.dedupe([...files.map((at) => paths.fileset(at)), ...filesets]), ...host];
                     const { stdout } = yield* run(['cmake', '--list-presets=all'], { cwd: join(workspaceRoot, tree) });
                     const shown = new Map(Array.chunksOf(stdout.split(/^Available (?<kind>\w+) presets:$/mu).slice(1), 2).map(([kind, names = '']) => [kind, new Set(names.matchAll(/(?<=^ {2}").+?(?="(?: +- .*)?$)/gmu).map(([name]) => name))] as const));
                     const presets = yield* source.presets;
@@ -216,7 +215,7 @@ const plugin = createPlugin({
                     const cmake = context.executor('cmake');
                     const buildTarget = context.targetName('build');
                     const projects = Record.fromIterableWith(roots.keys(), (root) => {
-                        const clangTidy = [...paths.ancestors(root), posix.join(root, '**')].map((at) => posix.join(at, '.clang-tidy'));
+                        const clangTidy = [...paths.ancestors(root).map((at) => paths.fileset(at, '.clang-tidy')), paths.fileset(root, '**', '.clang-tidy')];
                         const rows = memberships
                             .filter(({ member }) => member.root === root)
                             .map(({ configuration, member }) => ({
@@ -225,7 +224,7 @@ const plugin = createPlugin({
                                 test: member.tested ? configuration.test : undefined,
                                 builtStep: { configure: configuration.configure, ...(member.targets.length > 0 && { build: configuration.step.build }) },
                                 inputs: [...configuration.outside, ...member.inputs],
-                                tidyFiles: configuration.tidy.flatMap(({ config }) => Option.match(config, { onNone: () => clangTidy, onSome: (at) => [at].filter(paths.isContained) })),
+                                tidyFiles: configuration.tidy.flatMap(({ config }) => Option.match(config, { onNone: () => clangTidy, onSome: (at) => [at].filter(paths.isContained).map((held) => paths.fileset(held)) })),
                             }));
                         const name = rows[0]?.member.name ?? named;
                         const contained = rows.filter(({ configuration }) => paths.isContained(configuration.folder));
@@ -246,7 +245,7 @@ const plugin = createPlugin({
                         const programs = Array.dedupe(linted.flatMap(({ configuration }) => configuration.tidy.flatMap(({ launcher }) => launcher.split(';', 1)))).filter((program) => !posix.isAbsolute(program));
                         const owned = (selected: readonly { readonly inputs: readonly string[] }[]) => Array.dedupe([...presetFiles, ...selected.flatMap(Struct.get('inputs'))]).filter((at) => !paths.ancestors(at).includes(root) && at !== root);
                         const configuring = root === tree && configures.length > 0;
-                        const configuredInputs = [...Array.dedupe([...presetFiles, ...configurations.flatMap(({ inputs, globs }) => [...inputs, ...globs])]).map(workspacePath), ...host];
+                        const configuredInputs = [...Array.dedupe([...presetFiles.map((at) => paths.fileset(at)), ...configurations.flatMap(({ inputs, globs }) => [...inputs.map((at) => paths.fileset(at)), ...globs.map((glob) => posix.join('{workspaceRoot}', glob))])]), ...host];
                         const versioned = packing.some(({ member }) => member.versioned);
                         const targets = [
                             ...emit(building, (held) => [
@@ -256,7 +255,7 @@ const plugin = createPlugin({
                                         executor: cmake,
                                         parallelism: false,
                                         cache: true,
-                                        ...configured(held, ({ builtStep, member }) => ({ tree, presets: [builtStep], outputs: member.artifacts.map(workspacePath) })),
+                                        ...configured(held, ({ builtStep, member }) => ({ tree, presets: [builtStep], outputs: member.artifacts.map((at) => paths.fileset(at)) })),
                                         inputs: hashed(owned(held)),
                                         metadata: held.some(({ member }) => member.targets.length > 0) ? describe(`Builds ${name} targets with CMake`, 'cmake --build', '--verbose') : describe(`Installs vcpkg port ${name} by configuring a CMake tree with cmake --preset`, 'cmake --help', '--fresh'),
                                     },
@@ -297,7 +296,7 @@ const plugin = createPlugin({
                                         options: { tree, presets: held.map(({ configuration }) => configuration.step) },
                                         configurations: Record.fromIterableWith(held, ({ configuration }) => [configuration.name, { presets: [configuration.step] }] as const),
                                         cache: true,
-                                        inputs: [...hashed([...owned(held), ...held.flatMap(Struct.get('tidyFiles'))]), ...programs.map((program) => ({ runtime: `${quoteShellArg(program)} --version` }))],
+                                        inputs: [...hashed(owned(held), ...held.flatMap(Struct.get('tidyFiles'))), ...programs.map((program) => ({ runtime: `${quoteShellArg(program)} --version` }))],
                                         metadata: describe(`Checks ${name} with clang-tidy through CMake lint presets`, 'cmake --build', '--verbose'),
                                     },
                                 },
@@ -310,7 +309,7 @@ const plugin = createPlugin({
                                         parallelism: false,
                                         options: { tree, presets: held.map(({ configuration }) => configuration.step), applyFixes: true },
                                         configurations: Record.fromIterableWith(held, ({ configuration }) => [configuration.name, { presets: [configuration.step] }] as const),
-                                        inputs: hashed([...owned(held), ...held.flatMap(Struct.get('tidyFiles'))]),
+                                        inputs: hashed(owned(held), ...held.flatMap(Struct.get('tidyFiles'))),
                                         metadata: describe(`Applies clang-tidy fixes exported by CMake fix presets to ${name}`, 'clang-apply-replacements --help', '--ignore-insert-conflict'),
                                     },
                                 },
@@ -353,7 +352,7 @@ const plugin = createPlugin({
                                         ...configured(held, ({ preset, builtStep, member, configuration }) => {
                                             const archives = options.outputPath === undefined ? posix.join(member.directory, 'packages') : posix.join(context.resolveOutput(options.outputPath, root, name), 'cpack');
                                             const packed = ['cpack', '--preset', preset, '--config', locate(configuration.folder, posix.join(member.directory, 'CPackConfig.cmake')), '-B', locate(configuration.folder, member.directory), '-D', `CPACK_OUTPUT_FILE_PREFIX=${locate(configuration.folder, archives)}`];
-                                            return { tree, presets: [builtStep], commands: [['cmake', '-E', 'rm', '-rf', locate(tree, archives)], packed], outputs: [workspacePath(archives)] };
+                                            return { tree, presets: [builtStep], commands: [['cmake', '-E', 'rm', '-rf', locate(tree, archives)], packed], outputs: [paths.fileset(archives)] };
                                         }),
                                         inputs: hashed(owned(held)),
                                         metadata: describe(`Packages ${name} with CPack`, 'cpack --help', '--verbose'),
@@ -369,7 +368,7 @@ const plugin = createPlugin({
                                             return { apply, preview: [...apply, '--dry-run', '--quiet'] };
                                         }),
                                     },
-                                    inputs: held.map(({ manifest }) => workspacePath(posix.join(escapeGlob(posix.dirname(manifest)), '{vcpkg,vcpkg-configuration}.json'))),
+                                    inputs: held.map(({ manifest }) => paths.fileset(posix.dirname(manifest), '{vcpkg,vcpkg-configuration}.json')),
                                     description: `Moves the baselines of ${held.map(Struct.get('manifest')).join(', ')} to the newest commit of each registry`,
                                     help: 'vcpkg help x-update-baseline',
                                 }),

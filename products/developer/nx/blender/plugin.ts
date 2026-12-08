@@ -31,7 +31,7 @@ class Options extends Schema.Opaque<Options>()(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const locked = (workspace: string) => ['uv.lock', Pyproject.file].map((name) => `{workspaceRoot}/${escapeGlob(posix.join(workspace, name))}`);
+const locked = (workspace: string) => ['uv.lock', Pyproject.file].map((name) => paths.fileset(posix.join(workspace, name)));
 const help = (verb: string) => ({ command: `uv ${Manifest.builder.map(quoteShellArg).join(' ')} ${verb} --help`, example: {} });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -100,7 +100,7 @@ const plugin = createPlugin({
             const projectName = names.get(root) ?? declared.id;
             const ownerOf = (dir: string) => members.get(dir) ?? paths.ancestorsOrSelf(dir).find((each) => roots.includes(each));
             const owner = ownerOf(root);
-            const ownerRef = `directory:${escapeGlob(root)}`;
+            const ownerRef = paths.projectAt(root);
             const packTarget = targetName('pack');
             const platforms = declared.nodePlatforms;
             const source = input(root);
@@ -117,7 +117,7 @@ const plugin = createPlugin({
                             cache: false,
                             ...([mode, ...rest].some((each) => !MODES[each].parallel) && { parallelism: false }),
                             dependsOn,
-                            inputs: ['default', { dependentTasksOutputFiles: ARCHIVE_OUTPUTS }, `{workspaceRoot}/${posix.join(escapeGlob(paths.normalizeRoot(testSupport)), '**/*')}`, ...locked(workspace)],
+                            inputs: ['default', { dependentTasksOutputFiles: ARCHIVE_OUTPUTS }, paths.fileset(paths.normalizeRoot(testSupport), '**/*'), ...locked(workspace)],
                             options: { manifest: file, workspace, testSupport: paths.normalizeRoot(testSupport), ...(options.artifactsPath !== undefined && { artifactsPath: options.artifactsPath }), mode },
                             ...(Array.isReadonlyArrayNonEmpty(rest) && { configurations: Record.fromIterableWith(rest, (each) => [each, { mode: each }]) }),
                             metadata: { description: `Runs Blender host ${MODES[mode].runs} against ${file} built by ${packTarget}` },
@@ -139,7 +139,7 @@ const plugin = createPlugin({
                                     cache: true,
                                     ...(names.has(root) && { dependsOn: ['^build'] }),
                                     inputs: [{ dependentTasksOutputFiles: '**/*.whl', transitive: true }, ...inputs],
-                                    outputs: [posix.join('{workspaceRoot}', escapeGlob(outputPath), '*.zip')],
+                                    outputs: [paths.fileset(outputPath, '*.zip')],
                                     options: { outputPath, manifest: file, ...(owner !== undefined && { workspace: owner }), ...(options.wheelStore !== undefined && { wheelStore: options.wheelStore }) },
                                     metadata: { description: `Packs ${file} archives through blender_ext.py build`, help: help('build') },
                                 } satisfies TargetConfiguration,

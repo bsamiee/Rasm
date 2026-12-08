@@ -73,7 +73,7 @@ const plugin = createPlugin({
                           ...configInput.inputs,
                           ...Option.fromUndefinedOr(resolved.env.directory).pipe(
                               Option.flatMap(contained),
-                              Option.map((at) => ({ fileset: posix.join('{workspaceRoot}', escapeGlob(at), '.env*'), includeIgnored: true })),
+                              Option.map((at) => ({ fileset: paths.fileset(at, '.env*'), includeIgnored: true })),
                               Option.toArray,
                           ),
                           ...(resolved.env.prefixes.length > 0 ? [{ runtime: `${ENV_PREFIX_RUNTIME} ${resolved.env.prefixes.map(quoteShellArg).join(' ')}` }] : []),
@@ -89,7 +89,7 @@ const plugin = createPlugin({
                                         dependsOn: [...configInput.dependsOn, `^${buildName}`],
                                         cache: true,
                                         inputs: [...sharedInputs, ...(resolved.singleExecutable ? [{ runtime: 'node --version' }] : [])],
-                                        outputs: folders.filter((to) => !folders.some((other) => other !== to && paths.ancestors(to).includes(other))).map((at) => posix.join('{workspaceRoot}', escapeGlob(at))),
+                                        outputs: folders.filter((to) => !folders.some((other) => other !== to && paths.ancestors(to).includes(other))).map((at) => paths.fileset(at)),
                                         metadata: { help: { command: `${exec()} vite build --help`, example: { args: ['--mode', 'production'] } } },
                                     } satisfies TargetConfiguration,
                                 },

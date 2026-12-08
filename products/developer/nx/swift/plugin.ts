@@ -149,8 +149,6 @@ const BuildFilesMetadata = Schema.Struct({
 
 // --- [PATHS]
 
-const workspacePath = (at: string) => join('{workspaceRoot}', escapeGlob(at));
-
 const isPackagePath = (at: string) => extname(at) !== '.xcodeproj';
 
 // --- [SWIFT_PACKAGES]
@@ -178,7 +176,7 @@ const describePackage = ({ file, decoded: { described, dumped, ...bins }, files 
             flags: settings
                 .filter(({ tool, condition: { config = 'debug', platformNames = [] } = {} }) => (tool === 'c' || tool === 'cxx') && config === 'debug' && (platformNames.length === 0 || platformNames.includes('macos')))
                 .flatMap(({ kind: { define, headerSearchPath, unsafeFlags } }) => [...Array.fromNullishOr(define).map(({ value }) => `-D${value}`), ...Array.fromNullishOr(headerSearchPath).map(({ value }) => `-I${join(at, value)}`), ...(unsafeFlags?.value ?? [])]),
-            inputs: [join(workspacePath(at), '**/*'), ...exclude.map((row) => workspacePath(join(at, row))).flatMap((row) => [`!${row}`, `!${join(row, '**/*')}`])],
+            inputs: [paths.fileset(at, '**/*'), ...exclude.map((row) => paths.fileset(join(at, row))).flatMap((row) => [`!${row}`, `!${join(row, '**/*')}`])],
         };
     });
     const requirements = described.dependencies
@@ -186,7 +184,7 @@ const describePackage = ({ file, decoded: { described, dumped, ...bins }, files 
         .filter(([url, range]) => !isAbsolute(url) && SemVer.equals(range.upper_bound, range.lower_bound.pipe(SemVer.release, SemVer.bumpMajor)))
         .map(([url, { lower_bound: from }]) => ({ package: folder, url, from: SemVer.format(from) }));
     const locals = dumped.dependencies.flatMap(({ fileSystem = [] }) => fileSystem).map(({ identity, path, nameForTargetDependencyResolutionOnly }) => ({ key: (nameForTargetDependencyResolutionOnly ?? identity).toLowerCase(), path }));
-    const inputs = ['Package.swift', 'Package@swift-*.swift', '.swiftpm/configuration/*.json'].map((entry) => join(workspacePath(folder), entry));
+    const inputs = ['Package.swift', 'Package@swift-*.swift', '.swiftpm/configuration/*.json'].map((entry) => paths.fileset(folder, entry));
     return { ...bins, file, folder, name, root, title: described.name, built: builder !== undefined, products: described.products, published: files, targets, requirements, locals, inputs };
 };
 
@@ -429,11 +427,11 @@ const base = createPlugin({
                           const { file, folder, name, root, title, built, products, published, targets, requirements, ...bins } = local;
                           const buildTarget = targetName('build');
                           const runExecutor = executor('run');
-                          const resolvedLock = join(workspacePath(folder), 'Package.resolved');
+                          const resolvedLock = paths.fileset(folder, 'Package.resolved');
                           const buildInputs = [...buildMembers(local).flatMap(Struct.get('inputs')), resolvedLock];
                           const testInputs = [...members(local).flatMap(Struct.get('inputs')), resolvedLock];
                           const whole = Array.isReadonlyArrayNonEmpty(products) && products.every(({ type }) => 'executable' in type) && targets.every(({ resources = [] }) => resources.length === 0);
-                          const listOutputs = (bin: string) => (whole ? products.map((product) => workspacePath(join(bin, product.name))) : []);
+                          const listOutputs = (bin: string) => (whole ? products.map((product) => paths.fileset(join(bin, product.name))) : []);
                           const suite = targets.find(({ type }) => type === 'test');
                           const pinned = ['--package-path', folder, '--force-resolved-versions', '--disable-index-store'] as const;
                           const buildCmd = ['swift', 'build', ...pinned] as const;
@@ -509,7 +507,7 @@ const base = createPlugin({
                                             target: {
                                                 executor: runExecutor,
                                                 cache: true,
-                                                inputs: [...bins.inputs, ...reached.flatMap((node) => node.inputs), ...paths.ancestorsOrSelf(target.at).map((at) => workspacePath(join(at, '.clang-tidy'))), { runtime: 'clang-tidy --version' }],
+                                                inputs: [...bins.inputs, ...reached.flatMap((node) => node.inputs), ...paths.ancestorsOrSelf(target.at).map((at) => paths.fileset(at, '.clang-tidy')), { runtime: 'clang-tidy --version' }],
                                                 options: lint(),
                                             },
                                         },
@@ -534,7 +532,7 @@ const base = createPlugin({
                                           onNone: () => ({ file, name: part.name, root: part.root, technology: 'swift', manifest: undefined, feed: undefined, buildFiles: [], targets: [...rows, installRow], clean }),
                                           onSome: (plistPath) => {
                                               const productDir = options.outputPath === undefined ? bins.release : join(resolveOutput(options.outputPath, part.root, part.name), 'products', productName);
-                                              const packOutput = join('{workspaceRoot}', escapeGlob(productDir), `${escapeGlob(productName)}.zip`);
+                                              const packOutput = paths.fileset(join(productDir, `${productName}.zip`));
                                               const packRow: TargetPart = {
                                                   verb: 'pack',
                                                   release: true,
@@ -543,7 +541,7 @@ const base = createPlugin({
                                                       executor: executor('pack'),
                                                       cache: true,
                                                       ...(part.root === root && !built && { dependsOn: [buildTarget] }),
-                                                      inputs: [workspacePath(plistPath), ...productInputs, { env: 'ASC_API_KEY_ID' }],
+                                                      inputs: [paths.fileset(plistPath), ...productInputs, { env: 'ASC_API_KEY_ID' }],
                                                       options: { products: [{ ...signed, executable: join(bins.release, productName), folder: productDir }], outputs: [packOutput] },
                                                       configurations: { release: { release: true, outputs: [packOutput] } },
                                                       metadata: { help: { command: 'man ditto', example: { args: ['--norsrc'] } } },
@@ -580,14 +578,13 @@ const base = createPlugin({
                           const archived = Array.cartesianWith(Array.fromNullishOr(resolvedOutput), archives, (at, { scheme, configuration, feed }) => {
                               const archive = join(at, 'archives', scheme, `${scheme}.xcarchive`);
                               const packageDir = join(at, 'packages', scheme);
-                              const escapedRoot = escapeGlob(at);
                               return {
                                   feed,
                                   archive,
                                   packageDir,
-                                  archiveOutput: join('{workspaceRoot}', escapedRoot, 'archives', escapeGlob(scheme), `${escapeGlob(scheme)}.xcarchive`),
-                                  zipOutput: join('{workspaceRoot}', escapedRoot, 'packages', escapeGlob(scheme), '*.zip'),
-                                  dmgOutput: join('{workspaceRoot}', escapedRoot, 'packages', escapeGlob(scheme), '*.dmg'),
+                                  archiveOutput: paths.fileset(archive),
+                                  zipOutput: paths.fileset(packageDir, '*.zip'),
+                                  dmgOutput: paths.fileset(packageDir, '*.dmg'),
                                   archiveRun: invoke('archive', scheme, ...generic, '-archivePath', archive, '-configuration', configuration),
                                   devArchiveRun: invoke('archive', scheme, ...generic, '-configuration', configuration),
                               };
@@ -610,8 +607,8 @@ const base = createPlugin({
                           const basePaths = [...container.inputs, lock, ...Array.fromNullishOr(seed), ...(isWorkspace ? [join(built, 'contents.xcworkspacedata')] : [])].filter(paths.isContained);
                           const buildFiles = container.buildFiles.filter(paths.isContained);
                           const sharedTail = [...buildFiles.flatMap((at) => [escapeGlob(at), join(escapeGlob(at), '**/*')]).flatMap((output) => [join('{workspaceRoot}', output), { dependentTasksOutputFiles: output }]), { runtime: 'xcodebuild -version' }] as const;
-                          const testInputs = ['{projectRoot}/**/*', ...basePaths.map(workspacePath), ...packages.flatMap(Struct.get('testMembers')).flatMap(Struct.get('inputs')), ...sharedTail];
-                          const buildInputs = ['{projectRoot}/**/*', '!{projectRoot}/**/*.xctestplan', ...basePaths.filter((at) => extname(at) !== '.xctestplan').map(workspacePath), ...packages.flatMap(Struct.get('buildMembers')).flatMap(Struct.get('inputs')), ...sharedTail];
+                          const testInputs = ['{projectRoot}/**/*', ...basePaths.map((at) => paths.fileset(at)), ...packages.flatMap(Struct.get('testMembers')).flatMap(Struct.get('inputs')), ...sharedTail];
+                          const buildInputs = ['{projectRoot}/**/*', '!{projectRoot}/**/*.xctestplan', ...basePaths.filter((at) => extname(at) !== '.xctestplan').map((at) => paths.fileset(at)), ...packages.flatMap(Struct.get('buildMembers')).flatMap(Struct.get('inputs')), ...sharedTail];
 
                           const syncGenerators = schemes.some((scheme) => scheme.containers.every(isPackagePath)) ? [executor('package-schemes')] : undefined;
                           const ranBase = { executor: executor('run'), cache: true, parallelism: false, ...(syncGenerators !== undefined && { syncGenerators }) };
@@ -723,7 +720,7 @@ const base = createPlugin({
                                                 cache: true,
                                                 parallelism: false,
                                                 dependsOn: [buildTarget, `^${buildTarget}`],
-                                                inputs: [...buildInputs, { dependentTasksOutputFiles: '**/*' }, workspacePath(options.exportOptions ?? join('.config', 'ExportOptions.plist')), { env: 'ASC_API_KEY_ID' }],
+                                                inputs: [...buildInputs, { dependentTasksOutputFiles: '**/*' }, paths.fileset(options.exportOptions ?? join('.config', 'ExportOptions.plist')), { env: 'ASC_API_KEY_ID' }],
                                                 options: { exports: archived.map(({ devArchiveRun, packageDir }) => ({ run: devArchiveRun, outputDir: packageDir })), outputs: archived.map(Struct.get('zipOutput')), ...(options.exportOptions !== undefined && { exportOptions: options.exportOptions }) },
                                                 configurations: { release: { release: true, exports: archived.map(({ archive, packageDir }) => ({ archive, outputDir: packageDir })), outputs: archived.map(Struct.get('dmgOutput')) } },
                                                 metadata: { help: { command: 'man ditto', example: { args: ['--norsrc'] } } },

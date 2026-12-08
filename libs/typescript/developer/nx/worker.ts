@@ -63,10 +63,10 @@ const configInputs = Effect.fnUntraced(function* ({
         dependsOn: [codegen, `^${codegen}`] as const,
         inputs: [
             `^${input}`,
-            ...loaded.filter(outside).map((at) => posix.join('{workspaceRoot}', at)),
+            ...loaded.filter(outside).map((at) => paths.fileset(at)),
             ...Array.difference(Array.dedupe(extended), Array.fromNullishOr(getRootTsConfigFileName()))
                 .filter(outside)
-                .map((at) => ({ json: posix.join('{workspaceRoot}', at), fields: ['compilerOptions'] })),
+                .map((at) => ({ json: paths.fileset(at), fields: ['compilerOptions'] })),
             { dependentTasksOutputFiles: '**/*', transitive: true },
             { externalDependencies: [...packages] },
         ],

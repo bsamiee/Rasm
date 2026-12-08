@@ -428,7 +428,7 @@ const createPlugin = <Options, Encoded>(
                                 cache: true,
                                 dependsOn: [...dependsOn],
                                 inputs: [inputOf(root), `^${inputOf(root)}`, { dependentTasksOutputFiles: '**/*' }],
-                                outputs: [posix.join('{workspaceRoot}', escapeGlob(outputPath), escapeGlob(name))],
+                                outputs: [paths.fileset(posix.join(outputPath, name))],
                                 options: { outputPath, name },
                                 metadata,
                             },

@@ -75,7 +75,6 @@ const outermostRoots = (roots: readonly string[]) => {
 
 const relativeProject = (from: string, to: string): string => posix.relative(from, to) || '.';
 const option = (name: string, value: string | undefined): readonly string[] => Array.fromNullishOr(value).flatMap((held) => [name, held]);
-const input = (folder: string, ...globs: readonly string[]) => posix.join('{workspaceRoot}', escapeGlob(folder), ...globs);
 
 const buildDependencyGraph = (resolution: Metadata['resolution'], follow: Predicate.Predicate<string> = Function.constTrue) => {
     const ids = Record.keys(resolution);
@@ -191,7 +190,7 @@ const plugin = createPlugin({
                 const manifestInputs = tables
                     .keys()
                     .filter((at) => posix.basename(at) === MANIFEST)
-                    .map((file) => input(file))
+                    .map((file) => paths.fileset(file))
                     .toArray();
                 const publishProject = quoteShellArg(root);
                 const publishIndex = option('--index', UndefinedOr.map(Option.getOrElse(Schema.decodeUnknownOption(Indexes)(read(posix.join(root, MANIFEST), ['tool', 'uv', 'index'])), Array.empty<Indexes[number]>).find((row) => row['publish-url'] !== undefined)?.name, quoteShellArg));
@@ -220,15 +219,15 @@ const plugin = createPlugin({
                         const base = files.has(posix.join(member.root, '__init__.py')) ? posix.dirname(member.root) : member.root;
                         const folder = outputPath ?? posix.join(root, 'dist');
                         const distribution = `${member.name.replaceAll('-', '_')}-${version}`;
-                        const exclusions = [folder, ...Array.fromNullishOr(environmentPath)].filter((at) => paths.ancestorsOrSelf(at).includes(member.root)).map((at) => `!${input(at, '**', '*')}`);
+                        const exclusions = [folder, ...Array.fromNullishOr(environmentPath)].filter((at) => paths.ancestorsOrSelf(at).includes(member.root)).map((at) => `!${paths.fileset(at, '**', '*')}`);
                         const projectFiles = [posix.join('{projectRoot}', '**', '*'), ...exclusions];
-                        const settingInputs = ['.python-version', '.python-versions', 'uv.toml'].map((file) => input(root, file));
+                        const settingInputs = ['.python-version', '.python-versions', 'uv.toml'].map((file) => paths.fileset(root, file));
                         const pixiInputs = reach(entryIds)
                             .values()
                             .some((id) => Predicate.isNotNullish(resolution[id]?.sdist) && (resolution[id].wheels?.length ?? 0) === 0)
-                            ? Option.toArray(pixi).map((workspace) => input(workspace.lock))
+                            ? Option.toArray(pixi).map((workspace) => paths.fileset(workspace.lock))
                             : [];
-                        const resolutionInputs = [...settingInputs, input(lock), ...pixiInputs];
+                        const resolutionInputs = [...settingInputs, paths.fileset(lock), ...pixiInputs];
                         const locking = [...manifestInputs, ...resolutionInputs];
                         const bounds = Array.fromNullishOr(range)
                             .flatMap((specifier) => specifier.matchAll(CLAUSES).toArray())
@@ -314,13 +313,13 @@ const plugin = createPlugin({
                                         ...(Struct.keys(entryEnv).length > 0 && { env: entryEnv }),
                                     },
                                     inputs: [
-                                        ...Array.cartesianWith(inputPaths, inputGlobs, (at, pattern) => input(at, '**', pattern)),
+                                        ...Array.cartesianWith(inputPaths, inputGlobs, (at, pattern) => paths.fileset(at, '**', pattern)),
                                         ...exclusions,
-                                        ...nestedExclusions.map((at) => `!${input(at, '**', '*')}`),
+                                        ...nestedExclusions.map((at) => `!${paths.fileset(at, '**', '*')}`),
                                         ...Array.cartesianWith(
                                             Array.dedupe([cwd, ...folders].flatMap(paths.ancestorsOrSelf)).filter((at) => !otherRoots.has(at)),
                                             configs,
-                                            input,
+                                            paths.fileset,
                                         ),
                                         ...variables.map((variable) => ({ env: variable })),
                                         { runtime: `uv --color never python find --show-version --project ${quoteShellArg(root)}` },
@@ -421,7 +420,7 @@ const plugin = createPlugin({
                                     context.upgrade('pixi', {
                                         technology: 'pixi',
                                         options: { cwd: '.', commands: [{ apply: ['pixi', 'update', '--manifest-path', workspace.manifest], preview: ['pixi', 'update', '--manifest-path', workspace.manifest, '--dry-run'] }] },
-                                        inputs: [input(workspace.manifest), input(workspace.lock)],
+                                        inputs: [paths.fileset(workspace.manifest), paths.fileset(workspace.lock)],
                                         description: 'Moves Pixi packages to the newest release their requirement allows',
                                         help: 'pixi update --help',
                                     }),
@@ -435,8 +434,8 @@ const plugin = createPlugin({
                                                   executor: 'nx:run-commands',
                                                   cache: true,
                                                   options: { command: ['uv', 'build', '--project', '.', '--package', member.name, '--no-sources', ...Array.fromNullishOr(outputPath).flatMap((at) => ['--out-dir', posix.relative(root, at), '--clear', '--no-create-gitignore'])], cwd: root },
-                                                  inputs: [...projectFiles, input(root, MANIFEST), ...settingInputs, ...pixiInputs, UV_VERSION],
-                                                  outputs: outputPath === undefined ? [`${distribution}.tar.gz`, `${distribution}-*.whl`, '.gitignore'].map((file) => input(folder, file)) : [posix.join('{workspaceRoot}', outputPath)],
+                                                  inputs: [...projectFiles, paths.fileset(root, MANIFEST), ...settingInputs, ...pixiInputs, UV_VERSION],
+                                                  outputs: outputPath === undefined ? [`${distribution}.tar.gz`, `${distribution}-*.whl`, '.gitignore'].map((file) => paths.fileset(folder, file)) : [paths.fileset(outputPath)],
                                                   metadata: { help: { command: 'uv build --help', example: { args: ['--wheel'] } } },
                                               } satisfies TargetConfiguration,
                                           },
@@ -502,7 +501,7 @@ const plugin = createPlugin({
                 [...members.filter((other) => other.lock !== member.lock && !member.siblings.has(other.root)).map(Struct.get('root')), ...configRoots.filter((at) => at !== member.workspaceRoot), ...generated].filter((at) => at !== member.root && paths.isContained(posix.relative(member.root, at))),
             );
             const outside = new Set(excluded);
-            const excludedInputs = excluded.map((at) => `!${input(at, '**', '*')}`);
+            const excludedInputs = excluded.map((at) => `!${paths.fileset(at, '**', '*')}`);
             const steps = member.steps.filter((step) => step.applies(hits, outside));
             const tasks = Record.filter(member.tasks, (task) => task.applies(hits, outside));
             const checkSteps = [
@@ -518,7 +517,7 @@ const plugin = createPlugin({
                 ...(Option.isSome(member.pixi) && { cacheCommands: [Array.make('pixi', 'clean', '--manifest-path', member.pixi.value.manifest)] }),
                 ...(cachePatterns.length > 0 && { cachePatterns }),
             };
-            const linked = member.dependencyRoots.filter((at) => memberRoots.has(at)).map((at) => `directory:${escapeGlob(at)}`);
+            const linked = member.dependencyRoots.filter((at) => memberRoots.has(at)).map(paths.projectAt);
             return {
                 lock: member.lock,
                 root: member.root,

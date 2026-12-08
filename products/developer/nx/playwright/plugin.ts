@@ -93,7 +93,7 @@ const plugin = createPlugin({
                       }));
                       const testDirs = Array.dedupe(suites.map(Struct.get('testDir')).filter(paths.isContained));
                       const scanned = testDirs.map((dir) => posix.join(escapeGlob(dir), '**/*'));
-                      const outsideTestDirs = testDirs.filter((dir) => !isUnder(dir, home)).map((dir) => posix.join('{workspaceRoot}', escapeGlob(dir), '**/*'));
+                      const outsideTestDirs = testDirs.filter((dir) => !isUnder(dir, home)).map((dir) => paths.fileset(dir, '**/*'));
                       const reported = Array.dedupe(resolved.reported.map(relativize).filter(paths.isContained));
                       const to = posix.relative(home, resolvedOutput ?? home);
                       const resolvedFolders = resolvedOutput === undefined ? [] : ['test-results', ...resolved.routes].map((leaf) => posix.join(resolvedOutput, leaf));
@@ -135,7 +135,7 @@ const plugin = createPlugin({
                                             },
                                             dependsOn: sharedDependsOn,
                                             cache: true,
-                                            inputs: [...sharedInputs, ...[...packedFiles.difference(testedFiles)].map((at) => `!${posix.join('{workspaceRoot}', escapeGlob(at))}`)],
+                                            inputs: [...sharedInputs, ...[...packedFiles.difference(testedFiles)].map((at) => `!${paths.fileset(at)}`)],
                                             outputs: Array.dedupe([...outputFolders, ...(resolvedOutput === undefined ? tested.map(Struct.get('outputDir')).filter(paths.isContained).map(escapeGlob) : []), ...reported.filter(apart).map(escapeGlob)]).map((at) => posix.join('{workspaceRoot}', at)),
                                             metadata: {
                                                 description: `Runs every Playwright project a run without --project selects and ${packName} does not run, with the projects each depends on and its teardown, after builds of dependencies and once each reused webServer task is ready`,
@@ -154,13 +154,13 @@ const plugin = createPlugin({
                                             options: { command: command(packed, '--reporter=list'), cwd: home },
                                             dependsOn: sharedDependsOn,
                                             cache: true,
-                                            inputs: [...sharedInputs, platformInput, ...[...testedFiles.difference(packedFiles)].map((at) => `!${posix.join('{workspaceRoot}', escapeGlob(at))}`)],
+                                            inputs: [...sharedInputs, platformInput, ...[...testedFiles.difference(packedFiles)].map((at) => `!${paths.fileset(at)}`)],
                                             outputs: Array.dedupe(
                                                 suites
                                                     .filter(({ name }) => reached.has(name))
                                                     .map(Struct.get('outputDir'))
                                                     .filter(paths.isContained)
-                                                    .map((outputDir) => posix.join('{workspaceRoot}', escapeGlob(outputDir))),
+                                                    .map((outputDir) => paths.fileset(outputDir)),
                                             ),
                                             metadata: {
                                                 description: `Writes files of Playwright projects ${packed.map(({ name }) => name).join(', ')} into their outputDir, which playwright test empties first, with the projects each depends on and its teardown`,

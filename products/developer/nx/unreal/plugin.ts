@@ -103,7 +103,7 @@ const plugin = createPlugin({
                         const output = resolved === '.' ? posix.join(root, 'Saved') : resolved;
                         const sourceInput = input(root);
                         const released = String.isNonEmpty(manifest.VersionName ?? '');
-                        const inputs = [sourceInput, `^${sourceInput}`, platformInput, ...Descriptor.$match(descriptor, { Project: () => [], Plugin: () => [posix.join('{workspaceRoot}', escapeGlob(root), '**/*')] })];
+                        const inputs = [sourceInput, `^${sourceInput}`, platformInput, ...Descriptor.$match(descriptor, { Project: () => [], Plugin: () => [paths.fileset(root, '**/*')] })];
                         const cached = { cache: true, inputs, ...(installs.length > 0 && { dependsOn: [{ projects: installs, target: install }] }) };
                         const editor = { descriptor: file, hosts: loaders.map(Struct.get('file')), ...(digests.length > 0 && { engineIdentity: digests.join(':') }) };
                         const packaging = { ...editor, dependencies: Array.dedupe(dependencies.filter(({ referenced }) => referenced).map(({ used }) => used.file)).toSorted() };
@@ -117,12 +117,12 @@ const plugin = createPlugin({
                                     row('build', {
                                         ...cached,
                                         outputs: [
-                                            posix.join(root, 'Binaries'),
+                                            paths.fileset(root, 'Binaries'),
                                             ...folders(manifest)
                                                 .map((folder) => posix.join(root, folder))
                                                 .filter(paths.isContained)
-                                                .map((folder) => posix.join(escapeGlob(folder), '**', 'Binaries')),
-                                        ].map((folder) => posix.join('{workspaceRoot}', folder)),
+                                                .map((folder) => paths.fileset(folder, '**', 'Binaries')),
+                                        ],
                                         options: { ...editor, arguments: ['Development'] },
                                         metadata: { description: `Runs build of ${base} through UnrealBuildTool` },
                                     }),
@@ -162,10 +162,10 @@ const plugin = createPlugin({
                                     row('build', {
                                         ...cached,
                                         outputs: [
-                                            posix.join('{workspaceRoot}', output, 'package'),
+                                            paths.fileset(output, 'package'),
                                             ...Record.keys(manifest.nx.packages)
                                                 .toSorted()
-                                                .map((folder) => posix.join('{workspaceRoot}', escapeGlob(posix.join(root, normalizePath(folder))), '*')),
+                                                .map((folder) => paths.fileset(posix.join(root, normalizePath(folder)), '*')),
                                         ],
                                         options: { ...packaging, package: posix.join(output, 'package') },
                                         metadata: { description: `Runs build of ${base} through AutomationTool BuildPlugin -StrictIncludes` },
@@ -180,7 +180,7 @@ const plugin = createPlugin({
                                         ...cached,
                                         inputs: [...inputs, ...loaders.map((loader) => ({ input: input(loader.root), projects: loader.name }))],
                                         dependsOn: [install],
-                                        outputs: [posix.join('{workspaceRoot}', output, 'report')],
+                                        outputs: [paths.fileset(output, 'report')],
                                         options: { ...editor, arguments: ['Development'], report: posix.join(output, 'report') },
                                         metadata: { description: `Runs test of ${base} through UnrealEditor-Cmd Automation RunTests` },
                                     }),
@@ -189,7 +189,7 @@ const plugin = createPlugin({
                                         {
                                             ...cached,
                                             dependsOn: [build],
-                                            outputs: [posix.join('{workspaceRoot}', output, 'archive')],
+                                            outputs: [paths.fileset(output, 'archive')],
                                             options: { ...packaging, builds: posix.join(output, 'package'), archive: posix.join(output, 'archive') },
                                             metadata: { description: `Runs pack of ${base} through Fab store checks and per-engine zip archives` },
                                         },

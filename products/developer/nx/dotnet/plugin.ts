@@ -242,7 +242,7 @@ const plugin = createPlugin({
                         unreleased: Graph.mutate(references, (mutable) => {
                             Graph.filterEdges(mutable, ({ released }) => !released);
                         }),
-                        replay: paths.isContained(analyzer) ? [{ fileset: posix.join('{workspaceRoot}', escapeGlob(analyzer), '*.{dll,json}'), includeIgnored: true }, posix.join('{workspaceRoot}', escapeGlob(posix.dirname(analyzer)), '**/*.cs')] : [],
+                        replay: paths.isContained(analyzer) ? [{ fileset: paths.fileset(analyzer, '*.{dll,json}'), includeIgnored: true }, paths.fileset(posix.dirname(analyzer), '**/*.cs')] : [],
                         evaluated: report.evaluated,
                         absent: probed.filter((at) => !tracked.has(at)),
                         environment: Array.dedupe(['PATH', 'DOTNET_ROOT', 'DOTNET_MULTILEVEL_LOOKUP', 'NX_DOTNET_REQUIRE_PROJECT_GRAPH', ...report.variables]),
@@ -262,7 +262,7 @@ const plugin = createPlugin({
                             onDefined: ({ members, inputs, upgrade }) => {
                                 const root = posix.dirname(file);
                                 const solution = posix.basename(file);
-                                const declared = Array.dedupe([file, ...inputs, ...members]).map((at) => posix.join('{workspaceRoot}', escapeGlob(at)));
+                                const declared = Array.dedupe([file, ...inputs, ...members]).map((at) => paths.fileset(at));
                                 const move = ['dotnet', normalizePath(relative(join(context.workspaceRoot, root), ANALYZER)), 'upgrade', solution] as const;
                                 return {
                                     projects: {
@@ -283,7 +283,7 @@ const plugin = createPlugin({
                                                 },
                                                 context.upgrade('dotnet', {
                                                     options: { cwd: root, commands: [{ apply: move, preview: [...move, '--dry-run'], env: ENVIRONMENT }, { apply: ['dotnet', 'restore', solution, '--force-evaluate', '-p:RestoreLockedMode=false'] }] },
-                                                    inputs: Array.dedupe([...declared, ...upgrade.map((at) => posix.join('{workspaceRoot}', escapeGlob(at)))]),
+                                                    inputs: Array.dedupe([...declared, ...upgrade.map((at) => paths.fileset(at))]),
                                                     description: `Moves central package versions of ${solution} to the newest releases their ranges and consuming frameworks allow, then updates lock files`,
                                                 }),
                                             ],
@@ -316,7 +316,7 @@ const plugin = createPlugin({
                             ...Array.dedupe(node.runtime)
                                 .filter((runtime) => runtime !== 'dotnet --version')
                                 .map((runtime) => ({ runtime })),
-                            ...Array.dedupe(files).map((input) => posix.join('{workspaceRoot}', escapeGlob(input))),
+                            ...Array.dedupe(files).map((input) => paths.fileset(input)),
                         ];
                         const configure = (settings: (mode: Node['evaluated']) => object) => ({
                             options: settings(node.evaluated),

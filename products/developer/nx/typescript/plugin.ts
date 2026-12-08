@@ -91,7 +91,7 @@ const dedupeInputs = (inputs: NonNullable<TargetConfiguration['inputs']>): NonNu
 };
 
 const tscInputs = (program: { readonly sources: readonly string[]; readonly ignored: readonly string[] }, upstreamManifest: string): NonNullable<TargetConfiguration['inputs']> => [
-    ...Array.difference(program.sources, Array.fromNullishOr(getRootTsConfigFileName())).map((at) => (program.ignored.includes(at) ? { fileset: posix.join('{workspaceRoot}', at), includeIgnored: true } : posix.join('{workspaceRoot}', at))),
+    ...Array.difference(program.sources, Array.fromNullishOr(getRootTsConfigFileName())).map((at) => (program.ignored.includes(at) ? { fileset: paths.fileset(at), includeIgnored: true } : paths.fileset(at))),
     upstreamManifest,
     { dependentTasksOutputFiles: '**/*.{d.ts,d.cts,d.mts}', transitive: true },
 ];
@@ -118,7 +118,7 @@ const readCloudflareTarget = (file: string, { workspaceRoot, exec, relativize }:
                     command: typed ? 'cf workers types --include-runtime=false' : 'cf workers types',
                     options: { cwd: posix.dirname(file) },
                     cache: true,
-                    inputs: [...Array.cartesianWith(['{workspaceRoot}'], sources, posix.join), { externalDependencies: ['cf'] }],
+                    inputs: [...sources.map((source) => paths.fileset(source)), { externalDependencies: ['cf'] }],
                     outputs: ['{projectRoot}/.cloudflare/types'],
                     metadata: {
                         description: typed ? 'Generates Worker binding types, runtime types coming from @cloudflare/workers-types' : 'Generates Worker binding and runtime types',
@@ -346,7 +346,7 @@ const plugin = createPlugin({
             denyWarnings: chain.find((entry) => entry.denyWarnings !== undefined)?.denyWarnings ?? false,
             maxWarnings: chain.find((entry) => entry.maxWarnings !== undefined)?.maxWarnings,
         }));
-        const catalogInputs = (getCatalogManager(workspaceRoot)?.getCatalogDefinitionFilePaths() ?? []).map((file) => (file === MANIFEST ? { json: posix.join('{workspaceRoot}', file), fields: ['catalog', 'catalogs', 'workspaces'] } : posix.join('{workspaceRoot}', file)));
+        const catalogInputs = (getCatalogManager(workspaceRoot)?.getCatalogDefinitionFilePaths() ?? []).map((file) => (file === MANIFEST ? { json: paths.fileset(file), fields: ['catalog', 'catalogs', 'workspaces'] } : paths.fileset(file)));
         const namedInputs = context.nxJsonConfiguration.namedInputs ?? {};
         const upstreamManifest = 'manifest' in namedInputs ? '^manifest' : `^{projectRoot}/${MANIFEST}`;
         const compilerDeps = [context.options.compiler, ...context.options.patches];
@@ -386,7 +386,7 @@ const plugin = createPlugin({
                                     ...(nestedProjectRoots.length > 0 && { nestedProjectRoots }),
                                     ...(root === '.' && { lintFilePatterns: unowned }),
                                 },
-                                inputs: [...Array.cartesianWith(['{workspaceRoot}'], [...(root === '.' ? unowned : []), ...configFiles], posix.join), ...(root === '.' ? [] : [posix.join('{projectRoot}', SCRIPTS)]), { externalDependencies: Array.dedupe(['oxlint', ...backends, ...held.flatMap(Struct.get('named'))]) }],
+                                inputs: [...[...(root === '.' ? unowned : []), ...configFiles].map((at) => paths.fileset(at)), ...(root === '.' ? [] : [posix.join('{projectRoot}', SCRIPTS)]), { externalDependencies: Array.dedupe(['oxlint', ...backends, ...held.flatMap(Struct.get('named'))]) }],
                                 configFiles,
                                 installed: [manifest],
                                 help,
@@ -450,7 +450,7 @@ const plugin = createPlugin({
                                               dependsOn: [...depends, ...(publint === undefined ? [] : [`${targetName('build')}{,--*}`])],
                                               cache: true,
                                               inputs: dedupeInputs([...inputs, ...(emitting ? [] : [{ externalDependencies: [...compilerDeps] }]), ...Option.toArray(linted).flatMap(Struct.get('inputs')), ...(publint === undefined ? [] : [...packInputs, { externalDependencies: ['publint'] }])]),
-                                              ...(!emitting && program.informed.length > 0 && { outputs: program.informed.map((at) => posix.join('{workspaceRoot}', at)) }),
+                                              ...(!emitting && program.informed.length > 0 && { outputs: program.informed.map((at) => paths.fileset(at)) }),
                                               ...(!emitting && synced),
                                               metadata: {
                                                   technologies: ['typescript', ...linted.pipe(Option.as('oxlint'), Option.toArray), ...(publint === undefined ? [] : ['publint'])],
@@ -521,7 +521,7 @@ const plugin = createPlugin({
                                     return {
                                         file: config,
                                         installed: Array.fromNullishOr(paths.findManifest('jscpd', join(workspaceRoot, MANIFEST))),
-                                        inputs: [posix.join('{workspaceRoot}', pattern ?? '**/*'), ...Array.cartesianWith(['!{workspaceRoot}'], ignore, posix.join), posix.join('{workspaceRoot}', config), { runtime: 'jscpd --version' }],
+                                        inputs: [posix.join('{workspaceRoot}', pattern ?? '**/*'), ...Array.cartesianWith(['!{workspaceRoot}'], ignore, posix.join), paths.fileset(config), { runtime: 'jscpd --version' }],
                                     };
                                 }),
                             ),
@@ -598,14 +598,14 @@ const plugin = createPlugin({
                                                   ...Option.toArray(knip).flatMap((found) => [
                                                       posix.join('{workspaceRoot}', '**/*.{js,mjs,cjs,jsx,ts,tsx,mts,cts,json,jsonc,json5}'),
                                                       ...found.inputs,
-                                                      ...Array.fromNullishOr(context.options.knipConfig).map((config) => posix.join('{workspaceRoot}', config)),
-                                                      posix.join('{workspaceRoot}', getLockFileName(manager)),
+                                                      ...Array.fromNullishOr(context.options.knipConfig).map((config) => paths.fileset(config)),
+                                                      paths.fileset(getLockFileName(manager)),
                                                       { externalDependencies: ['knip'] },
                                                   ]),
                                               ]),
                                               ...noEmit.pipe(
                                                   Option.filter(({ informed }) => informed.length > 0),
-                                                  Option.map(({ informed }) => ({ outputs: informed.map((at) => posix.join('{workspaceRoot}', at)) })),
+                                                  Option.map(({ informed }) => ({ outputs: informed.map((at) => paths.fileset(at)) })),
                                                   Option.getOrUndefined,
                                               ),
                                               ...(Option.isSome(noEmit) && synced),
@@ -714,7 +714,7 @@ const plugin = createPlugin({
                                               dependsOn: ['codegen{,--*}', `${targetName('build')}{,--*}`],
                                               cache: true,
                                               inputs: packInputs,
-                                              outputs: [posix.join('{workspaceRoot}', escapeGlob(context.options.outputPath === undefined ? root : resolveOutput(context.options.outputPath, root)), '*.tgz')],
+                                              outputs: [paths.fileset(context.options.outputPath === undefined ? root : resolveOutput(context.options.outputPath, root), '*.tgz')],
                                               metadata: { description: 'Packs the package tarball', help: { command: `${manager} pack --help`, example: { args: ['--json'] } } },
                                           } satisfies TargetConfiguration,
                                       },

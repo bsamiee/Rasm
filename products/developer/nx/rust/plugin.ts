@@ -100,8 +100,6 @@ const Environment = Config.all(Record.map(ENVIRONMENT_VARS, (name) => Config.opt
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const workspacePath = (at: string) => posix.join('{workspaceRoot}', escapeGlob(at));
-
 const isForeignProject = (entry: string) => !CARGO_PACKAGE_NAME.test(entry) && !NX_PROJECT_PATTERN.test(entry);
 
 const uplifts = ({ kind, crate_types }: { readonly kind: readonly string[]; readonly crate_types: readonly string[] }) => Equal.equals(kind, crate_types);
@@ -192,7 +190,7 @@ const plugin = createPlugin({
                             credential: registry === undefined ? 'CARGO_REGISTRY_TOKEN' : `CARGO_REGISTRIES_${String.kebabToSnake(registry).toUpperCase()}_TOKEN`,
                             publishable: versioned && crate.publish?.length !== 0,
                             installable: kinds.has('bin') && versioned,
-                            read: folders.includes(root) ? ['{projectRoot}/**/*'] : [posix.join('{projectRoot}', MANIFEST), ...folders.map((folder) => posix.join(workspacePath(folder), '**/*')), ...Array.fromNullishOr(crate.readme).map((at) => workspacePath(posix.join(root, at)))],
+                            read: folders.includes(root) ? ['{projectRoot}/**/*'] : [posix.join('{projectRoot}', MANIFEST), ...folders.map((folder) => paths.fileset(folder, '**/*')), ...Array.fromNullishOr(crate.readme).map((at) => paths.fileset(posix.join(root, at)))],
                             selected: { cwd, packages: { [crate.name]: root }, ...(unification === 'selected' && { batchGroup: crate.name }), ...Struct.pick(options, ['moduleFilesEnvPrefix']) },
                         };
                     });
@@ -227,7 +225,7 @@ const plugin = createPlugin({
                             const [owned, others] = Array.partition(crates.filter((crate) => crate.root === folder).flatMap(Struct.get('targets')), (target) => (uplifts(target) && !target.kind.includes('bin') ? Result.succeed : Result.fail)(posix.dirname(target.src_path)));
                             const included = Array.isReadonlyArrayNonEmpty(owned) ? Array.dedupe(owned) : [folder];
                             const excluded = Array.difference(Array.dedupe([...others, ...roots.filter((held) => folder !== '.' && paths.ancestors(held).includes(folder))]), included);
-                            return [...included.map((held) => posix.join(workspacePath(held), '**/*')), ...excluded.map((held) => `!${posix.join(workspacePath(held), '**/*')}`)];
+                            return [...included.map((held) => paths.fileset(held, '**/*')), ...excluded.map((held) => `!${paths.fileset(held, '**/*')}`)];
                         });
                     const dylint = libraries.length > 0 && process.platform !== 'win32';
                     const templates = yield* Effect.forEach(
@@ -241,7 +239,7 @@ const plugin = createPlugin({
                         ([{ folder, target }, type]) => run(['rustc', '--print', 'file-names', '--crate-type', type, '--crate-name', '___', '--target', target, '-'], { cwd: directory }).pipe(Effect.map(({ stdout }) => ({ folder, type, file: stdout.trim() }))),
                         { concurrency: 'unbounded' },
                     );
-                    const outputs = (products: readonly { readonly folder: readonly string[]; readonly file: string }[], name: string) => Array.cartesianWith(artifacts, products, (artifact, { folder, file }) => workspacePath(posix.join(artifact, ...folder, name, file)));
+                    const outputs = (products: readonly { readonly folder: readonly string[]; readonly file: string }[], name: string) => Array.cartesianWith(artifacts, products, (artifact, { folder, file }) => paths.fileset(posix.join(artifact, ...folder, name, file)));
                     const cargoTarget = (help: string, cargoOptions: cargo, extra: Partial<TargetConfiguration> = {}): TargetConfiguration => ({
                         executor: executor('cargo'),
                         options: cargoOptions,
@@ -249,13 +247,13 @@ const plugin = createPlugin({
                         metadata: { help: { command: `cargo ${help} --help`, example: { args: ['--verbose'] } } },
                         ...extra,
                     });
-                    const graphInputs = [...Array.dedupe([...crates.map(Struct.get('manifest_path')), manifest]), lock, ...configs].map(workspacePath);
-                    const rustSources = roots.map((root) => posix.join(workspacePath(root), '**/*.rs'));
+                    const graphInputs = [...Array.dedupe([...crates.map(Struct.get('manifest_path')), manifest]), lock, ...configs].map((at) => paths.fileset(at));
+                    const rustSources = roots.map((root) => paths.fileset(root, '**/*.rs'));
                     const shear = ['cargo', 'shear', '--locked', '--deny-warnings', ...crates.flatMap(({ name }) => ['--package', name])] as const;
                     const lintInputs = [{ env: 'CLIPPY_CONF_DIR' }, ...(dylint ? [...libraries, { env: 'DYLINT_RUSTFLAGS' }, { runtime: 'cargo dylint --version' }] : [])];
                     const buildCache = artifacts.length > 0 ? { cache: true } : {};
                     const namedInputs = [
-                        ...Array.dedupe([lock, manifest, ...(unification === 'workspace' ? crates.map(Struct.get('manifest_path')) : []), ...configs]).map(workspacePath),
+                        ...Array.dedupe([lock, manifest, ...(unification === 'workspace' ? crates.map(Struct.get('manifest_path')) : []), ...configs]).map((at) => paths.fileset(at)),
                         { runtime: 'rustc -vV' },
                         ...Array.dedupe([
                             ENVIRONMENT_VARS.toolchain,
@@ -293,7 +291,7 @@ const plugin = createPlugin({
                                           cache: true,
                                           executor: nxExecutor('run'),
                                           options: { cwd, commands: [...(deny.length > 0 ? [['cargo', 'deny', '--locked', '--workspace', 'check', '--deny', 'warnings', 'bans', 'licenses', 'sources']] : []), ...(sheared ? [[...shear]] : [])], parallel: true },
-                                          inputs: [...graphInputs, ...deny.map(workspacePath), ...(deny.length > 0 ? [{ runtime: 'cargo deny --version' }] : []), ...(sheared ? [...rustSources, { runtime: 'cargo shear --version' }] : [])],
+                                          inputs: [...graphInputs, ...deny.map((at) => paths.fileset(at)), ...(deny.length > 0 ? [{ runtime: 'cargo deny --version' }] : []), ...(sheared ? [...rustSources, { runtime: 'cargo shear --version' }] : [])],
                                           ...(deny.length > 0 && { configurations: { advisories: { commands: [['cargo', 'deny', '--locked', '--workspace', 'check', '--deny', 'warnings', 'advisories']] } } }),
                                           metadata: { help: deny.length > 0 ? { command: 'cargo deny check --help', example: { args: ['--show-stats'] } } : { command: 'cargo shear --help', example: { args: ['--expand'] } } },
                                       } satisfies TargetConfiguration,
@@ -343,15 +341,15 @@ const plugin = createPlugin({
                                     const tested = crate.targets.some(Struct.get('test'));
                                     const doctested = crate.targets.some(Struct.get('doctest'));
                                     const nextested = nextest.length > 0 && tested;
-                                    const packed = versioned && linked.every((other) => other.publish?.length !== 0) ? artifacts.map((artifact) => workspacePath(posix.join(artifact, 'package', `${name}-${version}.crate`))) : [];
-                                    const inputs = [...SOURCES, ...Array.take(nearest(CONFIGS.clippy, clippyDirs[0] ?? root), 1).map(workspacePath), ...lintInputs];
+                                    const packed = versioned && linked.every((other) => other.publish?.length !== 0) ? artifacts.map((artifact) => paths.fileset(posix.join(artifact, 'package', `${name}-${version}.crate`))) : [];
+                                    const inputs = [...SOURCES, ...Array.take(nearest(CONFIGS.clippy, clippyDirs[0] ?? root), 1).map((at) => paths.fileset(at)), ...lintInputs];
                                     return [
                                         root,
                                         {
                                             name: String.kebabToSnake(name),
                                             ...(nx.platforms.length > 0 && { metadata: { platforms: nx.platforms } }),
                                             namedInputs: { default: [...(getNamedInputs(join(workspaceRoot, root), context)['default'] ?? crate.read), ...namedInputs] },
-                                            implicitDependencies: [...nx.implicitDependencies.filter(Predicate.not(isForeignProject)), ...Array.dedupe(crate.pathDependencies.filter((at) => known.has(at))).map((at) => `directory:${escapeGlob(at)}`)],
+                                            implicitDependencies: [...nx.implicitDependencies.filter(Predicate.not(isForeignProject)), ...Array.dedupe(crate.pathDependencies.filter((at) => known.has(at))).map(paths.projectAt)],
                                             ...(versioned && { release: { version: { versionActionsOptions: { workspace: manifest, lock, ...(registry !== undefined && { registry }) } } } }),
                                             ...(nx.tags.length > 0 && { tags: [...nx.tags] }),
                                             clean:
@@ -401,7 +399,7 @@ const plugin = createPlugin({
                                                                                         )
                                                                                       : [{ args: nextest.length > 0 ? Array.make('test', '--doc', '--locked') : Array.make('test', '--locked') }],
                                                                               },
-                                                                              { cache: true, inputs: [...SOURCES, ...(nextested ? [...nextest.map(workspacePath), { env: 'NEXTEST_PROFILE' }, { runtime: 'cargo nextest --version' }] : [])] },
+                                                                              { cache: true, inputs: [...SOURCES, ...(nextested ? [...nextest.map((at) => paths.fileset(at)), { env: 'NEXTEST_PROFILE' }, { runtime: 'cargo nextest --version' }] : [])] },
                                                                           ),
                                                                       },
                                                                   ]

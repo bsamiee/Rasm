@@ -139,13 +139,11 @@ const plugin = createPlugin({
                                       const providers = Array.dedupe(group.flatMap(Struct.get('providers')));
                                       const sharedInputs = Array.dedupe([
                                           'default',
-                                          ...[
-                                              ...group
-                                                  .flatMap(({ home, benchHome }) => [home, benchHome])
-                                                  .filter((home) => home !== root && paths.isContained(home))
-                                                  .map((home) => posix.join(escapeGlob(home), '**/*')),
-                                              ...triggers,
-                                          ].map((at) => posix.join('{workspaceRoot}', at)),
+                                          ...group
+                                              .flatMap(({ home, benchHome }) => [home, benchHome])
+                                              .filter((home) => home !== root && paths.isContained(home))
+                                              .map((home) => paths.fileset(home, '**/*')),
+                                          ...triggers.map((trigger) => posix.join('{workspaceRoot}', trigger)),
                                           ...configInput.inputs,
                                           platformInput,
                                           { env: 'NODE_ENV' },
@@ -168,7 +166,7 @@ const plugin = createPlugin({
                                                           dependsOn: [...configInput.dependsOn],
                                                           cache: true,
                                                           inputs: sharedInputs,
-                                                          outputs: written.filter((at) => Array.isReadonlyArrayEmpty(Array.intersection(written, paths.ancestors(at)))).map((at) => posix.join('{workspaceRoot}', escapeGlob(at))),
+                                                          outputs: written.filter((at) => Array.isReadonlyArrayEmpty(Array.intersection(written, paths.ancestors(at)))).map((at) => paths.fileset(at)),
                                                           metadata: { help: { command: `${exec()} vitest run --help`, example: { args: ['--reporter', 'verbose'] } } },
                                                       },
                                                   },
