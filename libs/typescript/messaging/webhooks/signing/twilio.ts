@@ -1,3 +1,4 @@
+import { Content } from '@rasm/http/content';
 import { HttpSecurityError } from '@rasm/http/errors';
 import { Array, Cause, Data, Effect, Equivalence, Option, Order, Predicate, type Redacted, Result, String } from 'effect';
 import { Digest, Mac } from 'effect/crypto';
@@ -43,7 +44,7 @@ class TwilioSignature extends Data.Class<{ readonly algorithm: Mac.Algorithm }> 
                     HttpClientRequest.toUrl,
                     Effect.fromOption(() => new Cause.IllegalArgumentError(`url: ${request.url} is no absolute URL to sign`)),
                 ),
-                Scheme.bodyOf(request),
+                Content.bytes(request.body),
             ]);
             const { data, digest } = yield* Effect.fromResult(prepareMessage({ method: request.method, url, headers: request.headers, body }));
             yield* verifyBodyDigest(keys[0], body, digest);

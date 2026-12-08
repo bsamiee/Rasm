@@ -18,6 +18,7 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./content": "./content.ts",
         "./errors": "./errors.ts",
         "./event-source": "./event-source.ts",
         "./message-signature": "./message-signature.ts",
@@ -33,6 +34,7 @@
             "#/*": "./dist/*.js"
         },
         "exports": {
+            "./content": "./dist/content.js",
             "./errors": "./dist/errors.js",
             "./event-source": "./dist/event-source.js",
             "./message-signature": "./dist/message-signature.js",

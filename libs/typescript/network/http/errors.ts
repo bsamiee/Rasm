@@ -1,4 +1,4 @@
-import { Effect, ErrorReporter, type LogLevel, Record, Schema, String, Struct } from 'effect';
+import { Array, DateTime, Duration, Effect, ErrorReporter, type LogLevel, Option, Record, Schema, String, Struct } from 'effect';
 import { HttpServerRespondable, type HttpStatus } from 'effect/http';
 import { Problem } from '#/problem';
 
@@ -28,6 +28,16 @@ class HttpSecurityError
     // --- [CONSTRUCTORS]
 
     static readonly of = (reason: HttpSecurityError['reason'], subject: string, cause?: unknown) => HttpSecurityError.make({ reason, subject, ...(cause === undefined ? {} : { cause }), message: [subject, 'refused', String.toLowerCase(reason._tag), ...Record.values(Struct.omit(reason, ['_tag']))].join(' ') });
+
+    // --- [FRESHNESS]
+
+    static readonly rejectStale = (subject: string, tolerance: Duration.Duration, { issued, expires = Option.none() }: { readonly issued: Option.Option<DateTime.Utc>; readonly expires?: Option.Option<DateTime.Utc> }) =>
+        Effect.flatMap(DateTime.now, (now) =>
+            Array.findFirst([...Option.toArray(issued).map((at) => at.pipe(DateTime.distance(now), Duration.abs)), ...Option.toArray(expires).map(DateTime.distance(now))], Duration.isGreaterThan(tolerance)).pipe(
+                Option.map((skew) => HttpSecurityError.of({ _tag: 'Stale', skew }, subject)),
+                Effect.transposeOption,
+            ),
+        );
 
     // --- [REPORTING]
 

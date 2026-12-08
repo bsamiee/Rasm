@@ -1,12 +1,12 @@
 import { METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES, METRIC_MESSAGING_PROCESS_DURATION } from '@opentelemetry/semantic-conventions/incubating';
 import { HttpBinding } from '@rasm/cloudevents/binding/http';
-import type { HttpSecurityError } from '@rasm/http/errors';
+import { HttpSecurityError } from '@rasm/http/errors';
 import { Egress } from '@rasm/http/policy/egress';
 import { Array, type Duration, Effect, Function, type Layer, Number, Option, Order, Predicate, Result, Schema, type Scope, String, type Types } from 'effect';
 import { type CryptoError, Digest } from 'effect/crypto';
 import { Headers, HttpEffect, type HttpMiddleware, HttpRouter, type HttpServerError, HttpServerRequest, HttpServerResponse, Url } from 'effect/http';
 import { Delivery } from '#/delivery';
-import { Endpoint } from '#/endpoint';
+import type { Endpoint } from '#/endpoint';
 import { WebhookError } from '#/errors';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -144,7 +144,7 @@ class Receiver<S extends Schema.Top = Schema.Top, E = never, R = never> {
                 const body = new Uint8Array(yield* Effect.provideService(request.arrayBuffer, HttpServerRequest.MaxBodySize, this.endpoint.maxBodySize));
                 const verified = yield* this.#config.verifySignature(request);
                 const event = yield* this.endpoint.decode(body);
-                yield* this.endpoint.timestampOf(event).pipe(Endpoint.rejectStale(this.endpoint.tolerance, 'event'));
+                yield* HttpSecurityError.rejectStale('event', this.endpoint.tolerance, { issued: this.endpoint.timestampOf(event) });
                 const id = yield* Option.fromUndefinedOr(verified.parameters.nonce).pipe(
                     Option.filter(String.isNonEmpty),
                     Option.orElse(() => this.endpoint.deliveryIdOf(event)),

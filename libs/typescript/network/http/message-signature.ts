@@ -3,6 +3,7 @@ import { CryptoError, Digest, KeyFormat, Mac, Signature } from 'effect/crypto';
 import { Headers, type HttpClientError, HttpClientRequest, type HttpClientResponse, type HttpServerError, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { component, componentIdentity, createSignature, isSignatureError, type MessageDescriptor, type RequestDescriptor, type SignatureError, type SignatureFields, type VerifiedSignature, verifySignature } from 'http-message-sig';
 import { isValidKeyStr, parseDictionary, serializeDictionary } from 'structured-headers';
+import { Content } from '#/content';
 import { HttpSecurityError } from '#/errors';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -133,11 +134,7 @@ class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: 
                 Option.map((algorithm) =>
                     Effect.all([
                         Effect.fromOption(Option.fromUndefinedOr(keys.find((key) => key.digest !== undefined)?.digest), () => new Cause.IllegalArgumentError('content-digest: key was loaded with no digest service')),
-                        Match.value(message.body).pipe(
-                            Match.tag('Uint8Array', ({ body }) => Effect.succeed(body)),
-                            Match.tag('Empty', () => Effect.succeed(new Uint8Array())),
-                            Match.orElse(({ _tag }) => new Cause.IllegalArgumentError(`content-digest: ${_tag} body holds no bytes to digest`)),
-                        ),
+                        Content.bytes(message.body),
                     ]).pipe(
                         Effect.flatMap(([digest, body]) => digest(body)),
                         Effect.map((bytes) => serializeDictionary({ [algorithm]: new Uint8Array(bytes) })),
@@ -180,9 +177,7 @@ class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: 
     ): Effect.Effect<Pick<VerifiedSignature, 'label' | 'components' | 'parameters'>, CryptoError.CryptoError | HttpSecurityError | HttpServerError.HttpServerError | HttpClientError.HttpClientError> {
         return Effect.gen({ self: this }, function* () {
             yield* Effect.fromOption(Headers.get(message.headers, 'signature'), () => unsigned('signature'));
-            const now = yield* DateTime.now;
-            const nowSeconds = DateTime.toEpochSeconds(now);
-            const toleranceSeconds = Math.max(0, Math.floor(Duration.toSeconds(tolerance)));
+            const nowSeconds = DateTime.toEpochSeconds(yield* DateTime.now);
             const descriptor: MessageDescriptor = HttpServerRequest.TypeId in message ? requestOf(message) : { kind: 'response', status: message.status, fields: fieldsOf(message.headers), request: requestOf(message.request) };
             const candidates = yield* dictionaryOf(message.headers, 'signature-input').pipe(
                 Effect.map((dictionary) =>
@@ -222,18 +217,7 @@ class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: 
                         ({ parameters }) => this.tag === undefined || parameters.tag === this.tag,
                         () => mismatch('signature'),
                     ),
-                    Effect.flatMap((signed) =>
-                        Option.match(Option.fromUndefinedOr(signed.parameters.created), {
-                            onNone: () => unsigned('signature'),
-                            onSome: (created) =>
-                                Option.firstSomeOf([Option.liftPredicate(created, (epoch) => Math.abs(nowSeconds - epoch) > toleranceSeconds), Option.liftPredicate(signed.parameters.expires ?? Number.POSITIVE_INFINITY, (epoch) => epoch < nowSeconds - toleranceSeconds)]).pipe(
-                                    Option.match({
-                                        onNone: () => Effect.succeed(signed),
-                                        onSome: (stale) => HttpSecurityError.of({ _tag: 'Stale', skew: now.pipe(DateTime.distance(DateTime.fromEpochSeconds(stale)), Duration.abs) }, 'signature'),
-                                    }),
-                                ),
-                        }),
-                    ),
+                    Effect.tap(({ parameters: { created, expires } }) => HttpSecurityError.rejectStale('signature', tolerance, { issued: Option.map(Option.fromUndefinedOr(created), DateTime.fromEpochSeconds), expires: Option.map(Option.fromUndefinedOr(expires), DateTime.fromEpochSeconds) })),
                     Effect.flatMap(Effect.fail),
                     Effect.catchTag('HttpSecurityError', Effect.succeed),
                 ),

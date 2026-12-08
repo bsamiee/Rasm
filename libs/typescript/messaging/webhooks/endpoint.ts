@@ -1,5 +1,5 @@
-import { HttpSecurityError } from '@rasm/http/errors';
-import { type Array, ByteSize, type Cause, Data, DateTime, Duration, Effect, Option, Result, Schema, type SchemaAST, SchemaGetter, SchemaIssue, String } from 'effect';
+import type { HttpSecurityError } from '@rasm/http/errors';
+import { type Array, ByteSize, type Cause, Data, type DateTime, Duration, Effect, Option, Result, Schema, type SchemaAST, SchemaGetter, SchemaIssue, String } from 'effect';
 import { type CryptoError, SecureRandom } from 'effect/crypto';
 import type { Headers, HttpClientRequest, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { MIMEType } from 'whatwg-mimetype';
@@ -63,19 +63,6 @@ class Endpoint<out P extends Protocol = Protocol, S extends Schema.Top = Schema.
                     }),
             ),
             Result.getOrThrow,
-        );
-
-    // --- [FRESHNESS]
-
-    static readonly rejectStale = (tolerance: Duration.Duration, subject: string) => (timestamp: Option.Option<DateTime.Utc>) =>
-        Effect.flatMap(DateTime.now, (now) =>
-            timestamp.pipe(
-                Option.map(DateTime.distance(now)),
-                Option.map(Duration.abs),
-                Option.filter(Duration.isGreaterThan(tolerance)),
-                Option.map((skew) => HttpSecurityError.of({ _tag: 'Stale', skew }, subject)),
-                Effect.transposeOption,
-            ),
         );
 
     // --- [OPERATIONS]
