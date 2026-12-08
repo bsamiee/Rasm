@@ -15,8 +15,6 @@ const BY_DISTANCE = Order.mapInput(Number.Order, (hit: { readonly distance: numb
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Distance = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
-
 class Sample extends Schema.Opaque<Sample>()(
     Schema.Struct({
         point: Point,
@@ -29,7 +27,7 @@ class Sample extends Schema.Opaque<Sample>()(
     }),
 ) {}
 
-class Closest extends Schema.Opaque<Closest>()(Schema.Struct({ ...Sample.fields, distance: Distance, offset: Distance })) {}
+class Closest extends Schema.Opaque<Closest>()(Schema.Struct({ ...Sample.fields, distance: Box.Extent, offset: Box.Extent })) {}
 
 class ContourMeasure {
     readonly index: number;

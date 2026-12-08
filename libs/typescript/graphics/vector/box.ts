@@ -14,9 +14,9 @@ const viewBoxText = ({ x, y, width, height }: { readonly x: number; readonly y: 
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const NonNegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
+const Extent = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 
-class Size extends Schema.Opaque<Size>()(Schema.Struct({ width: NonNegative, height: NonNegative })) {}
+class Size extends Schema.Opaque<Size>()(Schema.Struct({ width: Extent, height: Extent })) {}
 
 class Box extends Schema.Class<Box, { readonly brand: unique symbol }>('Box')({
     x: Schema.Finite,
@@ -25,6 +25,7 @@ class Box extends Schema.Class<Box, { readonly brand: unique symbol }>('Box')({
 }) {
     // --- [SCHEMAS]
 
+    static readonly Extent = Extent;
     static readonly Size = Size;
     static readonly ViewBox = Schema.String.check(Schema.isPattern(VIEW_BOX)).pipe(
         Schema.decodeTo(

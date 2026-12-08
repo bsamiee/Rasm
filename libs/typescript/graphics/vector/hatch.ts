@@ -6,10 +6,6 @@ import type { Region } from '#/region';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const DEGREE = Math.PI / 180;
-
-const ROUND_TRIP_DIGITS = Math.ceil(1 + Math.log10(2 / Number.Number.EPSILON));
-
 const LINE_BREAK = /\r\n|[\n\r]/u;
 
 const LEADING_ZERO = /^(?<sign>-?)0(?=\.)/u;
@@ -31,19 +27,6 @@ class Family extends Schema.Opaque<Family>()(
 
 const Numeral = Schema.NonEmptyString.pipe(Schema.decodeTo(Schema.Finite, SchemaTransformation.transform({ decode: Number.Number, encode: (value) => `${value}`.replace(LEADING_ZERO, '$<sign>') })));
 
-const Angle = Numeral.pipe(
-    Schema.decodeTo(
-        Schema.Finite,
-        SchemaTransformation.transform({
-            decode: (degrees) => degrees * DEGREE,
-            encode: (radians) =>
-                Array.range(1, ROUND_TRIP_DIGITS)
-                    .map((digits) => Number.Number((radians / DEGREE).toPrecision(digits)))
-                    .find((degrees) => degrees * DEGREE === radians) ?? radians / DEGREE,
-        }),
-    ),
-);
-
 const Line = Schema.String.pipe(
     Schema.decodeTo(
         Schema.Array(Schema.String),
@@ -56,7 +39,7 @@ const Line = Schema.String.pipe(
                     .join(', '),
         }),
     ),
-    Schema.decodeTo(Schema.TupleWithRest(Schema.Tuple([Angle, Numeral, Numeral, Numeral, Numeral]), [Numeral]), SchemaTransformation.passthroughSupertype()),
+    Schema.decodeTo(Schema.TupleWithRest(Schema.Tuple([Numeral.pipe(Schema.decodeTo(Path.Angle)), Numeral, Numeral, Numeral, Numeral]), [Numeral]), SchemaTransformation.passthroughSupertype()),
     Schema.decodeTo(
         Family,
         SchemaTransformation.transform({

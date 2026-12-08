@@ -25,7 +25,6 @@ type Scope = {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const BINARY32_UNIT_ROUNDOFF = 2 ** -24;
 const CURRENT_COLOR = 'currentColor';
 const SERVERS = ['linearGradient', 'radialGradient', 'pattern'] as const satisfies readonly Exclude<usvg.Paint['type'], 'color'>[];
 const FILL_RULES = { nonZero: 'nonzero', evenOdd: 'evenodd' } as const satisfies Record<usvg.FillRule, typeof Path.FillRule.Type>;
@@ -48,7 +47,7 @@ const Layer = Schema.TaggedUnion({
     Text: { region: Region, paint: Paint, opacity: Unit },
 });
 
-class Extent extends Schema.Opaque<Extent>()(Schema.Struct({ bounds: Box, centroid: Point, radius: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)) })) {}
+class Extent extends Schema.Opaque<Extent>()(Schema.Struct({ bounds: Box, centroid: Point, radius: Box.Extent })) {}
 
 class Ink extends Schema.Class<Ink, { readonly brand: unique symbol }>('Ink')({
     canvas: Box.check(Schema.makeFilter((box) => !box.isEmpty, { expected: 'a canvas of positive width and height' })),
@@ -87,7 +86,7 @@ class Ink extends Schema.Class<Ink, { readonly brand: unique symbol }>('Ink')({
                 centroid,
                 radius: Number.ReducerMax.combineAll(
                     outline.path
-                        .flatten(bounds.reach * BINARY32_UNIT_ROUNDOFF)
+                        .flatten(Path.Tolerance.binary32(bounds.reach))
                         .toPolygons()
                         .flat()
                         .map((point) => Point.distance(centroid, point)),

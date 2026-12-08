@@ -16,9 +16,9 @@ type Command = Contour['segments'][number] | Data.TaggedEnum<{ Move: { readonly 
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const BINARY32_UNIT_ROUNDOFF = 2 ** -24;
-
 const DEGREE = Math.PI / 180;
+
+const ROUND_TRIP_DIGITS = Math.ceil(1 + Math.log10(2 / Number.Number.EPSILON));
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -30,12 +30,10 @@ const Segment = Schema.TaggedUnion({
 
 const Command = Data.taggedEnum<Command>();
 
-const Extent = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
-
 const Shape = Schema.TaggedUnion({
-    Rect: { x: Schema.Finite, y: Schema.Finite, width: Extent, height: Extent, rx: Schema.optionalKey(Extent), ry: Schema.optionalKey(Extent) },
-    Circle: { cx: Schema.Finite, cy: Schema.Finite, r: Extent },
-    Ellipse: { cx: Schema.Finite, cy: Schema.Finite, rx: Extent, ry: Extent },
+    Rect: { x: Schema.Finite, y: Schema.Finite, width: Box.Extent, height: Box.Extent, rx: Schema.optionalKey(Box.Extent), ry: Schema.optionalKey(Box.Extent) },
+    Circle: { cx: Schema.Finite, cy: Schema.Finite, r: Box.Extent },
+    Ellipse: { cx: Schema.Finite, cy: Schema.Finite, rx: Box.Extent, ry: Box.Extent },
     Line: { x1: Schema.Finite, y1: Schema.Finite, x2: Schema.Finite, y2: Schema.Finite },
     Polyline: { points: Schema.Array(Point) },
     Polygon: { points: Schema.Array(Point) },
@@ -51,7 +49,23 @@ const Join = Schema.TaggedUnion({
 
 const Cap = Schema.Literals(['butt', 'round', 'square']);
 
-const Tolerance = Schema.Finite.check(Schema.isGreaterThan(0));
+const Tolerance = Object.assign(Schema.Finite.check(Schema.isGreaterThan(0)), { binary32: (reach: number): number => reach * 2 ** -24 });
+
+const Angle = Object.assign(
+    Schema.Finite.pipe(
+        Schema.decodeTo(
+            Schema.Finite,
+            SchemaTransformation.transform({
+                decode: (degrees) => degrees * DEGREE,
+                encode: (radians) =>
+                    Array.range(1, ROUND_TRIP_DIGITS)
+                        .map((digits) => Number.Number((radians / DEGREE).toPrecision(digits)))
+                        .find((degrees) => degrees * DEGREE === radians) ?? radians / DEGREE,
+            }),
+        ),
+    ),
+    { degree: DEGREE },
+);
 
 class Contour extends Schema.Opaque<Contour>()(Schema.Struct({ start: Point, segments: Schema.Array(Segment), closed: Schema.Boolean })) {}
 
@@ -66,6 +80,7 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
     static readonly Join = Join;
     static readonly Cap = Cap;
     static readonly Tolerance = Tolerance;
+    static readonly Angle = Angle;
     static readonly Svg = Schema.String.pipe(
         Schema.decodeTo(
             Path,
@@ -95,7 +110,7 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
                             Match.orElse(() => {
                                 const { center, rx: a, ry: b, startAngle, endAngle } = arcTools.getArcProps(state.cursor.x, state.cursor.y, rx, ry, rotation / DEGREE, Number.Number(largeArc), Number.Number(sweep), to.x, to.y);
                                 const radius = Math.max(a, b);
-                                const tolerance = (Math.max(Math.abs(center.x), Math.abs(center.y)) + radius) * BINARY32_UNIT_ROUNDOFF;
+                                const tolerance = Tolerance.binary32(Math.max(Math.abs(center.x), Math.abs(center.y)) + radius);
                                 const span = Math.abs(endAngle - startAngle);
                                 const least = (count: number): number => {
                                     const quarter = span / count / 4;
@@ -294,7 +309,7 @@ const contourCurves = ({ start, segments, closed }: Contour): number[][][] => {
     return closed && Point.distance(end, start) > 0 ? [...curves, [Point.toTuple(end), Point.toTuple(start)]] : curves;
 };
 
-const within = (from: number[][], to: number[][][], half: number) => hausdorffDistanceOneSidedBounds(from, to, { lowerStop: half * (1 - BINARY32_UNIT_ROUNDOFF), upperStop: half, maxIterations: Infinity }).upper <= half;
+const within = (from: number[][], to: number[][][], half: number) => hausdorffDistanceOneSidedBounds(from, to, { lowerStop: half - Tolerance.binary32(half), upperStop: half, maxIterations: Infinity }).upper <= half;
 
 const lines = (points: readonly Point[]): number[][][] => Array.window(points.map(Point.toTuple), 2);
 

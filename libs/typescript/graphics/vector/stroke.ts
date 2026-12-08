@@ -1,5 +1,6 @@
 import { Array, Effect, Function, Number, Schema, SchemaIssue, SchemaParser, SchemaTransformation, String, Struct } from 'effect';
 import { outline, type ProfilePath } from 'paper/offset';
+import { Box } from '#/box';
 import { CurveKernel } from '#/kernels/curve';
 import { Length } from '#/length';
 import { PathMeasure } from '#/measure';
@@ -14,11 +15,9 @@ const SEPARATOR = /[\t\n\f\r ]*,[\t\n\f\r ]*|[\t\n\f\r ]+/u;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Extent = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
-
 const Dash = Schema.TaggedUnion({
     Solid: {},
-    Dashed: { array: Schema.NonEmptyArray(Extent).check(Schema.makeFilter((array) => Number.sumAll(array) > 0 || 'dash array summing to zero draws a solid stroke')), offset: Schema.Finite },
+    Dashed: { array: Schema.NonEmptyArray(Box.Extent).check(Schema.makeFilter((array) => Number.sumAll(array) > 0 || 'dash array summing to zero draws a solid stroke')), offset: Schema.Finite },
 });
 
 const Profile = Schema.TaggedUnion({
@@ -27,7 +26,7 @@ const Profile = Schema.TaggedUnion({
         stops: Schema.NonEmptyArray(
             Schema.Struct({
                 at: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
-                width: Schema.optionalKey(Extent),
+                width: Schema.optionalKey(Box.Extent),
                 aspect: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))),
                 angle: Schema.optionalKey(Schema.Finite),
                 smooth: Schema.Boolean,
@@ -73,7 +72,7 @@ const Attributes = Schema.Struct({
 });
 
 class Stroke extends Schema.Class<Stroke, { readonly brand: unique symbol }>('Stroke')({
-    width: Extent.pipe(Schema.withConstructorDefault(Effect.succeed(1))),
+    width: Box.Extent.pipe(Schema.withConstructorDefault(Effect.succeed(1))),
     cap: Path.Cap.pipe(Schema.withConstructorDefault(Effect.succeed('butt' as const))),
     join: Path.Join.pipe(Schema.withConstructorDefault(Effect.succeed(Path.Join.cases.Miter.make({ limit: MITER_LIMIT })))),
     pattern: Dash.pipe(Schema.withConstructorDefault(Effect.succeed(Dash.cases.Solid.make({})))),
@@ -139,7 +138,7 @@ const outlines = Function.memoize((stroke: Stroke) =>
             Profile.match(stroke.profile, {
                 Uniform: () => CurveKernel.values(path.contours),
                 Variable: ({ stops }) =>
-                    Array.zipWith(CurveKernel.values(path.contours), PathMeasure.of(path).contours, (values, { length }): ProfilePath => ({ ...values, profile: stops.map(({ at, angle, ...pen }) => ({ ...pen, offset: at * length, ...(angle === undefined ? {} : { angle: (angle * 180) / Math.PI }) })) })),
+                    Array.zipWith(CurveKernel.values(path.contours), PathMeasure.of(path).contours, (values, { length }): ProfilePath => ({ ...values, profile: stops.map(({ at, angle, ...pen }) => ({ ...pen, offset: at * length, ...(angle === undefined ? {} : { angle: angle / Path.Angle.degree }) })) })),
             }),
             { width: stroke.width, cap: stroke.cap, ...CurveKernel.corner(stroke.join), ...Dash.match(stroke.pattern, { Solid: () => ({}), Dashed: ({ array, offset }) => ({ dashArray: [...array], dashOffset: offset }) }) },
         );
