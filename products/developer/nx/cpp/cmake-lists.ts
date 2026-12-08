@@ -1,35 +1,33 @@
-import { Array, Cause, Effect } from 'effect';
+import { Array, Cause, Data, Effect } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const FILENAME = 'CMakeLists.txt';
 const TOKEN = /#\[(?<comment>=*)\[[\s\S]*?\]\k<comment>\]|#[^\n]*|\[(?<bracket>=*)\[[\s\S]*?\]\k<bracket>\]|"(?<quoted>(?:\\[\s\S]|[^"\\])*)"|[^\s()#"]+|[()]/dgu;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
-const parseProject = (text: string) => {
-    const [, tokens] = Array.mapAccum(
-        text.matchAll(TOKEN).filter(([token]) => !token.startsWith('#')),
-        0,
-        (outer, { 0: token, index, indices }) => {
-            const depth = outer + Number(token === '(') - Number(token === ')');
-            const [start, end] = indices?.groups?.['quoted'] ?? [index, index + token.length];
-            return [depth, { depth, start, end, value: text.slice(start, end) }] as const;
-        },
-    );
-    const called = Array.dropWhile(tokens, ({ depth, value }) => depth > 0 || value.toLowerCase() !== 'project');
-    return Array.takeWhile(called.slice(2), ({ depth }) => depth > 0);
-};
+class CMakeLists extends Data.Class<{ readonly text: string; readonly file: string }> {
+    static readonly filename = 'CMakeLists.txt';
 
-const findVersion = (text: string, at: string) => {
-    const [, version] = Array.dropWhile(parseProject(text), ({ value }) => value !== 'VERSION');
-    return Effect.mapError(Effect.fromNullishOr(version), (cause) => new Cause.UnknownError(cause, `${at}: no VERSION in a project() call`));
-};
+    get project() {
+        const [, tokens] = Array.mapAccum(
+            this.text.matchAll(TOKEN).filter(([token]) => !token.startsWith('#')),
+            0,
+            (outer, { 0: token, index, indices }) => {
+                const depth = outer + Number(token === '(') - Number(token === ')');
+                const [start, end] = indices?.groups?.['quoted'] ?? [index, index + token.length];
+                return [depth, { depth, start, end, value: this.text.slice(start, end) }] as const;
+            },
+        );
+        return Array.takeWhile(Array.dropWhile(tokens, ({ depth, value }) => depth > 0 || value.toLowerCase() !== 'project').slice(2), ({ depth }) => depth > 0);
+    }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const cmakeLists = Object.assign(parseProject, { filename: FILENAME, findVersion });
+    get version() {
+        const [, version] = Array.dropWhile(this.project, ({ value }) => value !== 'VERSION');
+        return Effect.mapError(Effect.fromNullishOr(version), (cause) => new Cause.UnknownError(cause, `${this.file}: no VERSION in a project() call`));
+    }
+}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { cmakeLists };
+export { CMakeLists };

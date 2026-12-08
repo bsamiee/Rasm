@@ -1,16 +1,16 @@
 import { versionActions } from '@rasm/nx/version-actions';
-import { Cause, Effect } from 'effect';
-import { cmakeLists } from '#/cmake-lists';
+import { Cause, Effect, Struct } from 'effect';
+import { CMakeLists } from '#/cmake-lists';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const CppVersionActions = versionActions({
-    manifests: [cmakeLists.filename],
-    readVersion: ({ text, file }) => cmakeLists.findVersion(text, file).pipe(Effect.map(({ value }) => value)),
-    writeVersion: Effect.fnUntraced(function* ({ text, file }, newVersion) {
-        const version = yield* versionActions.requireStableSemver(newVersion, file).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `${file}: project(VERSION) takes major.minor.patch alone, not ${newVersion}`)));
-        const { start, end } = yield* cmakeLists.findVersion(text, file);
-        return `${text.slice(0, start)}${version}${text.slice(end)}`;
+    manifests: [CMakeLists.filename],
+    readVersion: (manifest) => Effect.map(new CMakeLists(manifest).version, Struct.get('value')),
+    writeVersion: Effect.fnUntraced(function* (manifest, newVersion) {
+        const version = yield* versionActions.requireStableSemver(newVersion, manifest.file).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `${manifest.file}: project(VERSION) takes major.minor.patch alone, not ${newVersion}`)));
+        const { start, end } = yield* new CMakeLists(manifest).version;
+        return `${manifest.text.slice(0, start)}${version}${manifest.text.slice(end)}`;
     }),
 });
 
