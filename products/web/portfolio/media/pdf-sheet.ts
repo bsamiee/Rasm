@@ -23,6 +23,8 @@ const FAILURES = {
     Unavailable: 'PDF failed to load',
     PasswordRequired: 'PDF is password protected',
     PasswordRejected: 'PDF is password protected',
+    Unsupported: 'Browser cannot read PDF',
+    Nonconforming: 'Browser cannot read PDF',
     Engine: 'Browser cannot read PDF',
     Exit: 'Browser cannot read PDF',
     Render: 'Sheet failed to render',

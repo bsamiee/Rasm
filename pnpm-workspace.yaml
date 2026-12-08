@@ -412,7 +412,8 @@ catalog:
 
     # --- [DOCUMENTS]
 
-    '@wasm-zoo/ghostscript': 0.7.2 # Ghostscript plate rasters and CMYK colorant coverage
+    '@libpdf/core': 0.5.4 # PDF encryption, PAdES signing, and page embedding for imposition
+    '@u1f992/gs-wasm': 0.5.0 # Ghostscript separations, trapping, and pdfwrite distilling on Node and in browsers
     hucre: 1.4.0
     kura-pdf: 1.4.1 # PDF/X and PDF/A conversion and preflight
     kura-pdf-wasm: 1.4.1

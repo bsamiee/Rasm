@@ -116,7 +116,7 @@ class PdfPreflight extends Schema.Class<PdfPreflight, { readonly brand: unique s
                 ),
                 validation: rules.pageValidation.pipe(
                     Option.toArray,
-                    Effect.forEach((validationProfile) => Effect.tryPromise({ try: () => validatePdfBytes(bytes, { profile: validationProfile, ...Struct.pick(options, ['limits']) }), catch: PdfError.of({ _tag: 'Engine', engine: 'page-validation-wasm' }, 'PdfPreflight.run') })),
+                    Effect.forEach((validationProfile) => Effect.tryPromise({ try: () => validatePdfBytes(bytes, { profile: validationProfile, ...Struct.pick(options, ['limits']) }), catch: PdfError.of({ _tag: 'Engine', engine: 'page-validation' }, 'PdfPreflight.run') })),
                 ),
                 conformance: rules.kuraLevel.pipe(
                     Option.toArray,
@@ -129,7 +129,7 @@ class PdfPreflight extends Schema.Class<PdfPreflight, { readonly brand: unique s
             profile,
             rules,
             pageCount: inspection.metadata.pageCount,
-            engines: ['mupdf', ...rules.structural.pipe(Option.as('pdfnative' as const), Option.toArray), ...rules.pageValidation.pipe(Option.as('page-validation-wasm' as const), Option.toArray), ...rules.kuraLevel.pipe(Option.as(kura.engine), Option.toArray)],
+            engines: ['mupdf', ...rules.structural.pipe(Option.as('pdfnative' as const), Option.toArray), ...rules.pageValidation.pipe(Option.as('page-validation' as const), Option.toArray), ...rules.kuraLevel.pipe(Option.as('kura' as const), Option.toArray)],
             findings: [
                 ...DOCUMENT_RULES.flatMap(({ find, ...rule }) => find(inspection.metadata, rules).map((message) => PreflightFinding.make({ ...rule, source: 'mupdf', message }))),
                 ...Array.cartesian(inspection.pages, PAGE_RULES).flatMap(([page, { find, ...rule }]) => find(page, rules).map((message) => PreflightFinding.make({ ...rule, source: 'mupdf', page: page.pageIndex, message }))),
@@ -139,12 +139,12 @@ class PdfPreflight extends Schema.Class<PdfPreflight, { readonly brand: unique s
                 ]),
                 ...validation.flatMap(({ failures }) =>
                     failures.map(({ ruleId, category, message, guidance }) =>
-                        PreflightFinding.make({ code: ruleId, severity: 'error', category, source: 'page-validation-wasm', message, ...Option.fromNullOr(guidance).pipe(Option.match({ onNone: () => ({}), onSome: ({ possibleCause, suggestedFix }) => ({ guidance: `${possibleCause} ${suggestedFix}` }) })) }),
+                        PreflightFinding.make({ code: ruleId, severity: 'error', category, source: 'page-validation', message, ...Option.fromNullOr(guidance).pipe(Option.match({ onNone: () => ({}), onSome: ({ possibleCause, suggestedFix }) => ({ guidance: `${possibleCause} ${suggestedFix}` }) })) }),
                     ),
                 ),
                 ...conformance.flatMap((result) => [
-                    ...result.issues.map((issue) => PreflightFinding.make({ code: issue.code, severity: result.compliant ? 'info' : 'error', category: 'conformance', source: kura.engine, message: issue.detail, ...(issue.fixed ? { guidance: 'Kura conversion to this level repairs it.' } : {}) })),
-                    ...result.analysis.map((entry) => PreflightFinding.make({ code: entry.code, severity: 'info', category: 'metadata', source: kura.engine, message: entry.detail })),
+                    ...result.issues.map((issue) => PreflightFinding.make({ code: issue.code, severity: result.compliant ? 'info' : 'error', category: 'conformance', source: 'kura', message: issue.detail, ...(issue.fixed ? { guidance: 'Kura conversion to this level repairs it.' } : {}) })),
+                    ...result.analysis.map((entry) => PreflightFinding.make({ code: entry.code, severity: 'info', category: 'metadata', source: 'kura', message: entry.detail })),
                 ]),
             ],
         });

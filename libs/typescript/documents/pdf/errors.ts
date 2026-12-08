@@ -1,8 +1,9 @@
-import { ErrorReporter, type LogLevel, Record, Schema } from 'effect';
+import { ErrorReporter, type LogLevel, Record, Schema, String } from 'effect';
+import { Standard } from '#/standard';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Engine = Schema.Literals(['mupdf', 'pdfnative', 'pdfjs', 'kura-pdf', 'kura-pdf-wasm', 'page-validation-wasm', 'ghostscript', 'printing-services']);
+const Engine = Schema.Literals(['mupdf', 'pdfjs', 'kura', 'ghostscript', 'libpdf', 'pkijs', 'page-validation', 'pdfnative', 'printing-services']);
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -13,26 +14,37 @@ class PdfError extends Schema.TaggedError<PdfError, { readonly brand: unique sym
         Unavailable: {},
         PasswordRequired: {},
         PasswordRejected: {},
+        Unsupported: { engine: Engine },
+        Nonconforming: { engine: Engine, suggested: Schema.optionalKey(Standard) },
         Engine: { engine: Engine },
         Exit: { engine: Engine, code: Schema.Int },
     }),
-    operation: Schema.NonEmptyString,
+    subject: Schema.String,
     cause: Schema.optionalKey(Schema.Defect()),
     message: Schema.String,
 }) {
-    static readonly of =
-        (reason: PdfError['reason'], operation: string) =>
-        (cause?: unknown): PdfError =>
-            PdfError.make({ reason, operation, ...(cause === undefined ? {} : { cause }), message: [operation, ...Record.values<string, string | number>(reason)].join(' ') });
+    // --- [CONSTRUCTORS]
 
-    static readonly #severity = { Malformed: 'Warn', Missing: 'Warn', Unavailable: 'Warn', PasswordRequired: 'Info', PasswordRejected: 'Info', Engine: 'Error', Exit: 'Error' } as const satisfies Record<PdfError['reason']['_tag'], LogLevel.Severity>;
+    static readonly Engine = Engine;
+
+    static readonly of =
+        (reason: PdfError['reason'], subject: string) =>
+        (cause?: unknown): PdfError => {
+            const { _tag, ...fields } = reason;
+            return PdfError.make({ reason, subject, ...(cause === undefined ? {} : { cause }), message: [subject, String.toLowerCase(_tag), ...Record.values<string, string | number>(fields)].join(' ') });
+        };
+
+    // --- [REPORTING]
+
+    static readonly #severity = { Malformed: 'Warn', Missing: 'Warn', Unavailable: 'Warn', PasswordRequired: 'Info', PasswordRejected: 'Info', Unsupported: 'Warn', Nonconforming: 'Info', Engine: 'Error', Exit: 'Error' } as const satisfies Record<PdfError['reason']['_tag'], LogLevel.Severity>;
 
     override get [ErrorReporter.severity](): LogLevel.Severity {
         return PdfError.#severity[this.reason._tag];
     }
 
     override get [ErrorReporter.attributes]() {
-        return { operation: this.operation, reason: this.reason._tag };
+        const { _tag, ...fields } = this.reason;
+        return { subject: this.subject, reason: _tag, ...fields };
     }
 }
 

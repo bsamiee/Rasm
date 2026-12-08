@@ -1,7 +1,7 @@
 {
     "name": "@rasm/pdf",
     "version": "0.1.0",
-    "description": "Print-ready PDF inspection, paper geometry, preflight validation, prepress color separation, and the PDF.js browser viewer with its Vite asset plugin",
+    "description": "PDF reading, rendering, writing, security, conformance, and prepress across Node and the browser, with the PDF.js viewer and its Vite asset plugin",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -18,7 +18,10 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./document": "./document.ts",
         "./errors": "./errors.ts",
+        "./security": "./security.ts",
+        "./standard": "./standard.ts",
         "./paper": "./paper.ts",
         "./node/document": "./node/document.ts",
         "./node/kura": "./node/kura.ts",
@@ -33,7 +36,10 @@
             "#/*": "./dist/*.js"
         },
         "exports": {
+            "./document": "./dist/document.js",
             "./errors": "./dist/errors.js",
+            "./security": "./dist/security.js",
+            "./standard": "./dist/standard.js",
             "./paper": "./dist/paper.js",
             "./node/document": "./dist/node/document.js",
             "./node/kura": "./dist/node/kura.js",
@@ -46,8 +52,10 @@
         "access": "public"
     },
     "dependencies": {
+        "@libpdf/core": "catalog:",
+        "@rasm/vector": "workspace:*",
+        "@u1f992/gs-wasm": "catalog:",
         "@use-gesture/vanilla": "catalog:",
-        "@wasm-zoo/ghostscript": "catalog:",
         "kura-pdf": "catalog:",
         "kura-pdf-wasm": "catalog:",
         "mupdf": "catalog:",

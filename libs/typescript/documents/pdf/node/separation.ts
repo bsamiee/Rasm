@@ -1,7 +1,6 @@
-import { readFile } from 'node:fs/promises';
-import { compileFunction } from 'node:vm';
-import { Array, Context, Effect, Function, Layer, Option, Predicate, Record, UndefinedOr } from 'effect';
+import { Array, Context, Effect, Layer, Option, Record, UndefinedOr } from 'effect';
 import { PdfError } from '#/errors';
+import { Ghostscript } from '#/ghostscript';
 import { Paper } from '#/paper';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -9,134 +8,62 @@ import { Paper } from '#/paper';
 const PLATE_FILE = /^page-(?<page>\d+)(?:\((?<plate>.+)\))?\.tif$/u;
 
 const STANDARDS = {
-    none: { args: [], compatibility: '1.6' },
-    pdfx: { args: ['-dPDFX'], compatibility: '1.6' },
-    'pdfa-1b': { args: ['-dPDFA=1', '-dPDFACompatibilityPolicy=1'], compatibility: '1.4' },
-    'pdfa-2b': { args: ['-dPDFA=2', '-dPDFACompatibilityPolicy=1'], compatibility: '1.6' },
-    'pdfa-3b': { args: ['-dPDFA=3', '-dPDFACompatibilityPolicy=1'], compatibility: '1.6' },
+    none: { parameters: {}, compatibility: 1.6 },
+    pdfx: { parameters: { PDFX: true }, compatibility: 1.6 },
+    'pdfa-1b': { parameters: { PDFA: 1, PDFACompatibilityPolicy: 1 }, compatibility: 1.4 },
+    'pdfa-2b': { parameters: { PDFA: 2, PDFACompatibilityPolicy: 1 }, compatibility: 1.6 },
+    'pdfa-3b': { parameters: { PDFA: 3, PDFACompatibilityPolicy: 1 }, compatibility: 1.6 },
 } as const;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class PdfSeparation extends Context.Service<PdfSeparation>()('@rasm/pdf/node/separation/PdfSeparation', {
-    make: Effect.gen(function* () {
-        const ghostscript = yield* Effect.cached(
-            Effect.gen(function* () {
-                const wasm = yield* Effect.try({ try: () => new URL(import.meta.resolve('@wasm-zoo/ghostscript/gs-core.wasm')), catch: ghostscriptError });
-                const [source, wasmBinary] = yield* Effect.all([Effect.tryPromise({ try: () => readFile(new URL('gs-core.js', wasm), 'utf-8'), catch: ghostscriptError }), Effect.tryPromise({ try: () => readFile(wasm), catch: ghostscriptError })], { concurrency: 'unbounded' });
-                const scriptModule: { exports: unknown } = { exports: {} };
-                const factory = yield* Effect.try({
-                    try: () => {
-                        Reflect.apply(compileFunction(source, ['module', 'exports'], { filename: new URL('gs-core.js', wasm).href }), undefined, [scriptModule, scriptModule.exports]);
-                        return scriptModule.exports;
-                    },
-                    catch: ghostscriptError,
-                }).pipe(
-                    Effect.filterOrFail(
-                        (
-                            exported,
-                        ): exported is (options: { readonly wasmBinary: Uint8Array; readonly print: (line: string) => void; readonly printErr: (line: string) => void }) => Promise<{
-                            readonly FS: { mkdirTree(path: string): void; writeFile(path: string, data: Uint8Array): void; readFile(path: string): Uint8Array; readdir(path: string): string[] };
-                            callMain(args: string[]): number;
-                        }> => Predicate.isFunction(exported),
-                        () => ghostscriptError(),
-                    ),
-                );
-                return { factory, wasmBinary };
-            }),
-        );
-        const run = Effect.fnUntraced(function* (args: readonly string[], inputs: Record.ReadonlyRecord<string, Uint8Array>) {
-            const { factory, wasmBinary } = yield* ghostscript;
-            const stderr: string[] = [];
-            const core = yield* Effect.tryPromise({
-                try: () =>
-                    factory({
-                        wasmBinary,
-                        print: Function.constVoid,
-                        printErr: (line) => {
-                            stderr.push(line);
-                        },
+    make: Effect.succeed({
+        separatePlates: (bytes: Uint8Array, { dpi = 150, firstPage = 1, lastPage }: { readonly dpi?: number; readonly firstPage?: number; readonly lastPage?: number } = {}) =>
+            Effect.fromResult(Paper.resolution(dpi)).pipe(
+                Effect.andThen(
+                    Ghostscript.run({
+                        device: 'tiffsep',
+                        input: bytes,
+                        output: 'page-%03d.tif',
+                        parameters: { DEVICEXRESOLUTION: dpi, DEVICEYRESOLUTION: dpi, FirstPage: firstPage, ...Record.getSomes({ LastPage: Option.fromUndefinedOr(lastPage) }) },
                     }),
-                catch: ghostscriptError,
-            });
-            const code = yield* Effect.try({
-                try: () => {
-                    core.FS.mkdirTree('/work');
-                    core.FS.mkdirTree('/out');
-                    Record.toEntries(inputs).forEach(([path, data]) => {
-                        core.FS.writeFile(path, data);
-                    });
-                    return core.callMain([...args]);
-                },
-                catch: ghostscriptError,
-            });
-            yield* Effect.when(PdfError.of({ _tag: 'Exit', engine: 'ghostscript', code }, 'PdfSeparation.ghostscript')(stderr.join('\n')), Effect.succeed(code !== 0));
-            return core.FS.readdir('/out')
-                .filter((name) => name !== '.' && name !== '..')
-                .map((name) => ({ name, bytes: core.FS.readFile(`/out/${name}`) }));
-        });
-        return {
-            separatePlates: (bytes: Uint8Array, { dpi = 150, firstPage = 1, lastPage }: { readonly dpi?: number; readonly firstPage?: number; readonly lastPage?: number } = {}) =>
-                Effect.fromResult(Paper.resolution(dpi)).pipe(
-                    Effect.andThen(
-                        run(
-                            [
-                                '-q',
-                                '-dNOPAUSE',
-                                '-dBATCH',
-                                `-r${dpi}`,
-                                `-dFirstPage=${firstPage}`,
-                                ...Option.fromUndefinedOr(lastPage).pipe(
-                                    Option.map((page) => `-dLastPage=${page}`),
-                                    Option.toArray,
-                                ),
-                                '-sDEVICE=tiffsep',
-                                '-sOutputFile=/out/page-%03d.tif',
-                                '/work/input.pdf',
-                            ],
-                            { '/work/input.pdf': bytes },
-                        ),
-                    ),
-                    Effect.map(Array.flatMapNullishOr((output) => UndefinedOr.map(PLATE_FILE.exec(output.name)?.groups, ({ page, plate }) => ({ pageIndex: firstPage + Number(page) - 2, plate: Option.fromUndefinedOr(plate), tiff: output.bytes })))),
-                    Effect.withSpan('PdfSeparation.separatePlates'),
                 ),
-            convert: Effect.fn('PdfSeparation.convert')(function* (
-                bytes: Uint8Array,
-                {
-                    colorStrategy = 'CMYK',
-                    standard = 'none',
-                    compatibilityLevel = STANDARDS[standard].compatibility,
-                    outputProfile,
-                }: { readonly colorStrategy?: 'LeaveColorUnchanged' | 'CMYK' | 'RGB' | 'Gray'; readonly standard?: keyof typeof STANDARDS; readonly compatibilityLevel?: '1.4' | '1.5' | '1.6' | '1.7'; readonly outputProfile?: Uint8Array } = {},
-            ) {
-                const profile = Option.fromUndefinedOr(outputProfile);
-                const outputs = yield* run(
-                    [
-                        '-q',
-                        '-dNOPAUSE',
-                        '-dBATCH',
-                        '-sDEVICE=pdfwrite',
-                        `-dCompatibilityLevel=${compatibilityLevel}`,
-                        `-sColorConversionStrategy=${colorStrategy}`,
-                        ...[colorStrategy].filter((strategy) => strategy !== 'LeaveColorUnchanged').map((strategy) => `-dProcessColorModel=/Device${strategy}`),
-                        ...STANDARDS[standard].args,
-                        ...profile.pipe(Option.as('-sOutputICCProfile=/work/output.icc'), Option.toArray),
-                        '-sOutputFile=/out/converted.pdf',
-                        '/work/input.pdf',
-                    ],
-                    Record.getSomes({ '/work/input.pdf': Option.some(bytes), '/work/output.icc': profile }),
-                );
-                return yield* Effect.fromOption(Array.findFirst(outputs, ({ name }) => name === 'converted.pdf')).pipe(Effect.mapBoth({ onSuccess: (output) => output.bytes, onFailure: PdfError.of({ _tag: 'Engine', engine: 'ghostscript' }, 'PdfSeparation.convert') }));
-            }),
-        };
+                Effect.map(({ files }) => Array.flatMapNullishOr(Record.toEntries(files), ([name, tiff]) => UndefinedOr.map(PLATE_FILE.exec(name)?.groups, ({ page, plate }) => ({ pageIndex: firstPage + Number(page) - 2, plate: Option.fromUndefinedOr(plate), tiff })))),
+                Effect.withSpan('PdfSeparation.separatePlates'),
+            ),
+        convert: Effect.fn('PdfSeparation.convert')(function* (
+            bytes: Uint8Array,
+            {
+                colorStrategy = 'CMYK',
+                standard = 'none',
+                compatibilityLevel = STANDARDS[standard].compatibility,
+                outputProfile,
+            }: { readonly colorStrategy?: 'LeaveColorUnchanged' | 'CMYK' | 'RGB' | 'Gray'; readonly standard?: keyof typeof STANDARDS; readonly compatibilityLevel?: 1.4 | 1.5 | 1.6 | 1.7; readonly outputProfile?: Uint8Array } = {},
+        ) {
+            const { files } = yield* Ghostscript.run({
+                device: 'pdfwrite',
+                input: bytes,
+                output: 'converted.pdf',
+                parameters: {
+                    CompatibilityLevel: compatibilityLevel,
+                    ColorConversionStrategy: colorStrategy,
+                    ...STANDARDS[standard].parameters,
+                    ...Record.getSomes({
+                        ProcessColorModel: Option.map(
+                            Option.liftPredicate(colorStrategy, (strategy) => strategy !== 'LeaveColorUnchanged'),
+                            (strategy) => ({ name: `Device${strategy}` }),
+                        ),
+                    }),
+                    ...Record.getSomes({ OutputICCProfile: Option.map(Option.fromUndefinedOr(outputProfile), (file) => ({ file })) }),
+                },
+            });
+            return yield* Effect.fromOption(Record.get(files, 'converted.pdf')).pipe(Effect.mapError(PdfError.of({ _tag: 'Engine', engine: 'ghostscript' }, 'PdfSeparation.convert')));
+        }),
     }),
 }) {
     static readonly layer = Layer.effect(PdfSeparation, PdfSeparation.make);
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const ghostscriptError = PdfError.of({ _tag: 'Engine', engine: 'ghostscript' }, 'PdfSeparation.ghostscript');
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

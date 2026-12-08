@@ -10,8 +10,8 @@ class Kura extends Context.Service<Kura>()('@rasm/pdf/node/kura', {
         const load = {
             'kura-pdf': Effect.succeed({ check, convert }),
             'kura-pdf-wasm': yield* Effect.cached(
-                Effect.tryPromise({ try: () => import('kura-pdf-wasm'), catch: PdfError.of({ _tag: 'Engine', engine }, 'Kura.load') }).pipe(
-                    Effect.tap((module) => Effect.tryPromise({ try: module.load, catch: PdfError.of({ _tag: 'Engine', engine }, 'Kura.load') })),
+                Effect.tryPromise({ try: () => import('kura-pdf-wasm'), catch: PdfError.of({ _tag: 'Engine', engine: 'kura' }, 'Kura.load') }).pipe(
+                    Effect.tap((module) => Effect.tryPromise({ try: module.load, catch: PdfError.of({ _tag: 'Engine', engine: 'kura' }, 'Kura.load') })),
                     Effect.map((module) => ({
                         check: module.check,
                         convert: (input: Uint8Array, level: Level, { attachXml, ...options }: KuraOptions) =>
@@ -24,11 +24,11 @@ class Kura extends Context.Service<Kura>()('@rasm/pdf/node/kura', {
             engine,
             check: Effect.fn('Kura.check')(function* (input: Uint8Array, level: Level | CheckOnlyLevel, options: Pick<KuraOptions, 'password'> = {}) {
                 const runtime = yield* load;
-                return yield* Effect.tryPromise({ try: () => runtime.check(input, level, { ...options, analyze: true }), catch: PdfError.of({ _tag: 'Engine', engine }, 'Kura.check') });
+                return yield* Effect.tryPromise({ try: () => runtime.check(input, level, { ...options, analyze: true }), catch: PdfError.of({ _tag: 'Engine', engine: 'kura' }, 'Kura.check') });
             }),
             convert: Effect.fn('Kura.convert')(function* (input: Uint8Array, level: Level, options: Omit<KuraOptions, 'analyze'> = {}) {
                 const runtime = yield* load;
-                return yield* Effect.tryPromise({ try: () => runtime.convert(input, level, options), catch: PdfError.of({ _tag: 'Engine', engine }, 'Kura.convert') });
+                return yield* Effect.tryPromise({ try: () => runtime.convert(input, level, options), catch: PdfError.of({ _tag: 'Engine', engine: 'kura' }, 'Kura.convert') });
             }),
         };
     }),
