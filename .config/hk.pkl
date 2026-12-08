@@ -1,6 +1,7 @@
 amends "package://github.com/jdx/hk/releases/download/v2.15.0/hk@2.15.0#/Config.pkl"
 
 import "package://github.com/jdx/hk/releases/download/v2.15.0/hk@2.15.0#/Builtins.pkl"
+import "pkl:json"
 import "pkl:platform"
 
 // --- [SETTINGS] ------------------------------------------------------------------------
@@ -212,6 +213,20 @@ steps {
     glob = (super.glob as List<String>) + clangConfigs
     depends = List("ryl", "stylelint")
   }
+  local typescript =
+    new json.Parser {}
+      .parse(read("../nx.json").text)
+      .plugins
+      .toList()
+      .find((plugin) -> plugin is Dynamic && plugin.plugin == "@rasm/nx-typescript")
+      .options
+  ["oxlint"] = (Builtins.ox_lint) {
+    local oxlint = List("oxlint", "--config", typescript.oxlintConfig, "--format", "unix")
+    check { command { argv = oxlint + List("{{files}}") } }
+    fix { command { argv = oxlint + List("--fix", "{{files}}") } }
+    output_summary = "combined"
+    diagnostic_format = "gcc"
+  }
   ["pkl-format"] = (Builtins.pkl_format) { depends = "editorconfig-checker" }
   ["ruff"] = (Builtins.ruff)
   ["ruff-format"] = (Builtins.ruff_format) { depends = "ruff" }
@@ -252,6 +267,37 @@ steps {
     }
   }
   ["tombi-format"] = (Builtins.tombi_format) { depends = "tombi" }
+  ["tsc"] {
+    glob = "**/*.{ts,tsx,mts,cts}"
+    local build =
+      #"""
+      import { spawnSync } from "node:child_process";
+      import { fileURLToPath } from "node:url";
+      const [compiler, ...files] = process.argv.slice(1);
+      const { API } = await import(`${compiler}/sync`);
+      const api = new API({ cwd: process.cwd() });
+      const owners = [...new Set(api.createSnapshot({ openFiles: files }).operation.openedFiles.flatMap(({ project }) => project.configFileName ?? []))];
+      api.close();
+      const manifest = import.meta.resolve(`${compiler}/package.json`);
+      const { bin } = (await import(manifest, { with: { type: "json" } })).default;
+      process.exitCode = owners.length === 0 ? 0 : (spawnSync(process.execPath, [fileURLToPath(new URL(bin.tsc, manifest)), "--build", ...owners], { stdio: "inherit" }).status ?? 1);
+      """#
+    check = new CommandSpec {
+      command = new Command {
+        argv =
+          List(
+            "node",
+            "--input-type=module",
+            "--eval",
+            build,
+            typescript.compiler,
+            "{{files}}",
+          )
+      }
+      effect = "write"
+    }
+    diagnostic_format = "tsc"
+  }
   ["vcpkg"] {
     glob = "**/vcpkg.json"
     local formatted =
