@@ -375,6 +375,9 @@ catalogs:
     '@vscode/debugprotocol':
       specifier: 1.68.0
       version: 1.68.0
+    '@xmldom/xmldom':
+      specifier: 0.9.12
+      version: 0.9.12
     acorn:
       specifier: 8.19.0
       version: 8.19.0
@@ -1565,6 +1568,12 @@ importers:
       '@use-gesture/vanilla':
         specifier: 'catalog:'
         version: 10.3.1
+      '@xmldom/xmldom':
+        specifier: 'catalog:'
+        version: 0.9.12
+      icu:
+        specifier: 'catalog:'
+        version: 2.4.0
       kura-pdf:
         specifier: 'catalog:'
         version: 1.4.1
@@ -8726,6 +8735,10 @@ packages:
 
   '@vscode/debugprotocol@1.68.0':
     resolution: {integrity: sha512-2J27dysaXmvnfuhFGhfeuxfHRXunqNPxtBoR3koiTOA9rdxWNDTa1zIFLCFMSHJ9MPTPKFcBeblsyaCJCIlQxg==}
+
+  '@xmldom/xmldom@0.9.12':
+    resolution: {integrity: sha512-5AXjrcMClTryPe9LgZrygpB1lj7s0S9E0+W+AHaVKAVyHanafK86iPSvG5xHVSp/jC+VH1UXu0TAEmY279xH7A==}
+    engines: {node: '>=14.6'}
 
   '@yarnpkg/lockfile@1.1.0':
     resolution: {integrity: sha512-GpSwvyXOcOOlV70vbnzjj4fW5xW/FdUF6nQEt1ENy7m4ZCczi1+/buVUPAqmGfqznsORNFzUMjctTIp8a9tuCQ==}
@@ -15975,6 +15988,8 @@ snapshots:
       '@vscode/debugprotocol': 1.68.0
 
   '@vscode/debugprotocol@1.68.0': {}
+
+  '@xmldom/xmldom@0.9.12': {}
 
   '@yarnpkg/lockfile@1.1.0': {}
 
