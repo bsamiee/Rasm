@@ -1,0 +1,129 @@
+diff --git a/spaces/hellwig2022.js b/spaces/hellwig2022.js
+index fcda3bef39c66885675f00f92a03a438c1bd0eef..926fec12d44f1e1f5779212f264453bfda189299 100644
+--- a/spaces/hellwig2022.js
++++ b/spaces/hellwig2022.js
+@@ -24,9 +24,11 @@
+ // Brightness linearised as Q = (2/c)(J/100)·A_w. Uses the canonical Hellwig2022/
+ // CIECAM reference viewing conditions — D65 white, L_A = 318.31 cd/m², Y_b = 20,
+ // average surround — not CAM16's Material Design conditions.
++// toHellwig2022 and fromHellwig2022 run the full model (J, C, h, s, Q, M, H) over any
++// environment cam16.js's `environment` derives; the space keeps the reference conditions.
+ import xyz from './xyz.js';
+ import { mat3, spow } from '../math.js';
+-import { environment, adapt, unadapt, cat16, cat16Inv, m1, constrain } from './cam16.js';
++import { environment, adapt, unadapt, cat16, cat16Inv, m1, constrain, hueQuadrature, invHueQuadrature } from './cam16.js';
+ 
+ const hellwig = { name: 'hellwig2022', range: [[0, 100], [0, 60], [0, 360]] };
+ 
+@@ -35,29 +37,31 @@ const hellwig = { name: 'hellwig2022', range: [[0, 100], [0, 60], [0, 360]] };
+ const white = [95.05, 100, 108.88];
+ const env = environment(white.map(c => c / 100), 318.31, 20, 'average', false);
+ 
+-// Hellwig achromatic response of the adapted white. The model's −0.305 offset cancels
+-// in the lightness ratio and the brightness uses the un-offset A_w, so net there is no
+-// offset (verified: J=41.7312, Q=55.852 vs colour-science). No n_bb scaling (the CAM16→
+-// Hellwig change).
+-const rgbAW = adapt(mat3(cat16, ...white).map((c, i) => c * env.dRgb[i]), env.fl);
+-export const Aw = 2 * rgbAW[0] + rgbAW[1] + 0.05 * rgbAW[2];
++// Adapted cone response of XYZ (0–100) under an environment, and its Hellwig achromatic
++// response. The model's −0.305 offset cancels in the lightness ratio and the brightness
++// uses the un-offset A_w, so net there is no offset (verified: J=41.7312, Q=55.852 vs
++// colour-science). No n_bb scaling (the CAM16→Hellwig change).
++const response = (XYZ, env) => adapt(mat3(cat16, ...XYZ).map((c, i) => c * env.dRgb[i]), env.fl);
++const achromatic = rgbA => 2 * rgbA[0] + rgbA[1] + 0.05 * rgbA[2];
++const whiteResponse = env => achromatic(response(env.refWhite.map(c => c * 100), env));
++
++export const Aw = achromatic(response(white, env));
+ 
+ // Hellwig 4-harmonic eccentricity factor (h in radians)
+ const ecc = h => -0.0582 * Math.cos(h) - 0.0258 * Math.cos(2 * h) - 0.1347 * Math.cos(3 * h) + 0.0289 * Math.cos(4 * h)
+ 	- 0.1475 * Math.sin(h) - 0.0308 * Math.sin(2 * h) + 0.0385 * Math.sin(3 * h) + 0.0096 * Math.sin(4 * h) + 1;
+ 
+-xyz.hellwig2022 = (X, Y, Z) => {
+-	const rgbA = adapt(mat3(cat16, X, Y, Z).map((c, i) => c * env.dRgb[i]), env.fl);
++const forward = (XYZ, env, Aw) => {
++	const rgbA = response(XYZ, env);
+ 	const a = rgbA[0] - 12 * rgbA[1] / 11 + rgbA[2] / 11;
+ 	const b = (rgbA[0] + rgbA[1] - 2 * rgbA[2]) / 9;
+ 	const hr = Math.atan2(b, a);
+-	const A = 2 * rgbA[0] + rgbA[1] + 0.05 * rgbA[2];
+-	const J = 100 * spow(A / Aw, env.c * env.z);
++	const J = 100 * spow(achromatic(rgbA) / Aw, env.c * env.z);
+ 	const M = 43 * env.nc * ecc(hr) * Math.hypot(a, b);
+ 	return [J, M, constrain(hr * 180 / Math.PI)];
+ };
+ 
+-hellwig.xyz = (J, M, h) => {
++const inverse = (J, M, h, env, Aw) => {
+ 	const hr = h * Math.PI / 180;
+ 	const A = Aw * spow(J / 100, 1 / (env.c * env.z));
+ 	const r = M / (43 * env.nc * ecc(hr));
+@@ -66,4 +70,25 @@ hellwig.xyz = (J, M, h) => {
+ 	return mat3(cat16Inv, ...rgb);
+ };
+ 
++// Q = (2/c)(J/100)·A_w, C = 35·M/A_w, s = 100·M/Q (0 at black, as colour-science's sdiv)
++export function toHellwig2022(XYZ, env) {
++	const Aw = whiteResponse(env);
++	const [J, M, h] = forward(XYZ, env, Aw);
++	const Q = (2 / env.c) * (J / 100) * Aw;
++	return { J, C: 35 * M / Aw, h, s: Q === 0 ? 0 : 100 * M / Q, Q, M, H: hueQuadrature(h) };
++}
++
++// One lightness (J or Q), one chroma (C, M or s) and one hue (h or H), each solved back to
++// J, M and h through the forward relations above.
++export function fromHellwig2022({ J, Q, C, M, s, h, H }, env) {
++	const Aw = whiteResponse(env);
++	const lightness = J ?? 100 * Q * env.c / (2 * Aw);
++	const colorfulness = M ?? (C === undefined ? s * (2 / env.c) * (lightness / 100) * Aw / 100 : C * Aw / 35);
++	return inverse(lightness, colorfulness, h ?? invHueQuadrature(H), env, Aw);
++}
++
++xyz.hellwig2022 = (X, Y, Z) => forward([X, Y, Z], env, Aw);
++
++hellwig.xyz = (J, M, h) => inverse(J, M, h, env, Aw);
++
+ export default hellwig;
+diff --git a/types/hellwig2022.d.ts b/types/hellwig2022.d.ts
+index 8c9f241274c7dcf234592f79d462a4498151d875..1bee656fe1f1db7367e3f7d673895322df9a45a9 100644
+--- a/types/hellwig2022.d.ts
++++ b/types/hellwig2022.d.ts
+@@ -7,5 +7,38 @@ export interface Hellwig2022Space extends ColorSpace<'hellwig2022'> {
+ 	readonly 'xyz': ScalarConvert3;
+ }
+ 
++/** Viewing parameters `environment` of `cam16.js` derives; colorjs.io's `Cam16Environment` holds the same fields. */
++export interface Hellwig2022Environment {
++	readonly refWhite: readonly [number, number, number];
++	readonly c: number;
++	readonly nc: number;
++	readonly fl: number;
++	readonly z: number;
++	readonly dRgb: readonly [number, number, number];
++	readonly dRgbInv: readonly [number, number, number];
++}
++
++/** Lightness J, chroma C, hue angle h, saturation s, brightness Q, colorfulness M and hue quadrature H. */
++export interface Hellwig2022Correlates {
++	readonly J: number;
++	readonly C: number;
++	readonly h: number;
++	readonly s: number;
++	readonly Q: number;
++	readonly M: number;
++	readonly H: number;
++}
++
++/** One lightness (J or Q), one chroma (C, M or s) and one hue (h or H). */
++export type Hellwig2022Input = ({ J: number; Q?: never } | { J?: never; Q: number }) &
++	({ C: number; M?: never; s?: never } | { C?: never; M: number; s?: never } | { C?: never; M?: never; s: number }) &
++	({ h: number; H?: never } | { h?: never; H: number });
++
++/** Correlates of XYZ (0–100) under an environment. */
++export declare function toHellwig2022(xyz: readonly [number, number, number], env: Hellwig2022Environment): Hellwig2022Correlates;
++
++/** XYZ (0–100) of correlates under an environment. */
++export declare function fromHellwig2022(correlates: Hellwig2022Input, env: Hellwig2022Environment): [number, number, number];
++
+ declare const hellwig2022: Hellwig2022Space;
+ export default hellwig2022;
