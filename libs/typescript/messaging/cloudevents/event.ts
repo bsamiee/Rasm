@@ -206,12 +206,12 @@ class CloudEvent<T = unknown> extends Schema.Class<CloudEvent, { readonly brand:
                 tracestate: Option.flatMap(traceparent, () =>
                     traceState.pipe(
                         Option.map((text) => text.trim()),
-                        Option.filter(Predicate.isTruthy),
+                        Option.filter(Schema.is(NonEmptyString)),
                     ),
                 ),
                 baggage: Option.filter(Option.some(HttpTraceContext.baggageToHeader(baggage)), (header) => !disabled && header.length > 0),
             });
-            return Result.getOrElse(this.with({ extensions: { ...this.extensions, ...additions } }), () => this);
+            return yield* this.with({ extensions: { ...this.extensions, ...additions } }).pipe(Effect.fromResult, Effect.orDie);
         });
     }
 
