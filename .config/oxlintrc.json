@@ -31,7 +31,6 @@
         "effecttsgo/node-builtin-import": "off", // Enabled as `error` on isomorphic library override below; Node boundary modules import `node:` built-ins directly
         "effecttsgo/prefer-effect-array": "off", // Native `Array` methods stay idiomatic for plain synchronous transforms
         "effecttsgo/prefer-effect-string": "off", // Native `String` methods stay idiomatic for plain string operations
-        "effecttsgo/schema-sync": "off", // Host callbacks typed synchronous (MCP content mappers) encode through Schema sync members, and `schema-sync-in-effect` flags them inside Effect code
         "effecttsgo/strict-effect-provide": "off", // Flags per-call layers (`LayerMap.get`, layers built from call arguments), which Effect provides where the call builds them
         "effecttsgo/yield-in-call-argument": "off", // Inline `yield*` arguments stay idiomatic in expression-oriented Effect generators
 

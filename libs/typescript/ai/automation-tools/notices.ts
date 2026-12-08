@@ -32,11 +32,8 @@ const WINDOWED = Schema.is(Element.cases.container.fields.kind.pick(['window', '
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Notice extends Schema.Opaque<Notice>()(Schema.Struct({ application: Schema.String, ...Event.InstanceEvent.fields, otherAgent: Schema.optionalKey(Schema.Boolean), unresponsiveSince: Schema.optionalKey(Schema.DateTimeUtcFromString) })) {}
+const Notice = Schema.JsonObject.pipe(Schema.decodeTo(Schema.toCodecJson(Schema.Struct({ application: Schema.String, ...Event.InstanceEvent.fields, unresponsiveSince: Schema.OptionFromOptionalKey(Schema.DateTimeUtcFromString) }))));
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const encodeNotice = Schema.encodeSync(Schema.toCodecJson(Notice));
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Notices = {
@@ -70,17 +67,28 @@ const Notices = {
                     return [{ tracked: observed[0], targets }, observed[1]] as const;
                 },
             ),
+            Stream.mapEffect(({ instance, before, changed, ...observed }) => {
+                const held = HashMap.get(before, instance);
+                const application = held.pipe(
+                    Option.flatMap(Struct.get('name')),
+                    Option.getOrElse(() => instance),
+                );
+                const stalled = Option.flatMap(held, Struct.get('unresponsive'));
+                return changed.pipe(
+                    Option.map((event) => Schema.encodeEffect(Notice)({ application, ...event, unresponsiveSince: stalled })),
+                    Effect.transposeOption,
+                    Effect.orDie,
+                    Effect.map((notice) => ({ ...observed, instance, before, changed, application, stalled, notice })),
+                );
+            }),
         );
         yield* served.events({
             stream,
-            route: ({ instance, changed, before, after, targets }: Observed, state: Context.Context<never>) => {
+            route: ({ instance, changed, before, after, targets, application, stalled, notice }, state) => {
                 const target = Context.get(state, Target);
                 const known = Option.flatMap(Option.firstSomeOf([HashMap.get(after, instance), HashMap.get(before, instance)]), Struct.get('url'));
                 const attached = target.attaches({ instance, url: Option.getOrUndefined(known) });
                 const narrated = HashSet.has(target.holding, instance);
-                const named = (each: Instance['instance']) => before.pipe(HashMap.get(each), Option.flatMap(Struct.get('name')));
-                const application = Option.getOrElse(named(instance), () => instance);
-                const stalled = before.pipe(HashMap.get(instance), Option.flatMap(Struct.get('unresponsive')));
                 const held = Context.get(state, InterfaceIndex.Last).pipe(Option.filter((read) => read.instance === instance));
                 const stated = (container: number, sequence: number) => Option.exists(held, ({ snapshots }) => HashMap.get(snapshots, container).pipe(Option.exists((read) => sequence <= read.sequence)));
                 const row = after.pipe(
@@ -92,8 +100,8 @@ const Notices = {
                         onSome: ({ _tag, kind, title }) => Server.RowChange.Shown({ row: { key: instance, text: [application, _tag, kind, ...Array.fromNullishOr(title)].join(' ') } }),
                     }),
                 );
-                const notify = (push: boolean, { key, ...rest }: { readonly key?: string; readonly row?: typeof row; readonly state?: Context.Context<never> }, extra: Pick<Notice, 'otherAgent' | 'unresponsiveSince'> = {}) =>
-                    Option.map(changed, (event) => ({ ...rest, notice: { event: encodeNotice({ application, ...event, ...extra }), push, ...UndefinedOr.match(key, { onUndefined: () => ({}), onDefined: (each) => ({ key: each }) }) } }));
+                const notify = (push: boolean, { key, ...rest }: { readonly key?: string; readonly row?: typeof row; readonly state?: Context.Context<never> }, extra: { readonly otherAgent?: boolean } = {}) =>
+                    Option.map(notice, (event) => ({ ...rest, notice: { event: { ...event, ...extra }, push, ...UndefinedOr.match(key, { onUndefined: () => ({}), onDefined: (each) => ({ key: each }) }) } }));
                 return changed.pipe(
                     Option.filter(() => attached),
                     Option.match({
@@ -104,7 +112,14 @@ const Notices = {
                                 {
                                     opened: (opening) => Option.filter(notify(false, { row }), () => narrated && WINDOWED(opening.kind) && !stated(opening.container, sequence)),
                                     closed: (closing) => {
-                                        const drives = ({ holds }: Target) => holds.some((each) => Option.exists(named(each.instance), (name) => name === closing.front));
+                                        const drives = ({ holds }: Target) =>
+                                            holds.some((each) =>
+                                                before.pipe(
+                                                    HashMap.get(each.instance),
+                                                    Option.flatMap(Struct.get('name')),
+                                                    Option.exists((name) => name === closing.front),
+                                                ),
+                                            );
                                         const contended = closing.front !== undefined && Array.countBy(targets, drives) > (drives(target) ? 1 : 0);
                                         const left = Option.match(held, {
                                             onNone: () => state,
@@ -116,7 +131,7 @@ const Notices = {
                                     prompting: () => notify(true, { row }),
                                     consenting: ({ granted }) => notify(true, granted === undefined ? { row: Server.RowChange.Shown({ row: { key: instance, text: `${application} awaits Automation consent` } }) } : { row }),
                                     hidden: () => Option.filter(notify(false, { row }), () => narrated && !targets.some(({ holds }) => holds.some((each) => each._tag === 'Launching' && each.instance === instance))),
-                                    status: ({ status }) => Option.filter(notify(true, { key: instance }, Option.match(stalled, { onNone: () => ({}), onSome: (began) => ({ unresponsiveSince: began }) })), () => Option.isSome(stalled) !== Instance.State.Status.isAnyOf(['unresponsive'])(status)),
+                                    status: ({ status }) => Option.filter(notify(true, { key: instance }), () => Option.isSome(stalled) !== Instance.State.Status.isAnyOf(['unresponsive'])(status)),
                                     announced: () => Option.filter(notify(false, { row }), () => narrated),
                                     reported: () => Option.filter(notify(true, { row }), () => Option.isSome(stalled)),
                                     sampled: () => Option.filter(notify(true, { row }), () => Option.isSome(stalled)),
