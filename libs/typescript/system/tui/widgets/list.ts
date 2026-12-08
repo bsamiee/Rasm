@@ -1,5 +1,5 @@
 import { OpenTui } from '@effect/ui-opentui';
-import { ColorScheme } from '@rasm/color/scheme';
+import { ColorScheme } from '@rasm/color/theme/scheme';
 import { Format } from '@rasm/format/format';
 import { Query } from '@rasm/search/query';
 import { Array, Cause, Function, Match, Number, Option, pipe, Schema, String } from 'effect';

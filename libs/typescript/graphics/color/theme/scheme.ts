@@ -4,8 +4,8 @@ import { Array, Data, Effect, Function, Number, Option, Order, Record, Schema, S
 import { root } from 'postcss';
 import { Color } from '#/color';
 import { Interpolation } from '#/interpolation';
-import { Palette } from '#/palette';
-import { Scale } from '#/scale';
+import { Palette } from '#/theme/palette';
+import { Scale } from '#/theme/scale';
 import { ViewingConditions } from '#/vision/appearance';
 import { Deficiency } from '#/vision/deficiency';
 

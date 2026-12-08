@@ -1,5 +1,5 @@
 import { Color } from '@rasm/color/color';
-import { Raster } from '@rasm/color/raster';
+import { Raster } from '@rasm/color/image/raster';
 import { Box } from '@rasm/vector/box';
 import { Transform } from '@rasm/vector/transform';
 import { Array, Context, Effect, Layer, Match, Option, Path, Record, Result, Schema, Stream, Struct } from 'effect';

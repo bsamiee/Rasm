@@ -1,4 +1,4 @@
-import { ColorScheme } from '@rasm/color/scheme';
+import { ColorScheme } from '@rasm/color/theme/scheme';
 import { TypeScale } from '@rasm/typography/scale';
 import { Theme } from '@rasm/web-ui/theme';
 import { Duration } from 'effect';

@@ -1,6 +1,6 @@
 import { OpenTui } from '@effect/ui-opentui';
 import { createTextAttributes } from '@opentui/core';
-import { ColorScheme } from '@rasm/color/scheme';
+import { ColorScheme } from '@rasm/color/theme/scheme';
 import { Array, Effect, Match, Option, Predicate, pipe, Record, Result, Schema, SchemaIssue, String, Struct } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
 import { type Component, UiSchema, Validation } from 'effect/ui';

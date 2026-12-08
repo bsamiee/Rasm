@@ -5,8 +5,8 @@ import { type ColorSpace, RGBColorSpace, spaces, to } from 'colorjs.io/fn';
 import { Array, Function, Hash, Option, Predicate, Record, Result, Schema, pipe } from 'effect';
 import { type Document, type Node, YAMLMap, YAMLSeq, parseDocument } from 'yaml';
 import { ColorError } from '#/errors';
-import { Lut } from '#/lut';
-import { Raster } from '#/raster';
+import { Lut } from '#/image/lut';
+import { Raster } from '#/image/raster';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

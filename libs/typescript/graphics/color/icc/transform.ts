@@ -4,7 +4,7 @@ import jsColorEngine from 'jscolorengine';
 import { Color } from '#/color';
 import { ColorError } from '#/errors';
 import type { IccProfile } from '#/icc/profile';
-import { Raster } from '#/raster';
+import { Raster } from '#/image/raster';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

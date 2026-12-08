@@ -4,7 +4,7 @@ import { inv, multiplyMatrices, solve } from 'colorjs.io/src/util.js';
 import { filterDeficiencyDeuter, filterDeficiencyProt } from 'culori/fn';
 import { Array, Function, Number, Option, Order, Record, Schema, Struct } from 'effect';
 import { Color } from '#/color';
-import type { Raster } from '#/raster';
+import type { Raster } from '#/image/raster';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -1,8 +1,8 @@
 import type { OpenTui } from '@effect/ui-opentui';
 import { type CliRenderer, CliRenderEvents, createTextAttributes, DEFAULT_BACKGROUND_RGB, measureEditText, RGBA, rgbToHex, SyntaxStyle, type TerminalColors, type ThemeMode, type ThemeTokenStyle, type WidthMethod } from '@opentui/core';
 import { Color } from '@rasm/color/color';
-import { ColorScheme } from '@rasm/color/scheme';
-import { Terminal } from '@rasm/color/terminal';
+import { ColorScheme } from '@rasm/color/theme/scheme';
+import { Terminal } from '@rasm/color/theme/terminal';
 import { Array, Data, Effect, Function, Layer, Match, Number, Option, Predicate, Queue, Record, Result, Schema, type Scope, ScopedRef, Stream } from 'effect';
 import { TerminalCapabilities } from 'effect/cli';
 import { Atom, AtomRegistry } from 'effect/reactivity';

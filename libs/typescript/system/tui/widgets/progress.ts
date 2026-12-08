@@ -1,6 +1,6 @@
 import { OpenTui } from '@effect/ui-opentui';
 import { type BoxRenderable, CliRenderer, measureEditText, type ProgramStatus } from '@opentui/core';
-import { ColorScheme } from '@rasm/color/scheme';
+import { ColorScheme } from '@rasm/color/theme/scheme';
 import { Format } from '@rasm/format/format';
 import { Array, Cause, Duration, Effect, Exit, Number, Option, pipe, Schema, Stream, Struct } from 'effect';
 import { Component, Mount, Subscription, UiSchema } from 'effect/ui';

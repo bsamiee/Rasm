@@ -1,4 +1,4 @@
-import { ColorScheme } from '@rasm/color/scheme';
+import { ColorScheme } from '@rasm/color/theme/scheme';
 import { FontFallback } from '@rasm/typography/font/fallback';
 import { TypeScale } from '@rasm/typography/scale';
 import { Array, Duration, Number, Option, Record, Schema, Struct } from 'effect';

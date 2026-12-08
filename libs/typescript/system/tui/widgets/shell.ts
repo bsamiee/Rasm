@@ -1,5 +1,5 @@
 import { OpenTui } from '@effect/ui-opentui';
-import type { ColorScheme } from '@rasm/color/scheme';
+import type { ColorScheme } from '@rasm/color/theme/scheme';
 import { Array, Option, Predicate, type Record, Schema } from 'effect';
 import { RouterStack, UiSchema, type View } from 'effect/ui';
 import { KeyMap } from '#/keymap';

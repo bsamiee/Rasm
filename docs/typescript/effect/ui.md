@@ -68,7 +68,7 @@ SSR, hydration, and CSP3 rules in Rasm:
 - Replace Vite `noncePlaceholder` on template shells before interpolating `rendered.html` or `rendered.state` to block nonce exfiltration
 - `@rasm/http/policy/response` scopes style nonces to `style-src-elem`, keeping `style-src-attr 'unsafe-inline'` for positioning
 - Keep `<html lang="...">` as single `lang` owner in shell templates; omit duplicate `HtmlHead.lang` calls
-- `@rasm/color/scheme` (`ColorScheme`) derives contrast-verified light/dark OKLCH palettes; `@rasm/color/terminal` (`Terminal`) quantizes them to a terminal's depth and reported palette, and `@rasm/tui/theme` (`Theme`) applies it to OpenTUI
+- `@rasm/color/theme/scheme` (`ColorScheme`) derives contrast-verified light/dark OKLCH palettes; `@rasm/color/theme/terminal` (`Terminal`) quantizes them to a terminal's depth and reported palette, and `@rasm/tui/theme` (`Theme`) applies it to OpenTUI
 
 ## [03]-[TESTING]
 

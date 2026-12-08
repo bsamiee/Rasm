@@ -3,7 +3,7 @@ import { type ColorSpace, type PlainColorObject, type RGBColorSpace, to } from '
 import { Predicate, Record, Result, Schema, Struct } from 'effect';
 import { Color } from '#/color';
 import { ColorError } from '#/errors';
-import { Raster } from '#/raster';
+import { Raster } from '#/image/raster';
 
 // --- [MODELS] --------------------------------------------------------------------------
 

@@ -1,5 +1,5 @@
 import { OpenTui } from '@effect/ui-opentui';
-import { ColorScheme } from '@rasm/color/scheme';
+import { ColorScheme } from '@rasm/color/theme/scheme';
 import { Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Theme } from '#/theme';

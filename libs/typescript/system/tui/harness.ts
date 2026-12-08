@@ -5,7 +5,7 @@ import { createTestRenderer, type TestRendererOptions } from '@opentui/core/test
 import type { KeyLike } from '@opentui/keymap';
 import { createOpenTuiKeymapHost } from '@opentui/keymap/opentui';
 import { createTestKeymap } from '@opentui/keymap/testing';
-import { Terminal } from '@rasm/color/terminal';
+import { Terminal } from '@rasm/color/theme/terminal';
 import { Array, Cause, Context, Effect, Formatter, Function, Layer, Option, Schema, Struct } from 'effect';
 import { AtomRegistry } from 'effect/reactivity';
 import { type Component, Renderer, type View } from 'effect/ui';

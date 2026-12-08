@@ -1,5 +1,5 @@
 import { parse, posix, resolve } from 'node:path';
-import { ColorScheme } from '@rasm/color/scheme';
+import { ColorScheme } from '@rasm/color/theme/scheme';
 import { MasterFile } from '@rasm/iconography/source/file';
 import { Array, Cause, Duration, Effect, Exit, Layer, Option, Record, Schema, String, Struct } from 'effect';
 import { Digest } from 'effect/crypto';

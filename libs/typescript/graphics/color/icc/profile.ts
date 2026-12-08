@@ -7,7 +7,7 @@ import { embeddedContainerType, extractEmbeddedProfile, findProfileInBytes } fro
 import { Color } from '#/color';
 import { ColorError } from '#/errors';
 import { GamutBoundary } from '#/icc/gamut';
-import { Raster } from '#/raster';
+import { Raster } from '#/image/raster';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

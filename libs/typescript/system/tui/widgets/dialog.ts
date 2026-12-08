@@ -1,5 +1,5 @@
 import { OpenTui } from '@effect/ui-opentui';
-import { ColorScheme } from '@rasm/color/scheme';
+import { ColorScheme } from '@rasm/color/theme/scheme';
 import { Array, Effect, flow, Layer, Option, Predicate, Schema } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
 import { Command, UiSchema, type Validation } from 'effect/ui';

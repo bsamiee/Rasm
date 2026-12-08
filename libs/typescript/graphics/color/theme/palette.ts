@@ -31,7 +31,7 @@ import { type ColorSpace, spaces, to } from 'colorjs.io/fn';
 import { Array, Bytes, Effect, Formatter, Match, Number, Option, Order, Predicate, Record, Result, Schema, SchemaGetter, String, Struct, pipe } from 'effect';
 import { Color } from '#/color';
 import { ColorError } from '#/errors';
-import type { Raster } from '#/raster';
+import type { Raster } from '#/image/raster';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

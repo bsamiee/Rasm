@@ -1,5 +1,5 @@
 import { Color } from '@rasm/color/color';
-import { Raster } from '@rasm/color/raster';
+import { Raster } from '@rasm/color/image/raster';
 import { Result } from 'effect';
 import { rgbaToThumbHash } from 'thumbhash';
 import { Placeholder } from '#/asset/placeholder';
