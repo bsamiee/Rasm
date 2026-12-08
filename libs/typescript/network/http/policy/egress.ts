@@ -1,4 +1,4 @@
-import { Array, Effect, Function, Layer, Match, Option, Record, Result, Schema, SchemaGetter, String, Struct } from 'effect';
+import { Array, Effect, Function, Match, Option, Record, Result, Schema, SchemaGetter, String, Struct } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientError, HttpClientRequest, Url } from 'effect/http';
 import { Host, IpNetwork, NetAddress } from 'effect/net';
 import ipaddr from 'ipaddr.js';
@@ -72,13 +72,6 @@ class Egress extends Schema.Class<Egress, { readonly brand: unique symbol }>('Eg
 
     schema() {
         return Schema.URLFromString.check(Schema.makeFilter((url) => Result.match(this.check(url), { onSuccess: Function.constUndefined, onFailure: Struct.get('message') })));
-    }
-
-    layer(): Layer.Layer<HttpClient.HttpClient, never, HttpClient.HttpClient> {
-        return HttpClient.HttpClient.pipe(
-            Effect.map((client) => this.client(client)),
-            Layer.effect(HttpClient.HttpClient),
-        );
     }
 
     client<E, R>(http: HttpClient.HttpClient.With<E, R>): HttpClient.HttpClient.With<E | HttpClientError.HttpClientError, R> {

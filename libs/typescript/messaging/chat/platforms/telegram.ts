@@ -2,7 +2,7 @@ import { TelegramBotApi, TelegramChat } from '@effect/chat-telegram';
 import { Egress } from '@rasm/http/policy/egress';
 import { Array, Config, Effect, Layer, Option, Schema } from 'effect';
 import { type ChatError, ChatThread } from 'effect/chat';
-import { Headers } from 'effect/http';
+import { Headers, HttpClient } from 'effect/http';
 import type { ChatRuntimeError } from '#/errors';
 import { BackingStore } from '#/store';
 
@@ -52,19 +52,14 @@ const Telegram = {
     loadConfig,
     layerFromConfig: ({ prefix, ...rest }: Omit<Parameters<typeof TelegramChat.layer>[0], 'token' | 'environment' | 'apiUrl'> & { readonly prefix?: string | undefined } = {}) =>
         loadConfig(prefix).pipe(
-            Effect.map(({ token, environment, apiUrl }) =>
-                TelegramChat.layer({ token, environment: Option.getOrUndefined(environment), apiUrl: Option.getOrUndefined(apiUrl)?.href, ...rest }).pipe(
-                    Layer.provide(
-                        apiUrl.pipe(
-                            Option.match({
-                                onNone: () => ({ hosts: [new URL(TelegramBotApi.defaultApiUrl).hostname] }),
-                                onSome: ({ hostname }) => ({ hosts: [hostname], protocols: ['https:', 'http:'] as const, allowPrivate: true }),
-                            }),
-                            Schema.decodeEffect(Egress),
-                            Effect.map((egress) => egress.layer()),
-                            Layer.unwrap,
-                        ),
-                    ),
+            Effect.flatMap(({ token, environment, apiUrl }) =>
+                apiUrl.pipe(
+                    Option.match({
+                        onNone: () => ({ hosts: [new URL(TelegramBotApi.defaultApiUrl).hostname] }),
+                        onSome: ({ hostname }) => ({ hosts: [hostname], protocols: ['https:', 'http:'] as const, allowPrivate: true }),
+                    }),
+                    Schema.decodeEffect(Egress),
+                    Effect.map((egress) => TelegramChat.layer({ token, environment: Option.getOrUndefined(environment), apiUrl: Option.getOrUndefined(apiUrl)?.href, ...rest }).pipe(Layer.updateService(HttpClient.HttpClient, (client) => egress.client(client)))),
                 ),
             ),
             Layer.unwrap,

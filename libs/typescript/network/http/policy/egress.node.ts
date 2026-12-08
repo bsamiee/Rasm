@@ -1,7 +1,7 @@
 import type { LookupFunction } from 'node:net';
 import { layerUndiciOptions } from '@effect/platform-node/NodeHttpClient';
 import { Array, Cause, Effect, Exit, Layer, Match, Result } from 'effect';
-import type { HttpClient } from 'effect/http';
+import { HttpClient } from 'effect/http';
 import { Dns, NetAddress } from 'effect/net';
 import { HttpSecurityError } from '#/errors';
 import type { Egress } from '#/policy/egress';
@@ -12,7 +12,9 @@ const NodeEgress = {
     layer: (egress: Egress): Layer.Layer<HttpClient.HttpClient, never, Dns.Dns> =>
         Effect.all([Dns.Dns, Effect.context<never>()]).pipe(
             Effect.map(([dns, context]) =>
-                egress.layer().pipe(
+                HttpClient.HttpClient.pipe(
+                    Effect.map((client) => egress.client(client)),
+                    Layer.effect(HttpClient.HttpClient),
                     Layer.provide(
                         layerUndiciOptions({
                             connect: {
