@@ -25,7 +25,7 @@ const inspectFile = Effect.fn('inspectFile')(function* (file: File, id: string) 
                   writeMetadata(
                       file,
                       { 'Location:all': '', '*Serial*': '', 'MakerNotes:all': '' },
-                      { args: ['-m', '-q', '-q'], fetch: () => Effect.runPromiseWith(services)(HttpClient.get(`${import.meta.env.BASE_URL}exiftool/dist/esm/zeroperl.wasm`).pipe(Effect.flatMap((response) => response.pipe(HttpClientResponse.toWeb, Effect.fromOption)))) },
+                      { args: ['-m', '-q', '-q'], fetch: () => Effect.runPromiseWith(services)(HttpClient.get(`${import.meta.env.BASE_URL}exiftool/zeroperl.wasm`).pipe(Effect.flatMap((response) => response.pipe(HttpClientResponse.toWeb, Effect.fromOption)))) },
                   ),
               catch: MediaError.of({ _tag: 'Unreadable' }, file.name),
           }).pipe(

@@ -22,7 +22,7 @@ export default defineConfig({
         checks(),
         devTools,
         pdfjs,
-        emitFiles.plugin({ root: new URL('.', import.meta.resolve('@6over3/zeroperl-ts/zeroperl.wasm')), include: ['zeroperl.wasm'], dest: 'exiftool/dist/esm' }),
+        emitFiles.plugin({ root: new URL('.', import.meta.resolve('@6over3/zeroperl-ts/zeroperl.wasm')), include: ['zeroperl.wasm'], dest: 'exiftool' }),
         readySignal(),
         siteAssets({ stylesheet: 'site/theme.css', fill: '--color-accent', background: '--color-canvas', icon: 'icons/mark.svg' }),
         cloudflare({ types: { generate: false } }),
