@@ -1,7 +1,7 @@
 {
     "name": "@rasm/tui",
     "version": "0.1.0",
-    "description": "Terminal UI SDK over Effect UI and OpenTUI: host lifecycle, capability-derived theme, layered key maps with chords, virtualized lists, palette, dialogs, toasts, progress, forms, and a headless renderer harness",
+    "description": "Terminal UI SDK over Effect UI and OpenTUI: host lifecycle, a theme derived from color seeds and the detected terminal, scoped key maps with chords, an overlay layer host, widgets, and a headless renderer harness",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -18,18 +18,20 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./components/dialog": "./components/dialog.ts",
-        "./components/form": "./components/form.ts",
-        "./components/list": "./components/list.ts",
-        "./components/palette": "./components/palette.ts",
-        "./components/progress": "./components/progress.ts",
-        "./components/shell": "./components/shell.ts",
-        "./components/toast": "./components/toast.ts",
         "./errors": "./errors.ts",
         "./harness": "./harness.ts",
         "./host": "./host.ts",
         "./keymap": "./keymap.ts",
+        "./overlay": "./overlay.ts",
         "./theme": "./theme.ts",
+        "./widgets/dialog": "./widgets/dialog.ts",
+        "./widgets/form": "./widgets/form.ts",
+        "./widgets/hints": "./widgets/hints.ts",
+        "./widgets/list": "./widgets/list.ts",
+        "./widgets/palette": "./widgets/palette.ts",
+        "./widgets/progress": "./widgets/progress.ts",
+        "./widgets/shell": "./widgets/shell.ts",
+        "./widgets/toast": "./widgets/toast.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -37,18 +39,20 @@
             "#/*": "./dist/*.js"
         },
         "exports": {
-            "./components/dialog": "./dist/components/dialog.js",
-            "./components/form": "./dist/components/form.js",
-            "./components/list": "./dist/components/list.js",
-            "./components/palette": "./dist/components/palette.js",
-            "./components/progress": "./dist/components/progress.js",
-            "./components/shell": "./dist/components/shell.js",
-            "./components/toast": "./dist/components/toast.js",
             "./errors": "./dist/errors.js",
             "./harness": "./dist/harness.js",
             "./host": "./dist/host.js",
             "./keymap": "./dist/keymap.js",
+            "./overlay": "./dist/overlay.js",
             "./theme": "./dist/theme.js",
+            "./widgets/dialog": "./dist/widgets/dialog.js",
+            "./widgets/form": "./dist/widgets/form.js",
+            "./widgets/hints": "./dist/widgets/hints.js",
+            "./widgets/list": "./dist/widgets/list.js",
+            "./widgets/palette": "./dist/widgets/palette.js",
+            "./widgets/progress": "./dist/widgets/progress.js",
+            "./widgets/shell": "./dist/widgets/shell.js",
+            "./widgets/toast": "./dist/widgets/toast.js",
             "./package.json": "./package.json"
         },
         "access": "public"
@@ -57,11 +61,9 @@
         "@rasm/color": "workspace:*",
         "@rasm/format": "workspace:*",
         "@rasm/search": "workspace:*",
-        "@rasm/telemetry": "workspace:*",
         "cli-spinners": "catalog:"
     },
     "devDependencies": {
-        "@effect/ui-devtools": "catalog:",
         "@effect/ui-opentui": "catalog:",
         "@opentui/core": "catalog:",
         "@opentui/keymap": "catalog:",
@@ -69,16 +71,10 @@
         "effect": "catalog:"
     },
     "peerDependencies": {
-        "@effect/ui-devtools": "catalog:peers",
         "@effect/ui-opentui": "catalog:peers",
         "@opentui/core": "catalog:peers",
         "@opentui/keymap": "catalog:peers",
         "effect": "catalog:peers"
-    },
-    "peerDependenciesMeta": {
-        "@effect/ui-devtools": {
-            "optional": true
-        }
     },
     "engines": {
         "node": ">=27.0.0-0"

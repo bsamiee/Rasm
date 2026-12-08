@@ -112,10 +112,14 @@ DevTools configuration:
 |  [02]   | `@effect/ui-opentui/testing` | `OpenTuiPlay`, `OpenTuiTest`, `TestOpenTuiEvents`                                       |
 |  [03]   | `@effect/ui-native`          | Root elements, `./kit`, `./node`, `./testing`, `./networking`, `./assets` (Fabric host) |
 
-`@rasm/tui` builds Rasm terminal apps over `@effect/ui-opentui`, `@opentui/keymap`, and `@effect/ui-devtools` (one export per module):
-- `./host` (`TuiHost`): `run` and `runStack` gate on `effect/cli` `canPrompt`, own the `CliRenderer` in Scope, and compose `layer` (renderer, `KeyMap`, `Theme`, `AtomRegistry`), `NodeTelemetry`, and `DevToolsHeadless`
-- `./theme` (`Theme`): `ColorScheme` roles from seeds and the reported background, quantized through `Terminal` (indexed codes as `RGBA.fromIndex`, default intents under `NO_COLOR`), shared as a `UiAtom` and rebuilt on `THEME_MODE`, `PALETTE`, and `CAPABILITIES`
-- `./keymap` (`KeyMap`): `@opentui/keymap` service with chords, platform `mod`, and `whileTyping` gating; `subscribe` registers a component's bindings as a layer, and `help` draws the active keys and pending chord
-- `./components/list` (`List`): `Virtualizer` window over `onSizeChange`, `@rasm/search` ranking with match highlights, columns, multi-select, `AsyncResult` states
-- `./components/palette` (`CommandPalette`), `./components/dialog` (`Dialog`), `./components/toast` (`Toaster`), `./components/progress` (`Progress`), `./components/form` (`Form` over `Validation`), `./components/shell` (`AppShell`)
+`@rasm/tui` builds Rasm terminal apps over `@effect/ui-opentui` and `@opentui/keymap`, one export per module:
+- Widgets are `OpenTui.component`s reading `Theme.shared`, `KeyMap`, and `Overlay` from context, never as parameters
+- `./host` (`TuiHost`): `run` gates on `effect/cli` `canPrompt`, owns the `CliRenderer`, and mounts `Overlay.Host` after the root
+- `./host` composes `layer` (renderer, `KeyMap`, `Theme`, `Overlay`, `AtomRegistry`); apps compose telemetry and `DevToolsHeadless`
+- `./theme` (`Theme`): `ColorScheme` roles from seeds and the reported background, painted through `Terminal` over their ground
+- `./theme` spacing steps scale by cell aspect, and a cue the depth cannot color moves to border weight or inverse video
+- `./keymap` (`KeyMap`): chords, platform `mod`, APG actions, a typing gate, and key scopes where the live scope alone dispatches
+- `./overlay` (`Overlay`): `open` stacks a modal, popover, or notification at a center, edge, or anchor and awaits its result
+- `./overlay` modals cover the screen, paint the scrim, guard keys outside them, and restore focus on close
+- `./widgets/*`: `Dialog`, `CommandPalette`, `Toaster`, `Form`, `List`, `Progress`, `AppShell`, and `KeyHints`
 - `./harness` (`TuiHarness`): native headless renderer with the package's layers, fixed depth, and frame and span capture

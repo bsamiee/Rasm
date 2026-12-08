@@ -3,7 +3,7 @@ import { ErrorReporter, type LogLevel, Schema, String } from 'effect';
 // --- [ERRORS] --------------------------------------------------------------------------
 
 class TuiError extends Schema.TaggedError<TuiError, { readonly brand: unique symbol }>()('TuiError', {
-    reason: Schema.TaggedUnion({ Interactive: {}, Renderer: {}, DevTools: {} }),
+    reason: Schema.TaggedUnion({ Interactive: {}, Renderer: {} }),
     subject: Schema.String,
     cause: Schema.optionalKey(Schema.Defect()),
     message: Schema.String,

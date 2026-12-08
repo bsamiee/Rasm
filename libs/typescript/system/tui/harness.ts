@@ -4,6 +4,7 @@ import { Terminal } from '@rasm/color/terminal';
 import { Effect, Layer, Option, Schema } from 'effect';
 import { type Component, Renderer, type View } from 'effect/ui';
 import { TuiHost } from '#/host';
+import { Overlay } from '#/overlay';
 import { Theme } from '#/theme';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -12,7 +13,7 @@ const TuiHarness = {
     mount: Effect.fnUntraced(function* <Name extends string, Props, Model, Msg, Events, R, V extends View.Elements, L, RP = never>(
         component: Component.Members<Name, Props, Model, Msg, Events, R, V, L> & OpenTuiHost.OpenTuiRoot<V>,
         props: Component.PropsInput<Props, never, RP>,
-        { seeds, mode, depth, ...options }: TestRendererOptions & Omit<Parameters<typeof Theme.of>[0], 'terminal' | 'colors'> & { readonly depth?: (typeof Terminal.Encoded)['depth'] } = {},
+        { theme = {}, depth, ...options }: TestRendererOptions & { readonly theme?: Omit<Parameters<typeof Theme.of>[0], 'terminal' | 'colors' | 'aspect'> | undefined; readonly depth?: (typeof Terminal.Encoded)['depth'] } = {},
     ) {
         const terminal = yield* Option.fromUndefinedOr(depth).pipe(
             Option.map((bits) => Schema.decodeEffect(Terminal)({ depth: bits })),
@@ -27,10 +28,11 @@ const TuiHarness = {
         const context = yield* Layer.build(
             TuiHost.layer(
                 setup.renderer,
-                Effect.sync(() => Theme.of({ seeds, mode, terminal })),
+                Effect.sync(() => Theme.of({ ...theme, terminal })),
             ),
         );
         const root = yield* Renderer.mount(component, props, setup.renderer.root).pipe(Effect.provideContext(context));
+        yield* Renderer.mount(Overlay.Host, {}, setup.renderer.root).pipe(Effect.provideContext(context));
         yield* settle;
         return {
             root,

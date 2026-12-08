@@ -1,5 +1,4 @@
 import { OpenTui } from '@effect/ui-opentui';
-import { TextAttributes } from '@opentui/core';
 import { Duration, Effect, Option, Schema, Stream } from 'effect';
 import { Atom } from 'effect/reactivity';
 import { Subscription, UiAtom, UiSchema } from 'effect/ui';
@@ -50,8 +49,8 @@ const component = OpenTui.component({
             h.reads.toasts.map(({ id, tone, text }) =>
                 h.box
                     .key(id)
-                    .style({ ...h.reads.theme.box({ surface: 'elevated', border: tone }), paddingX: 1 })
-                    .children(h.text.style(h.reads.theme.text(tone, TextAttributes.BOLD)).children(text)),
+                    .style({ ...h.reads.theme.frame({ ground: 'elevated', border: tone }), paddingX: 1 })
+                    .children(h.text.style(h.reads.theme.text(tone, { emphasis: { bold: true } })).children(text)),
             ),
         ),
 });

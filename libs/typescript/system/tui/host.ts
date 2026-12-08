@@ -1,29 +1,51 @@
 import { OpenTuiHost } from '@effect/ui-opentui';
-import { type CliRenderer, type CliRendererConfig, createCliRenderer } from '@opentui/core';
-import { NodeTelemetry } from '@rasm/telemetry/node';
-import { Config, Deferred, Effect, Exit, Layer, Predicate } from 'effect';
+import { type CliRenderer, CliRenderEvents, type CliRendererConfig, createCliRenderer } from '@opentui/core';
+import { registerBaseLayoutFallback } from '@opentui/keymap/addons/opentui';
+import { createDefaultOpenTuiKeymap } from '@opentui/keymap/opentui';
+import { Deferred, Effect, Exit, Layer } from 'effect';
 import { TerminalCapabilities } from 'effect/cli';
 import { AtomRegistry } from 'effect/reactivity';
-import { Socket } from 'effect/socket';
 import { type Component, Renderer, type Router, RouterStack, type View } from 'effect/ui';
 import { TuiError } from '#/errors';
 import { KeyMap } from '#/keymap';
+import { Overlay } from '#/overlay';
 import { Theme } from '#/theme';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type DevTools = { readonly enabled?: boolean | undefined; readonly server?: string | undefined; readonly size?: number | undefined; readonly maxEntryBytes?: number | undefined; readonly webSocket?: Layer.Layer<Socket.WebSocketConstructor> | undefined };
+type Options = Pick<OpenTuiHost.MakeHostOptions, 'renderables' | 'clipboard'> & Pick<NonNullable<Parameters<typeof KeyMap.layer>[0]>, 'actions'>;
 
-type RunOptions<V extends View.Elements, RF, Events> = OpenTuiHost.MountOptions<V, RF, Events> &
-    NonNullable<Parameters<typeof Theme.detect>[1]> & {
-        readonly devTools?: DevTools | undefined;
-        readonly telemetry?: (Omit<Parameters<typeof NodeTelemetry.layerFromConfig>[0], 'target'> & Partial<Pick<Parameters<typeof NodeTelemetry.layerFromConfig>[0], 'target'>>) | undefined;
-    };
+type RunOptions<V extends View.Elements, RF, Events> = OpenTuiHost.MountOptions<V, RF, Events> & Pick<Options, 'actions'> & { readonly theme?: NonNullable<Parameters<typeof Theme.detect>[1]> | undefined };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const TuiHost = {
-    layer: <E, R>(renderer: CliRenderer, theme: Effect.Effect<Theme, E, R>, options?: Pick<OpenTuiHost.MakeHostOptions, 'renderables' | 'clipboard'>) => Layer.mergeAll(OpenTuiHost.layerFromRenderer(renderer, options), KeyMap.layer(renderer), Theme.layer(renderer, theme)).pipe(Layer.provideMerge(AtomRegistry.layer)),
+    layer: <E, R>(renderer: CliRenderer, theme: Effect.Effect<Theme, E, R>, { actions, ...options }: Options = {}) =>
+        Layer.mergeAll(Theme.layer(renderer, theme), Overlay.layer({ size: { width: renderer.width, height: renderer.height }, focused: () => renderer.currentFocusedRenderable })).pipe(
+            Layer.provideMerge(
+                Layer.unwrap(
+                    Effect.sync(() => {
+                        const keymap = createDefaultOpenTuiKeymap(renderer);
+                        registerBaseLayoutFallback(keymap);
+                        return KeyMap.layer({
+                            keymap,
+                            actions,
+                            typing: {
+                                get: () => renderer.currentFocusedEditor !== null,
+                                subscribe: (onChange) => {
+                                    renderer.on(CliRenderEvents.FOCUSED_EDITOR, onChange);
+                                    return () => {
+                                        renderer.off(CliRenderEvents.FOCUSED_EDITOR, onChange);
+                                    };
+                                },
+                            },
+                        });
+                    }),
+                ),
+            ),
+            Layer.provideMerge(OpenTuiHost.layerFromRenderer(renderer, options)),
+            Layer.provideMerge(AtomRegistry.layer),
+        ),
     open: Effect.fnUntraced(function* ({ onDestroy, ...config }: CliRendererConfig) {
         const closed = yield* Deferred.make<void>();
         const renderer = yield* Effect.acquireRelease(
@@ -46,32 +68,21 @@ const TuiHost = {
         );
         return { renderer, closed: Deferred.await(closed) };
     }),
-    devTools: ({ enabled, server, size, maxEntryBytes, webSocket = Socket.layerWebSocketConstructorGlobal }: DevTools = {}) =>
-        Effect.gen(function* () {
-            const setting =
-                enabled ??
-                (yield* Config.Boolean('EFFECT_UI_DEVTOOLS').pipe(
-                    Config.orElse(() => Config.NonEmptyString('EFFECT_UI_DEVTOOLS')),
-                    Config.withDefault(false),
-                ));
-            return setting === false
-                ? Layer.empty
-                : (yield* Effect.tryPromise({ try: () => import('@effect/ui-devtools/DevToolsHeadless'), catch: TuiError.of({ _tag: 'DevTools' }, '@effect/ui-devtools/DevToolsHeadless') })).layerWebSocket({ server: Predicate.isString(setting) ? setting : server, size, maxEntryBytes }).pipe(Layer.provide(webSocket));
-        }).pipe(Layer.unwrap),
     run: <Name extends string, Props, Model, Msg, Events, R, V extends View.Elements, L, RF = never, RP = never>(
         component: Component.Members<Name, Props, Model, Msg, Events, R, V, L> & OpenTuiHost.OpenTuiRoot<V>,
         props: Component.PropsInput<Props, never, RP>,
-        { seeds, mode, devTools, telemetry, renderer: { renderables, clipboard, ...config } = {}, ...mount }: RunOptions<V, RF, Events> = {},
+        { theme, actions, renderer: { renderables, clipboard, ...config } = {}, ...mount }: RunOptions<V, RF, Events> = {},
     ) =>
         Effect.gen(function* () {
             const { canPrompt } = yield* TerminalCapabilities.TerminalCapabilities;
             yield* Effect.when(TuiError.of({ _tag: 'Interactive' }, 'terminal')(), Effect.succeed(!canPrompt));
             const { renderer, closed } = yield* TuiHost.open(config);
             yield* Effect.annotateCurrentSpan({ 'tui.terminal': renderer.capabilities?.terminal.name, 'tui.multiplexer': renderer.capabilities?.multiplexer });
-            const context = yield* Layer.build(TuiHost.layer(renderer, Theme.detect(renderer, { seeds, mode }), { renderables, clipboard }));
+            const context = yield* Layer.build(TuiHost.layer(renderer, Theme.detect(renderer, theme), { renderables, clipboard, actions }));
             yield* Renderer.mount(component, props, renderer.root, mount).pipe(Effect.provideContext(context));
+            yield* Renderer.mount(Overlay.Host, {}, renderer.root).pipe(Effect.provideContext(context));
             yield* closed;
-        }).pipe(Effect.scoped, Effect.provide([telemetry === undefined ? Layer.empty : NodeTelemetry.layerFromConfig({ target: 'file', ...telemetry }), TuiHost.devTools(devTools)]), Effect.withSpan('tui.run', { attributes: { 'tui.component': component.definition.name } })),
+        }).pipe(Effect.scoped, Effect.withSpan('tui.run', { attributes: { 'tui.component': component.definition.name } })),
     runStack: <Name extends string, U extends Router.Routes, Model, Msg, Events, R, V extends View.Elements, L, RF = never>(
         component: Component.Members<Name, { readonly stack: RouterStack.Stack<U['Type']> }, Model, Msg, Events, R, V, L> & OpenTuiHost.OpenTuiRoot<V>,
         routes: U,

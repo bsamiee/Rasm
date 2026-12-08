@@ -1,5 +1,5 @@
 import { OpenTui } from '@effect/ui-opentui';
-import { type BoxRenderable, TextAttributes } from '@opentui/core';
+import type { BoxRenderable } from '@opentui/core';
 import { Format } from '@rasm/format/format';
 import { Query } from '@rasm/search/query';
 import { Array, Cause, Effect, Function, Match, Number, Option, Queue, Schema, Stream, String } from 'effect';
@@ -138,18 +138,18 @@ const component = OpenTui.component({
     subscriptions: ({ props }) => [
         props.focused !== false &&
             KeyMap.subscribe([
-                { key: 'down', message: Message.Moved({ by: 1 }), whileTyping: true },
-                { key: 'up', message: Message.Moved({ by: -1 }), whileTyping: true },
-                { key: 'j', message: Message.Moved({ by: 1 }) },
-                { key: 'k', message: Message.Moved({ by: -1 }) },
-                { key: 'pagedown', message: Message.Paged({ by: 1 }), whileTyping: true },
-                { key: 'pageup', message: Message.Paged({ by: -1 }), whileTyping: true },
-                { key: 'home', message: Message.First() },
-                { key: 'end', message: Message.Last() },
-                { key: 'gg', message: Message.First() },
-                { key: 'shift+g', message: Message.Last() },
-                { key: 'return', message: Message.Activated(), whileTyping: true },
-                ...(props.multiple === true ? [{ key: 'space', message: Message.Toggled() }] : []),
+                { on: 'down', message: Message.Moved({ by: 1 }) },
+                { on: 'up', message: Message.Moved({ by: -1 }) },
+                { on: { chord: 'j' }, message: Message.Moved({ by: 1 }) },
+                { on: { chord: 'k' }, message: Message.Moved({ by: -1 }) },
+                { on: 'pageDown', message: Message.Paged({ by: 1 }) },
+                { on: 'pageUp', message: Message.Paged({ by: -1 }) },
+                { on: 'first', message: Message.First() },
+                { on: 'last', message: Message.Last() },
+                { on: { chord: 'gg' }, message: Message.First() },
+                { on: { chord: 'shift+g' }, message: Message.Last() },
+                { on: 'accept', message: Message.Activated() },
+                ...(props.multiple === true ? [{ on: 'toggle', message: Message.Toggled() } as const] : []),
             ]),
     ],
     view: (h, model) => {
@@ -159,7 +159,7 @@ const component = OpenTui.component({
         const plan = Virtualizer.plan(model.viewport, State.props(shown.length));
         const { offset, height } = model.viewport;
         const label = ({ item, ranges }: (typeof shown)[number], style: OpenTui.TagStyleMap['text']) => {
-            const [last, parts] = Array.mapAccum(ranges, 0, (from, [start, end]) => [end, [item.label.slice(from, start), h.span.style(theme.text('accent', TextAttributes.BOLD | TextAttributes.UNDERLINE)).children(item.label.slice(start, end))]] as const);
+            const [last, parts] = Array.mapAccum(ranges, 0, (from, [start, end]) => [end, [item.label.slice(from, start), h.span.style(theme.text('accent', { emphasis: { bold: true, underline: true } })).children(item.label.slice(start, end))]] as const);
             return h.text.style({ ...style, wrapMode: 'none', truncate: true }).children(...parts.flat(), item.label.slice(last));
         };
         const rows = Array.getSomes(
@@ -169,7 +169,7 @@ const component = OpenTui.component({
                         const { box, text } = theme.row({ selected: index === model.cursor, focused });
                         const style = Match.value({ disabled: entry.item.disabled === true, marked: Array.contains(model.marked, entry.item.id) }).pipe(
                             Match.when({ disabled: true }, () => theme.text('disabled')),
-                            Match.when({ marked: true }, () => theme.text('accent', TextAttributes.BOLD)),
+                            Match.when({ marked: true }, () => theme.text('accent', { emphasis: { bold: true } })),
                             Match.orElse(() => text),
                         );
                         return h.box
@@ -209,7 +209,7 @@ const component = OpenTui.component({
         );
         const frame = (...content: readonly OpenTui.NoTextInput<(typeof Message)['Type']>[]) =>
             h.box
-                .style({ ...theme.box({ focused }), flexDirection: 'column', flexGrow: 1, bottomTitle: Array.isReadonlyArrayNonEmpty(shown) ? `${format.number(model.cursor + 1)}/${format.number(shown.length)}` : undefined })
+                .style({ ...theme.frame({ focused }), flexDirection: 'column', flexGrow: 1, bottomTitle: Array.isReadonlyArrayNonEmpty(shown) ? `${format.number(model.cursor + 1)}/${format.number(shown.length)}` : undefined })
                 .title(h.props.title)
                 .children(
                     h.props.filter !== undefined &&
@@ -225,7 +225,7 @@ const component = OpenTui.component({
                                 h.box
                                     .key(title)
                                     .style({ flexGrow: grow, flexBasis: 0 })
-                                    .children(h.text.style(theme.text('secondary', TextAttributes.BOLD)).children(title)),
+                                    .children(h.text.style(theme.text('secondary', { emphasis: { bold: true } })).children(title)),
                             ),
                         ),
                     ...content,
@@ -233,7 +233,7 @@ const component = OpenTui.component({
         return AsyncResult.match(h.props.items, {
             onInitial: () => frame(body),
             onSuccess: () => frame(body),
-            onFailure: (failure) => frame(h.text.style(theme.text('danger', TextAttributes.BOLD)).children(Cause.pretty(failure.cause)), body),
+            onFailure: (failure) => frame(h.text.style(theme.text('danger', { emphasis: { bold: true } })).children(Cause.pretty(failure.cause)), body),
         });
     },
 });

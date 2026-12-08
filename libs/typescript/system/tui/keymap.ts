@@ -1,12 +1,28 @@
-import type { OpenTui } from '@effect/ui-opentui';
-import { type CliRenderer, CliRenderEvents, type KeyEvent, type Renderable, TextAttributes } from '@opentui/core';
-import type { Keymap } from '@opentui/keymap';
-import { registerBaseLayoutFallback, registerEmacsBindings, registerEscapeClearsPendingSequence, registerModBindings } from '@opentui/keymap/addons/opentui';
-import { createDefaultOpenTuiKeymap } from '@opentui/keymap/opentui';
-import { Array, Context, Effect, Function, Layer, Option, Schema } from 'effect';
+import type { Keymap, KeymapEvent, ReactiveMatcher } from '@opentui/keymap';
+import { registerEmacsBindings, registerEscapeClearsPendingSequence, registerModBindings } from '@opentui/keymap/addons';
+import { Array, Context, Effect, Equal, Function, Layer, Option, Predicate, Schema, type Scope } from 'effect';
 import { Atom, AtomRegistry } from 'effect/reactivity';
 import { Subscription, UiAtom } from 'effect/ui';
-import type { Theme } from '#/theme';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const ACTIONS = {
+    dismiss: ['escape'],
+    accept: ['return'],
+    next: ['tab'],
+    previous: ['shift+tab'],
+    up: ['up'],
+    down: ['down'],
+    left: ['left'],
+    right: ['right'],
+    first: ['home'],
+    last: ['end'],
+    pageUp: ['pageup'],
+    pageDown: ['pagedown'],
+    toggle: ['space'],
+} as const satisfies Record<string, Array.NonEmptyReadonlyArray<string>>;
+
+const PRIORITY = ['fallback', 'default', 'override'] as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -17,7 +33,22 @@ const Hints = Schema.Struct({
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class KeyMap extends Context.Service<KeyMap, Keymap<Renderable, KeyEvent>>()('@rasm/tui/keymap') {
+class KeyMap extends Context.Service<
+    KeyMap,
+    {
+        readonly register: (layer: { readonly scope: Option.Option<number>; readonly priority: (typeof PRIORITY)[number]; readonly bindings: readonly { readonly key: string; readonly desc?: string | undefined; readonly run: () => boolean }[] }) => () => void;
+        readonly keys: (action: keyof typeof ACTIONS) => Array.NonEmptyReadonlyArray<string>;
+        readonly display: (key: string) => string;
+        readonly enter: (scope: number) => Effect.Effect<void, never, Scope.Scope>;
+        readonly guard: (scope: number, contains: (target: object) => boolean) => Effect.Effect<void, never, Scope.Scope>;
+    }
+>()('@rasm/tui/keymap') {
+    // --- [SCHEMAS]
+
+    static readonly Scope = Context.Reference<Option.Option<number>>('@rasm/tui/KeyMap/Scope', { defaultValue: Option.none });
+
+    static readonly Hints = Hints;
+
     // --- [STATE]
 
     static readonly hints = Atom.make<(typeof Hints)['Type']>({ active: [], pending: [] }).pipe(Atom.keepAlive);
@@ -26,21 +57,12 @@ class KeyMap extends Context.Service<KeyMap, Keymap<Renderable, KeyEvent>>()('@r
 
     // --- [LAYERS]
 
-    static readonly layer = (renderer: CliRenderer) =>
+    static readonly layer = <T extends object, E extends KeymapEvent>({ keymap, typing, actions = {} }: { readonly keymap: Keymap<T, E>; readonly typing: ReactiveMatcher; readonly actions?: Partial<Record<keyof typeof ACTIONS, Array.NonEmptyReadonlyArray<string>>> | undefined }) =>
         Layer.effect(
             KeyMap,
             Effect.gen(function* () {
-                const keymap = createDefaultOpenTuiKeymap(renderer);
                 const registry = yield* AtomRegistry.AtomRegistry;
-                const navigating = {
-                    get: () => renderer.currentFocusedEditor === null,
-                    subscribe: (onChange: () => void) => {
-                        renderer.on(CliRenderEvents.FOCUSED_EDITOR, onChange);
-                        return () => {
-                            renderer.off(CliRenderEvents.FOCUSED_EDITOR, onChange);
-                        };
-                    },
-                };
+                const scopes = Atom.make<readonly number[]>([]).pipe(Atom.keepAlive);
                 const publish = () =>
                     registry.set(KeyMap.hints, {
                         active: keymap.getActiveKeys({ includeMetadata: true, includeBindings: true }).flatMap(({ display, continues, bindingAttrs, bindings = [] }) =>
@@ -51,55 +73,77 @@ class KeyMap extends Context.Service<KeyMap, Keymap<Renderable, KeyEvent>>()('@r
                         ),
                         pending: keymap.getPendingSequence().map(({ display }) => display),
                     });
+                const space = new Set(Array.map(keymap.parseKeySequence(' '), ({ stroke }) => stroke.name));
                 yield* Effect.acquireRelease(
                     Effect.sync(() => [
                         registerEmacsBindings(keymap),
                         registerModBindings(keymap),
                         registerEscapeClearsPendingSequence(keymap),
-                        registerBaseLayoutFallback(keymap),
-                        keymap.registerBindingFields({ whileTyping: (value, context) => Option.liftPredicate(value, (held) => held !== true).pipe(Option.match({ onNone: Function.constVoid, onSome: () => context.activeWhen(navigating) })) }),
+                        keymap.registerLayerFields({ scope: (value, context) => context.activeWhen({ get: () => Equal.equals(value, Array.last(registry.get(scopes))), subscribe: (onChange) => registry.subscribe(scopes, onChange) }) }),
+                        keymap.registerBindingFields({ typing: (value, context) => Option.liftPredicate(value, (held) => held !== true).pipe(Option.match({ onNone: Function.constVoid, onSome: () => context.activeWhen({ get: () => !typing.get(), subscribe: typing.subscribe }) })) }),
                         keymap.on('state', publish),
                         keymap.on('pendingSequence', publish),
                     ]),
                     (detach) => Effect.forEach(detach, (off) => Effect.sync(off), { discard: true }),
                 );
                 publish();
-                return keymap;
+                return KeyMap.of({
+                    register: ({ scope, priority, bindings }) =>
+                        keymap.registerLayer({
+                            scope,
+                            priority: PRIORITY.indexOf(priority) - PRIORITY.indexOf('default'),
+                            bindings: bindings.map(({ key, desc, run }) => ({ key, typing: !keymap.parseKeySequence(key).every(({ stroke }) => !stroke.ctrl && !stroke.meta && !stroke.super && ([...stroke.name].length === 1 || space.has(stroke.name))), cmd: run, ...(desc === undefined ? {} : { desc }) })),
+                        }),
+                    keys: (action) => actions[action] ?? ACTIONS[action],
+                    display: (key) => keymap.formatKey(key),
+                    enter: (scope) =>
+                        Effect.acquireRelease(
+                            Effect.sync(() => registry.update(scopes, Array.append(scope))),
+                            () =>
+                                Effect.sync(() =>
+                                    registry.update(
+                                        scopes,
+                                        Array.filter((held) => held !== scope),
+                                    ),
+                                ),
+                        ),
+                    guard: (scope, contains) =>
+                        Effect.acquireRelease(
+                            Effect.sync(() =>
+                                keymap.intercept('key:after', ({ handled, focused, consume }) => {
+                                    Option.match(Array.last(registry.get(scopes)).pipe(Option.filter((live) => live === scope && !handled && !(focused !== null && contains(focused)))), { onNone: Function.constVoid, onSome: () => consume({ preventDefault: true, stopPropagation: true }) });
+                                }),
+                            ),
+                            (off) => Effect.sync(off),
+                        ),
+                });
             }),
         );
 
     // --- [OPERATIONS]
 
-    static readonly subscribe = <const Rows extends readonly { readonly key: string; readonly message: unknown; readonly desc?: string; readonly whileTyping?: boolean }[]>(bindings: Rows, priority = 0): Subscription.Subscription<Rows[number]['message'], KeyMap> =>
-        Subscription.direct('@rasm/tui/KeyMap', [priority, ...bindings.map(({ key }) => key)], bindings, (context, { drawn, emit, enter }) =>
-            Context.get(context, KeyMap).registerLayer({
+    static readonly subscribe = <const Rows extends readonly { readonly on: keyof typeof ACTIONS | { readonly chord: string }; readonly message: unknown; readonly desc?: string | undefined }[]>(rows: Rows, priority: (typeof PRIORITY)[number] = 'default'): Subscription.Subscription<Rows[number]['message'], KeyMap> =>
+        Subscription.direct('@rasm/tui/KeyMap', [priority, ...rows.map(({ on }) => (Predicate.isString(on) ? on : on.chord))], rows, (context, { drawn, emit, enter }) => {
+            const keymap = Context.get(context, KeyMap);
+            return keymap.register({
+                scope: Context.get(context, KeyMap.Scope),
                 priority,
-                bindings: bindings.map(({ key, desc, whileTyping = false }, index) => ({
-                    key,
-                    whileTyping,
-                    ...(desc === undefined ? {} : { desc }),
-                    cmd: () => {
-                        enter((latest) => {
-                            Array.get(latest, index).pipe(Option.filter(drawn), Option.match({ onNone: Function.constVoid, onSome: ({ message }) => emit(message) }));
-                        });
-                        return drawn();
-                    },
-                })),
-            }),
-        );
+                bindings: rows.flatMap(({ on, desc }, index) =>
+                    (Predicate.isString(on) ? keymap.keys(on) : [on.chord]).map((key) => ({
+                        key,
+                        desc,
+                        run: () => {
+                            enter((latest) => {
+                                Array.get(latest, index).pipe(Option.filter(drawn), Option.match({ onNone: Function.constVoid, onSome: ({ message }) => emit(message) }));
+                            });
+                            return drawn();
+                        },
+                    })),
+                ),
+            });
+        });
 
     static readonly cycle = <A>(order: Array.NonEmptyReadonlyArray<A>, current: A, step: number): A => Array.getUnsafe(order, (Math.max(0, order.indexOf(current)) + step + order.length) % order.length);
-
-    static readonly help = <M>(h: OpenTui.H<M>, hints: (typeof Hints)['Type'], theme: Theme) =>
-        h.box.style({ flexDirection: 'row', gap: 2 }).children(
-            Array.isReadonlyArrayNonEmpty(hints.pending) && h.text.style(theme.text('accent', TextAttributes.BOLD)).children(hints.pending.join(' ')),
-            hints.active.map(({ keys, label, continues }) =>
-                h.text
-                    .key(`${keys}:${label}`)
-                    .style(theme.text('muted'))
-                    .children(h.span.style(theme.text(continues ? 'accent' : 'foreground', TextAttributes.BOLD)).children(keys), ` ${label}`),
-            ),
-        );
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

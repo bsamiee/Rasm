@@ -2,10 +2,10 @@ import { OpenTui } from '@effect/ui-opentui';
 import { Match, Option, Schema } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
 import { UiSchema } from 'effect/ui';
-import { Dialog } from '#/components/dialog';
-import { List } from '#/components/list';
 import { KeyMap } from '#/keymap';
 import { Theme } from '#/theme';
+import { Dialog } from '#/widgets/dialog';
+import { List } from '#/widgets/list';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -48,12 +48,12 @@ const component = OpenTui.component({
     subscriptions: ({ model, props }) => [
         KeyMap.subscribe([
             ...Option.fromUndefinedOr(props.trigger).pipe(
-                Option.map((key) => ({ key, message: Message.Opened(), whileTyping: true })),
+                Option.map((chord) => ({ on: { chord }, message: Message.Opened() })),
                 Option.toArray,
             ),
-            ...props.commands.flatMap(({ id, title, keys, disabled }) => (keys === undefined || disabled === true ? [] : [{ key: keys, message: Message.Executed({ id }), desc: title }])),
+            ...props.commands.flatMap(({ id, title, keys, disabled }) => (keys === undefined || disabled === true ? [] : [{ on: { chord: keys }, message: Message.Executed({ id }), desc: title }])),
         ]),
-        model.open && KeyMap.subscribe([{ key: 'escape', message: Message.Closed(), whileTyping: true }], 1),
+        model.open && KeyMap.subscribe([{ on: 'dismiss', message: Message.Closed() }], 'override'),
     ],
     view: (h, model) =>
         model.open
