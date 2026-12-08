@@ -1,6 +1,6 @@
 import { Array, Data, Function, flow, Number, Option, Order, Record, Result, Struct } from 'effect';
 import { evaluate, splitByDeviationFromStraightLine } from 'flo-bezier3';
-import { DrawFuncs, type Font } from 'harfbuzzjs';
+import type { Font } from 'harfbuzzjs';
 import type { Face } from '#/font/face';
 import type { ShapedText } from '#/shaping/shaped-text';
 
@@ -16,44 +16,31 @@ const SIDE_SIGN = { left: 1, right: -1 } as const satisfies Record<Side, number>
 const FOLLOWING_RISE = { left: { lifted: 1, raised: 0 }, right: { lifted: 0, raised: 1 } } as const satisfies Record<Side, { readonly lifted: number; readonly raised: number }>;
 const BAND_BOUNDS = Struct.makeReducer({ left: Number.ReducerMin, right: Number.ReducerMax });
 const OUTLINES = new WeakMap<Font, Map<number, readonly (readonly Point[])[]>>();
-const DRAW = new Map<'funcs', DrawFuncs>();
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class OutlineTrace {
-    static readonly from = (data: unknown): Option.Option<OutlineTrace> => Option.liftPredicate(data, (value): value is OutlineTrace => value instanceof OutlineTrace);
-    readonly contours: Point[][] = [];
-}
 class Profile extends Data.Class<{ readonly left: ReadonlyMap<number, number>; readonly right: ReadonlyMap<number, number>; readonly advance: number; readonly bandsPerEm: number }> {
-    static readonly traceOutline = (font: Font, glyph: number): readonly (readonly Point[])[] => {
-        const funcs = DRAW.getOrInsertComputed('funcs', () => {
-            const created = new DrawFuncs();
-            created.setMoveToFunc((x, y, data) => {
-                Option.match(OutlineTrace.from(data), { onNone: Function.constVoid, onSome: (trace) => trace.contours.push([[x, y]]) });
-            });
-            created.setLineToFunc((x, y, data) => {
-                lastContour(data).pipe(
-                    Option.filter((c) => c.at(-1)?.[0] !== x || c.at(-1)?.[1] !== y),
-                    Option.match({ onNone: Function.constVoid, onSome: (c) => c.push([x, y]) }),
-                );
-            });
-            created.setQuadraticToFunc((cx, cy, x, y, data) => appendCurve(data, [cx, cy], [x, y]));
-            created.setCubicToFunc((...[c1x, c1y, c2x, c2y, x, y, data]) => appendCurve(data, [c1x, c1y], [c2x, c2y], [x, y]));
-            created.setClosePathFunc((data) => {
-                lastContour(data).pipe(
-                    Option.flatMap((c) => Option.all({ c: Option.some(c), s: Option.fromUndefinedOr(c.at(0)), e: Option.fromUndefinedOr(c.at(-1)) })),
-                    Option.filter(({ s, e }) => e[0] !== s[0] || e[1] !== s[1]),
-                    Option.match({ onNone: Function.constVoid, onSome: ({ c, s }) => c.push(s) }),
-                );
-            });
-            return created;
-        });
-        return OUTLINES.getOrInsertComputed(font, () => new Map()).getOrInsertComputed(glyph, () => {
-            const trace = new OutlineTrace();
-            font.drawGlyph(glyph, funcs, trace);
-            return trace.contours.filter((contour) => contour.length >= 2);
-        });
-    };
+    static readonly traceOutline = (font: Font, glyph: number): readonly (readonly Point[])[] =>
+        OUTLINES.getOrInsertComputed(font, () => new Map()).getOrInsertComputed(glyph, () =>
+            Array.match(font.glyphToJson(glyph), { onEmpty: Array.empty, onNonEmpty: Array.groupWith((next) => next.type !== 'M') })
+                .map((commands) => {
+                    const [x = 0, y = 0] = Array.headNonEmpty(commands).values;
+                    const start: Point = [x, y];
+                    const [, traced] = Array.mapAccum(commands, start, (cursor, { values }) => {
+                        const controls = Array.chunksOf(values, 2).map(([cx, cy = 0]): Point => [cx, cy]);
+                        const curve = [cursor, ...controls].map(([cx, cy]) => [cx, cy]);
+                        const flat = controls.length < 2 || controls.every(([cx, cy]) => cx === cursor[0] && cy === cursor[1]);
+                        const reached = flat
+                            ? Array.match(controls, { onEmpty: () => [start], onNonEmpty: Function.identity })
+                            : splitByDeviationFromStraightLine(curve, 0.5)
+                                  .slice(1)
+                                  .map(flow(evaluate(curve), ([cx = 0, cy = 0]): Point => [cx, cy]));
+                        return [Option.getOrElse(Array.last(reached), () => cursor), reached] as const;
+                    });
+                    return Array.dedupeAdjacentWith(traced.flat(), (left, right) => left[0] === right[0] && left[1] === right[1]);
+                })
+                .filter((contour) => contour.length >= 2),
+        );
     static readonly of = (shaped: ShapedText, face: Pick<Face, 'font' | 'unitsPerEm' | 'metrics'>, { bandsPerEm = face.unitsPerEm, scale = 1 }: { readonly bandsPerEm?: number; readonly scale?: number } = {}) => {
         const slant = Math.tan((face.metrics.italicAngle * Math.PI) / 180);
         const [, segments] = Array.mapAccum(shaped.glyphs, ORIGIN, (pen, placed) => [
@@ -91,23 +78,6 @@ class Profile extends Data.Class<{ readonly left: ReadonlyMap<number, number>; r
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const lastContour = (data: unknown): Option.Option<Point[]> => OutlineTrace.from(data).pipe(Option.flatMap((trace) => Option.fromUndefinedOr(trace.contours.at(-1))));
-const appendCurve = (data: unknown, ...controls: readonly Point[]) =>
-    lastContour(data).pipe(
-        Option.flatMap((points) => Option.map(Option.fromUndefinedOr(points.at(-1)), (cursor) => ({ points, cursor }))),
-        Option.filter(({ cursor }) => !controls.every(([x, y]) => x === cursor[0] && y === cursor[1])),
-        Option.match({
-            onNone: Function.constVoid,
-            onSome: ({ points, cursor }) => {
-                const curve = [[cursor[0], cursor[1]], ...controls.map(([x, y]) => [x, y])];
-                points.push(
-                    ...splitByDeviationFromStraightLine(curve, 0.5)
-                        .slice(1)
-                        .map(flow(evaluate(curve), ([x = 0, y = 0]): Point => [x, y])),
-                );
-            },
-        }),
-    );
 const crossing = (band: number, entry: number, exit: number) => ({ band, left: Math.min(entry, exit), right: Math.max(entry, exit) });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
