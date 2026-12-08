@@ -1,6 +1,6 @@
 import { Box } from '@rasm/vector/box';
-import { type Atrule, clone, type CssNode, find, generate, type Identifier, ident, keyword, lexer, parse, property, type Selector, type StringNode, walk, type WalkContext } from 'css-tree/dist/csstree.esm';
-import { Array, Effect, Function, Match, Option, Order, Predicate, Record, Result, Schema, Stream, String, Struct } from 'effect';
+import { type Atrule, clone, type CssNode, find, findAll, generate, type Identifier, ident, keyword, lexer, parse, property, type Selector, type StringNode, walk, type WalkContext } from 'css-tree/dist/csstree.esm';
+import { Array, Effect, Match, Option, Order, Predicate, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import { _collections, optimize, type PluginConfig } from 'svgo/browser';
 import { IconographyError } from '#/errors';
@@ -98,15 +98,11 @@ class Sprite extends Schema.Class<Sprite, { readonly brand: unique symbol }>('Sp
                                 return text.length > 0 ? Result.succeed([el, parse(text, { context: 'stylesheet', parseCustomProperty: true })] as const) : Result.failVoid;
                             }),
                         );
-                        const keyframes = new Map<string, string>();
-                        [...styleAsts.values()].forEach((sheet) =>
-                            walk(sheet, {
-                                visit: 'Atrule',
-                                enter: (rule) =>
-                                    whenSome(Option.fromNullishOr(keyframeToken(rule)), (token) => {
-                                        keyframes.getOrInsert(readKeyframeName(token), `${internalPrefix}${readKeyframeName(token)}`);
-                                    }),
-                            }),
+                        const keyframes = new Map(
+                            [...styleAsts.values()]
+                                .flatMap((sheet) => findAll(sheet, (candidate) => candidate.type === 'Atrule'))
+                                .flatMap((rule) => (rule.type === 'Atrule' ? Array.fromNullishOr(keyframeToken(rule)) : []))
+                                .map((token) => [readKeyframeName(token), `${internalPrefix}${readKeyframeName(token)}`] as const),
                         );
                         const hoistedIds = new Set(Array.getSomes(hoistedElements.map(idOf)).map((id) => idMap.get(id) ?? id));
                         const hoistedTags = new Set(hoistedElements.map((el) => el.name.toLowerCase()));
@@ -176,8 +172,6 @@ class Sprite extends Schema.Class<Sprite, { readonly brand: unique symbol }>('Sp
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const whenSome = <A>(option: Option.Option<A>, action: (value: A) => void): void => Option.match(option, { onNone: Function.constVoid, onSome: action });
-const runWhen = (condition: boolean, action: () => void): void => whenSome(Option.liftPredicate(condition, Predicate.isTruthy), action);
 const isXmlElement = (child: Xml.Element | string): child is Xml.Element => !Predicate.isString(child);
 const isKeyframes = ({ name }: Atrule): boolean => keyword(name).basename === 'keyframes';
 const isSelector = (node: CssNode): node is Selector => node.type === 'Selector';
@@ -202,9 +196,9 @@ const normalizeSvgElement = (element: Xml.Element): Xml.Element => ({
 
 const hasHoistedId = (nodes: readonly CssNode[], hoistedIds: ReadonlySet<string>): boolean => Array.takeWhile(nodes, (node) => node.type !== 'Combinator').some((node) => node.type === 'IdSelector' && hoistedIds.has(ident.decode(node.name)));
 const prependScope = ({ children }: Selector, id: string, addCombinator: boolean): void => {
-    runWhen(addCombinator, () => {
+    if (addCombinator) {
         children.prependData({ type: 'Combinator', name: ' ' });
-    });
+    }
     children.prependData({ type: 'IdSelector', name: id });
 };
 
@@ -212,9 +206,13 @@ const rewriteCssAst = (sheet: CssNode, ctx: RewriteContext): string => {
     walk(sheet, {
         leave(this: WalkContext, node: CssNode) {
             Match.value(node).pipe(
-                Match.when({ type: 'Atrule' }, (atrule) =>
-                    whenSome(Option.fromNullishOr(keyframeToken(atrule)).pipe(Option.flatMap((token) => Option.fromUndefinedOr(ctx.keyframes.get(readKeyframeName(token))).pipe(Option.map((renamed) => [token, renamed] as const)))), ([token, renamed]) => writeKeyframeName(token, renamed)),
-                ),
+                Match.when({ type: 'Atrule' }, (atrule) => {
+                    const token = keyframeToken(atrule);
+                    const renamed = token === null ? undefined : ctx.keyframes.get(readKeyframeName(token));
+                    if (token !== null && renamed !== undefined) {
+                        writeKeyframeName(token, renamed);
+                    }
+                }),
                 Match.when({ type: 'IdSelector' }, (selector) => {
                     const mapped = ctx.idMap.get(ident.decode(selector.name));
                     Object.assign(selector, mapped === undefined ? {} : { name: ident.encode(mapped) });
@@ -224,15 +222,15 @@ const rewriteCssAst = (sheet: CssNode, ctx: RewriteContext): string => {
                 }),
                 Match.when({ type: 'Declaration' }, (declaration) => {
                     const { basename, custom } = property(declaration.property);
-                    runWhen(ctx.keyframes.size > 0 && declaration.value.type === 'Value' && !custom && (basename === 'animation' || basename === 'animation-name'), () => {
+                    if (ctx.keyframes.size > 0 && declaration.value.type === 'Value' && !custom && (basename === 'animation' || basename === 'animation-name')) {
                         const match = lexer.matchDeclaration(declaration);
                         const hasVar = find(declaration.value, (child) => child.type === 'Function' && ident.decode(child.name).toLowerCase() === 'var') !== null;
-                        const tokens = declaration.value.type === 'Value' && (match.matched !== null || hasVar) ? Iterator.from(declaration.value.children).filter(isKeyframeToken).toArray() : [];
+                        const tokens = match.matched !== null || hasVar ? Iterator.from(declaration.value.children).filter(isKeyframeToken).toArray() : [];
                         Array.filterMap(tokens, (token) => {
                             const renamed = ctx.keyframes.get(readKeyframeName(token));
                             return renamed !== undefined && (match.matched === null ? lexer.matchProperty(declaration.property, token) : match).isType(token, 'keyframes-name') ? Result.succeed([token, renamed] as const) : Result.failVoid;
                         }).forEach(([token, renamed]) => writeKeyframeName(token, renamed));
-                    });
+                    }
                 }),
                 Match.orElse(() => undefined),
             );
@@ -266,7 +264,9 @@ const rewriteCssAst = (sheet: CssNode, ctx: RewriteContext): string => {
                             }),
                             Match.when({ rootScoped: true }, () => {
                                 selector.children.shift();
-                                runWhen(!isSymbolId(selector.children.first), () => prependScope(selector, ctx.symbol, false));
+                                if (!isSymbolId(selector.children.first)) {
+                                    prependScope(selector, ctx.symbol, false);
+                                }
                                 return Option.none<Selector>();
                             }),
                             Match.orElse(() => {
