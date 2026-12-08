@@ -1,6 +1,6 @@
 import { BidiInfo } from '@rasm/typography/text/bidi';
 import { Direction } from '@rasm/typography/text/direction';
-import { Span as TextSpan } from '@rasm/typography/text/span';
+import { Span } from '@rasm/typography/text/span';
 import { Box } from '@rasm/vector/box';
 import { Point } from '@rasm/vector/point';
 import { DOMParser, type Element, onWarningStopParsing } from '@xmldom/xmldom';
@@ -106,7 +106,7 @@ class StextLine extends Schema.Opaque<StextLine>()(
     }),
 ) {}
 
-class Span extends Schema.Class<Span, { readonly brand: unique symbol }>('Span')({
+class Run extends Schema.Class<Run, { readonly brand: unique symbol }>('Run')({
     direction: Direction,
     font: Schema.Struct({ name: Schema.String, size: Schema.Finite }),
     color: Color,
@@ -123,14 +123,14 @@ class Line extends Schema.Class<Line, { readonly brand: unique symbol }>('Line')
     writing: Writing,
     baseline: Point,
     joined: Schema.Boolean,
-    spans: Schema.Array(Span),
+    runs: Schema.Array(Run),
 }) {
-    static readonly fromStext = ({ bbox, wmode, dir, flags, children }: StextLine, direction: Option.Option<Direction>): Line => {
+    static readonly fromStext = ({ bbox, wmode, dir, flags, children }: StextLine, base: Option.Option<Direction>): Line => {
         const stream = Array.flatMap(children, ({ name, size, children: characters }) => Array.map(characters, (character) => ({ ...character, font: { name, size } })));
         const content = stream.some(({ bidi }) => bidi === STEXT.visual)
             ? Array.flatMap(
                   Array.groupWith(stream, (next, head) => (next.bidi === 0) === (head.bidi === 0)),
-                  (run) => (Array.headNonEmpty(run).bidi === 0 ? run : Array.reverse(run)),
+                  (levelRun) => (Array.headNonEmpty(levelRun).bidi === 0 ? levelRun : Array.reverse(levelRun)),
               )
             : stream;
         const clusters = Array.map(
@@ -142,33 +142,33 @@ class Line extends Schema.Class<Line, { readonly brand: unique symbol }>('Line')
             (cluster) => ({ cluster, text: cluster.map(Struct.get('c')).join('') }),
         );
         const text = clusters.map(Struct.get('text')).join('');
-        const levels = BidiInfo.of(text, direction).line(TextSpan.of(text));
+        const levels = BidiInfo.of(text, base).line(Span.of(text));
         const [, placed] = Array.mapAccum(clusters, 0, (start, cluster) => [start + cluster.text.length, { ...cluster, level: Array.getUnsafe(levels, start) }] as const);
         const logical = BidiInfo.reorder(placed).flatMap(({ cluster, level }) => cluster.map((character) => ({ ...character, direction: Direction.ofLevel(level) })));
-        const runs = Array.isReadonlyArrayNonEmpty(logical) ? Array.groupWith(logical, Equivalence.Struct({ direction: Equivalence.String, color: Equivalence.Number, alpha: Equivalence.Number, font: Equivalence.Struct({ name: Equivalence.String, size: Equivalence.Number }) })) : [];
+        const groups = Array.isReadonlyArrayNonEmpty(logical) ? Array.groupWith(logical, Equivalence.Struct({ direction: Equivalence.String, color: Equivalence.Number, alpha: Equivalence.Number, font: Equivalence.Struct({ name: Equivalence.String, size: Equivalence.Number }) })) : [];
         return Line.make({
             bounds: bbox,
             writing: wmode,
             baseline: dir,
             joined: (flags & STEXT.joined) !== 0,
-            spans: runs.map((run) => {
-                const { direction, font, color, alpha, quad } = Array.headNonEmpty(run);
-                return Span.make({
+            runs: groups.map((group) => {
+                const { direction, font, color, alpha, quad } = Array.headNonEmpty(group);
+                return Run.make({
                     direction,
                     font,
                     color: Color.of({ rgb: color, alpha }),
-                    bounds: Array.reduce(Array.tailNonEmpty(run), Quad.bounds(quad), (box, character) => box.union(Quad.bounds(character.quad))),
-                    characters: Array.map(run, (character) => ({ text: character.c, quad: character.quad, origin: Point.of(character.x, character.y), flags: Struct.keys(STEXT.character).filter((flag) => (character.flags & STEXT.character[flag]) !== 0) })),
+                    bounds: Array.reduce(Array.tailNonEmpty(group), Quad.bounds(quad), (box, character) => box.union(Quad.bounds(character.quad))),
+                    characters: Array.map(group, (character) => ({ text: character.c, quad: character.quad, origin: Point.of(character.x, character.y), flags: Struct.keys(STEXT.character).filter((flag) => (character.flags & STEXT.character[flag]) !== 0) })),
                 });
             }),
         });
     };
 
     text(): string {
-        return this.spans.map((span) => span.text()).join('');
+        return this.runs.map((run) => run.text()).join('');
     }
     flow(): readonly Character[] {
-        return Array.dropRight(this.spans.flatMap(Struct.get('characters')), this.joined ? 1 : 0);
+        return Array.dropRight(this.runs.flatMap(Struct.get('characters')), this.joined ? 1 : 0);
     }
 }
 
@@ -279,14 +279,14 @@ const node = (element: Element): Readonly<Record<string, unknown>> => ({
     children: Array.map(Array.fromIterable(element.children), node),
 });
 
-const blocks = (nodes: readonly unknown[], structure: typeof Structure.Type, direction: Option.Option<Direction>): Effect.Effect<readonly (typeof Block.Type)[], Schema.SchemaError> =>
+const blocks = (nodes: readonly unknown[], structure: typeof Structure.Type, base: Option.Option<Direction>): Effect.Effect<readonly (typeof Block.Type)[], Schema.SchemaError> =>
     Effect.forEach(nodes, (encoded) =>
         Effect.flatMap(
             Schema.decodeUnknownEffect(StextNode)(encoded),
             StextNode.match({
-                page: ({ children }) => blocks(children, structure, direction),
-                struct: ({ idx, bbox, raw, std, children }) => blocks(children, [...structure, { index: idx, bounds: bbox, role: Option.all({ raw: Option.fromUndefinedOr(raw), standard: Option.fromUndefinedOr(std) }) }], direction),
-                block: ({ bbox, justify, children }) => Effect.succeed([Block.cases.Text.make({ bounds: bbox, justification: justify, lines: children.map((line) => Line.fromStext(line, direction)), structure })]),
+                page: ({ children }) => blocks(children, structure, base),
+                struct: ({ idx, bbox, raw, std, children }) => blocks(children, [...structure, { index: idx, bounds: bbox, role: Option.all({ raw: Option.fromUndefinedOr(raw), standard: Option.fromUndefinedOr(std) }) }], base),
+                block: ({ bbox, justify, children }) => Effect.succeed([Block.cases.Text.make({ bounds: bbox, justification: justify, lines: children.map((line) => Line.fromStext(line, base)), structure })]),
                 image: ({ bbox }) => Effect.succeed([Block.cases.Image.make({ bounds: bbox, structure })]),
                 vector: ({ bbox, stroke, rectangle, continues, mark, s, u, argb }) => Effect.succeed([Block.cases.Vector.make({ bounds: bbox, stroked: stroke, rectangle, continues, highlight: mark, strikeout: s, underline: u, color: Color.of({ rgb: argb & 0xff_ff_ff, alpha: argb >>> 24 }), structure })]),
                 grid: ({ xpos, xuncertainty, ypos, yuncertainty }) =>
@@ -320,10 +320,7 @@ const extract = Effect.fn('Text.extract')(function* (document: PDFDocument, inde
         try: () => Array.map(Array.fromIterable(new DOMParser({ onError: onWarningStopParsing }).parseFromString(xml, 'text/xml').getElementsByTagName('page')), node),
         catch: PdfError.of({ _tag: 'Malformed' }, subject),
     });
-    return yield* blocks(pages, [], Option.fromUndefinedOr(direction)).pipe(
-        Effect.map((decoded) => Layout.make({ blocks: decoded })),
-        Effect.mapError(PdfError.of({ _tag: 'Malformed' }, subject)),
-    );
+    return yield* blocks(pages, [], Option.fromUndefinedOr(direction)).pipe(Effect.mapBoth({ onFailure: PdfError.of({ _tag: 'Malformed' }, subject), onSuccess: (decoded) => Layout.make({ blocks: decoded }) }));
 }, Effect.scoped);
 
 const search = (document: PDFDocument, query: string | RegExp, { pages, ...options }: Options & Matching & { readonly pages?: readonly number[] } = {}) =>
