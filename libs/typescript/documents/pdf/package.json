@@ -31,6 +31,7 @@
         "./structure": "./structure.ts",
         "./conversion": "./conversion.ts",
         "./comparison": "./comparison.ts",
+        "./signatures": "./signatures.ts",
         "./optional-content": "./optional-content.ts",
         "./forms": "./forms.ts",
         "./assembly": "./assembly.ts",
@@ -73,6 +74,7 @@
             "./structure": "./dist/structure.js",
             "./conversion": "./dist/conversion.js",
             "./comparison": "./dist/comparison.js",
+            "./signatures": "./dist/signatures.js",
             "./optional-content": "./dist/optional-content.js",
             "./forms": "./dist/forms.js",
             "./assembly": "./dist/assembly.js",
@@ -114,6 +116,7 @@
         "papersizes-guide": "catalog:",
         "pdfnative": "catalog:",
         "pixelmatch": "catalog:",
+        "pkijs": "catalog:",
         "printing-services": "catalog:",
         "whatwg-mimetype": "catalog:"
     },

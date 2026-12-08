@@ -24,6 +24,7 @@ storeDir: .cache/pnpm/store
 patchedDependencies:
     '@effect/platform-node-shared@4.2.1': .config/patches/@effect__platform-node-shared@4.2.1.patch # `ENAMETOOLONG` mapped to the `BadResource` reason `ENOTDIR` and `ELOOP` take, until `handleErrnoException` maps it in a release
     '@leeoniya/ufuzzy@1.0.19': .config/patches/@leeoniya__ufuzzy@1.0.19.patch # Number unions in place of ambient const enums `isolatedModules` refuses, until the package declares `IntraMode` and `BoundMode` as values
+    '@libpdf/core@0.5.4': .config/patches/@libpdf__core@0.5.4.patch # `SignOptions.certification` writing the DocMDP signature reference (ISO 32000-2 Table 257) and the catalog `/Perms /DocMDP` entry, refusing a document already signed, until `sign()` certifies upstream
     '@neslinesli93/qpdf-wasm@0.3.1': .config/patches/@neslinesli93__qpdf-wasm@0.3.1.patch # Emscripten's `print`, `printErr`, `quit`, and `thisProgram` module options read again, so a run captures qpdf's lines and leaves Node's `process.exitCode` unset, with `FS.writeFile` and `FS.readdir` declared, until the build's `INCOMING_MODULE_JS_API` keeps them and `qpdf.d.ts` declares its options
     '@texel/color@1.1.11': .config/patches/@texel__color@1.1.11.patch # `MapToAdaptiveGray` adapting around L 0.5 and `MapToAdaptiveCuspL` around the cusp lightness, as their names and Ottosson's gamut_clip_adaptive_L0_0_5 and gamut_clip_adaptive_L0_L_cusp state, until a release stops swapping the two bodies
     '@types/node@26.6.11': .config/patches/@types__node@26.6.11.patch # `ListenOptions.fd`, `DynamicLibrary` `functions` and `toFunction`, number arguments for 64-bit FFI types, and `ZipFile` disposal, until the declarations reach Node 27
@@ -446,6 +447,7 @@ catalog:
     # --- [ADOBE_HOSTS]
 
     '@adobe-uxp-types/uxp': 0.1.4
+    pkijs: 4.0.1 # CMS signature and RFC 3161 timestamp verification with certificate path building
     '@adobe/cc-ext-uxp-types': 7.3.1 # UXP module and globals the InDesign, Photoshop, and Premiere Pro declarations read
     '@adobe/eslint-plugin-premierepro': 27.1.0-beta.23
     '@adobe/premierepro': 27.1.0-beta.23

@@ -1,0 +1,60 @@
+diff --git a/dist/index.d.mts b/dist/index.d.mts
+index 738851117ca9dd5b7a230763678fff111c19a1a8..48d5afec0be7880842362435b6be269712f8910b 100644
+--- a/dist/index.d.mts
++++ b/dist/index.d.mts
+@@ -7846,6 +7846,20 @@ interface SignOptions {
+    * @default 12288 (12KB)
+    */
+   estimatedSize?: number;
++  /**
++   * Certify the document (ISO 32000-2 12.8.2.2): writes a DocMDP signature
++   * reference holding the access permissions `P` and `V` 1.2 into the
++   * signature dictionary, and the catalog `/Perms /DocMDP` entry.
++   *
++   * - `1`: no changes permitted
++   * - `2`: filling forms, instantiating page templates and signing
++   * - `3`: as 2, plus annotation creation, deletion and modification
++   *
++   * Throws `CERTIFICATION_NOT_FIRST` when the document already holds a signed field.
++   */
++  certification?: {
++    permissions: 1 | 2 | 3;
++  };
+ }
+ /**
+  * Options for adding an archival document timestamp to a PDF.
+diff --git a/dist/index.mjs b/dist/index.mjs
+index 6e86c4afd1e326812f18ba49662e3c91faf717e1..f4190a684582e55e1f9311432dd1eb1addd0353b 100644
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -42369,7 +42369,20 @@ var PDFSignature = class {
+ 		if (resolved.reason) signatureDict.set("Reason", PdfString.fromString(escapePdfString(resolved.reason)));
+ 		if (resolved.location) signatureDict.set("Location", PdfString.fromString(escapePdfString(resolved.location)));
+ 		if (resolved.contactInfo) signatureDict.set("ContactInfo", PdfString.fromString(escapePdfString(resolved.contactInfo)));
++		if (resolved.certification) {
++			if (this.pdf.getForm()?.getFields().some((field) => field instanceof SignatureField && field.isSigned())) throw new SignatureError("CERTIFICATION_NOT_FIRST", "A certification signature must be the first signed field in the document (ISO 32000-2 12.8.2.2)");
++			signatureDict.set("Reference", new PdfArray([PdfDict.of({
++				Type: PdfName.of("SigRef"),
++				TransformMethod: PdfName.of("DocMDP"),
++				TransformParams: PdfDict.of({
++					Type: PdfName.of("TransformParams"),
++					P: PdfNumber.of(resolved.certification.permissions),
++					V: PdfName.of("1.2")
++				})
++			})]));
++		}
+ 		const signatureRef = this.pdf.context.registry.register(signatureDict);
++		if (resolved.certification) this.pdf.getCatalog().set("Perms", PdfDict.of({ DocMDP: signatureRef }));
+ 		this.prepareSignatureField({
+ 			fieldName: resolved.fieldName,
+ 			pageRef: firstPageRef,
+@@ -42865,7 +42878,8 @@ var PDFSignature = class {
+ 			timestampAuthority: options.timestampAuthority,
+ 			longTermValidation: options.longTermValidation ?? false,
+ 			revocationProvider: options.revocationProvider,
+-			archivalTimestamp: options.archivalTimestamp ?? false
++			archivalTimestamp: options.archivalTimestamp ?? false,
++			certification: options.certification
+ 		};
+ 	}
+ 	/**
