@@ -35,6 +35,7 @@ const Labels = {
     placementAlt,
     placementTitle,
     sheetLabel,
+    siteName: 'Portfolio',
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

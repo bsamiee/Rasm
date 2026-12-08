@@ -7,6 +7,7 @@ import { nodeServer } from '@rasm/web-hosting/vite/node';
 import { siteAssets } from '@rasm/web-hosting/vite/site-assets';
 import { ingest } from '@rasm/web-media/vite';
 import { defineConfig, type PluginOption } from 'vite';
+import { Labels } from '#/media/labels';
 import theme from '#/theme.config';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -19,5 +20,5 @@ const devTools: PluginOption = DevToolsVite.plugin({
 
 export default defineConfig({
     build: { target: 'esnext', sourcemap: true },
-    plugins: [checks(), theme.plugin(), devTools, pdfjs, ingest, readySignal(), siteAssets({ scheme: theme.color, fill: 'accent', background: 'canvas', icon: 'icons/mark.svg' }), cloudflare({ types: { generate: false } }), nodeServer('./server/main.ts')],
+    plugins: [checks(), theme.plugin(), devTools, pdfjs, ingest, readySignal(), siteAssets({ scheme: theme.color, fill: 'accent', background: 'canvas', icon: 'icons/mark.svg', manifest: { name: Labels.siteName } }), cloudflare({ types: { generate: false } }), nodeServer('./server/main.ts')],
 });
