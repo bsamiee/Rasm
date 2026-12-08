@@ -1,5 +1,5 @@
 import { HostError } from '@rasm/object-model/errors';
-import { Cause, Deferred, Duration, Effect, FiberMap, FileSystem, HashMap, Latch, Number, Option, Path, type Record, Ref, Result, Schema, SchemaGetter, Stream, String } from 'effect';
+import { Deferred, Effect, FiberMap, FileSystem, Function, HashMap, Latch, Number, Option, Path, Predicate, type Record, Ref, Schema, SchemaGetter, Stream, String, Struct } from 'effect';
 import { Host, NetAddress } from 'effect/net';
 import { Socket } from 'effect/socket';
 import { UxpManifest } from '#/manifest.shared';
@@ -37,7 +37,7 @@ const DebugReply = Schema.Struct({ wsdebugUrl: Schema.TemplateLiteralParser(['ws
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const serve = Effect.fn('serve')(function* (folder: string, { answerTimeout, reloadDebounce }: { readonly answerTimeout: Duration.Duration; readonly reloadDebounce: Duration.Duration }) {
+const serve = Effect.fn('serve')(function* (folder: string) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const readPrefs = UxpPackage.adobeFolder.pipe(
         Effect.flatMap((adobe) => fs.readFileString(path.join(adobe, ...SERVICE.prefs))),
@@ -45,64 +45,84 @@ const serve = Effect.fn('serve')(function* (folder: string, { answerTimeout, rel
         Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed({ port: SERVICE.port })),
     );
     const [manifest, { port }] = yield* Effect.all([Effect.flatMap(fs.readFileString(path.join(folder, UxpManifest.file)), Schema.decodeEffect(UxpManifest.Package)), readPrefs], { concurrency: 'unbounded' });
+    const hosts: ReadonlySet<string> = new Set(manifest.host.map(Struct.get('app')));
     const service = new URL(SERVICE.path, `ws://${Host.formatHostPort(Host.hostPortUnsafe(SERVICE.server, port))}`).href;
     const unavailable = HostError.of({ _tag: 'Unavailable' }, `UXP Developer Tools at ${service}`);
     const socket = yield* Effect.provide(Socket.makeWebSocket(service), Socket.layerWebSocketConstructorGlobal);
-    const [writer, pending, counter, activeSessions, loaders, ready] = yield* Effect.all([socket.writer, Ref.make(HashMap.empty<number, Deferred.Deferred<Reply>>()), Ref.make(0), Ref.make(HashMap.empty<number, { readonly app: App; readonly id: string }>()), FiberMap.make<number>(), Latch.make()]);
+    const [writer, pending, counter, sessions, loaders, ready] = yield* Effect.all([
+        socket.writer,
+        Ref.make(HashMap.empty<number, { readonly client: number; readonly answer: Deferred.Deferred<Reply, HostError> }>()),
+        Ref.make(0),
+        Ref.make(HashMap.empty<number, { readonly app: App; readonly id: string }>()),
+        FiberMap.make<number>(),
+        Latch.make(),
+    ]);
     const nextRequestId = Ref.updateAndGet(counter, Number.increment);
-    const sendPluginAction = (requestId: number, client: number, message: Record.ReadonlyRecord<string, Schema.Json> & { readonly action: 'load' | 'debug' | 'reload' | 'unload' }) =>
+    const current = sessions.pipe(Ref.get, Effect.map(HashMap.toEntries));
+    const forHost = (app: App) => Effect.when(Effect.succeed(hosts.has(app.appId)));
+    const sendPluginAction = (client: number, message: Record.ReadonlyRecord<string, Schema.Json> & { readonly action: 'load' | 'debug' | 'reload' | 'unload' }) => (requestId: number) =>
         Schema.encodeEffect(Wire)({ command: 'proxy', clientId: client, requestId, message: { ...message, command: 'Plugin' } }).pipe(Effect.orDie, Effect.flatMap(writer.write));
-    const request = Effect.fnUntraced(function* (client: number, message: Parameters<typeof sendPluginAction>[2]) {
-        const [requestId, answer] = yield* Effect.all([nextRequestId, Deferred.make<Reply>()]);
+    const fail = (matches: Predicate.Predicate<{ readonly client: number }>, error: HostError) =>
+        Ref.modify(pending, (requests) => [requests.pipe(HashMap.filter(matches), HashMap.toValues), HashMap.filter(requests, Predicate.not(matches))] as const).pipe(Effect.flatMap(Effect.forEach(({ answer }) => Deferred.fail(answer, error), { concurrency: 'unbounded', discard: true })));
+    const closed = fail(Function.constTrue, unavailable());
+    const request = Effect.fnUntraced(function* (client: number, message: Parameters<typeof sendPluginAction>[1]) {
+        const [requestId, answer] = yield* Effect.all([nextRequestId, Deferred.make<Reply, HostError>()]);
         const reply = yield* Effect.acquireUseRelease(
-            Ref.update(pending, HashMap.set(requestId, answer)),
-            () => Effect.andThen(sendPluginAction(requestId, client, message), Deferred.await(answer)).pipe(Effect.timeoutOrElse({ duration: answerTimeout, orElse: () => new Cause.TimeoutError(`Plugin/${message.action} unanswered within ${Duration.format(answerTimeout)}`) })),
+            Ref.update(pending, HashMap.set(requestId, { client, answer })),
+            () => Effect.andThen(sendPluginAction(client, message)(requestId), Deferred.await(answer)),
             () => Ref.update(pending, HashMap.remove(requestId)),
         );
         return yield* Option.match(reply.error, { onNone: () => Effect.succeed(reply), onSome: HostError.refused(`Plugin/${message.action}`) });
     });
-    const attach = (client: number, app: App, message: Parameters<typeof sendPluginAction>[2]) =>
+    const attach = (client: number, app: App, message: Parameters<typeof sendPluginAction>[1]) =>
         request(client, message).pipe(
             Effect.flatMap(Schema.decodeUnknownEffect(LoadReply)),
-            Effect.tap(({ pluginSessionId }) => Ref.update(activeSessions, HashMap.set(client, { app, id: pluginSessionId }))),
+            Effect.tap(({ pluginSessionId }) => Ref.update(sessions, HashMap.set(client, { app, id: pluginSessionId }))),
         );
     const handleFrame = Frame.to.match({
         reply: Effect.fnUntraced(function* (frame) {
             const waiting = HashMap.get(yield* Ref.get(pending), frame.requestId);
-            return yield* Option.match(waiting, { onNone: () => Effect.logDebug('ignored reply with no pending request').pipe(Effect.annotateLogs({ requestId: frame.requestId })), onSome: (answer) => Deferred.succeed(answer, frame) });
+            return yield* Option.match(waiting, { onNone: () => Effect.logDebug('ignored reply with no pending request').pipe(Effect.annotateLogs({ requestId: frame.requestId })), onSome: ({ answer }) => Deferred.succeed(answer, frame) });
         }),
-        didCompleteConnection: () => Effect.andThen(ready.open, Effect.logInfo(`connected to UXP Developer Tools at ${service}, loading ${manifest.id} into ${manifest.host.app} hosts`)),
+        didCompleteConnection: () => Effect.andThen(ready.open, Effect.logInfo(`connected to UXP Developer Tools at ${service}, loading ${manifest.id} into ${[...hosts].join(', ')} hosts`)),
         didAddRuntimeClient: ({ id, app }) =>
             Effect.gen(function* () {
                 yield* ready.await;
                 const { pluginSessionId } = yield* attach(id, app, { action: 'load', params: { provider: { type: 'disk', path: folder } }, breakOnStart: false });
                 const { wsdebugUrl } = yield* Effect.flatMap(request(id, { action: 'debug', pluginSessionId }), Schema.decodeUnknownEffect(DebugReply));
                 yield* Effect.logInfo(`${manifest.id} loaded in ${app.appName} ${app.appVersion}, debugger ws://${wsdebugUrl[1]}`);
-            }).pipe(Effect.ignoreCause({ log: 'Error', message: `${manifest.id} failed to load in ${app.appName}` }), FiberMap.run(loaders, id), Effect.when(Effect.succeed(app.appId === manifest.host.app))),
-        didRemoveRuntimeClient: ({ id, app }) => FiberMap.remove(loaders, id).pipe(Effect.andThen(Ref.update(activeSessions, HashMap.remove(id))), Effect.andThen(Effect.logInfo(`${app.appName} disconnected`)), Effect.when(Effect.succeed(app.appId === manifest.host.app))),
-        didPluginUnloaded: ({ plugin: { pluginId, hostPlugInSessionId, appInfo } }) => activeSessions.pipe(Ref.update(HashMap.filter(({ id }) => id !== hostPlugInSessionId)), Effect.andThen(Effect.logInfo(`${manifest.id} unloaded from ${appInfo.appName}`)), Effect.when(Effect.succeed(pluginId === manifest.id))),
-        hostAppLog: ({ details }) => Effect.logInfo(details.message).pipe(Effect.when(Effect.succeed(details.appInfo.appId === manifest.host.app))),
+            }).pipe(Effect.ignoreCause({ log: 'Error', message: `${manifest.id} failed to load in ${app.appName}` }), FiberMap.run(loaders, id), forHost(app)),
+        didRemoveRuntimeClient: ({ id, app }) =>
+            fail(({ client }) => client === id, HostError.of({ _tag: 'Unavailable' }, app.appName)()).pipe(Effect.andThen(FiberMap.remove(loaders, id)), Effect.andThen(Ref.update(sessions, HashMap.remove(id))), Effect.andThen(Effect.logInfo(`${app.appName} disconnected`)), forHost(app)),
+        didPluginUnloaded: ({ plugin: { pluginId, hostPlugInSessionId, appInfo } }) => sessions.pipe(Ref.update(HashMap.filter(({ id }) => id !== hostPlugInSessionId)), Effect.andThen(Effect.logInfo(`${manifest.id} unloaded from ${appInfo.appName}`)), Effect.when(Effect.succeed(pluginId === manifest.id))),
+        hostAppLog: ({ details }) => Effect.logInfo(details.message).pipe(forHost(details.appInfo)),
     });
     const pull = yield* Effect.mapError(Socket.readerString(socket), unavailable);
-    yield* Effect.addFinalizer(() => Ref.get(activeSessions).pipe(Effect.flatMap(Effect.forEach(([client, session]) => Effect.flatMap(nextRequestId, (requestId) => Effect.ignore(sendPluginAction(requestId, client, { action: 'unload', pluginSessionId: session.id }))), { concurrency: 'unbounded', discard: true }))));
+    yield* Effect.addFinalizer(() => closed.pipe(Effect.andThen(current), Effect.flatMap(Effect.forEach(([client, { id }]) => nextRequestId.pipe(Effect.flatMap(sendPluginAction(client, { action: 'unload', pluginSessionId: id })), Effect.ignore), { concurrency: 'unbounded', discard: true }))));
     const receiveFrames = pull.pipe(
         Effect.succeed,
         Stream.fromPull,
         Stream.mapError(unavailable),
-        Stream.filterMapEffect((text) => Effect.catchTag(Effect.map(Schema.decodeEffect(Frame)(text), Result.succeed), 'SchemaError', () => Effect.as(Effect.logWarning('skipped unknown UXP Developer Tools frame').pipe(Effect.annotateLogs({ frame: text })), Result.failVoid))),
-        Stream.runForEach(handleFrame),
-    );
-    const watchFolder = fs.watch(folder).pipe(
-        Stream.debounce(reloadDebounce),
-        Stream.mapEffect(() => Ref.get(activeSessions)),
-        Stream.runForEach(
-            Effect.forEach(
-                ([client, session]) => attach(client, session.app, { action: 'reload', pluginSessionId: session.id }).pipe(Effect.andThen(Effect.logInfo(`${manifest.id} reloaded in ${session.app.appName}`)), Effect.ignoreCause({ log: 'Error', message: `${manifest.id} failed to reload in ${session.app.appName}` })),
-                { discard: true },
+        Stream.filterMapEffect((text) =>
+            Schema.decodeEffect(Frame)(text).pipe(
+                Effect.tapError(() => Effect.logWarning('skipped unknown UXP Developer Tools frame').pipe(Effect.annotateLogs({ frame: text }))),
+                Effect.result,
             ),
         ),
+        Stream.runForEach(handleFrame),
+        Effect.ensuring(closed),
     );
-    return yield* Effect.all([receiveFrames, watchFolder], { concurrency: 'unbounded', discard: true });
+    const reloadOnManifest = fs.watch(folder).pipe(
+        Stream.filter((event) => event._tag !== 'Remove' && path.basename(event.path) === UxpManifest.file),
+        Stream.mapEffect(() => current),
+        Stream.runForEach(
+            Effect.forEach(([client, { app, id }]) => attach(client, app, { action: 'reload', pluginSessionId: id }).pipe(Effect.andThen(Effect.logInfo(`${manifest.id} reloaded in ${app.appName}`)), Effect.ignoreCause({ log: 'Error', message: `${manifest.id} failed to reload in ${app.appName}` })), {
+                concurrency: 'unbounded',
+                discard: true,
+            }),
+        ),
+    );
+    return yield* Effect.raceFirst(receiveFrames, reloadOnManifest);
 }, Effect.scoped);
 
 // --- [EXPORTS] -------------------------------------------------------------------------

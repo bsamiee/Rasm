@@ -1,6 +1,6 @@
 import { Color } from '@rasm/color/color';
 import { spaces } from 'colorjs.io/fn';
-import { Array, Result, Schema, SemVer, Struct } from 'effect';
+import { Array, Result, Schema, SchemaTransformation, SemVer, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -24,6 +24,8 @@ const Side = Schema.Int.check(Schema.isGreaterThan(0));
 const Domains = Schema.Union([Schema.NonEmptyArray(Schema.String), Schema.Literal('all')]);
 const LocalizedString = Schema.Union([Schema.NonEmptyString, Schema.StructWithRest(Schema.Struct({ default: Schema.NonEmptyString }), [Schema.Record(Schema.String, Schema.NonEmptyString)])]);
 const Theme = Schema.Literals(Struct.keys(themes));
+const Host = Schema.Struct({ app: Schema.Literals(Struct.keys(hosts)), minVersion: Version });
+const Hosts = Schema.NonEmptyArray(Host);
 const Icon = Schema.Struct({
     width: Side,
     height: Side,
@@ -53,12 +55,12 @@ class UxpManifest extends Schema.Class<UxpManifest, { readonly brand: unique sym
         name: Schema.NonEmptyString,
         version: Version,
         main: Schema.optionalKey(Schema.String),
-        host: Schema.Struct({
-            app: Schema.Literals(Struct.keys(hosts)),
-            minVersion: Version,
-            maxVersion: Schema.optionalKey(Version),
-            data: Schema.optionalKey(Schema.Struct({ apiVersion: Schema.optionalKey(Schema.Literals([1, 2])), loadEvent: Schema.optionalKey(Schema.Literals(['use', 'startup'])), enableMenuRecording: Flag })),
-        }),
+        host: Host.pipe(
+            Schema.fieldsAssign({
+                maxVersion: Schema.optionalKey(Version),
+                data: Schema.optionalKey(Schema.Struct({ apiVersion: Schema.optionalKey(Schema.Literals([1, 2])), loadEvent: Schema.optionalKey(Schema.Literals(['use', 'startup'])), enableMenuRecording: Flag })),
+            }),
+        ),
         icons: Icons,
         strings: Schema.optionalKey(Schema.Union([Schema.String, Schema.Record(Schema.String, LocalizedString)])),
         addon: Schema.optionalKey(Schema.Struct({ name: Schema.NonEmptyString })),
@@ -102,7 +104,13 @@ class UxpManifest extends Schema.Class<UxpManifest, { readonly brand: unique sym
     static readonly Theme = Theme;
     static readonly Json = Schema.fromJsonString(UxpManifest);
     static readonly Identity = Schema.fromJsonString(Schema.Struct({ id: UxpManifest.fields.id, host: UxpManifest.fields.host.mapFields(Struct.pick(['app'])), requiredPermissions: UxpManifest.fields.requiredPermissions.mapFields(Struct.pick(['network'])) }));
-    static readonly Package = Schema.fromJsonString(UxpManifest.mapFields(Struct.pick(['manifestVersion', 'id', 'name', 'version', 'host'])));
+    static readonly Package = Schema.fromJsonString(
+        Schema.Struct({
+            ...Struct.pick(UxpManifest.fields, ['id', 'name', 'version']),
+            manifestVersion: Schema.Literals([4, ...UxpManifest.fields.manifestVersion.literals]),
+            host: Schema.Union([Hosts, Host.pipe(Schema.decodeTo(Schema.toType(Hosts), SchemaTransformation.transform({ decode: Array.of, encode: Array.headNonEmpty })))]),
+        }),
+    );
 
     // --- [OPERATIONS]
 

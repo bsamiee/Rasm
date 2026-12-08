@@ -5,44 +5,35 @@ import { UxpManifest } from '@rasm/uxp/manifest';
 import { Array, type Cause, Effect, FileSystem, flow, Option, Path, Schema, Struct } from 'effect';
 import { UxpError } from '#/errors';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-const Host = UxpManifest.fields.host.mapFields(Struct.pick(['app', 'minVersion', 'maxVersion']));
+const decode = (file: string) => flow(Schema.decodeEffect(UxpManifest.Package), Effect.mapError(UxpError.of({ _tag: 'Undecodable' }, file)));
+const locate = Effect.fnUntraced(function* ({ root, project, projectGraph, files }: Pick<ExecutorContext, 'root' | 'projectGraph'> & { readonly project: ProjectGraphProjectNode; readonly files: Effect.Effect<readonly string[], Cause.NoSuchElementError> }) {
+    const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+    const sources = yield* files.pipe(
+        Effect.filterOrElse(Array.isReadonlyArrayNonEmpty, () => Effect.tryPromise({ try: () => createProjectFileMapUsingProjectGraph(projectGraph), catch: UxpError.of({ _tag: 'Unavailable' }, 'project file map') }).pipe(Effect.map((owned) => Array.map(owned[project.name] ?? [], Struct.get('file'))))),
+        Effect.map(Array.map(normalizePath)),
+    );
+    const found = yield* Effect.filterMapEffect(
+        sources.filter((file) => posix.basename(file) === UxpManifest.file),
+        (file) =>
+            fs.readFileString(path.join(root, file)).pipe(
+                Effect.flatMap(decode(file)),
+                Effect.map((manifest) => ({ manifest, folder: posix.dirname(file) })),
+                Effect.result,
+            ),
+        { concurrency: 'unbounded' },
+    ).pipe(Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => UxpError.of({ _tag: 'Missing', file: UxpManifest.file }, project.name)()));
+    return Array.map(found, ({ manifest, folder }) => ({
+        manifest,
+        folder: path.join(root, folder),
+        entries: sources.flatMap((source) => Option.firstSomeOf([Option.liftPredicate(posix.relative(folder, source), paths.isContained), Option.fromNullishOr(/(?<=^|\/)[^/]*\.uxpaddon(?=\/|$).*/u.exec(source)?.[0])]).pipe(Option.product(Option.some(path.join(root, source))), Option.toArray)),
+    }));
+});
 
-class Manifest extends Schema.Class<Manifest, { readonly brand: unique symbol }>('Manifest')({
-    ...Struct.pick(UxpManifest.fields, ['id', 'name', 'version', 'main']),
-    manifestVersion: Schema.Literals([4, ...UxpManifest.fields.manifestVersion.literals]),
-    host: Schema.Union([Host, Schema.NonEmptyArray(Host)]),
-}) {
-    static readonly #json = Schema.decodeEffect(Schema.fromJsonString(Manifest));
-    static readonly decode = (file: string) => flow(Manifest.#json, Effect.mapError(UxpError.of({ _tag: 'Undecodable' }, file)));
-    static readonly locate = Effect.fnUntraced(function* ({ root, project, projectGraph, files }: Pick<ExecutorContext, 'root' | 'projectGraph'> & { readonly project: ProjectGraphProjectNode; readonly files: Effect.Effect<readonly string[], Cause.NoSuchElementError> }) {
-        const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-        const sources = yield* files.pipe(
-            Effect.filterOrElse(Array.isReadonlyArrayNonEmpty, () => Effect.tryPromise({ try: () => createProjectFileMapUsingProjectGraph(projectGraph), catch: UxpError.of({ _tag: 'Unavailable' }, 'project file map') }).pipe(Effect.map((owned) => Array.map(owned[project.name] ?? [], Struct.get('file'))))),
-            Effect.map(Array.map(normalizePath)),
-        );
-        const found = yield* Effect.filterMapEffect(
-            sources.filter((file) => posix.basename(file) === UxpManifest.file),
-            (file) =>
-                fs.readFileString(path.join(root, file)).pipe(
-                    Effect.flatMap(Manifest.decode(file)),
-                    Effect.map((manifest) => ({ manifest, folder: posix.dirname(file) })),
-                    Effect.result,
-                ),
-            { concurrency: 'unbounded' },
-        ).pipe(Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => UxpError.of({ _tag: 'Missing', file: UxpManifest.file }, project.name)()));
-        return Array.map(found, ({ manifest, folder }) => ({
-            manifest,
-            folder: path.join(root, folder),
-            entries: sources.flatMap((source) => Option.firstSomeOf([Option.liftPredicate(posix.relative(folder, source), paths.isContained), Option.fromNullishOr(/(?<=^|\/)[^/]*\.uxpaddon(?=\/|$).*/u.exec(source)?.[0])]).pipe(Option.product(Option.some(path.join(root, source))), Option.toArray)),
-        }));
-    });
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
-    get hosts() {
-        return Array.ensure(this.host);
-    }
-}
+const Manifest = { decode, locate } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
