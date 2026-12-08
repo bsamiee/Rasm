@@ -102,6 +102,7 @@ const handle = Effect.fnUntraced(function* ({ entry, outputPath }: { readonly en
                         recordUserEnv(environment, keys);
                         return keys;
                     },
+                    set: (held, key, value) => Reflect.set(held, key, value),
                 }),
             });
             return originalEnv;
