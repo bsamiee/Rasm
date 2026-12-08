@@ -4,7 +4,7 @@ import { buildPackageJsonPatterns, findProjectForPath, type PackageJson } from '
 import { paths } from '@rasm/nx/paths';
 import { createPlugin } from '@rasm/nx/plugin';
 import { evaluate } from '@rasm/nx/worker';
-import { Array, Cause, Effect, FileSystem, Option, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Effect, Equal, FileSystem, HashMap, HashSet, Option, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -98,26 +98,32 @@ const plugin = createPlugin({
                                   };
                               });
                               const existingFiles = new Set(yield* Effect.filter(Array.dedupe(prepared.flatMap(Struct.get('loadedConfigFiles'))), (at) => fs.exists(join(workspaceRoot, at)), { concurrency: 'unbounded' }));
-                              const matched = new Set(
-                                  (yield* Effect.forEach(
-                                      Record.toEntries(
-                                          Array.groupBy(
-                                              prepared.flatMap(Struct.get('benches')).filter(({ positive }) => Array.isReadonlyArrayNonEmpty(positive)),
-                                              ({ exclude }) => exclude.join('\0'),
-                                          ),
-                                      ),
-                                      Effect.fnUntraced(function* ([excludeKey, benches]) {
-                                          const positives = Array.dedupe(benches.flatMap(Struct.get('positive')));
-                                          const matches = yield* glob(positives, Array.headNonEmpty(benches).exclude);
-                                          return Iterator.zip([positives, matches])
-                                              .filter(([, found]) => Array.isReadonlyArrayNonEmpty(found))
-                                              .map(([pattern]) => `${excludeKey}\0${pattern}`)
-                                              .toArray();
+                              const positivesByExclude = Array.reduce(prepared.flatMap(Struct.get('benches')), HashMap.empty<readonly string[], readonly string[]>(), (held, { exclude, positive }) =>
+                                  HashMap.modifyAt(held, exclude, (prior) => prior.pipe(Option.getOrElse(Array.empty<string>), Array.appendAll(positive), Array.dedupe, Option.some)),
+                              );
+                              const matched = HashMap.fromIterable(
+                                  yield* Effect.forEach(
+                                      HashMap.toEntries(positivesByExclude).filter(([, positives]) => Array.isReadonlyArrayNonEmpty(positives)),
+                                      Effect.fnUntraced(function* ([exclude, positives]) {
+                                          const matches = yield* glob(positives, exclude);
+                                          return [
+                                              exclude,
+                                              new Set(
+                                                  Iterator.zip([positives, matches])
+                                                      .filter(([, found]) => Array.isReadonlyArrayNonEmpty(found))
+                                                      .map(([pattern]) => pattern),
+                                              ),
+                                          ] as const;
                                       }),
                                       { concurrency: 'unbounded' },
-                                  )).flat(),
+                                  ),
                               );
-                              const packagesByFiles = new Map<string, readonly string[]>();
+                              const packagesByFiles = HashMap.fromIterable(
+                                  Array.dedupeWith(
+                                      prepared.map(({ loadedConfigFiles }) => loadedConfigFiles.filter((at) => existingFiles.has(at))),
+                                      (left, right) => Equal.equals(HashSet.fromIterable(left), HashSet.fromIterable(right)),
+                                  ).map((files) => [HashSet.fromIterable(files), evaluate.findPackages({ workspaceRoot, file, specifiers: ['vitest'], loaded: files }).packages] as const),
+                              );
                               const sharedJsonCache = new Map();
                               const evaluatedSuites = yield* Effect.forEach(
                                   prepared,
@@ -126,13 +132,12 @@ const plugin = createPlugin({
                                       const written = Array.dedupe([...Array.fromNullishOr(attachmentsDir), ...[...group.flatMap(Struct.get('written')), ...(Record.size(grouped) === 1 ? [...(attachmentsDir === undefined ? [suite.attachmentsDir] : []), ...suite.reports] : [])].map(relativize)]).filter(
                                           paths.isContained,
                                       );
-                                      const existingConfigFiles = loadedConfigFiles.filter((at) => existingFiles.has(at));
                                       const configInput = yield* evaluate.configInputs({
                                           workspaceRoot,
                                           root,
                                           input: input(root),
                                           loaded: loadedConfigFiles,
-                                          packages: packagesByFiles.getOrInsertComputed(existingConfigFiles.toSorted().join('\0'), () => evaluate.findPackages({ workspaceRoot, file, specifiers: ['vitest'], loaded: existingConfigFiles }).packages),
+                                          packages: HashMap.getUnsafe(packagesByFiles, HashSet.fromIterable(loadedConfigFiles.filter((at) => existingFiles.has(at)))),
                                           folders: [root, ...setup.map(posix.dirname)],
                                           codegen: targetGlob('codegen'),
                                           jsonCache: sharedJsonCache,
@@ -149,7 +154,12 @@ const plugin = createPlugin({
                                           platformInput,
                                           { env: 'NODE_ENV' },
                                       ]);
-                                      const benched = benches.filter(({ positive, exclude }) => positive.some((pattern) => matched.has(`${exclude.join('\0')}\0${pattern}`)));
+                                      const benched = benches.filter(({ positive, exclude }) =>
+                                          matched.pipe(
+                                              HashMap.get(exclude),
+                                              Option.exists((found) => positive.some((pattern) => found.has(pattern))),
+                                          ),
+                                      );
                                       return {
                                           root,
                                           node: {
