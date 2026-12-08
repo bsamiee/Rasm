@@ -1,5 +1,6 @@
 import AppKit
 import CasePathsCore
+import Interface
 import Processes
 import SwiftUI
 
@@ -91,17 +92,13 @@ struct MenuBarExtraContent: View {
     @State private var accountToRemove: AccountModel?
 
     var body: some View {
-        VStack(spacing: 8) {
-            ScrollView {
-                TimelineView(.everyMinute) { context in accounts(at: context.date) }
-            }
-            .contentMargins(.horizontal, 16, for: .scrollContent)
-            .frame(maxHeight: 960)
-            .fixedSize(horizontal: false, vertical: true)
-            .scrollBounceBehavior(.basedOnSize)
-
+        PanelContent(maximumHeight: 960, spacing: 8) {
+            TimelineView(.everyMinute) { context in accounts(at: context.date) }
+        } footer: {
             if let store = store?[case: \.success] { StatusRow(store: store) }
         }
+        .fixedSize(horizontal: false, vertical: true)
+        .contentMargins(.horizontal, 16, for: .scrollContent)
         .padding(.vertical, 16)
         .frame(width: 384)
         .contentShape(.interaction, .rect)
@@ -170,7 +167,6 @@ private struct StatusRow: View {
         }
         .font(.callout)
         .foregroundStyle(.secondary)
-        .padding(.horizontal, 16)
     }
 
     private func description(of pending: AuthenticationPresentation) -> String {
@@ -188,92 +184,21 @@ private struct StatusRow: View {
 }
 
 private struct AccountCards: View {
-    private struct Drag {
-        let id: UUID
-        let source: Int
-        let destination: Int
-        let distance: CGFloat
-        let stride: CGFloat
-
-        func offset(at index: Int) -> CGFloat {
-            switch index {
-                case source: distance
-                case _ where source < index && index < destination: -stride
-                case _ where destination <= index && index < source: stride
-                default: 0
-            }
-        }
-    }
-
     let store: AccountStore
     let now: Date
     @Binding var accountToRemove: AccountModel?
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion: Bool
-    @Namespace private var coordinates
-    @GestureState private var drag: Drag?
-    @State private var frames: [UUID: CGRect] = [:]
-    @State private var viewport: CGRect = .null
-
-    private let spacing: CGFloat = 24
-    private var motion: Animation? { reduceMotion ? nil : .smooth(duration: 0.14) }
-
     var body: some View {
-        VStack(spacing: spacing) {
-            ForEach(store.accounts.enumerated(), id: \.element.account.id) { index, model in
-                let id = model.account.id
-                let lifted = drag?.id == id
-                let displacement = drag?.offset(at: index) ?? 0
+        VStack(spacing: 24) {
+            ForEach(store.accounts, id: \.account.id) { model in
                 AccountCard(model: model, store: store, now: now, remove: { accountToRemove = model })
-                    .background {
-                        if lifted {
-                            RoundedRectangle(cornerRadius: 8)
-                                .fill(Color(nsColor: .windowBackgroundColor))
-                                .padding(-6)
-                                .transition(.identity)
-                        }
-                    }
-                    .compositingGroup()
-                    .offset(y: displacement)
-                    .animation(lifted ? nil : motion, value: lifted ? 0 : displacement)
-                    .onGeometryChange(for: CGRect.self) { [coordinates] proxy in
-                        proxy.frame(in: .named(coordinates))
-                    } action: { frame in
-                        frames[id] = frame
-                    }
-                    .gesture(reorder(id), isEnabled: store.accounts.count > 1)
-                    .zIndex(lifted ? 1 : 0)
             }
+            .reorderable()
         }
-        .coordinateSpace(.named(coordinates))
-        .onGeometryChange(for: CGRect.self) { proxy in
-            proxy.bounds(of: .scrollView(axis: .vertical)) ?? .null
-        } action: { frame in
-            viewport = frame
+        .reorderContainer(for: AccountModel.self, itemID: \.account.id, isEnabled: store.accounts.count > 1) { difference in
+            guard let move = difference.move(in: store.accounts.map(\.account.id)) else { return }
+            store.moveAccounts(from: move.from, to: move.to)
         }
-    }
-
-    private func reorder(_ id: UUID) -> some Gesture {
-        DragGesture(minimumDistance: 3, coordinateSpace: .named(coordinates))
-            .updating($drag) { value, drag, transaction in
-                transaction.animation = nil
-                drag = placement(of: id, distance: value.translation.height)
-            }
-            .onEnded { value in
-                guard viewport.contains(value.location), let moved = placement(of: id, distance: value.translation.height),
-                    moved.destination != moved.source, moved.destination != moved.source + 1
-                else { return }
-                withAnimation(motion) {
-                    store.moveAccounts(from: [moved.source], to: moved.destination)
-                }
-            }
-    }
-
-    private func placement(of id: UUID, distance: CGFloat) -> Drag? {
-        guard let frame = frames[id], let source = store.accounts.firstIndex(where: { model in model.account.id == id }) else { return nil }
-        let center = frame.midY + distance
-        let destination = store.accounts.firstIndex { model in frames[model.account.id].map { frame in center < frame.midY } ?? false } ?? store.accounts.endIndex
-        return Drag(id: id, source: source, destination: destination, distance: distance, stride: frame.height + spacing)
     }
 }
 
@@ -338,30 +263,31 @@ private struct AccountCard: View {
 
     private var providerGlyph: some View {
         let requiresSignIn = model.signIn != nil || expiredSignIn != nil
-        let (help, action): (LocalizedStringKey, (@MainActor () -> Void)?) =
-            switch (requiresSignIn, model.isActive) {
-                case (true, _): ("Sign in", store.canSignIn(model) ? signIn : nil)
-                case (false, true): ("Active account", {})
-                case (false, false): ("Switch account", store.canActivate(model) ? activate : nil)
-            }
-        return Button {
-            action?()
-        } label: {
+        return Group {
             if requiresSignIn {
-                Image(systemName: "person.crop.circle").imageScale(.large)
-            } else {
+                Button(action: signIn) { Image(systemName: "person.crop.circle").imageScale(.large) }
+                    .disabled(!store.canSignIn(model))
+                    .accessibilityLabel("Sign in")
+                    .help("Sign in")
+            } else if model.isActive {
                 Image(model.account.provider.symbol)
+                    .accessibilityLabel(model.account.provider.name)
+                    .accessibilityValue("Active account")
+                    .help("Active account")
+            } else {
+                let help: LocalizedStringKey = "Switch account"
+                Button(action: activate) { Image(model.account.provider.symbol) }
+                    .disabled(!store.canActivate(model))
+                    .accessibilityLabel(Text(help))
+                    .help(Text(help))
             }
         }
         .buttonStyle(.accessoryBar)
         .foregroundStyle(model.isActive ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
-        .disabled(action == nil)
+        .frame(width: 40)
         .overlay(alignment: .center) {
             if let kind = model.running?.kind, [.activate, .signIn].contains(kind) { ProgressView().controlSize(.mini) }
         }
-        .accessibilityLabel(model.account.provider.name)
-        .accessibilityAddTraits(model.isActive ? .isSelected : [])
-        .help(Text(help))
     }
 
     private func activate() {
