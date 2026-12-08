@@ -137,6 +137,7 @@ interface PluginContext<Options> extends CreateNodesContext {
 
 const SELECTIVE_VERBS = new Set(['test', 'bench']);
 const RELEASE_PUBLISH = 'nx-release-publish';
+const TOOL_SEPARATOR = '--';
 const PROJECT_MANIFESTS = ['project.json', 'package.json'] as const;
 const SPREAD_OPTION_KEYS = new Set(['commands', 'directories', 'folders', 'patterns', 'cacheCommands', 'cacheFolders', 'cachePatterns']);
 const PLATFORM_INPUT = { runtime: 'node -p process.platform+process.arch' } as const;
@@ -158,7 +159,7 @@ const TargetOverrides = Schema.Record(Schema.String, Schema.NonEmptyString);
 const loadTime = Clock.Clock.defaultValue().currentTimeMillisUnsafe();
 const codeDigests = new Map<string, { readonly files: readonly string[]; readonly code: string }>();
 const workspaceMatchers = new Map<string, { readonly stamp: string; readonly match: (relativePath: string) => boolean }>();
-const executorClosures = new Map<string, { readonly files: readonly string[]; readonly stamp: string; readonly modules: readonly string[] }>();
+const executorClosures = new Map<string, Map<string, { readonly files: readonly string[]; readonly stamp: string; readonly modules: readonly string[] }>>();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -237,7 +238,7 @@ const joinLists = (earlier: Record.ReadonlyRecord<string, unknown>, later: Recor
 const resolveTargetName = (options: unknown, verb: string, tool?: string): string => {
     const key = tool === undefined ? verb : `${verb}-${tool}`;
     const candidate = Predicate.isObject(options) ? options[`${String.camelCase(key)}TargetName`] : undefined;
-    const fallback = tool === undefined ? verb : `${verb}--${tool}`;
+    const fallback = tool === undefined ? verb : `${verb}${TOOL_SEPARATOR}${tool}`;
     return Predicate.isString(candidate) && String.isNonEmpty(candidate) ? candidate : fallback;
 };
 
@@ -410,7 +411,7 @@ const createPlugin = <Options, Encoded>(
                         executor: (name) => `${pluginName}:${name}`,
                         nxExecutor: (name) => `${paths.library.name}:${name}`,
                         targetName: (verb, tool) => resolveTargetName(raw, verb, tool),
-                        targetGlob: (verb) => `${resolveTargetName(raw, verb)}{,--*}`,
+                        targetGlob: (verb) => `${resolveTargetName(raw, verb)}{,${TOOL_SEPARATOR}*}`,
                         isProject,
                         input: inputOf,
                         relativize: (absolutePath) => paths.relativize(workspaceRoot, absolutePath),
@@ -566,12 +567,13 @@ const createPlugin = <Options, Encoded>(
                                 hasRelease: resolvedRelease !== undefined && Struct.keys(resolvedRelease).length > 0,
                             };
                         });
+                    const closures = executorClosures.getOrInsertComputed(workspaceRoot, () => new Map());
                     const modules = new Map<string | undefined, readonly string[]>(
                         Array.dedupe(shaped.flatMap(Struct.get('executors'))).map((executor) => [
                             executor,
                             executor.startsWith('nx:')
                                 ? Array.empty<string>()
-                                : Option.fromUndefinedOr(executorClosures.get(`${workspaceRoot}\0${executor}`)).pipe(
+                                : Option.fromUndefinedOr(closures.get(executor)).pipe(
                                       Option.filter((prior) => prior.files.length > 0 && hashArray(prior.files.map((at) => hashFile(at) ?? '')) === prior.stamp),
                                       Option.getOrElse(() => {
                                           const [provider, name] = parseExecutor(executor);
@@ -596,7 +598,7 @@ const createPlugin = <Options, Encoded>(
                                                   },
                                               }),
                                           );
-                                          executorClosures.set(`${workspaceRoot}\0${executor}`, computed);
+                                          closures.set(executor, computed);
                                           return computed;
                                       }),
                                   ).modules,
@@ -619,8 +621,8 @@ const createPlugin = <Options, Encoded>(
                             const aggregates = Record.fromEntries(
                                 Record.collect(
                                     Array.groupBy(
-                                        Record.toEntries(finalized).filter(([name]) => name.includes('--')),
-                                        ([name]) => name.slice(0, name.indexOf('--')),
+                                        Record.toEntries(finalized).filter(([name]) => name.includes(TOOL_SEPARATOR)),
+                                        ([name]) => name.slice(0, name.indexOf(TOOL_SEPARATOR)),
                                     ),
                                     (verb, members) => {
                                         const selective = SELECTIVE_VERBS.has(verb);
@@ -631,7 +633,7 @@ const createPlugin = <Options, Encoded>(
                                                     resolveTargetName(raw, verb),
                                                     {
                                                         executor: 'nx:noop',
-                                                        dependsOn: selective ? ['...', ...items.map(([target]) => ({ target, params: 'forward' as const }))] : [{ target: `${verb}--*`, params: 'forward' }],
+                                                        dependsOn: selective ? ['...', ...items.map(([target]) => ({ target, params: 'forward' as const }))] : [{ target: `${verb}${TOOL_SEPARATOR}*`, params: 'forward' }],
                                                         inputs: Array.dedupe(['...', ...items.flatMap(([, { inputs = ['default', '^default'] }]) => inputs).map((entry) => (Predicate.hasProperty(entry, 'dependentTasksOutputFiles') ? { ...entry, transitive: true } : entry))]),
                                                     } satisfies TargetConfiguration,
                                                 ] as const,

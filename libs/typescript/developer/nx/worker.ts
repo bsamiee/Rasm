@@ -60,14 +60,14 @@ const configInputs = Effect.fnUntraced(function* ({
     );
     const outside = (at: string) => paths.isWorkspacePath(at) && posix.dirname(at) !== root;
     return {
-        dependsOn: Array.fromNullishOr(codegen).flatMap((pattern) => [pattern, `^${pattern}`]),
+        dependsOn: codegen === undefined ? [] : [codegen, `^${codegen}`],
         inputs: [
             `^${input}`,
             ...loaded.filter(outside).map((at) => paths.fileset(at)),
             ...Array.difference(Array.dedupe(extended), Array.fromNullishOr(getRootTsConfigFileName()))
                 .filter(outside)
                 .map((at) => ({ json: paths.fileset(at), fields: ['compilerOptions'] })),
-            ...Array.fromNullishOr(codegen).map(() => ({ dependentTasksOutputFiles: '**/*', transitive: true })),
+            ...(codegen === undefined ? [] : [{ dependentTasksOutputFiles: '**/*', transitive: true }]),
             { externalDependencies: [...packages] },
         ],
         tsconfigs: Array.dedupe([...probes.flatMap(([missing]) => missing), ...extended]).filter(paths.isWorkspacePath),
