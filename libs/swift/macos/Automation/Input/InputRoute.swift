@@ -1,14 +1,16 @@
 import AppKit
-import Carbon.HIToolbox
 import Concurrency
-@unsafe @preconcurrency import CoreFoundation
+import CoreFoundation
 package import CoreGraphics
+import Darwin
 package import Encoding
+import Foundation
 import Logging
 import Privacy
 import Processes
 import SPI.SkyLight
 import Synchronization
+import System
 import Telemetry
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -55,61 +57,88 @@ private let postings = Logger(label: String(reflecting: InputRoute.self))
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-private final class SessionEventTap: Sendable {
-    static let report: CGEventTapCallBack = { _, type, event, info in
-        let registered: SessionEventTap? = unsafe info.map { info in unsafe Unmanaged<SessionEventTap>.fromOpaque(info).takeUnretainedValue() }
-        switch (type, registered) {
-            case (.tapDisabledByTimeout, let tap?), (.tapDisabledByUserInput, let tap?): tap.continuation.yield(.failure(ApplicationFailure(subject: "session event tap", reason: .refused)))
-            case (_, let tap?) where event.getIntegerValueField(.eventSourceStateID) == tap.stateID: tap.continuation.yield(.success(event.getIntegerValueField(.eventSourceUserData)))
-            case (_, _): break
-        }
-        return unsafe Unmanaged.passUnretained(event)
-    }
-
-    let stateID: Int64
-    let events: AsyncStream<Result<Int64, ApplicationFailure>>
-    private let continuation: AsyncStream<Result<Int64, ApplicationFailure>>.Continuation
-    private let runLoopSource: Mutex<RunLoopSource?> = Mutex(nil)
-    private let closing = Atomic<Bool>(false)
+@MainActor
+private final class SessionEventTap {
+    // --- [RECEIPTS]
 
     @MainActor
-    init(types: Set<CGEventType>, from stateID: Int64) throws(ApplicationFailure) {
-        let (events, continuation) = AsyncStream<Result<Int64, ApplicationFailure>>.makeStream()
-        self.stateID = stateID
-        self.events = events
-        self.continuation = continuation
-        let mask: CGEventMask = types.reduce(0) { mask, type in mask | CGEventMask(1) << type.rawValue }
+    private final class Receipts {
+        let stateID: Int64
+        let continuation: AsyncStream<Result<Int64, ApplicationFailure>>.Continuation
+        var pending: [Int64: CGEventType]
+
+        init(_ releases: [Int64: CGEventType], stateID: Int64, continuation: AsyncStream<Result<Int64, ApplicationFailure>>.Continuation) {
+            pending = releases
+            self.stateID = stateID
+            self.continuation = continuation
+        }
+    }
+
+    nonisolated static let subject = "session event tap"
+
+    private nonisolated static let report: CGEventTapCallBack = { _, type, event, info in
+        let receipts: Receipts? = unsafe info.map { info in unsafe Unmanaged<Receipts>.fromOpaque(info).takeUnretainedValue() }
+        switch type {
+            case .tapDisabledByTimeout, .tapDisabledByUserInput:
+                MainActor.assumeIsolated {
+                    receipts?.continuation.yield(.failure(ApplicationFailure(subject: subject, reason: .refused)))
+                    receipts?.continuation.finish()
+                }
+                return nil
+            default:
+                if let receipts, event.getIntegerValueField(.eventSourceUnixProcessID) == Int64(getpid()) {
+                    let stateID = event.getIntegerValueField(.eventSourceStateID)
+                    let receipt = event.getIntegerValueField(.eventSourceUserData)
+                    MainActor.assumeIsolated {
+                        guard receipts.stateID == stateID, receipts.pending[receipt] == type else { return }
+                        receipts.pending[receipt] = nil
+                        receipts.continuation.yield(.success(receipt))
+                    }
+                }
+                return unsafe Unmanaged.passUnretained(event)
+        }
+    }
+
+    // --- [LIFECYCLE]
+
+    let events: AsyncStream<Result<Int64, ApplicationFailure>>
+    private let receipts: Receipts
+    private var runLoopSource: RunLoopSource?
+
+    init(releases: [Int64: CGEventType], stateID: Int64) throws(ApplicationFailure) {
+        let mask: CGEventMask = releases.values.reduce(0) { mask, type in mask | CGEventMask(1) << type.rawValue }
+        let (events, continuation) = AsyncStream<Result<Int64, ApplicationFailure>>.makeStream(bufferingPolicy: .bufferingOldest(releases.count))
+        let receipts = Receipts(releases, stateID: stateID, continuation: continuation)
         let port: CFMachPort? = unsafe CGEvent.tapCreate(
             tap: .cgSessionEventTap,
             place: .headInsertEventTap,
             options: .listenOnly,
             eventsOfInterest: mask,
             callback: Self.report,
-            userInfo: Unmanaged.passUnretained(self).toOpaque(),
+            userInfo: Unmanaged.passUnretained(receipts).toOpaque(),
         )
-        guard let port, let source = RunLoopSource(port: port) else {
+        guard let port, let source = RunLoopSource(port: port, runLoop: CFRunLoopGetMain()) else {
             if let port { CFMachPortInvalidate(port) }
             continuation.finish()
-            throw ApplicationFailure(subject: "session event tap", reason: .refused)
+            throw ApplicationFailure(subject: Self.subject, reason: .refused)
         }
-        var pending: RunLoopSource? = source
-        runLoopSource.withLock { held in held = pending.take() }
-        continuation.onTermination = { [weak self] _ in self?.invalidate() }
+        self.events = events
+        self.receipts = receipts
+        runLoopSource = consume source
     }
 
-    func invalidate() {
-        continuation.finish()
-        if closing.exchange(true, ordering: .acquiringAndReleasing) == false {
-            DispatchQueue.main.async {
-                _ = self.runLoopSource.withLock { held in held.take() }
-            }
-        }
+    isolated deinit { close() }
+
+    func close() {
+        runLoopSource = nil
+        receipts.continuation.finish()
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension InputRoute {
+    private static let lastEventID = Mutex(Int64(0))
     private static let keyTypes: Set<CGEventType> = [.keyDown, .keyUp, .flagsChanged]
     private static let releaseTypes: Set<CGEventType> = [.leftMouseUp, .rightMouseUp, .otherMouseUp]
     private static let pressTypes: Set<CGEventType> = [.leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]
@@ -130,10 +159,14 @@ extension InputRoute {
         to process: pid_t,
         from source: CGEventSource,
         clock: some Clock<Duration> & Sendable,
+        didDispatch: ((_ posted: IndexSet, _ held: Set<Int>) -> Void)? = nil,
         observing: (_ proving: (userData: ClosedRange<Int64>, stateID: Int64)?) async throws(ApplicationFailure) -> Proof,
     ) async throws(ApplicationFailure) -> (proof: Proof, restoration: ApplicationFailure?) {
         let subject = kind.rawValue
         let cancelled = ApplicationFailure(subject: subject, reason: .cancelled)
+        let edges = Self.classifyEdges(in: timeline)
+        let releasing: Bool = !edges.isEmpty && edges.allSatisfy { edge in edge?.down == false }
+        guard !Task.isCancelled || releasing else { throw cancelled }
         if let missing = Permission.postEvent.missing { throw ApplicationFailure(subject: subject, reason: .privacy(missing)) }
         let tapped: Bool = self == .system
         let types: Set<CGEventType> = Set(timeline.map { _, event in event.type })
@@ -151,31 +184,42 @@ extension InputRoute {
                 nil
             }
         let stateID = Int64(source.sourceStateID.rawValue)
-        let releaseKinds = Self.releaseTypes.intersection(types)
-        let sessionTap: SessionEventTap? =
-            if tapped, !releaseKinds.isEmpty {
-                try await SessionEventTap(types: releaseKinds, from: stateID)
+        let eventCount = Int64(timeline.count)
+        let reserved = Self.lastEventID.withLock { last -> Int64? in
+            let (next, overflow) = last.addingReportingOverflow(eventCount)
+            return overflow ? nil : exchange(&last, with: next)
+        }
+        guard let previousID = reserved else { throw ApplicationFailure(subject: subject, reason: .system(.overflow)) }
+        let releases: [Int64: CGEventType] =
+            if tapped {
+                timeline.enumerated().reduce(into: [:]) { releases, entry in
+                    let type = entry.element.event.type
+                    if Self.releaseTypes.contains(type) { releases[previousID + Int64(entry.offset) + 1] = type }
+                }
             } else {
-                nil
+                [:]
             }
-        defer { sessionTap?.invalidate() }
-        let edges = Self.classifyEdges(in: timeline)
-        let releasing: Bool = !edges.isEmpty && edges.allSatisfy { edge in edge?.down == false }
-        guard !Task.isCancelled || releasing else { throw cancelled }
+        let sessionTap: SessionEventTap? = releases.isEmpty ? nil : try await SessionEventTap(releases: releases, stateID: stateID)
+        guard !Task.isCancelled || releasing else {
+            await sessionTap?.close()
+            throw cancelled
+        }
         if let activation = target.activation {
             let opened: CGError = Self.deliverActivation(activation)
-            guard opened == .success else { throw ApplicationFailure(subject: subject, reason: .windowServer(opened)) }
+            guard opened == .success else { throw ApplicationFailure(opened, subject: subject) }
         }
         let dispatched = await dispatchTimeline(
             timeline,
             edges: edges,
             releasing: releasing,
             tapped: tapped,
+            previousID: previousID,
             target: target,
             source: source,
             clock: clock,
             subject: subject,
             cancelled: cancelled,
+            didDispatch: didDispatch,
         )
         let observed: Result<Proof, ApplicationFailure>
         do throws(ApplicationFailure) {
@@ -194,6 +238,7 @@ extension InputRoute {
             clock: clock,
             subject: subject,
         )
+        await sessionTap?.close()
         return (try observed.get(), restoration)
     }
 
@@ -208,13 +253,11 @@ extension InputRoute {
         subject: String,
     ) async throws(ApplicationFailure) {
         if types.contains(.keyDown) {
-            let chords: Set<SIMD2<Int>> = try await MainActor.run { Result { () throws(ApplicationFailure) in try KeyboardLayout.symbolicHotKeys } }.get()
+            let chords = try await KeyboardLayout.reservedShortcuts
             let claimed: [String] = timeline.compactMap { _, event in
-                let keyCode = Int(event.getIntegerValueField(.keyboardEventKeycode))
-                guard event.type == .keyDown, keyCode != Int(Key.unmappedCode) else { return nil }
-                let held: [Modifier] = Modifier.allCases.filter { modifier in event.flags.contains(modifier.key.flag) }
-                let chord = SIMD2(keyCode, held.reduce(0) { state, modifier in state | Int(modifier.key.state) << 8 })
-                return chords.contains(chord) ? "key \(chord.x)+\(held.map(\.rawValue).joined(separator: "+"))" : nil
+                guard let chord = SystemShortcut(event: event), chords.contains(chord) else { return nil }
+                let modifiers = Modifier.allCases.filter(chord.modifiers.contains).map(\.rawValue)
+                return (["key \(chord.keyCode)"] + modifiers).joined(separator: "+")
             }
             guard claimed.isEmpty else { throw ApplicationFailure(subject: claimed.joined(separator: ", "), reason: .systemShortcut) }
         }
@@ -230,14 +273,15 @@ extension InputRoute {
                 throw ApplicationFailure(subject: subject, reason: .keyFocusElsewhere(keyFocus.flatMap(ProcessInstance.name(of:))))
             }
         }
-        var checkedPoints: Set<SIMD2<Int>> = []
+        var checkedPoints: Set<CGPoint> = []
         for (_, event) in timeline where Self.pressTypes.contains(event.type) {
-            let key = SIMD2(Int(event.location.x.rounded()), Int(event.location.y.rounded()))
-            guard checkedPoints.insert(key).inserted else { continue }
-            let hit = try WindowServerConnection.window(at: event.location)
+            let point = event.location
+            guard point.x.isFinite, point.y.isFinite else { throw ApplicationFailure(subject: subject, reason: .outsideWindow) }
+            guard checkedPoints.insert(point).inserted else { continue }
+            let hit = try WindowServerConnection.window(at: point)
             let owner: pid_t? = try hit.flatMap { hit throws(ApplicationFailure) in try WindowServerConnection.owner(of: hit.connection)?.process }
             guard owner == process else {
-                throw ApplicationFailure(subject: "\(subject) \(Int(event.location.x)),\(Int(event.location.y))", reason: .covered(by: owner.flatMap(ProcessInstance.name(of:))))
+                throw ApplicationFailure(subject: "\(subject) \(point.x),\(point.y)", reason: .covered(by: owner.flatMap(ProcessInstance.name(of:))))
             }
         }
     }
@@ -290,19 +334,23 @@ extension InputRoute {
         edges: [(contact: SIMD2<Int64>, down: Bool)?],
         releasing: Bool,
         tapped: Bool,
+        previousID: Int64,
         target: Target,
         source: CGEventSource,
         clock: some Clock<Duration> & Sendable,
         subject: String,
         cancelled: ApplicationFailure,
+        didDispatch: ((_ posted: IndexSet, _ held: Set<Int>) -> Void)?,
     ) async -> (walked: ApplicationFailure?, proving: (userData: ClosedRange<Int64>, edge: Bool)?, postedRelease: Int64?) {
         let start = clock.now
         var walked: ApplicationFailure?
         var hovered = false
-        var held: Set<SIMD2<Int64>> = []
+        var held: [SIMD2<Int64>: Int] = [:]
+        var posted = IndexSet()
         var proving: (userData: ClosedRange<Int64>, edge: Bool)?
         var postedRelease: Int64?
-        for ((offset, event), edge) in zip(timeline, edges) {
+        for (index, (sample, edge)) in zip(timeline, edges).enumerated() {
+            let (offset, event) = sample
             if walked == nil {
                 let due = start.advanced(by: offset)
                 if offset > .zero, clock.now < due {
@@ -310,11 +358,12 @@ extension InputRoute {
                 }
                 if Task.isCancelled { walked = cancelled }
             }
-            guard walked == nil || releasing || (edge.map { edge in !edge.down && held.contains(edge.contact) } ?? false) else { continue }
+            guard walked == nil || releasing || (edge.map { edge in !edge.down && held[edge.contact] != nil } ?? false) else { continue }
             let isKey = Self.keyTypes.contains(event.type)
-            let local: CGPoint = target.origin.map { origin in CGPoint(x: event.location.x - origin.x, y: event.location.y - origin.y) } ?? event.location
+            let position = event.location
+            let local: CGPoint = target.origin.map { origin in CGPoint(x: position.x - origin.x, y: position.y - origin.y) } ?? position
             if target.origin != nil, !tapped, !hovered, Self.mouseDownTypes.contains(event.type),
-                let enter = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: event.location, mouseButton: .left)
+                let enter = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: position, mouseButton: .left)
             {
                 enter.flags = event.flags
                 for (field, value) in target.stamps { enter.setIntegerValueField(field, value: value) }
@@ -322,8 +371,9 @@ extension InputRoute {
                 enter.postToPid(target.receiver)
                 hovered = true
             }
-            source.userData += 1
+            let eventID = previousID + Int64(index) + 1
             event.setSource(source)
+            event.setIntegerValueField(.eventSourceUserData, value: eventID)
             if target.origin != nil, !isKey {
                 for (field, value) in target.stamps { event.setIntegerValueField(field, value: value) }
                 SLEventSetWindowLocation(event, local)
@@ -336,6 +386,7 @@ extension InputRoute {
                 SLEventSetAuthenticationMessage(event, message)
             }
             if tapped { event.post(tap: .cghidEventTap) } else { event.postToPid(target.receiver) }
+            if didDispatch != nil { posted.insert(index) }
             if !isKey, !Self.dragTypes.contains(event.type) {
                 postings.debug(
                     "posted",
@@ -346,19 +397,19 @@ extension InputRoute {
                 )
             }
             switch edge {
-                case .some(let edge) where edge.down: held.insert(edge.contact)
-                case .some(let edge): held.remove(edge.contact)
+                case .some(let edge): held[edge.contact] = edge.down ? index : nil
                 case .none: break
             }
-            if Self.releaseTypes.contains(event.type) { postedRelease = source.userData }
+            if Self.releaseTypes.contains(event.type) { postedRelease = eventID }
             if !tapped || event.type != .mouseMoved {
                 proving =
                     switch (proving, edge) {
-                        case (.some(let run), .none) where !run.edge: (run.userData.lowerBound...source.userData, false)
-                        case (_, _): (source.userData...source.userData, edge != nil)
+                        case (.some(let run), .none) where !run.edge: (run.userData.lowerBound...eventID, false)
+                        case (_, _): (eventID...eventID, edge != nil)
                     }
             }
         }
+        didDispatch?(posted, Set(held.values))
         return (walked, proving, postedRelease)
     }
 
@@ -378,7 +429,7 @@ extension InputRoute {
         }
         let released: Result<Int64, ApplicationFailure>? = await withTaskCancellationShield { () async -> Result<Int64, ApplicationFailure>? in
             guard let sessionReleases, let postedRelease else { return nil }
-            let unanswered = ApplicationFailure(subject: "session event tap", reason: .unanswered)
+            let unanswered = ApplicationFailure(subject: SessionEventTap.subject, reason: .unanswered)
             return await Result { () async throws(ApplicationFailure) -> Int64 in
                 try await Task.withTimeout(messagingTimeout, expired: unanswered, clock: clock) { () async throws(ApplicationFailure) -> Int64 in
                     let seen: Result<Int64, ApplicationFailure>? = await sessionReleases.first { seen in
@@ -393,7 +444,7 @@ extension InputRoute {
         let unclosed: ApplicationFailure? =
             switch closed {
                 case .success(.success): nil
-                case .success(let refused): ApplicationFailure(subject: subject, reason: .windowServer(refused))
+                case .success(let refused): ApplicationFailure(refused, subject: subject)
                 case .failure(let failure): failure
             }
         let unreleased: ApplicationFailure? = if case .failure(let failure)? = released { failure } else { nil }

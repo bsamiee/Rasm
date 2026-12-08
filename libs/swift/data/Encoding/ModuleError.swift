@@ -31,7 +31,8 @@ extension ModuleError {
                 case (let duration as Duration, _): duration.formatted(.units(allowed: [.hours, .minutes, .seconds, .milliseconds], width: .narrow))
                 case (let nested as any ModuleError, _): nested.errorDescription ?? String(describing: nested)
                 case (let status as any StatusCode, _): status.name
-                case (let error as NSError, _) where localized: [error.localizedDescription, error.userInfo[NSDebugDescriptionErrorKey] as? String].compactMap(\.self).joined(separator: " ")
+                case (let error as NSError, _) where localized:
+                    [error.localizedDescription, error.userInfo[NSDebugDescriptionErrorKey] as? String].compactMap(\.self).joined(separator: " ")
                 case (_, let separator?): parts.joined(separator: separator)
                 case (_, nil): String(describing: value)
             }

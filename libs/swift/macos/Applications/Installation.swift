@@ -173,6 +173,7 @@ package struct Installation: Encodable, Hashable, Sendable {
 
     package let url: URL
     package let executable: URL?
+    package let executableName: String?
     package let identifier: String
     package let bundleName: String?
     package let version: String?
@@ -193,11 +194,12 @@ package struct Installation: Encodable, Hashable, Sendable {
     package var appIntents: [AppIntent] { get throws(ApplicationsFailure) { try intents.get() } }
 
     package static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.url == rhs.url && lhs.plistData == rhs.plistData && lhs.resources == rhs.resources && lhs.intents == rhs.intents
+        lhs.url == rhs.url && lhs.executable == rhs.executable && lhs.plistData == rhs.plistData && lhs.resources == rhs.resources && lhs.intents == rhs.intents
     }
 
     package func hash(into hasher: inout Hasher) {
         hasher.combine(url)
+        hasher.combine(executable)
         hasher.combine(plistData)
         hasher.combine(resources[case: \.success])
         hasher.combine(intents[case: \.success])
@@ -251,7 +253,10 @@ extension Installation {
     // --- [INITIALIZATION]
 
     package init(at url: URL) throws(ApplicationsFailure) {
-        let bundle = Self.resolvedDirectory(url)
+        try self.init(resolvedDirectory: Self.resolvedBundle(url))
+    }
+
+    private init(resolvedDirectory bundle: URL) throws(ApplicationsFailure) {
         let path = bundle.path(percentEncoded: false)
         let rawPlist: Data?
         let info: BundleInfo?
@@ -289,10 +294,12 @@ extension Installation {
             }
             return Resources(name: values.localizedName, scriptable: values.applicationIsScriptable == true, quarantine: values.quarantineProperties.map(Quarantine.init))
         }
-        let intents: Result<[AppIntent], ApplicationsFailure> = Result { () throws(ApplicationsFailure) in try AppIntent.declared(by: bundle) }
+        let application = Bundle(url: bundle)
+        let intents: Result<[AppIntent], ApplicationsFailure> = Result { () throws(ApplicationsFailure) in try AppIntent.declared(by: application) }
         self.init(
             url: bundle,
-            executable: info.executable.map { name in bundle.appending(components: "Contents", "MacOS", name) },
+            executable: info.executable.flatMap { _ in application?.executableURL },
+            executableName: info.executable,
             identifier: identifier,
             bundleName: info.bundleName,
             version: info.version,
@@ -326,12 +333,19 @@ extension Installation {
         } == true
     }
 
-    package static func urls(forBundleIdentifier identifier: String) -> [URL] {
-        NSWorkspace.shared.urlsForApplications(withBundleIdentifier: identifier).map(resolvedDirectory)
+    private static func resolvedBundle(_ url: URL) throws(ApplicationsFailure) -> URL {
+        let resolved: URL
+        do {
+            let isAlias = try url.ifPresent { try url.resourceValues(forKeys: [.isAliasFileKey]).isAliasFile == true } == true
+            resolved = isAlias ? try URL(resolvingAliasFileAt: url, options: [.withoutUI, .withoutMounting]) : url
+        } catch {
+            throw ApplicationsFailure(subject: url.path(percentEncoded: false), reason: .foundation(error as NSError))
+        }
+        return resolvedDirectory(resolved)
     }
 
     static func resolvedDirectory(_ url: URL) -> URL {
-        URL(filePath: url.resolvingSymlinksInPath().path(percentEncoded: false), directoryHint: .isDirectory)
+        URL(filePath: url.resolvingSymlinksInPath().standardizedFileURL.path(percentEncoded: false), directoryHint: .isDirectory)
     }
 
     // --- [DISCOVERY]
@@ -386,14 +400,13 @@ extension Installation {
                 }
                 query.enableUpdates()
                 let bundles: [URL] = indexed.compactMap { result in result[case: \.success] }
-                let running = OrderedSet(
-                    NSWorkspace.shared.runningApplications.filter { application in
+                let running: [URL] =
+                    NSWorkspace.shared.runningApplications
+                    .filter { application in
                         application.activationPolicy == .regular
                             && matches(predicate, bundleIdentifier: application.bundleIdentifier, displayName: application.localizedName, bundle: application.bundleURL)
                     }
                     .compactMap(\.bundleURL)
-                )
-                .subtracting(bundles)
                 let (listing, reads) = await read(bundles + running, reusing: held)
                 held = reads
                 let matched: [Self] = listing.installations.filter { installation in
@@ -414,7 +427,7 @@ extension Installation {
         if document.isFileURL {
             do { _ = try document.checkResourceIsReachable() } catch { throw ApplicationsFailure(subject: subject, reason: .foundation(error as NSError)) }
         }
-        let candidates = Array(([NSWorkspace.shared.urlForApplication(toOpen: document)].compactMap(\.self) + NSWorkspace.shared.urlsForApplications(toOpen: document)).uniqued())
+        let candidates = [NSWorkspace.shared.urlForApplication(toOpen: document)].compactMap(\.self) + NSWorkspace.shared.urlsForApplications(toOpen: document)
         let (listing, _) = await read(candidates)
         let matched = listing.installations.filter { installation in matches(predicate, bundleIdentifier: installation.identifier, displayName: installation.name, bundle: installation.url) }
         guard !matched.isEmpty else {
@@ -427,7 +440,11 @@ extension Installation {
     }
 
     @concurrent
-    private static func read(_ bundles: [URL], reusing held: [URL: Held] = [:]) async -> (listing: Listing, held: [URL: Held]) {
+    private static func read(_ candidates: [URL], reusing held: [URL: Held] = [:]) async -> (listing: Listing, held: [URL: Held]) {
+        let resolved = candidates.uniqued().map { candidate in
+            Result { () throws(ApplicationsFailure) in try resolvedBundle(candidate) }
+        }
+        let bundles = Array(resolved.compactMap { $0[case: \.success] }.uniqued())
         let finished: Mutex<[URL: Held]> = Mutex([:])
         DispatchQueue.concurrentPerform(iterations: bundles.count) { index in
             let (url, plist): (URL, URL) = (bundles[index], bundles[index].appending(components: "Contents", "Info.plist"))
@@ -442,14 +459,15 @@ extension Installation {
                 switch (modified, held[url]) {
                     case (.success(nil), _): nil
                     case (.success(let modified?), let kept?) where kept.modified == modified && !modified.contains(nil): kept
-                    case (.success(let modified?), _): Held(modified: modified, read: Result { () throws(ApplicationsFailure) in try Self(at: url) })
+                    case (.success(let modified?), _): Held(modified: modified, read: Result { () throws(ApplicationsFailure) in try Self(resolvedDirectory: url) })
                     case (.failure(let error), _): Held(modified: [], read: .failure(ApplicationsFailure(subject: url.path(percentEncoded: false), reason: .foundation(error as NSError))))
                 }
             finished.withLock { finished in finished[url] = entry }
         }
         let reads = finished.withLock { finished in finished }
         let ordered: [Result<Self, ApplicationsFailure>] = bundles.compactMap { url in reads[url]?.read }
-        return (Listing(installations: Array(ordered.compactMap { $0[case: \.success] }.uniqued()), unreadable: ordered.compactMap { $0[case: \.failure] }), reads)
+        let unreadable: [ApplicationsFailure] = resolved.compactMap { $0[case: \.failure] } + ordered.compactMap { $0[case: \.failure] }
+        return (Listing(installations: ordered.compactMap { $0[case: \.success] }, unreadable: unreadable), reads)
     }
 
     private static func metadataQueryPredicate(for predicate: NSPredicate, within candidates: NSPredicate, negated: Bool = false) -> NSPredicate {
@@ -486,8 +504,9 @@ private struct DidUpdateMessage: NotificationCenter.AsyncMessage {
 }
 
 extension Installation.AppIntent {
-    static func declared(by url: URL) throws(ApplicationsFailure) -> [Self] {
-        guard let application = Bundle(url: url) else { return [] }
+    fileprivate static func declared(by application: Bundle?) throws(ApplicationsFailure) -> [Self] {
+        guard let application else { return [] }
+        let url = application.bundleURL
         let folders = [application.builtInPlugInsURL, url.appending(components: "Contents", "Extensions", directoryHint: .isDirectory)].compactMap(\.self)
         let frameworks = [application.privateFrameworksURL, application.sharedFrameworksURL].compactMap(\.self)
         let extensions: [URL]

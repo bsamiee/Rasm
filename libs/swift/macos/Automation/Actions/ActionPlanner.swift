@@ -1,19 +1,22 @@
 import AppKit
 @unsafe @preconcurrency import ApplicationServices
 import CasePathsCore
-import CoreGraphics
+package import CoreGraphics
 import Encoding
 import Foundation
+import Host
 import OrderedCollections
+import Processes
 import SPI.AppKit
 import SPI.HIServices
+import System
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 private let maxStepIterations: Int = 256
 private let maxHostDepth: Int = 16
 private let maxMenuDepth: Int = 64
-private let frameTolerance: CGFloat = 1
+let frameTolerance: CGFloat = 1
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -72,7 +75,13 @@ extension ActionStep {
 
     // --- [PLANNING]
 
-    func plan(on element: AXUIElement?, presented: Bool) throws(ApplicationFailure) -> Plan {
+    func plan(
+        on element: AXUIElement?,
+        presented: Bool,
+        workAreas: [Display.WorkArea] = [],
+        beforeFrameWrite: (CGWindowID) -> CGRect? = { _ in nil },
+        recordFrame: (CGWindowID, CGRect, CGRect) -> Void = { _, _, _ in },
+    ) throws(ApplicationFailure) -> Plan {
         guard let element else { throw ApplicationFailure(subject: action.ref.map { ref in "ref \(ref)" } ?? description, reason: .notOpen(nearest: [])) }
         let accessible: Bool = from.map { kind in kind == .accessibility } ?? true
         var read = try element.element()
@@ -80,9 +89,19 @@ extension ActionStep {
         let secure: Bool =
             switch action {
                 case .press: false
-                case .set, .select, .replace, .input: try read.element.subrole == .secureTextField ? !element.settable(.value) : false
+                case .arrange, .set, .select, .replace, .input: try read.element.subrole == .secureTextField ? !element.settable(.value) : false
             }
         guard !secure else { throw ApplicationFailure(subject: element.name, reason: .secureField) }
+        if case .set(_, .rect(let frame)) = action {
+            guard read.element.values[.enabled]?.bool != false else { throw ApplicationFailure(subject: element.name, reason: .disabled) }
+            let before = try element.frame
+            let role = read.element.role
+            let window = try role == .window ? element.drawingWindow : nil
+            let initial = window.flatMap(beforeFrameWrite) ?? before
+            let after = try Self.setFrame(frame, on: element, from: before, role: role, workAreas: workAreas)
+            if let window, let initial { recordFrame(window, initial, after) }
+            return (read.element.window, .proven(.value), [])
+        }
         let point: CGPoint? = read.element.activation ?? read.element.frame.map { frame in CGPoint(x: frame.midX, y: frame.midY) }
         let sample: Input.Sample? = point.map { point in Input.Sample(at: SIMD2(point.x, point.y), pressure: nil, tilt: nil) }
         let answering: pid_t? = element.process
@@ -110,7 +129,7 @@ extension ActionStep {
         let unpressable: Bool =
             switch action {
                 case .press(_, NSAccessibility.Action.press): accessible && !read.element.actions.contains(.press) && read.element.role != .row
-                case .press, .set, .select, .replace, .input: false
+                case .arrange, .press, .set, .select, .replace, .input: false
             }
         let pressable: [AXUIElement] = try (unpressable ? element.elements(.children) : []).filter { (child: AXUIElement) throws(ApplicationFailure) -> Bool in
             let offered: (answer: AXError, actions: [NSAccessibility.Action]) = child.actions()
@@ -150,8 +169,7 @@ extension ActionStep {
                     case (_, _, _): throw refusal
                 }
             case (.press, _): return try (read.element.window, click.get(), [])
-            case (.set(_, .rect(let frame)), _):
-                return try setFrame(frame, on: element, window: read.element.window)
+            case (.arrange, _): throw ApplicationFailure(subject: description, reason: .refused)
             case (.set(let ref, let value), _): return try assign(value, to: element, at: ref, read: read, click: click, presented: presented, accessible: accessible)
             case (.select(_, let range), _): return try select(range, in: element, read: read, replacing: nil)
             case (.replace(_, let range, let text), _): return try select(range, in: element, read: read, replacing: text)
@@ -161,40 +179,107 @@ extension ActionStep {
         }
     }
 
-    private func setFrame(_ frame: CGRect, on element: AXUIElement, window: CGWindowID?) throws(ApplicationFailure) -> Plan {
-        guard let position = AXValue.encode(frame.origin), let extent = AXValue.encode(frame.size) else {
-            throw ApplicationFailure(subject: "frame value", reason: .refused)
+    // --- [FRAME]
+
+    fileprivate static func setFrame(
+        _ frame: CGRect,
+        on element: AXUIElement,
+        from before: CGRect?,
+        role: NSAccessibility.Role?,
+        workAreas: [Display.WorkArea],
+        acceptingSizeFor arrangement: WindowArrangement? = nil,
+        observingCancellation: Bool = false,
+    ) throws(ApplicationFailure) -> CGRect {
+        let matchesOrigin = { (first: CGPoint, second: CGPoint) in abs(first.x - second.x) <= frameTolerance && abs(first.y - second.y) <= frameTolerance }
+        let matchesSize = { (first: CGSize, second: CGSize) in abs(first.width - second.width) <= frameTolerance && abs(first.height - second.height) <= frameTolerance }
+        let fitted = { (size: CGSize) -> CGRect? in
+            guard let arrangement, !matchesSize(size, frame.size) else { return frame }
+            return arrangement.frame(accepting: size)
         }
+        let missed = { (current: CGRect?) in ApplicationFailure(subject: "frame of \(element.name)", reason: .readBack(current.map(AttributeValue.Scalar.rect))) }
+        let sizing = before?.size != frame.size
+        let resizable = role == .window && sizing ? try element.settable(.size) : true
+        let target: CGRect? = resizable ? frame : before.flatMap { before in arrangement == nil ? nil : fitted(before.size) }
+        guard let target else { throw ApplicationFailure(subject: "\(NSAccessibility.Attribute.size.rawValue) of \(element.name)", reason: .refused) }
+        if let before, before.origin == target.origin, before.size == target.size { return before }
+        let movable = role == .window ? try element.settable(.position) : true
+        if before?.origin != target.origin, !movable {
+            throw ApplicationFailure(subject: "\(NSAccessibility.Attribute.position.rawValue) of \(element.name)", reason: .refused)
+        }
+        let write = { (attribute: NSAccessibility.Attribute, value: AXValue?) throws(ApplicationFailure) -> CGRect in
+            if observingCancellation, Task.isCancelled { throw ApplicationFailure(subject: "frame of \(element.name)", reason: .cancelled) }
+            if attribute == .position, !movable { throw missed(try element.frame) }
+            guard let value else { throw ApplicationFailure(subject: attribute.rawValue, reason: .invalidValue(.rect(target))) }
+            try element.writeFrameAttribute(attribute, value: value)
+            guard let current = try element.frame else { throw missed(nil) }
+            return current
+        }
+        let attribute: NSAccessibility.Attribute = .enhancedUserInterface
         let assisted: Bool = NSWorkspace.shared.isVoiceOverEnabled || NSWorkspace.shared.isSwitchControlEnabled
-        let enhanced: AXUIElement? =
-            try assisted
-            ? nil
-            : element.process.map(AXUIElementCreateApplication).flatMap { (application: AXUIElement) throws(ApplicationFailure) -> AXUIElement? in
-                try application.value(.enhancedUserInterface)?.bool == true ? application : nil
-            }
-        if let enhanced { AXUIElementSetAttributeValue(enhanced, NSAccessibility.Attribute.enhancedUserInterface.rawValue as CFString, false as NSNumber) }
-        let writes: [(attribute: NSAccessibility.Attribute, value: AXValue)] = [(.size, extent), (.position, position), (.size, extent)]
-        let answer: AXError? = writes.lazy.map { attribute, value in AXUIElementSetAttributeValue(element, attribute.rawValue as CFString, value) }.first { answer in answer != .success }
-        if let enhanced {
-            AXUIElementSetAttributeValue(enhanced, NSAccessibility.Attribute.enhancedUserInterface.rawValue as CFString, true as NSNumber)
-            if try enhanced.value(.enhancedUserInterface)?.bool != true {
-                throw ApplicationFailure(subject: "\(NSAccessibility.Attribute.enhancedUserInterface.rawValue) of \(enhanced.name)", reason: .readBack(.bool(false)))
+        let application = assisted ? nil : element.process.map(AXUIElementCreateApplication)
+        let enhanced = try application?.value(attribute)?.bool == true ? application : nil
+        let toggle = { (application: AXUIElement, enabled: Bool) throws(ApplicationFailure) in
+            try application.writeFrameAttribute(attribute, value: enabled as NSNumber)
+            let actual = try application.value(attribute)?.bool
+            guard actual == enabled else {
+                throw ApplicationFailure(subject: "\(attribute.rawValue) of \(application.name)", reason: .readBack(actual.map(AttributeValue.Scalar.bool)))
             }
         }
-        let after: CGRect? = try element.value(.position)?.point.flatMap { origin throws(ApplicationFailure) in
-            try element.value(.size)?.size.map { size in CGRect(origin: origin, size: size) }
+        let moveFirst = role == .window && before.map { from in Self.movesBeforeResizing(from, to: target, in: workAreas) } == true
+        if observingCancellation, Task.isCancelled { throw ApplicationFailure(subject: "frame of \(element.name)", reason: .cancelled) }
+        let applied: Result<CGRect, ApplicationFailure> = Result { () throws(ApplicationFailure) in
+            if let enhanced { try toggle(enhanced, false) }
+            let sizedFirst = resizable && sizing && !moveFirst
+            let sized = try sizedFirst ? write(.size, AXValue.encode(frame.size)) : before
+            let provisional = sized.map { observed in CGSize(width: max(frame.size.width, observed.size.width), height: max(frame.size.height, observed.size.height)) }
+            let anchored = provisional.flatMap { size -> CGPoint? in
+                guard sizedFirst, let arrangement, size.width <= arrangement.usableBounds.width, size.height <= arrangement.usableBounds.height else { return nil }
+                return fitted(size)?.origin
+            }
+            let origin = anchored ?? target.origin
+            let moved = if let sized, sized.origin == origin { sized } else { try write(.position, AXValue.encode(origin)) }
+            if moveFirst, sizing, let before, before.origin != origin, moved.origin == before.origin { throw missed(moved) }
+            let resize = resizable && (arrangement == nil || sizing) && !matchesSize(moved.size, frame.size) && (!sizedFirst || moved.origin != sized?.origin)
+            let current = try resize ? write(.size, AXValue.encode(frame.size)) : moved
+            guard let goal = fitted(current.size) else { throw missed(current) }
+            if !matchesOrigin(current.origin, goal.origin), !matchesOrigin(origin, goal.origin) || current.origin != moved.origin {
+                return try write(.position, AXValue.encode(goal.origin))
+            }
+            return current
         }
-        let matched: Bool =
-            after.map { after in
-                abs(after.origin.x - frame.origin.x) <= frameTolerance && abs(after.origin.y - frame.origin.y) <= frameTolerance
-                    && abs(after.size.width - frame.size.width) <= frameTolerance && abs(after.size.height - frame.size.height) <= frameTolerance
-            } == true
-        switch (answer, matched) {
-            case (.none, true): return (window, .proven(.value), [])
-            case (.none, false): throw ApplicationFailure(subject: "frame of \(element.name)", reason: .readBack(after.map(AttributeValue.Scalar.rect)))
-            case (.some(let answer), _): throw ApplicationFailure(answer, subject: "moving \(element.name)", process: element.process, call: .action)
+        let restored: Result<Void, ApplicationFailure> = Result { () throws(ApplicationFailure) in
+            if let enhanced { try toggle(enhanced, true) }
+        }
+        let verified: Result<CGRect, ApplicationFailure> = Result { () throws(ApplicationFailure) in
+            let observed = try applied.get()
+            let after = try enhanced == nil ? observed : element.frame
+            guard let after, let goal = fitted(after.size), matchesOrigin(after.origin, goal.origin), matchesSize(after.size, goal.size) else {
+                throw missed(after)
+            }
+            return after
+        }
+        switch (verified, restored) {
+            case (.success(let after), .success): return after
+            case (.failure(let failure), .failure(let cleanup)):
+                throw ApplicationFailure(subject: "frame of \(element.name)", reason: .attempts([failure, cleanup]))
+            case (.failure(let failure), .success), (.success, .failure(let failure)): throw failure
         }
     }
+
+    static func movesBeforeResizing(_ current: CGRect, to requested: CGRect, in workAreas: [Display.WorkArea]) -> Bool {
+        guard DesktopGeometry.isUsable(current), DesktopGeometry.isUsable(requested),
+            let destination = workAreas.first(where: { area in area.bounds.contains(requested) }),
+            let source = DesktopGeometry.greatestOverlap(with: current, in: workAreas, bounds: \.bounds),
+            source.id == destination.id, source.usableBounds.insetBy(dx: -frameTolerance, dy: -frameTolerance).contains(current)
+        else { return false }
+        let overflow = { (rect: CGRect, bounds: CGRect) in
+            max(0, bounds.minX - rect.minX) + max(0, rect.maxX - bounds.maxX) + max(0, bounds.minY - rect.minY) + max(0, rect.maxY - bounds.maxY)
+        }
+        return overflow(CGRect(origin: requested.origin, size: current.size), destination.usableBounds) + frameTolerance
+            < overflow(CGRect(origin: current.origin, size: requested.size), source.usableBounds)
+    }
+
+    // --- [CONTROL_ACTIONS]
 
     private func select(_ row: AXUIElement, read: Read, click: Result<ExecutionPlan, ApplicationFailure>) throws(ApplicationFailure) -> Plan {
         let selecting: [NSAccessibility.Attribute] = [.selectedRows, .selectedChildren, .selectedCells]
@@ -701,6 +786,142 @@ extension ActionStep {
                 )
             ]
         return try (Input.Sample(at: SIMD2(point.x, point.y), pressure: nil, tilt: nil), element.window, descended + tried, scrolled)
+    }
+}
+
+extension ApplicationSession {
+    // --- [WINDOW_ARRANGEMENT]
+
+    func plan(_ step: ActionStep, on ref: Int, presented: Bool) async throws(ApplicationFailure) -> ActionStep.Plan {
+        let workAreas: [Display.WorkArea] = if case .set(_, .rect) = step.action { await Display.workAreas() } else { [] }
+        let element = try await resolve(ref)
+        guard !closed else { throw ApplicationFailure(subject: instance.application.name, reason: .system(.noSuchProcess)) }
+        if case .set(_, .rect) = step.action, Task.isCancelled { throw ApplicationFailure(subject: instance.application.name, reason: .cancelled) }
+        return try step.plan(
+            on: element,
+            presented: presented,
+            workAreas: workAreas,
+            beforeFrameWrite: { number in
+                guard element.process == instance.process.pid else { return nil }
+                if let previous = arrangementWindows[number], previous != element { forgetArrangement(of: number) }
+                return windowHistory.stopMotion(of: number)
+            },
+            recordFrame: { number, before, after in
+                guard before != after, element.process == instance.process.pid else { return }
+                if let previous = arrangementWindows[number], previous != element { forgetArrangement(of: number) }
+                windowHistory.record(window: number, before: before, after: after)
+                arrangementWindows[number] = element
+            },
+        )
+    }
+
+    func applyArrangement(_ change: WindowHistory.Change, at ref: Int, motion: ActionStep.WindowMotion) async throws(ApplicationFailure) -> CGRect {
+        var workAreas = await Display.workAreas()
+        guard !closed else { throw ApplicationFailure(subject: instance.application.name, reason: .system(.noSuchProcess)) }
+        guard !Task.isCancelled else { throw ApplicationFailure(subject: instance.application.name, reason: .cancelled) }
+        let selected = { () -> AXUIElement? in
+            guard self.open[ref] != nil, let id = self.located[ref] else { return nil }
+            return self.handles[id]
+        }
+        guard let element = selected() else { throw ApplicationFailure(subject: "window ref \(ref)", reason: .notOpen(nearest: [])) }
+        guard element.process == instance.process.pid, let number = try element.drawingWindow else {
+            throw ApplicationFailure(subject: "window ref \(ref)", reason: .notOpen(nearest: []))
+        }
+        let read = element.attributes([.role, .enabled])
+        guard read.answer == .success else { throw element.failure(read.answer, reading: "window attributes") }
+        let role = read.values[.role]?.text.map(NSAccessibility.Role.init(rawValue:))
+        guard role == .window, let before = try element.frame else {
+            throw ApplicationFailure(subject: element.name, reason: .absent)
+        }
+        guard read.values[.enabled]?.bool != false else { throw ApplicationFailure(subject: element.name, reason: .disabled) }
+        if let previous = arrangementWindows[number], previous != element { forgetArrangement(of: number) }
+        let destination: (display: Display, usableBounds: CGRect?)? =
+            switch change {
+                case .stash(let arrangement, let display, _, _): (display, arrangement.usableBounds)
+                case .peek, .reveal: windowHistory.stash(for: number).map { stash in (stash.display, nil) }
+                case .place, .undo, .cycle, .restore: nil
+            }
+        let validateDestination = { (areas: [Display.WorkArea]) throws(ApplicationFailure) in
+            if let destination,
+                !areas.contains(where: { area in
+                    area.id == destination.display.id && area.bounds == destination.display.bounds
+                        && destination.usableBounds.map(area.usableBounds.contains) != false
+                })
+            {
+                throw ApplicationFailure(subject: "stash display of \(element.name)", reason: .outsideDisplays)
+            }
+        }
+        try validateDestination(workAreas)
+        guard let placement = windowHistory.target(for: change, of: number, from: before) else {
+            throw ApplicationFailure(subject: "placement of \(element.name)", reason: .absent)
+        }
+        let initial = windowHistory.stopMotion(of: number) ?? before
+        var current = before
+        var animation: UUID?
+        defer {
+            if let animation { windowHistory.stopMotion(of: number, matching: animation) }
+        }
+        if case .animated = motion, before != placement.frame, WindowFrameTiming.permitsMotion,
+            let display = DesktopGeometry.greatestOverlap(with: placement.frame, in: workAreas, bounds: \.bounds),
+            try applicationElement.value(.enhancedUserInterface)?.bool != true
+        {
+            let (progress, ticks) = AsyncStream<CGFloat>.makeStream(bufferingPolicy: .bufferingNewest(1))
+            let id = windowHistory.startMotion(of: number, from: initial, ticks: ticks)
+            animation = id
+            arrangementWindows[number] = element
+            let started = ContinuousClock.now
+            let deadline = started + windowFrameMotionDuration
+            let expiration = Task {
+                try await ContinuousClock().sleep(until: deadline)
+                ticks.finish()
+            }
+            let timing = await WindowFrameTiming.start(on: display, at: started, feeding: ticks)
+            defer {
+                expiration.cancel()
+                await timing?.stop()
+            }
+            var travel: WindowFrameMotion?
+            for await fraction in progress {
+                guard !closed, !Task.isCancelled, windowHistory.isMoving(number, as: id), selected() == element,
+                    ContinuousClock.now < deadline, WindowFrameTiming.permitsMotion
+                else { break }
+                if travel == nil { travel = try WindowFrameMotion(from: before, to: placement, on: element) }
+                try travel?.advance(fraction, on: element, in: workAreas, until: deadline)
+            }
+            workAreas = await Display.workAreas()
+            guard !closed else { throw ApplicationFailure(subject: instance.application.name, reason: .system(.noSuchProcess)) }
+            guard !Task.isCancelled, windowHistory.isMoving(number, as: id) else {
+                throw ApplicationFailure(subject: "window ref \(ref)", reason: .cancelled)
+            }
+            guard selected() == element, try element.drawingWindow == number, let settled = try element.frame else {
+                throw ApplicationFailure(subject: "window ref \(ref)", reason: .notOpen(nearest: []))
+            }
+            guard workAreas.contains(where: { area in area.id == display.id && area.bounds == display.bounds && area.usableBounds == display.usableBounds }) else {
+                throw ApplicationFailure(subject: "placement display of \(element.name)", reason: .outsideDisplays)
+            }
+            try validateDestination(workAreas)
+            current = settled
+        }
+        guard !Task.isCancelled else { throw ApplicationFailure(subject: "window ref \(ref)", reason: .cancelled) }
+        let after = try ActionStep.setFrame(
+            placement.frame,
+            on: element,
+            from: current,
+            role: role,
+            workAreas: workAreas,
+            acceptingSizeFor: placement.arrangement,
+            observingCancellation: true,
+        )
+        try windowHistory.record(placement, for: number, from: initial, to: after)
+        arrangementWindows[number] = element
+        return after
+    }
+
+    package func arrangementHistory(for window: CGWindowID) throws(ApplicationFailure) -> (initial: CGRect, stash: WindowHistory.Stash?)? {
+        guard !closed, let held = arrangementWindows[window], let initial = windowHistory.initialFrame(for: window),
+            try applicationElement.elements(.windows).contains(held), try held.drawingWindow == window
+        else { return nil }
+        return (initial, windowHistory.stash(for: window))
     }
 }
 

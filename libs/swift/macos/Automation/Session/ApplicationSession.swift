@@ -90,6 +90,8 @@ package actor ApplicationSession {
     private var quitSent: Bool = false
     private var windowsChanged: Bool = false
     var rows: [InstanceState.Window] = []
+    var windowHistory = WindowHistory()
+    var arrangementWindows: [CGWindowID: AXUIElement] = [:]
     private var mode: ObservationMode = .passive
     private var assistance: Assistance = .undecided
     private var observations: [NSKeyValueObservation] = []
@@ -362,6 +364,7 @@ package actor ApplicationSession {
                 switch received.notification {
                     case .appUnresponsive, .appResponsive: update()
                     case .created, .destroyed, .shown, .hidden:
+                        if received.notification == .destroyed, let number = received.window { forgetArrangement(of: number) }
                         windowsChanged = true
                         windowUpdates.continuation.yield()
                         updates.continuation.yield()
@@ -419,6 +422,7 @@ package actor ApplicationSession {
                 }
             }
         ) { first, second in first || second }
+        for (number, destroyed) in gone where destroyed { forgetArrangement(of: number) }
         for container in open.values {
             switch (container.window.flatMap { number in gone[number] }, container.kind) {
                 case (true?, _), (false?, .menu): shut(container)
@@ -463,6 +467,8 @@ package actor ApplicationSession {
 
     private func close() async {
         closed = true
+        windowHistory = WindowHistory()
+        arrangementWindows.removeAll()
         for waiter in exchange(&steps.waiting, with: []) { waiter.resume() }
         if !instance.process.hasExited { relinquish() }
         observer = nil
@@ -796,6 +802,7 @@ package actor ApplicationSession {
         guard !closed else { return state }
         let subject: String = instance.application.name
         let noticedNow: [AXUIElement: Set<NSAccessibility.Notification>] = pendingNotifications.withLock { held in exchange(&held, with: [:]) }
+        for (number, element) in arrangementWindows where noticedNow[element]?.contains(.uiElementDestroyed) == true { forgetArrangement(of: number) }
         let marked: [AXUIElement: Set<NSAccessibility.Notification>] = exchange(&deferredNotifications, with: [:]).merging(noticedNow) { kept, read in
             (read.isDisjoint(with: menuVisibility) ? kept : kept.subtracting(menuVisibility)).union(read)
         }
@@ -904,6 +911,11 @@ package actor ApplicationSession {
     }
 
     // --- [ACTIONS]
+
+    func forgetArrangement(of number: CGWindowID) {
+        windowHistory.remove(number)
+        arrangementWindows[number] = nil
+    }
 
     struct ActionTarget: Sendable {
         let window: CGWindowID?

@@ -42,7 +42,7 @@ extension URL {
             throw FileFailure(file: self, error)
         }
         do {
-            try descriptor.closeAfter {
+            try descriptor.closing {
                 try descriptor.writeAll(data)
                 guard fchmod(descriptor.rawValue, permissions.rawValue) == 0 else { throw Errno(rawValue: errno) }
                 guard
@@ -52,7 +52,12 @@ extension URL {
             }
             try stagingPath.rename(to: filePath)
         } catch {
-            _ = unsafe unlink(stagingPath.string)
+            let cleanup = unsafe stagingPath.withPlatformString { path -> Errno? in
+                unsafe unlink(path) == 0 ? nil : Errno(rawValue: errno)
+            }
+            if let cleanup, cleanup != .noSuchFileOrDirectory {
+                throw FileFailure(file: self, AggregateError<any Error>(first: error, remaining: [FileFailure(file: stagingPath.url, cleanup)]))
+            }
             throw FileFailure(file: self, error)
         }
     }

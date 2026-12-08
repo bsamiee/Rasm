@@ -8,6 +8,21 @@ package import System
 // --- [SERVICES] ------------------------------------------------------------------------
 
 private final class Copying: Sendable {
+    // --- [STATE]
+
+    private struct Totals {
+        var bytes: UInt64 = 0
+        var files: Int = 0
+
+        mutating func addFile(size: Int64) throws(Errno) {
+            guard let size = UInt64(exactly: size) else { throw .overflow }
+            let bytes = self.bytes.addingReportingOverflow(size)
+            let files = self.files.addingReportingOverflow(1)
+            guard !bytes.overflow, !files.overflow else { throw .overflow }
+            (self.bytes, self.files) = (bytes.partialValue, files.partialValue)
+        }
+    }
+
     static let queue = DispatchQueue(label: String(reflecting: Copying.self), attributes: .concurrent)
 
     let source: FilePath
@@ -23,51 +38,141 @@ private final class Copying: Sendable {
         (self.source, self.destination, self.options, self.progress, self.elapsed) = (source, destination, options, progress, elapsed)
     }
 
-    var totals: (bytes: UInt64, files: Int) {
+    // --- [MEASUREMENT]
+
+    private var followsSourceLinks: Bool {
+        options.isDisjoint(with: [.noFollowSource, .clone, .cloneForce])
+    }
+
+    private var measuresData: Bool {
+        options.isDisjoint(with: [.pack, .unpack]) && !options.isDisjoint(with: [.data, .dataSparse, .clone, .cloneForce])
+    }
+
+    private var totals: Totals {
         get throws(FileFailure) {
             let root: Stat
-            do { root = try source.stat(followTargetSymlink: !options.contains(.noFollowSource)) } catch { throw FileFailure(file: source.url, error) }
-            guard root.type == .directory, options.contains(.recursive) else { return (root.type == .regular ? UInt64(root.size) : 0, root.type == .directory ? 0 : 1) }
-            let keys: Set<URLResourceKey> = [.isRegularFileKey, .isDirectoryKey, .fileSizeKey]
-            var unread: FileFailure?
-            let entries = FileManager.default.enumerator(at: source.url, includingPropertiesForKeys: Array(keys)) { entry, error in
-                unread = FileFailure(file: entry, error)
-                return false
-            }
-            let urls: [URL] = (entries?.allObjects ?? []).compactMap { entry in entry as? URL }
-            let values: [URLResourceValues]
+            do { root = try source.stat(followTargetSymlink: followsSourceLinks) } catch { throw FileFailure(file: source.url, error) }
+            if root.type == .directory { return options.contains(.recursive) ? try treeTotals() : Totals() }
+            var totals = Totals()
             do {
-                values = try urls.map { entry in try entry.resourceValues(forKeys: keys) }
+                try totals.addFile(size: measuresData && root.type == .regular ? root.size : 0)
             } catch {
                 throw FileFailure(file: source.url, error)
             }
-            if let unread { throw unread }
-            return values.reduce(into: (bytes: UInt64(0), files: 0)) { totals, entry in
-                totals.bytes += entry.isRegularFile == true ? UInt64(entry.fileSize ?? 0) : 0
-                totals.files += entry.isDirectory == true ? 0 : 1
+            return totals
+        }
+    }
+
+    private func treeTotals() throws(FileFailure) -> Totals {
+        let flags = FTS_NOCHDIR | FTS_PHYSICAL | (followsSourceLinks ? FTS_COMFOLLOW : 0)
+        let (opened, openError) = unsafe source.withPlatformString { path in
+            let opened = unsafe fts_open([UnsafeMutablePointer(mutating: path), nil], flags, nil)
+            return unsafe (opened, Errno(rawValue: errno))
+        }
+        guard let tree = unsafe opened else { throw FileFailure(file: source.url, openError) }
+        let measured = Result<Totals, FileFailure> { () throws(FileFailure) -> Totals in
+            try unsafe readTotals(tree)
+        }
+        guard unsafe fts_close(tree) == 0 else {
+            let error = Errno(rawValue: errno)
+            let closing = FileFailure(file: source.url, error)
+            switch measured {
+                case .success: throw closing
+                case .failure(let error): throw FileFailure(file: source.url, AggregateError(first: error, remaining: [closing]))
+            }
+        }
+        return try measured.get()
+    }
+
+    private func readTotals(_ tree: UnsafeMutablePointer<FTS>) throws(FileFailure) -> Totals {
+        let measuresData = self.measuresData
+        let followsSourceLinks = self.followsSourceLinks
+        var totals = Totals()
+        while true {
+            try checkCancellation()
+            errno = 0
+            guard let node = unsafe fts_read(tree) else {
+                let status = errno
+                guard status == 0 else { throw FileFailure(file: source.url, Errno(rawValue: status)) }
+                return totals
+            }
+            let kind = Int32(unsafe node.pointee.fts_info)
+            if kind == FTS_D || kind == FTS_DP { continue }
+            guard let path = unsafe node.pointee.fts_path else { throw FileFailure(file: source.url, Errno.ioError) }
+            do throws(Errno) {
+                let size: Int64
+                switch kind {
+                    case FTS_F:
+                        guard let metadata = unsafe node.pointee.fts_statp else { throw .ioError }
+                        size = if measuresData { unsafe metadata.pointee.st_size } else { 0 }
+                    case FTS_SL, FTS_SLNONE:
+                        if followsSourceLinks {
+                            let target = try unsafe Stat(path)
+                            size = measuresData && target.type == .regular ? target.size : 0
+                        } else {
+                            size = 0
+                        }
+                    case FTS_DEFAULT: size = 0
+                    case FTS_DNR, FTS_ERR, FTS_NS: throw Errno(rawValue: unsafe node.pointee.fts_errno)
+                    case FTS_DC: throw .tooManySymbolicLinkLevels
+                    default: throw .ioError
+                }
+                try totals.addFile(size: size)
+            } catch {
+                let file = unsafe FilePath(platformString: path)
+                throw FileFailure(file: file.url, error)
             }
         }
     }
 
-    func advance(to bytes: UInt64) {
+    // --- [PROGRESS]
+
+    private static func byteUnits(_ bytes: UInt64) -> Int? {
+        bytes > 0 ? Int(exactly: bytes) : nil
+    }
+
+    private func advance(_ copied: off_t, stage: Int32) {
         guard let progress else { return }
+        let previous = finished.load(ordering: .relaxed)
+        let bytes = previous + min(UInt64(clamping: copied), progress.totalByteCount - previous)
+        if stage == COPYFILE_FINISH {
+            finished.store(bytes, ordering: .relaxed)
+            if progress.completedFileCount < progress.totalFileCount { progress.completedFileCount += 1 }
+        }
+        advance(to: bytes, through: progress)
+    }
+
+    private func advance(to bytes: UInt64, through progress: ProgressManager) {
         let spent: Duration = elapsed()
+        let byteTotal = progress.totalByteCount
+        let fileCount = progress.completedFileCount
         progress.completedByteCount = bytes
-        progress.setCounts { completed, _ in completed = Int(bytes) }
+        progress.setCounts { completed, _ in completed = Self.byteUnits(byteTotal) == nil ? fileCount : Int(clamping: bytes) }
         guard bytes > 0, let throughput = UInt64(exactly: (Double(bytes) / (spent / .seconds(1))).rounded(.towardZero)) else { return }
         progress.throughput = throughput
-        progress.estimatedTimeRemaining = spent * (Double(progress.totalByteCount - min(bytes, progress.totalByteCount)) / Double(bytes))
+        progress.estimatedTimeRemaining = spent * (Double(byteTotal - bytes) / Double(bytes))
+    }
+
+    // --- [TRANSFER]
+
+    private func checkCancellation() throws(FileFailure) {
+        guard !cancelled.load(ordering: .relaxed) else { throw FileFailure(file: source.url, reason: .cancelled) }
     }
 
     func copy() throws(FileFailure) {
-        let expected: (bytes: UInt64, files: Int)? = try progress.map { (progress: ProgressManager) throws(FileFailure) -> (bytes: UInt64, files: Int) in
+        try checkCancellation()
+        let expected = try progress.map { (progress: ProgressManager) throws(FileFailure) -> Totals in
             let measured = try totals
             progress.totalByteCount = measured.bytes
             progress.totalFileCount = measured.files
-            progress.setCounts { _, total in total = measured.bytes == 0 ? nil : Int(measured.bytes) }
+            progress.setCounts { _, total in total = Self.byteUnits(measured.bytes) ?? max(measured.files, 1) }
             return measured
         }
-        guard let state = unsafe copyfile_state_alloc() else { throw FileFailure(file: source.url, Errno(rawValue: errno)) }
+        try checkCancellation()
+        guard let state = unsafe copyfile_state_alloc() else {
+            let error = Errno(rawValue: errno)
+            throw FileFailure(file: source.url, error)
+        }
         let callback: Int32 = unsafe copyfile_state_set(
             state,
             UInt32(COPYFILE_STATE_STATUS_CB),
@@ -91,12 +196,8 @@ private final class Copying: Sendable {
                             )
                             copying.failure.withLock { failure in failure = failure ?? failed }
                             return COPYFILE_QUIT
-                        case (false, COPYFILE_COPY_DATA, COPYFILE_PROGRESS):
-                            copying.advance(to: copying.finished.load(ordering: .relaxed) + UInt64(max(copied, 0)))
-                            return COPYFILE_CONTINUE
-                        case (false, COPYFILE_RECURSE_FILE, COPYFILE_FINISH):
-                            copying.progress?.completedFileCount += 1
-                            copying.advance(to: copying.finished.add(UInt64(max(copied, 0)), ordering: .relaxed).newValue)
+                        case (false, COPYFILE_COPY_DATA, COPYFILE_PROGRESS), (false, COPYFILE_RECURSE_FILE, COPYFILE_FINISH):
+                            copying.advance(copied, stage: stage)
                             return COPYFILE_CONTINUE
                         case (false, _, _): return COPYFILE_CONTINUE
                     }
@@ -104,34 +205,34 @@ private final class Copying: Sendable {
                 to: UnsafeRawPointer.self,
             ),
         )
-        let context: Int32 = unsafe copyfile_state_set(state, UInt32(COPYFILE_STATE_STATUS_CTX), Unmanaged.passUnretained(self).toOpaque())
-        let copied: Int32 =
-            if callback == 0, context == 0 {
+        let copyError: Errno? =
+            if callback == 0, unsafe copyfile_state_set(state, UInt32(COPYFILE_STATE_STATUS_CTX), Unmanaged.passUnretained(self).toOpaque()) == 0 {
                 unsafe source.withPlatformString { from in
-                    unsafe destination.withPlatformString { to in unsafe copyfile(from, to, state, options.rawValue) }
+                    unsafe destination.withPlatformString { to in
+                        unsafe copyfile(from, to, state, options.rawValue) == 0 ? nil : Errno(rawValue: errno)
+                    }
                 }
             } else {
-                -1
+                Errno(rawValue: errno)
             }
-        let error = Errno(rawValue: errno)
-        let freed: Int32 = unsafe copyfile_state_free(state)
-        let closing = FileFailure(file: destination.url, Errno(rawValue: errno))
+        let closeError: Errno? = unsafe copyfile_state_free(state) == 0 ? nil : Errno(rawValue: errno)
         let recorded: FileFailure? = failure.withLock { recorded in recorded }
         let failed: FileFailure? =
-            switch (copied, cancelled.load(ordering: .relaxed), recorded) {
-                case (0..., _, _): nil
+            switch (copyError, cancelled.load(ordering: .relaxed), recorded) {
+                case (nil, _, _): nil
                 case (_, true, _): FileFailure(file: source.url, reason: .cancelled)
                 case (_, false, let recorded?): recorded
-                case (_, false, nil): FileFailure(file: source.url, reason: .copyFailed(to: destination, cause: error as NSError))
+                case (let error?, false, nil): FileFailure(file: source.url, reason: .copyFailed(to: destination, cause: error as NSError))
             }
-        switch (failed, freed) {
-            case (nil, 0):
+        switch (failed, closeError) {
+            case (nil, nil):
                 guard let progress, let expected else { return }
                 progress.completedFileCount = expected.files
-                advance(to: expected.bytes)
-            case (let failed?, 0): throw failed
-            case (nil, _): throw closing
-            case (let failed?, _): throw FileFailure(file: source.url, AggregateError(first: failed, remaining: [closing]))
+                advance(to: expected.bytes, through: progress)
+                if expected.files == 0 { progress.complete(count: 1) }
+            case (let failed?, nil): throw failed
+            case (nil, let closing?): throw FileFailure(file: destination.url, closing)
+            case (let failed?, let closing?): throw FileFailure(file: source.url, AggregateError(first: failed, remaining: [FileFailure(file: destination.url, closing)]))
         }
     }
 }

@@ -7,7 +7,7 @@ import Foundation
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-package struct ActionStep: TaggedDecoding, Hashable, Sendable, CustomStringConvertible {
+package struct ActionStep: TaggedDecoding, Sendable, CustomStringConvertible {
     static let once = Input.Schedule(count: 1, every: nil, jitter: .zero)
     static let everyEdge: Set<Input.Edge> = Set(Input.Edge.allCases)
 
@@ -94,7 +94,12 @@ package struct ActionStep: TaggedDecoding, Hashable, Sendable, CustomStringConve
         }
     }
 
-    enum Action: Hashable, Sendable {
+    package enum WindowMotion: Sendable {
+        case immediate, animated
+    }
+
+    enum Action: Sendable {
+        case arrange(ref: Int, change: WindowHistory.Change, motion: WindowMotion)
         case press(ref: Int, action: NSAccessibility.Action)
         case set(ref: Int, value: AttributeValue.Scalar)
         case select(ref: Int, range: TextRange)
@@ -103,7 +108,7 @@ package struct ActionStep: TaggedDecoding, Hashable, Sendable, CustomStringConve
 
         var ref: Int? {
             switch self {
-                case .press(let ref, _), .set(let ref, _), .select(let ref, _), .replace(let ref, _, _): ref
+                case .arrange(let ref, _, _), .press(let ref, _), .set(let ref, _), .select(let ref, _), .replace(let ref, _, _): ref
                 case .input(_, let path, let focus, _, _, _, _, _): focus ?? path.first?[case: \.element]
             }
         }
@@ -159,6 +164,7 @@ package struct ActionStep: TaggedDecoding, Hashable, Sendable, CustomStringConve
         }
 
         let proof: Proof
+        var frame: CGRect?
         var route: InputRoute?
         var tried: [Attempt] = []
         var activation: ApplicationSession.ActivationState?
@@ -238,6 +244,7 @@ package struct ActionStep: TaggedDecoding, Hashable, Sendable, CustomStringConve
 
     package var description: String {
         switch action {
+            case .arrange(let ref, _, _): return "arrange window at ref \(ref)"
             case .press(_, let action): return action.rawValue
             case .set(_, let value): return "set \(value)"
             case .select(_, let range): return "select \(range)"
@@ -263,6 +270,10 @@ package struct ActionStep: TaggedDecoding, Hashable, Sendable, CustomStringConve
 }
 
 extension ActionStep {
+    package init(arranging change: WindowHistory.Change, at ref: Int, motion: WindowMotion = .immediate) {
+        self.init(action: .arrange(ref: ref, change: change, motion: motion), from: .accessibility)
+    }
+
     package init(tag: Tag, from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         let longest = Int(Duration.seconds(120) / .milliseconds(1))

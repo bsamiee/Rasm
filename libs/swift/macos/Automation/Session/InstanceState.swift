@@ -96,7 +96,7 @@ extension InstanceState.Window {
 
     static func listed(_ option: CGWindowListOption, relativeTo window: CGWindowID = kCGNullWindowID) throws(ApplicationFailure) -> [Self] {
         if option == .optionIncludingWindow, window == kCGNullWindowID { return [] }
-        guard let rows = CGWindowListCopyWindowInfo(option, window) as? [[String: Any]] else { throw ApplicationFailure(subject: "window list", reason: .windowServer(.invalidConnection)) }
+        guard let rows = CGWindowListCopyWindowInfo(option, window) as? [[String: Any]] else { throw ApplicationFailure(.invalidConnection, subject: "window list") }
         return rows.compactMap(Self.init(row:))
     }
 

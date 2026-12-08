@@ -3,6 +3,7 @@ import CoreGraphics
 import CoreServices
 import Encoding
 import Foundation
+import IOKit.hidsystem
 import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -16,8 +17,8 @@ enum Modifier: String, CaseIterable, Codable, Sendable {
 
     static let byCode: [CGKeyCode: CGEventFlags] = Dictionary(uniqueKeysWithValues: allCases.map { modifier in (modifier.key.code, modifier.key.flag) })
 
-    var key: (code: CGKeyCode, flag: CGEventFlags, state: UInt32) {
-        let (code, flag, device, carbon): (Int, CGEventFlags, Int32, Int) =
+    var key: (code: CGKeyCode, flag: CGEventFlags, logicalFlag: CGEventFlags, carbon: Int) {
+        let (code, logicalFlag, device, carbon): (Int, CGEventFlags, Int32, Int) =
             switch self {
                 case .command: (kVK_Command, .maskCommand, NX_DEVICELCMDKEYMASK, cmdKey)
                 case .shift: (kVK_Shift, .maskShift, NX_DEVICELSHIFTKEYMASK, shiftKey)
@@ -25,11 +26,30 @@ enum Modifier: String, CaseIterable, Codable, Sendable {
                 case .control: (kVK_Control, .maskControl, NX_DEVICELCTLKEYMASK, controlKey)
                 case .function: (kVK_Function, .maskSecondaryFn, 0, kEventKeyModifierFnMask)
             }
-        return (CGKeyCode(code), flag.union(CGEventFlags(rawValue: UInt64(device))), UInt32(carbon >> 8))
+        return (CGKeyCode(code), logicalFlag.union(CGEventFlags(rawValue: UInt64(device))), logicalFlag, carbon)
     }
+
+    fileprivate var layoutState: UInt32 { UInt32(key.carbon >> 8) }
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+struct SystemShortcut: Hashable, Sendable {
+    let keyCode: CGKeyCode
+    let modifiers: Set<Modifier>
+
+    fileprivate init(keyCode: CGKeyCode, carbonModifiers: Int) {
+        self.keyCode = keyCode
+        modifiers = Set(Modifier.allCases.filter { modifier in carbonModifiers & modifier.key.carbon != 0 })
+    }
+
+    init?(event: CGEvent) {
+        guard event.type == .keyDown, let code = CGKeyCode(exactly: event.getIntegerValueField(.keyboardEventKeycode)), code != Key.unmappedCode else { return nil }
+        keyCode = code
+        let flags = event.flags
+        modifiers = Set(Modifier.allCases.filter { modifier in flags.contains(modifier.key.logicalFlag) })
+    }
+}
 
 struct Stroke: Equatable, Sendable {
     enum Text: Equatable, Sendable {
@@ -191,9 +211,9 @@ final class KeyboardLayout: Sendable {
 
     private static let combinations: [(state: UInt32, flags: CGEventFlags)] = [
         (0, []),
-        (Modifier.shift.key.state, Modifier.shift.key.flag),
-        (Modifier.option.key.state, Modifier.option.key.flag),
-        (Modifier.shift.key.state | Modifier.option.key.state, Modifier.shift.key.flag.union(Modifier.option.key.flag)),
+        (Modifier.shift.layoutState, Modifier.shift.key.flag),
+        (Modifier.option.layoutState, Modifier.option.key.flag),
+        (Modifier.shift.layoutState | Modifier.option.layoutState, Modifier.shift.key.flag.union(Modifier.option.key.flag)),
     ]
     private static let cache = Mutex<[CacheKey: KeyboardLayout]>([:])
 
@@ -258,7 +278,7 @@ final class KeyboardLayout: Sendable {
     func strokes(typing character: Character, holding modifiers: Set<Modifier>) -> [Stroke]? {
         let lowered: String = character.lowercased()
         let candidates: [Character] = !modifiers.isDisjoint(with: [.command, .control]) && lowered != String(character) ? Array(lowered) + [character] : [character]
-        let heldStates: [UInt32] = modifiers.contains(.command) ? [Modifier.command.key.state, 0] : [0]
+        let heldStates: [UInt32] = modifiers.contains(.command) ? [Modifier.command.layoutState, 0] : [0]
         for candidate in candidates {
             for state in heldStates {
                 if let strokes = table(holding: state)[candidate] { return strokes }
@@ -346,23 +366,24 @@ final class KeyboardLayout: Sendable {
     // --- [HOT_KEYS]
 
     @MainActor
-    static var symbolicHotKeys: Set<SIMD2<Int>> {
+    static var reservedShortcuts: Set<SystemShortcut> {
         get throws(ApplicationFailure) {
             var listed: Unmanaged<CFArray>?
             let status: OSStatus = unsafe CopySymbolicHotKeys(&listed)
             let entries: [AnyObject]? = unsafe listed?.takeRetainedValue() as? [AnyObject]
             guard status == noErr, let entries else { throw ApplicationFailure(subject: "symbolic hot keys", reason: .foundation(NSError(domain: NSOSStatusErrorDomain, code: Int(status)))) }
-            let carbon: Int = Modifier.allCases.reduce(0) { mask, modifier in mask | Int(modifier.key.state) << 8 }
-            let keys: [SIMD2<Int>?] = try entries.map { (entry: AnyObject) throws(ApplicationFailure) -> SIMD2<Int>? in
-                guard let fields = entry as? [String: Any], let enabled = fields[kHISymbolicHotKeyEnabled] as? Bool, let code = fields[kHISymbolicHotKeyCode] as? Int,
-                    let modifiers = fields[kHISymbolicHotKeyModifiers] as? Int
-                else {
-                    let mismatch = DecodingError.typeMismatch([String: Any].self, DecodingError.Context(codingPath: [], debugDescription: String(describing: entry)))
-                    throw ApplicationFailure(subject: "symbolic hot keys", cause: mismatch)
+            var keys = Set<SystemShortcut>()
+            for entry in entries {
+                let fields = entry as? [String: Any]
+                switch (fields?[kHISymbolicHotKeyEnabled] as? Bool, fields?[kHISymbolicHotKeyCode] as? CGKeyCode, fields?[kHISymbolicHotKeyModifiers] as? Int) {
+                    case (false?, _, _): continue
+                    case (true?, let code?, let modifiers?): keys.insert(SystemShortcut(keyCode: code, carbonModifiers: modifiers))
+                    default:
+                        let mismatch = DecodingError.typeMismatch([String: Any].self, DecodingError.Context(codingPath: [], debugDescription: String(describing: entry)))
+                        throw ApplicationFailure(subject: "symbolic hot keys", cause: mismatch)
                 }
-                return enabled ? SIMD2(code, modifiers & carbon) : nil
             }
-            return Set(keys.compactMap(\.self))
+            return keys
         }
     }
 }

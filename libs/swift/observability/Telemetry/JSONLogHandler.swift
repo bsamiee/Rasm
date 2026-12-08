@@ -168,8 +168,8 @@ extension LogEvent {
                 OTelAttribute.code.line.number: .stringConvertible(line),
             ] : [:]
         guard let error else { return location }
-        let causes = sequence(first: (error as NSError).underlyingErrors) { errors in errors.isEmpty ? nil : errors.flatMap { cause in (cause as NSError).underlyingErrors } }
-            .joined().map { cause in "Caused by \((cause as NSError).domain) \((cause as NSError).code): \(cause.localizedDescription)" }
+        let nodes = ErrorCauses(error).nodes
+        let causes = nodes.dropFirst().map { node in "Caused by \(node.bridged.domain) \(node.bridged.code): \(node.bridged.localizedDescription)" }
         let stack: [String] =
             switch level >= .error ? Result(catching: { try Backtrace.capture(images: ImageMap.capture()) }) : nil {
                 case .success(let backtrace):
@@ -182,7 +182,10 @@ extension LogEvent {
             }
         let exception: [String: Logging.Logger.MetadataValue?] = [
             OTelAttribute.exception.type: .attributed(String(reflecting: type(of: error)), attributes: [LogPrivacy.public]),
-            OTelAttribute.exception.message: .attributed(error is any LocalizedError ? error.localizedDescription : String(describing: error), attributes: [LogPrivacy.public]),
+            OTelAttribute.exception.message: .attributed(
+                type(of: error) is NSError.Type || error is any LocalizedError ? nodes[0].bridged.localizedDescription : String(describing: error),
+                attributes: [LogPrivacy.public],
+            ),
             OTelAttribute.exception.stacktrace: stack.isEmpty ? nil : .attributed(stack.joined(separator: "\n"), attributes: [LogPrivacy.public]),
         ]
         return location.merging(exception.compactMapValues(\.self)) { _, stated in stated }

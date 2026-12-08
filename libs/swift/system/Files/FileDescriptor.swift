@@ -1,4 +1,5 @@
 import Darwin
+import Encoding
 package import Foundation
 package import System
 
@@ -52,21 +53,36 @@ extension FileDescriptor {
         permissions: FilePermissions? = nil,
         retryOnInterrupt: Bool = true,
     ) throws(Errno) -> FileDescriptor {
-        precondition(permissions != nil || !options.contains(.create), "FileDescriptor.open: 'permissions' must not be nil when 'options' contains '.create'")
-        let descriptor: Int32 = unsafe path.withPlatformString { path in
-            unsafe openat(directory.rawValue, path, mode.rawValue | options.rawValue, permissions?.rawValue ?? 0)
+        guard permissions != nil || !options.contains(.create) else { throw .invalidArgument }
+        let flags = mode.rawValue | options.rawValue
+        let result: Result<FileDescriptor, Errno> = unsafe path.withPlatformString { path in
+            while true {
+                let descriptor: Int32 = unsafe openat(directory.rawValue, path, flags, permissions?.rawValue ?? 0)
+                if descriptor >= 0 { return .success(FileDescriptor(rawValue: descriptor)) }
+                let failure = Errno(rawValue: errno)
+                if !retryOnInterrupt || failure != .interrupted { return .failure(failure) }
+            }
         }
-        switch (descriptor, Errno(rawValue: errno)) {
-            case (0..., _): return FileDescriptor(rawValue: descriptor)
-            case (_, .interrupted) where retryOnInterrupt: return try open(path, relativeTo: directory, mode, options: options, permissions: permissions)
-            case (_, let error): throw error
-        }
+        return try result.get()
     }
 
     package func path() throws(Errno) -> FilePath {
         var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
         guard unsafe fcntl(rawValue, F_GETPATH, &buffer) != -1 else { throw Errno(rawValue: errno) }
         return FilePath(platformString: buffer)
+    }
+
+    // --- [LIFETIME]
+
+    package func closing<Value, Failure: Error>(after operation: () throws(Failure) -> Value) throws -> Value {
+        let outcome = Result(catching: operation)
+        let cleanup = Result(catching: close)
+        switch (outcome, cleanup) {
+            case (.success(let value), .success): return value
+            case (.failure(let error), .success): throw error
+            case (.success, .failure(let closing)): throw closing
+            case (.failure(let error), .failure(let closing)): throw AggregateError<any Error>(first: error, remaining: [closing])
+        }
     }
 
     // --- [TRANSFER]

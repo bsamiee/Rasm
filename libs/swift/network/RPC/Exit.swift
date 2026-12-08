@@ -5,7 +5,7 @@ import Foundation
 
 private enum CodingKeys: String, CodingKey {
     case tag = "_tag"
-    case error, defect, fiberId, code, message, data
+    case error, defect, fiberId, code, message, data, causesTruncated
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -13,7 +13,16 @@ private enum CodingKeys: String, CodingKey {
 enum Reason: Encodable, Sendable {
     case fail(any Error)
     case die(any Error)
-    case interrupt(CancellationError)
+    case interrupt
+
+    init(failing error: any Error) { self = error is CancellationError ? .interrupt : .fail(error) }
+
+    var cause: any Error {
+        switch self {
+            case .fail(let error), .die(let error): error
+            case .interrupt: CancellationError()
+        }
+    }
 
     func encode(to encoder: any Encoder) throws {
         let (tag, key, error): (String, CodingKeys, (any Error)?) =
@@ -29,24 +38,34 @@ enum Reason: Encodable, Sendable {
 }
 
 struct Cause: Encodable, Sendable {
-    let reasons: AggregateError<Reason>
+    private static let maxReasons = 64
+    let error: any Error
 
     func encode(to encoder: any Encoder) throws {
-        let first: any Error =
-            switch reasons.first {
-                case .fail(let error), .die(let error), .interrupt(let error as any Error): error
-            }
+        let reasons: [Reason]
+        let truncated: Bool
+        if let aggregate = error as? AggregateError<Reason> {
+            let all = aggregate.errors
+            reasons = Array(all.prefix(Self.maxReasons))
+            truncated = all.count > Self.maxReasons
+        } else if error is CancellationError {
+            (reasons, truncated) = ([.interrupt], false)
+        } else {
+            let info = (error as NSError).userInfo
+            let grouped = info[NSMultipleUnderlyingErrorsKey] as? [any Error] ?? []
+            let primary = (info[NSUnderlyingErrorKey] as? any Error).map(Reason.init(failing:))
+            let available = Self.maxReasons - (primary == nil ? 0 : 1)
+            let members = grouped.prefix(available).map(Reason.init(failing:))
+            (reasons, truncated) =
+                grouped.isEmpty
+                ? ([.fail(error)], false)
+                : (primary.map { [$0] + members } ?? members, grouped.count > available)
+        }
         var fields = encoder.container(keyedBy: CodingKeys.self)
         try fields.encode("Cause", forKey: .tag)
         try fields.encode(0, forKey: .code)
-        try fields.encode(first.localizedDescription, forKey: .message)
-        try fields.encode(reasons.errors, forKey: .data)
-    }
-}
-
-extension AggregateError where Element == Reason {
-    init(failing error: any Error) {
-        let errors = (error as NSError).userInfo[NSMultipleUnderlyingErrorsKey] as? [any Error] ?? [error]
-        self = Self(errors.map { error in (error as? CancellationError).map(Reason.interrupt) ?? .fail(error) }) ?? Self(first: .fail(error))
+        try fields.encode((reasons.first?.cause ?? error).localizedDescription, forKey: .message)
+        try fields.encode(reasons, forKey: .data)
+        if truncated { try fields.encode(truncated, forKey: .causesTruncated) }
     }
 }

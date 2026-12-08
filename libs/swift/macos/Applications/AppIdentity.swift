@@ -11,7 +11,7 @@ package struct AppIdentity: Sendable {
         private let raw: ConfigReader
         private let state = Mutex<(reported: Set<String>, pending: [Logging.Logger.Metadata], accepted: [AbsoluteConfigKey: [String]])>(([], [], [:]))
 
-        package init(raw: ConfigReader) { self.raw = raw }
+        fileprivate init(raw: ConfigReader) { self.raw = raw }
 
         package func key(_ key: ConfigKey, accepting values: [String]) -> ConfigKey {
             state.withLock { state in state.accepted[AbsoluteConfigKey(key)] = values }
@@ -48,15 +48,15 @@ package struct AppIdentity: Sendable {
     package let logs: URL
     package let state: URL
     package let settings: ConfigReader
-    package let stored: MutableInMemoryProvider
     package let unrecognized: UnrecognizedSettings
-    private let isMainBundle: Bool
+    private let stored: MutableInMemoryProvider
 
     package var preferences: [AbsoluteConfigKey: ConfigValue] {
         Self.preferences(for: identifier)
     }
 
-    package init(bundle: Bundle = .main) {
+    private init() {
+        let bundle = Bundle.main
         let identifier: String = bundle.bundleIdentifier ?? ProcessInfo.processInfo.processName
         let segments: [Substring] = identifier.split(separator: ".")
         let name: String = segments.last.map(String.init) ?? identifier
@@ -78,12 +78,10 @@ package struct AppIdentity: Sendable {
         self.settings = settings
         self.stored = stored
         self.unrecognized = unrecognized
-        isMainBundle = bundle == .main
     }
 
     package func store(_ value: any Sendable?, forKey key: ConfigKey) {
-        let defaults = isMainBundle ? UserDefaults.standard : (UserDefaults(suiteName: identifier) ?? .standard)
-        defaults.set(value, forKey: key.description)
+        UserDefaults.standard.set(value, forKey: key.description)
         stored.setValue(value.flatMap(Self.configValue(from:)), forKey: AbsoluteConfigKey(key))
     }
 

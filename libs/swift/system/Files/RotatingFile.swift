@@ -1,5 +1,6 @@
 import Darwin
 import Dispatch
+import Encoding
 package import Foundation
 import Synchronization
 import System
@@ -48,18 +49,18 @@ package final class RotatingFile: Sendable {
             let outcome: Result<Void, FileFailure> = Result { () throws in
                 let found = try url.ifPresent { () throws(Errno) in try path.stat() }
                 let existing = state.withLock { held in held.writer.take() }
-                let opened: (descriptor: FileDescriptor, stat: Stat) =
-                    switch (existing, found) {
-                        case (let writer?, let stat?) where writer.inode == stat.inode: (writer.descriptor, stat)
-                        case (let writer?, _): try writer.descriptor.closeAfter { try open() }
-                        case (nil, _): try rotate(adding: data.count, before: expiry)
-                    }
-                let current =
-                    if needsRotation(opened.stat, adding: data.count, before: expiry) {
-                        try opened.descriptor.closeAfter { try rotate(adding: data.count, before: expiry) }
-                    } else {
-                        opened
-                    }
+                var current: (descriptor: FileDescriptor, stat: Stat)
+                switch (existing, found) {
+                    case (let writer?, let stat?) where writer.inode == stat.inode: current = (writer.descriptor, stat)
+                    case (let writer?, _):
+                        try writer.descriptor.close()
+                        current = try open()
+                    case (nil, _): current = try rotate(adding: data.count, before: expiry)
+                }
+                if needsRotation(current.stat, adding: data.count, before: expiry) {
+                    try current.descriptor.close()
+                    current = try rotate(adding: data.count, before: expiry)
+                }
                 state.withLock { held in held.writer = (current.descriptor, current.stat.inode) }
                 try current.descriptor.writeAll(data)
             }
@@ -79,19 +80,23 @@ package final class RotatingFile: Sendable {
             attributes: [.posixPermissions: FilePermissions.ownerReadWriteExecute.rawValue],
         )
         let descriptor = try FileDescriptor.open(path, .writeOnly, options: options.union([.append, .create, .closeOnExec]), permissions: .ownerReadWrite)
-        do { return (descriptor, try descriptor.stat()) } catch {
-            try descriptor.close()
+        do throws(Errno) {
+            return (descriptor, try descriptor.stat())
+        } catch {
+            if case .failure(let cleanup) = Result(catching: descriptor.close) {
+                throw AggregateError<any Error>(first: error, remaining: [cleanup])
+            }
             throw error
         }
     }
 
     private func needsRotation(_ stat: Stat, adding count: Int, before expiry: Duration) -> Bool {
-        stat.size > 0 && (stat.size + Int64(count) > size || Duration(stat.st_birthtim) <= expiry)
+        stat.size > 0 && (UInt(stat.size) + UInt(count) > size || Duration(stat.st_birthtim) <= expiry)
     }
 
     private func rotate(adding count: Int, before expiry: Duration) throws -> (descriptor: FileDescriptor, stat: Stat) {
         let locked = try open(.exclusiveLock)
-        try locked.descriptor.closeAfter {
+        try locked.descriptor.closing {
             let shifting = try needsRotation(locked.stat, adding: count, before: expiry) && url.ifPresent({ () throws(Errno) in try path.stat().inode }) == locked.stat.inode
             for index in stride(from: backups, through: shifting ? 0 : 1, by: -1) {
                 try pruneOrShift(index: index, shifting: shifting, before: expiry)

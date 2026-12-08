@@ -2,6 +2,7 @@ package import AppleEvents
 package import ApplicationServices
 import Applications
 package import CasePaths
+package import CoreGraphics
 package import Encoding
 package import Foundation
 package import Privacy
@@ -76,9 +77,10 @@ package struct ApplicationFailure: ModuleError, Equatable {
             case .unmatched(let miss): [NSUnderlyingErrorKey: miss]
             case .privacy(let failure): [NSUnderlyingErrorKey: failure]
             case .undelivered(let routes): [NSMultipleUnderlyingErrorsKey: Array(routes.values)]
+            case .windowServer(let status): [NSUnderlyingErrorKey: status.error]
             case .alreadyRunning, .outsideClaim, .unanswered, .unansweredMayHaveRun, .notOpen, .disabled, .secureField, .readBack, .noChangeSeen, .refused,
                 .systemShortcut, .frontElsewhere, .keyFocusElsewhere, .covered, .closedToCapture, .invalidValue, .pastReplyDeadline, .frontListHeld, .outsideWindow, .absent,
-                .noBackingStore, .spansDisplays, .outsideDisplays, .noEncoder, .notOnConsole, .screenLocked, .displayAsleep, .accessibility, .windowServer, .cancelled:
+                .noBackingStore, .spansDisplays, .outsideDisplays, .noEncoder, .notOnConsole, .screenLocked, .displayAsleep, .accessibility, .cancelled:
                 [:]
         }
     }
@@ -104,6 +106,10 @@ extension ApplicationFailure {
 
     init(subject: String, cause: any Error) {
         self.init(subject: subject, reason: (cause as? Errno).map(Reason.system) ?? .foundation(cause as NSError))
+    }
+
+    init(_ status: CGError, subject: String) {
+        self.init(subject: subject, reason: .windowServer(status))
     }
 
     init(_ error: AXError, subject: String, process: pid_t?, instance: ProcessInstance? = nil, call: Call = .read, otherwise: (() -> Self)? = nil) {
@@ -153,25 +159,6 @@ extension AXError: StatusCode {
             case .noValue: "kAXErrorNoValue"
             case .parameterizedAttributeUnsupported: "kAXErrorParameterizedAttributeUnsupported"
             case .notEnoughPrecision: "kAXErrorNotEnoughPrecision"
-            @unknown default: String(rawValue)
-        }
-    }
-}
-
-extension CGError: StatusCode {
-    package var name: String {
-        switch self {
-            case .success: "kCGErrorSuccess"
-            case .failure: "kCGErrorFailure"
-            case .illegalArgument: "kCGErrorIllegalArgument"
-            case .invalidConnection: "kCGErrorInvalidConnection"
-            case .invalidContext: "kCGErrorInvalidContext"
-            case .cannotComplete: "kCGErrorCannotComplete"
-            case .notImplemented: "kCGErrorNotImplemented"
-            case .rangeCheck: "kCGErrorRangeCheck"
-            case .typeCheck: "kCGErrorTypeCheck"
-            case .invalidOperation: "kCGErrorInvalidOperation"
-            case .noneAvailable: "kCGErrorNoneAvailable"
             @unknown default: String(rawValue)
         }
     }

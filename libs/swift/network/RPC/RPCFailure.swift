@@ -5,10 +5,16 @@ package import Foundation
 // --- [ERRORS] --------------------------------------------------------------------------
 
 package struct RPCFailure: ModuleError, Equatable {
+    package enum Delivery: Equatable, Sendable {
+        case notSent
+        case mayHaveReachedPeer
+    }
+
     @CasePathable
     package enum Reason: Equatable, Sendable {
         case transport(NSError)
         case closed
+        case atCapacity
         case decodingFailed(NSError)
         case malformed(NSError)
         case encodingFailed(NSError)
@@ -19,9 +25,10 @@ package struct RPCFailure: ModuleError, Equatable {
 
     package let subject: String
     package let reason: Reason
+    package let delivery: Delivery?
 
-    package init(subject: String, reason: Reason) {
-        (self.subject, self.reason) = (subject, reason)
+    package init(subject: String, reason: Reason, delivery: Delivery? = nil) {
+        (self.subject, self.reason, self.delivery) = (subject, reason, delivery)
     }
 
     package var errorUserInfo: [String: Any] {
@@ -30,20 +37,13 @@ package struct RPCFailure: ModuleError, Equatable {
                 [NSUnderlyingErrorKey: error]
             case .refused(let error):
                 [NSUnderlyingErrorKey: error]
-            case .closed, .timedOut, .cancelled: [:]
+            case .closed, .atCapacity, .timedOut, .cancelled: [:]
         }
     }
 }
 
 extension RPCFailure {
-    init(subject: String, cause: any Error) {
-        self.subject = subject
-        reason =
-            switch cause {
-                case let error as DecodingError: .decodingFailed(error as NSError)
-                case let error as EncodingError: .encodingFailed(error as NSError)
-                case is CancellationError: .cancelled
-                default: .transport(cause as NSError)
-            }
+    init(subject: String, cause: any Error, classifiedBy reason: (NSError) -> Reason = Reason.transport, delivery: Delivery? = nil) {
+        self.init(subject: subject, reason: cause is CancellationError ? .cancelled : reason(.preservingCodingContext(cause)), delivery: delivery)
     }
 }

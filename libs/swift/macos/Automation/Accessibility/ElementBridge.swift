@@ -2,6 +2,7 @@ import AppKit
 @unsafe @preconcurrency import ApplicationServices
 import CasePathsCore
 import Concurrency
+import Encoding
 import Foundation
 import Processes
 import SPI.HIServices
@@ -93,9 +94,17 @@ extension AXUIElement {
         guard let process, let answering = actualProcess else { return number }
         let served: pid_t? = answering == process ? try responsibleProcess(of: process) : process
         guard let served, served != answering else { return number }
-        guard let twin = try InstanceState.Window.listed(.optionIncludingWindow, relativeTo: number).first else { return number }
-        let hostRows: [InstanceState.Window] = try InstanceState.Window.all(.optionAll, of: served, remote: false)
-        return hostRows.first { row in row.frame == twin.frame && row.title == twin.title }?.number ?? number
+        let rows: [InstanceState.Window] = try InstanceState.Window.all(.optionAll)
+        guard let drawing = rows.first(where: { row in row.number == number }), drawing.owner == answering, let title = drawing.title else { return number }
+        let twins = rows.lazy.filter { row in (row.owner == answering || row.owner == served) && row.frame == drawing.frame && row.title == title }
+        let candidates: [pid_t: Set<CGWindowID>] = Dictionary(grouping: twins, by: \.owner).mapValues { matches in Set(matches.map(\.number)) }
+        guard candidates[answering] == [number], let hosted = candidates[served], hosted.count == 1, let match = hosted.first, match != number else { return number }
+        let owners: [CGWindowID: pid_t] = [number: answering, match: served]
+        let consistent: Bool = rows.allSatisfy { row in
+            guard let owner = owners[row.number] else { return true }
+            return row.owner == owner && row.frame == drawing.frame && row.title == title
+        }
+        return consistent ? match : number
     }
 
     // --- [READS]
@@ -112,6 +121,7 @@ extension AXUIElement {
     ) -> (answer: AXError, values: [NSAccessibility.Attribute: AttributeValue]) {
         var slots: CFArray?
         let error = unsafe AXUIElementCopyMultipleAttributeValues(self, requested.map(\.rawValue) as CFArray, [], &slots)
+        guard error == .success else { return (error, [:]) }
         let entries: [(NSAccessibility.Attribute, AttributeValue)] = zip(requested, (slots as? [AnyObject]) ?? []).compactMap {
             (attribute: NSAccessibility.Attribute, slot: AnyObject) -> (NSAccessibility.Attribute, AttributeValue)? in
             let value: AttributeValue? = AttributeValue(slot, interning: intern)
@@ -128,23 +138,33 @@ extension AXUIElement {
 
     var role: NSAccessibility.Role? {
         get throws(ApplicationFailure) {
-            let read: (answer: AXError, value: CFTypeRef?) = rawAttribute(.role)
-            return try answered(read.answer, read.value as? String, reading: NSAccessibility.Attribute.role.rawValue).map(NSAccessibility.Role.init(rawValue:))
+            try (attributePayload(.role) as? String).map(NSAccessibility.Role.init(rawValue:))
         }
     }
 
     var frame: CGRect? {
         get throws(ApplicationFailure) {
-            let read: (answer: AXError, values: [NSAccessibility.Attribute: AttributeValue]) = attributes([.position, .size])
-            return try answered(read.answer, read.values.frame, reading: "frame")
+            let requested: [NSAccessibility.Attribute] = [.position, .size]
+            let (answer, values) = attributes(requested)
+            switch answer {
+                case .success: break
+                case .noValue, .attributeUnsupported: return nil
+                case let error: throw failure(error, reading: "frame")
+            }
+            for attribute in requested {
+                switch values[attribute] {
+                    case .refused(.known(let error)): throw failure(error, reading: attribute.rawValue)
+                    case .refused(.unknown(let code)):
+                        throw ApplicationFailure(subject: attribute.rawValue, cause: NSError(domain: NSOSStatusErrorDomain, code: Int(code)))
+                    default: break
+                }
+            }
+            return values.frame
         }
     }
 
     var parent: AXUIElement? {
-        get throws(ApplicationFailure) {
-            let read: (answer: AXError, value: CFTypeRef?) = rawAttribute(.parent)
-            return try answered(read.answer, read.value.flatMap(Self.decode), reading: NSAccessibility.Attribute.parent.rawValue)
-        }
+        get throws(ApplicationFailure) { try attributePayload(.parent).flatMap(Self.decode) }
     }
 
     var ancestors: UnfoldSequence<Result<AXUIElement, ApplicationFailure>, (next: Result<AXUIElement, ApplicationFailure>?, seen: Set<AXUIElement>, depth: Int)> {
@@ -229,17 +249,19 @@ extension AXUIElement {
     }
 
     func value(_ attribute: NSAccessibility.Attribute) throws(ApplicationFailure) -> AttributeValue? {
-        let result = rawAttribute(attribute)
-        return switch result.answer {
-            case .success, .noValue, .attributeUnsupported: result.value.flatMap { value in AttributeValue(value) { _ in nil } }
-            case let error: throw failure(error, reading: attribute.rawValue)
-        }
+        try attributePayload(attribute).flatMap { value in AttributeValue(value) { _ in nil } }
     }
 
     func elements(_ attribute: NSAccessibility.Attribute) throws(ApplicationFailure) -> [AXUIElement] {
+        guard let payload = try attributePayload(attribute) else { return [] }
+        return ((payload as? [AnyObject]) ?? [payload]).compactMap(Self.decode)
+    }
+
+    private func attributePayload(_ attribute: NSAccessibility.Attribute) throws(ApplicationFailure) -> CFTypeRef? {
         let result = rawAttribute(attribute)
         return switch result.answer {
-            case .success, .noValue, .attributeUnsupported: ((result.value as? [AnyObject]) ?? result.value.map { slot in [slot] } ?? []).compactMap(Self.decode)
+            case .success: result.value
+            case .noValue, .attributeUnsupported: nil
             case let error: throw failure(error, reading: attribute.rawValue)
         }
     }

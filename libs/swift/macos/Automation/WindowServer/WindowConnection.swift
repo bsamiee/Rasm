@@ -91,7 +91,7 @@ extension ProcessSerialNumber {
     func pendingEventAge() throws(ApplicationFailure) -> Duration? {
         var (serial, seconds, flags): (ProcessSerialNumber, Double, SLSApplicationResponsiveness) = (self, 0, [])
         let answer: CGError = unsafe SLSEventAppUnresponsiveStatus(SLSMainConnectionID(), &serial, &seconds, &flags)
-        guard answer == .success else { throw ApplicationFailure(subject: "unresponsive status of serial \(serial.number)", reason: .windowServer(answer)) }
+        guard answer == .success else { throw ApplicationFailure(answer, subject: "unresponsive status of serial \(serial.number)") }
         return flags.contains(.unresponsive) ? .seconds(seconds) : nil
     }
 }
@@ -174,10 +174,10 @@ final class WindowServerConnection: Sendable {
 
         init() throws(ApplicationFailure) {
             let subject: String = "window server notices"
-            guard SLSMainConnectionID() != 0 else { throw ApplicationFailure(subject: subject, reason: .windowServer(.invalidConnection)) }
+            guard SLSMainConnectionID() != 0 else { throw ApplicationFailure(.invalidConnection, subject: subject) }
             var (connection, port): (SLSConnectionID, mach_port_t) = (0, mach_port_t(MACH_PORT_NULL))
             let opened: CGError = unsafe SLSNewConnection(0, &connection)
-            guard opened == .success else { throw ApplicationFailure(subject: subject, reason: .windowServer(opened)) }
+            guard opened == .success else { throw ApplicationFailure(opened, subject: subject) }
             let listened: CGError = unsafe SLSGetEventPort(connection, &port)
             var context = unsafe CFMachPortContext(version: 0, info: UnsafeMutableRawPointer(bitPattern: Int(connection)), retain: nil, release: nil, copyDescription: nil)
             let created: CFMachPort? = unsafe listened == .success ? CFMachPortCreateWithPort(nil, port, Self.drain, &context, nil) : nil
@@ -185,7 +185,7 @@ final class WindowServerConnection: Sendable {
                 if port != mach_port_t(MACH_PORT_NULL) {
                     _ = unsafe mach_port_deallocate(mach_task_self_, port)
                 }
-                let failure = ApplicationFailure(subject: subject, reason: listened == .success ? .refused : .windowServer(listened))
+                let failure = listened == .success ? ApplicationFailure(subject: subject, reason: .refused) : ApplicationFailure(listened, subject: subject)
                 throw Self.release(connection).map { unreleased in ApplicationFailure(subject: subject, reason: .attempts([failure, unreleased])) } ?? failure
             }
             self.connection = connection
@@ -197,7 +197,7 @@ final class WindowServerConnection: Sendable {
                 if answer != .success {
                     registered.withLock { state in state.wires = installed }
                     CFMachPortInvalidate(created)
-                    let failure = ApplicationFailure(subject: subject, reason: .windowServer(answer))
+                    let failure = ApplicationFailure(answer, subject: subject)
                     throw close().map { unreleased in ApplicationFailure(subject: subject, reason: .attempts([failure, unreleased])) } ?? failure
                 }
                 installed.append(wire)
@@ -214,7 +214,7 @@ final class WindowServerConnection: Sendable {
 
         private static func release(_ connection: SLSConnectionID) -> ApplicationFailure? {
             let answer: CGError = SLSReleaseConnection(connection)
-            return answer == .success ? nil : ApplicationFailure(subject: "window server connection \(connection)", reason: .windowServer(answer))
+            return answer == .success ? nil : ApplicationFailure(answer, subject: "window server connection \(connection)")
         }
 
         func close() -> ApplicationFailure? {
@@ -234,7 +234,7 @@ final class WindowServerConnection: Sendable {
         func requestWindowNotifications(for windows: [CGWindowID]) -> Result<Void, ApplicationFailure> {
             guard !windows.isEmpty else { return .success(()) }
             let answer: CGError = unsafe SLSRequestNotificationsForWindows(connection, windows, Int32(windows.count))
-            return answer == .success ? .success(()) : .failure(ApplicationFailure(subject: "window notifications", reason: .windowServer(answer)))
+            return answer == .success ? .success(()) : .failure(ApplicationFailure(answer, subject: "window notifications"))
         }
 
         func owner(of window: CGWindowID, after notification: WindowNotification) -> pid_t? {
@@ -362,9 +362,14 @@ final class WindowServerConnection: Sendable {
     }
 
     static func window(at point: CGPoint) throws(ApplicationFailure) -> (number: CGWindowID, connection: SLSConnectionID)? {
+        guard point.x.isFinite, point.y.isFinite else {
+            throw ApplicationFailure(subject: "window position", reason: .invalidValue(.text(String(describing: point))))
+        }
+        let mainConnection: SLSConnectionID = SLSMainConnectionID()
+        guard mainConnection != 0 else { throw ApplicationFailure(.invalidConnection, subject: "window at \(point)") }
         var (screen, local, window, connection): (CGPoint, CGPoint, CGWindowID, SLSConnectionID) = (point, .zero, kCGNullWindowID, 0)
-        let answer: CGError = unsafe SLSFindWindowAndOwner(SLSMainConnectionID(), 0, 1, 0, &screen, &local, &window, &connection)
-        guard answer == .success else { throw ApplicationFailure(subject: "window at \(Int(point.x)),\(Int(point.y))", reason: .windowServer(answer)) }
+        let answer: CGError = unsafe SLSFindWindowAndOwner(mainConnection, 0, 1, 0, &screen, &local, &window, &connection)
+        guard answer == .success else { throw ApplicationFailure(answer, subject: "window at \(point)") }
         return window == kCGNullWindowID ? nil : (window, connection)
     }
 
@@ -407,6 +412,6 @@ private func present<Value>(_ answer: CGError, _ value: Value, subject: @autoclo
     switch (answer, answer.rawValue) {
         case (.success, _): value
         case (.invalidConnection, _), (_, Int32(procNotFound)): nil
-        case (_, _): throw ApplicationFailure(subject: subject(), reason: .windowServer(answer))
+        case (_, _): throw ApplicationFailure(answer, subject: subject())
     }
 }

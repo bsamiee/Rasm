@@ -648,9 +648,7 @@ extension ApplicationSession {
             return (shown.window, shown.frame)
         }
         let element = try await resolve(ref)
-        let (answer, values) = element.attributes([.position, .size], interning: intern)
-        guard answer == .success else { throw element.failure(answer, reading: "frame") }
-        guard let frame = values.frame else { throw ApplicationFailure(subject: "frame of \(element.name)", reason: .absent) }
+        guard let frame = try element.frame else { throw ApplicationFailure(subject: "frame of \(element.name)", reason: .absent) }
         return (open[controls[ref]?.container ?? ref]?.window, frame)
     }
 

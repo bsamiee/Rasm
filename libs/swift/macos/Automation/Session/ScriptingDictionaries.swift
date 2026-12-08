@@ -20,7 +20,7 @@ package actor ScriptingDictionaries {
             url: installation.url,
             identifier: installation.identifier,
             build: installation.build,
-            executableName: installation.executable?.lastPathComponent,
+            executableName: installation.executableName,
             scriptingDefinitionFile: installation.scriptingDefinitionFile,
             isDynamic: installation.scriptingDefinitionIsDynamic,
         )

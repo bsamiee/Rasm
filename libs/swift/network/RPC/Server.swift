@@ -36,23 +36,30 @@ package enum RPCServer {
         _ perform: @escaping @Sendable (Request) async throws -> Response,
     ) async throws(RPCFailure) {
         let runner = Runner(perform: perform, onDrop: onDrop)
-        let ended = await withTaskGroup(of: Result<Void, any Error>.self) { group in
+        let ended = await withTaskGroup(of: Result<Void, RPCFailure>.self) { group in
             group.addTask {
-                await withTaskCancellationShield {
-                    defer { runner.output.finish() }
-                    return await Result { try await runner.output.reduce(()) { _, line in try await write(line) } }
+                defer { runner.output.finish() }
+                do {
+                    for await line in runner.output { try await write(line) }
+                    return .success(())
+                } catch {
+                    return .failure(RPCFailure(subject: "connection", cause: error))
                 }
             }
             group.addTask {
-                let read = await Result { try await lines().reduce(()) { _, line in runner.receive(line) } }
+                let read = await Result { try await lines().reduce(()) { _, line in await runner.receive(line) } }
+                if case .failure = read { runner.output.finish() }
                 await runner.close()
                 runner.output.finish()
-                return read
+                return read.mapError { error in
+                    let classify = error is JSONLines.Overflow ? RPCFailure.Reason.decodingFailed : RPCFailure.Reason.transport
+                    return RPCFailure(subject: "connection", cause: error, classifiedBy: classify)
+                }
             }
             defer { group.cancelAll() }
             return await group.first { ending in if case .failure = ending { true } else { false } }
         }
-        if case .failure(let error)? = ended { throw RPCFailure(subject: "connection", cause: error) }
+        if let ended { try ended.get() }
     }
 }
 
@@ -62,10 +69,11 @@ private final class Runner<Request: Decodable & Sendable>: Sendable {
     private struct Call: Sendable {
         let task: Task<Void, Never>
         let acks: AsyncStream<Void>.Continuation
+        var clientInterrupted = false
 
         func interrupt() {
-            acks.finish()
             task.cancel()
+            acks.finish()
         }
     }
 
@@ -82,29 +90,41 @@ private final class Runner<Request: Decodable & Sendable>: Sendable {
 
     // --- [CALLS]
 
-    func receive(_ line: Data) {
+    func receive(_ line: Data) async {
         let message: Message<JSONValue, JSONValue>
-        do { message = try decoder.decode(Message<JSONValue, JSONValue>.self, from: line) } catch {
-            onDrop(RPCFailure(subject: "connection", cause: error))
+        do { message = try JSONLines.decode(Message<JSONValue, JSONValue>.self, from: line, using: decoder) } catch {
+            onDrop(RPCFailure(subject: "connection", cause: error, classifiedBy: RPCFailure.Reason.decodingFailed))
             return
         }
-        let target: JSONValue? = if case .object(let fields)? = message.params { fields["requestId"] } else { nil }
-        switch (message.id, message.method, message.method.flatMap(ControlMessage.init(rawValue:)), target) {
-            case (_, _, .interrupt, .some(let target)): state.withLock { state in state.running[target] }?.interrupt()
-            case (_, _, .ack, .some(let target)): state.withLock { state in state.running[target] }?.acks.yield()
-            case (.some(let id), .some(let method), .none, _):
-                let (acks, ack) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-                state.withLock { state in
-                    guard !state.closed, state.running[id] == nil else { return }
-                    state.running[id] = Call(task: Task { await self.answer(id, method, message, acknowledged: acks) }, acks: ack)
+        guard case .call(let id, let method, let params) = message.body else { return }
+        let target: JSONValue? = if case .object(let fields)? = params { fields["requestId"] } else { nil }
+        switch (id, ControlMessage(rawValue: method), target) {
+            case (nil, .interrupt, let target?):
+                let call = state.withLock { state in
+                    state.running[target]?.clientInterrupted = true
+                    return state.running[target]
                 }
-            case (_, _, .some, .none), (.none, _, .none, _), (.some, .none, .none, _): break
+                call?.interrupt()
+            case (nil, .ack, let target?): state.withLock { state in state.running[target] }?.acks.yield()
+            case (let id?, nil, _):
+                let (acks, ack) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+                let atCapacity = state.withLock { state in
+                    guard !state.closed, state.running[id] == nil else { return false }
+                    guard state.running.count < 64 else { return true }
+                    state.running[id] = Call(task: Task { await self.answer(id, method, params, message, acknowledged: acks) }, acks: ack)
+                    return false
+                }
+                if atCapacity {
+                    await send(id, answering: method) { try encodeExit(id, RPCFailure(subject: method, reason: .atCapacity)) }
+                }
+            default: break
         }
     }
 
     func close() async {
         let calls = state.withLock { state in
             state.closed = true
+            for id in state.running.keys { state.running[id]?.clientInterrupted = true }
             return Array(state.running.values)
         }
         for call in calls { call.interrupt() }
@@ -113,14 +133,15 @@ private final class Runner<Request: Decodable & Sendable>: Sendable {
 
     // --- [ANSWERS]
 
-    private func answer(_ id: JSONValue, _ method: String, _ message: Message<JSONValue, JSONValue>, acknowledged acks: AsyncStream<Void>) async {
+    private func answer(_ id: JSONValue, _ method: String, _ params: JSONValue?, _ message: Message<JSONValue, JSONValue>, acknowledged acks: AsyncStream<Void>) async {
+        defer { state.withLock { state in state.running[id] = nil } }
         let context = traceContext(for: message)
-        let decoded = decodeRequest(message.params, method: method)
+        let decoded = decodeRequest(params, method: method)
         let outcome = await Result { () async throws -> RPCServer.Response in
             try await withSpan(method, context: context, ofKind: .server) { span in
                 span.attributes.rpc.system.name = .init(rawValue: "jsonrpc")
                 span.attributes.rpc.method = method
-                span.attributes.jsonrpc.protocol.version = message.jsonrpc?.rawValue
+                span.attributes.jsonrpc.protocol.version = message.version?.rawValue
                 span.attributes.jsonrpc.request.id =
                     switch id {
                         case .string(let text): text
@@ -128,16 +149,22 @@ private final class Runner<Request: Decodable & Sendable>: Sendable {
                         case .number(let number): Int64(exactly: number)?.description ?? number.description
                         case .null, .bool, .array, .object: nil
                     }
+                try Task.checkCancellation()
                 return try await perform(try decoded.get())
             }
         }
-        .mapError { error in error as? AggregateError<Reason> ?? AggregateError(failing: error) }
-        switch outcome {
-            case .success(.value(let value)): await send(id, answering: method) { try value.map { value in try encodeResult(id, value) } ?? encodeResult(id, JSONValue.null) }
-            case .success(.stream(let chunks)): await stream(id, method: method, chunks: chunks, acks: acks)
-            case .failure(let cause): await send(id, answering: method) { try encodeExit(id, cause) }
+        switch (outcome, Task.isCancelled) {
+            case (.success(.stream), true): break
+            case (_, true):
+                if state.withLock({ state in state.running[id]?.clientInterrupted == true }) {
+                    await withTaskCancellationShield {
+                        _ = await send(id, answering: method) { try encodeExit(id, CancellationError()) }
+                    }
+                }
+            case (.success(.value(let value)), false): await send(id, answering: method) { try value.map { value in try encodeResult(id, value) } ?? encodeResult(id, JSONValue.null) }
+            case (.success(.stream(let chunks)), false): await stream(id, method: method, chunks: chunks, acks: acks)
+            case (.failure(let cause), false): await send(id, answering: method) { try encodeExit(id, cause) }
         }
-        state.withLock { state in state.running[id] = nil }
     }
 
     private func traceContext(for message: Message<JSONValue, JSONValue>) -> InstrumentationContext {
@@ -162,35 +189,44 @@ private final class Runner<Request: Decodable & Sendable>: Sendable {
                 }
             let keys: [any CodingKey] = Array(path.dropFirst()) + [key].compactMap(\.self)
             let subject: String = ([method] + keys.map(\.stringValue)).joined(separator: ".")
-            return .failure(AggregateError(first: .fail(RPCFailure(subject: subject, reason: .malformed(error as NSError)))))
+            return .failure(AggregateError(first: .fail(RPCFailure(subject: subject, cause: error, classifiedBy: RPCFailure.Reason.malformed))))
         } catch {
             return .failure(AggregateError(first: .die(error)))
         }
     }
 
     private func stream(_ id: JSONValue, method: String, chunks: any AsyncSequence<any Encodable & Sendable, Never> & Sendable, acks: AsyncStream<Void>) async {
-        guard !state.withLock({ state in state.closed }) else { return }
+        guard !Task.isCancelled, !state.withLock({ state in state.closed }) else { return }
         var acknowledgements = acks.makeAsyncIterator()
         let interrupted = await chunks.contains { chunk in
-            await send(id, answering: method) { try encodeResult(id, chunk, chunk: true) }
-            return await acknowledgements.next() == nil
+            guard await send(id, answering: method, { try encodeResult(id, chunk, chunk: true) }) else { return true }
+            return await acknowledgements.next() == nil || Task.isCancelled
         }
         if !interrupted, !Task.isCancelled { await send(id, answering: method) { try encodeResult(id, JSONValue.null) } }
     }
 
-    private func send(_ id: JSONValue, answering method: String, _ line: () throws -> Data) async {
-        do { await output.send(try line()) } catch {
-            do { await output.send(try encodeExit(id, AggregateError(first: .die(error)))) } catch { onDrop(RPCFailure(subject: method, cause: error)) }
+    @discardableResult
+    private func send(_ id: JSONValue, answering method: String, _ line: () throws -> Data) async -> Bool {
+        guard !Task.isCancelled else { return false }
+        do {
+            await output.send(try line())
+            return !Task.isCancelled
+        } catch {
+            let failure = RPCFailure(subject: method, cause: error, classifiedBy: RPCFailure.Reason.encodingFailed)
+            do { await output.send(try encodeExit(id, AggregateError<Reason>(first: .die(failure)))) } catch {
+                onDrop(RPCFailure(subject: method, cause: AggregateError<any Error>(first: failure, remaining: [error]), classifiedBy: RPCFailure.Reason.encodingFailed))
+            }
+            return false
         }
     }
 
     private func encodeResult(_ id: JSONValue, _ value: some Encodable & Sendable, chunk: Bool = false) throws -> Data {
         try chunk
-            ? JSONLines.encode(Message<_, Never>(id: id, chunk: true, result: [value]), using: encoder)
-            : JSONLines.encode(Message<_, Never>(id: id, result: value), using: encoder)
+            ? JSONLines.encode(Message<_, Never>(.result(id: id, value: [value], chunk: true)), using: encoder)
+            : JSONLines.encode(Message<_, Never>(.result(id: id, value: value, chunk: false)), using: encoder)
     }
 
-    private func encodeExit(_ id: JSONValue, _ reasons: AggregateError<Reason>) throws -> Data {
-        try JSONLines.encode(Message<Never, Cause>(id: id, error: Cause(reasons: reasons)), using: encoder)
+    private func encodeExit(_ id: JSONValue, _ error: any Error) throws -> Data {
+        try JSONLines.encode(Message<Never, Cause>(.failure(id: id, error: Cause(error: error))), using: encoder)
     }
 }

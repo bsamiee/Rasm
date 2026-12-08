@@ -250,7 +250,7 @@ package actor ForegroundGrant {
         for var serial in serials {
             let answer: CGError = unsafe SLPSAddToPermittedFrontPSNList(&serial)
             guard answer == .success else {
-                return (added, .failure(ApplicationFailure(subject: "permitted front add of serial \(serial.number)", reason: .windowServer(answer))))
+                return (added, .failure(ApplicationFailure(answer, subject: "permitted front add of serial \(serial.number)")))
             }
             added.append(serial)
         }
@@ -266,7 +266,7 @@ package actor ForegroundGrant {
         }
         let removed: Result<Void, ApplicationFailure> =
             refusals.first.map { refusal -> Result<Void, ApplicationFailure> in
-                .failure(ApplicationFailure(subject: "permitted front remove of serial \(refusal.serial.number)", reason: .windowServer(refusal.answer)))
+                .failure(ApplicationFailure(refusal.answer, subject: "permitted front remove of serial \(refusal.serial.number)"))
             } ?? .success(())
         return (refusals.map(\.serial), removed)
     }

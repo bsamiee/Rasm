@@ -1,23 +1,28 @@
 import CoreGraphics
 import Foundation
+import OrderedCollections
 import SPI.SkyLight
 import System
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-struct Space: Encodable, Equatable, Sendable {
+struct Space: Encodable, Hashable, Sendable {
     let id: UInt64
     let type: UInt32
     let shown: Bool
     let display: UUID?
 
-    fileprivate static func read(_ iterator: SLSSpaceIterator, on displays: [UInt64: UUID] = [:]) -> [Self] {
-        var result: [Self] = []
+    fileprivate static func read(_ iterator: SLSSpaceIterator, on displays: [UInt64: Set<UUID>]) throws(ApplicationFailure) -> [Self] {
+        var result: OrderedDictionary<UInt64, Self> = [:]
         while SLSSpaceIteratorAdvance(iterator) {
             let id: UInt64 = SLSSpaceIteratorGetSpaceID(iterator)
-            result.append(Self(id: id, type: SLSSpaceIteratorGetType(iterator), shown: SLSSpaceIteratorGetAttributes(iterator).contains(.orderedIn), display: displays[id]))
+            let assigned: Set<UUID> = displays[id, default: []]
+            let space = Self(id: id, type: SLSSpaceIteratorGetType(iterator), shown: SLSSpaceIteratorGetAttributes(iterator).contains(.orderedIn), display: assigned.count == 1 ? assigned.first : nil)
+            if let previous = result.updateValue(space, forKey: id), previous != space {
+                throw ApplicationFailure(subject: "Space \(id)", reason: .system(.badMessage))
+            }
         }
-        return result
+        return result.values.elements
     }
 }
 
@@ -30,14 +35,14 @@ extension InstanceState.Window: CustomStringConvertible {
 extension InstanceState.Window {
     static func querySpaces(of rows: [Self]) throws(ApplicationFailure) -> [Self] {
         guard !rows.isEmpty else { return rows }
-        let subject: String = "Spaces of \(rows.count) windows"
+        let numbers = OrderedSet(rows.map(\.number))
+        let subject: String = "Spaces of \(numbers.count) windows"
         let connection: SLSConnectionID = SLSMainConnectionID()
-        guard connection != 0 else { throw ApplicationFailure(subject: subject, reason: .windowServer(.invalidConnection)) }
-        guard let result = SLSWindowQueryWindows(connection, rows.map(\.number) as CFArray, [.spaces, .managedDisplays]) else { throw ApplicationFailure(subject: subject, reason: .refused) }
-        guard let windows = SLSWindowQueryResultCopyWindows(result), let displays = SLSWindowQueryResultCopyManagedDisplays(result) else {
-            throw ApplicationFailure(subject: subject, reason: .system(.noMemory))
-        }
-        var screens: [UInt64: UUID] = [:]
+        guard connection != 0 else { throw ApplicationFailure(.invalidConnection, subject: subject) }
+        guard let result = SLSWindowQueryWindows(connection, numbers.elements as CFArray, [.spaces, .managedDisplays]) else { throw ApplicationFailure(subject: subject, reason: .refused) }
+        guard let windows = SLSWindowQueryResultCopyWindows(result) else { throw ApplicationFailure(subject: subject, reason: .refused) }
+        guard let displays = SLSWindowQueryResultCopyManagedDisplays(result) else { throw ApplicationFailure(subject: "managed displays", reason: .refused) }
+        var screens: [UInt64: Set<UUID>] = [:]
         while SLSManagedDisplayIteratorAdvance(displays) {
             let bytes: CFUUIDBytes = SLSManagedDisplayIteratorGetUUIDBytes(displays)
             let display = UUID(
@@ -47,24 +52,31 @@ extension InstanceState.Window {
                 )
             )
             guard let spaces = SLSManagedDisplayIteratorCopyManagedSpaces(displays) else {
-                throw ApplicationFailure(subject: "Spaces of display \(display)", reason: .system(.noMemory))
+                throw ApplicationFailure(subject: "Spaces of display \(display)", reason: .refused)
             }
             while SLSSpaceIteratorAdvance(spaces) {
                 let spaceID: UInt64 = SLSSpaceIteratorGetSpaceID(spaces)
-                if screens[spaceID] == nil { screens[spaceID] = display }
+                screens[spaceID, default: []].insert(display)
             }
         }
         var placed: [CGWindowID: (parent: CGWindowID?, minimized: Bool, spaces: [Space])] = [:]
-        placed.reserveCapacity(rows.count)
+        placed.reserveCapacity(numbers.count)
         while SLSWindowIteratorAdvance(windows) {
             let number: CGWindowID = SLSWindowIteratorGetWindowID(windows)
-            let parent: CGWindowID = SLSWindowIteratorGetParentID(windows)
-            let tags: SLSWindowTags = SLSWindowIteratorGetTags(windows)
+            guard numbers.contains(number) else { continue }
             guard let spaces = SLSWindowIteratorCopySpaces(windows) else {
-                throw ApplicationFailure(subject: "Spaces of window \(number)", reason: .system(.noMemory))
+                throw ApplicationFailure(subject: "Spaces of window \(number)", reason: .refused)
             }
-            if placed[number] == nil {
-                placed[number] = (parent == kCGNullWindowID ? nil : parent, tags.contains(.minimized), Space.read(spaces, on: screens))
+            let parent: CGWindowID = SLSWindowIteratorGetParentID(windows)
+            let placement: (parent: CGWindowID?, minimized: Bool, spaces: [Space]) = (
+                parent == kCGNullWindowID ? nil : parent, SLSWindowIteratorGetTags(windows).contains(.minimized), try Space.read(spaces, on: screens),
+            )
+            if let previous = placed[number] {
+                guard previous.parent == placement.parent, previous.minimized == placement.minimized, Set(previous.spaces) == Set(placement.spaces) else {
+                    throw ApplicationFailure(subject: "placement of window \(number)", reason: .system(.badMessage))
+                }
+            } else {
+                placed[number] = placement
             }
         }
         return rows.map { row in

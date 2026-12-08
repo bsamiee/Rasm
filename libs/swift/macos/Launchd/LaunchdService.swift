@@ -1,17 +1,17 @@
-package import Applications
+import Applications
 import CodeSigning
 import Configuration
 import Files
 package import Foundation
 import Logging
-package import ServiceManagement
-package import System
+import ServiceManagement
+import System
 import UniformTypeIdentifiers
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 package struct LaunchdService: Sendable {
-    package enum Kind: CaseIterable, Equatable, Sendable {
+    private enum Kind: CaseIterable, Sendable {
         case agent
         case daemon
 
@@ -32,16 +32,14 @@ package struct LaunchdService: Sendable {
 
     private static let logger = Logger(label: String(reflecting: Self.self))
 
-    package let kind: Kind
-    package let plistURL: URL
-    package let plistData: Data
-    package let plist: LaunchdPlist
-    package let executable: FilePath
+    package let boundedExitTimeout: Duration?
+    private let kind: Kind
+    private let plistURL: URL
+    private let plistData: Data
+    private let label: String
+    private let executable: FilePath
 
-    package var label: String { plist.label }
-    package var status: SMAppService.Status { kind.appService(plistName: plistURL.lastPathComponent).status }
-
-    package init(_ plistURL: URL, in bundle: URL, kind: Kind) throws(LaunchdFailure) {
+    private init(_ plistURL: URL, in bundle: URL, kind: Kind) throws(LaunchdFailure) {
         let path = plistURL.path(percentEncoded: false)
         let data: Data
         do { data = try Data(contentsOf: plistURL) } catch { throw LaunchdFailure(subject: path, reason: .foundation(error as NSError)) }
@@ -52,15 +50,21 @@ package struct LaunchdService: Sendable {
         self.kind = kind
         self.plistURL = plistURL
         plistData = data
-        plist = parsed
+        label = parsed.label
         self.executable = executable
+        boundedExitTimeout =
+            switch parsed.exitTimeOut {
+                case .bounded(let duration): duration
+                case .systemDefined, .infinite, nil: nil
+            }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension LaunchdService {
-    package static func declared(in bundle: URL) throws(LaunchdFailure) -> [Self] {
+    package static func declared() throws(LaunchdFailure) -> [Self] {
+        let bundle = Bundle.main.bundleURL
         var services: [Self] = []
         for kind in Kind.allCases {
             let folder = bundle.appending(components: "Contents", "Library", kind.folder, directoryHint: .isDirectory)
@@ -79,59 +83,53 @@ extension LaunchdService {
         return services
     }
 
-    package func canonicalExecutable() throws(LaunchdFailure) -> FilePath? {
-        let url = URL(filePath: executable.string)
-        do throws(Errno) {
-            return try url.ifPresent { () throws(Errno) -> FilePath in try url.canonical().filePath }
-        } catch {
+    package func register() async throws(LaunchdFailure) {
+        let service = kind.appService(plistName: plistURL.lastPathComponent)
+        guard service.status != .requiresApproval else { throw registrationFailure(status: .requiresApproval) }
+        let installed: FilePath
+        do throws(Errno) { installed = try executable.url.canonical().filePath } catch {
             throw LaunchdFailure(subject: executable.string, reason: .system(error))
         }
-    }
-
-    package func register(identity: AppIdentity = .current) async throws(LaunchdFailure) {
-        let keys = (plist: ConfigKey("agents.registered.\(label).plist"), program: ConfigKey("agents.registered.\(label).program"))
-        let installed: FilePath? = try canonicalExecutable()
         let cdHash: Data?
         do throws(CodeSigningFailure) {
-            cdHash = try installed.flatMap { path throws(CodeSigningFailure) -> Data? in try CodeSignature(at: path)?.uniqueHash }
+            cdHash = try CodeSignature(at: installed)?.uniqueHash
         } catch {
             throw LaunchdFailure(subject: label, reason: .codeSigning(error))
         }
-        let rewritten: Bool = identity.settings.bytes(forKey: keys.plist).map(Data.init) != plistData
-        let replaced: Bool = identity.settings.bytes(forKey: keys.program).map(Data.init) != cdHash
-        let service: SMAppService = kind.appService(plistName: plistURL.lastPathComponent)
-        let metadata: Logger.Metadata = ["label": .string(label)]
-        let changed = await Result { () async throws in
-            switch (service.status, rewritten || replaced) {
-                case (.notRegistered, _), (.notFound, _):
-                    try service.register()
-                case (.enabled, true):
-                    Self.logger.info("Re-registering launchd service", metadata: metadata)
-                    try await service.unregister()
-                    try service.register()
-                case (.enabled, false), (.requiresApproval, _):
-                    break
-                @unknown default:
-                    break
+        let defaults = UserDefaults.standard
+        let keys = (plist: ConfigKey("agents.registered.\(label).plist"), program: ConfigKey("agents.registered.\(label).program"))
+        let rewritten = defaults.data(forKey: keys.plist.description) != plistData
+        let replaced = defaults.data(forKey: keys.program.description) != cdHash
+        let initial = service.status
+        switch initial {
+            case .enabled where !rewritten && !replaced: return
+            case .notRegistered, .notFound, .enabled: break
+            case .requiresApproval: throw registrationFailure(status: initial)
+            @unknown default: throw registrationFailure(status: initial)
+        }
+        do {
+            if initial == .enabled {
+                Self.logger.info("Re-registering launchd service", metadata: ["label": .string(label)])
+                try await service.unregister()
             }
+            try service.register()
+        } catch {
+            throw registrationFailure(status: service.status, underlying: error as NSError)
         }
-        switch (service.status, changed) {
-            case (.requiresApproval, _): throw LaunchdFailure(subject: label, reason: .requiresApproval)
-            case (_, .failure(let error as LaunchdFailure)): throw error
-            case (_, .failure(let error)): throw LaunchdFailure(subject: label, reason: .foundation(error as NSError))
-            case (_, .success):
-                identity.store(plistData, forKey: keys.plist)
-                identity.store(cdHash, forKey: keys.program)
+        let current = service.status
+        if current == .enabled || current == .requiresApproval {
+            let identity = AppIdentity.current
+            identity.store(plistData, forKey: keys.plist)
+            identity.store(cdHash, forKey: keys.program)
         }
-    }
-
-    package func unregister() async throws(LaunchdFailure) {
-        do { try await kind.appService(plistName: plistURL.lastPathComponent).unregister() } catch {
-            throw LaunchdFailure(subject: label, reason: .foundation(error as NSError))
-        }
+        guard current == .enabled else { throw registrationFailure(status: current) }
     }
 
     package static func openLoginItemsSettings() {
         SMAppService.openSystemSettingsLoginItems()
+    }
+
+    private func registrationFailure(status: SMAppService.Status, underlying: NSError? = nil) -> LaunchdFailure {
+        LaunchdFailure(subject: label, reason: status == .requiresApproval ? .requiresApproval(underlying) : .registrationStatus(status, underlying: underlying))
     }
 }

@@ -6,18 +6,9 @@ import Security
 // --- [ERRORS] --------------------------------------------------------------------------
 
 package struct KeychainFailure: ModuleError, Equatable {
-    package struct Status: Equatable, Sendable, StatusCode {
-        package let code: OSStatus
-        package let name: String
-
-        package init(_ code: OSStatus) {
-            (self.code, name) = (code, SecCopyErrorMessageString(code, nil) as String? ?? Self.constant(of: code))
-        }
-    }
-
     @CasePathable
     package enum Reason: Equatable, Sendable {
-        case security(Status, NSError?)
+        case security(SecurityStatus, NSError?)
         case itemNotFound
         case duplicateItem
         case authenticationFailed
@@ -41,24 +32,23 @@ package struct KeychainFailure: ModuleError, Equatable {
                 case errSecAuthFailed: .authenticationFailed
                 case errSecUserCanceled: .userCanceled
                 case errSecInteractionNotAllowed: .interactionNotAllowed
-                default: .security(Status(status), error.map { failure in failure as NSError })
+                default: .security(SecurityStatus(status), error.map { failure in failure as NSError })
             }
         self.init(subject: subject, reason: reason)
     }
 
     package var errorUserInfo: [String: Any] {
-        let entry: (status: Status, error: NSError?)? =
+        let entry: (status: SecurityStatus, error: NSError?)? =
             switch reason {
                 case .security(let status, let error): (status, error)
-                case .itemNotFound: (Status(errSecItemNotFound), nil)
-                case .duplicateItem: (Status(errSecDuplicateItem), nil)
-                case .authenticationFailed: (Status(errSecAuthFailed), nil)
-                case .userCanceled: (Status(errSecUserCanceled), nil)
-                case .interactionNotAllowed: (Status(errSecInteractionNotAllowed), nil)
+                case .itemNotFound: (SecurityStatus(errSecItemNotFound), nil)
+                case .duplicateItem: (SecurityStatus(errSecDuplicateItem), nil)
+                case .authenticationFailed: (SecurityStatus(errSecAuthFailed), nil)
+                case .userCanceled: (SecurityStatus(errSecUserCanceled), nil)
+                case .interactionNotAllowed: (SecurityStatus(errSecInteractionNotAllowed), nil)
                 case .invalidData: nil
             }
         guard let entry else { return [:] }
-        let underlying = entry.error ?? NSError(domain: NSOSStatusErrorDomain, code: Int(entry.status.code), userInfo: [NSLocalizedDescriptionKey: entry.status.name])
-        return [NSUnderlyingErrorKey: underlying]
+        return [NSUnderlyingErrorKey: entry.error ?? entry.status.error]
     }
 }

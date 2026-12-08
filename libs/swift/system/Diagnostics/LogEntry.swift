@@ -1,5 +1,6 @@
 import AsyncAlgorithms
 import CodeSigning
+import Encoding
 import Files
 package import Foundation
 import OSLog
@@ -143,7 +144,7 @@ extension LogEntry.Source {
         let signature: CodeSignature?
         do throws(CodeSigningFailure) {
             signature = try image.flatMap { image throws(CodeSigningFailure) -> CodeSignature? in try CodeSignature(at: image) }
-        } catch  where error.reason == .security(CodeSigningFailure.Status(errSecCSStaticCodeNotFound), nil) {
+        } catch  where error.reason == .security(SecurityStatus(errSecCSStaticCodeNotFound), nil) {
             signature = nil
         } catch {
             throw DiagnosticFailure(subject: subject, reason: .codeSigning(error))

@@ -6,10 +6,12 @@ import Encoding
 package import Foundation
 import Launchd
 import Logging
+import OrderedCollections
 import Privacy
 import Processes
 import RPC
 import ServiceLifecycle
+import Synchronization
 import System
 import Telemetry
 import Tracing
@@ -36,6 +38,48 @@ private final class Termination: NSObject, NSApplicationDelegate {
     func end(_ status: Int32) -> Never {
         if asked, status == EXIT_SUCCESS { NSApplication.shared.reply(toApplicationShouldTerminate: true) }
         exit(status)
+    }
+}
+
+final class ObservationRequests: Sendable {
+    private typealias Waiter = CheckedContinuation<Void, CancellationError>
+
+    private let turns: Mutex<[ProcessInstance: OrderedDictionary<UUID, Waiter>]> = Mutex([:])
+
+    func perform(
+        for process: ProcessInstance,
+        _ operation: () async throws -> RPCServer.Response,
+    ) async throws -> RPCServer.Response {
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (waiter: Waiter) in
+                let ready: Result<Void, CancellationError>? = turns.withLock { held in
+                    guard !Task.isCancelled else { return .failure(CancellationError()) }
+                    if held[process] != nil {
+                        held[process]?[id] = waiter
+                        return nil
+                    }
+                    held[process] = [:]
+                    return .success(())
+                }
+                if let ready { waiter.resume(with: ready) }
+            }
+        } onCancel: {
+            let pending = self.turns.withLock { held in held[process]?.removeValue(forKey: id) }
+            pending?.resume(throwing: CancellationError())
+        }
+        defer {
+            let next = turns.withLock { held -> Waiter? in
+                if held[process]?.isEmpty == false { return held[process]?.removeFirst().value }
+                held[process] = nil
+                return nil
+            }
+            next?.resume()
+        }
+        try Task.checkCancellation()
+        let outcome = await withTaskCancellationShield { await Result { try await operation() } }
+        try Task.checkCancellation()
+        return try outcome.get()
     }
 }
 
@@ -96,6 +140,7 @@ package enum AutomationServer {
             do { try ForegroundGrant.recover() } catch { logger.error("front list recovery failed", error: error) }
             let dictionaries = ScriptingDictionaries(cachedDefinition: cachedDefinition)
             let sessions = SessionRegistry()
+            let observations = ObservationRequests()
             let calls = DispatchQueue(label: "\(AutomationRequest.self).calls", attributes: .concurrent)
             let output = DispatchSerialQueue(label: "\(AutomationRequest.self).output")
             let served = await Result { () async throws(RPCFailure) in
@@ -105,7 +150,7 @@ package enum AutomationServer {
                     onDrop: { failure in logger.debug("dropped", error: failure) },
                     { (request: AutomationRequest) in
                         try await withTaskExecutorPreference(calls) {
-                            try await request.perform(claim: claim, dictionaries: dictionaries, sessions: sessions)
+                            try await request.perform(claim: claim, dictionaries: dictionaries, sessions: sessions, observations: observations)
                         }
                     },
                 )
@@ -120,7 +165,7 @@ package enum AutomationServer {
         let logger = Logger(label: String(reflecting: AutomationRequest.self))
         var context = InstrumentationContext.topLevel
         InstrumentationSystem.instrument.extract(ProcessInfo.processInfo.environment, into: &context, using: EnvironmentCarrier())
-        let declared = Result { () throws(LaunchdFailure) in try LaunchdService.declared(in: Bundle.main.bundleURL) }
+        let declared = Result { () throws(LaunchdFailure) in try LaunchdService.declared() }
         let primary =
             serving
             ? requestService(disclaimed: disclaimed, logger: logger, cachedDefinition: cachedDefinition)
@@ -142,9 +187,8 @@ package enum AutomationServer {
             }
         do {
             var configuration = ServiceGroupConfiguration(services: services, gracefulShutdownSignals: [.sigterm, .sigint], logger: logger)
-            configuration.maximumGracefulShutdownDuration = try declared.get().compactMap { service in service.plist.exitTimeOut?[case: \.bounded] }.min().map { bound in
-                bound / 2
-            }
+            let exitTimeout = try declared.get().compactMap(\.boundedExitTimeout).min()
+            configuration.maximumGracefulShutdownDuration = exitTimeout.map { duration in duration / 2 }
             try await InstrumentationContext.withValue(context) { try await ServiceGroup(configuration: configuration).run() }
             return EXIT_SUCCESS
         } catch {

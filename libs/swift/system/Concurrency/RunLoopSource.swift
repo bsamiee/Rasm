@@ -24,7 +24,7 @@
     }
 
     deinit {
-        CFRunLoopRemoveSource(runLoop, source, mode)
         if let port { CFMachPortInvalidate(port) }
+        CFRunLoopRemoveSource(runLoop, source, mode)
     }
 }

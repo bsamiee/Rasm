@@ -6,6 +6,7 @@ package enum JSONLines {
     // --- [CONSTANTS]
 
     package static let defaultMaxBytes: Int = 16 << 20
+    private static let newline = UInt8(ascii: "\n")
 
     // --- [ERRORS]
 
@@ -28,7 +29,7 @@ package enum JSONLines {
         package mutating func next(isolation actor: isolated any Actor?) async throws -> Data? {
             var line = Data()
             while let byte = try await bytes.next(isolation: actor) {
-                if byte == UInt8(ascii: "\n") { return line }
+                if byte == newline { return line }
                 guard line.count < maxBytes else { throw Overflow(limit: maxBytes) }
                 line.append(byte)
             }
@@ -39,51 +40,27 @@ package enum JSONLines {
     package struct Chunks<Source: AsyncIteratorProtocol<Data, Failure>, Failure: Error>: AsyncSequence, AsyncIteratorProtocol {
         var chunks: Source
         let maxBytes: Int
-        var buffer = Data()
-        var cursor = 0
-        var scanned = 0
+        var pending = Data()
         var ended = false
 
         package func makeAsyncIterator() -> Self { self }
 
         package mutating func next(isolation actor: isolated any Actor?) async throws -> Data? {
-            while true {
-                if let newline = buffer[scanned...].firstIndex(of: UInt8(ascii: "\n")) {
-                    guard newline - cursor <= maxBytes else { throw Overflow(limit: maxBytes) }
-                    let line = Data(buffer[cursor..<newline])
-                    cursor = newline + 1
-                    scanned = cursor
-                    if cursor == buffer.count {
-                        buffer.removeAll(keepingCapacity: true)
-                        (cursor, scanned) = (0, 0)
-                    }
+            var line = Data()
+            while !ended {
+                let remaining = maxBytes - line.count
+                let searchLimit = remaining == Int.max ? remaining : remaining + 1
+                if let boundary = pending.prefix(searchLimit).firstIndex(of: newline) {
+                    line.append(contentsOf: pending[..<boundary])
+                    pending = pending[pending.index(after: boundary)...]
                     return line
                 }
-                if cursor > 0 {
-                    buffer.removeSubrange(0..<cursor)
-                    cursor = 0
-                }
-                scanned = buffer.count
-                guard buffer.count <= maxBytes else { throw Overflow(limit: maxBytes) }
-                if ended {
-                    guard !buffer.isEmpty else { return nil }
-                    defer {
-                        buffer.removeAll(keepingCapacity: false)
-                        scanned = 0
-                    }
-                    return buffer
-                }
-                guard let chunk = try await chunks.next(isolation: actor) else {
-                    ended = true
-                    continue
-                }
-                guard !chunk.isEmpty else { continue }
-                let remaining = maxBytes - buffer.count
-                if chunk.count > remaining, !chunk.prefix(remaining + 1).contains(UInt8(ascii: "\n")) {
-                    throw Overflow(limit: maxBytes)
-                }
-                buffer.append(chunk)
+                guard pending.count <= remaining else { throw Overflow(limit: maxBytes) }
+                line.append(pending)
+                pending = Data()
+                if let chunk = try await chunks.next(isolation: actor) { pending = chunk } else { ended = true }
             }
+            return line.isEmpty ? nil : line
         }
     }
 
@@ -97,15 +74,33 @@ package enum JSONLines {
     }
 
     package static func encode(_ value: some Encodable, using encoder: JSONEncoder = Self.encoder) throws -> Data {
-        try encoder.encode(value) + [UInt8(ascii: "\n")]
+        guard !encoder.outputFormatting.contains(.prettyPrinted) else {
+            throw EncodingError.invalidValue(value, EncodingError.Context(codingPath: [], debugDescription: "JSON Lines requires a compact encoder"))
+        }
+        var line = try encoder.encode(value)
+        line.append(newline)
+        return line
+    }
+
+    package static func decode<Value: Decodable>(_ type: Value.Type, from line: Data, using decoder: JSONDecoder) throws -> Value {
+        let body = line.last == newline ? line.dropLast() : line
+        guard !body.contains(where: { byte in byte == 0 || byte == newline }) else {
+            throw DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "Expected one JSON line"))
+        }
+        do {
+            _ = try UTF8Span(validating: body.span)
+        } catch {
+            throw DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "Invalid UTF-8", underlyingError: error))
+        }
+        return try decoder.decode(type, from: body)
     }
 
     package static func bytes<S: AsyncSequence<UInt8, Failure>, Failure>(_ source: S, maxBytes: Int = defaultMaxBytes) -> Bytes<S.AsyncIterator, Failure> {
-        Bytes(bytes: source.makeAsyncIterator(), maxBytes: maxBytes)
+        Bytes(bytes: source.makeAsyncIterator(), maxBytes: max(0, maxBytes))
     }
 
     package static func chunks<S: AsyncSequence<Data, Failure>, Failure>(_ source: S, maxBytes: Int = defaultMaxBytes) -> Chunks<S.AsyncIterator, Failure> {
-        Chunks(chunks: source.makeAsyncIterator(), maxBytes: maxBytes)
+        Chunks(chunks: source.makeAsyncIterator(), maxBytes: max(0, maxBytes))
     }
 }
 

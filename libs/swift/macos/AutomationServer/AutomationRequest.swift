@@ -38,9 +38,9 @@ private struct ClaimedInstallation: Encodable, Sendable {
     let installation: Installation
     let claim: ServerClaim?
 
-    init(_ installation: Installation) {
+    init(_ installation: Installation) throws(ApplicationsFailure) {
         self.installation = installation
-        claim = try? installation.infoPlistValue(ServerClaim.self, forKey: ServerClaim.infoKey)
+        claim = try installation.infoPlistValue(ServerClaim.self, forKey: ServerClaim.infoKey)
     }
 
     func encode(to encoder: any Encoder) throws {
@@ -55,8 +55,11 @@ private struct ClaimedListing: Encodable, Sendable {
     let unreadable: [ApplicationsFailure]
 
     init(_ listing: Installation.Listing) {
-        installations = listing.installations.map(ClaimedInstallation.init)
-        unreadable = listing.unreadable
+        let reads = listing.installations.map { installation in
+            Result { () throws(ApplicationsFailure) in try ClaimedInstallation(installation) }
+        }
+        installations = reads.compactMap { $0[case: \.success] }
+        unreadable = listing.unreadable + reads.compactMap { $0[case: \.failure] }
     }
 }
 
@@ -64,6 +67,17 @@ enum AutomationRequest: Decodable, Sendable {
     struct Application: Decodable, Sendable {
         let url: URL
         let instance: ProcessInstance?
+    }
+
+    struct DiagnosticLookback: RawRepresentable, Decodable, Sendable {
+        let rawValue: Double
+
+        init?(rawValue: Double) {
+            guard rawValue > 0, rawValue < Duration.seconds(Int64.max) / .milliseconds(1) else { return nil }
+            self.rawValue = rawValue
+        }
+
+        var duration: Duration { .milliseconds(rawValue) }
     }
 
     case subscribe
@@ -83,7 +97,7 @@ enum AutomationRequest: Decodable, Sendable {
     case execute(instance: ProcessInstance, arguments: [String: AppleEventValue])
     case capture(instance: ProcessInstance, source: Capture.Source, longestSide: Capture.LongestSide?, mode: Capture.Mode)
     case scale(image: Data, longestSide: Capture.LongestSide)
-    case diagnostics(application: Application?, folders: [LogLine.Folder], since: Double?, limit: UInt, find: String?)
+    case diagnostics(application: Application?, folders: [LogLine.Folder], since: DiagnosticLookback?, limit: UInt, find: String?)
 }
 
 private enum Pushed: CaseTagged, Sendable {
@@ -127,7 +141,8 @@ private struct Scaled: Encodable, Sendable {
 extension AutomationRequest {
     private static let portCacheTTL: Duration = .seconds(2)
 
-    func perform(claim: ServerClaim?, dictionaries: ScriptingDictionaries, sessions: SessionRegistry) async throws -> RPCServer.Response {
+    func perform(claim: ServerClaim?, dictionaries: ScriptingDictionaries, sessions: SessionRegistry, observations: ObservationRequests) async throws -> RPCServer.Response {
+        try Task.checkCancellation()
         let matching: @Sendable () -> NSPredicate = { claim?.predicate ?? NSPredicate(value: true) }
         let predicate = matching()
         switch self {
@@ -185,24 +200,34 @@ extension AutomationRequest {
                 return .stream(pushed.map(\.self))
             case .installations(let name):
                 let named = NSPredicate(format: "%K CONTAINS[cd] %@ OR %K CONTAINS[cd] %@", NSMetadataItemDisplayNameKey, name, NSMetadataItemFSNameKey, name)
-                let found = await Installation.search(NSCompoundPredicate(andPredicateWithSubpredicates: [predicate, named]), in: []).first { _ in true }
-                return .value(found.map(ClaimedListing.init))
+                let matched = NSCompoundPredicate(andPredicateWithSubpredicates: [predicate, named])
+                let found = await Installation.search(matched, in: []).first(where: { _ in true })
+                try Task.checkCancellation()
+                guard let found else { throw ApplicationsFailure(subject: name, reason: .refused) }
+                return .value(ClaimedListing(found))
             case .installation(let url):
                 return try .value(ClaimedInstallation(Installation(at: url, matching: predicate)))
             case .pasteboard(let content):
                 return try await .value(Automation.Pasteboard(.general, reading: content))
             case .watch(let process, let mode):
-                let session = try await sessions.resolve(process, matching: matching)
-                switch mode {
-                    case .passive: await session.setPassive()
-                    case .active: await session.setActive()
+                return try await observations.perform(for: process) {
+                    let session = try await sessions.resolve(process, matching: matching)
+                    let usage = Result { () throws(Errno) in try ResourceUsage(of: process) }
+                    let powerAssertions = Result { () throws(HostFailure) in try SystemSleep.assertions(of: process) }
+                    let snapshot = try await Instance.Snapshot(session.instance, state: session.current, language: session.language, usage: usage, powerAssertions: powerAssertions)
+                    try Self.requireLive(process)
+                    switch mode {
+                        case .passive: await session.setPassive()
+                        case .active: await session.setActive()
+                    }
+                    try Self.requireLive(process)
+                    return .value(snapshot)
                 }
-                let usage = Result { () throws(Errno) in try ResourceUsage(of: process) }
-                let powerAssertions = Result { () throws(HostFailure) in try SystemSleep.assertions(of: process) }
-                return try await .value(Instance.Snapshot(session.instance, state: session.current, language: session.language, usage: usage, powerAssertions: powerAssertions))
             case .release(let process):
-                await sessions.release(process)
-                return .value(nil)
+                return try await observations.perform(for: process) {
+                    await sessions.release(process)
+                    return .value(nil)
+                }
             case .interface(let process, let scope, let known):
                 return try await .value(sessions.resolve(process, matching: matching).interface(scope, known: known))
             case .intern(let process, let locators):
@@ -257,12 +282,20 @@ extension AutomationRequest {
                     sessions.diagnostics(
                         application: application.map { application in (application.url, application.instance) },
                         folders: folders,
-                        since: since.map(Duration.milliseconds),
+                        since: since?.duration,
                         limit: Int(clamping: limit),
                         find: find,
                         matching: matching,
                     )
                 )
+        }
+    }
+
+    private static func requireLive(_ process: ProcessInstance) throws(ApplicationFailure) {
+        switch Result(catching: { () throws(Errno) in try ProcessInstance(of: process.pid) }) {
+            case .success(let current) where current == process: break
+            case .success, .failure(.noSuchProcess): throw ApplicationFailure(subject: process.rawValue, reason: .absent)
+            case .failure(let error): throw ApplicationFailure(subject: process.rawValue, reason: .system(error))
         }
     }
 }
