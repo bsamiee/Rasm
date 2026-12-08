@@ -1,7 +1,7 @@
 {
     "name": "@rasm/media",
     "version": "0.1.0",
-    "description": "Headless browser media SDK: algebraic asset probing and renditions, and gesture viewports",
+    "description": "Headless browser media SDK: algebraic asset probing and renditions",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -20,7 +20,6 @@
     "exports": {
         "./asset": "./asset.ts",
         "./errors": "./errors.ts",
-        "./viewport": "./viewport.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -30,14 +29,12 @@
         "exports": {
             "./asset": "./dist/asset.js",
             "./errors": "./dist/errors.js",
-            "./viewport": "./dist/viewport.js",
             "./package.json": "./package.json"
         },
         "access": "public"
     },
     "dependencies": {
-        "@rasm/pdf": "workspace:*",
-        "@use-gesture/vanilla": "catalog:"
+        "@rasm/pdf": "workspace:*"
     },
     "devDependencies": {
         "@types/node": "catalog:",

@@ -2092,9 +2092,6 @@ importers:
       '@rasm/pdf':
         specifier: workspace:*
         version: link:../../documents/pdf
-      '@use-gesture/vanilla':
-        specifier: 'catalog:'
-        version: 10.3.1
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
@@ -2108,6 +2105,9 @@ importers:
       '@rasm/iconography':
         specifier: workspace:*
         version: link:../../graphics/iconography
+      '@use-gesture/vanilla':
+        specifier: 'catalog:'
+        version: 10.3.1
       lucide:
         specifier: 'catalog:'
         version: 1.88.0

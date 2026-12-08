@@ -81,12 +81,12 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 [FIGURES]: `MediaFigure` renders placements from resolved assets, selecting loading, chrome, and expansion by presentation:
 - `Match.discriminatorsExhaustive` over placement `kind` selects each renderer
 - Labels derive in `media/labels.ts`, image source sets via `MediaAsset.srcSet`, and asset URLs via `assetUrl` in `model/api.ts`
-- Presentation, priority, and `@rasm/web-ui/interaction/observer` (`InView`) proximity decide media loading and video playback
+- Presentation, priority, and the `active` prop decide media loading, fetch priority, and video playback
 - Image renditions fill `srcSet` while expanded views load the original; renditions share source authorization, publication, and removal
 - Load failures render an original file link and retry action when a repeat can succeed
 - `media/media-figure.ts` and `media/pdf-sheet.ts` pair `kit.Dialog` with `$.viewTransition()`, keeping `view-transition-name: active-media` unique
 - Expanded views display the cached thumbnail while `MediaViewport` or `Pdf.mount` upgrades
-- `@rasm/media/viewport` (`MediaViewport`) owns image pan and zoom over `@use-gesture/vanilla` (`Gesture`)
+- `@rasm/web-ui/interaction/viewport` (`MediaViewport`) owns image pan and zoom over `@use-gesture/vanilla` (`Gesture`)
 - `@rasm/pdf/viewer` (`Pdf.mount`) opens each sheet's document, previews through range requests (`disableStream`, `disableAutoFetch`)
 - `Pdf.mount` mounts `PDFViewer`, `ResizeObserver`, and `@use-gesture/vanilla`, run by `Mount.makeStream` with `kit.Toolbar` controls
 - Sheet previews draw annotations without a text layer; videos carry no text track because owners burn captions in and write transcripts

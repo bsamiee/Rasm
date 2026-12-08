@@ -28,6 +28,7 @@
         "./interaction/action-menu": "./interaction/action-menu.ts",
         "./interaction/confirm-dialog": "./interaction/confirm-dialog.ts",
         "./interaction/reorderable": "./interaction/reorderable.ts",
+        "./interaction/viewport": "./interaction/viewport.ts",
         "./overlay": "./overlay.ts",
         "./overlay.css": "./overlay.css",
         "./styles/kit.css": "./styles/kit.css",
@@ -46,6 +47,7 @@
             "./interaction/action-menu": "./dist/interaction/action-menu.js",
             "./interaction/confirm-dialog": "./dist/interaction/confirm-dialog.js",
             "./interaction/reorderable": "./dist/interaction/reorderable.js",
+            "./interaction/viewport": "./dist/interaction/viewport.js",
             "./overlay": "./dist/overlay.js",
             "./overlay.css": "./overlay.css",
             "./styles/kit.css": "./styles/kit.css",
@@ -57,6 +59,7 @@
     },
     "dependencies": {
         "@rasm/iconography": "workspace:*",
+        "@use-gesture/vanilla": "catalog:",
         "lucide": "catalog:"
     },
     "devDependencies": {

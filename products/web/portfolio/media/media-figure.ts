@@ -20,6 +20,7 @@ const TRANSITION_NAME = 'active-media';
 const FigurePresentation = Schema.Literals(['expandable', 'full', 'preview', 'thumbnail']);
 const TransitionPhase = Schema.Literals(['closed', 'arming-open', 'open', 'closing']);
 
+const PanzoomProps = Schema.Struct({ href: Schema.String, reducedMotion: Schema.Boolean });
 const MediaFigureProps = Schema.Struct({
     placement: Schema.toType(Placement),
     active: Schema.Boolean,
@@ -46,10 +47,10 @@ const MediaFigureMessage = UiSchema.TaggedEnum({
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const LazyPanzoom = Component.lazy('Panzoom', () =>
-    import('@rasm/media/viewport').then(({ MediaViewport }) =>
+    import('@rasm/web-ui/interaction/viewport').then(({ MediaViewport }) =>
         Html.component({
             name: 'Panzoom',
-            props: Schema.Struct({ href: Schema.String, reducedMotion: Schema.Boolean }),
+            props: PanzoomProps,
             model: MediaViewport.State,
             message: MediaViewport.Action,
             slots: ['content'] as const,
