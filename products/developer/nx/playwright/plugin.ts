@@ -16,7 +16,6 @@ const NX_COMMAND = /(?:^|\s)nx(?:@\S+)?\s/u;
 class Options extends Schema.Opaque<Options>()(
     Schema.Struct({
         outputPath: Schema.optionalKey(Schema.String),
-        ...Struct.Record(['testTargetName', 'packTargetName', 'buildTargetName', 'cleanTargetName'], Schema.optionalKey(Schema.NonEmptyString)),
     }),
 ) {}
 

@@ -14,7 +14,7 @@ const ENV_PREFIX_RUNTIME = `node -p ${quoteShellArg('Object.entries(process.env)
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Options extends Schema.Opaque<Options>()(Schema.Struct(Struct.Record(['outputPath', 'buildTargetName', 'serveTargetName', 'previewTargetName', 'cleanTargetName'], Schema.optionalKey(Schema.NonEmptyString)))) {}
+class Options extends Schema.Opaque<Options>()(Schema.Struct(Struct.Record(['outputPath'], Schema.optionalKey(Schema.NonEmptyString)))) {}
 
 const Reply = Schema.Struct({
     page: Schema.String,

@@ -39,10 +39,6 @@ class Options extends Schema.Opaque<Options>()(
         oxlintConfig: Schema.optionalKey(Schema.NonEmptyString),
         knipConfig: Schema.optionalKey(Schema.NonEmptyString),
         supported: Schema.Record(Schema.String, Schema.Struct({ package: Schema.String, file: Schema.String, path: Schema.Array(Schema.String) })).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
-        ...Struct.Record(
-            ['buildTargetName', 'checkTargetName', 'fixTargetName', 'packTargetName', 'typegenTargetName', 'attachTargetName', 'cleanTargetName', 'checkTypescriptTargetName', 'checkJscpdTargetName', 'upgradeTargetName', 'upgradePnpmTargetName', 'upgradeNpmTargetName', 'upgradeYarnTargetName', 'upgradeBunTargetName'],
-            Schema.optionalKey(Schema.NonEmptyString),
-        ),
     }),
 ) {}
 

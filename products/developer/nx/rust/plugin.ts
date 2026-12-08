@@ -39,14 +39,7 @@ const CONFIGS = {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Options extends Schema.Opaque<Options>()(
-    Schema.Struct(
-        Struct.Record(
-            ['buildTargetName', 'checkTargetName', 'fixTargetName', 'testTargetName', 'packTargetName', 'installTargetName', 'cleanTargetName', 'attachTargetName', 'checkRustTargetName', 'fixRustTargetName', 'upgradeTargetName', 'upgradeCargoTargetName', 'moduleFilesEnvPrefix'],
-            Schema.optionalKey(Schema.NonEmptyString),
-        ),
-    ),
-) {}
+class Options extends Schema.Opaque<Options>()(Schema.Struct(Struct.Record(['moduleFilesEnvPrefix'], Schema.optionalKey(Schema.NonEmptyString)))) {}
 
 const OptionalStrings = Schema.Array(Schema.String).pipe(Schema.optionalKey);
 

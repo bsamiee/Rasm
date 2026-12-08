@@ -8,7 +8,7 @@ import { Array, Cause, Effect, FileSystem, Option, Record, Result, Schema, Struc
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Options extends Schema.Opaque<Options>()(Schema.Struct(Struct.Record(['outputPath', 'testTargetName', 'benchTargetName', 'cleanTargetName'], Schema.optionalKey(Schema.NonEmptyString)))) {}
+class Options extends Schema.Opaque<Options>()(Schema.Struct(Struct.Record(['outputPath'], Schema.optionalKey(Schema.NonEmptyString)))) {}
 
 const Reply = Schema.Struct({
     suite: Schema.OptionFromOptionalKey(

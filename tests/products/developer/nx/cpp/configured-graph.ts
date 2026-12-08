@@ -6,7 +6,7 @@ import { Record } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const configuredGraph = (workspace: Workspace, options?: Readonly<Record<string, unknown>>, configureTarget = 'configure') =>
+const configuredGraph = (workspace: Workspace, options?: Parameters<NonNullable<typeof cpp.createNodes>[1]>[1], configureTarget = 'configure') =>
     workspace
         .graph(cpp, options)
         .then((graph: ProjectGraph) => Promise.all(Record.keys(Record.filter(graph.nodes, ({ data }) => data.targets?.[configureTarget] !== undefined)).map((project) => workspace.execute(cmake, { graph, project, target: configureTarget }))))

@@ -43,7 +43,7 @@ const configInputs = Effect.fnUntraced(function* ({
     const [{ walkTsconfigExtendsChain }, { getRootTsConfigFileName }] = yield* Effect.all([Effect.promise(() => import('@nx/js/internal')), Effect.promise(() => import('nx/src/plugins/js/utils/typescript'))]);
     const probes = folders.filter(paths.isWorkspacePath).map((folder) =>
         Array.span(
-            [folder, ...paths.ancestors(folder)].map((at) => posix.join(at, 'tsconfig.json')),
+            paths.ancestorsOrSelf(folder).map((at) => posix.join(at, 'tsconfig.json')),
             (at) => !existsSync(join(workspaceRoot, at)),
         ),
     );

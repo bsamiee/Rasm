@@ -19,7 +19,7 @@ const plugin = createPlugin({
     glob: `**/${Manifest.file}`,
     options: Schema.Struct({
         outputPath: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('{projectRoot}'))),
-        ...Struct.Record(['credential', 'publisher', 'packTargetName', 'installTargetName', 'deployTargetName', 'dryRunTargetName', 'attachTargetName', 'cleanTargetName'], Schema.optionalKey(Schema.NonEmptyString)),
+        ...Struct.Record(['credential', 'publisher'], Schema.optionalKey(Schema.NonEmptyString)),
     }),
     technology: 'chrome',
     versionActions: true,

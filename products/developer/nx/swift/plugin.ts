@@ -55,9 +55,7 @@ const SPARKLE_CREDENTIALS = ['SPARKLE_ED_PRIVATE_KEY', 'SPARKLE_FEED_BUCKET', 'R
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Options extends Schema.Opaque<Options>()(
-    Schema.Struct(Struct.Record(['outputPath', 'exportOptions', 'buildTargetName', 'checkTargetName', 'fixTargetName', 'testTargetName', 'packTargetName', 'installTargetName', 'cleanTargetName', 'upgradeTargetName', 'attachTargetName'], Schema.optionalKey(Schema.NonEmptyString))),
-) {}
+class Options extends Schema.Opaque<Options>()(Schema.Struct(Struct.Record(['outputPath', 'exportOptions'], Schema.optionalKey(Schema.NonEmptyString)))) {}
 
 const Strings = Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])));
 const PackageFiles = Schema.fromJsonString(Schema.Struct({ files: Strings }));
@@ -159,8 +157,6 @@ const BuildFilesMetadata = Schema.Struct({
 const workspacePath = (at: string) => join('{workspaceRoot}', escapeGlob(at));
 
 const isPackagePath = (at: string) => extname(at) !== '.xcodeproj';
-
-const selfAndAncestors = (at: string): readonly string[] => [at, ...paths.ancestors(at)];
 
 // --- [SWIFT_PACKAGES]
 
@@ -518,7 +514,7 @@ const base = createPlugin({
                                             target: {
                                                 executor: runExecutor,
                                                 cache: true,
-                                                inputs: [...bins.inputs, ...reached.flatMap((node) => node.inputs), ...selfAndAncestors(target.at).map((at) => workspacePath(join(at, '.clang-tidy'))), { runtime: 'clang-tidy --version' }],
+                                                inputs: [...bins.inputs, ...reached.flatMap((node) => node.inputs), ...paths.ancestorsOrSelf(target.at).map((at) => workspacePath(join(at, '.clang-tidy'))), { runtime: 'clang-tidy --version' }],
                                                 options: lint(),
                                             },
                                         },
@@ -815,7 +811,7 @@ const base = createPlugin({
                               stated
                                   .filter(Predicate.isString)
                                   .filter((input) => !input.startsWith('!'))
-                                  .flatMap(selfAndAncestors),
+                                  .flatMap(paths.ancestorsOrSelf),
                           );
                           return rows.some(({ target }) => target.inputs !== undefined) ? [...Array.dedupe(stated.filter((input) => !(Predicate.isString(input) && input.startsWith('!') && held.has(input.slice(1).replace(/\/\*\*\/\*$/u, ''))))), ...(verb === 'nx-release-publish' ? [] : [SWIFT_RUNTIME])] : undefined;
                       });
@@ -920,7 +916,7 @@ const plugin: typeof base = {
                     ).flat(),
                 ).flat();
                 return list.flatMap(({ source, at }) =>
-                    Array.dedupe(outputs.filter(({ name, output, covering }) => name !== source && (Glob.match(covering, at) || selfAndAncestors(output).includes(at))).map(Struct.get('name'))).map((target): RawProjectGraphDependency => ({ source, target, type: DependencyType.implicit })),
+                    Array.dedupe(outputs.filter(({ name, output, covering }) => name !== source && (Glob.match(covering, at) || paths.ancestorsOrSelf(output).includes(at))).map(Struct.get('name'))).map((target): RawProjectGraphDependency => ({ source, target, type: DependencyType.implicit })),
                 );
             },
         });

@@ -55,6 +55,8 @@ import type { runtime } from '#/runtime';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type TargetNames = Readonly<Partial<Record<`${string}TargetName`, string>>>;
+
 type MaybeAsync<A> = A | Promise<A> | Effect.Effect<A, Error | readonly Error[], runtime['Services']>;
 
 type CleanCommand = Array.NonEmptyReadonlyArray<string> | { readonly command: Array.NonEmptyReadonlyArray<string>; readonly cwd?: string; readonly env?: Record.ReadonlyRecord<string, string> };
@@ -132,6 +134,8 @@ const PLATFORM_INPUT = { runtime: 'node -p process.platform+process.arch' } as c
 class ProjectName extends Schema.Opaque<ProjectName>()(Schema.Struct({ name: Schema.NonEmptyString })) {}
 
 const PackageName = Schema.Union([Schema.Struct({ nx: ProjectName }), ProjectName]);
+
+const TargetOverrides = Schema.Record(Schema.String, Schema.NonEmptyString);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -276,13 +280,13 @@ const createPlugin = <Options, Encoded>(
         };
         readonly nodes: (missed: Array.NonEmptyReadonlyArray<string>, context: PluginContext<Options>) => MaybeAsync<(file: string) => MaybeAsync<NodeResult | undefined>>;
     },
-): NxPlugin<Encoded> => {
-    const decodeOptions = (raw: unknown) => Result.getOrThrow(Schema.decodeUnknownResult(spec.options)(raw ?? {}));
+): NxPlugin<Encoded & TargetNames> => {
+    const decodeOptions = (raw: unknown) => Result.getOrThrow(Schema.decodeUnknownResult(TargetOverrides)(Record.filter(Predicate.isObject(raw) ? raw : {}, (_, key) => key.endsWith('TargetName'))).pipe(Result.flatMap(() => Schema.decodeUnknownResult(spec.options)(raw ?? {}))));
     const pluginName = spec.name ?? (spec.module === undefined ? '' : paths.readPackageManifest(spec.module).name);
     const versionActions = spec.versionActions === true ? `${pluginName}/version-actions` : spec.versionActions;
     const links = new Map<string, Map<string, readonly RawProjectGraphDependency[]>>();
 
-    const createDependencies: CreateDependencies<Encoded> | undefined =
+    const createDependencies: CreateDependencies<Encoded & TargetNames> | undefined =
         spec.dependencies === true
             ? (_, context: CreateDependenciesContext) => {
                   const names = createProjectRootMappingsFromProjectConfigurations(context.projects);
@@ -299,8 +303,8 @@ const createPlugin = <Options, Encoded>(
               }
             : undefined;
 
-    const preTasksExecution: PreTasksExecution<Encoded> | undefined = spec.hooks?.preTasksExecution === undefined ? undefined : (raw, context) => Effect.runPromise(settle(spec.hooks?.preTasksExecution?.(decodeOptions(raw), context)));
-    const postTasksExecution: PostTasksExecution<Encoded> | undefined = spec.hooks?.postTasksExecution === undefined ? undefined : (raw, context) => Effect.runPromise(settle(spec.hooks?.postTasksExecution?.(decodeOptions(raw), context)));
+    const preTasksExecution: PreTasksExecution<Encoded & TargetNames> | undefined = spec.hooks?.preTasksExecution === undefined ? undefined : (raw, context) => Effect.runPromise(settle(spec.hooks?.preTasksExecution?.(decodeOptions(raw), context)));
+    const postTasksExecution: PostTasksExecution<Encoded & TargetNames> | undefined = spec.hooks?.postTasksExecution === undefined ? undefined : (raw, context) => Effect.runPromise(settle(spec.hooks?.postTasksExecution?.(decodeOptions(raw), context)));
 
     return {
         name: pluginName,
@@ -336,7 +340,7 @@ const createPlugin = <Options, Encoded>(
                         join(workspaceDataDirectoryForWorkspace(workspaceRoot), `${pluginName.replace(/^@/u, '').replaceAll('/', '-')}.hash`),
                     );
                     const envGeneration = getDaemonClientEnvGeneration();
-                    const keyFor = (file: string) => hashObject({ file, options, workspaceRoot });
+                    const keyFor = (file: string) => hashObject({ file, options: raw ?? {}, workspaceRoot });
                     const candidates = current ? files.flatMap((file) => Array.fromNullishOr((cache.get(keyFor(file)) ?? []).find((row) => row.code === digest.code)).map((entry) => ({ file, entry }))) : [];
                     const stamps = yield* computeStamps(workspaceRoot, candidates.map(Struct.get('entry')));
                     const hits = new Map(candidates.flatMap(({ file, entry }, index) => (entry.stamp === stamps[index] ? [[file, entry] as const] : [])));
@@ -386,7 +390,7 @@ const createPlugin = <Options, Encoded>(
                         exec: () => readExec(context),
                         executor: (name) => `${pluginName}:${name}`,
                         nxExecutor: (name) => `${paths.library.name}:${name}`,
-                        targetName: (verb, tool) => resolveTargetName(options, verb, tool),
+                        targetName: (verb, tool) => resolveTargetName(raw, verb, tool),
                         isProject,
                         input: (root) => ('production' in getNamedInputs(resolve(workspaceRoot, root), context) ? 'production' : 'default'),
                         relativize: (absolutePath) => paths.relativize(workspaceRoot, absolutePath),
@@ -425,7 +429,7 @@ const createPlugin = <Options, Encoded>(
                                     ...(row.technology !== undefined && row.technology !== null && { technologies: [row.technology] }),
                                     ...base.metadata,
                                 };
-                                return { project: `${file}\0${root}`, name: row.name ?? resolveTargetName(options, row.verb, row.tool), target: { ...base, ...(Struct.keys(metadata).length > 0 && { metadata }) }, release: row.release === true, suppressed: row.technology === null };
+                                return { project: `${file}\0${root}`, name: row.name ?? resolveTargetName(raw, row.verb, row.tool), target: { ...base, ...(Struct.keys(metadata).length > 0 && { metadata }) }, release: row.release === true, suppressed: row.technology === null };
                             }),
                         ),
                     );
@@ -491,9 +495,9 @@ const createPlugin = <Options, Encoded>(
                             const combined = Record.union(
                                 declared,
                                 {
-                                    ...(releaseTargets.length > 0 && { [resolveTargetName(options, 'attach')]: { executor: `${paths.library.name}:attach`, dependsOn: withSpread(releaseTargets), inputs: ['...', { dependentTasksOutputFiles: '**/*' }], configurations: { release: {} } } }),
+                                    ...(releaseTargets.length > 0 && { [resolveTargetName(raw, 'attach')]: { executor: `${paths.library.name}:attach`, dependsOn: withSpread(releaseTargets), inputs: ['...', { dependentTasksOutputFiles: '**/*' }], configurations: { release: {} } } }),
                                     ...((Record.values(declared).some(({ outputs }) => outputs !== undefined && outputs.length > 0) || clean !== undefined) && {
-                                        [resolveTargetName(options, 'clean')]: spreadTarget({
+                                        [resolveTargetName(raw, 'clean')]: spreadTarget({
                                             executor: `${paths.library.name}:clean`,
                                             ...(cleaned.dependsOn !== undefined && { dependsOn: cleaned.dependsOn }),
                                             ...(cleaned.parallelism !== undefined && { parallelism: cleaned.parallelism }),
@@ -579,7 +583,7 @@ const createPlugin = <Options, Encoded>(
                                             onEmpty: () => [],
                                             onNonEmpty: (items) => [
                                                 [
-                                                    resolveTargetName(options, verb),
+                                                    resolveTargetName(raw, verb),
                                                     {
                                                         executor: 'nx:noop',
                                                         dependsOn: selective ? ['...', ...items.map(([target]) => ({ target, params: 'forward' as const }))] : [{ target: `${verb}--*`, params: 'forward' }],
@@ -641,7 +645,7 @@ const createPlugin = <Options, Encoded>(
                     const results: CreateNodesResultArray = [...hitResults, ...evaluated.map(({ file, entry }) => [file, entry.result] as const)];
                     return Array.isReadonlyArrayNonEmpty(errors) ? yield* Effect.die(new AggregateCreateNodesError(errors, results)) : results;
                 }).pipe(Effect.runPromise),
-        ] satisfies CreateNodes<Encoded>,
+        ] satisfies CreateNodes<Encoded & TargetNames>,
         ...(createDependencies !== undefined && { createDependencies }),
         ...(preTasksExecution !== undefined && { preTasksExecution }),
         ...(postTasksExecution !== undefined && { postTasksExecution }),

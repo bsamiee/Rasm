@@ -3,7 +3,7 @@ import { execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { escapeGlob, readJsonFile, type TargetConfiguration } from '@nx/devkit';
 import { createPlugin } from '@rasm/nx/plugin';
-import { Array, Cause, Config, Console, Effect, Match, Option, Order, Predicate, Record, Schema, String, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Config, Console, Effect, Match, Option, Order, Predicate, Record, Schema, String, UndefinedOr } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -16,7 +16,7 @@ const PackageName = Schema.Union([Schema.Struct({ nx: ProjectName }), ProjectNam
 const ProjectTargets = Schema.Struct({ targets: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)) });
 const PackageTargets = Schema.Struct({ nx: Schema.optionalKey(ProjectTargets) });
 
-class Options extends Schema.Opaque<Options>()(Schema.Struct(Struct.Record(['checkTargetName', 'checkMiseTargetName', 'fixTargetName', 'cleanTargetName', 'upgradeTargetName', 'upgradeMiseTargetName', 'upgradeJactionlintTargetName'], Schema.optionalKey(Schema.NonEmptyString)))) {}
+class Options extends Schema.Opaque<Options>()(Schema.Struct({ cleanTargetName: Schema.optionalKey(Schema.NonEmptyString) })) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -12,7 +12,7 @@ const RUN_CONFIGURATIONS = { release: { args: '--production' }, converged: { arg
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Options extends Schema.Opaque<Options>()(Schema.Struct(Struct.Record(['codegenTargetName', 'installTargetName', 'deployTargetName', 'dryRunTargetName', 'cleanTargetName', 'upgradeTargetName', 'upgradePulumiTargetName', 'buildTargetName'], Schema.optionalKey(Schema.NonEmptyString)))) {}
+class Options extends Schema.Opaque<Options>()(Schema.Struct({})) {}
 
 const ProjectTargets = Schema.Struct({
     targets: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),

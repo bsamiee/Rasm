@@ -32,6 +32,8 @@ const ancestors = (at: string): readonly string[] =>
         return parent === path ? Option.none() : Option.some([parent, parent] as const);
     });
 
+const ancestorsOrSelf = (at: string): readonly string[] => [at, ...ancestors(at)];
+
 const relativize = (workspaceRoot: string, absolutePath: string): string => normalizePath(relative(workspaceRoot, absolutePath)) || '.';
 
 const readPackageManifest = (moduleUrl: string): PackageManifest =>
@@ -53,6 +55,7 @@ const paths = {
     isWorkspacePath,
     normalizeRoot,
     ancestors,
+    ancestorsOrSelf,
     relativize,
     readPackageManifest,
 } as const;

@@ -58,7 +58,6 @@ const plugin = createPlugin({
         memory: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
         disk: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
         tag: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('docker'))),
-        ...Struct.Record(['installTargetName', 'cleanTargetName', 'upgradeDockerTargetName', 'upgradeTargetName'], Schema.optionalKey(Schema.NonEmptyString)),
     }),
     nodes: (_missed, context) => {
         const lockfile = getLockFileName(detectPackageManager(context.workspaceRoot));

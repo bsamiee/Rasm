@@ -23,7 +23,7 @@ const CASES = `{${Record.keys(MODES).join(',')}}_*.py`;
 
 class Options extends Schema.Opaque<Options>()(
     Schema.Struct({
-        ...Struct.Record(['wheelStore', 'testSupport', 'artifactsPath', 'packTargetName', 'checkTargetName', 'installTargetName', 'testHostTargetName', 'benchTargetName', 'cleanTargetName', 'attachTargetName'], Schema.optionalKey(Schema.NonEmptyString)),
+        ...Struct.Record(['wheelStore', 'testSupport', 'artifactsPath'], Schema.optionalKey(Schema.NonEmptyString)),
         ...Record.map({ outputPath: '{projectRoot}', storeUrl: Manifest.store, credential: 'BLENDER_EXTENSIONS_TOKEN', testsRoot: 'tests' }, (fallback) => Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed(fallback)))),
         suites: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyString).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
     }),
@@ -98,7 +98,7 @@ const plugin = createPlugin({
             const declared = yield* Manifest.parse(yield* fs.readFileString(join(workspaceRoot, file)), file);
             const isProbe = Array.isReadonlyArrayNonEmpty(cases.get(root) ?? []);
             const projectName = names.get(root) ?? declared.id;
-            const ownerOf = (dir: string) => members.get(dir) ?? [dir, ...paths.ancestors(dir)].find((each) => roots.includes(each));
+            const ownerOf = (dir: string) => members.get(dir) ?? paths.ancestorsOrSelf(dir).find((each) => roots.includes(each));
             const owner = ownerOf(root);
             const ownerRef = `directory:${escapeGlob(root)}`;
             const packTarget = targetName('pack');

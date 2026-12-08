@@ -23,14 +23,7 @@ const TYPE_CHECKERS = new Set(['mypy', 'ty', 'refurb']);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Options extends Schema.Opaque<Options>()(
-    Schema.Struct(
-        Struct.Record(
-            ['outputPath', 'environmentPath', 'benchmarkPath', 'buildTargetName', 'checkTargetName', 'checkPythonTargetName', 'testTargetName', 'benchTargetName', 'installTargetName', 'upgradeTargetName', 'upgradeUvTargetName', 'upgradePixiTargetName', 'attachTargetName', 'cleanTargetName'],
-            Schema.optionalKey(Schema.NonEmptyString),
-        ),
-    ),
-) {}
+class Options extends Schema.Opaque<Options>()(Schema.Struct(Struct.Record(['outputPath', 'environmentPath', 'benchmarkPath'], Schema.optionalKey(Schema.NonEmptyString)))) {}
 
 class ProjectManifest extends Schema.Opaque<ProjectManifest>()(
     Schema.Struct({
@@ -71,8 +64,6 @@ class Metadata extends Schema.Opaque<Metadata>()(
 const MetadataJson = Schema.fromJsonString(Metadata);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const selfAndAncestors = (at: string): readonly string[] => [at, ...paths.ancestors(at)];
 
 const outermostRoots = (roots: readonly string[]) => {
     const distinct = new Set(roots);
@@ -168,7 +159,7 @@ const plugin = createPlugin({
                     escapeGlob(lock),
                     '**/uv.lock',
                     ...watch,
-                    ...[...Array.cartesianWith(Array.dedupe([...roots, ...Record.values(locals)].flatMap(selfAndAncestors)), Record.keys(PYTEST), posix.join), ...Array.cartesianWith(roots, ['project.json', 'package.json', BLENDER_MANIFEST, '__init__.py'], posix.join)].map(escapeGlob),
+                    ...[...Array.cartesianWith(Array.dedupe([...roots, ...Record.values(locals)].flatMap(paths.ancestorsOrSelf)), Record.keys(PYTEST), posix.join), ...Array.cartesianWith(roots, ['project.json', 'package.json', BLENDER_MANIFEST, '__init__.py'], posix.join)].map(escapeGlob),
                 ];
                 const files = new Set((yield* context.glob(sources)).flat());
                 const projects = Array.dedupeWith([...members, { name: basename(metadata.workspace.path), id: metadata.workspace.id, root, named: !files.has(posix.join(root, 'project.json')) && !files.has(posix.join(root, 'package.json')) }], (self, that) => self.root === that.root);
@@ -196,7 +187,7 @@ const plugin = createPlugin({
                 const owned = new Set([...Record.keys(locals), ...Record.values(resolution).flatMap(({ dependency_groups = [], optional_dependencies = [] }) => [...dependency_groups, ...optional_dependencies].map(Struct.get('id')))]);
                 const reachDeclared = buildDependencyGraph(resolution, (id) => owned.has(id));
                 const shared = projects.filter((member) => member.root === root).flatMap((member) => resolution[member.id]?.dependency_groups ?? []);
-                const leafRoots = members.map(Struct.get('root')).filter((at) => !projects.some((other) => other.root !== at && selfAndAncestors(other.root).includes(at)));
+                const leafRoots = members.map(Struct.get('root')).filter((at) => !projects.some((other) => other.root !== at && paths.ancestorsOrSelf(other.root).includes(at)));
                 const manifestInputs = tables
                     .keys()
                     .filter((at) => posix.basename(at) === MANIFEST)
@@ -211,7 +202,7 @@ const plugin = createPlugin({
                     members: projects.map((member) => {
                         const { dependency_groups: own = [], source, version = '*' } = { ...resolution[member.id] };
                         const owner = member.root === root;
-                        const ancestors = selfAndAncestors(member.root);
+                        const ancestors = paths.ancestorsOrSelf(member.root);
                         const entryIds = [member.id, ...(owner ? members.map(Struct.get('id')) : [])].flatMap(extras);
                         const declaredClosure = reachDeclared(entryIds);
                         const patterns = Array.findFirst(Array.cartesian(ancestors, Record.toEntries(PYTEST)), ([at, [file, keys]]) => Schema.decodeUnknownOption(Settings)(read(posix.join(at, file), keys))).pipe(
@@ -229,7 +220,7 @@ const plugin = createPlugin({
                         const base = files.has(posix.join(member.root, '__init__.py')) ? posix.dirname(member.root) : member.root;
                         const folder = outputPath ?? posix.join(root, 'dist');
                         const distribution = `${member.name.replaceAll('-', '_')}-${version}`;
-                        const exclusions = [folder, ...Array.fromNullishOr(environmentPath)].filter((at) => selfAndAncestors(at).includes(member.root)).map((at) => `!${input(at, '**', '*')}`);
+                        const exclusions = [folder, ...Array.fromNullishOr(environmentPath)].filter((at) => paths.ancestorsOrSelf(at).includes(member.root)).map((at) => `!${input(at, '**', '*')}`);
                         const projectFiles = [posix.join('{projectRoot}', '**', '*'), ...exclusions];
                         const settingInputs = ['.python-version', '.python-versions', 'uv.toml'].map((file) => input(root, file));
                         const pixiInputs = reach(entryIds)
@@ -327,7 +318,7 @@ const plugin = createPlugin({
                                         ...exclusions,
                                         ...nestedExclusions.map((at) => `!${input(at, '**', '*')}`),
                                         ...Array.cartesianWith(
-                                            Array.dedupe([cwd, ...folders].flatMap(selfAndAncestors)).filter((at) => !otherRoots.has(at)),
+                                            Array.dedupe([cwd, ...folders].flatMap(paths.ancestorsOrSelf)).filter((at) => !otherRoots.has(at)),
                                             configs,
                                             input,
                                         ),

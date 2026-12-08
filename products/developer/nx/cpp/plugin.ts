@@ -17,14 +17,7 @@ const PLATFORMS: Record.ReadonlyRecord<string, NodeJS.Platform> = { Darwin: 'dar
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Options extends Schema.Opaque<Options>()(
-    Schema.Struct(
-        Struct.Record(
-            ['outputPath', 'configureTargetName', 'buildTargetName', 'checkTargetName', 'checkCppTargetName', 'checkClangTidyTargetName', 'fixTargetName', 'testTargetName', 'packTargetName', 'installTargetName', 'upgradeTargetName', 'upgradeVcpkgTargetName', 'cleanTargetName', 'attachTargetName'],
-            Schema.optionalKey(Schema.NonEmptyString),
-        ),
-    ),
-) {}
+class Options extends Schema.Opaque<Options>()(Schema.Struct(Struct.Record(['outputPath'], Schema.optionalKey(Schema.NonEmptyString)))) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

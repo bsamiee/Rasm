@@ -160,7 +160,7 @@ describe('pulumi upgrade', () => {
             .graph({
                 createNodes: [
                     '{nx.json,**/package.json,**/Dockerfile,**/Dockerfile.*}',
-                    async (files, options: Record.ReadonlyRecord<string, unknown> | undefined, context) => [
+                    async (files, options: undefined, context) => [
                         ...(await (pulumi.createNodes?.[1](
                             files.filter((file) => file.endsWith('package.json')),
                             options,

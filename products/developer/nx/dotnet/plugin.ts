@@ -23,27 +23,7 @@ const CONFIG_GLOB = '**/{*.props,*.targets,global.json,nuget.config,NuGet.config
 
 class Options extends Schema.Opaque<Options>()(
     Schema.Struct({
-        ...Struct.Record(
-            [
-                'buildTargetName',
-                'checkTargetName',
-                'fixTargetName',
-                'testTargetName',
-                'testHostTargetName',
-                'benchTargetName',
-                'packTargetName',
-                'installTargetName',
-                'cleanTargetName',
-                'attachTargetName',
-                'checkDotnetTargetName',
-                'upgradeTargetName',
-                'upgradeDotnetTargetName',
-                'formatTempDir',
-                'yakOutputPath',
-                'yakSource',
-            ],
-            Schema.optionalKey(Schema.NonEmptyString),
-        ),
+        ...Struct.Record(['formatTempDir', 'yakOutputPath', 'yakSource'], Schema.optionalKey(Schema.NonEmptyString)),
         ...Record.map({ yakCredential: 'YAK_TOKEN', nugetCredential: 'NUGET_API_KEY' }, (fallback) => Schema.NonEmptyString.check(Schema.isPattern(/^[A-Za-z_][A-Za-z0-9_]*$/u)).pipe(Schema.withDecodingDefaultKey(Effect.succeed(fallback)))),
     }),
 ) {}

@@ -2,7 +2,7 @@ import { join, posix } from 'node:path';
 import { escapeGlob } from '@nx/devkit';
 import { paths } from '@rasm/nx/paths';
 import { createPlugin } from '@rasm/nx/plugin';
-import { Cause, Effect, FileSystem, Option, Schema, Struct } from 'effect';
+import { Cause, Effect, FileSystem, Option, Schema } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -10,7 +10,6 @@ const PluginManifest = Schema.fromJsonString(Schema.Struct({ name: Schema.NonEmp
 const Options = Schema.Struct({
     outputPath: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('{projectRoot}'))),
     marketplace: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('.claude-plugin/marketplace.json'))),
-    ...Struct.Record(['packTargetName', 'installTargetName', 'cleanTargetName', 'attachTargetName'], Schema.optionalKey(Schema.NonEmptyString)),
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

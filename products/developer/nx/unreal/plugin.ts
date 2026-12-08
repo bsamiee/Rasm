@@ -24,7 +24,6 @@ const Descriptor = Data.taggedEnum<Descriptor>();
 class Options extends Schema.Opaque<Options>()(
     Schema.Struct({
         outputPath: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('{projectRoot}/Saved'))),
-        ...Struct.Record(['buildTargetName', 'typegenTargetName', 'checkTargetName', 'testTargetName', 'packTargetName', 'installTargetName', 'cleanTargetName', 'attachTargetName'], Schema.optionalKey(Schema.NonEmptyString)),
     }),
 ) {}
 
