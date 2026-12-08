@@ -1,4 +1,3 @@
-import type { Buffer } from 'node:buffer';
 import { type Client, type Deserializer, type DeserializerConfig, type RuleRegistry, type SchemaInfo, SerdeType, type Serializer, type SerializerConfig, SubjectNameStrategyType } from '@confluentinc/schemaregistry';
 import { Cache, Effect, Formatter, Match, Option, Result, Schema, type SchemaAST, SchemaGetter, SchemaIssue, Struct } from 'effect';
 import { SchemaRegistry } from '#/client';
@@ -70,7 +69,8 @@ const codec = Effect.fnUntraced(function* <A, RD, RE, O extends ConfluentSerde>(
             });
             return { payload: yield* call(topic, () => selected.serialize(topic, encoded, headers)), headers };
         }),
-        decode: (topic: string, payload: Buffer, headers?: Record<string, unknown>) => call(topic, () => deserializer.deserialize(topic, payload, headers)).pipe(Effect.flatMap((decoded) => Effect.mapError(Schema.decodeUnknownEffect(message)(decoded, options.parseOptions), SchemaRegistryError.fromForeign(topic)))),
+        decode: (topic: string, payload: Parameters<Deserializer['deserialize']>[1], headers?: Record<string, unknown>) =>
+            call(topic, () => deserializer.deserialize(topic, payload, headers)).pipe(Effect.flatMap((decoded) => Effect.mapError(Schema.decodeUnknownEffect(message)(decoded, options.parseOptions), SchemaRegistryError.fromForeign(topic)))),
     };
 });
 
