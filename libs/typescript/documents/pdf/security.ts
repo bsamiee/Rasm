@@ -1,11 +1,14 @@
-import { PDF, PermissionDeniedError, type ProtectionOptions, type RemoveProtectionOptions } from '@libpdf/core';
+import type { PDF, ProtectionOptions, RemoveProtectionOptions } from '@libpdf/core';
 import { Effect } from 'effect';
 import { PdfError } from '#/errors';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const libpdf = Effect.tryPromise({ try: () => import('@libpdf/core'), catch: PdfError.of({ _tag: 'Unavailable' }, '@libpdf/core') });
+
 const load = (bytes: Uint8Array, password?: string): Effect.Effect<PDF, PdfError> =>
-    Effect.tryPromise({ try: () => PDF.load(bytes, password === undefined ? {} : { credentials: password }), catch: PdfError.of({ _tag: 'Malformed' }, 'document') }).pipe(
+    libpdf.pipe(
+        Effect.flatMap((engine) => Effect.tryPromise({ try: () => engine.PDF.load(bytes, password === undefined ? {} : { credentials: password }), catch: PdfError.of({ _tag: 'Malformed' }, 'document') })),
         Effect.filterOrFail(
             (document) => !document.isEncrypted || document.isAuthenticated,
             () => PdfError.of({ _tag: password === undefined ? 'PasswordRequired' : 'PasswordRejected' }, 'document')(),
@@ -23,6 +26,7 @@ const Security = {
         return yield* write(document);
     }),
     unprotect: Effect.fn('Security.unprotect')(function* (bytes: Uint8Array, password: string, options?: RemoveProtectionOptions) {
+        const { PermissionDeniedError } = yield* libpdf;
         const document = yield* load(bytes, password);
         yield* Effect.try({
             try: () => document.removeProtection(options),

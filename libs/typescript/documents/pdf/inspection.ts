@@ -1,6 +1,6 @@
 import { Box } from '@rasm/vector/box';
-import { Array, Data, Effect, Filter, Match, Option, Order, Predicate, Schema, String } from 'effect';
-import { type BlendMode, ColorSpace, Device, type Image, Matrix, Page, PDFAnnotation, type PDFDocument, type PDFObject, type PDFPage, Rect } from 'mupdf';
+import { Array, Data, Effect, Filter, Match, Option, Order, Predicate, Record, Schema, String, Struct } from 'effect';
+import type { BlendMode, ColorSpace, ColorSpaceType, Image, Matrix, PDFAnnotationType, PDFDocument, PDFObject, PDFPage, Rect } from 'mupdf';
 import { Document } from '#/document';
 import { PdfError } from '#/errors';
 
@@ -19,14 +19,66 @@ const SUBSET = /^[A-Z]{6}\+/u;
 const POINTS_PER_INCH = 72;
 const UNIT: Rect = [0, 0, 1, 1];
 const PROGRAMS = [['CharProcs'], ['FontDescriptor', 'FontFile'], ['FontDescriptor', 'FontFile2'], ['FontDescriptor', 'FontFile3']] as const;
-const DEVICE = new Set([ColorSpace.DeviceGray, ColorSpace.DeviceRGB, ColorSpace.DeviceCMYK].map(({ pointer }) => pointer));
+const DEVICE = {
+    Gray: ({ DeviceGray }) => DeviceGray,
+    RGB: ({ DeviceRGB }) => DeviceRGB,
+    CMYK: ({ DeviceCMYK }) => DeviceCMYK,
+} satisfies Partial<Record<ColorSpaceType, (spaces: typeof ColorSpace) => ColorSpace>>;
+const BLENDS = {
+    Normal: true,
+    Multiply: true,
+    Screen: true,
+    Overlay: true,
+    Darken: true,
+    Lighten: true,
+    ColorDodge: true,
+    ColorBurn: true,
+    HardLight: true,
+    SoftLight: true,
+    Difference: true,
+    Exclusion: true,
+    Hue: true,
+    Saturation: true,
+    Color: true,
+    Luminosity: true,
+} as const satisfies Record<BlendMode, true>;
+const ANNOTATIONS = {
+    Text: true,
+    Link: true,
+    FreeText: true,
+    Line: true,
+    Square: true,
+    Circle: true,
+    Polygon: true,
+    PolyLine: true,
+    Highlight: true,
+    Underline: true,
+    Squiggly: true,
+    StrikeOut: true,
+    Caret: true,
+    Stamp: true,
+    Ink: true,
+    Popup: true,
+    FileAttachment: true,
+    Sound: true,
+    Movie: true,
+    Screen: true,
+    Widget: true,
+    PrinterMark: true,
+    TrapNet: true,
+    Watermark: true,
+    '3D': true,
+    Redact: true,
+    Projection: true,
+    RichMedia: true,
+} as const satisfies Record<PDFAnnotationType, true>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Mark = Data.taggedEnum<Mark>();
 
 const Space = Schema.TaggedUnion({
-    Device: { model: Schema.Literals(['Gray', 'RGB', 'CMYK']) },
+    Device: { model: Schema.Literals(Struct.keys(DEVICE)) },
     CIEBased: { model: Schema.Literals(['Gray', 'RGB', 'CMYK', 'Lab']) },
     Indexed: {},
     Separation: {},
@@ -37,15 +89,13 @@ const Subtype = Schema.Literals(['Type1', 'MMType1', 'TrueType', 'Type3', 'CIDFo
 
 const OverprintMode = Schema.Literals([0, 1]);
 
-const Boundary = Schema.Literals(Page.BOXES);
-
 class PageFacts extends Schema.Opaque<PageFacts>()(
     Schema.Struct({
-        boundaries: Schema.Record(Boundary, Box),
-        declared: Schema.ReadonlySet(Boundary),
+        boundaries: Schema.Record(Document.Boundary, Box),
+        declared: Schema.ReadonlySet(Document.Boundary),
         rotation: Schema.Literals([0, 90, 180, 270]),
         label: Schema.String,
-        annotations: Schema.Array(Schema.Struct({ type: Schema.Literals(PDFAnnotation.ANNOT_TYPES), bounds: Box, contents: Schema.Option(Schema.String), author: Schema.Option(Schema.String) })),
+        annotations: Schema.Array(Schema.Struct({ type: Schema.Literals(Struct.keys(ANNOTATIONS)), bounds: Box, contents: Schema.Option(Schema.String), author: Schema.Option(Schema.String) })),
     }),
 ) {}
 
@@ -65,7 +115,7 @@ class Inventory extends Schema.Class<Inventory, { readonly brand: unique symbol 
     ),
     colorSpaces: Schema.Array(Space),
     spots: Schema.ReadonlySet(Schema.String),
-    transparency: Schema.Struct({ softMask: Schema.Boolean, blendModes: Schema.ReadonlySet(Schema.Literals(Device.BLEND_MODES)), alpha: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })) }),
+    transparency: Schema.Struct({ softMask: Schema.Boolean, blendModes: Schema.ReadonlySet(Schema.Literals(Struct.keys(BLENDS))), alpha: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })) }),
     overprint: Schema.Struct({ fill: Schema.Boolean, stroke: Schema.Boolean, modes: Schema.ReadonlySet(OverprintMode) }),
     strokes: Schema.Array(Schema.Struct({ width: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)), bounds: Box })),
     painted: Schema.Option(Box),
@@ -109,19 +159,6 @@ const picture = (image: Image, [a, b, c, d]: Matrix) => ({
     resolution: { x: (image.getWidth() * POINTS_PER_INCH) / Math.hypot(a, b), y: (image.getHeight() * POINTS_PER_INCH) / Math.hypot(c, d) },
 });
 
-const decodeSpace = (colorSpace: ColorSpace | null): Option.Option<typeof Space.Type> =>
-    Option.fromNullishOr(colorSpace).pipe(
-        Option.flatMap((painted) =>
-            Schema.decodeUnknownOption(Space)(
-                Match.value(painted.getType()).pipe(
-                    Match.when('Indexed', () => ({ _tag: 'Indexed' })),
-                    Match.when('Separation', () => (painted.getNumberOfComponents() === 1 ? { _tag: 'Separation' } : { _tag: 'DeviceN', colorants: painted.getNumberOfComponents() })),
-                    Match.orElse((model) => ({ _tag: DEVICE.has(painted.pointer) ? 'Device' : 'CIEBased', model })),
-                ),
-            ),
-        ),
-    );
-
 const colorants = (space: PDFObject): readonly string[] =>
     Option.match(
         Option.liftPredicate(space, (held) => held.isArray()),
@@ -150,7 +187,7 @@ const facts = (page: PDFPage) => {
     const [a, b] = page.getTransform();
     return {
         boundaries: Document.boundaries(page),
-        declared: new Set(Page.BOXES.filter((boundary) => !page.getObject().getInheritable(boundary).isNull())),
+        declared: new Set(Document.Boundary.literals.filter((boundary) => !page.getObject().getInheritable(boundary).isNull())),
         rotation: ((Math.round((Math.atan2(b, a) * 180) / Math.PI) % 360) + 360) % 360,
         label: page.getLabel(),
         annotations: page.getAnnotations().map((annotation) => ({
@@ -172,6 +209,19 @@ const page = Effect.fn('Inspection.page')(function* (document: PDFDocument, inde
 const inventory = Effect.fn('Inspection.inventory')(function* (document: PDFDocument, index: number) {
     const subject = `page ${index + 1}`;
     const engine = PdfError.of({ _tag: 'Engine', engine: 'mupdf' }, subject);
+    const mupdf = yield* Document.mupdf;
+    const decode = (colorSpace: ColorSpace | null): Option.Option<typeof Space.Type> =>
+        Option.fromNullishOr(colorSpace).pipe(
+            Option.flatMap((painted) =>
+                Schema.decodeUnknownOption(Space)(
+                    Match.value(painted.getType()).pipe(
+                        Match.when('Indexed', () => ({ _tag: 'Indexed' })),
+                        Match.when('Separation', () => (painted.getNumberOfComponents() === 1 ? { _tag: 'Separation' } : { _tag: 'DeviceN', colorants: painted.getNumberOfComponents() })),
+                        Match.orElse((model) => ({ _tag: Record.values(DEVICE).some((singleton) => singleton(mupdf.ColorSpace).pointer === painted.pointer) ? 'Device' : 'CIEBased', model })),
+                    ),
+                ),
+            ),
+        );
     const loaded = yield* Document.page(document, index);
     const read = yield* Effect.try({ try: () => facts(loaded), catch: engine });
     const marks: Mark[] = [];
@@ -184,11 +234,11 @@ const inventory = Effect.fn('Inspection.inventory')(function* (document: PDFDocu
             Option.flatMap((clip) =>
                 Array.last(tiles).pipe(
                     Option.getOrElse(() => rect),
-                    Option.liftPredicate(Predicate.not(Rect.isInfinite)),
+                    Option.liftPredicate(Predicate.not(mupdf.Rect.isInfinite)),
                     Option.match({
                         onNone: () => Option.some(clip),
                         onSome: (finite) =>
-                            Option.liftPredicate(finite, Rect.isValid).pipe(
+                            Option.liftPredicate(finite, mupdf.Rect.isValid).pipe(
                                 Option.flatMap((valid) => clip.intersect(box(valid))),
                                 Option.filter((visible) => !visible.isEmpty),
                             ),
@@ -196,7 +246,7 @@ const inventory = Effect.fn('Inspection.inventory')(function* (document: PDFDocu
                 ),
             ),
         );
-    const placement = (ctm: Matrix): Option.Option<Box> => Option.liftPredicate(ctm, (placed) => expansion(placed) > 0).pipe(Option.flatMap((placed) => region(Rect.transform(UNIT, placed))));
+    const placement = (ctm: Matrix): Option.Option<Box> => Option.liftPredicate(ctm, (placed) => expansion(placed) > 0).pipe(Option.flatMap((placed) => region(mupdf.Rect.transform(UNIT, placed))));
     const record = (visible: Option.Option<Box>, mark: (bounds: Box) => Mark) => {
         marks.push(
             ...visible.pipe(
@@ -208,14 +258,14 @@ const inventory = Effect.fn('Inspection.inventory')(function* (document: PDFDocu
     };
     const device = yield* Document.acquire(
         () =>
-            new Device({
-                fillPath: (path, _evenOdd, ctm, colorSpace, _color, alpha) => record(region(path.getBounds(null, ctm)), (bounds) => Mark.Paint({ bounds, space: decodeSpace(colorSpace), alpha, width: Option.none() })),
-                strokePath: (path, state, ctm, colorSpace, _color, alpha) => record(region(path.getBounds(state, ctm)), (bounds) => Mark.Paint({ bounds, space: decodeSpace(colorSpace), alpha, width: Option.some(state.getLineWidth() * expansion(ctm)) })),
-                fillText: (text, ctm, colorSpace, _color, alpha) => record(region(text.getBounds(null, ctm)), (bounds) => Mark.Paint({ bounds, space: decodeSpace(colorSpace), alpha, width: Option.none() })),
-                strokeText: (text, state, ctm, colorSpace, _color, alpha) => record(region(text.getBounds(state, ctm)), (bounds) => Mark.Paint({ bounds, space: decodeSpace(colorSpace), alpha, width: Option.some(state.getLineWidth() * expansion(ctm)) })),
-                fillShade: (shade, ctm, alpha) => record(region(Rect.transform(shade.getBounds(), ctm)), (bounds) => Mark.Paint({ bounds, space: Option.none(), alpha, width: Option.none() })),
-                fillImage: (image, ctm, alpha) => record(placement(ctm), (bounds) => Mark.Image({ bounds, alpha, image: { ...picture(image, ctm), colorSpace: decodeSpace(image.getColorSpace()), mask: false } })),
-                fillImageMask: (image, ctm, colorSpace, _color, alpha) => record(placement(ctm), (bounds) => Mark.Image({ bounds, alpha, image: { ...picture(image, ctm), colorSpace: decodeSpace(colorSpace), mask: true } })),
+            new mupdf.Device({
+                fillPath: (path, _evenOdd, ctm, colorSpace, _color, alpha) => record(region(path.getBounds(null, ctm)), (bounds) => Mark.Paint({ bounds, space: decode(colorSpace), alpha, width: Option.none() })),
+                strokePath: (path, state, ctm, colorSpace, _color, alpha) => record(region(path.getBounds(state, ctm)), (bounds) => Mark.Paint({ bounds, space: decode(colorSpace), alpha, width: Option.some(state.getLineWidth() * expansion(ctm)) })),
+                fillText: (text, ctm, colorSpace, _color, alpha) => record(region(text.getBounds(null, ctm)), (bounds) => Mark.Paint({ bounds, space: decode(colorSpace), alpha, width: Option.none() })),
+                strokeText: (text, state, ctm, colorSpace, _color, alpha) => record(region(text.getBounds(state, ctm)), (bounds) => Mark.Paint({ bounds, space: decode(colorSpace), alpha, width: Option.some(state.getLineWidth() * expansion(ctm)) })),
+                fillShade: (shade, ctm, alpha) => record(region(mupdf.Rect.transform(shade.getBounds(), ctm)), (bounds) => Mark.Paint({ bounds, space: Option.none(), alpha, width: Option.none() })),
+                fillImage: (image, ctm, alpha) => record(placement(ctm), (bounds) => Mark.Image({ bounds, alpha, image: { ...picture(image, ctm), colorSpace: decode(image.getColorSpace()), mask: false } })),
+                fillImageMask: (image, ctm, colorSpace, _color, alpha) => record(placement(ctm), (bounds) => Mark.Image({ bounds, alpha, image: { ...picture(image, ctm), colorSpace: decode(colorSpace), mask: true } })),
                 clipPath: (path, _evenOdd, ctm) => {
                     clips.push(region(path.getBounds(null, ctm)));
                 },
@@ -255,7 +305,7 @@ const inventory = Effect.fn('Inspection.inventory')(function* (document: PDFDocu
     );
     yield* Effect.try({
         try: () => {
-            loaded.runPageContents(device, Matrix.identity);
+            loaded.runPageContents(device, mupdf.Matrix.identity);
             device.close();
         },
         catch: engine,
@@ -320,7 +370,7 @@ const inventory = Effect.fn('Inspection.inventory')(function* (document: PDFDocu
         colorSpaces: Array.dedupe(Array.getSomes([...paints.map(({ space }) => space), ...placed.map(({ image }) => image.colorSpace)])),
         transparency: {
             softMask: marks.some(Mark.$is('Mask')),
-            blendModes: new Set(groups.map(({ blend }) => blend).filter((blend) => blend !== Device.BLEND_NORMAL)),
+            blendModes: new Set(groups.map(({ blend }) => blend).filter((blend) => blend !== mupdf.Device.BLEND_NORMAL)),
             alpha: Array.min([1, ...[...paints, ...placed, ...groups].map(({ alpha }) => alpha)], Order.Number),
         },
         strokes: paints.flatMap(({ width, bounds }) =>

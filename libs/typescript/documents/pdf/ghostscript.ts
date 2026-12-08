@@ -1,4 +1,4 @@
-import { type MainModule, main } from '@u1f992/gs-wasm';
+import type { MainModule } from '@u1f992/gs-wasm';
 import { Effect, Match, MutableRef, Option, Predicate, Record, Result, Schema } from 'effect';
 import { PdfError } from '#/errors';
 
@@ -31,6 +31,7 @@ const run = Effect.fn('Ghostscript.run')(function* ({
     const decoder = { stdout: new TextDecoder(), stderr: new TextDecoder() };
     const log = { stdout: MutableRef.make(''), stderr: MutableRef.make('') };
     const module = MutableRef.make(Option.none<MainModule>());
+    const { main } = yield* Effect.tryPromise({ try: () => import('@u1f992/gs-wasm'), catch: PdfError.of({ _tag: 'Unavailable' }, '@u1f992/gs-wasm') });
     const files = Record.filterMap(parameters, (value) => (Predicate.hasProperty(value, 'file') ? Result.succeed(value.file) : Result.failVoid));
     const switches = Record.collect(parameters, (key, value: Parameter) =>
         Match.value(value).pipe(

@@ -1,6 +1,6 @@
 import { Box } from '@rasm/vector/box';
 import { Array, Cause, Effect, Number, Option, Record, Schema, type Scope, Struct } from 'effect';
-import { Page, PDFDocument, type PDFPage } from 'mupdf';
+import type { PageBox, PDFDocument, PDFPage } from 'mupdf';
 import { PdfError } from '#/errors';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -11,6 +11,7 @@ const MUPDF = {
     appearance: { missing: 'yes', all: 'all' },
     encryption: { keep: 'keep', remove: 'none' },
 } as const;
+const BOXES = { MediaBox: true, CropBox: true, BleedBox: true, TrimBox: true, ArtBox: true } as const satisfies Record<PageBox, true>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -31,13 +32,18 @@ class WriteOptions extends Schema.Opaque<WriteOptions>()(
     }),
 ) {}
 
+const Boundary = Schema.Literals(Struct.keys(BOXES));
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const mupdf = Effect.tryPromise({ try: () => import('mupdf'), catch: PdfError.of({ _tag: 'Unavailable' }, 'mupdf') });
 
 const acquire = <A extends { destroy(): void }>(create: () => A, subject: string): Effect.Effect<A, PdfError, Scope.Scope> => Effect.acquireRelease(Effect.try({ try: create, catch: PdfError.of({ _tag: 'Engine', engine: 'mupdf' }, subject) }), (resource) => Effect.sync(() => resource.destroy()));
 
 const open = Effect.fnUntraced(function* (bytes: Uint8Array, password?: string) {
     const malformed = PdfError.of({ _tag: 'Malformed' }, 'document');
-    const opened = yield* Effect.acquireRelease(Effect.try({ try: () => PDFDocument.openDocument(bytes, 'application/pdf'), catch: malformed }), (document) => Effect.sync(() => document.destroy()));
+    const engine = yield* mupdf;
+    const opened = yield* Effect.acquireRelease(Effect.try({ try: () => engine.PDFDocument.openDocument(bytes, 'application/pdf'), catch: malformed }), (document) => Effect.sync(() => document.destroy()));
     const document = yield* Effect.fromNullishOr(opened.asPDF()).pipe(Effect.mapError(() => malformed()));
     yield* Effect.when(
         PdfError.of({ _tag: 'PasswordRequired' }, 'document')(),
@@ -81,13 +87,15 @@ const save = Effect.fnUntraced(function* (document: PDFDocument, { streams, garb
 
 const Document = {
     WriteOptions,
+    Boundary,
+    mupdf,
     acquire,
     open,
-    create: () => acquire(() => new PDFDocument(), 'document'),
+    create: () => Effect.flatMap(mupdf, (engine) => acquire(() => new engine.PDFDocument(), 'document')),
     page,
     indices: (document: PDFDocument): readonly number[] => Array.allocate(document.countPages()).keys().toArray(),
-    boundaries: (loaded: PDFPage): Record<(typeof Page.BOXES)[number], Box> =>
-        Record.fromIterableWith(Page.BOXES, (box) => {
+    boundaries: (loaded: PDFPage): Record<PageBox, Box> =>
+        Record.fromIterableWith(Boundary.literals, (box) => {
             const [minX, minY, maxX, maxY] = loaded.getBounds(box);
             return [box, Box.fromBounds({ minX, minY, maxX, maxY })];
         }),

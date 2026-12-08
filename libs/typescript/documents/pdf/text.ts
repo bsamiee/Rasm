@@ -5,7 +5,7 @@ import { Box } from '@rasm/vector/box';
 import { Point } from '@rasm/vector/point';
 import { DOMParser, type Element, onWarningStopParsing } from '@xmldom/xmldom';
 import { Array, Effect, Equivalence, Number, Option, Order, Predicate, Record, Schema, SchemaGetter, SchemaTransformation, Stream, String, Struct } from 'effect';
-import { Buffer, DocumentWriter, Matrix, type PDFDocument } from 'mupdf';
+import type { PDFDocument } from 'mupdf';
 import { Document } from '#/document';
 import { PdfError } from '#/errors';
 
@@ -303,13 +303,14 @@ const blocks = (nodes: readonly unknown[], structure: typeof Structure.Type, bas
 
 const extract = Effect.fn('Text.extract')(function* (document: PDFDocument, index: number, { direction, clipRect, ...flags }: Options = {}) {
     const subject = `page ${index + 1} structured text`;
+    const mupdf = yield* Document.mupdf;
     const page = yield* Document.page(document, index);
-    const buffer = yield* Document.acquire(() => new Buffer(), subject);
-    const writer = yield* Document.acquire(() => new DocumentWriter(buffer, 'stext', { ...Record.mapKeys(flags, String.kebabCase), ...Record.getSomes({ 'clip-rect': Option.map(Option.fromUndefinedOr(clipRect), ({ minX, minY, maxX, maxY }) => [minX, minY, maxX, maxY].join(':')) }) }), subject);
+    const buffer = yield* Document.acquire(() => new mupdf.Buffer(), subject);
+    const writer = yield* Document.acquire(() => new mupdf.DocumentWriter(buffer, 'stext', { ...Record.mapKeys(flags, String.kebabCase), ...Record.getSomes({ 'clip-rect': Option.map(Option.fromUndefinedOr(clipRect), ({ minX, minY, maxX, maxY }) => [minX, minY, maxX, maxY].join(':')) }) }), subject);
     const device = yield* Document.acquire(() => writer.beginPage(page.getBounds()), subject);
     const xml = yield* Effect.try({
         try: () => {
-            page.run(device, Matrix.identity);
+            page.run(device, mupdf.Matrix.identity);
             writer.endPage();
             writer.close();
             return buffer.asString();
