@@ -4,7 +4,6 @@ import { Component, Mount, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Labels } from '#/media/labels';
 import { MediaStatus } from '#/media/status';
-import { Api } from '#/model/api';
 import type { Asset } from '#/model/asset';
 import { Placement } from '#/model/placement';
 
@@ -38,7 +37,7 @@ const MediaElementMessage = UiSchema.TaggedEnum({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const candidates = ({ id, width, renditions }: typeof Asset.cases.image.Type) => [...(renditions ?? []).map((rendition) => ({ width: rendition.width, src: Api.assetUrl(id, rendition.width) })), { width, src: Api.assetUrl(id) }];
+const candidates = ({ width, href, renditions = [] }: typeof Asset.cases.image.Type) => [...renditions, { width, href }];
 
 const LazyPdfSheet = Component.lazy('PdfSheet', () => import('#/media/pdf-sheet').then((module) => module.PdfSheet));
 
@@ -67,7 +66,7 @@ const MediaElement = Object.assign(
         },
         view: (h, model) => {
             const { placement, active, priority, presentation } = h.props;
-            const url = Api.assetUrl(placement.asset.id);
+            const url = placement.asset.href;
             const { decorative, still, expanded, expands } = presentations[presentation];
             const label = decorative ? '' : Labels.placementAlt(placement);
             const eager = priority || expands;
@@ -89,8 +88,8 @@ const MediaElement = Object.assign(
                                         height: `${height}`,
                                         loading: 'lazy',
                                         sizes: 'auto, 100vw',
-                                        src: Api.assetUrl(poster.id),
-                                        srcset: Rendition.srcset(candidates(poster), Struct.get('src')),
+                                        src: poster.href,
+                                        srcset: Rendition.srcset(candidates(poster), Struct.get('href')),
                                         width: `${width}`,
                                     })
                                   : h.video
@@ -100,7 +99,7 @@ const MediaElement = Object.assign(
                                             controls: still ? undefined : '',
                                             height: `${height}`,
                                             playsinline: '',
-                                            poster: poster === undefined ? undefined : Api.assetUrl(poster.id),
+                                            poster: poster?.href,
                                             preload: active || still || eager ? 'metadata' : 'none',
                                             src: url,
                                             width: `${width}`,
@@ -122,7 +121,7 @@ const MediaElement = Object.assign(
                                       loading: expanded || eager ? 'eager' : 'lazy',
                                       sizes: eager ? '100vw' : 'auto, 100vw',
                                       src: url,
-                                      srcset: expanded ? undefined : Rendition.srcset(candidates(image.asset), Struct.get('src')),
+                                      srcset: expanded ? undefined : Rendition.srcset(candidates(image.asset), Struct.get('href')),
                                       width: `${image.asset.width}`,
                                   })
                                   .on('error', MediaElementMessage.FailedLoad()),

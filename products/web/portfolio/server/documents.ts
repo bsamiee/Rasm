@@ -3,13 +3,13 @@ import { ResponsePolicy } from '@rasm/http/policy/response';
 import { ObjectStorage } from '@rasm/object-storage/storage';
 import { Identity } from '@rasm/web-hosting/auth/identity';
 import { Renderer } from '@rasm/web-hosting/html/renderer';
-import { Array, Effect, Match, Option, Schema, SchemaGetter } from 'effect';
+import { Array, Effect, Match, Option, Record, Schema, SchemaGetter } from 'effect';
 import { HttpEffect, HttpRouter } from 'effect/http';
 import { HttpApiBuilder, HttpApiSchema } from 'effect/http-api';
 import { AtomRegistry } from 'effect/reactivity';
 import { SqlClient, SqlSchema } from 'effect/sql';
 import { Api } from '#/model/api';
-import type { Asset } from '#/model/asset';
+import { Asset } from '#/model/asset';
 import { PortfolioData } from '#/model/portfolio';
 import { PortfolioCatalog } from '#/server/catalog';
 import { Site } from '#/site/site';
@@ -50,7 +50,7 @@ const TreePath = Schema.String.pipe(
 
 const findDocument = SqlSchema.findOne({
     Request: documents.schema.fields.state,
-    Result: Schema.Struct({ revision: documents.schema.fields.revision, data: Schema.fromJsonString(PortfolioData) }),
+    Result: Schema.Struct({ revision: documents.schema.fields.revision, data: Schema.fromJsonString(Schema.Struct({ portfolio: Schema.Unknown, assets: Schema.Record(Asset.Id, Asset.Stored) })) }),
     execute: (requested) =>
         SqlClient.SqlClient.use(
             (sql) => sql`SELECT COALESCE(d.revision, 0) AS revision, json_object('portfolio', json(COALESCE(d.body, json_object())), 'assets', json((
@@ -60,7 +60,14 @@ const findDocument = SqlSchema.findOne({
         FROM (SELECT ${requested} AS state) s LEFT JOIN documents d ON d.state = s.state`,
         ),
 });
-const readDocument = Effect.fn('readDocument')(findDocument, Effect.catchTag('NoSuchElementError', Effect.die), Effect.catchTag(['SqlError', 'SchemaError'], unavailable));
+const readDocument = Effect.fn('readDocument')(
+    function* (state: Parameters<typeof findDocument>[0]) {
+        const { revision, data } = yield* findDocument(state);
+        return { revision, data: yield* Schema.decodeEffect(PortfolioData)({ portfolio: data.portfolio, assets: Record.map(data.assets, Api.locate) }) };
+    },
+    Effect.catchTag('NoSuchElementError', Effect.die),
+    Effect.catchTag(['SqlError', 'SchemaError'], unavailable),
+);
 const storeDraft = SqlSchema.findOne({
     Request: Schema.Struct({ body: documents.schema.fields.body, publish: Schema.Boolean, revision: documents.schema.fields.revision }),
     Result: Schema.Struct({

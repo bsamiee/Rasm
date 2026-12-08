@@ -7,7 +7,6 @@ import { ArrowUpRight, Expand, Minus, Plus, X } from 'lucide';
 import { Labels } from '#/media/labels';
 import { MediaElement } from '#/media/media-element';
 import { MediaStatus } from '#/media/status';
-import { Api } from '#/model/api';
 import { Placement } from '#/model/placement';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -190,7 +189,7 @@ const MediaFigure = Html.component({
                                                                       .children(expanded(`expanded-${viewer.asset.id}-${viewer.page.number}`, 'expanded'))
                                                                 : LazyPanzoom(h, {
                                                                       key: `panzoom-${viewer.asset.id}`,
-                                                                      props: { href: Api.assetUrl(viewer.asset.id) },
+                                                                      props: { href: viewer.asset.href },
                                                                       slots: {
                                                                           content: h.div
                                                                               .class('viewer-media-frame')

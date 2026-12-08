@@ -35,11 +35,12 @@ const UploadFile = Command.make('Editor.UploadFile', { args: Struct.pick(EditorS
             const { asset, original, renditions } = yield* inspectFile(file, yield* random.uuidV7());
             const { attempt, objects } = yield* api.assets.begin({ payload: asset });
             yield* Effect.forEach(Array.zip(objects, renditions), ([{ key }, rendition]) => Stream.runDrain(uploadObject({ key, file: rendition, sign })), { concurrency: 'unbounded', discard: true });
-            const compositions = yield* Effect.forEach(destination._tag === 'Entry' && !Asset.guards.pdf(asset) ? Placement.fromAsset(asset) : [], (placement) => Effect.map(random.uuidV7(), (id) => Composition.make({ id: Composition.fields.id.make(id), items: [placement] })));
+            const located = yield* Schema.decodeEffect(Asset)(Api.locate(asset)).pipe(Effect.orDie);
+            const compositions = yield* Effect.forEach(destination._tag === 'Entry' && !Asset.guards.pdf(located) ? Placement.fromAsset(located) : [], (placement) => Effect.map(random.uuidV7(), (id) => Composition.make({ id: Composition.fields.id.make(id), items: [placement] })));
             return uploadObject({ key: attempt, file: original, sign, concurrency: 3 }).pipe(
                 Stream.map(({ uploaded }) => Event.cases.Uploading.make({ asset: asset.id, uploaded, total: ByteSize.bytes(original.size) })),
                 Stream.concat(Stream.make(Event.cases.Saving.make({ asset: asset.id }))),
-                Stream.concat(Stream.fromEffect(api.assets.complete({ params: { id: asset.id, attempt } }).pipe(Effect.as(Event.cases.Completed.make({ asset, compositions }))))),
+                Stream.concat(Stream.fromEffect(api.assets.complete({ params: { id: asset.id, attempt } }).pipe(Effect.as(Event.cases.Completed.make({ asset: located, compositions }))))),
             );
         }),
     ).pipe(

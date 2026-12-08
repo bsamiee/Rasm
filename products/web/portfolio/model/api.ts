@@ -54,7 +54,7 @@ const contract = HttpApi.make('portfolio')
             .add(
                 HttpApiEndpoint.get('recovery', '/assets/recovery', { success: Schema.Array(Recovery) }),
                 HttpApiEndpoint.post('discard', '/assets/:id/discard', { params: { id: Asset.Id }, error: [HttpApiError.NotFoundNoContent] }),
-                HttpApiEndpoint.post('begin', '/assets', { payload: Asset, success: Upload, error: [HttpApiError.ConflictNoContent] }),
+                HttpApiEndpoint.post('begin', '/assets', { payload: Asset.Stored, success: Upload, error: [HttpApiError.ConflictNoContent] }),
                 HttpApiEndpoint.post('sign', '/assets/signatures', { payload: Presigned.UploadRequest, success: Presigned, error: [UploadRefused] }),
                 HttpApiEndpoint.post('complete', '/assets/:id/uploads/:attempt', { params: { id: Asset.Id, attempt: Schema.String }, error: [UploadRefused, HttpApiError.ConflictNoContent] }),
                 HttpApiEndpoint.delete('delete', '/assets/:id', { params: { id: Asset.Id }, error: [HttpApiError.ConflictNoContent] }),
@@ -69,12 +69,18 @@ const contract = HttpApi.make('portfolio')
     )
     .prefix('/api');
 const urls = HttpApiClient.urlBuilder(contract);
+const href = (id: typeof Asset.Id.Type, width?: number) => urls.assets.read({ params: { id, width: Option.fromUndefinedOr(width) } });
 const Api = Object.assign(contract, {
     PlacementConflict,
     PreconditionFailed,
     Recovery,
     UploadRefused,
-    assetUrl: (id: typeof Asset.Id.Type, width?: number) => urls.assets.read({ params: { id, width: Option.fromUndefinedOr(width) } }),
+    locate: (asset: typeof Asset.Stored.Type): typeof Asset.Encoded =>
+        Asset.Stored.match(asset, {
+            image: ({ renditions, ...image }) => ({ ...image, href: href(image.id), ...(renditions !== undefined && { renditions: Array.map(renditions, (rendition) => ({ ...rendition, href: href(image.id, rendition.width) })) }) }),
+            video: (video) => ({ ...video, href: href(video.id) }),
+            pdf: (document) => ({ ...document, href: href(document.id) }),
+        }),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

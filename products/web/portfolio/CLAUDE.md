@@ -14,6 +14,7 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 
 [SCHEMA]: Effect `Schema` under `model/` defines every value Worker, page, and editor exchange:
 - Media kinds are `Schema.Class` members of `Asset` tagged by `kind`, accepted media types derive from member `mime` literals
+- `Asset.Stored` is the stored and upload form, and `Api.locate` adds `href` URLs from `Api` on document reads and finished uploads
 - ALWAYS derive options and upload restrictions from schema `.literals` and `.members`, and fold assets through `Asset.match` and `Asset.guards`
 - `Asset.Id` and `id` fields of `Entry` and `Composition` brand every id, so swapped ids fail to compile
 - Document fields added in later builds take `Schema.withDecodingDefaultKey`, keeping stored documents decodable
@@ -80,7 +81,7 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 
 [FIGURES]: `MediaFigure` renders placements from resolved assets, selecting loading, chrome, and expansion by presentation:
 - `Match.discriminatorsExhaustive` over placement `kind` selects each renderer
-- Labels derive in `media/labels.ts`, source sets via `Rendition.srcset` (`@rasm/web-media/rendition`), and asset URLs via `Api.assetUrl`
+- Labels derive in `media/labels.ts`, source sets via `Rendition.srcset` (`@rasm/web-media/rendition`), and asset URLs from each asset's `href`
 - Presentation, priority, and the `active` prop decide media loading, fetch priority, and video playback
 - Image renditions fill `srcSet` while expanded views load the original; renditions share source authorization, publication, and removal
 - Load failures render an original file link and retry action when a repeat can succeed

@@ -187,7 +187,7 @@ const begin = HttpApiBuilder.handler(
     Effect.fn('begin')(function* ({ payload }) {
         const attempt = yield* SecureRandom.SecureRandom.use((random) => random.uuidV7());
         const { id, ...metadata } = payload;
-        const expected = [...Asset.matchOrElse(payload, { image: ({ renditions = [] }) => renditions }, () => []).map(({ width }) => ({ key: `${attempt}/${width}`, width })), { key: attempt }];
+        const expected = [...Asset.Stored.matchOrElse(payload, { image: ({ renditions = [] }) => renditions }, () => []).map(({ width }) => ({ key: `${attempt}/${width}`, width })), { key: attempt }];
         const stored = yield* beginUpload({ id, body: { ...metadata, uploads: [Schema.toEncoded(UploadAttempt).make({ id: attempt, discard: false, objects: expected })] } });
         return { attempt, objects: stored ? [] : expected };
     }),

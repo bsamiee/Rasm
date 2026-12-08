@@ -9,17 +9,16 @@ const dimensions = { width: extent, height: extent };
 const page = { ...dimensions, label: Schema.optionalKey(Schema.String) };
 class Sheet extends Schema.Opaque<Sheet>()(Schema.Struct({ ...page, number: Schema.Int.check(Schema.isGreaterThan(0)) })) {}
 const file = { id: Id, name: Schema.NonEmptyString, size: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: ByteSize.toNumberUnsafe(limit) })) };
-class ImageAsset extends Schema.Class<ImageAsset, { readonly brand: unique symbol }>('ImageAsset')({
-    ...file,
-    kind: Schema.tag('image'),
-    mime: Schema.Literals(['image/jpeg', 'image/png', 'image/webp', 'image/avif']),
-    ...dimensions,
-    renditions: Schema.optionalKey(
-        Schema.NonEmptyArray(Schema.Struct({ width: Schema.Int.check(Schema.isGreaterThan(0)), size: file.size, mime: Schema.Literals(['image/jpeg', 'image/png']) })).check(Schema.makeFilter((items) => new Set(items.map(({ width }) => width)).size === items.length, { expected: 'unique rendition widths' })),
-    ),
-}) {}
-class VideoAsset extends Schema.Class<VideoAsset, { readonly brand: unique symbol }>('VideoAsset')({ ...file, kind: Schema.tag('video'), mime: Schema.Literals(['video/mp4', 'video/webm']), ...dimensions }) {}
-class PdfAsset extends Schema.Class<PdfAsset, { readonly brand: unique symbol }>('PdfAsset')({ ...file, kind: Schema.tag('pdf'), mime: Schema.Literals(['application/pdf']), pages: Schema.NonEmptyArray(Schema.Struct(page)) }) {
+const located = { href: Schema.String };
+const rendition = { width: Schema.Int.check(Schema.isGreaterThan(0)), size: file.size, mime: Schema.Literals(['image/jpeg', 'image/png']) };
+const uniqueWidths = Schema.makeFilter((items: readonly { readonly width: number }[]) => new Set(items.map(({ width }) => width)).size === items.length, { expected: 'unique rendition widths' });
+const image = { ...file, kind: Schema.tag('image'), mime: Schema.Literals(['image/jpeg', 'image/png', 'image/webp', 'image/avif']), ...dimensions };
+const video = { ...file, kind: Schema.tag('video'), mime: Schema.Literals(['video/mp4', 'video/webm']), ...dimensions };
+const pdf = { ...file, kind: Schema.tag('pdf'), mime: Schema.Literals(['application/pdf']), pages: Schema.NonEmptyArray(Schema.Struct(page)) };
+const Stored = Schema.Union([Schema.Struct({ ...image, renditions: Schema.optionalKey(Schema.NonEmptyArray(Schema.Struct(rendition)).check(uniqueWidths)) }), Schema.Struct(video), Schema.Struct(pdf)]).pipe(Schema.toTaggedUnion('kind'));
+class ImageAsset extends Schema.Class<ImageAsset, { readonly brand: unique symbol }>('ImageAsset')({ ...image, ...located, renditions: Schema.optionalKey(Schema.NonEmptyArray(Schema.Struct({ ...rendition, ...located })).check(uniqueWidths)) }) {}
+class VideoAsset extends Schema.Class<VideoAsset, { readonly brand: unique symbol }>('VideoAsset')({ ...video, ...located }) {}
+class PdfAsset extends Schema.Class<PdfAsset, { readonly brand: unique symbol }>('PdfAsset')({ ...pdf, ...located }) {
     get sheets() {
         return Array.map(this.pages, (sheet, index) => ({ ...sheet, number: index + 1 }));
     }
@@ -34,7 +33,7 @@ class Library extends Context.Service<Library, Record.ReadonlyRecord<typeof Id.T
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Asset = Object.assign(kinds, { Id, Library, Sheet, limit, json: Schema.fromJsonString(kinds), mediaTypes: kinds.members.flatMap((member) => member.fields.mime.literals) });
+const Asset = Object.assign(kinds, { Id, Library, Sheet, Stored, limit, json: Schema.fromJsonString(kinds), mediaTypes: kinds.members.flatMap((member) => member.fields.mime.literals) });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
