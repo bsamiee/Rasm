@@ -278,8 +278,8 @@ const signatures = (crypto: Layer.Layer<Mac.Mac | Signature.Signature | Digest.D
             const v2aOurs = yield* scheme.signChallenge(Redacted.make(publicKey), challenge);
             symRef.verifyEndpointVerificationResponse(challenge, v1Ours);
             refVerifier.verifyEndpointVerificationResponse(challenge, v2aOurs);
-            yield* Scheme.standard.verifyChallenge([generatedSecret], challenge, symRef.endpointVerificationResponse(challenge));
-            yield* scheme.verifyChallenge([Redacted.make(publicKey)], challenge, refVerifier.endpointVerificationResponse(challenge));
+            yield* Scheme.standard.verifyChallenge([generatedSecret], challenge, Headers.fromInput({ 'webhook-challenge-response': symRef.endpointVerificationResponse(challenge) }));
+            yield* scheme.verifyChallenge([Redacted.make(publicKey)], challenge, Headers.fromInput({ 'webhook-challenge-response': refVerifier.endpointVerificationResponse(challenge) }));
             assert.deepStrictEqual([refVerified, fromRef.event], [{ test: 2_432_232_314 }, { test: 2_432_232_314 }]);
         }, Effect.provide(crypto)),
     );

@@ -80,7 +80,7 @@ class Scheme<out ESecret = EncodingError.EncodingError, out R = Mac.Mac | Signat
 
     static readonly #grammarOf = Scheme.Format.$match({
         Value: ({ prefix }) => ({
-            read: (header: string) => [{ label: '', value: prefix === undefined || String.toLowerCase(header).startsWith(String.toLowerCase(prefix)) ? header.slice(prefix?.length ?? 0) : '' }],
+            read: (header: string) => (prefix === undefined || String.toLowerCase(header).startsWith(String.toLowerCase(prefix)) ? [{ label: '', value: header.slice(prefix?.length ?? 0) }] : []),
             write: (entries: readonly { readonly label: string; readonly value: string }[]) => `${prefix ?? ''}${entries[0]?.value ?? ''}`,
         }),
         Entries: ({ separator, valueSeparator }) => ({
@@ -298,37 +298,32 @@ class Scheme<out ESecret = EncodingError.EncodingError, out R = Mac.Mac | Signat
 
     // --- [CHALLENGE]
 
-    get challengeResponse() {
-        return Option.fromUndefinedOr(this.challenge).pipe(
-            Option.map(
-                (label) =>
-                    (keys: Array.NonEmptyReadonlyArray<Key>, headers: Headers.Headers): Effect.Effect<Option.Option<Headers.Headers>, CryptoError.CryptoError> =>
-                        Option.all([Option.fromUndefinedOr(keys.find((key) => key.challenge !== undefined)?.challenge), Headers.get(headers, 'webhook-challenge').pipe(Option.filter(String.isNonEmpty))]).pipe(
-                            Option.map(([derive, value]) => Effect.map(derive(label, value), (response) => Headers.fromInput({ 'webhook-challenge-response': response }))),
-                            Effect.transposeOption,
-                        ),
-            ),
-            Option.getOrUndefined,
+    challengeResponse(keys: Array.NonEmptyReadonlyArray<Key>, headers: Headers.Headers): Effect.Effect<Option.Option<Headers.Headers>, CryptoError.CryptoError> {
+        return Option.all([Option.fromUndefinedOr(this.challenge), Option.fromUndefinedOr(keys.find((key) => key.challenge !== undefined)?.challenge), Headers.get(headers, 'webhook-challenge').pipe(Option.filter(String.isNonEmpty))]).pipe(
+            Option.map(([label, derive, value]) => Effect.map(derive(label, value), (response) => Headers.fromInput({ 'webhook-challenge-response': response }))),
+            Effect.transposeOption,
         );
     }
 
-    get verifyChallengeKeys() {
-        return Option.fromUndefinedOr(this.challenge).pipe(
-            Option.map(
-                (label) =>
-                    (keys: Array.NonEmptyReadonlyArray<Key>, challenge: string, header: string): Effect.Effect<void, CryptoError.CryptoError | Cause.IllegalArgumentError | HttpSecurityError> =>
-                        Effect.gen({ self: this }, function* () {
-                            yield* Effect.when(HttpSecurityError.of({ _tag: 'Unsigned' }, 'webhook-challenge-response'), Effect.succeed(String.isEmpty(header)));
-                            const challengers = yield* Array.match(keys.map(Struct.get('challenge')).filter(Predicate.isNotUndefined), {
-                                onEmpty: () => missingChallenger(this.signatureHeader),
-                                onNonEmpty: Effect.succeed,
-                            });
-                            const expected = yield* Effect.forEach(challengers, (derive) => derive(label, challenge));
-                            yield* Effect.when(HttpSecurityError.of({ _tag: 'Mismatch' }, 'webhook-challenge-response'), Effect.succeed(!expected.some((candidate) => Mac.timingSafeEqual(encoder.encode(header), encoder.encode(candidate)))));
-                        }),
-            ),
-            Option.getOrUndefined,
-        );
+    verifyChallengeKeys(keys: Array.NonEmptyReadonlyArray<Key>, challenge: string): Effect.Effect<(response: Headers.Headers) => Effect.Effect<void, HttpSecurityError>, CryptoError.CryptoError | Cause.IllegalArgumentError> {
+        return Effect.gen({ self: this }, function* () {
+            const label = yield* Effect.fromOption(Option.fromUndefinedOr(this.challenge), () => unsupportedChallenge(this.signatureHeader));
+            const challengers = yield* Array.match(keys.map(Struct.get('challenge')).filter(Predicate.isNotUndefined), {
+                onEmpty: () => missingChallenger(this.signatureHeader),
+                onNonEmpty: Effect.succeed,
+            });
+            const expected = yield* Effect.forEach(challengers, (derive) => derive(label, challenge));
+            return (response: Headers.Headers) =>
+                Headers.get(response, 'webhook-challenge-response').pipe(
+                    Option.filter(String.isNonEmpty),
+                    Effect.fromOption(() => HttpSecurityError.of({ _tag: 'Unsigned' }, 'webhook-challenge-response')),
+                    Effect.filterOrFail(
+                        (header) => expected.some((candidate) => Mac.timingSafeEqual(encoder.encode(header), encoder.encode(candidate))),
+                        () => HttpSecurityError.of({ _tag: 'Mismatch' }, 'webhook-challenge-response'),
+                    ),
+                    Effect.asVoid,
+                );
+        });
     }
 
     signChallenge(secret: K, challenge: string): Effect.Effect<string, ESecret | CryptoError.CryptoError | Cause.IllegalArgumentError, R | Mac.Mac> {
@@ -338,9 +333,11 @@ class Scheme<out ESecret = EncodingError.EncodingError, out R = Mac.Mac | Signat
             : Effect.flatMap(this.loadKey(secret), (loaded): Effect.Effect<string, CryptoError.CryptoError | Cause.IllegalArgumentError> => (loaded.challenge === undefined ? missingChallenger(this.signatureHeader) : loaded.challenge(label, challenge)));
     }
 
-    verifyChallenge(secrets: Array.NonEmptyReadonlyArray<K>, challenge: string, header: string): Effect.Effect<void, ESecret | CryptoError.CryptoError | Cause.IllegalArgumentError | HttpSecurityError, R | Mac.Mac> {
-        const verify = this.verifyChallengeKeys;
-        return verify === undefined ? unsupportedChallenge(this.signatureHeader) : Effect.forEach(secrets, (secret) => this.loadKey(secret)).pipe(Effect.flatMap((keys) => verify(keys, challenge, header)));
+    verifyChallenge(secrets: Array.NonEmptyReadonlyArray<K>, challenge: string, response: Headers.Headers): Effect.Effect<void, ESecret | CryptoError.CryptoError | Cause.IllegalArgumentError | HttpSecurityError, R | Mac.Mac> {
+        return Effect.forEach(secrets, (secret) => this.loadKey(secret)).pipe(
+            Effect.flatMap((keys) => this.verifyChallengeKeys(keys, challenge)),
+            Effect.flatMap((check) => check(response)),
+        );
     }
 }
 

@@ -66,12 +66,8 @@ class ThreadRunner extends Context.Service<ThreadRunner>()('@rasm/chat/threads/T
             createdAt,
             followUpAge,
             summary,
-            get remaining() {
-                return Effect.map(DateTime.now, (now) => Duration.subtract(followUpAge, DateTime.distance(createdAt, now)).pipe(Duration.max(Duration.zero)));
-            },
-            get isConsumed() {
-                return Ref.get(consumed);
-            },
+            remaining: Effect.map(DateTime.now, (now) => Duration.subtract(followUpAge, DateTime.distance(createdAt, now)).pipe(Duration.max(Duration.zero))),
+            isConsumed: Ref.get(consumed),
             followUp: Effect.fnUntraced(
                 function* (content: Parameters<ChatAdapter.Ops['followUp']>[1]) {
                     const age = DateTime.distance(createdAt, yield* DateTime.now);

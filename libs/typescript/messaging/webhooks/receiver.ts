@@ -88,7 +88,7 @@ class Receiver<S extends Schema.Top = Schema.Top, E = never, R = never> {
                 options.secrets === undefined ? (headers) => Effect.flatMap(options.resolveSecrets(headers), Effect.forEach(load)) : Function.constant(Effect.succeed(yield* Effect.forEach(Effect.isEffect(options.secrets) ? yield* options.secrets : options.secrets, load)));
             return new Receiver<Payload, ESec | ELoad | EVerify, RSec | RLoad>(endpoint, {
                 verifySignature: (request) => Effect.flatMap(resolveKeys(request.headers), (keys) => protocol.verify(keys, request, endpoint.tolerance)),
-                respondChallenge: (headers) => Option.fromUndefinedOr(protocol.challengeResponse).pipe(Option.match({ onNone: () => Effect.succeedNone, onSome: (challenge) => Effect.flatMap(resolveKeys(headers), (keys) => challenge(keys, headers)) })),
+                respondChallenge: (headers) => Option.fromUndefinedOr(protocol.challengeResponse).pipe(Option.match({ onNone: () => Effect.succeedNone, onSome: (challenge) => Effect.flatMap(resolveKeys(headers), (keys) => challenge.call(protocol, keys, headers)) })),
                 digest: yield* Digest.Digest,
                 requireContentType,
                 abuseProtection: Option.getOrUndefined(checkedAbuseProtection),

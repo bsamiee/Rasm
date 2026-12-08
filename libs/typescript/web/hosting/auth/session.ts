@@ -43,7 +43,7 @@ const Session = Object.assign(Schema.Literals(['signedOut', 'signedIn', 'allowed
     RequireSignedIn,
     RequireAllowed,
     paths,
-    signIn: (target?: string) => (target === undefined || target === '' ? paths.signIn : `${paths.signIn}?${UrlParams.toString({ return_to: target })}`),
+    signIn: (target?: string) => (target === undefined ? paths.signIn : `${paths.signIn}?${UrlParams.toString({ return_to: target })}`),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

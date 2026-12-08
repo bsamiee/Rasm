@@ -2,10 +2,10 @@ import { METRIC_MESSAGING_CLIENT_OPERATION_DURATION, METRIC_MESSAGING_CLIENT_SEN
 import { HttpBinding } from '@rasm/cloudevents/binding/http';
 import type { HttpSecurityError } from '@rasm/http/errors';
 import { Egress } from '@rasm/http/policy/egress';
-import { type Array, Cause, Context, Duration, Effect, Function, Option, Predicate, type Record, type Result, Schedule, Schema, type Types } from 'effect';
+import { type Array, Cause, Context, Duration, Effect, Option, Predicate, type Record, type Result, Schedule, Schema, type Types } from 'effect';
 import { type CryptoError, SecureRandom } from 'effect/crypto';
 import { Base64 } from 'effect/encoding';
-import { Headers, HttpBody, HttpClient, HttpClientError, HttpClientRequest, type HttpClientResponse } from 'effect/http';
+import { type Headers, HttpBody, HttpClient, HttpClientError, HttpClientRequest, type HttpClientResponse } from 'effect/http';
 import type { CircuitBreaker } from 'effect/persistence';
 import { Delivery } from '#/delivery';
 import type { Endpoint } from '#/endpoint';
@@ -47,7 +47,7 @@ interface SenderOptions<
         Endpoint['protocol'] & {
             loadKey(input: KeyInput): Effect.Effect<Key, ELoad, RLoad>;
             sign(keys: Array.NonEmptyReadonlyArray<Types.NoInfer<Extract<Key, { readonly _tag: 'Signing' }>>>, request: HttpClientRequest.HttpClientRequest, options: { readonly nonce: string }): Effect.Effect<HttpClientRequest.HttpClientRequest, ESign>;
-            readonly verifyChallengeKeys?: ((keys: Array.NonEmptyReadonlyArray<Types.NoInfer<Key>>, challenge: string, header: string) => Effect.Effect<void, CryptoError.CryptoError | Cause.IllegalArgumentError | HttpSecurityError>) | undefined;
+            readonly verifyChallengeKeys?: ((keys: Array.NonEmptyReadonlyArray<Types.NoInfer<Key>>, challenge: string) => Effect.Effect<(response: Headers.Headers) => Effect.Effect<void, HttpSecurityError>, CryptoError.CryptoError | Cause.IllegalArgumentError>) | undefined;
         },
         Payload
     >;
@@ -59,7 +59,7 @@ interface SenderOptions<
 interface SenderConfig<KeyInput, ELoad, RLoad, ESign, ERetry, RRetry, EBreaker> {
     readonly sign: Signer<ESign>;
     readonly loadSigner: (secrets: Array.NonEmptyReadonlyArray<KeyInput>) => Effect.Effect<Signer<ESign>, ELoad | Cause.IllegalArgumentError, RLoad>;
-    readonly verifyChallenge: Option.Option<(challenge: string, header: string) => Effect.Effect<void, CryptoError.CryptoError | Cause.IllegalArgumentError | HttpSecurityError>>;
+    readonly verifyChallenge: Option.Option<(challenge: string) => Effect.Effect<(response: Headers.Headers) => Effect.Effect<void, HttpSecurityError>, CryptoError.CryptoError | Cause.IllegalArgumentError>>;
     readonly retry: Schedule.Schedule<unknown, HttpClientError.HttpClientError, ERetry, RRetry> | undefined;
     readonly guard: <E, R>(http: HttpClient.HttpClient.With<E, R>, request: HttpClientRequest.HttpClientRequest) => Effect.Effect<HttpClientResponse.HttpClientResponse, E | EBreaker, R>;
     readonly limit: (http: HttpClient.HttpClient.With<HttpClientError.HttpClientError | ESign>) => HttpClient.HttpClient.With<HttpClientError.HttpClientError | ESign>;
@@ -129,7 +129,7 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
             return new Sender<Payload, KeyInput, ELoad, RLoad, ESign, ERetry, RRetry, CircuitBreaker.CircuitBreakerError>(endpoint, {
                 sign: signer(keys),
                 loadSigner: (next) => Effect.map(loadKeys(next), signer),
-                verifyChallenge: Option.map(Option.fromUndefinedOr(protocol.verifyChallengeKeys), (verify) => (challenge: string, header: string) => verify(keys, challenge, header)),
+                verifyChallenge: Option.map(Option.fromUndefinedOr(protocol.verifyChallengeKeys), (verify) => (challenge: string) => verify.call(protocol, keys, challenge)),
                 retry,
                 guard: <E, R>(http: HttpClient.HttpClient.With<E, R>, request: HttpClientRequest.HttpClientRequest): Effect.Effect<HttpClientResponse.HttpClientResponse, E | CircuitBreaker.CircuitBreakerError, R> =>
                     (circuitBreaker === undefined ? http : HttpClient.withCircuitBreaker(http, { breaker: circuitBreaker })).execute(request),
@@ -224,9 +224,10 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
         return Effect.gen({ self: this }, function* () {
             const verifyChallenge = yield* Effect.fromOption(this.#config.verifyChallenge, () => new Cause.IllegalArgumentError('webhook-challenge: protocol defines no endpoint verification challenge'));
             const { timeout = this.#config.timeout, challenge = Base64.encode(yield* SecureRandom.SecureRandom.pipe(Effect.flatMap((random) => random.randomBytes(32)))) } = yield* Delivery.decodeOptions(Verification)(overrides ?? {});
+            const check = yield* verifyChallenge(challenge);
             const signed = yield* this.sign(this.#post(url, new TextEncoder().encode('{}'), { 'webhook-challenge': challenge }), yield* this.endpoint.generateId());
             const response = yield* (yield* this.#client(overrides?.egress)).pipe(HttpClient.timeout(timeout), HttpClient.filterStatusOk).execute(signed);
-            yield* verifyChallenge(challenge, Headers.get(response.headers, 'webhook-challenge-response').pipe(Option.getOrElse(Function.constant(''))));
+            yield* check(response.headers);
         });
     }
 

@@ -17,7 +17,7 @@ class HttpSecurityError
             Mismatch: {},
             Stale: { skew: Schema.Duration },
             Origin: { origin: Schema.optionalKey(Schema.String), site: Schema.optionalKey(Schema.String) },
-            Authority: { authority: Schema.String },
+            Authority: { authority: Schema.optionalKey(Schema.String) },
         }),
         subject: Schema.String,
         cause: Schema.optionalKey(Schema.Defect()),

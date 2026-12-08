@@ -41,7 +41,7 @@ class OriginPolicy extends Schema.Class<OriginPolicy, { readonly brand: unique s
     authority(): Effect.Effect<void, HttpSecurityError, HttpServerRequest.HttpServerRequest> {
         return Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) => {
             const allowed = this.#hosts === undefined || Option.exists(HttpServerRequest.toURL(request), ({ host, hostname }) => this.#hosts?.has(host) === true || this.#hosts?.has(hostname) === true);
-            return HttpSecurityError.of({ _tag: 'Authority', authority: request.headers['host'] ?? 'absent' }, request.originalUrl).pipe(Effect.when(Effect.succeed(!allowed)), Effect.asVoid);
+            return HttpSecurityError.of({ _tag: 'Authority', ...Record.getSomes({ authority: Option.fromUndefinedOr(request.headers['host']) }) }, request.originalUrl).pipe(Effect.when(Effect.succeed(!allowed)), Effect.asVoid);
         });
     }
 }
