@@ -32,7 +32,7 @@ interface Row {
     readonly tags: readonly `tag:${string}`[];
     readonly roles: readonly Role[];
 }
-type Secrets = Readonly<Record<'RUSTFS_ACCESS_KEY' | 'RUSTFS_SECRET_KEY' | 'AUTHELIA_SESSION_SECRET' | 'AUTHELIA_STORAGE_ENCRYPTION_KEY' | 'AUTHELIA_OWNER_PASSWORD_HASH' | 'DOCKERHUB_USERNAME' | 'DOCKERHUB_TOKEN', string>>;
+type Secrets<K extends keyof typeof Machine.secrets> = Readonly<Record<(typeof Machine.secrets)[K][number], string>>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -206,7 +206,7 @@ class Machine extends Data.Class<{
         });
     });
     static readonly #storages = new WeakMap<Machine, Output<Storage>>();
-    static readonly #stored = (machine: Machine, rows: Secrets) =>
+    static readonly #stored = (machine: Machine, rows: Secrets<'installed'>) =>
         Machine.#storages.getOrInsertComputed(machine, () => {
             const [user, key] = [secret(rows.RUSTFS_ACCESS_KEY), secret(rows.RUSTFS_SECRET_KEY)];
             const ports = { internal: 9000, external: 7412, health: '/health/ready' } as const;
@@ -230,7 +230,7 @@ class Machine extends Data.Class<{
             );
             return output({ server: serving.urn.apply(() => `${published.address}:${ports.external}`), within: `http://storage:${ports.internal}`, origin: `https://${address}`, region: 'us-east-1', user, key } satisfies Record<keyof typeof Storage.fields, Input<string>>);
         });
-    static readonly #hosted = (machine: Machine, { owner }: Data.TaggedEnum.Args<Role, 'Apps'>, rows: Secrets) => {
+    static readonly #hosted = (machine: Machine, { owner }: Data.TaggedEnum.Args<Role, 'Apps'>, rows: Secrets<'installed'>) => {
         const storage = Machine.#stored(machine, rows);
         const { guard, forwarded } = Machine;
         const port = 9091;
@@ -296,13 +296,13 @@ class Machine extends Data.Class<{
 
     // --- [STACKS]
 
-    static readonly installed = (rows: Secrets) => Effect.sync(() => Machine.#hosted(Machine.on(Machine.local.host, { hub: rows }), Machine.local, rows));
+    static readonly secrets = {
+        installed: ['AUTHELIA_OWNER_PASSWORD_HASH', 'AUTHELIA_SESSION_SECRET', 'AUTHELIA_STORAGE_ENCRYPTION_KEY', 'DOCKERHUB_TOKEN', 'DOCKERHUB_USERNAME', 'RUSTFS_ACCESS_KEY', 'RUSTFS_SECRET_KEY'],
+        provisioned: ['ATUIN_PASSWORD', 'CLOUDFLARE_ACCOUNT_ID', 'EPIC_GHCR_TOKEN', 'GITHUB_TOKEN', 'NIX_CACHE_API_TOKEN', 'NIX_CACHE_DB_PASSWORD', 'NIX_CACHE_SIGNING_KEY', 'NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN', 'NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN'],
+    } as const;
+    static readonly installed = (rows: Secrets<'installed'>) => Effect.sync(() => Machine.#hosted(Machine.on(Machine.local.host, { hub: rows }), Machine.local, rows));
 
-    static readonly provisioned = (
-        host: keyof typeof Machine.hosts,
-        repository: Repository,
-        rows: Secrets & Readonly<Record<'ATUIN_PASSWORD' | 'CLOUDFLARE_ACCOUNT_ID' | 'EPIC_GHCR_TOKEN' | 'GITHUB_TOKEN' | 'NIX_CACHE_API_TOKEN' | 'NIX_CACHE_DB_PASSWORD' | 'NIX_CACHE_SIGNING_KEY' | 'NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN' | 'NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN', string>>,
-    ) =>
+    static readonly provisioned = (host: keyof typeof Machine.hosts, repository: Repository, rows: Secrets<keyof typeof Machine.secrets>) =>
         Effect.sync(() => {
             const machine = Machine.on(host, { hub: rows, running: [{ address: 'ghcr.io', username: repository.owner, password: rows.EPIC_GHCR_TOKEN }] });
             const served = machine.roles.map(

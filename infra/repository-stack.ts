@@ -67,6 +67,7 @@ class Repository extends Data.Class<{
     // --- [IDENTITY]
 
     static readonly configs = ['dev', 'ci', 'release', 'deploy'] as const;
+    static readonly secrets = ['CLOUDFLARE_ACCOUNT_ID', 'GITHUB_TOKEN', 'TAILSCALE_ENROLMENT_OAUTH_SECRET'] as const;
     static readonly read = Effect.gen(function* () {
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
         const manifest = yield* Effect.flatMap(fs.readFileString(path.join(workspaceRoot, 'package.json')), Schema.decodeEffect(Manifest));
@@ -82,7 +83,7 @@ class Repository extends Data.Class<{
 
     // --- [STACK]
 
-    stack({ CLOUDFLARE_ACCOUNT_ID: accountId, GITHUB_TOKEN: token, TAILSCALE_ENROLMENT_OAUTH_SECRET: enrolling }: Readonly<Record<'CLOUDFLARE_ACCOUNT_ID' | 'GITHUB_TOKEN' | 'TAILSCALE_ENROLMENT_OAUTH_SECRET', string>>) {
+    stack({ CLOUDFLARE_ACCOUNT_ID: accountId, GITHUB_TOKEN: token, TAILSCALE_ENROLMENT_OAUTH_SECRET: enrolling }: Readonly<Record<(typeof Repository.secrets)[number], string>>) {
         const { name, project, description, feed } = this;
         return Path.Path.useSync((path) => {
             const [cloud, organization] = [[project, 'release' satisfies (typeof Repository.configs)[number]].join('-'), getZeroTrustOrganizationOutput({ accountId })];

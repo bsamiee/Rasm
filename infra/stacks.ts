@@ -19,22 +19,8 @@ import { Repository } from '#/repository-stack';
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Rows = <const K extends string>(keys: readonly K[]) => Schema.fromJsonString(Schema.StructWithRest(Schema.Struct(Struct.Record(keys, Schema.NonEmptyString)), [Schema.Record(Schema.String, Schema.String)]));
-const LOCAL = ['AUTHELIA_OWNER_PASSWORD_HASH', 'AUTHELIA_SESSION_SECRET', 'AUTHELIA_STORAGE_ENCRYPTION_KEY', 'DOCKERHUB_TOKEN', 'DOCKERHUB_USERNAME', 'RUSTFS_ACCESS_KEY', 'RUSTFS_SECRET_KEY'] as const;
-const Installed = Rows(LOCAL);
-const Deployed = Rows([
-    ...LOCAL,
-    'ATUIN_PASSWORD',
-    'CLOUDFLARE_ACCOUNT_ID',
-    'DOPPLER_IAC_TOKEN',
-    'EPIC_GHCR_TOKEN',
-    'GITHUB_TOKEN',
-    'NIX_CACHE_API_TOKEN',
-    'NIX_CACHE_DB_PASSWORD',
-    'NIX_CACHE_SIGNING_KEY',
-    'NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN',
-    'NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN',
-    'TAILSCALE_ENROLMENT_OAUTH_SECRET',
-]);
+const Installed = Rows(Machine.secrets.installed);
+const Deployed = Rows([...Machine.secrets.installed, ...Machine.secrets.provisioned, ...Repository.secrets, 'DOPPLER_IAC_TOKEN']);
 
 // --- [TABLES] --------------------------------------------------------------------------
 
