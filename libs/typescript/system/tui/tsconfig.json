@@ -6,13 +6,16 @@
     "include": ["**/*.ts"],
     "references": [
         {
-            "path": "../../graphics/color"
-        },
-        {
             "path": "../../observability/telemetry"
         },
         {
             "path": "../../data/search"
+        },
+        {
+            "path": "../../data/format"
+        },
+        {
+            "path": "../../graphics/color"
         }
     ]
 }

@@ -68,7 +68,7 @@ SSR, hydration, and CSP3 rules in Rasm:
 - Replace Vite `noncePlaceholder` on template shells before interpolating `rendered.html` or `rendered.state` to block nonce exfiltration
 - `@rasm/http/policy/response` scopes style nonces to `style-src-elem`, keeping `style-src-attr 'unsafe-inline'` for positioning
 - Keep `<html lang="...">` as single `lang` owner in shell templates; omit duplicate `HtmlHead.lang` calls
-- `@rasm/color/scheme` (`ColorScheme`) derives contrast-verified light/dark OKLCH palettes; `@rasm/tui/theme/tokens` (`TuiTokens`) quantizes them to a terminal's color depth
+- `@rasm/color/scheme` (`ColorScheme`) derives contrast-verified light/dark OKLCH palettes; `@rasm/color/terminal` (`Terminal`) quantizes them to a terminal's depth and reported palette, and `@rasm/tui/theme` (`Theme`) applies it to OpenTUI
 
 ## [03]-[TESTING]
 
@@ -112,12 +112,10 @@ DevTools configuration:
 |  [02]   | `@effect/ui-opentui/testing` | `OpenTuiPlay`, `OpenTuiTest`, `TestOpenTuiEvents`                                       |
 |  [03]   | `@effect/ui-native`          | Root elements, `./kit`, `./node`, `./testing`, `./networking`, `./assets` (Fabric host) |
 
-`@rasm/tui` builds Rasm terminal apps over `@effect/ui-opentui` and `@effect/ui-devtools` (one export per module):
-- `./errors` (`TuiError`): `Capability`, `Clipboard`, `DevTools` reasons with `ErrorReporter.severity`
-- `./theme/tokens` (`TuiTokens`): `of` fits `ColorScheme` roles to the terminal palette `ansi256IndexToRgb` reads, beside `dark`, `light`, `monochrome`
-- `./runtime/capabilities` (`TerminalCapabilities`): `detect` over Node `getColorDepth`, `COLORFGBG`, and the TTY size, `requireInteractive`
-- `./runtime/host` (`TuiHost`): capabilities and tokens service, `run` and `runStack` over `OpenTuiHost.run`, `NodeTelemetry`, `DevToolsHeadless`
-- `./patterns/shell` (`AppShell`): header, `RouterStack.Screens`, sidebar/inspector panels, status bar, `Tab`/`Shift+Tab` focus cycling
-- `./patterns/list` (`SelectableList`): scrollable list with vim/arrow keys, `AsyncResult` states, and `OpenTuiCommand.scrollTo`
-- `./patterns/command-palette` (`CommandPalette`): `Cmd+K`/`Ctrl+K`/`:` triggers, `@rasm/search/query` fuzzy ranking, `Esc`/`Enter`
-- `./testing/harness` (`TuiHarness`): zero-FFI harness composing `OpenTuiPlay`, `TestOpenTuiEvents`, and `TestHost`
+`@rasm/tui` builds Rasm terminal apps over `@effect/ui-opentui`, `@opentui/keymap`, and `@effect/ui-devtools` (one export per module):
+- `./host` (`TuiHost`): `run` and `runStack` gate on `effect/cli` `canPrompt`, own the `CliRenderer` in Scope, and compose `layer` (renderer, `KeyMap`, `Theme`, `AtomRegistry`), `NodeTelemetry`, and `DevToolsHeadless`
+- `./theme` (`Theme`): `ColorScheme` roles from seeds and the reported background, quantized through `Terminal` (indexed codes as `RGBA.fromIndex`, default intents under `NO_COLOR`), shared as a `UiAtom` and rebuilt on `THEME_MODE`, `PALETTE`, and `CAPABILITIES`
+- `./keymap` (`KeyMap`): `@opentui/keymap` service with chords, platform `mod`, and `whileTyping` gating; `subscribe` registers a component's bindings as a layer, and `help` draws the active keys and pending chord
+- `./components/list` (`List`): `Virtualizer` window over `onSizeChange`, `@rasm/search` ranking with match highlights, columns, multi-select, `AsyncResult` states
+- `./components/palette` (`CommandPalette`), `./components/dialog` (`Dialog`), `./components/toast` (`Toaster`), `./components/progress` (`Progress`), `./components/form` (`Form` over `Validation`), `./components/shell` (`AppShell`)
+- `./harness` (`TuiHarness`): native headless renderer with the package's layers, fixed depth, and frame and span capture

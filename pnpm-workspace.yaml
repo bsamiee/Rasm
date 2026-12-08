@@ -226,10 +226,12 @@ catalog:
 
     '@effect/ui-devtools': 4.2.1
     '@effect/ui-opentui': 4.2.1
-    '@opentui/core': 0.9.15
+    '@opentui/core': 0.9.17
+    '@opentui/keymap': 0.9.17
     '@tanstack/table-core': 9.3.1
     '@use-gesture/vanilla': 10.3.1
     '@zag-js/splitter': 2.0.0-next.4
+    cli-spinners: 3.4.0
     embla-carousel: 9.0.0-rc04
     outlay: 1.4.1 # Content-sized web grid tracks
 
@@ -627,7 +629,8 @@ catalogs:
         '@opentelemetry/sdk-metrics': ^3.0.0
         '@opentelemetry/sdk-node': ^0.302.0
         '@opentelemetry/sdk-trace': ^3.0.0
-        '@opentui/core': ^0.9.15
+        '@opentui/core': ^0.9.17
+        '@opentui/keymap': ^0.9.17
         '@playwright/test': ^1.66.0-0
         '@pulumi/cloudflare': ^6.0.0-0
         '@pulumi/command': ^1.0.0-0

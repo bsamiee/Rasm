@@ -229,8 +229,11 @@ catalogs:
       specifier: 1.45.0
       version: 1.45.0
     '@opentui/core':
-      specifier: 0.9.15
-      version: 0.9.15
+      specifier: 0.9.17
+      version: 0.9.17
+    '@opentui/keymap':
+      specifier: 0.9.17
+      version: 0.9.17
     '@oxlint/plugins':
       specifier: 1.96.0
       version: 1.96.0
@@ -390,6 +393,9 @@ catalogs:
     cf:
       specifier: 1.0.0-rc.7
       version: 1.0.0-rc.7
+    cli-spinners:
+      specifier: 3.4.0
+      version: 3.4.0
     clipper2-ts:
       specifier: 3.0.0
       version: 3.0.0
@@ -2073,25 +2079,31 @@ importers:
       '@rasm/color':
         specifier: workspace:*
         version: link:../../graphics/color
+      '@rasm/format':
+        specifier: workspace:*
+        version: link:../../data/format
       '@rasm/search':
         specifier: workspace:*
         version: link:../../data/search
       '@rasm/telemetry':
         specifier: workspace:*
         version: link:../../observability/telemetry
-      colorjs.io:
+      cli-spinners:
         specifier: 'catalog:'
-        version: 0.7.1(patch_hash=af0a87fd03751c1baa6de18f630f0dcb23cfed884fe01dd2bff58b5f1ad5c8f9)
+        version: 3.4.0
     devDependencies:
       '@effect/ui-devtools':
         specifier: 'catalog:'
         version: 4.2.1(@effect/platform-node@4.2.1(effect@4.2.1(patch_hash=a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2))(redis@6.3.1(@opentelemetry/api@1.10.0)))(effect@4.2.1(patch_hash=a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2))
       '@effect/ui-opentui':
         specifier: 'catalog:'
-        version: 4.2.1(@opentui/core@0.9.15(@typescript/typescript6@6.0.2)(web-tree-sitter@0.25.10(@types/emscripten@1.41.6)))(effect@4.2.1(patch_hash=a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2))
+        version: 4.2.1(@opentui/core@0.9.17(@typescript/typescript6@6.0.2)(web-tree-sitter@0.25.10(@types/emscripten@1.41.6)))(effect@4.2.1(patch_hash=a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2))
       '@opentui/core':
         specifier: 'catalog:'
-        version: 0.9.15(@typescript/typescript6@6.0.2)(web-tree-sitter@0.25.10(@types/emscripten@1.41.6))
+        version: 0.9.17(@typescript/typescript6@6.0.2)(web-tree-sitter@0.25.10(@types/emscripten@1.41.6))
+      '@opentui/keymap':
+        specifier: 'catalog:'
+        version: 0.9.17(@typescript/typescript6@6.0.2)(web-tree-sitter@0.25.10(@types/emscripten@1.41.6))
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)
@@ -7252,53 +7264,70 @@ packages:
     resolution: {integrity: sha512-aOP45mbcOKbQVvFWfQmgoOPT8R2iwbbbgl83k4CujGV9BrJhFr3qG55MFpwFs4YLabpuW3HhzUY9eQxPlDqaZw==}
     engines: {node: '>=14'}
 
-  '@opentui/core-darwin-arm64@0.9.15':
-    resolution: {integrity: sha512-jfMGUeVyRPspHJZ8jfbk8ph2Dsoq+HRY+pQvieducCOPn55+B/lJUpuRyrsn+aguB6VIYIqaExMQhlEsj+S0QQ==}
+  '@opentui/core-darwin-arm64@0.9.17':
+    resolution: {integrity: sha512-Cl5yrgIVTvRcFSllLhtAcDgwWcvNBs3+5ukkBXWnZGhx2vYK/umXEZJ0GSIJQzK35+yuJ4B9gchbQNZipKTnDg==}
     cpu: [arm64]
     os: [darwin]
 
-  '@opentui/core-darwin-x64@0.9.15':
-    resolution: {integrity: sha512-N00QwUF/AJrK79H3Rjz0G4XZC8t+Kh9ezxS5tlghZ0kZAgihAMYixKFIVAAONj2I6LUsn+3Sqpvm9BaBtE3d7Q==}
+  '@opentui/core-darwin-x64@0.9.17':
+    resolution: {integrity: sha512-+pBJuwLtTOniRIJjghxUCxDA+3lLuKplIiKwxjfz/FpQog1BNATBAmjgr5hoskIqwDRZWh+ze0Ha22dGIRS/Lg==}
     cpu: [x64]
     os: [darwin]
 
-  '@opentui/core-linux-arm64-musl@0.9.15':
-    resolution: {integrity: sha512-Z3KdYnc1XQYVbmxzu3UV/bnv37RtBQ/xWAnQFhgsreH/+HLEFlJJiglfTtQfy+nJF14A7gmhovigvJLq2Nr91g==}
+  '@opentui/core-linux-arm64-musl@0.9.17':
+    resolution: {integrity: sha512-lnqChGslvSlP+wmAJ3NAOaUQn94qxR6VhUqWCIoTaCxoy7+Qr9TXY2htXLU58NoZ7QZ1cPiaSO63HC7MLxMbkw==}
     cpu: [arm64]
     os: [linux]
     libc: [musl]
 
-  '@opentui/core-linux-arm64@0.9.15':
-    resolution: {integrity: sha512-7u1o7l1nLxD6ScAg9mA1TVSVnPy5T03Fgdn9ArmnRH+bd2HbP6I8KY/a/SGs2DWChESNhF7fvY3bhVvgkoNvLw==}
+  '@opentui/core-linux-arm64@0.9.17':
+    resolution: {integrity: sha512-0ZIheQr5H4D9gVwswgLih0eYLnzNbLV44ZEAyifxjND2HIoG582jTYb/VkTEtWCjoAGhm6eVTHCtqybhQ7IRUA==}
     cpu: [arm64]
     os: [linux]
 
-  '@opentui/core-linux-x64-musl@0.9.15':
-    resolution: {integrity: sha512-m1y2q5WGBetZoOVwBuWaIGRgvlWwJ9v6kRWjp7rFhYEbSBVR7SGh1u88xP0okF1WcT40ge8PkGRNm7yaIQTr/w==}
+  '@opentui/core-linux-x64-musl@0.9.17':
+    resolution: {integrity: sha512-aKMZJmiIkimOYXA0nw0l+T4scN8D0BDiuLgJ9ASUAc8ppLFQrCt6WKtwLxoB5ascgQbMCD7ugjxXxkWFUWE4AQ==}
     cpu: [x64]
     os: [linux]
     libc: [musl]
 
-  '@opentui/core-linux-x64@0.9.15':
-    resolution: {integrity: sha512-K/mrp7qx+g8HPBX8+65TKOoq9if+r8Jxc6V+WohnhMQqEajjkdx2VwflTVDQM1YcOHlqVTMJSof4chiR72KIXA==}
+  '@opentui/core-linux-x64@0.9.17':
+    resolution: {integrity: sha512-2jzIAeVdRPQdbflHalt1fTA/p69CWgwwpWNGEeg/LGnDtfIyzIH12hGaPZzHaQZWjW61LfCdM7VjFpVeuTCnKg==}
     cpu: [x64]
     os: [linux]
 
-  '@opentui/core-win32-arm64@0.9.15':
-    resolution: {integrity: sha512-GLgx5PqQvvYHWfknEZuNNMEIP/nYBe+KWdIoGF9LfhGd5bomG2+iXuauCkE8X2B70dgOb0FJ0XCWbdzSCvSdrg==}
+  '@opentui/core-win32-arm64@0.9.17':
+    resolution: {integrity: sha512-yi0J8tuZ4caeoFQ13MfNrhr5CpQSrHC6QLeZfxhIHcQ4WYUryQWCS5Sf4HHbYvtxUvTRwkIv9xaBMp82xuj7jw==}
     cpu: [arm64]
     os: [win32]
 
-  '@opentui/core-win32-x64@0.9.15':
-    resolution: {integrity: sha512-EMx8eJaxtK3Y/YRe9GThsHLVQyvrxYTqm7/s1qTtsPk8AUqbd98UpyEZJjFR/ghNPjpvsrWIvkrS4Rdp3vC8Mg==}
+  '@opentui/core-win32-x64@0.9.17':
+    resolution: {integrity: sha512-r9CluV+Z3zBMhHAtd3brR/pvzwU+aF7GoXlQMcklmFYDs3hukcTRe3sbThYtXfeI99yv2EzzihkH3IX2ZjFdjQ==}
     cpu: [x64]
     os: [win32]
 
-  '@opentui/core@0.9.15':
-    resolution: {integrity: sha512-5uFVK9rZ1pwFrfmmdTP/a544f6YEjC9+SA5Vq9N0rwn0pvfGOrBsuhLDzoreV1lfElxQzP5Ci+kerdfRCVTmMw==}
+  '@opentui/core@0.9.17':
+    resolution: {integrity: sha512-utniPS7Qs+ObLycIvEltkGzCulV7JOcHOAVEEcRPdxt2qVVqZe5JlIi58lfKPf1hPF3NIPrmpQ1VUKv2o0wCoA==}
     engines: {bun: '>=1.3.14', node: '>=26.4.0'}
     peerDependencies:
       web-tree-sitter: 0.25.10
+
+  '@opentui/keymap@0.9.17':
+    resolution: {integrity: sha512-WhmT/nRxEx0VTQvnt2ogFCrOH4pwawzC7ykQop7veBxYXib5Xh0O616zXSF7bl0VzdqwY/E2ZoxYJ1DqyI9DMQ==}
+    peerDependencies:
+      '@opentui/react': 0.9.17
+      '@opentui/solid': 0.9.17
+      react: '>=19.2.0'
+      solid-js: ^1.9.12
+    peerDependenciesMeta:
+      '@opentui/react':
+        optional: true
+      '@opentui/solid':
+        optional: true
+      react:
+        optional: true
+      solid-js:
+        optional: true
 
   '@oxc-parser/binding-android-arm-eabi@0.161.0':
     resolution: {integrity: sha512-7rZxHs0ZndC5wp8OAooueAJp+qMjycAvhGerKMg8Kc3y2x7pdvqJ6m9YxIwZ/cao0/w9R5/HL63zRMWrL7+PYQ==}
@@ -9107,6 +9136,10 @@ packages:
   cli-spinners@2.6.1:
     resolution: {integrity: sha512-x/5fWmGMnbKQAaNwN+UZlV79qBLM9JFnJuJ03gIi5whrob0xV0ofNVHy9DhwGdsMJQc2OKv0oGmLzvaqvAVv+g==}
     engines: {node: '>=6'}
+
+  cli-spinners@3.4.0:
+    resolution: {integrity: sha512-bXfOC4QcT1tKXGorxL3wbJm6XJPDqEnij2gQ2m7ESQuE+/z9YFIWnl/5RpTiKWbMq3EVKR4fRLJGn6DVfu0mpw==}
+    engines: {node: '>=18.20'}
 
   clipper2-ts@3.0.0:
     resolution: {integrity: sha512-fpWBZ+rP3Hv7B1IfqoNZ2XI1Nc3yxbpAsd+mp+mlo7MQoj1hN83YInLSgy7JxHmUZNtn+QGehvPP9HZEZ+doKA==}
@@ -13503,9 +13536,9 @@ snapshots:
     optionalDependencies:
       '@effect/platform-node': 4.2.1(effect@4.2.1(patch_hash=a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2))(redis@6.3.1(@opentelemetry/api@1.10.0))
 
-  '@effect/ui-opentui@4.2.1(@opentui/core@0.9.15(@typescript/typescript6@6.0.2)(web-tree-sitter@0.25.10(@types/emscripten@1.41.6)))(effect@4.2.1(patch_hash=a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2))':
+  '@effect/ui-opentui@4.2.1(@opentui/core@0.9.17(@typescript/typescript6@6.0.2)(web-tree-sitter@0.25.10(@types/emscripten@1.41.6)))(effect@4.2.1(patch_hash=a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2))':
     dependencies:
-      '@opentui/core': 0.9.15(@typescript/typescript6@6.0.2)(web-tree-sitter@0.25.10(@types/emscripten@1.41.6))
+      '@opentui/core': 0.9.17(@typescript/typescript6@6.0.2)(web-tree-sitter@0.25.10(@types/emscripten@1.41.6))
       effect: 4.2.1(patch_hash=a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2)
 
   '@effect/vitest@4.2.1(effect@4.2.1(patch_hash=a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2))(vitest@5.2.0-beta.1)':
@@ -14724,47 +14757,54 @@ snapshots:
 
   '@opentelemetry/semantic-conventions@1.45.0': {}
 
-  '@opentui/core-darwin-arm64@0.9.15':
+  '@opentui/core-darwin-arm64@0.9.17':
     optional: true
 
-  '@opentui/core-darwin-x64@0.9.15':
+  '@opentui/core-darwin-x64@0.9.17':
     optional: true
 
-  '@opentui/core-linux-arm64-musl@0.9.15':
+  '@opentui/core-linux-arm64-musl@0.9.17':
     optional: true
 
-  '@opentui/core-linux-arm64@0.9.15':
+  '@opentui/core-linux-arm64@0.9.17':
     optional: true
 
-  '@opentui/core-linux-x64-musl@0.9.15':
+  '@opentui/core-linux-x64-musl@0.9.17':
     optional: true
 
-  '@opentui/core-linux-x64@0.9.15':
+  '@opentui/core-linux-x64@0.9.17':
     optional: true
 
-  '@opentui/core-win32-arm64@0.9.15':
+  '@opentui/core-win32-arm64@0.9.17':
     optional: true
 
-  '@opentui/core-win32-x64@0.9.15':
+  '@opentui/core-win32-x64@0.9.17':
     optional: true
 
-  '@opentui/core@0.9.15(@typescript/typescript6@6.0.2)(web-tree-sitter@0.25.10(@types/emscripten@1.41.6))':
+  '@opentui/core@0.9.17(@typescript/typescript6@6.0.2)(web-tree-sitter@0.25.10(@types/emscripten@1.41.6))':
     dependencies:
       bun-ffi-structs: 0.3.1(@typescript/typescript6@6.0.2)
       diff: 9.0.0
       string-width: 7.2.0
       web-tree-sitter: 0.25.10(@types/emscripten@1.41.6)
     optionalDependencies:
-      '@opentui/core-darwin-arm64': 0.9.15
-      '@opentui/core-darwin-x64': 0.9.15
-      '@opentui/core-linux-arm64': 0.9.15
-      '@opentui/core-linux-arm64-musl': 0.9.15
-      '@opentui/core-linux-x64': 0.9.15
-      '@opentui/core-linux-x64-musl': 0.9.15
-      '@opentui/core-win32-arm64': 0.9.15
-      '@opentui/core-win32-x64': 0.9.15
+      '@opentui/core-darwin-arm64': 0.9.17
+      '@opentui/core-darwin-x64': 0.9.17
+      '@opentui/core-linux-arm64': 0.9.17
+      '@opentui/core-linux-arm64-musl': 0.9.17
+      '@opentui/core-linux-x64': 0.9.17
+      '@opentui/core-linux-x64-musl': 0.9.17
+      '@opentui/core-win32-arm64': 0.9.17
+      '@opentui/core-win32-x64': 0.9.17
     transitivePeerDependencies:
       - typescript
+
+  '@opentui/keymap@0.9.17(@typescript/typescript6@6.0.2)(web-tree-sitter@0.25.10(@types/emscripten@1.41.6))':
+    dependencies:
+      '@opentui/core': 0.9.17(@typescript/typescript6@6.0.2)(web-tree-sitter@0.25.10(@types/emscripten@1.41.6))
+    transitivePeerDependencies:
+      - typescript
+      - web-tree-sitter
 
   '@oxc-parser/binding-android-arm-eabi@0.161.0':
     optional: true
@@ -16246,6 +16286,8 @@ snapshots:
       restore-cursor: 3.1.0
 
   cli-spinners@2.6.1: {}
+
+  cli-spinners@3.4.0: {}
 
   clipper2-ts@3.0.0: {}
 

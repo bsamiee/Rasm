@@ -1,7 +1,7 @@
 {
     "name": "@rasm/tui",
     "version": "0.1.0",
-    "description": "Terminal UI application host, adaptive theme tokens, reusable multi-pane patterns, and zero-FFI deterministic test harness over Effect UI and OpenTUI",
+    "description": "Terminal UI SDK over Effect UI and OpenTUI: host lifecycle, capability-derived theme, layered key maps with chords, virtualized lists, palette, dialogs, toasts, progress, forms, and a headless renderer harness",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -18,14 +18,18 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./components/dialog": "./components/dialog.ts",
+        "./components/form": "./components/form.ts",
+        "./components/list": "./components/list.ts",
+        "./components/palette": "./components/palette.ts",
+        "./components/progress": "./components/progress.ts",
+        "./components/shell": "./components/shell.ts",
+        "./components/toast": "./components/toast.ts",
         "./errors": "./errors.ts",
-        "./patterns/command-palette": "./patterns/command-palette.ts",
-        "./patterns/list": "./patterns/list.ts",
-        "./patterns/shell": "./patterns/shell.ts",
-        "./runtime/capabilities": "./runtime/capabilities.ts",
-        "./runtime/host": "./runtime/host.ts",
-        "./testing/harness": "./testing/harness.ts",
-        "./theme/tokens": "./theme/tokens.ts",
+        "./harness": "./harness.ts",
+        "./host": "./host.ts",
+        "./keymap": "./keymap.ts",
+        "./theme": "./theme.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -33,28 +37,34 @@
             "#/*": "./dist/*.js"
         },
         "exports": {
+            "./components/dialog": "./dist/components/dialog.js",
+            "./components/form": "./dist/components/form.js",
+            "./components/list": "./dist/components/list.js",
+            "./components/palette": "./dist/components/palette.js",
+            "./components/progress": "./dist/components/progress.js",
+            "./components/shell": "./dist/components/shell.js",
+            "./components/toast": "./dist/components/toast.js",
             "./errors": "./dist/errors.js",
-            "./patterns/command-palette": "./dist/patterns/command-palette.js",
-            "./patterns/list": "./dist/patterns/list.js",
-            "./patterns/shell": "./dist/patterns/shell.js",
-            "./runtime/capabilities": "./dist/runtime/capabilities.js",
-            "./runtime/host": "./dist/runtime/host.js",
-            "./testing/harness": "./dist/testing/harness.js",
-            "./theme/tokens": "./dist/theme/tokens.js",
+            "./harness": "./dist/harness.js",
+            "./host": "./dist/host.js",
+            "./keymap": "./dist/keymap.js",
+            "./theme": "./dist/theme.js",
             "./package.json": "./package.json"
         },
         "access": "public"
     },
     "dependencies": {
         "@rasm/color": "workspace:*",
+        "@rasm/format": "workspace:*",
         "@rasm/search": "workspace:*",
         "@rasm/telemetry": "workspace:*",
-        "colorjs.io": "catalog:"
+        "cli-spinners": "catalog:"
     },
     "devDependencies": {
         "@effect/ui-devtools": "catalog:",
         "@effect/ui-opentui": "catalog:",
         "@opentui/core": "catalog:",
+        "@opentui/keymap": "catalog:",
         "@types/node": "catalog:",
         "effect": "catalog:"
     },
@@ -62,6 +72,7 @@
         "@effect/ui-devtools": "catalog:peers",
         "@effect/ui-opentui": "catalog:peers",
         "@opentui/core": "catalog:peers",
+        "@opentui/keymap": "catalog:peers",
         "effect": "catalog:peers"
     },
     "peerDependenciesMeta": {
