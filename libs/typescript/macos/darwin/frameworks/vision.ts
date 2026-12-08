@@ -79,7 +79,7 @@ class Vision extends Context.Service<Vision>()('@rasm/darwin/frameworks/vision',
             const refused = (description: string): PlatformError.PlatformError => PlatformError.badArgument({ module: Vision.key, method, description });
             const failed = (syscall: string, description = 'returned a null reference'): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'Unknown', module: Vision.key, method, syscall, description });
             const adopt = (syscall: string, ref: bigint) => Effect.fromOption(cf.adopt(stack, ref), () => failed(syscall));
-            const space = yield* adopt('CGColorSpaceCreateWithName', functions.CGColorSpaceCreateWithName(ffi.getUint64(symbols.kCGColorSpaceSRGB)));
+            const space = yield* adopt('CGColorSpaceCreateWithName', functions.CGColorSpaceCreateWithName(ffi.getUint64(symbols.kCGColorSpaceSRGB())));
             const channels = Number(functions.CGColorSpaceGetNumberOfComponents(space)) + 1;
             return {
                 stack,
@@ -116,7 +116,7 @@ class Vision extends Context.Service<Vision>()('@rasm/darwin/frameworks/vision',
                 });
                 send['setCustomWords:'](request, yield* create(words));
                 const handler = yield* adopt('initWithCGImage:options:', send['initWithCGImage:options:'](send['VNImageRequestHandler.alloc'](), yield* picture(image), yield* create({})));
-                const requests = yield* adopt('CFArrayCreate', functions.CFArrayCreate(null, BigUint64Array.of(request), 1, symbols.kCFTypeArrayCallBacks));
+                const requests = yield* adopt('CFArrayCreate', functions.CFArrayCreate(null, BigUint64Array.of(request), 1, symbols.kCFTypeArrayCallBacks()));
                 const error = new BigUint64Array(1);
                 yield* Effect.succeed(send['performRequests:error:'](handler, requests, error)).pipe(
                     Effect.filterOrFail(

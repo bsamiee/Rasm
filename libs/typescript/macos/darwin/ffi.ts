@@ -1,10 +1,10 @@
 import { Buffer } from 'node:buffer';
-import type { FunctionSignature, WrappedFunctionFromSignature } from 'node:ffi';
+import type { DynamicLibrary, FunctionSignature, WrappedFunctionFromSignature } from 'node:ffi';
 import { constants, endianness } from 'node:os';
 import { getSystemErrorMap } from 'node:util';
 import { Format } from '@rasm/format/format';
 import { systemError } from '@rasm/process/errno';
-import { Array, Context, Effect, Layer, Option, PlatformError, Record, Result, Struct } from 'effect';
+import { Context, Effect, Function, Layer, Option, PlatformError, Record, Struct } from 'effect';
 import { sdk } from '#/sdk';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -14,6 +14,11 @@ type Field = { readonly offset: number; readonly type: keyof typeof READERS } | 
 interface Read extends Struct.Lambda {
     (field: Field): number | bigint | string;
     readonly '~lambda.out': Extract<this['~lambda.in'], Field>['type'] extends 'cstring' ? string : ReturnType<(typeof READERS)[Exclude<Extract<this['~lambda.in'], Field>['type'], 'cstring'>]>;
+}
+type Definition = (typeof sdk.functions)[keyof typeof sdk.functions];
+interface Bind extends Struct.Lambda {
+    (definition: Definition): (...args: readonly unknown[]) => unknown;
+    readonly '~lambda.out': WrappedFunctionFromSignature<Extract<this['~lambda.in'], Definition>>;
 }
 type Method = (typeof sdk.methods)[keyof typeof sdk.methods];
 interface Send extends Struct.Lambda {
@@ -71,46 +76,38 @@ const TAGS: Record.ReadonlyRecord<string, PlatformError.SystemErrorTag> = {
 class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
     make: Effect.gen(function* () {
         const ffi = yield* Effect.tryPromise({ try: () => import('node:ffi'), catch: (cause): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'NotFound', module: Ffi.key, method: 'make', pathOrDescriptor: 'node:ffi', cause }) });
-        const receivers = Array.filterMap(Record.values(sdk.methods), (method) => ('receiver' in method ? Result.succeed(method) : Result.failVoid));
-        yield* Effect.forEach(
-            new Set([...Record.values(sdk.functions).map(Struct.get('image')), ...Record.values(sdk.symbols), ...receivers.map(Struct.get('image'))]),
-            (image) => Effect.acquireDisposable(Effect.try({ try: () => new ffi.DynamicLibrary(image), catch: (cause): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'NotFound', module: Ffi.key, method: 'make', syscall: 'dlopen', pathOrDescriptor: image, cause }) })),
-            { discard: true },
+        const images = yield* Effect.acquireDisposable(Effect.sync(() => new DisposableStack()));
+        const opened = new Map<string, DynamicLibrary>();
+        const library = (image: string) => opened.getOrInsertComputed(image, (path) => images.use(new ffi.DynamicLibrary(path)));
+        const resolve = Function.memoize((definition: Definition) => library(definition.image).getFunction<FunctionSignature>(definition.symbol, definition));
+        const functions = Struct.map(
+            sdk.functions,
+            Struct.lambda<Bind>((definition) => Object.defineProperties((...args: readonly unknown[]): unknown => resolve(definition)(...args), { name: { value: definition.symbol }, pointer: { get: () => resolve(definition).pointer } })),
         );
-        const { functions, lib } = yield* Effect.acquireDisposable(Effect.try({ try: () => ffi.dlopen(null, sdk.functions), catch: (cause): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'Unknown', module: Ffi.key, method: 'make', syscall: 'dlopen', cause }) }));
-        const symbols = yield* Effect.all(Record.map(sdk.symbols, (_, name) => Effect.try({ try: () => lib.getSymbol(name), catch: (cause): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'NotFound', module: Ffi.key, method: 'make', syscall: 'dlsym', pathOrDescriptor: name, cause }) })));
-        const classes = yield* Effect.all(
-            Record.fromIterableWith(
-                receivers.map(Struct.get('receiver')),
-                (name) =>
-                    [
-                        name,
-                        Effect.sync(() => functions.objc_getClass(name)).pipe(
-                            Effect.filterOrFail(
-                                (handle) => handle !== 0n,
-                                (): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'NotFound', module: Ffi.key, method: 'make', syscall: 'objc_getClass', pathOrDescriptor: name }),
-                            ),
-                        ),
-                    ] as const,
-            ),
-        );
+        const symbols = Record.map(sdk.symbols, (image, name) => () => library(image).getSymbol(name));
+        const bind = Function.memoize((method: Method) => {
+            const message = library(sdk.symbols.objc_msgSend).toFunction<FunctionSignature>(symbols.objc_msgSend(), method.signature);
+            const selector = functions.sel_registerName(method.selector);
+            return 'receiver' in method
+                ? (...rest: readonly unknown[]): unknown => {
+                      library(method.image);
+                      return message(functions.objc_getClass(method.receiver), selector, ...rest);
+                  }
+                : (target: unknown, ...rest: readonly unknown[]): unknown => message(target, selector, ...rest);
+        });
         const failPosix = (call: Call, code: number) => systemError({ ...call, code: ERRNO_NAMES.get(code), description: `${ffi.toString(functions.strerror(code))} (${ERRNO_NAMES.get(code) ?? code})` });
         return {
             ffi,
             functions,
             symbols,
-            send: yield* Effect.try({
-                try: () =>
-                    Struct.map(
-                        sdk.methods,
-                        Struct.lambda<Send>((method) => {
-                            const message = lib.toFunction<FunctionSignature>(symbols.objc_msgSend, method.signature);
-                            const selector = functions.sel_registerName(method.selector);
-                            return 'receiver' in method ? (...rest: readonly unknown[]): unknown => message(classes[method.receiver], selector, ...rest) : (receiver: unknown, ...rest: readonly unknown[]): unknown => message(receiver, selector, ...rest);
-                        }),
-                    ),
-                catch: (cause): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'Unknown', module: Ffi.key, method: 'make', syscall: 'toFunction', cause }),
-            }),
+            send: Struct.map(
+                sdk.methods,
+                Struct.lambda<Send>(
+                    (method) =>
+                        (...args: readonly unknown[]): unknown =>
+                            bind(method)(...args),
+                ),
+            ),
             failPosix,
             checkErrno: <A extends number | bigint>(call: Call, run: () => A, failed = (result: A, errno: number) => result < 0 || (result === 0 && errno !== 0)) =>
                 Effect.suspend(() => {

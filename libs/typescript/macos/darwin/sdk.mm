@@ -226,7 +226,7 @@ auto os_log_descriptor() noexcept -> OsLogDescriptor {
 #define TEXT(symbol) entry(#symbol, text(symbol))
 #define PROPERTY(record, member) (static_cast<void>(sizeof(std::declval<record*>().member)), entry(#member, text(#member)))
 #define KEY(symbol, ...) entry(#symbol, object(entry("key", text(symbol)), GROUP(values, __VA_ARGS__)))
-#define FUNCTION(symbol) entry(#symbol, signature(&symbol, entry("image", image(reinterpret_cast<const void*>(&symbol)))))
+#define FUNCTION(symbol) entry(#symbol, signature(&symbol, entry("image", image(reinterpret_cast<const void*>(&symbol))), entry("symbol", text(#symbol))))
 #define METHOD(key, selector, type, ...) entry(key, object(__VA_OPT__(__VA_ARGS__, ) entry("selector", text(#selector)), entry("signature", signature(static_cast<type>(nullptr)))))
 #define CLASS_METHOD(receiver, selector) \
     METHOD(#receiver "." #selector, \

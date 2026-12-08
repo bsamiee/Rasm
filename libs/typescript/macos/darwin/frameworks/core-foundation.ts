@@ -103,8 +103,8 @@ class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/fra
         const createValue = (value: PropertyList, stack: DisposableStack): Result.Result<bigint, PlatformError.PlatformError> =>
             Match.value(value).pipe(
                 Match.when(Match.string, (text) => Result.succeed({ syscall: 'CFStringCreateWithBytes', ref: functions.CFStringCreateWithBytes(null, Buffer.from(text, 'utf16le'), text.length * 2, kCFStringEncodingUTF16LE, 0) })),
-                Match.when(true, () => Result.succeed({ syscall: 'CFRetain', ref: functions.CFRetain(ffi.getUint64(symbols.kCFBooleanTrue)) })),
-                Match.when(false, () => Result.succeed({ syscall: 'CFRetain', ref: functions.CFRetain(ffi.getUint64(symbols.kCFBooleanFalse)) })),
+                Match.when(true, () => Result.succeed({ syscall: 'CFRetain', ref: functions.CFRetain(ffi.getUint64(symbols.kCFBooleanTrue())) })),
+                Match.when(false, () => Result.succeed({ syscall: 'CFRetain', ref: functions.CFRetain(ffi.getUint64(symbols.kCFBooleanFalse())) })),
                 Match.when(
                     (held: unknown): held is bigint => Predicate.isBigInt(held) && BigInt.asIntN(64, held) === held,
                     (held) => Result.succeed({ syscall: 'CFNumberCreate', ref: functions.CFNumberCreate(null, kCFNumberSInt64Type, BigInt64Array.of(held)) }),
@@ -121,10 +121,10 @@ class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/fra
                 Match.when(Match.number, (held) => Result.succeed({ syscall: 'CFNumberCreate', ref: functions.CFNumberCreate(null, kCFNumberFloat64Type, Float64Array.of(held)) })),
                 Match.when(Predicate.isUint8Array, (bytes) => Result.succeed({ syscall: 'CFDataCreate', ref: functions.CFDataCreate(null, bytes, bytes.byteLength) })),
                 Match.when(DateTime.isDateTime, (date) => Result.succeed({ syscall: 'CFDateCreate', ref: functions.CFDateCreate(null, (DateTime.toEpochMillis(date) - kCFAbsoluteTimeIntervalSince1970 * 1000) / 1000) })),
-                Match.when(Array.isArray<PropertyList>, (items) => Result.all(Array.map(items, (item) => createValue(item, stack))).pipe(Result.map((refs) => ({ syscall: 'CFArrayCreate', ref: functions.CFArrayCreate(null, BigUint64Array.from(refs), refs.length, symbols.kCFTypeArrayCallBacks) })))),
+                Match.when(Array.isArray<PropertyList>, (items) => Result.all(Array.map(items, (item) => createValue(item, stack))).pipe(Result.map((refs) => ({ syscall: 'CFArrayCreate', ref: functions.CFArrayCreate(null, BigUint64Array.from(refs), refs.length, symbols.kCFTypeArrayCallBacks()) })))),
                 Match.orElse((record) =>
                     Result.all([Result.all(Array.map(Record.keys(record), (key) => createValue(key, stack))), Result.all(Array.map(Record.values(record), (entry) => createValue(entry, stack)))]).pipe(
-                        Result.map(([keys, values]) => ({ syscall: 'CFDictionaryCreate', ref: functions.CFDictionaryCreate(null, BigUint64Array.from(keys), BigUint64Array.from(values), keys.length, symbols.kCFTypeDictionaryKeyCallBacks, symbols.kCFTypeDictionaryValueCallBacks) })),
+                        Result.map(([keys, values]) => ({ syscall: 'CFDictionaryCreate', ref: functions.CFDictionaryCreate(null, BigUint64Array.from(keys), BigUint64Array.from(values), keys.length, symbols.kCFTypeDictionaryKeyCallBacks(), symbols.kCFTypeDictionaryValueCallBacks()) })),
                     ),
                 ),
                 Result.flatMap(({ syscall, ref }) => Result.fromOption(adopt(stack, ref), (): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'Unknown', module: CoreFoundation.key, method: 'createValue', syscall, description: 'CoreFoundation returned a null reference' }))),

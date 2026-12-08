@@ -15,7 +15,7 @@ const KernelStatistics = Effect.gen(function* () {
     const { ifmibdata, vm_statistics64 } = sdk.structs;
     const self = yield* processes.instance(process.pid);
     const { mach_task_self_ } = symbols;
-    const task = ffi.getUint32(mach_task_self_);
+    const task = ffi.getUint32(mach_task_self_());
     const host = yield* Effect.acquireRelease(
         Effect.sync(() => functions.mach_host_self()),
         (port) =>
@@ -54,7 +54,7 @@ const KernelStatistics = Effect.gen(function* () {
                 Effect.map(() => {
                     const values = Ffi.decodeStruct({ ...vm_statistics64.fields, ...vm_statistics64.units.vm_kernel_page_size })(statistics);
                     return {
-                        used: ByteSize.bytes(ffi.getUint64(symbols.vm_kernel_page_size) * BigInt(Math.max(0, values.internal_page_count - values.purgeable_count) + values.wire_count + values.compressor_page_count)),
+                        used: ByteSize.bytes(ffi.getUint64(symbols.vm_kernel_page_size()) * BigInt(Math.max(0, values.internal_page_count - values.purgeable_count) + values.wire_count + values.compressor_page_count)),
                         paging: { faults: Number(values.faults), pageins: Number(values.pageins), pageouts: Number(values.pageouts), swapins: Number(values.swapins), swapouts: Number(values.swapouts) },
                     };
                 }),

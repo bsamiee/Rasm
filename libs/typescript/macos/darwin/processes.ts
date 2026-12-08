@@ -38,7 +38,7 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
             pathOrDescriptor: Predicate.isString(target) || Predicate.isNumber(target) ? target : target.pid,
         });
         const { mach_task_self_ } = symbols;
-        const task = ffi.getUint32(mach_task_self_);
+        const task = ffi.getUint32(mach_task_self_());
         const timebase = new Uint32Array(2);
         yield* checkMach(call('make', functions.mach_timebase_info, 'mach_timebase_info'), () => functions.mach_timebase_info(timebase));
         const [numer = 0, denom = 0] = timebase;

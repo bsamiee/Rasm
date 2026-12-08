@@ -92,7 +92,7 @@ class Host extends Context.Service<Host>()('@rasm/darwin/host', {
                         ).pipe(
                             Effect.map((context) => {
                                 const source = functions.dispatch_source_create(
-                                    _dispatch_source_type_memorypressure,
+                                    _dispatch_source_type_memorypressure(),
                                     0n,
                                     Record.values(dispatch_source_memorypressure_flags_t)
                                         .map(BigInt)
