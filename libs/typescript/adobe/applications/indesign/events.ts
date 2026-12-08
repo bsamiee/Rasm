@@ -1,7 +1,7 @@
 import { HostError } from '@rasm/object-model/errors';
 import { UxpPlugin } from '@rasm/uxp/plugin';
 import type { EventTargetDOMObject, InDesignEventMap } from 'adobe:indesign';
-import { Array, Effect, Result, Stream } from 'effect';
+import { Array, Effect, HashSet, Result, Stream } from 'effect';
 import { InDesign } from '#/scripting/application';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -12,8 +12,8 @@ const events = (select: (host: InDesign['Service']) => readonly [EventTargetDOMO
             const [host, { id }] = yield* Effect.all([InDesign, UxpPlugin]);
             const [target, types] = select(host);
             const subscription = yield* host.subscribe;
-            const keys = new Set(yield* Effect.try({ try: () => Array.map(types, (type) => host.listen(target, type, id)), catch: HostError.refused(`listeners of ${types.join(', ')}`) }));
-            return Stream.fromSubscription(subscription).pipe(Stream.filterMap(([key, event]) => (keys.has(key) ? Result.succeed(event) : Result.failVoid)));
+            const keys = HashSet.fromIterable(yield* Effect.try({ try: () => Array.map(types, (type) => host.listen(target, type, id)), catch: HostError.refused(`listeners of ${types.join(', ')}`) }));
+            return Stream.fromSubscription(subscription).pipe(Stream.filterMap(([key, event]) => (HashSet.has(keys, key) ? Result.succeed(event) : Result.failVoid)));
         }),
     );
 

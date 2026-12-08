@@ -5,6 +5,14 @@ import { run } from '@rasm/process/run';
 import { Array, Cause, Effect, FileSystem, Filter, Function, flow, Option, Path, PlatformError, Predicate, Record, Schema, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+interface NodeEncoded {
+    readonly name: string;
+    readonly attributes: typeof Attributes.Encoded;
+    readonly children: readonly (string | NodeEncoded)[];
+}
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const CORE = {
@@ -15,23 +23,42 @@ const CORE = {
     },
 } as const;
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+const Flag = Schema.Literals(['true', 'false'])
+    .transform([true, false])
+    .pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(false)));
+class Attributes extends Schema.Opaque<Attributes>()(
+    Schema.Struct({
+        name: Schema.optionalKey(Schema.String),
+        type: Schema.optionalKey(Schema.Literals(['class', 'instance', 'constructor', 'event'])),
+        enumeration: Flag,
+        optional: Flag,
+        rwaccess: Schema.Literals(['readonly', 'readwrite'])
+            .transform([true, false])
+            .pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(false))),
+    }),
+) {}
+class Node extends Schema.Opaque<Node>()(Schema.Struct({ name: Schema.String, attributes: Attributes, children: Schema.Array(Schema.Union([Schema.String, Schema.suspend((): Schema.Codec<Node, NodeEncoded> => Node)])) })) {}
+const Dictionary = Schema.Array(Node);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const elementsAt = (node: Xml.Element, ...path: readonly string[]) => path.reduce<IteratorObject<Xml.Element>>((nodes, name) => nodes.flatMap((current) => current.children.values().filter((child): child is Xml.Element => !Predicate.isString(child) && child.name === name)), [node].values());
-const textOf = (node: Xml.Element): string => node.children.map((child) => (Predicate.isString(child) ? child : textOf(child))).join('');
-const textAt = (node: Xml.Element, ...path: readonly string[]) =>
+const elementsAt = (node: Node, ...path: readonly string[]) => path.reduce<IteratorObject<Node>>((nodes, name) => nodes.flatMap((current) => current.children.values().filter((child): child is Node => !Predicate.isString(child) && child.name === name)), [node].values());
+const textOf = (node: Node): string => node.children.map((child) => (Predicate.isString(child) ? child : textOf(child))).join('');
+const textAt = (node: Node, ...path: readonly string[]) =>
     Option.fromUndefinedOr(
         elementsAt(node, ...path)
             .map((child) => textOf(child).trim())
             .find(String.isNonEmpty),
     );
-const readTyped = (node: Xml.Element) => ({
-    name: node.attributes['name'] ?? '',
+const readTyped = (node: Node) => ({
+    name: node.attributes.name ?? '',
     description: textAt(node, 'shortdesc'),
     type: Option.liftPredicate(Array.getSomes(elementsAt(node, 'datatype').map((datatype) => Option.map(textAt(datatype, 'type'), (base) => (elementsAt(datatype, 'array').some(Function.constTrue) ? `${base}[]` : base)))).join(' | '), String.isNonEmpty),
     minimum: Option.flatMap(textAt(node, 'datatype', 'min'), Schema.decodeOption(Schema.FiniteFromString)),
     maximum: Option.flatMap(textAt(node, 'datatype', 'max'), Schema.decodeOption(Schema.FiniteFromString)),
-    optional: node.attributes['optional'] === 'true',
+    optional: node.attributes.optional,
 });
 const readDeclarations = Effect.fn('readDeclarations')(function* (installed: string, folder: string) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
@@ -65,43 +92,45 @@ const readDeclarations = Effect.fn('readDeclarations')(function* (installed: str
             }).pipe(Effect.scoped),
         ),
     );
-    const dictionaries = yield* Effect.forEach(Array.append(cores, installed), (xml) => Stream.make(xml).pipe(Stream.pipeThroughChannel(Xml.decodeString()), Stream.pipeThroughChannel(Xml.elements(['dictionary', 'package', 'classdef'])), Stream.runCollect), { concurrency: 'unbounded' });
+    const dictionaries = yield* Effect.forEach(Array.append(cores, installed), (xml) => Stream.make(xml).pipe(Stream.pipeThroughChannel(Xml.decodeString()), Stream.pipeThroughChannel(Xml.elements(['dictionary', 'package', 'classdef'])), Stream.runCollect, Effect.flatMap(Schema.decodeUnknownEffect(Dictionary))), {
+        concurrency: 'unbounded',
+    });
     const definitions = dictionaries.flatMap((nodes) => {
         const constructors = nodes
             .values()
             .flatMap((node) => elementsAt(node, 'elements'))
-            .some((group) => group.attributes['type'] === 'constructor');
+            .some((group) => group.attributes.type === 'constructor');
         return nodes.map((node) => ({ node, constructors }));
     });
     const [enumerations, classes] = Record.partition(
         Record.fromIterableWith(definitions, ({ node, constructors }) => {
-            const name = node.attributes['name'] ?? '';
+            const name = node.attributes.name ?? '';
             const description = textAt(node, 'shortdesc');
             const groups = elementsAt(node, 'elements').toArray();
             return [
                 name,
-                node.attributes['enumeration'] === 'true'
+                node.attributes.enumeration
                     ? Declaration.cases.Enumeration.make({
                           name,
                           description,
                           members: elementsAt(node, 'elements', 'property')
-                              .map((property) => ({ name: property.attributes['name'] ?? '', description: textAt(property, 'shortdesc'), value: textAt(property, 'datatype', 'value') }))
+                              .map((property) => ({ name: property.attributes.name ?? '', description: textAt(property, 'shortdesc'), value: textAt(property, 'datatype', 'value') }))
                               .toArray(),
                       })
                     : Declaration.cases.Class.make({
                           name,
                           description,
                           parents: Option.toArray(textAt(node, 'superclass')),
-                          constructible: constructors ? groups.some((group) => group.attributes['type'] === 'constructor') : !groups.some((group) => group.attributes['type'] === 'instance'),
+                          constructible: constructors ? groups.some((group) => group.attributes.type === 'constructor') : !groups.some((group) => group.attributes.type === 'instance'),
                           fields: groups
                               .values()
-                              .flatMap((group) => elementsAt(group, 'property').map((property) => Declaration.Field.make({ ...readTyped(property), static: constructors && group.attributes['type'] === 'class', readonly: property.attributes['rwaccess'] === 'readonly' })))
+                              .flatMap((group) => elementsAt(group, 'property').map((property) => Declaration.Field.make({ ...readTyped(property), static: constructors && group.attributes.type === 'class', readonly: property.attributes.rwaccess })))
                               .toArray(),
                           methods: groups
                               .values()
-                              .filter((group) => group.attributes['type'] !== 'constructor')
+                              .filter((group) => group.attributes.type !== 'constructor')
                               .flatMap((group) =>
-                                  elementsAt(group, 'method').map((method) => Declaration.Method.make({ ...readTyped(method), static: constructors && group.attributes['type'] === 'class', parameters: elementsAt(method, 'parameters', 'parameter').map(flow(readTyped, Declaration.Parameter.make)).toArray() })),
+                                  elementsAt(group, 'method').map((method) => Declaration.Method.make({ ...readTyped(method), static: constructors && group.attributes.type === 'class', parameters: elementsAt(method, 'parameters', 'parameter').map(flow(readTyped, Declaration.Parameter.make)).toArray() })),
                               )
                               .toArray(),
                       }),

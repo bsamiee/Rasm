@@ -36,13 +36,14 @@ import indesign, {
     type TextPath,
     type XmlStory,
 } from 'adobe:indesign';
-import { Array, Context, Deferred, Effect, Equal, Function, flow, Option, Predicate, PubSub, Record, Result, Schema, Struct } from 'effect';
+import { Array, Context, Deferred, Effect, Equal, Function, flow, MutableHashSet, Option, Predicate, PubSub, Record, Result, Schema, Struct } from 'effect';
 import { readModel } from '#/scripting/model.node' with { type: 'macro' };
 import { runInUndoStep } from '#/scripting/undo.shared';
 import type { FindChangeMode } from '#/search/records.shared';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type Listened = { readonly specifier: string; readonly type: keyof InDesignEventMap };
 type Member<E extends Enumeration> = [Extract<E[keyof E], Enumerator>] extends [never] ? Enumerator : Extract<E[keyof E], Enumerator>;
 type EnumerationName = { readonly [K in keyof typeof indesign]: (typeof indesign)[K] extends typeof indesign.Enumeration ? K : never }[keyof typeof indesign];
 type Owns<T extends { readonly [K in keyof T]: Record<K, unknown> }> = T;
@@ -83,15 +84,15 @@ const DeclarationJson = Schema.fromJsonString(Declaration.Model);
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class InDesign extends Context.Service<InDesign>()('@rasm/indesign/scripting/application/InDesign', {
-    make: Effect.zipWith(Schema.decodeEffect(DeclarationJson)(readModel()).pipe(Effect.orDie), PubSub.unbounded<readonly [string, Event]>(), (declared, hub) => {
+    make: Effect.zipWith(Schema.decodeEffect(DeclarationJson)(readModel()).pipe(Effect.orDie), PubSub.unbounded<readonly [Listened, Event]>(), (declared, hub) => {
         const inherit: <T extends object>(prototype: T) => T = Object.create;
-        const attached = new Set<string>();
+        const attached = MutableHashSet.empty<Listened>();
         return Object.assign(inherit(indesign), {
             subscribe: PubSub.subscribe(hub),
             listen: (target: EventTargetDOMObject<unknown>, type: keyof InDesignEventMap, plugin: string) => {
                 const name = `${plugin}:${type}`;
-                const key = `${target.toSpecifier()} ${name}`;
-                if (attached.has(key)) {
+                const key = { specifier: target.toSpecifier(), type };
+                if (MutableHashSet.has(attached, key)) {
                     return key;
                 }
                 const stale = target.eventListeners.itemByName(name);
@@ -106,7 +107,7 @@ class InDesign extends Context.Service<InDesign>()('@rasm/indesign/scripting/app
                     false,
                     { name },
                 );
-                attached.add(key);
+                MutableHashSet.add(attached, key);
                 return key;
             },
             declared,

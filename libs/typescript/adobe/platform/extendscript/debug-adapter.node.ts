@@ -39,6 +39,7 @@ const RESUME_COMMANDS = { continue: ['continue', 'breakpoint'], next: ['stepover
 const fn = <F extends (...args: never[]) => unknown>() => Schema.declare<F>((value): value is F => Predicate.isFunction(value));
 const XmlText = Schema.Union([Schema.String, Schema.Finite, Schema.Boolean]).pipe(Schema.decodeTo(Schema.String, { decode: SchemaGetter.transform(String), encode: SchemaGetter.forbiddenEncoding }));
 const XmlTextDefault = XmlText.pipe(Schema.withDecodingDefaultKey(Effect.succeed('')));
+const XmlName = XmlTextDefault.pipe(Schema.decodeTo(Schema.Option(Schema.String), { decode: SchemaGetter.transform(Option.liftPredicate((text: string) => text.length > 0)), encode: SchemaGetter.forbiddenEncoding }));
 const xmlList = <K extends string, S extends Schema.Top>(key: K, element: S) =>
     Schema.Union([Schema.Literal(''), Schema.Record(Schema.Literal(key), Schema.ArrayEnsure(element).pipe(Schema.withDecodingDefaultTypeKey(Effect.sync(Array.empty))))]).pipe(
         Schema.decodeTo(element.pipe(Schema.toType, Schema.Array), {
@@ -76,13 +77,13 @@ const Engines = Schema.Struct({ engines: xmlList('engine', Schema.Struct({ '@nam
 const HostBreakpoints = Schema.Struct({ breakpoints: xmlList('breakpoint', Schema.Struct({ '@file': XmlText, '@line': Schema.Finite })) });
 class Stopped extends Schema.Opaque<Stopped>()(
     Schema.Struct({
-        '@engine': XmlTextDefault,
+        '@engine': XmlName,
         stack: xmlList('frameinfo', XmlText).pipe(Schema.withDecodingDefaultTypeKey(Effect.sync(Array.empty))),
         error: Schema.OptionFromOptionalKey(xmlNode({ '@id': XmlTextDefault }, { '@id': '' })),
     }),
 ) {}
-const Printed = xmlNode({ '@engine': XmlTextDefault }, { '@engine': '' });
-const Renamed = Schema.Struct({ '@old': XmlTextDefault, '@new': XmlTextDefault });
+const Printed = xmlNode({ '@engine': XmlName }, { '@engine': Option.none() });
+const Renamed = Schema.Struct({ '@old': XmlTextDefault, '@new': XmlName });
 const HostFrame = Schema.Struct({ '@type': Schema.String, '@file': XmlTextDefault, '@line': Schema.Finite.pipe(Schema.withDecodingDefaultKey(Effect.succeed(1))), '@name': Schema.OptionFromOptionalKey(XmlText), source: XmlTextDefault });
 const Properties = xmlList(
     'property',
@@ -220,7 +221,7 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
         const relay = HostMessage.$match({
             Break: Effect.fnUntraced(function* ({ body }) {
                 const [decoded, { engine }] = yield* Effect.all([Schema.decodeUnknownEffect(Stopped)(body), requireHost]);
-                if (decoded['@engine'] !== '' && decoded['@engine'] !== engine) {
+                if (Option.exists(decoded['@engine'], (named) => named !== engine)) {
                     return;
                 }
                 const session = yield* patch({ frames: decoded.stack.length, error: decoded.error });
@@ -244,7 +245,7 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
                 const [decoded, { engine }] = yield* Effect.all([Schema.decodeUnknownEffect(Printed)(body), requireHost]);
                 yield* Effect.when(
                     Effect.sync(() => emit(new OutputEvent(decoded['#value'], 'console'))),
-                    Effect.succeed(decoded['@engine'] === '' || decoded['@engine'] === engine),
+                    Effect.succeed(!Option.exists(decoded['@engine'], (named) => named !== engine)),
                 );
             }),
             Renamed: Effect.fnUntraced(function* ({ body }) {
@@ -252,20 +253,17 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
                 yield* host.pipe(
                     Option.filter(({ engine }) => engine === decoded['@old']),
                     Option.map((held): Effect.Effect<unknown> =>
-                        Option.match(
-                            Option.liftPredicate(decoded['@new'], (engine) => engine.length > 0),
-                            {
-                                onSome: (engine) => patch({ host: Option.some({ ...held, engine }) }),
-                                onNone: () =>
-                                    Effect.andThen(
-                                        end,
-                                        Effect.when(
-                                            Effect.sync(() => emit(new TerminatedEvent())),
-                                            Effect.succeed(held.mode === 'attach'),
-                                        ),
+                        Option.match(decoded['@new'], {
+                            onSome: (engine) => patch({ host: Option.some({ ...held, engine }) }),
+                            onNone: () =>
+                                Effect.andThen(
+                                    end,
+                                    Effect.when(
+                                        Effect.sync(() => emit(new TerminatedEvent())),
+                                        Effect.succeed(held.mode === 'attach'),
                                     ),
-                            },
-                        ),
+                                ),
+                        }),
                     ),
                     Effect.transposeOption,
                 );
@@ -331,12 +329,11 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
                 const { specifier, engine } = yield* requireHost;
                 yield* syncBreakpoints(session, specifier, engine);
                 const { breakpoints: active } = yield* query(`breakpoints of ${specifier}`, () => protocol.GetBreakpoints(specifier, engine), HostBreakpoints);
-                const placed = new Set(active.values().map((breakpoint) => `${breakpoint['@file']}:${breakpoint['@line']}`));
                 return {
                     breakpoints: Array.map(entries, ({ id, line }): DebugProtocol.Breakpoint =>
                         Option.match(hostLine(session, source.path, line), {
                             onNone: () => ({ id, verified: false, line }),
-                            onSome: (host) => ({ id, verified: placed.has(`${source.path}:${host}`), line: clientLine(session, source.path, host) }),
+                            onSome: (host) => ({ id, verified: active.some((breakpoint) => breakpoint['@file'] === source.path && breakpoint['@line'] === host), line: clientLine(session, source.path, host) }),
                         }),
                     ),
                 };
