@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { compileFunction } from 'node:vm';
-import { Array, Context, Effect, Function, Layer, Option, Predicate, Record } from 'effect';
+import { Array, Context, Effect, Function, Layer, Option, Predicate, Record, UndefinedOr } from 'effect';
 import { PdfError } from '#/errors';
 import { Paper } from '#/paper';
 
@@ -106,14 +106,7 @@ class PdfSeparation extends Context.Service<PdfSeparation>()('@rasm/pdf/node/sep
                             { '/work/input.pdf': bytes },
                         ),
                     ),
-                    Effect.map(
-                        Array.flatMapNullishOr((output) =>
-                            Option.fromNullishOr(PLATE_FILE.exec(output.name)?.groups).pipe(
-                                Option.map(({ page, plate }) => ({ pageIndex: firstPage + Number(page) - 2, plate: Option.fromUndefinedOr(plate), tiff: output.bytes })),
-                                Option.getOrUndefined,
-                            ),
-                        ),
-                    ),
+                    Effect.map(Array.flatMapNullishOr((output) => UndefinedOr.map(PLATE_FILE.exec(output.name)?.groups, ({ page, plate }) => ({ pageIndex: firstPage + Number(page) - 2, plate: Option.fromUndefinedOr(plate), tiff: output.bytes })))),
                     Effect.withSpan('PdfSeparation.separatePlates'),
                 ),
             convert: Effect.fn('PdfSeparation.convert')(function* (

@@ -25,8 +25,10 @@ class PdfError extends Schema.TaggedError<PdfError, { readonly brand: unique sym
         (cause?: unknown): PdfError =>
             PdfError.make({ reason, operation, ...(cause === undefined ? {} : { cause }), message: [operation, ...Record.values<string, string | number>(reason)].join(' ') });
 
+    static readonly #severity = { Malformed: 'Warn', Missing: 'Warn', Unavailable: 'Warn', PasswordRequired: 'Info', PasswordRejected: 'Info', Engine: 'Error', Exit: 'Error' } as const satisfies Record<PdfError['reason']['_tag'], LogLevel.Severity>;
+
     override get [ErrorReporter.severity](): LogLevel.Severity {
-        return ({ Malformed: 'Warn', Missing: 'Warn', Unavailable: 'Warn', PasswordRequired: 'Info', PasswordRejected: 'Info', Engine: 'Error', Exit: 'Error' } as const satisfies Record<PdfError['reason']['_tag'], LogLevel.Severity>)[this.reason._tag];
+        return PdfError.#severity[this.reason._tag];
     }
 
     override get [ErrorReporter.attributes]() {

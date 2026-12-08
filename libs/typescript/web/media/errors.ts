@@ -10,7 +10,7 @@ class MediaError extends Schema.TaggedError<MediaError, { readonly brand: unique
 }) {
     static readonly of = (reason: MediaError['reason'], subject: string) => (cause?: unknown) => MediaError.make({ reason, subject, ...(cause === undefined ? {} : { cause }), message: `${subject} ${String.toLowerCase(reason._tag)}` });
     override get [ErrorReporter.severity]() {
-        return MediaError.fields.reason.isAnyOf(['Unavailable'])(this.reason) ? 'Warn' : 'Info';
+        return MediaError.fields.reason.guards.Unavailable(this.reason) ? 'Warn' : 'Info';
     }
     override get [ErrorReporter.attributes]() {
         return { subject: this.subject, reason: this.reason._tag };

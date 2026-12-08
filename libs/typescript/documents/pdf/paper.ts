@@ -1,4 +1,4 @@
-import { Array, Match, Number, Order, Result, Schema } from 'effect';
+import { Array, Match, Number, Order, Result, Schema, Struct } from 'effect';
 import type { FindOptions } from 'papersizes-guide';
 import { type PageBox, type PrintOptions, resolvePrintBoxes, validatePrintOptions } from 'pdfnative';
 import { get_custom_dimensions, get_service, type GetBindingTypesArgs, type GetCustomDimensionsArgs, type GetDimensionsArgs, type GetInkTypesArgs, type GetPaperTypesArgs, type GetSizesArgs, type ServicePublic } from 'printing-services';
@@ -47,23 +47,16 @@ class Paper extends Schema.Class<Paper, { readonly brand: unique symbol }>('Pape
         });
 
     static readonly fitOnSheet = (trim: Paper, sheet: Paper, options: Partial<Imposition> = {}) =>
-        Schema.decodeResult(Imposition)({ bleed: 0, gutter: 0, margin: 0, rotate: true, ...options }).pipe(
-            Result.flatMap(({ bleed, gutter, margin, rotate }) =>
-                sheet.inset(margin).pipe(
-                    Result.map((usable) => {
-                        const layout = (width: number, height: number, rotated: boolean) => {
-                            const columns = Math.floor((usable.width + gutter) / (width + 2 * bleed + gutter));
-                            const rows = Math.floor((usable.height + gutter) / (height + 2 * bleed + gutter));
-                            return { columns, rows, count: columns * rows, rotated, wasteRatio: 1 - (columns * rows * trim.area) / sheet.area };
-                        };
-                        return Array.max(
-                            [layout(trim.width, trim.height, false), ...(rotate ? [layout(trim.height, trim.width, true)] : [])],
-                            Order.mapInput(Order.Number, ({ count }) => count),
-                        );
-                    }),
-                ),
-            ),
-        );
+        Result.gen(function* () {
+            const { bleed, gutter, margin, rotate } = yield* Schema.decodeResult(Imposition)({ bleed: 0, gutter: 0, margin: 0, rotate: true, ...options });
+            const usable = yield* sheet.inset(margin);
+            const layout = (width: number, height: number, rotated: boolean) => {
+                const columns = Math.floor((usable.width + gutter) / (width + 2 * bleed + gutter));
+                const rows = Math.floor((usable.height + gutter) / (height + 2 * bleed + gutter));
+                return { columns, rows, count: columns * rows, rotated, wasteRatio: 1 - (columns * rows * trim.area) / sheet.area };
+            };
+            return Array.max([layout(trim.width, trim.height, false), ...(rotate ? [layout(trim.height, trim.width, true)] : [])], Order.mapInput(Order.Number, Struct.get('count')));
+        });
 
     static readonly signaturePlan = (pageCount: number, pagesPerSignature = 16) =>
         Schema.decodeResult(Signature)({ pageCount, pagesPerSignature }).pipe(
