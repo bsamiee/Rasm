@@ -3,7 +3,7 @@ import { joinPathFragments } from '@nx/devkit';
 import { versionActions } from '@rasm/nx/version-actions';
 import detectIndent from 'detect-indent';
 import { detectNewlineGraceful } from 'detect-newline';
-import { Cause, Effect, Option, Predicate, Pull, Record, Schema, SemVer, String } from 'effect';
+import { Cause, Effect, Option, Predicate, Pull, Record, Schema, SemVer, String, Struct } from 'effect';
 import { applyEdits, modify } from 'jsonc-parser';
 import { ChromeError } from '#/errors';
 import { Listing } from '#/listing';
@@ -14,10 +14,7 @@ import { WebStore } from '#/web-store';
 
 const ChromeVersionActions = versionActions({
     manifests: [Manifest.file],
-    options: Schema.Struct({
-        credential: Schema.optionalKey(Schema.NonEmptyString),
-        publisher: Schema.optionalKey(Schema.NonEmptyString),
-    }),
+    options: Schema.Struct(Struct.Record(['credential', 'publisher'], Schema.optionalKey(Schema.NonEmptyString))),
     decode: ({ text, file }) => Manifest.decode(text, file),
 })({
     readVersion: ({ manifest }) => Effect.succeed(manifest.display),

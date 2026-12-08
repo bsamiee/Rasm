@@ -80,16 +80,11 @@ class DevTools extends Data.Class<{ readonly id: number; readonly url: string }>
         };
         const check = (observer: MutationObserver) => {
             const alarmed = raised().find((text) => !before.has(text));
-            [
-                { settled: shows[want._tag](), settle: () => resolve() },
-                { settled: alarmed !== undefined, settle: () => reject(new Error(alarmed)) },
-            ]
-                .filter(({ settled }) => settled)
-                .slice(0, 1)
-                .forEach(({ settle }) => {
-                    observer.disconnect();
-                    settle();
-                });
+            const settled = shows[want._tag]();
+            if (settled || alarmed !== undefined) {
+                observer.disconnect();
+                (settled ? resolve : () => reject(new Error(alarmed)))();
+            }
         };
         const observer = new MutationObserver((_, self) => {
             check(self);
