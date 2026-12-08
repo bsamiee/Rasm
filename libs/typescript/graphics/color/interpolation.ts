@@ -1,4 +1,4 @@
-import { type RangeOptions, range, spaces } from 'colorjs.io/fn';
+import { type RangeOptions, spaces } from 'colorjs.io/fn';
 import { constrain } from 'colorjs.io/src/angles.js';
 import { interpolate } from 'colorjs.io/src/util.js';
 import { fixupHueDecreasing, fixupHueIncreasing, fixupHueLonger, fixupHueShorter, interpolatorSplineBasis, interpolatorSplineBasisClosed, interpolatorSplineMonotone, interpolatorSplineMonotone2, interpolatorSplineMonotoneClosed, interpolatorSplineNatural, interpolatorSplineNaturalClosed } from 'culori/fn';
@@ -96,10 +96,7 @@ const ranges = (stops: Array.NonEmptyReadonlyArray<Color>, { space = spaces.OKLa
     space,
     hue,
     premultiplied,
-    parts: segments(stops, (from, into) => {
-        const segment = range(from.toPlain(), into.toPlain(), { space, hue, premultiplied });
-        return (t: number) => Color.fromPlain(segment(t));
-    }),
+    parts: segments(stops, (from, into) => (t: number) => from.mix(into, { space, hue, premultiplied, ratio: t })),
 });
 
 const piecewise =

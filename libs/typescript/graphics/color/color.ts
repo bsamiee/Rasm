@@ -2,12 +2,12 @@ import { A98RGBGamut, type ColorGamut, DisplayP3Gamut, type GamutMapMethod, OKHS
 import colorSpace from 'color-space';
 import { visible } from 'color-space/util';
 import { whitepoint } from 'color-space/whitepoints.js';
-import { type Algorithms, ColorSpace, GamutRelativeColorSpace, type Methods, type PlainColorObject, RGBColorSpace, type RangeOptions, type SerializeOptions, contrast, defaults, deltaE, deltaEMethods, equals, getColor, getLuminance, inGamut, mix, serialize, spaces, to, toGamut, uv, xy } from 'colorjs.io/fn';
+import { type Algorithms, ColorSpace, GamutRelativeColorSpace, type Methods, type PlainColorObject, RGBColorSpace, type RangeOptions, type SerializeOptions, contrast, defaults, deltaE, deltaEMethods, equals, getColor, getLuminance, inGamut, serialize, spaces, to, toGamut, uv, xy } from 'colorjs.io/fn';
 import adapt, { getWhite } from 'colorjs.io/src/adapt.js';
-import { constrain } from 'colorjs.io/src/angles.js';
+import { adjust, constrain } from 'colorjs.io/src/angles.js';
 import { CATs } from 'colorjs.io/src/CATs.js';
 import type { ToGamutOptions } from 'colorjs.io/src/toGamut.js';
-import { toPrecision } from 'colorjs.io/src/util.js';
+import { interpolate, toPrecision } from 'colorjs.io/src/util.js';
 import { blend, modeRgb, useMode } from 'culori/fn';
 import { Array, Effect, Function, Match, Number, Option, Order, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, Struct } from 'effect';
 import { ColorError } from '#/errors';
@@ -17,6 +17,10 @@ import { ColorError } from '#/errors';
 type Level = Partial<Readonly<Record<Algorithms, number>>>;
 
 type Mapping = (Omit<ToGamutOptions, 'space'> & { readonly space?: ColorSpace; readonly gamut?: never }) | { readonly gamut: (typeof Color.gamuts)[keyof typeof Color.gamuts]; readonly method: GamutMapMethod; readonly space?: never };
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const POWERLESS = 1e-5;
 
 // --- [SPACES] --------------------------------------------------------------------------
 
@@ -153,8 +157,24 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         return Color.of(spaces.sRGB, [composite.r, composite.g, composite.b], composite.alpha ?? 1);
     };
 
-    mix(other: Color, { ratio, space = spaces.OKLab, premultiplied = true, ...options }: Omit<RangeOptions, 'space' | 'outputSpace'> & { readonly space?: ColorSpace; readonly ratio?: number } = {}): Color {
-        return Color.fromPlain(mix(this.toPlain(), other.toPlain(), ratio, { ...options, space, premultiplied }));
+    mix(other: Color, { ratio = 0.5, space = spaces.OKLab, hue = 'shorter', premultiplied = true }: Pick<RangeOptions, 'hue' | 'premultiplied'> & { readonly space?: ColorSpace; readonly ratio?: number } = {}): Color {
+        const from = carried(this, space);
+        const into = carried(other, space);
+        const start = filled(from, into);
+        const end = filled(into, from);
+        const alpha = interpolate(start.alpha, end.alpha, ratio);
+        const departure = start.coords[space.hueIndex] ?? null;
+        const arrival = end.coords[space.hueIndex] ?? null;
+        const [first, last] = departure === null || arrival === null ? [departure, arrival] : adjust(hue, [departure, arrival]);
+        const lift = (value: number | null, opacity: number | null) => (value === null || opacity === null || !premultiplied ? value : value * opacity);
+        return sanitized(
+            space,
+            start.coords.map((coord, index) => {
+                const value = index === space.hueIndex ? interpolate(first, last, ratio) : interpolate(lift(coord, start.alpha), lift(end.coords[index] ?? null, end.alpha), ratio);
+                return index === space.hueIndex || value === null || alpha === null || alpha === 0 || !premultiplied ? value : value / alpha;
+            }),
+            alpha,
+        );
     }
 
     compositeOver(backdrop?: Color): Color {
@@ -183,7 +203,7 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
     }
 
     to(space: ColorSpace): Color {
-        return this.space === space ? this : Color.fromPlain(to(this.toPlain(), space));
+        return this.space === space ? this : powerless(Color.fromPlain(to(powerless(this).toPlain(), space)));
     }
 
     toCss(options?: SerializeOptions): string {
@@ -314,9 +334,9 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         return Color.make({ ...this, coords });
     }
 
-    withOklch(adjust: { readonly lightness?: (lightness: number) => number; readonly chroma?: (chroma: number) => number; readonly hue?: (hue: number) => number }, gamut: ColorSpace = Option.getOrElse(this.gamut(), () => spaces.sRGB)): Color {
+    withOklch(changes: { readonly lightness?: (lightness: number) => number; readonly chroma?: (chroma: number) => number; readonly hue?: (hue: number) => number }, gamut: ColorSpace = Option.getOrElse(this.gamut(), () => spaces.sRGB)): Color {
         const [lightness, chroma, hue] = this.to(spaces.OKLCH).coords;
-        const { lightness: toLightness = Function.identity, chroma: toChroma = Function.identity, hue: toHue = Function.identity } = adjust;
+        const { lightness: toLightness = Function.identity, chroma: toChroma = Function.identity, hue: toHue = Function.identity } = changes;
         return Color.fromPlain(toGamut(Color.of(spaces.OKLCH, [Color.clampUnit(toLightness(lightness ?? 0)), Math.max(0, toChroma(chroma ?? 0)), hue === null ? null : constrain(toHue(hue))], this.alpha).toPlain(), { space: gamut, method: Color.gamuts.sRGB.oklch.method, jnd: 0 }));
     }
 
@@ -382,6 +402,50 @@ const measured = (xyz: readonly number[], alpha: Color['alpha']) =>
         Option.liftPredicate(xyz, (values) => values.every(Number.Number.isFinite)),
         (values) => fromXyz100(values, alpha),
     );
+
+const analogues = (space: ColorSpace): readonly string[] =>
+    Match.value(space.hueIndex).pipe(
+        Match.when(0, () => (space === spaces.HWB ? ['hue', 'whiteness', 'blackness'] : ['hue', 'colorfulness', 'lightness'])),
+        Match.when(2, () => ['lightness', 'colorfulness', 'hue']),
+        Match.orElse(() => (space instanceof RGBColorSpace || [spaces.XYZ_D65, spaces.XYZ_D50, spaces.XYZ_ABS_D65].includes(space) ? ['red', 'green', 'blue'] : ['lightness', 'a', 'b'])),
+    );
+
+const powerless = (color: Color): Color => {
+    const {
+        space,
+        coords: [first, second, third],
+        alpha,
+    } = color;
+    const [, whole = 1, reach = 1] = Record.values(space.coords).map(({ range, refRange }) => (range ?? refRange)?.[1] ?? 1);
+    const share = space === spaces.HWB ? (whole - (second ?? 0) - (third ?? 0)) / whole : (second ?? 0) / whole;
+    const ends = [spaces.HSL, spaces.HSL_P3, spaces.HSL_REC2020].includes(space) && Math.min(Math.abs(third ?? 0), Math.abs(reach - (third ?? 0))) <= reach * POWERLESS;
+    const blackness = third === null ? third : Math.max(third, whole - (second ?? 0));
+    const whiteness = second === null ? second : Math.max(second, whole - (blackness ?? 0));
+    const reduced = second !== null && second > 0 ? 0 : second;
+    const [colorfulness, last] = space === spaces.HWB ? [whiteness, blackness] : [reduced, third];
+    return space.isPolar && (share <= POWERLESS || ends)
+        ? sanitized(
+              space,
+              [first, colorfulness, last].map((coord, index) => (index === space.hueIndex ? null : coord)),
+              alpha,
+          )
+        : color;
+};
+
+const carried = (color: Color, space: ColorSpace): Color => {
+    const source = analogues(color.space);
+    const target = analogues(space);
+    const lone = color.coords.filter((_coord, index) => !target.some((axis) => axis === source[index]));
+    const absent = Array.isArrayNonEmpty(lone) && lone.every(Predicate.isNull);
+    const { coords, alpha } = color.to(space);
+    return sanitized(
+        space,
+        target.map((axis, index) => ((source.includes(axis) ? color.coords[source.indexOf(axis)] === null : absent) ? null : coords[index])),
+        alpha,
+    );
+};
+
+const filled = ({ coords: [first, second, third], alpha }: Color, { coords: [x, y, z], alpha: opacity }: Color) => ({ coords: [first ?? x, second ?? y, third ?? z], alpha: alpha ?? opacity });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
