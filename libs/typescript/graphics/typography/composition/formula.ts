@@ -131,7 +131,7 @@ class Formula extends Data.Class<{ readonly width: number; readonly ascent: numb
     static readonly of = Effect.fn('Formula.of')(function* (element: Element, table: MathTable, { style = CharacterStyle.make({}), display = 'inline' }: { readonly style?: CharacterStyle; readonly display?: 'block' | 'inline' } = {}) {
         const laid = row({ table, style, direction: Option.getOrElse(style.direction, () => 'LTR' as const), size: style.size, depth: 0, mathStyle: ({ block: 'normal', inline: 'compact' } as const)[display], mathShift: 'normal', form: 'infix', stretch: Option.none() }, [element], true);
         const missing = Array.dedupe(laid.missing);
-        return yield* Array.isReadonlyArrayNonEmpty(missing) ? TypographyError.unmapped(`formula in ${table.face.name()}`, missing) : Effect.succeed(new Formula(Struct.pick(laid, ['width', 'ascent', 'descent', 'glyphs', 'rules'])));
+        return yield* Array.isReadonlyArrayNonEmpty(missing) ? TypographyError.unmapped(`formula in ${table.face.name()}`, missing)() : Effect.succeed(new Formula(Struct.pick(laid, ['width', 'ascent', 'descent', 'glyphs', 'rules'])));
     });
 
     inline(at: number) {

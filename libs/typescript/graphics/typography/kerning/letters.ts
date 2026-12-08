@@ -187,14 +187,14 @@ const LetterKerning = {
         face.monospace
             ? Effect.succeed({ fit: Option.none(), kern: () => Option.none() })
             : Effect.gen(function* () {
-                  yield* Effect.when(TypographyError.unsupported(`optical kerning references of ${face.name()}`), Effect.succeed(!REFERENCES.every((letter) => face.covers(letter))));
-                  const xHeight = yield* Effect.fromOption(height(face, CASES.lower), () => TypographyError.unsupported(`x-height of ${face.name()}`));
+                  yield* Effect.when(TypographyError.unsupported(`optical kerning references of ${face.name()}`)(), Effect.succeed(!REFERENCES.every((letter) => face.covers(letter))));
+                  const xHeight = yield* Effect.fromOption(height(face, CASES.lower), () => TypographyError.unsupported(`x-height of ${face.name()}`)());
                   const analysis = ANALYSES.getOrInsertComputed(face, () => new Map())
                       .getOrInsertComputed(script, () => new Map())
                       .getOrInsertComputed(Option.getOrUndefined(language), () => analyze({ face, script, language }, xHeight));
                   const solved = yield* Effect.fromOption(
                       Option.orElse(analysis.own, () => Option.map(settings.prior, (prior) => ({ ...prior, depth: prior.depth * xHeight }))),
-                      () => TypographyError.unsupported(`kerned pairs of ${face.name()}`),
+                      () => TypographyError.unsupported(`kerned pairs of ${face.name()}`)(),
                   );
                   return { fit: Option.some({ language: analysis.language, pairs: analysis.pairs, ...solved, depth: solved.depth / xHeight }), kern: analysis.kern(solved) };
               }),

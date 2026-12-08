@@ -14,11 +14,11 @@ class TypographyError extends Schema.TaggedError<TypographyError, { readonly bra
 }) {
     // --- [CONSTRUCTORS]
 
-    static readonly of = (reason: TypographyError['reason'], subject: string) => (cause?: unknown) =>
+    static readonly #of = (reason: TypographyError['reason'], subject: string) => (cause?: unknown) =>
         TypographyError.make({ reason, subject, ...(cause === undefined ? {} : { cause }), message: [subject, String.toLowerCase(reason._tag), ...Record.values(Struct.omit(reason, ['_tag'])).flatMap(Array.ensure)].join(' ') });
-    static readonly unreadable = (subject: string) => TypographyError.of({ _tag: 'Unreadable' }, subject);
-    static readonly unsupported = (subject: string) => TypographyError.of({ _tag: 'Unsupported' }, subject)();
-    static readonly unmapped = (subject: string, characters: Array.NonEmptyReadonlyArray<string>) => TypographyError.of({ _tag: 'Unmapped', characters }, subject)();
+    static readonly unreadable = (subject: string) => TypographyError.#of({ _tag: 'Unreadable' }, subject);
+    static readonly unsupported = (subject: string) => TypographyError.#of({ _tag: 'Unsupported' }, subject);
+    static readonly unmapped = (subject: string, characters: Array.NonEmptyReadonlyArray<string>) => TypographyError.#of({ _tag: 'Unmapped', characters }, subject);
 
     // --- [REPORTING]
 

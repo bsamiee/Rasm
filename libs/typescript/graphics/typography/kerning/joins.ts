@@ -59,7 +59,7 @@ class JoinKerning extends Schema.Class<JoinKerning, { readonly brand: unique sym
         calibrate: ({ face, settings: { joins } }: { readonly face: Face; readonly settings: Pick<OpticalKerning, 'joins'> }) =>
             Joining.letters(JoiningType.DualJoining).some((letter) => face.covers(letter) && !new Set(ShapedText.of(face, ShapedText.Run.make({ text: letter.repeat(3) })).glyphs.map(Struct.get('glyph'))).isSubsetOf(new Set(ShapedText.of(face, ShapedText.Run.make({ text: letter })).glyphs.map(Struct.get('glyph')))))
                 ? Effect.succeed({ fit: Option.none(), kern: (pair: Pair) => joins.kern(pair) })
-                : TypographyError.unsupported(`cursive joins of ${face.name()}`),
+                : TypographyError.unsupported(`cursive joins of ${face.name()}`)(),
     } as const;
 
     kern({ text, preceding, following, left, right, side, stated, scale }: Pair) {

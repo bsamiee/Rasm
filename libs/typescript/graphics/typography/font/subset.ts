@@ -12,7 +12,7 @@ const [HB_MEMORY_MODE_WRITABLE, HB_SUBSET_SETS_LAYOUT_FEATURE_TAG, HB_SUBSET_FLA
 const GLYPH_IDS = { renumber: HB_SUBSET_FLAGS_DEFAULT, retain: HB_SUBSET_FLAGS_RETAIN_GIDS } as const;
 const CONTAINERS = {
     sfnt: (sfnt: Uint8Array) => Effect.succeed(sfnt),
-    woff2: (sfnt: Uint8Array, subject: string) => Effect.try({ try: () => woff2Encode(sfnt), catch: TypographyError.of({ _tag: 'Unsupported' }, `WOFF2 encoding of ${subject}`) }),
+    woff2: (sfnt: Uint8Array, subject: string) => Effect.try({ try: () => woff2Encode(sfnt), catch: TypographyError.unsupported(`WOFF2 encoding of ${subject}`) }),
 } as const;
 const EXTENSIONS = new ScriptWithExtensions().asBorrowed;
 const LETTERS = GeneralCategoryGroup.letter();
@@ -88,7 +88,7 @@ class Subset extends Context.Service<Subset, Exports>()('@rasm/typography/font/s
                 Effect.filterOrFail(
                     Effect.sync(acquire),
                     (pointer) => pointer !== 0,
-                    () => TypographyError.unsupported(subject),
+                    () => TypographyError.unsupported(subject)(),
                 ),
                 (pointer) => Effect.sync(() => release(pointer)),
             );
@@ -139,7 +139,7 @@ class Subset extends Context.Service<Subset, Exports>()('@rasm/typography/font/s
                                 }),
                             ),
                             (placed) => placed !== 0,
-                            () => TypographyError.unsupported(`${String.trimEnd(tag)} axis of ${subject}`),
+                            () => TypographyError.unsupported(`${String.trimEnd(tag)} axis of ${subject}`)(),
                         ),
                     { discard: true },
                 );
