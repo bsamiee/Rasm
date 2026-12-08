@@ -25,6 +25,7 @@
         "./raster": "./raster.ts",
         "./inspection": "./inspection.ts",
         "./text": "./text.ts",
+        "./conversion": "./conversion.ts",
         "./optional-content": "./optional-content.ts",
         "./conformance/finding": "./conformance/finding.ts",
         "./conformance/kura": "./conformance/kura.ts",
@@ -51,6 +52,7 @@
             "./raster": "./dist/raster.js",
             "./inspection": "./dist/inspection.js",
             "./text": "./dist/text.js",
+            "./conversion": "./dist/conversion.js",
             "./optional-content": "./dist/optional-content.js",
             "./conformance/finding": "./dist/conformance/finding.js",
             "./conformance/kura": "./dist/conformance/kura.js",
@@ -80,12 +82,14 @@
         "page-validation-wasm": "catalog:",
         "papersizes-guide": "catalog:",
         "pdfnative": "catalog:",
-        "printing-services": "catalog:"
+        "printing-services": "catalog:",
+        "whatwg-mimetype": "catalog:"
     },
     "devDependencies": {
         "@effect/platform-node": "catalog:",
         "@rasm/vite": "workspace:*",
         "@types/node": "catalog:",
+        "@types/whatwg-mimetype": "catalog:",
         "effect": "catalog:",
         "pdfjs-dist": "catalog:",
         "vite": "catalog:"
