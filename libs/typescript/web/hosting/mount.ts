@@ -1,13 +1,12 @@
 import type { Engine } from '@rasm/database/engine';
 import { ResponsePolicy } from '@rasm/http/policy/response';
 import type { ObjectStorage } from '@rasm/object-storage/storage';
-import { Array, Config, Context, type Duration, Effect, Layer, Option, Record, Ref, Schema, type Scope, Struct } from 'effect';
+import { Config, Context, type Duration, Effect, Layer, Option, Record, Ref, Schema, type Scope, Struct } from 'effect';
 import { Aead, Cipher, Digest, Kdf, KeyAgreement, KeyWrap, Mac, SecureRandom, Signature } from 'effect/crypto';
 import { type HttpClient, HttpMiddleware, HttpRouter, type HttpServer, HttpServerRequest, HttpServerResponse, HttpStatus } from 'effect/http';
 import type { KeyValueStore } from 'effect/persistence';
 import type { SqlClient, SqlError } from 'effect/sql';
 import { WebApp } from '#/app';
-import { Identity } from '#/auth/identity';
 import { HostingError } from '#/errors';
 import type { Renderer } from '#/html/renderer';
 
@@ -19,9 +18,8 @@ interface Typed extends Struct.Lambda {
     readonly '~lambda.in': Binding;
     readonly '~lambda.out': (typeof Bound)[this['~lambda.in']['_tag']];
 }
-type Shared = Renderer | HttpClient.HttpClient | Layer.Success<typeof webCrypto> | Identity | Layer.Success<typeof Identity.requireSignedInLayer | typeof Identity.requireAllowedLayer>;
+type Shared = Renderer | HttpClient.HttpClient | Layer.Success<typeof webCrypto>;
 type Options<ReadinessErr = never> = {
-    readonly development?: boolean;
     readonly responses?: ResponsePolicy;
     readonly readiness?: Effect.Effect<void, ReadinessErr>;
     readonly renderer?: Parameters<typeof Renderer.fromFetcher>[1];
@@ -75,7 +73,6 @@ const mount = Object.assign(
             options: Options<ReadinessErr> = {},
         ) => {
             const draining = Ref.makeUnsafe(false);
-            const authServices = Layer.mergeAll(Identity.requireSignedInLayer, Identity.requireAllowedLayer).pipe(Layer.provideMerge(Identity.layer(app.access.allowedEmails, options)));
             const noContent = HttpServerResponse.empty({ status: HttpStatus.fromLiteral('NoContent') });
             const serviceUnavailable = HttpServerResponse.empty({ status: HttpStatus.fromLiteral('ServiceUnavailable') });
             const probe = (options.readiness ?? Effect.void).pipe(Effect.tapError(Effect.logWarning), Effect.match({ onFailure: () => serviceUnavailable, onSuccess: () => noContent }));
@@ -120,8 +117,8 @@ const mount = Object.assign(
                                 ),
                             ),
                         );
-                        const provided = authServices.pipe(Layer.provideMerge(Layer.merge(services, webCrypto)));
-                        return hosted.pipe(Layer.merge(Array.isReadonlyArrayNonEmpty(app.access.allowedEmails) ? Identity.routes : Layer.empty), Layer.merge(routes(bound)), HttpRouter.provideRequest(provided), Layer.provide(provided), Layer.provide(router));
+                        const provided = Layer.merge(services, webCrypto);
+                        return hosted.pipe(Layer.merge(routes(bound)), HttpRouter.provideRequest(provided), Layer.provide(provided), Layer.provide(router));
                     }),
                 ),
             };

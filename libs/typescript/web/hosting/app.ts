@@ -22,11 +22,12 @@ const ENV_VARIABLE = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$/u;
 
 const PositiveDuration = Schema.Duration.check(Schema.makeIsBetween({ order: Duration.Order })({ minimum: Duration.zero, maximum: Duration.infinity, exclusiveMinimum: true, exclusiveMaximum: true }));
 const BucketAges = Schema.Record(Schema.String, PositiveDuration);
+class Access extends Schema.Opaque<Access>()(Schema.Struct({ allowedEmails: Schema.NonEmptyArray(Schema.NonEmptyString) })) {}
 
-class WebApp<const E extends Record.ReadonlyRecord<string, Binding> = Record.ReadonlyRecord<string, Binding>> extends Data.Class<{
+class WebApp<const E extends Record.ReadonlyRecord<string, Binding> = Record.ReadonlyRecord<string, Binding>, const A extends Access | undefined = Access | undefined> extends Data.Class<{
     readonly name: string;
     readonly env: E;
-    readonly access: { readonly allowedEmails: readonly string[] };
+    readonly access: A;
 }> {
     // --- [DESCRIPTORS]
 
@@ -59,19 +60,21 @@ class WebApp<const E extends Record.ReadonlyRecord<string, Binding> = Record.Rea
     // --- [CONSTRUCTORS]
 
     static readonly #decodeBucket = Schema.decodeResult(WebApp.Bucket, { errors: 'all' });
-    static readonly #decodeAllowedEmails = Schema.decodeResult(Schema.Array(Schema.NonEmptyString), { errors: 'all' });
+    static readonly #decodeAccess = Schema.decodeResult(Schema.UndefinedOr(Access), { errors: 'all' });
     static readonly #reservedVariables: ReadonlySet<string> = new Set([WebApp.environmentVariable, WebApp.workerAssets.variable]);
 
-    private constructor(props: Pick<WebApp<E>, 'name' | 'env' | 'access'>) {
+    private constructor(props: Pick<WebApp<E, A>, 'name' | 'env' | 'access'>) {
         super(props);
     }
 
-    static readonly make = <const B extends Record.ReadonlyRecord<string, Binding>>({ name, env, access = { allowedEmails: [] } }: Pick<WebApp<B>, 'name' | 'env'> & Partial<Pick<WebApp<B>, 'access'>>): WebApp<B> => {
+    static make<const B extends Record.ReadonlyRecord<string, Binding>>(props: Pick<WebApp<B>, 'name' | 'env'>): WebApp<B, undefined>;
+    static make<const B extends Record.ReadonlyRecord<string, Binding>, const C extends Access>(props: Pick<WebApp<B, C>, 'name' | 'env' | 'access'>): WebApp<B, C>;
+    static make<const B extends Record.ReadonlyRecord<string, Binding>>({ name, env, access }: Pick<WebApp<B>, 'name' | 'env'> & { readonly access?: Access }): WebApp<B> {
         const app = new WebApp({ name, env, access });
         const fits = (...variables: readonly string[]) => Struct.keys(WebApp.environments).every((environment) => app.resourceName(environment, ...variables).length <= 63);
         return Result.all([
             APP_NAME.test(name) && fits() ? Result.void : Result.fail(HostingError.of({ _tag: 'Invalid' }, 'name')()),
-            WebApp.#decodeAllowedEmails(access.allowedEmails).pipe(Result.mapError(HostingError.of({ _tag: 'Invalid' }, 'access.allowedEmails'))),
+            WebApp.#decodeAccess(access).pipe(Result.mapError(HostingError.of({ _tag: 'Invalid' }, 'access'))),
             ...Record.collect(env, (variable, binding) =>
                 Result.all([ENV_VARIABLE.test(variable) && !WebApp.#reservedVariables.has(variable) && fits(variable) ? Result.void : Result.failVoid, WebApp.Binding.$is('Bucket')(binding) ? WebApp.#decodeBucket(binding) : Result.void]).pipe(Result.mapError(HostingError.of({ _tag: 'Invalid' }, `env.${variable}`))),
             ),
@@ -79,7 +82,7 @@ class WebApp<const E extends Record.ReadonlyRecord<string, Binding> = Record.Rea
             Result.map(() => app),
             Result.getOrThrow,
         );
-    };
+    }
 
     // --- [NAMING]
 

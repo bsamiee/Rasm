@@ -273,7 +273,7 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environ
                 );
                 const domains = (isProduction ? (config.domains ?? []) : []).map((domain) => (Predicate.isString(domain) ? { hostname: domain, production: true, previews: undefined } : domain)).filter((domain) => domain.production || domain.previews === true);
                 const staticHosts = domains.flatMap(({ hostname, production, previews }) => [...(production ? [hostname] : []), ...(previews === true ? [`*.${hostname}`] : [])]);
-                yield* Effect.when(HostingError.of({ _tag: 'Invalid' }, `${workerName}.access`)(), Effect.succeed(directory === DEFAULT_WORKER_DIRECTORY_NAME && app.access.allowedEmails.length > 0 && workersDev === false && config.previewUrls !== true && staticHosts.length === 0));
+                yield* Effect.when(HostingError.of({ _tag: 'Invalid' }, `${workerName}.access`)(), Effect.succeed(directory === DEFAULT_WORKER_DIRECTORY_NAME && app.access !== undefined && workersDev === false && config.previewUrls !== true && staticHosts.length === 0));
                 const address = script.subdomain.apply(({ enabled, url }) => (enabled && String.isNonEmpty(url) ? url : undefined));
                 const managed: Record.ReadonlyRecord<string, BindingSpec> =
                     directory === DEFAULT_WORKER_DIRECTORY_NAME
@@ -281,9 +281,9 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environ
                               [WebApp.environmentVariable]: { type: 'plain_text', text: environment },
                               ...Record.fromEntries(hyperdrive),
                               ...signing,
-                              ...Array.match(app.access.allowedEmails, {
-                                  onEmpty: () => ({}),
-                                  onNonEmpty: (allowedEmails) => {
+                              ...Option.match(Option.fromUndefinedOr(app.access), {
+                                  onNone: () => ({}),
+                                  onSome: ({ allowedEmails }) => {
                                       const policy = new ZeroTrustAccessPolicy(resourceName, { accountId, name: resourceName, decision: 'allow', includes: allowedEmails.map((email) => ({ email: { email } })) }, opts);
                                       const application = new ZeroTrustAccessApplication(
                                           resourceName,

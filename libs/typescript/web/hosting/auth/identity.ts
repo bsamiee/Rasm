@@ -9,6 +9,7 @@ import { HttpApiError } from 'effect/http-api';
 import { Jwks, type JoseError, Jwt } from 'effect/jose';
 import { Head } from 'effect/ui';
 import { Html, HtmlHead, HtmlServer } from 'effect/ui/html';
+import type { WebApp } from '#/app';
 import { Session } from '#/auth/session';
 import { HostingError } from '#/errors';
 
@@ -59,7 +60,7 @@ const ProviderJson = Schema.fromJsonString(Provider);
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/identity', {
-    make: Effect.fnUntraced(function* (allowedEmails: readonly string[] = [], options?: { readonly development?: boolean }) {
+    make: Effect.fnUntraced(function* ({ allowedEmails }: NonNullable<WebApp['access']>, options?: { readonly development?: boolean }) {
         const [configured, addresses] = yield* Effect.all([Config.option(Config.schema(ProviderJson, variables.provider)), Config.schema(Addresses, variables.allowed).pipe(Config.withDefault(allowedEmails))]);
         const allowed = new Set(addresses.map(String.toLowerCase));
         const htmlResponse = (status?: number) =>
@@ -147,8 +148,10 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
 
     // --- [LAYERS]
 
-    static readonly layer = (allowedEmails: readonly string[] = [], options?: { readonly development?: boolean }) => Layer.effect(Identity, Identity.make(allowedEmails, options));
-    static readonly routes = Identity.pipe(Effect.map(Struct.get('routes')), Layer.unwrap);
+    static readonly provide = (...input: Parameters<typeof Identity.make>) => {
+        const services = Layer.mergeAll(Layer.effect(Session.RequireSignedIn, Identity.#middleware(Identity.requireSignedIn)), Layer.effect(Session.RequireAllowed, Identity.#middleware(Identity.requireAllowed))).pipe(Layer.provideMerge(Layer.effect(Identity, Identity.make(...input))));
+        return <A, E, R>(app: Layer.Layer<A, E, R>) => app.pipe(Layer.merge(Identity.pipe(Effect.map(Struct.get('routes')), Layer.unwrap)), HttpRouter.provideRequest(services), Layer.provide(services));
+    };
 
     // --- [READERS]
 
@@ -188,8 +191,6 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
                     HttpEffect.withPreResponseHandler((_, response) => Effect.succeed(ResponsePolicy.noStore(response))),
                 );
         });
-    static readonly requireSignedInLayer = Layer.effect(Session.RequireSignedIn, Identity.#middleware(Identity.requireSignedIn));
-    static readonly requireAllowedLayer = Layer.effect(Session.RequireAllowed, Identity.#middleware(Identity.requireAllowed));
 
     // --- [ENCODING]
 

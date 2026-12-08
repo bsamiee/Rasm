@@ -29,7 +29,7 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 [CONTRACT]: `HttpApiBuilder` serves and `HttpApiClient.make(Api)` inside `Command.make` calls one `Api` over `StoredPortfolio`, and editor mutations encode resolved `Portfolio`:
 - Expected failures are `HttpApiError` variants and `Schema.TaggedError` classes with `httpApiStatus`, matched on `_tag`
 - `Session.RequireAllowed` is an `HttpApiMiddleware.Service` accepting allowed sessions on every endpoint except asset `read`
-- `Identity.requireAllowedLayer` refuses cross-origin unsafe requests via `OriginPolicy` `crossOrigin` from `@rasm/http/policy/origin`
+- `Identity.provide` composes over `access` in `server/main.ts` and refuses cross-origin unsafe requests via `OriginPolicy` `crossOrigin`
 - Asset `read` types its path and failures in `Api` and answers with a ranged `HttpServerResponse` from `ObjectStorage.serve`
 - Rendered page is the only `HttpRouter` route
 - Asset `begin` records an attempt and keys, `sign` presigns open keys, and `complete` verifies objects and publishes
