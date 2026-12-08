@@ -4,7 +4,8 @@ import { Effect, Number, Option, Schema, Struct } from 'effect';
 import { Color, Gradient, MixedInk, MixedInkGroup, Swatch, Tint } from '#/color/records.shared';
 import { Document, Layer, Link, MasterSpread, Page, Spread } from '#/document/records.shared';
 import { PreflightProcess } from '#/preflight/records.shared';
-import { Collection, type Fields } from '#/scripting/records.shared';
+import { Collection } from '#/scripting/collection.shared';
+import type { Fields } from '#/scripting/fields.shared';
 import { CellStyle, CharacterStyle, ObjectStyle, ParagraphStyle, TableStyle } from '#/styles/records.shared';
 import { Font, Story, Text } from '#/text/records.shared';
 
@@ -37,10 +38,12 @@ class Application extends Schema.TaggedClass<Application, { readonly brand: uniq
 } satisfies Fields<indesign.Application, 'current'>) {}
 const Readings = Schema.Array(Schema.Struct({ name: Schema.String, value: Schema.Result(Schema.Json, Schema.Defect()) }));
 const View = Schema.Union([Application, Document, Page, Spread, MasterSpread, Layer, Link, Story, Text, Font, ParagraphStyle, CharacterStyle, ObjectStyle, TableStyle, CellStyle, Swatch, Color, Tint, Gradient, MixedInk, MixedInkGroup, PreflightProcess]).pipe(Schema.toTaggedUnion('_tag'));
-class ObjectView extends Schema.Opaque<ObjectView>()(Schema.TaggedStruct('Object', { ...Specifier.Reference.fields, view: Schema.OptionFromOptionalKey(View), fields: Readings, collections: Schema.Array(Collection.mapFields(Struct.assign({ name: Schema.String }))) })) {}
+class ObjectView extends Schema.Opaque<ObjectView>()(Schema.TaggedStruct('Object', { ...Specifier.Reference.fields, view: Schema.OptionFromOptionalKey(View), fields: Readings, collections: Schema.Array(Collection.mapFields(Struct.assign({ name: Schema.String }))) })) {
+    static readonly View = View;
+    static readonly Readings = Readings;
+}
 class Items extends Schema.Opaque<Items>()(Schema.TaggedStruct('Items', { specifier: Schema.String, total: Schema.Int, items: Schema.Array(Specifier.Reference.mapFields(Struct.assign({ fields: Readings }))) })) {}
-const Inspection = Object.assign(Schema.Union([ObjectView, Items]), { Readings, View, Object: ObjectView, Items });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Application, Inspection, Slice };
+export { Application, Items, ObjectView, Slice };

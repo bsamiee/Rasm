@@ -1,15 +1,16 @@
 import { Specifier } from '@rasm/object-model/specifier';
 import type indesign from 'adobe:indesign';
 import { Schema, Struct } from 'effect';
-import { Collection, Count, type FieldName, type Fields } from '#/scripting/records.shared';
-import { ParagraphAttributes } from '#/text/records.shared';
+import { Collection } from '#/scripting/collection.shared';
+import type { Fields } from '#/scripting/fields.shared';
+import { Text } from '#/text/records.shared';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 class Extent extends Schema.Class<Extent, { readonly brand: unique symbol }>('Extent')(Struct.Record(['top', 'left', 'bottom', 'right'], Schema.Finite)) {}
 class Layer extends Schema.TaggedClass<Layer, { readonly brand: unique symbol }>()('Layer', {
     index: Schema.Int,
-    ...Struct.Record(['visible', 'locked', 'printable', 'ignoreWrap'] satisfies readonly FieldName<indesign.Layer>[], Schema.Boolean),
+    ...Struct.Record(['visible', 'locked', 'printable', 'ignoreWrap'] satisfies readonly (keyof indesign.Layer)[], Schema.Boolean),
     layerColor: Schema.Json,
     pageItems: Collection,
 } satisfies Fields<indesign.Layer>) {}
@@ -33,7 +34,7 @@ class Page extends Schema.TaggedClass<Page, { readonly brand: unique symbol }>()
     appliedSection: Specifier.Reference,
     marginPreferences: Schema.Struct({ top: Schema.Finite, bottom: Schema.Finite, left: Schema.Finite, right: Schema.Finite, columnsPositions: Schema.Array(Schema.Finite) } satisfies Fields<indesign.MarginPreference>),
     pageItems: Collection,
-    masterPageItems: Count,
+    masterPageItems: Collection.Count,
 } satisfies Fields<indesign.Page, 'extent'>) {}
 const spreadFields = {
     index: Schema.Int,
@@ -62,14 +63,14 @@ class Document extends Schema.TaggedClass<Document, { readonly brand: unique sym
     fonts: Schema.Array(Schema.Struct({ name: Schema.String, status: Schema.String } satisfies Fields<indesign.Font>)),
     swatches: Schema.Array(Specifier.Reference),
     placeGuns: Schema.Struct({ loaded: Schema.Boolean, pageItems: Collection } satisfies Fields<indesign.PlaceGun>),
-    ...Struct.Record(['allParagraphStyles', 'allCharacterStyles', 'allObjectStyles', 'allTableStyles', 'allCellStyles'] satisfies readonly FieldName<indesign.Document>[], Count),
+    ...Struct.Record(['allParagraphStyles', 'allCharacterStyles', 'allObjectStyles', 'allTableStyles', 'allCellStyles'] satisfies readonly (keyof indesign.Document)[], Collection.Count),
     preflightOptions: Schema.Struct({
-        ...Struct.Record(['preflightOff', 'preflightIncludeObjectsOnPasteboard', 'preflightIncludeNonprintingObjects'] satisfies readonly FieldName<indesign.PreflightOption>[], Schema.Boolean),
-        ...Struct.Record(['preflightProfilePolicy', 'preflightScope', 'preflightWhichLayers'] satisfies readonly FieldName<indesign.PreflightOption>[], Schema.String),
+        ...Struct.Record(['preflightOff', 'preflightIncludeObjectsOnPasteboard', 'preflightIncludeNonprintingObjects'] satisfies readonly (keyof indesign.PreflightOption)[], Schema.Boolean),
+        ...Struct.Record(['preflightProfilePolicy', 'preflightScope', 'preflightWhichLayers'] satisfies readonly (keyof indesign.PreflightOption)[], Schema.String),
         preflightWorkingProfile: Schema.Union([Schema.String, Specifier.Reference]),
     } satisfies Fields<indesign.PreflightOption>),
     activeProcess: Schema.OptionFromOptionalKey(Specifier.Reference),
-    textDefaults: Schema.Struct(ParagraphAttributes),
+    textDefaults: Schema.Struct(Text.ParagraphAttributes),
 } satisfies Fields<indesign.Document, 'overset'>) {}
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -1,11 +1,10 @@
 import { HostError } from '@rasm/object-model/errors';
 import { Unmatched } from '@rasm/search/errors';
-import type { Text, TextDefault, TextStyleRange } from 'adobe:indesign';
+import type { InDesignDOMObject, Text, TextDefault, TextStyleRange } from 'adobe:indesign';
 import { Array, Effect, flow, Match, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
+import type { Adjust } from '#/requests/records.shared';
 import { InDesign } from '#/scripting/application';
-import { write } from '#/scripting/properties';
-import type { KerningDeltas } from '#/text/records.shared';
-import { textRange } from '#/text/runs';
+import { Properties } from '#/scripting/properties';
 import { TextSettings } from '#/text/settings';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -52,8 +51,23 @@ const gap = (glyphs: Glyphs, boundary: number) =>
     });
 // --- [WRITES]
 
-const nudged = Effect.fnUntraced(function* (range: Text, delta: number) {
-    const { app } = yield* InDesign;
+const adjust = Effect.fn('adjust')(function* (target: Text | TextDefault, deltas: Adjust['deltas']) {
+    const { kerning = 0, tracking = 0, baselineShift = 0, marks = {} } = deltas;
+    const [{ app }, encoded] = yield* Effect.all([InDesign, Effect.orDie(Schema.encodeEffect(Deltas)({ kerning, tracking, baselineShift, marks: { x: 0, y: 0, ...marks } }))]);
+    const sums = yield* Effect.try({
+        try: () =>
+            Array.map(
+                InDesign.text(target) ? target.textStyleRanges.everyItem().getElements() : [target],
+                (run: TextStyleRange | TextDefault) => [run, Record.filterMap({ tracking: encoded.tracking, baselineShift: encoded.baselineShift * run.pointSize, ...encoded.marks }, (amount, member) => (amount === 0 ? Result.failVoid : Result.succeed(run[member] + amount)))] as const,
+            ),
+        catch: HostError.refused(`style runs of ${target.toSpecifier()}`),
+    });
+    const commit = (writes: readonly (readonly [InDesignDOMObject<unknown>, Record.ReadonlyRecord<string, number>])[]) =>
+        InDesign.commit(`Adjust ${Struct.keys(deltas).join(', ')} of ${target.toSpecifier()}`, Effect.forEach(writes, ([run, values]) => Effect.flatten(Properties.write(run, values))).pipe(Effect.map(flow(Array.flatten, Array.dedupe))));
+    if (kerning === 0) {
+        return yield* commit(sums);
+    }
+    const range = yield* InDesign.text(target) ? Effect.succeed(target) : Unmatched.of({ subject: 'text range', query: Option.some(target.toSpecifier()) });
     const refused = HostError.refused(`kerning after ${range.toSpecifier()}`);
     const end = yield* Effect.try({
         try: () => {
@@ -64,7 +78,7 @@ const nudged = Effect.fnUntraced(function* (range: Text, delta: number) {
         catch: refused,
     });
     const found = yield* Effect.fromOption(gap(end.glyphs, end.index), () => Unmatched.of({ subject: 'kerned gap', query: Option.some(range.toSpecifier()) }));
-    return yield* Effect.try({
+    const kerned = yield* Effect.try({
         try: () => {
             const [points, manual] = [end.container.insertionPoints, app.translateKeyString('$ID/Manual')];
             const methods = points.everyItem().kerningMethod;
@@ -72,27 +86,20 @@ const nudged = Effect.fnUntraced(function* (range: Text, delta: number) {
                 Option.Do.pipe(
                     Option.bind('next', () => gap(end.glyphs, boundary)),
                     Option.filter(({ next }) => methods[next.point] !== manual),
-                    Option.bind('kerning', ({ next }) =>
+                    Option.bind('amount', ({ next }) =>
                         Result.try(() => points.item(next.point).kerningValue).pipe(
                             Result.getSuccess,
-                            Option.filter((amount) => amount !== 0),
+                            Option.filter((value) => value !== 0),
                         ),
                     ),
-                    Option.map(({ next, kerning }) => [{ point: next.point, kerning }, next.start] as const),
+                    Option.map(({ next, amount }) => [{ point: next.point, kerning: amount }, next.start] as const),
                 ),
             );
-            return [{ point: found.point, kerning: points.item(found.point).kerningValue + delta }, ...carried].map(({ point, kerning }) => [points.item(point), { kerningValue: kerning }] as const);
+            return [{ point: found.point, kerning: points.item(found.point).kerningValue + encoded.kerning }, ...carried].map(({ point, kerning: amount }) => [points.item(point), { kerningValue: amount }] as const);
         },
         catch: refused,
     });
-});
-const adjust = Effect.fn('adjust')(function* (target: Text | TextDefault, deltas: typeof KerningDeltas.Type) {
-    const { kerning = 0, tracking = 0, baselineShift = 0, marks = {} } = deltas;
-    const [{ text }, encoded] = yield* Effect.all([InDesign, Effect.orDie(Schema.encodeEffect(Deltas)({ kerning, tracking, baselineShift, marks: { x: 0, y: 0, ...marks } }))]);
-    const kerned = kerning === 0 ? [] : yield* Effect.flatMap(textRange(target), (range) => nudged(range, encoded.kerning));
-    const sumDeltas = (run: TextStyleRange | TextDefault) => Record.filterMap({ tracking: encoded.tracking, baselineShift: encoded.baselineShift * run.pointSize, ...encoded.marks }, (amount, member) => (amount === 0 ? Result.failVoid : Result.succeed(run[member] + amount)));
-    const sums = yield* Effect.try({ try: () => Array.map(text(target) ? target.textStyleRanges.everyItem().getElements() : [target], (run) => [run, sumDeltas(run)] as const), catch: HostError.refused(`style runs of ${target.toSpecifier()}`) });
-    return yield* InDesign.commit(`Adjust ${Struct.keys(deltas).join(', ')} of ${target.toSpecifier()}`, Effect.forEach([...sums, ...kerned], ([run, values]) => Effect.flatten(write(run, values))).pipe(Effect.map(flow(Array.flatten, Array.dedupe))));
+    return yield* commit([...sums, ...kerned]);
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -3,117 +3,81 @@ import { Specifier } from '@rasm/object-model/specifier';
 import { Unmatched } from '@rasm/search/errors';
 import type { InDesignDOMObject } from 'adobe:indesign';
 import { Array, Cause, Effect, Function, flow, Match, Option, Predicate, Record, Schema, Struct } from 'effect';
-import { exportable, exportPng } from '#/export/png';
-import { inspectObject, readItems } from '#/inspection/readings';
-import { Inspection } from '#/inspection/records.shared';
-import { livePreflight, preflight as runPreflight } from '#/preflight/preflight';
-import { Adjust, Call, Change, type FindChange, type Inspect, type Preflight, Value } from '#/requests/records.shared';
+import { Adjust, Call, Change, Enumerated, type FindChange, Located } from '#/requests/records.shared';
 import { InDesign } from '#/scripting/application';
-import { decode, type Failure, member, read, write } from '#/scripting/properties';
-import { locate, reference, resolve } from '#/scripting/specifiers';
-import { findChange as runFindChange } from '#/search/find-change';
-import { adjust as adjustText } from '#/text/kerning';
+import { Properties } from '#/scripting/properties';
+import { findChange } from '#/search/find-change';
+import { adjust } from '#/text/kerning';
 import { textOf } from '#/text/runs';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [VALUES]
-
-const native = (value: unknown): Effect.Effect<unknown, Failure, InDesign> =>
+const native = (value: unknown): ReturnType<ReturnType<typeof Properties.decode>> =>
     Match.value(value).pipe(
-        Match.when(Schema.is(Value.Located), ({ specifier }) => resolve(specifier)),
-        Match.when(Schema.is(Value.Enumerated), ({ type, member: name }) => member(type, name)),
+        Match.when(Schema.is(Located), ({ specifier }) => InDesign.resolve(specifier)),
+        Match.when(Schema.is(Enumerated), ({ type, member }) => Properties.member(type, member)),
         Match.when(Array.isArray, Effect.forEach(native)),
         Match.when(Predicate.isObject, (values) => Effect.all(Record.map(values, native))),
         Match.orElse(Effect.succeed),
     );
 const nativeFields = (values: Record.ReadonlyRecord<string, unknown>) => Effect.all(Record.map(values, native));
 
-// --- [OBJECTS]
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
-const inspect = Effect.fn('inspect')(function* ({ target, fields, slice }: Inspect) {
-    const [found, host] = yield* Effect.all([resolve(target), InDesign]);
-    if (!host.domObject(found)) {
-        const items = yield* readItems(slice.of(found), fields);
-        return yield* read(Inspection.Items, target.path, () => ({ _tag: 'Items', specifier: target.path, total: found.length, items }));
-    }
-    return yield* inspectObject(found, fields, slice);
-});
-const change = Effect.fn('change')(function* (request: Change) {
-    const [located, values] = yield* Effect.all([locate(request.target), nativeFields(request.values)]);
-    const written = yield* InDesign.commit(request.label, yield* write(located, values));
-    return Change.Result.make({ ...(yield* reference(located)), written });
-});
-const call = Effect.fn('call')(function* (request: Call) {
-    const [host, found] = yield* Effect.all([InDesign, locate(request.target)]);
-    const before = yield* reference(found);
-    const { method } = request;
-    const { receiver, kind } = yield* Option.match(request.collection, {
-        onNone: () => Effect.succeed({ receiver: found, kind: before.type }),
-        onSome: (field) =>
-            Effect.try({ try: (): unknown => Reflect.get(found, field), catch: HostError.refused(`${before.specifier} ${field}`) }).pipe(
-                Effect.filterOrFail(host.collection, () => Unmatched.of({ subject: `collection of ${before.specifier}`, query: Option.some(field), candidates: Record.keys(Record.filter(host.declaration(before.type).fields, ({ collection }) => Option.isSome(collection))) })),
-                Effect.map((held) => ({ receiver: held, kind: held.constructorName })),
+const Handlers = {
+    change: Effect.fn('change')(function* (request: Change) {
+        const [located, values] = yield* Effect.all([InDesign.locate(request.target), nativeFields(request.values)]);
+        const written = yield* InDesign.commit(request.label, yield* Properties.write(located, values));
+        return Change.Result.make({ ...(yield* InDesign.reference(located)), written });
+    }),
+    call: Effect.fn('call')(function* (request: Call) {
+        const [host, found] = yield* Effect.all([InDesign, InDesign.locate(request.target)]);
+        const before = yield* InDesign.reference(found);
+        const { method } = request;
+        const { receiver, kind } = yield* Option.match(request.collection, {
+            onNone: () => Effect.succeed({ receiver: found, kind: before.type }),
+            onSome: (field) =>
+                Effect.try({ try: (): unknown => Reflect.get(found, field), catch: HostError.refused(`${before.specifier} ${field}`) }).pipe(
+                    Effect.filterOrFail(InDesign.collection, () => Unmatched.of({ subject: `collection of ${before.specifier}`, query: Option.some(field), candidates: Record.keys(Record.filter(host.declaration(before.type).fields, ({ collection }) => Option.isSome(collection))) })),
+                    Effect.map((held) => ({ receiver: held, kind: held.constructorName })),
+                ),
+        });
+        const { methods } = host.declaration(kind);
+        const refused = HostError.refused(`${kind} ${method}`);
+        const invoked = yield* Effect.try({ try: (): unknown => Reflect.get(receiver, method), catch: refused }).pipe(Effect.filterOrFail(Predicate.isFunction, () => Unmatched.of({ subject: `method of ${kind}`, query: Option.some(method), candidates: Record.keys(methods) })));
+        const parameters = Option.getOrElse(Record.get(methods, method), Array.empty<readonly string[]>);
+        const positioned = yield* Effect.forEach(request.arguments, (value, index) => Effect.flatMap(native(value), Properties.decode(found, Option.getOrElse(Array.get(parameters, index), Array.empty<string>))));
+        const supplied = yield* request.properties.pipe(Option.map(nativeFields), Effect.transposeOption);
+        const properties = Option.map(supplied, (values) =>
+            flow(
+                Array.ensure<unknown>,
+                Array.findFirst(InDesign.domObject),
+                Effect.fromOption(Function.constant(new Cause.IllegalArgumentError(`${kind} ${method} returned no object for properties`))),
+                Effect.flatMap((returned: InDesignDOMObject<unknown>) => Effect.flatten(Properties.write(returned, values))),
             ),
-    });
-    const { methods } = host.declaration(kind);
-    const refused = HostError.refused(`${kind} ${method}`);
-    const invoked = yield* Effect.try({ try: (): unknown => Reflect.get(receiver, method), catch: refused }).pipe(Effect.filterOrFail(Predicate.isFunction, () => Unmatched.of({ subject: `method of ${kind}`, query: Option.some(method), candidates: Record.keys(methods) })));
-    const parameters = Option.getOrElse(Record.get(methods, method), Array.empty<readonly string[]>);
-    const positioned = yield* Effect.forEach(request.arguments, (value, index) => Effect.flatMap(native(value), decode(found, Option.getOrElse(Array.get(parameters, index), Array.empty<string>))));
-    const supplied = yield* request.properties.pipe(Option.map(nativeFields), Effect.transposeOption);
-    const properties = Option.map(supplied, (values) =>
-        flow(
-            Array.ensure<unknown>,
-            Array.findFirst(host.domObject),
-            Effect.fromOption(Function.constant(new Cause.IllegalArgumentError(`${kind} ${method} returned no object for properties`))),
-            Effect.flatMap((returned: InDesignDOMObject<unknown>) => Effect.flatten(write(returned, values))),
-        ),
-    );
-    return yield* InDesign.commit(
-        request.label,
-        Effect.try({ try: (): unknown => Reflect.apply(invoked, receiver, positioned), catch: refused }).pipe(
-            Effect.tap((returned) => properties.pipe(Option.map(Function.apply(returned)), Effect.transposeOption)),
-            Effect.flatMap((returned) => read(Call.Result, request.label, () => ({ ...before, result: Option.fromUndefinedOr(returned), valid: found.isValid }))),
-        ),
-    );
-});
-
-// --- [SEARCH]
-
-const findChange = Effect.fn('findChange')(function* (request: FindChange) {
-    const found: InDesignDOMObject<unknown> | readonly InDesignDOMObject<unknown>[] = yield* Option.match(request.scope, { onSome: resolve, onNone: () => InDesign.current });
-    const values = yield* Effect.all(Record.map(Struct.pick(request, ['find', 'change', 'options']), (fields) => fields.pipe(Option.map(nativeFields), Effect.transposeOption)));
-    const { count, matches } = yield* runFindChange({ mode: request.mode, ...values }, Array.ensure(found));
-    return { count, matches: request.slice.of(matches) };
-});
-const preflight = Effect.fn('preflight')(function* ({ document, profile }: Preflight) {
-    const host = yield* InDesign;
-    const targets = yield* Option.match(document, {
-        onNone: () => livePreflight,
-        onSome: (specifier) =>
-            resolve(specifier).pipe(
-                Effect.filterOrElse(host.document, () => Unmatched.of({ subject: 'open document', query: Option.some(specifier.path), candidates: Array.map(host.app.documents.everyItem().getElements(), (each) => each.toSpecifier()) })),
-                Effect.map(Array.of),
+        );
+        return yield* InDesign.commit(
+            request.label,
+            Effect.try({ try: (): unknown => Reflect.apply(invoked, receiver, positioned), catch: refused }).pipe(
+                Effect.tap((returned) => properties.pipe(Option.map(Function.apply(returned)), Effect.transposeOption)),
+                Effect.flatMap((returned) => Properties.read(Call.Result, request.label, () => ({ ...before, result: Option.fromUndefinedOr(returned), valid: found.isValid }))),
             ),
-    });
-    return yield* runPreflight(targets, profile);
-});
-const render = Effect.fn('render')(function* (target: Specifier, path: string) {
-    const host = yield* InDesign;
-    const found = yield* Effect.filterOrFail(resolve(target), exportable(host), () => Unmatched.of({ subject: 'document, document page, spread, or page item', query: Option.some(target.path) }));
-    return yield* exportPng(found, path);
-});
-
-// --- [TYPESETTING]
-
-const adjust = Effect.fn('adjust')(function* ({ target, deltas }: Adjust) {
-    const [{ app }, specifier] = yield* Effect.all([InDesign, Schema.decodeEffect(Specifier.FromString)(target)]);
-    const text = yield* specifier.root ? Effect.succeed(app.textDefaults) : Effect.flatMap(locate(specifier), textOf);
-    const written = yield* adjustText(text, deltas);
-    return Adjust.Result.make({ ...(yield* reference(text)), written });
-});
+        );
+    }),
+    findChange: Effect.fn('findChange')(function* (request: FindChange) {
+        const found: InDesignDOMObject<unknown> | readonly InDesignDOMObject<unknown>[] = yield* Option.match(request.scope, { onSome: InDesign.resolve, onNone: () => InDesign.current });
+        const values = yield* Effect.all(Record.map(Struct.pick(request, ['find', 'change', 'options']), (fields) => fields.pipe(Option.map(nativeFields), Effect.transposeOption)));
+        const { count, matches } = yield* findChange({ mode: request.mode, ...values }, Array.ensure(found));
+        return { count, matches: request.slice.of(matches) };
+    }),
+    adjust: Effect.fn('adjust')(function* ({ target, deltas }: Adjust) {
+        const [{ app }, specifier] = yield* Effect.all([InDesign, Schema.decodeEffect(Specifier.FromString)(target)]);
+        const text = yield* specifier.root ? Effect.succeed(app.textDefaults) : Effect.flatMap(InDesign.locate(specifier), textOf);
+        const written = yield* adjust(text, deltas);
+        return Adjust.Result.make({ ...(yield* InDesign.reference(text)), written });
+    }),
+} as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { adjust, call, change, findChange, inspect, preflight, render };
+export { Handlers };

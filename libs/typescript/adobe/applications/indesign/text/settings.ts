@@ -2,14 +2,14 @@ import { Digits } from '@rasm/format/digits';
 import type { HostError } from '@rasm/object-model/errors';
 import type { Unmatched } from '@rasm/search/errors';
 import { TextStyle } from '@rasm/typography/text/style';
-import type { CharacterDirectionOptions, DigitsTypeOptions, InDesignDOMObject, Justification, KashidasOptions, Leading, PageSideOptions, ParagraphDirectionOptions, ParagraphJustificationOptions, SingleWordJustification, Text, TextDefault } from 'adobe:indesign';
+import type { Capitalization, CharacterDirectionOptions, DigitsTypeOptions, InDesignDOMObject, Justification, KashidasOptions, Leading, OTFFigureStyle, PageSideOptions, ParagraphDirectionOptions, ParagraphJustificationOptions, Position, SingleWordJustification, Text, TextDefault } from 'adobe:indesign';
 import { Array, type Cause, Effect, Equal, identity, Match, Number, Option, Predicate, Record, Schema, SchemaGetter, SchemaIssue, SchemaTransformation, Struct } from 'effect';
-import { InDesign, type MemberName } from '#/scripting/application';
-import { pick, picked, read, write } from '#/scripting/properties';
-import { FEATURE_FLAGS, FEATURE_MEMBERS, STYLISTIC_TAGS } from '#/text/features';
+import { InDesign } from '#/scripting/application';
+import { Properties } from '#/scripting/properties';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type MemberName<E> = Extract<keyof E, Uppercase<string>>;
 type Sides = ReturnType<typeof sides>;
 type Placed = InDesignDOMObject<unknown> & Pick<TextDefault, 'pointSize' | 'paragraphDirection'>;
 type Change = typeof TextStyle.Partial.Type;
@@ -60,7 +60,26 @@ const JUSTIFICATIONS = {
     ARABIC_JUSTIFICATION: { _tag: 'Stretched', fractional: false },
     NASKH_JUSTIFICATION: { _tag: 'Stretched', fractional: false },
 } as const satisfies Record<MemberName<typeof ParagraphJustificationOptions>, { readonly _tag: Exclude<TextStyle['kashida']['_tag'], 'None'>; readonly fractional: boolean }>;
-const KASHIDA_WIDTHS = { None: 0, Short: 1, Medium: 2, Long: 3 } as const;
+const kashidaWidths = { None: 0, Short: 1, Medium: 2, Long: 3 } as const;
+const FEATURE_FLAGS = {
+    otfTitling: 'titl',
+    otfContextualAlternate: 'calt',
+    otfDiscretionaryLigature: 'dlig',
+    otfStylisticAlternate: 'salt',
+    otfJustificationAlternate: 'jalt',
+    ligatures: 'liga',
+    otfLocale: 'locl',
+    otfFraction: 'frac',
+    otfOrdinal: 'ordn',
+    otfSwash: 'swsh',
+    otfHistorical: 'hist',
+    otfSlashedZero: 'zero',
+} as const satisfies { readonly [K in keyof TextDefault as TextDefault[K] extends boolean ? K : never]?: string };
+const FEATURE_MEMBERS: Readonly<Record<keyof Pick<TextDefault, 'capitalization' | 'otfFigureStyle' | 'position'>, Record.ReadonlyRecord<string, readonly string[]>>> = {
+    capitalization: { CAP_TO_SMALL_CAP: ['c2sc', 'smcp'], SMALL_CAPS: ['smcp'], NORMAL: [], ALL_CAPS: [], LOWER_CASE: [] } satisfies Record<MemberName<typeof Capitalization>, readonly string[]>,
+    otfFigureStyle: { TABULAR_LINING: ['tnum', 'lnum'], PROPORTIONAL_OLDSTYLE: ['pnum', 'onum'], PROPORTIONAL_LINING: ['pnum', 'lnum'], TABULAR_OLDSTYLE: ['tnum', 'onum'], DEFAULT_VALUE: [] } satisfies Record<MemberName<typeof OTFFigureStyle>, readonly string[]>,
+    position: { OT_SUPERSCRIPT: ['sups'], OT_SUBSCRIPT: ['subs'], OT_NUMERATOR: ['numr'], OT_DENOMINATOR: ['dnom'], NORMAL: [], SUPERSCRIPT: [], SUBSCRIPT: [] } satisfies Record<MemberName<typeof Position>, readonly string[]>,
+};
 const SPACING = Record.map({ word: 'WordSpacing', letter: 'LetterSpacing', glyph: 'GlyphScaling' } as const, (suffix) => Record.map({ min: 'minimum', desired: 'desired', max: 'maximum' } as const, (prefix) => `${prefix}${suffix}` as const)) satisfies Record.ReadonlyRecord<
     string,
     Record.ReadonlyRecord<string, keyof TextDefault>
@@ -79,62 +98,33 @@ const direction = Schema.Struct({ paragraphDirection: Schema.optionalKey(Paragra
     }),
 );
 const alignmentMembers = Schema.Struct({ justification: Schema.Literals(Struct.keys(ALIGNMENTS)), singleWordJustification: Schema.optionalKey(Schema.Literals(Struct.keys(SINGLE_WORDS))) });
-const alignment = (sided: Sides) =>
-    alignmentMembers.pipe(
-        Schema.decodeTo(Schema.toType(TextStyle.fields.alignment), {
-            decode: SchemaGetter.transform(({ justification, singleWordJustification = 'FULLY_JUSTIFIED' }) =>
-                Match.valueTags(ALIGNMENTS[justification], { Aligned: ({ _tag, edge }) => ({ _tag, side: sided[edge] }), Justified: ({ _tag, edge }) => ({ _tag, last: sided[edge], single: sided[SINGLE_WORDS[singleWordJustification]] }) }),
-            ),
-            encode: SchemaGetter.transformEffect(
-                Effect.fnUntraced(function* (aligned: TextStyle['alignment']) {
-                    const { side, single } = Match.valueTags(aligned, {
-                        Aligned: (each) => ({ side: each.side, single: Effect.succeed({}) }),
-                        Justified: (each) => ({ side: each.last, single: inverse(SINGLE_WORDS, (edge) => sided[edge] === each.single, aligned, `No singleWordJustification member for ${each.single}`).pipe(Effect.map(([singleWordJustification]) => ({ singleWordJustification }))) }),
-                    });
-                    const [justification] = yield* inverse(ALIGNMENTS, (row) => Predicate.isTagged(row, aligned._tag) && sided[row.edge] === side, aligned, `No justification member for ${aligned._tag} ${side}`);
-                    return { justification, ...(yield* single) };
-                }),
-            ),
-        }),
-    );
-const leading = (size: number) => {
-    const spaces = Struct.Record(['spaceBefore', 'spaceAfter'], scale(size));
-    return Schema.Union([Schema.Struct({ leading: Schema.Literal('AUTO' satisfies MemberName<typeof Leading>), autoLeading: percent, ...spaces }), Schema.Struct({ leading: scale(size), ...spaces })]).pipe(
-        Schema.decodeTo(Schema.toType(TextStyle.fields.leading), {
-            decode: SchemaGetter.transform((line) => ({ height: line.leading === 'AUTO' ? { _tag: 'Auto' as const, ratio: line.autoLeading } : { _tag: 'Fixed' as const, em: line.leading }, before: line.spaceBefore, after: line.spaceAfter })),
-            encode: SchemaGetter.transformEffect(({ height, before, after }) =>
-                Effect.map(
-                    Match.valueTags(height, { Auto: ({ ratio }) => Effect.succeed({ leading: 'AUTO' as const, autoLeading: ratio }), Fixed: ({ em }) => Effect.succeed({ leading: em }), Extents: ({ ratio }) => Effect.fail(new SchemaIssue.InvalidValue({ message: `No leading member for Extents ${ratio}` }, height)) }),
-                    Struct.assign({ spaceBefore: before, spaceAfter: after }),
-                ),
-            ),
-        }),
-    );
-};
 const numberingSystem = Schema.Struct({ digitsType: Schema.Literals(Struct.keys(NUMBERING)) }).pipe(
     Schema.decodeTo(Schema.toType(TextStyle.fields.numberingSystem), {
         decode: SchemaGetter.transform(({ digitsType }) => Option.flatMap(Option.fromNullOr(NUMBERING[digitsType]), Digits.of)),
         encode: SchemaGetter.transformEffect((system) => {
             const digits = system.pipe(Option.map(Struct.get('system')), Option.getOrNull);
-            return Effect.map(inverse(NUMBERING, Equal.equals(digits), system, `No digitsType member for ${digits}`), ([digitsType]) => ({ digitsType }));
+            return Effect.map(inverse(NUMBERING, Equal.equals(digits), { actual: system, message: `No digitsType member for ${digits}` }), ([digitsType]) => ({ digitsType }));
         }),
     }),
 );
-const kashidaWidth = Schema.Literals(Record.values(KASHIDA_WIDTHS));
+const kashidaWidth = Schema.Literals(Record.values(kashidaWidths));
 const elongate = Effect.fnUntraced(function* (elongation: Exclude<TextStyle['kashida'], { readonly _tag: 'None' }>) {
     const width = Option.filter(Option.liftPredicate(elongation.lower, Schema.is(kashidaWidth)), (lower) => lower === elongation.upper);
     const paragraphKashidaWidth = yield* Effect.fromOption(width, () => new SchemaIssue.InvalidValue({ message: `No paragraphKashidaWidth for [${elongation.lower}, ${elongation.upper}]` }, elongation));
-    const [paragraphJustification] = yield* inverse(JUSTIFICATIONS, (row) => Predicate.isTagged(row, elongation._tag) && row.fractional === elongation.fractional, elongation, elongation.fractional ? `No paragraphJustification for ${elongation._tag} fractional` : `No paragraphJustification for ${elongation._tag}`);
+    const [paragraphJustification] = yield* inverse(JUSTIFICATIONS, (row) => Predicate.isTagged(row, elongation._tag) && row.fractional === elongation.fractional, {
+        actual: elongation,
+        message: elongation.fractional ? `No paragraphJustification for ${elongation._tag} fractional` : `No paragraphJustification for ${elongation._tag}`,
+    });
     return { kashidas: 'DEFAULT_KASHIDAS' as const, paragraphJustification, paragraphKashidaWidth };
 });
 const kashida = Schema.Struct({ kashidas: Schema.Literals(['DEFAULT_KASHIDAS', 'KASHIDAS_OFF'] satisfies MemberName<typeof KashidasOptions>[]), paragraphJustification: Schema.optionalKey(Schema.Literals(Struct.keys(JUSTIFICATIONS))), paragraphKashidaWidth: kashidaWidth }).pipe(
     Schema.decodeTo(Schema.toType(TextStyle.fields.kashida), {
         decode: SchemaGetter.transform(({ kashidas, paragraphJustification = 'DEFAULT_JUSTIFICATION', paragraphKashidaWidth }) =>
-            kashidas === 'KASHIDAS_OFF' || paragraphKashidaWidth === KASHIDA_WIDTHS.None
+            kashidas === 'KASHIDAS_OFF' || paragraphKashidaWidth === kashidaWidths.None
                 ? TextStyle.fields.kashida.schema.cases.None.make({})
                 : TextStyle.fields.kashida.schema.cases[JUSTIFICATIONS[paragraphJustification]._tag].make({ fractional: JUSTIFICATIONS[paragraphJustification].fractional, lower: paragraphKashidaWidth, upper: paragraphKashidaWidth }),
         ),
-        encode: SchemaGetter.transformEffect(Match.valueTags({ None: () => Effect.succeed({ kashidas: 'KASHIDAS_OFF' as const, paragraphKashidaWidth: KASHIDA_WIDTHS.None }), Tatweel: elongate, Stretched: elongate })),
+        encode: SchemaGetter.transformEffect(Match.valueTags({ None: () => Effect.succeed({ kashidas: 'KASHIDAS_OFF' as const, paragraphKashidaWidth: kashidaWidths.None }), Tatweel: elongate, Stretched: elongate })),
     }),
 );
 const marks = Schema.Struct(Struct.Record(['x', 'y'], thousandths)).pipe(Schema.encodeKeys({ x: 'xOffsetDiacritic', y: 'yOffsetDiacritic' } as const satisfies Record<'x' | 'y', keyof TextDefault>));
@@ -146,16 +136,16 @@ const features = Schema.Struct({
 }).pipe(
     Schema.decodeTo(Schema.toType(TextStyle.fields.features), {
         decode: SchemaGetter.transform(({ otfStylisticSets, opentypeFeatures = [], ...held }) => {
-            const applied = [...STYLISTIC_TAGS.filter((_, bit) => Math.floor(otfStylisticSets / 2 ** bit) % 2 === 1), ...Record.collect(FEATURE_MEMBERS, (name, table) => Option.getOrElse(Record.get(table, held[name]), Array.empty)).flat()];
+            const applied = [...InDesign.stylisticSets.filter((_, bit) => Math.floor(otfStylisticSets / 2 ** bit) % 2 === 1), ...Record.collect(FEATURE_MEMBERS, (name, table) => Option.getOrElse(Record.get(table, held[name]), Array.empty)).flat()];
             return Record.fromEntries([...applied.map((tag) => [tag, 1] as const), ...Record.collect(FEATURE_FLAGS, (flag, tag) => [tag, held[flag] ? 1 : 0] as const), ...opentypeFeatures]);
         }),
         encode: SchemaGetter.transformEffect(
             Effect.fnUntraced(function* (chosen: TextStyle['features']) {
                 const isFlagged = (tag: string) => Option.exists(Record.get(chosen, tag), Number.isGreaterThan(0));
-                const members = yield* Effect.all(Record.map(FEATURE_MEMBERS, (table, name) => inverse(table, (tags) => tags.every(isFlagged), chosen, `No ${name} member for the chosen features`)));
-                const owned = new Set<string>([...STYLISTIC_TAGS, ...Record.values(FEATURE_FLAGS), ...Record.collect(members, (_, [, tags]) => tags).flat()]);
+                const members = yield* Effect.all(Record.map(FEATURE_MEMBERS, (table, name) => inverse(table, (tags) => tags.every(isFlagged), { actual: chosen, message: `No ${name} member for the chosen features` })));
+                const owned = new Set<string>([...InDesign.stylisticSets, ...Record.values(FEATURE_FLAGS), ...Record.collect(members, (_, [, tags]) => tags).flat()]);
                 const opentypeFeatures = Record.toEntries(Record.filter(chosen, (_, tag) => !owned.has(tag)));
-                return { otfStylisticSets: Number.sumAll(STYLISTIC_TAGS.map((tag, bit) => (isFlagged(tag) ? 2 ** bit : 0))), ...Record.map(FEATURE_FLAGS, isFlagged), ...Record.map(members, ([member]) => member), ...(Array.isReadonlyArrayNonEmpty(opentypeFeatures) ? { opentypeFeatures } : {}) };
+                return { otfStylisticSets: Number.sumAll(InDesign.stylisticSets.map((tag, bit) => (isFlagged(tag) ? 2 ** bit : 0))), ...Record.map(FEATURE_FLAGS, isFlagged), ...Record.map(members, ([member]) => member), ...(Array.isReadonlyArrayNonEmpty(opentypeFeatures) ? { opentypeFeatures } : {}) };
             }),
         ),
     }),
@@ -167,9 +157,9 @@ const spacing = Schema.Struct(Struct.Record(Array.flatMap(Record.values(SPACING)
     }),
 );
 class TextSettings extends Schema.Class<TextSettings, { readonly brand: unique symbol }>('TextSettings')({ direction, numberingSystem, kashida, marks, features, spacing }) {
-    static readonly kashidaWidths = KASHIDA_WIDTHS;
+    static readonly kashidaWidths = kashidaWidths;
     static readonly thousandths = thousandths;
-    static readonly read: (target: Placed) => Effect.Effect<TextStyle, HostError | Cause.IllegalArgumentError, InDesign> = (target) =>
+    static readonly read: (target: Placed) => Effect.Effect<TextStyle, HostError | Cause.IllegalArgumentError> = (target) =>
         placement(target).pipe(
             Effect.flatMap((placed) => readSettings(target, placed)),
             Effect.map(({ settings }) => settings),
@@ -182,7 +172,7 @@ class TextSettings extends Schema.Class<TextSettings, { readonly brand: unique s
         const replaced = { ...merged, features: { ...Record.map(Record.fromEntries(held.features.opentypeFeatures ?? []), () => 0), ...merged.features } };
         const encoded = yield* Schema.encodeEffect(schema.mapFields(Struct.map(Schema.optionalKey)))(Struct.pick(replaced, [...Struct.keys(change), ...('direction' in change ? (['alignment'] as const) : [])]));
         const current = flatten(held);
-        return yield* yield* write(
+        return yield* yield* Properties.write(
             target,
             Record.map(flatten(encoded), (member, name) => {
                 const kept = current[name];
@@ -195,36 +185,76 @@ class TextSettings extends Schema.Class<TextSettings, { readonly brand: unique s
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const flatten = (grouped: object): Record.ReadonlyRecord<string, unknown> => Object.fromEntries(Object.values(grouped).flatMap(Object.entries));
-const inverse = <K extends string, V>(table: Readonly<Record<K, V>>, wanted: (row: V) => boolean, actual: unknown, message: string) => Effect.fromOption(Record.findFirst(table, wanted), () => new SchemaIssue.InvalidValue({ message }, actual));
+const flatten = (grouped: Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, unknown>>): Record.ReadonlyRecord<string, unknown> => Record.fromEntries(Record.values(grouped).flatMap(Record.toEntries));
+const inverse = <K extends string, V>(table: Readonly<Record<K, V>>, wanted: (row: V) => boolean, { actual, message }: { readonly actual: unknown; readonly message: string }) => Effect.fromOption(Record.findFirst(table, wanted), () => new SchemaIssue.InvalidValue({ message }, actual));
 const sides = (paragraph: Placement['paragraphDirection'], spine: (typeof SPINES)[keyof typeof SPINES]) => {
     const toward = (edge: 'left' | 'right'): Exclude<ReturnType<TextStyle['resolveLineAlignment']>, 'center' | 'justified'> => (edge === (paragraph === 'LTR' ? 'left' : 'right') ? 'start' : 'end');
     return { left: toward('left'), center: 'center', right: toward('right'), justified: 'justified', spine: toward(spine), fore: toward(spine === 'left' ? 'right' : 'left') } as const;
 };
 const sections = ({ pointSize, paragraphDirection, side = 'SINGLE_SIDED' }: Placement) => {
     const sided = sides(paragraphDirection, SPINES[side]);
+    const spaces = Struct.Record(['spaceBefore', 'spaceAfter'], scale(pointSize));
     const meanings: Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, unknown>> = {
         digitsType: NUMBERING,
         paragraphJustification: JUSTIFICATIONS,
         justification: Record.map(ALIGNMENTS, ({ _tag, edge }) => ({ _tag, side: sided[edge] })),
         ...FEATURE_MEMBERS,
     };
-    return { meanings, schema: TextSettings.mapFields(Struct.assign({ alignment: alignment(sided), leading: leading(pointSize) })) };
+    return {
+        meanings,
+        schema: TextSettings.mapFields(
+            Struct.assign({
+                alignment: alignmentMembers.pipe(
+                    Schema.decodeTo(Schema.toType(TextStyle.fields.alignment), {
+                        decode: SchemaGetter.transform(({ justification, singleWordJustification = 'FULLY_JUSTIFIED' }) =>
+                            Match.valueTags(ALIGNMENTS[justification], { Aligned: ({ _tag, edge }) => ({ _tag, side: sided[edge] }), Justified: ({ _tag, edge }) => ({ _tag, last: sided[edge], single: sided[SINGLE_WORDS[singleWordJustification]] }) }),
+                        ),
+                        encode: SchemaGetter.transformEffect(
+                            Effect.fnUntraced(function* (aligned: TextStyle['alignment']) {
+                                const { side: edge, single } = Match.valueTags(aligned, {
+                                    Aligned: (each) => ({ side: each.side, single: Effect.succeed({}) }),
+                                    Justified: (each) => ({
+                                        side: each.last,
+                                        single: inverse(SINGLE_WORDS, (word) => sided[word] === each.single, { actual: aligned, message: `No singleWordJustification member for ${each.single}` }).pipe(Effect.map(([singleWordJustification]) => ({ singleWordJustification }))),
+                                    }),
+                                });
+                                const [justification] = yield* inverse(ALIGNMENTS, (row) => Predicate.isTagged(row, aligned._tag) && sided[row.edge] === edge, { actual: aligned, message: `No justification member for ${aligned._tag} ${edge}` });
+                                return { justification, ...(yield* single) };
+                            }),
+                        ),
+                    }),
+                ),
+                leading: Schema.Union([Schema.Struct({ leading: Schema.Literal('AUTO' satisfies MemberName<typeof Leading>), autoLeading: percent, ...spaces }), Schema.Struct({ leading: scale(pointSize), ...spaces })]).pipe(
+                    Schema.decodeTo(Schema.toType(TextStyle.fields.leading), {
+                        decode: SchemaGetter.transform((line) => ({ height: line.leading === 'AUTO' ? { _tag: 'Auto' as const, ratio: line.autoLeading } : { _tag: 'Fixed' as const, em: line.leading }, before: line.spaceBefore, after: line.spaceAfter })),
+                        encode: SchemaGetter.transformEffect(({ height, before, after }) =>
+                            Effect.map(
+                                Match.valueTags(height, {
+                                    Auto: ({ ratio }) => Effect.succeed({ leading: 'AUTO' as const, autoLeading: ratio }),
+                                    Fixed: ({ em }) => Effect.succeed({ leading: em }),
+                                    Extents: ({ ratio }) => Effect.fail(new SchemaIssue.InvalidValue({ message: `No leading member for Extents ${ratio}` }, height)),
+                                }),
+                                Struct.assign({ spaceBefore: before, spaceAfter: after }),
+                            ),
+                        ),
+                    }),
+                ),
+            }),
+        ),
+    };
 };
-const placement = Effect.fnUntraced(function* (target: Placed) {
-    const { text, item } = yield* InDesign;
-    return yield* pick(Placement, target, () =>
+const placement = (target: Placed) =>
+    Properties.pick(Placement, target, () =>
         Record.getSomes({
-            side: (text(target) ? Array.head(target.parentTextFrames) : Option.none()).pipe(
-                Option.flatMap((holder) => Option.fromNullishOr(item(holder) ? holder.parentPage : holder.parent.parentPage)),
+            side: (InDesign.text(target) ? Array.head(target.parentTextFrames) : Option.none()).pipe(
+                Option.flatMap((holder) => Option.fromNullishOr(InDesign.item(holder) ? holder.parentPage : holder.parent.parentPage)),
                 Option.map(Struct.get('side')),
             ),
         }),
     );
-});
 const readSettings = Effect.fnUntraced(function* (target: Placed, placed: Placement) {
     const { schema } = sections(placed);
-    const held = yield* read(Schema.toEncoded(schema), `settings of ${target.toSpecifier()}`, () => Record.map(schema.fields, (row: Schema.Top) => picked(row, target)));
+    const held = yield* Properties.read(Schema.toEncoded(schema), `settings of ${target.toSpecifier()}`, () => Record.map(schema.fields, (row: Schema.Top) => Properties.picked(row, target)));
     return { held, settings: TextStyle.make(yield* Effect.orDie(Schema.decodeEffect(schema)(held))) };
 });
 

@@ -5,8 +5,7 @@ import { Unmatched } from '@rasm/search/errors';
 import type { Panel } from 'adobe:indesign';
 import { Array, Cause, Effect, Equal, Formatter, Match, Option, Predicate, pipe, Result, Schema } from 'effect';
 import { InDesign } from '#/scripting/application';
-import { unavailable, write } from '#/scripting/properties';
-import { locate } from '#/scripting/specifiers';
+import { Properties } from '#/scripting/properties';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -47,10 +46,13 @@ const describe = Effect.fn('describe')(function* ({ within }: Parameters<Paramet
         });
     }
     const [, area] = Array.lastNonEmpty(within);
-    yield* Equal.equals(within, areaAt(area)) ? Effect.void : Unmatched.of({ subject: 'menu area', query: Option.some(area), candidates: Array.dedupe(menuActions.everyItem().area) });
+    yield* Option.liftPredicate(area, (named) => !Equal.equals(within, areaAt(named))).pipe(
+        Option.map((named) => Unmatched.of({ subject: 'menu area', query: Option.some(named), candidates: Array.dedupe(menuActions.everyItem().area) })),
+        Effect.transposeOption,
+    );
     return yield* Effect.try({
         try: () => {
-            const { area: areas, id: ids } = menuActions.everyItem();
+            const every = menuActions.everyItem();
             return InterfaceDescription.make({
                 containers: [
                     {
@@ -59,12 +61,12 @@ const describe = Effect.fn('describe')(function* ({ within }: Parameters<Paramet
                         title: area,
                         parent: menuRoot,
                         controls: Array.map(
-                            Array.filterMap(Array.zip(areas, ids), ([named, id]) => (named === area ? Result.succeed(menuActions.itemByID(id)) : Result.failVoid)),
+                            Array.filterMap(Array.zip(every.area, every.id), ([named, id]) => (named === area ? Result.succeed(menuActions.itemByID(id)) : Result.failVoid)),
                             (action): InterfaceDescription['containers'][number]['controls'][number] => ({
                                 locator: Array.append(areaAt(area), [action.constructorName, action.toSpecifier()] as const),
                                 kind: 'item',
                                 label: { text: action.name },
-                                ...(Option.isSome(unavailable(action, 'enabled', false)) ? {} : { enabled: action.enabled, ...(action.checked ? { mark: '✓' } : {}) }),
+                                ...(Option.isSome(Properties.unavailable(action, 'enabled', false)) ? {} : { enabled: action.enabled, ...(action.checked ? { mark: '✓' } : {}) }),
                             }),
                         ),
                     },
@@ -75,7 +77,7 @@ const describe = Effect.fn('describe')(function* ({ within }: Parameters<Paramet
     });
 });
 const operate = Effect.fn('operate')(function* (payload: Parameters<Parameters<typeof InterfaceDescription.serve>[0]['operate']>[0]) {
-    const { app, owning } = yield* InDesign;
+    const { app } = yield* InDesign;
     const { panels, menuActions } = app;
     const text = Formatter.format(payload.locator);
     const refused = HostError.refused(text);
@@ -90,18 +92,18 @@ const operate = Effect.fn('operate')(function* (payload: Parameters<Parameters<t
                     ({ isValid }) => isValid,
                     () => Unmatched.of({ subject: 'panel', query: Option.some(name) }),
                 ),
-                Effect.flatMap((panel) => Effect.flatten(write(panel, { visible: Predicate.isBoolean(to) ? to : !panel.visible } satisfies Partial<Panel>))),
+                Effect.flatMap((panel) => Effect.flatten(Properties.write(panel, { visible: Predicate.isBoolean(to) ? to : !panel.visible } satisfies Partial<Panel>))),
             ),
         ),
         Match.when([menuActions.constructorName, Match.string, Match.string], (identifiers) =>
             Schema.decodeEffect(Specifier.FromString)(Array.lastNonEmpty(identifiers)).pipe(
-                Effect.flatMap(locate),
-                Effect.filterOrFail(owning('invoke'), () => Unmatched.of({ subject: 'menu action', query: Option.some(Array.lastNonEmpty(identifiers)) })),
+                Effect.flatMap(InDesign.locate),
+                Effect.filterOrFail(InDesign.owning('invoke'), () => Unmatched.of({ subject: 'menu action', query: Option.some(Array.lastNonEmpty(identifiers)) })),
                 Effect.filterOrFail(
-                    (action) => to === undefined || (Predicate.isBoolean(to) && Option.isNone(unavailable(action, 'checked', false))),
+                    (action) => to === undefined || (Predicate.isBoolean(to) && Option.isNone(Properties.unavailable(action, 'checked', false))),
                     () => new Cause.IllegalArgumentError(`${text} takes no value, or a boolean where its action holds a checked state`),
                 ),
-                Effect.flatMap((action) => (to === undefined || to !== action.checked ? Effect.try({ try: action.invoke.bind(action), catch: refused }) : Effect.void)),
+                Effect.flatMap((action) => Effect.when(Effect.try({ try: action.invoke.bind(action), catch: refused }), Effect.succeed(to === undefined || to !== action.checked))),
             ),
         ),
         Match.orElse(() => Unmatched.of({ subject: 'control of the workspace', query: Option.some(text) })),

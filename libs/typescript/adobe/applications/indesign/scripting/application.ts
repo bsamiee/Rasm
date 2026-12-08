@@ -1,5 +1,6 @@
 import { Declaration } from '@rasm/object-model/declaration';
 import { HostError } from '@rasm/object-model/errors';
+import { Specifier } from '@rasm/object-model/specifier';
 import { Unmatched } from '@rasm/search/errors';
 import indesign, {
     type AnySwatch,
@@ -35,15 +36,14 @@ import indesign, {
     type TextPath,
     type XmlStory,
 } from 'adobe:indesign';
-import { Array, Context, Effect, Function, Option, Predicate, PubSub, Record, Result, Schema } from 'effect';
+import { Array, Context, Deferred, Effect, Equal, Function, flow, Option, Predicate, PubSub, Record, Result, Schema, Struct } from 'effect';
 import { readModel } from '#/scripting/model.node' with { type: 'macro' };
-import { undoStep } from '#/scripting/undo.shared';
+import { runInUndoStep } from '#/scripting/undo.shared';
 import type { FindChangeMode } from '#/search/records.shared';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Member<E extends Enumeration> = [Extract<E[keyof E], Enumerator>] extends [never] ? Enumerator : Extract<E[keyof E], Enumerator>;
-type MemberName<E> = Extract<keyof E, Uppercase<string>>;
 type EnumerationName = { readonly [K in keyof typeof indesign]: (typeof indesign)[K] extends typeof indesign.Enumeration ? K : never }[keyof typeof indesign];
 type Owns<T extends { readonly [K in keyof T]: Record<K, unknown> }> = T;
 type Owned = Owns<
@@ -85,9 +85,6 @@ const DeclarationJson = Schema.fromJsonString(Declaration.Model);
 class InDesign extends Context.Service<InDesign>()('@rasm/indesign/scripting/application/InDesign', {
     make: Effect.zipWith(Schema.decodeEffect(DeclarationJson)(readModel()).pipe(Effect.orDie), PubSub.unbounded<readonly [string, Event]>(), (declared, hub) => {
         const inherit: <T extends object>(prototype: T) => T = Object.create;
-        const domObject = owning('toSpecifier');
-        const application = owning('menuActions');
-        const ancestors = (object: unknown, link: keyof Pick<Owned['basedOn'], 'parent' | 'basedOn'> = 'parent'): readonly InDesignDOMObject<unknown>[] => Array.unfold(object, (above: unknown) => (domObject(above) && !application(above) ? Option.some([above, Reflect.get(above, link)] as const) : Option.none()));
         const attached = new Set<string>();
         return Object.assign(inherit(indesign), {
             subscribe: PubSub.subscribe(hub),
@@ -112,63 +109,140 @@ class InDesign extends Context.Service<InDesign>()('@rasm/indesign/scripting/app
                 attached.add(key);
                 return key;
             },
-            owning,
-            domObject,
-            collection,
-            named: owning('name'),
-            application,
-            document: owning('createTOC'),
-            page: owning('documentOffset'),
-            spread: owning('spreadHidden'),
-            masterSpread: owning('namePrefix'),
-            layer: owning('layerColor'),
-            link: owning('linkResourceURI'),
-            swatch: owning('parentColorGroup'),
-            item: owning('itemLayer'),
-            story: owning('textContainers'),
-            textContainer: owning('texts'),
-            text: owning('parentTextFrames'),
-            textDefault: (value: unknown): value is TextDefault => domObject(value) && value.constructorName === ('TextDefault' satisfies TextDefault['constructorName']),
-            frame: owning('textFrameIndex'),
-            style: owning('basedOn'),
-            paragraphStyle: owning('nestedGrepStyles'),
-            overridable: owning('textHasOverrides'),
-            storied: owning('parentStory'),
-            font: owning('postscriptName'),
-            preflightProcess: owning('aggregatedResults'),
-            ancestors,
-            owner: (object: unknown): Option.Option<Document> => Array.findFirst(ancestors(object), owning('createTOC')),
             declared,
             declaration: (kind: string) => Option.getOrElse(Record.get(declared.classes, kind), () => Declaration.Model.fields.classes.value.make({ fields: {}, methods: {} })),
             isEnumeration: (kind: string): kind is EnumerationName => Record.has(declared.enumerations, kind),
-            enumerator,
-            nothing,
-            members: <K extends EnumerationName>(name: K) => members(indesign[name], Option.getOrElse(Record.get(declared.enumerations, name), Array.empty<string>)),
+            members: <K extends EnumerationName>(name: K) =>
+                Record.get(declared.enumerations, name).pipe(
+                    Option.getOrElse(Array.empty<string>),
+                    Array.filterMap((key) => Result.liftPredicate<unknown, void, Member<(typeof indesign)[K]>>(Reflect.get(indesign[name], key), (member): member is Member<(typeof indesign)[K]> => member instanceof indesign.Enumerator, Function.constVoid)),
+                ),
         });
     }),
 }) {
-    static readonly current = InDesign.use(({ app, document }) => {
+    // --- [PREDICATES]
+
+    static readonly owning =
+        <K extends keyof Owned>(member: K) =>
+        (value: unknown): value is Owned[K] =>
+            Predicate.hasProperty(value, 'toSpecifier') && Predicate.hasProperty(value, member);
+    static readonly domObject = InDesign.owning('toSpecifier');
+    static readonly collection = (value: unknown): value is Owned['everyItem'] => Predicate.hasProperty(value, 'everyItem');
+    static readonly named = InDesign.owning('name');
+    static readonly application = InDesign.owning('menuActions');
+    static readonly document = InDesign.owning('createTOC');
+    static readonly page = InDesign.owning('documentOffset');
+    static readonly spread = InDesign.owning('spreadHidden');
+    static readonly masterSpread = InDesign.owning('namePrefix');
+    static readonly layer = InDesign.owning('layerColor');
+    static readonly link = InDesign.owning('linkResourceURI');
+    static readonly swatch = InDesign.owning('parentColorGroup');
+    static readonly item = InDesign.owning('itemLayer');
+    static readonly story = InDesign.owning('textContainers');
+    static readonly textContainer = InDesign.owning('texts');
+    static readonly text = InDesign.owning('parentTextFrames');
+    static readonly textDefault = (value: unknown): value is TextDefault => InDesign.domObject(value) && value.constructorName === ('TextDefault' satisfies TextDefault['constructorName']);
+    static readonly frame = InDesign.owning('textFrameIndex');
+    static readonly style = InDesign.owning('basedOn');
+    static readonly paragraphStyle = InDesign.owning('nestedGrepStyles');
+    static readonly overridable = InDesign.owning('textHasOverrides');
+    static readonly storied = InDesign.owning('parentStory');
+    static readonly font = InDesign.owning('postscriptName');
+    static readonly preflightProcess = InDesign.owning('aggregatedResults');
+    static readonly enumerator = (value: unknown): value is Enumerator => value instanceof indesign.Enumerator;
+    static readonly nothing = (value: unknown): boolean => InDesign.enumerator(value) && indesign.NothingEnum.NOTHING.equals(value);
+
+    // --- [TYPOGRAPHY]
+
+    static readonly stylisticSets = Array.makeBy(20, (index) => `ss${String(index + 1).padStart(2, '0')}`);
+
+    // --- [OBJECTS]
+
+    static readonly ancestors = (object: unknown, link: keyof Pick<Owned['basedOn'], 'parent' | 'basedOn'> = 'parent'): readonly InDesignDOMObject<unknown>[] =>
+        Array.unfold(object, (above: unknown) => (InDesign.domObject(above) && !InDesign.application(above) ? Option.some([above, Reflect.get(above, link)] as const) : Option.none()));
+    static readonly owner = (object: unknown): Option.Option<Document> => Array.findFirst(InDesign.ancestors(object), InDesign.document);
+    static readonly current = InDesign.use(({ app }) => {
         const open = app.documents.everyItem().getElements();
         return Option.filter(Array.head(open), () => open.length === 1).pipe(
-            Option.orElse(() => Option.flatMap(Option.liftThrowable((): unknown => app.activeWindow.parent)(), Option.liftPredicate(document))),
+            Option.orElse(() => Option.flatMap(Option.liftThrowable((): unknown => app.activeWindow.parent)(), Option.liftPredicate(InDesign.document))),
             Effect.fromOption(() => Unmatched.of({ subject: 'document', candidates: Array.map(open, (each) => each.toSpecifier()) })),
         );
     });
     static readonly selection = InDesign.use(({ app }) => Effect.try({ try: () => (app.windows.length === 0 ? [] : app.selection), catch: HostError.refused('selection') }).pipe(Effect.flatMap((selected) => Unmatched.single(selected, { subject: 'selection', names: (item) => [item.toSpecifier()] }))));
-    static readonly commit = <A, E, R>(label: string, body: Effect.Effect<A, E, R>): Effect.Effect<A, E | HostError, R | InDesign> => InDesign.use((host) => undoStep(host, label, body));
+    static readonly resolve = Effect.fn('resolve')(function* (specifier: Specifier) {
+        const host = yield* InDesign;
+        const query = Option.some(specifier.path);
+        const resolvePath = (path: string): Option.Option<InDesignDOMObject<unknown> | readonly InDesignDOMObject<unknown>[]> => {
+            const requested = readIdKind(path);
+            const valid = (each: unknown): each is InDesignDOMObject<unknown> => InDesign.domObject(each) && each.isValid && (Option.isNone(requested) || Equal.equals(readIdKind(each.toSpecifier()), requested));
+            return Option.filter(Option.liftThrowable((): unknown => host.app.doScript('resolve(arguments[0])', host.ScriptLanguage.JAVASCRIPT, [path]))(), (resolved): resolved is InDesignDOMObject<unknown> | readonly InDesignDOMObject<unknown>[] => (Array.isArray(resolved) ? resolved.every(valid) : valid(resolved)));
+        };
+        const listResolved = flow(resolvePath, Option.toArray, Array.flatMap(Array.ensure));
+        return yield* Option.match(resolvePath(specifier.path), {
+            onSome: (resolved) => Effect.succeed(specifier.root || Option.isSome(specifier.selector) || specifier.isProperty ? resolved : Array.ensure(resolved)),
+            onNone: (): Effect.Effect<readonly InDesignDOMObject<unknown>[], Unmatched> => {
+                if (specifier.end !== undefined) {
+                    return Unmatched.of({ subject: 'range', query });
+                }
+                const container = Array.head(listResolved(specifier.parent));
+                const fields = Option.match(container, { onNone: Array.empty, onSome: (at) => Record.toEntries(host.declaration(at.constructorName).fields) });
+                const read = (field: string): unknown => Option.match(container, { onNone: Function.constUndefined, onSome: (at): unknown => Reflect.get(at, field) });
+                return Option.match(specifier.selector, {
+                    onNone: () => {
+                        const held = Array.filterMap(fields, ([field, { collection }]) => (Option.isSome(collection) ? Result.succeed(read(field)) : Result.failVoid)).filter(InDesign.collection);
+                        const collections = Array.flatMapNullishOr(held, (items) => items.everyItem());
+                        return Array.findFirst(collections, (every) => (every.toSpecifier() === specifier.path ? Option.some(every.getElements()) : Option.none())).pipe(
+                            Effect.fromOption(() => Unmatched.of({ subject: 'object', query, candidates: specifier.isProperty ? [] : Array.map(collections, (every) => every.toSpecifier()) })),
+                        );
+                    },
+                    onSome: (selector) => {
+                        const siblings = listResolved(specifier.withoutSelector);
+                        const sibling = Option.map(Array.head(siblings), (each) => each.constructorName);
+                        return Specifier.Selector.match(selector, {
+                            Index: () => Unmatched.of({ subject: Array.isReadonlyArrayNonEmpty(siblings) ? `object among indexes 0 to ${siblings.length - 1}` : 'object', query }),
+                            Key: () => {
+                                const related = fields.flatMap(([field, { array }]) => (Option.isSome(sibling) && Equal.equals(array, sibling) ? Array.ensure<unknown>(read(field)) : [])).filter(InDesign.named);
+                                return Unmatched.of({ subject: 'object', query, candidates: Array.dedupe(Array.map([...siblings, ...related.filter((each) => Option.contains(specifier.name, each.name))], (each) => each.toSpecifier())) });
+                            },
+                        });
+                    },
+                });
+            },
+        });
+    });
+    static readonly locate = Effect.fnUntraced(function* (specifier: Specifier) {
+        const found = yield* InDesign.resolve(specifier);
+        return InDesign.domObject(found) ? found : yield* Unmatched.of({ subject: 'object', query: Option.some(specifier.path) });
+    });
+    static readonly referenceUnsafe = (object: InDesignDOMObject<unknown>) => {
+        const valid = object.isValid;
+        const name: unknown = valid && InDesign.named(object) ? object.name : undefined;
+        return Specifier.Reference.make({ type: object.constructorName, specifier: object.toSpecifier(), name: Option.liftPredicate(name, Predicate.isString), valid });
+    };
+    static readonly reference = (object: InDesignDOMObject<unknown>) => Effect.try({ try: () => InDesign.referenceUnsafe(object), catch: HostError.refused('object reference') });
+    static readonly collect = (items: Owned['everyItem']) => ({ type: items.constructorName, length: items.length, specifier: Option.map(Option.fromNullishOr(items.everyItem()), (every) => every.toSpecifier()) });
+
+    // --- [UNDO]
+
+    static readonly commit = <A, E, R>(label: string, body: Effect.Effect<A, E, R>): Effect.Effect<A, E | HostError, R | InDesign> =>
+        Effect.gen(function* () {
+            const host = yield* InDesign;
+            const { app, SaveOptions } = host;
+            const [opened, outcome, sync] = [app.documents.everyItem().id, yield* Deferred.make<A, E | HostError>(), Effect.runSyncWith(yield* Effect.context<R>())];
+            yield* Effect.try({ try: () => runInUndoStep(host, () => sync(body.pipe(Deferred.into(outcome), Effect.andThen(Deferred.await(outcome)))), label), catch: HostError.refused(label) }).pipe(Effect.catch((error) => Deferred.fail(outcome, error)));
+            return yield* Deferred.await(outcome).pipe(Effect.onError(() => Effect.forEach(Array.difference(app.documents.everyItem().id, opened), (id) => Effect.sync(() => app.documents.itemByID(id).close(SaveOptions.NO)), { discard: true })));
+        });
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const owning =
-    <K extends keyof Owned>(member: K) =>
-    (value: unknown): value is Owned[K] =>
-        Predicate.hasProperty(value, 'toSpecifier') && Predicate.hasProperty(value, member);
-const collection = (value: unknown): value is Owned['everyItem'] => Predicate.hasProperty(value, 'everyItem');
-const enumerator = (value: unknown): value is Enumerator => value instanceof indesign.Enumerator;
-const members = <E extends Enumeration>(found: E, named: readonly string[]) => Array.filterMap(named, (key) => Result.liftPredicate<unknown, void, Member<E>>(Reflect.get(found, key), (member): member is Member<E> => enumerator(member), Function.constVoid));
-const nothing = (value: unknown): boolean => enumerator(value) && indesign.NothingEnum.NOTHING.equals(value);
+const readIdKind = (path: string) =>
+    Schema.decodeOption(Specifier.FromString)(path).pipe(
+        Option.filter(({ end, selector }) => end === undefined && Option.exists(selector, (step) => Specifier.Selector.guards.Key(step) && step.key === 'id')),
+        Option.flatMap(({ steps }) => Array.last(steps)),
+        Option.map(Struct.get('kind')),
+    );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { collection, enumerator, InDesign, type MemberName, nothing, type Owned, owning };
+export { InDesign };

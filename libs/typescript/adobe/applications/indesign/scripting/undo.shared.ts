@@ -1,14 +1,8 @@
-import { HostError } from '@rasm/object-model/errors';
 import type indesign from 'adobe:indesign';
-import { Array, Deferred, Effect } from 'effect';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Host = Pick<typeof indesign, 'app' | 'ScriptLanguage' | 'UndoModes' | 'UserInteractionLevels'>;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const runInUndoStep = <A>({ app, ScriptLanguage, UndoModes, UserInteractionLevels }: Host, body: () => A, label: string): A => {
+const runInUndoStep = <A>({ app, ScriptLanguage, UndoModes, UserInteractionLevels }: Pick<typeof indesign, 'app' | 'ScriptLanguage' | 'UndoModes' | 'UserInteractionLevels'>, body: () => A, label: string): A => {
     const { scriptPreferences } = app;
     const level = scriptPreferences.userInteractionLevel;
     const outcomes: ({ readonly ok: true; readonly value: A } | { readonly ok: false; readonly error: unknown })[] = [];
@@ -39,14 +33,7 @@ const runInUndoStep = <A>({ app, ScriptLanguage, UndoModes, UserInteractionLevel
     }
     return outcome.value;
 };
-const undoStep = Effect.fnUntraced(function* <A, E, R>(host: Host & Pick<typeof indesign, 'SaveOptions'>, label: string, body: Effect.Effect<A, E, R>) {
-    const { app, SaveOptions } = host;
-    const [opened, outcome, sync] = [app.documents.everyItem().id, yield* Deferred.make<A, E | HostError>(), Effect.runSyncWith(yield* Effect.context<R>())];
-    const close = (id: number) => Effect.sync(() => app.documents.itemByID(id).close(SaveOptions.NO));
-    yield* Effect.try({ try: () => runInUndoStep(host, () => sync(body.pipe(Deferred.into(outcome), Effect.andThen(Deferred.await(outcome)))), label), catch: HostError.refused(label) }).pipe(Effect.catch((error) => Deferred.fail(outcome, error)));
-    return yield* Deferred.await(outcome).pipe(Effect.onError(() => Effect.forEach(Array.difference(app.documents.everyItem().id, opened), close, { discard: true })));
-});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { runInUndoStep, undoStep };
+export { runInUndoStep };

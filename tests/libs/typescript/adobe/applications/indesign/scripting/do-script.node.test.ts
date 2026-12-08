@@ -3,7 +3,7 @@ import { assert, it } from '@effect/vitest';
 import { Completion } from '@rasm/extendscript/completion';
 import { bundleScript } from '@rasm/extendscript/vite';
 import { DoScriptEnvelope } from '@rasm/indesign/scripting/do-script.node';
-import { Array, Cause, Context, Effect, Formatter, Layer, Schema, Struct } from 'effect';
+import { Array, Cause, Context, Effect, Formatter, Function, Layer, Option, Schema, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -21,22 +21,28 @@ class HostLibrary extends Context.Service<HostLibrary, string>()('@rasm/test-ind
 
 const scripted = Effect.fnUntraced(function* (body: string, ran: (step: () => void) => void) {
     const host = yield* HostLibrary;
-    const steps: { readonly language: unknown; readonly mode: unknown; readonly name: unknown; readonly level: unknown }[] = [];
+    const steps: { readonly options: readonly unknown[]; readonly level: unknown }[] = [];
     const replies: string[] = [];
     const scriptPreferences = { userInteractionLevel: 'INTERACT_WITH_ALL' };
-    const doScript = (step: () => void, language: unknown, _: unknown, mode: unknown, name: unknown): void => {
-        steps.push({ language, mode, name, level: scriptPreferences.userInteractionLevel });
-        ran(step);
+    const indesign = {
+        app: {
+            scriptPreferences,
+            doScript: (step: () => void, ...options: readonly unknown[]): void => {
+                steps.push({ options, level: scriptPreferences.userInteractionLevel });
+                ran(step);
+            },
+            page: PAGE,
+            closed: CLOSED,
+        },
+        ScriptLanguage: { UXPSCRIPT: 'UXPSCRIPT' },
+        UndoModes: { ENTIRE_SCRIPT: 'ENTIRE_SCRIPT' },
+        UserInteractionLevels: { NEVER_INTERACT: 'NEVER_INTERACT' },
     };
-    const indesign = { app: { scriptPreferences, doScript, page: PAGE, closed: CLOSED }, ScriptLanguage: { UXPSCRIPT: 'UXPSCRIPT' }, UndoModes: { ENTIRE_SCRIPT: 'ENTIRE_SCRIPT' }, UserInteractionLevels: { NEVER_INTERACT: 'NEVER_INTERACT' } };
     const uxp = { script: { setResult: (reply: string) => replies.push(reply) } };
-    runInNewContext(DoScriptEnvelope.wrap(`(function body() {\n${body}\n})`, host, LABEL), { require: (id: string) => ({ uxp, indesign })[id] ?? raising(new Error(`Cannot find module '${id}'`)) });
+    runInNewContext(DoScriptEnvelope.wrap(`(function body() {\n${body}\n})`, host, LABEL), { require: (id: string) => Option.getOrThrowWith(Option.fromUndefinedOr({ uxp, indesign }[id]), () => new Error(`Cannot find module '${id}'`)) });
     const answers = yield* Effect.forEach(replies, (reply) => Schema.decodeEffect(Completion.UriComponent)(reply));
     return { steps, answers, level: scriptPreferences.userInteractionLevel };
 });
-const raising = (error: Error): never => {
-    throw error;
-};
 const rolledBack =
     (seen: unknown[]) =>
     (step: () => void): void => {
@@ -50,7 +56,6 @@ const rolledBack =
 const ran = (step: () => void): void => {
     step();
 };
-const skipped = (): void => undefined;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -58,7 +63,7 @@ it.layer(HostLibrary.layer)('InDesign do script body', (methods) => {
     methods.effect(
         'runs as one undo step under its caller label with dialogs off, restores the interaction level, and answers its value',
         Effect.fnUntraced(function* () {
-            assert.deepStrictEqual(yield* scripted('return 7;', ran), { steps: [{ language: 'UXPSCRIPT', mode: 'ENTIRE_SCRIPT', name: LABEL, level: 'NEVER_INTERACT' }], answers: [{ _tag: 'Value', value: { result: 7 } }], level: 'INTERACT_WITH_ALL' });
+            assert.deepStrictEqual(yield* scripted('return 7;', ran), { steps: [{ options: ['UXPSCRIPT', [], 'ENTIRE_SCRIPT', LABEL], level: 'NEVER_INTERACT' }], answers: [{ _tag: 'Value', value: { result: 7 } }], level: 'INTERACT_WITH_ALL' });
         }),
     );
 
@@ -105,7 +110,7 @@ it.layer(HostLibrary.layer)('InDesign do script body', (methods) => {
     methods.effect(
         'answers a failure when the host returns before it ran the step',
         Effect.fnUntraced(function* () {
-            const { answers } = yield* scripted('return 7;', skipped);
+            const { answers } = yield* scripted('return 7;', Function.constVoid);
             assert.deepStrictEqual(answers, [{ _tag: 'Thrown', message: 'doScript returned before its function ran' }]);
         }),
     );

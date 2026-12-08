@@ -2,11 +2,10 @@ import { Specifier } from '@rasm/object-model/specifier';
 import { TextStyle } from '@rasm/typography/text/style';
 import type indesign from 'adobe:indesign';
 import { Schema, Struct } from 'effect';
-import { Collection, type FieldName, type Fields } from '#/scripting/records.shared';
+import { Collection } from '#/scripting/collection.shared';
+import type { Fields } from '#/scripting/fields.shared';
 
 // --- [MODELS] --------------------------------------------------------------------------
-
-// --- [ATTRIBUTES]
 
 const ParagraphAttributes = {
     nestedGrepStyles: Schema.Array(Schema.Struct({ grepExpression: Schema.String, appliedCharacterStyle: Specifier.Reference } satisfies Fields<indesign.NestedGrepStyle>)),
@@ -19,9 +18,6 @@ const ParagraphAttributes = {
     numberingFormat: Schema.Json,
     settings: TextStyle,
 } satisfies Fields<indesign.ParagraphStyle | indesign.Text | indesign.TextDefault, 'settings'>;
-
-// --- [STORIES]
-
 class Story extends Schema.TaggedClass<Story, { readonly brand: unique symbol }>()('Story', {
     length: Schema.Int,
     overflows: Schema.Boolean,
@@ -38,6 +34,26 @@ class Story extends Schema.TaggedClass<Story, { readonly brand: unique symbol }>
     ),
     styles: Schema.Array(Schema.String),
 } satisfies Fields<indesign.Story, 'overset' | 'styles'>) {}
+class Font extends Schema.TaggedClass<Font, { readonly brand: unique symbol }>()(
+    'Font',
+    Specifier.Reference.mapFields(
+        Struct.assign({
+            fontFamily: Schema.String,
+            status: Schema.String,
+            uses: Schema.Array(Schema.String),
+            installed: Schema.OptionFromOptionalKey(
+                Schema.Struct({
+                    ...Struct.Record(['fontStyleName', 'postscriptName', 'fullName', 'version', 'fontType'] satisfies readonly (keyof indesign.Font)[], Schema.String),
+                    location: Schema.String,
+                    styles: Schema.Array(Schema.String),
+                    axes: Schema.Struct({ name: Schema.String, value: Schema.Finite }).pipe(Schema.Array, Schema.OptionFromOptionalKey),
+                    features: Schema.Array(Schema.String),
+                    ...Struct.Record(['allowOutlines', 'allowPDFEmbedding', 'allowEditableEmbedding', 'restrictedPrinting'] satisfies readonly (keyof indesign.Font)[], Schema.Boolean),
+                } satisfies Fields<indesign.Font, 'styles' | 'axes' | 'features'>),
+            ),
+        } satisfies Fields<indesign.Font, 'uses' | 'installed'>),
+    ),
+) {}
 class Text extends Schema.TaggedClass<Text, { readonly brand: unique symbol }>()('Text', {
     parentStory: Specifier.Reference,
     contents: Schema.Json,
@@ -66,40 +82,10 @@ class Text extends Schema.TaggedClass<Text, { readonly brand: unique symbol }>()
         ),
     ),
     ...ParagraphAttributes,
-} satisfies Fields<indesign.Text, 'overrides' | 'runs'>) {}
-
-// --- [KERNING]
-
-const KerningDeltas = Schema.Struct({
-    kerning: Schema.optionalKey(Schema.Finite.annotate({ description: 'Em added to kerning of the gap after text, negative tightens' })),
-    tracking: Schema.optionalKey(Schema.Finite.annotate({ description: 'Em added to each style run, negative tightens' })),
-    baselineShift: Schema.optionalKey(Schema.Finite.annotate({ description: 'Em of point size added to each style run, up positive' })),
-    marks: Schema.optionalKey(TextStyle.fields.marks.schema),
-}).check(Schema.isMinProperties(1));
-
-// --- [FONTS]
-
-class Font extends Schema.TaggedClass<Font, { readonly brand: unique symbol }>()(
-    'Font',
-    Specifier.Reference.mapFields(
-        Struct.assign({
-            fontFamily: Schema.String,
-            status: Schema.String,
-            uses: Schema.Array(Schema.String),
-            installed: Schema.OptionFromOptionalKey(
-                Schema.Struct({
-                    ...Struct.Record(['fontStyleName', 'postscriptName', 'fullName', 'version', 'fontType'] satisfies readonly FieldName<indesign.Font>[], Schema.String),
-                    location: Schema.String,
-                    styles: Schema.Array(Schema.String),
-                    axes: Schema.Struct({ name: Schema.String, value: Schema.Finite }).pipe(Schema.Array, Schema.OptionFromOptionalKey),
-                    features: Schema.Array(Schema.String),
-                    ...Struct.Record(['allowOutlines', 'allowPDFEmbedding', 'allowEditableEmbedding', 'restrictedPrinting'] satisfies readonly FieldName<indesign.Font>[], Schema.Boolean),
-                } satisfies Fields<indesign.Font, 'styles' | 'axes' | 'features'>),
-            ),
-        } satisfies Fields<indesign.Font, 'uses' | 'installed'>),
-    ),
-) {}
+} satisfies Fields<indesign.Text, 'overrides' | 'runs'>) {
+    static readonly ParagraphAttributes = ParagraphAttributes;
+}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Font, KerningDeltas, ParagraphAttributes, Story, Text };
+export { Font, Story, Text };

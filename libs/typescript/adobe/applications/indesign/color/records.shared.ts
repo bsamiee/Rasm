@@ -1,7 +1,7 @@
 import { Specifier } from '@rasm/object-model/specifier';
 import type indesign from 'adobe:indesign';
 import { Schema } from 'effect';
-import type { Fields } from '#/scripting/records.shared';
+import type { Fields } from '#/scripting/fields.shared';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
