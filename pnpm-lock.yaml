@@ -911,9 +911,15 @@ importers:
       '@rasm/nx-workspace':
         specifier: workspace:*
         version: link:products/developer/nx/workspace
+      '@rasm/process':
+        specifier: workspace:*
+        version: link:libs/typescript/system/process
       '@rasm/testing':
         specifier: workspace:*
         version: link:tests/support/typescript
+      '@rasm/vite':
+        specifier: workspace:*
+        version: link:libs/typescript/developer/vite
       '@types/css-tree':
         specifier: 'catalog:'
         version: 3.2.0

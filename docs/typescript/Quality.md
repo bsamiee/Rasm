@@ -107,6 +107,7 @@ SSR markup validation and browser accessibility audits replace JSX lint rules:
 Workspace integrity, tarball checks, conformance, and test runner configuration:
 - `.config/knip.config.ts` enables `treatConfigHintsAsErrors`, `cycles: { dynamicImports: true }`, `rules: { cycles: "error" }`, and unused-in-file exports
 - `.config/knip.config.ts` takes each Claude Code plugin workspace's entries from its `hooks/hooks.json` modules and `package.json` `files`
+- `.config/knip.config.ts` takes each Chrome extension workspace's entries from `chromeExtension.entries`, the pages and service worker its `manifest.json` names, resolved through Vite
 - `@rasm/nx-typescript` runs `publint --strict` over publishable packages to lint packed tarballs against `package.json`
 - `jscpd` runs under root `check--jscpd` at `minNodes: 210` and `similarity: 0.8` across TS, JS, Python, Rust, Swift, C#, C++, and Java
 - `tools/conformance/` checks graph `boundaries`, `targets`, `tasks`, and `workspace` (a tsconfig `exclude` restating the default `outDir` exclusion)
