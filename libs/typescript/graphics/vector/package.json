@@ -27,6 +27,7 @@
         "./medial-axis": "./medial-axis.ts",
         "./path": "./path.ts",
         "./point": "./point.ts",
+        "./projective": "./projective.ts",
         "./quad": "./quad.ts",
         "./region": "./region.ts",
         "./spatial-index": "./spatial-index.ts",
@@ -49,6 +50,7 @@
             "./medial-axis": "./dist/medial-axis.js",
             "./path": "./dist/path.js",
             "./point": "./dist/point.js",
+            "./projective": "./dist/projective.js",
             "./quad": "./dist/quad.js",
             "./region": "./dist/region.js",
             "./spatial-index": "./dist/spatial-index.js",
@@ -67,6 +69,7 @@
         "flo-boolean": "catalog:",
         "flo-graham-scan": "catalog:",
         "flo-mat": "catalog:",
+        "flo-vector2d": "catalog:",
         "paper": "catalog:",
         "svg-path-commander": "catalog:",
         "transformation-matrix": "catalog:"

@@ -492,6 +492,9 @@ catalogs:
     flo-mat:
       specifier: 5.0.7
       version: 5.0.7
+    flo-vector2d:
+      specifier: 4.0.6
+      version: 4.0.6
     harfbuzzjs:
       specifier: workspace:@rasm/harfbuzz@*
       version: workspace:@rasm/harfbuzz@*
@@ -1858,6 +1861,9 @@ importers:
       flo-mat:
         specifier: 'catalog:'
         version: 5.0.7
+      flo-vector2d:
+        specifier: 'catalog:'
+        version: 4.0.6
       paper:
         specifier: 'catalog:'
         version: 1.0.0-rc.1(patch_hash=ff9faa053da75b736b5eba6b9ca7e9831bb7576ae9093d0e84c66dc4a14d4fd2)
