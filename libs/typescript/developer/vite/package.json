@@ -1,7 +1,7 @@
 {
     "name": "@rasm/vite",
     "version": "0.1.0",
-    "description": "Vite builds of Chrome extensions and Node single executables, emitting source files as assets, and failing on Rolldown warnings that break output",
+    "description": "Vite builds of Chrome extensions and Node single executables, emitting source files as assets, and failing the build on every Rolldown warning",
     "license": "MIT",
     "repository": {
         "type": "git",
