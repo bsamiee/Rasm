@@ -68,7 +68,7 @@ class MathTable extends Data.Class<{ readonly face: Face; readonly constants: Re
                     const growth = yield* Option.liftPredicate(Number.sumAll(extenders) - least * extenders.length, Number.isGreaterThan(0));
                     const connectors = parts.flatMap((part, index) => [...(part.extender || index > 0 ? [part.startConnectorLength] : []), ...(part.extender || index < parts.length - 1 ? [part.endConnectorLength] : [])]);
                     const joint = yield* Option.liftPredicate(connectors, Array.isArrayNonEmpty).pipe(Option.map(Array.min(Order.Number)), Option.filter(Number.isGreaterThanOrEqualTo(least)));
-                    const repeats = yield* Option.liftPredicate(Math.max(0, Math.ceil((target - Number.sumAll(fixed) + least * (fixed.length - 1)) / growth)), globalThis.Number.isFinite);
+                    const repeats = Number.clamp(Math.ceil((target - Number.sumAll(fixed) + least * (fixed.length - 1)) / growth), { minimum: 0, maximum: Math.floor((2 ** 15 - fixed.length) / extenders.length) });
                     const sequence = parts.flatMap((part) => globalThis.Array.from({ length: part.extender ? repeats : 1 }, Function.constant(part)));
                     const placed = yield* Option.liftPredicate(sequence, Array.isArrayNonEmpty);
                     const full = Number.sumAll(fixed) + repeats * Number.sumAll(extenders);
