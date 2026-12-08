@@ -18,16 +18,6 @@ const LIMIT = Duration.toMillis(Duration.minutes(15));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const browser = (name: string): BrowserConfigOptions => ({
-    enabled: true,
-    provider: playwright(),
-    headless: true,
-    instances: [{ browser: 'chromium' }],
-    locators: { errorFormat: 'aria' },
-    screenshotDirectory: join(ARTIFACTS, name, 'screenshots'),
-    trace: { mode: 'retain-on-failure', tracesDir: join(ARTIFACTS, name, 'traces', String(pid)) },
-});
-
 const bounded: Vite.Plugin = {
     name: 'process-timeout',
     configureVitest: ({
@@ -43,30 +33,6 @@ const bounded: Vite.Plugin = {
             },
         });
     },
-};
-
-const suites = (root: string, { name, devDependencies = {}, peerDependencies = {} }: PackageJson): TestProjectInlineConfiguration[] => {
-    const env = { CI: 'false', ...(('nx' in devDependencies || '@nx/devkit' in devDependencies) && { NX_DAEMON: 'false', NX_WORKSPACE_DATA_DIRECTORY: '.nx/workspace-data' }) };
-    const test = { name, env };
-    return 'vitest' in peerDependencies
-        ? []
-        : Match.value(devDependencies).pipe(
-              Match.when({ '@vitest/browser-playwright': Match.string }, () => {
-                  const cwd = join(import.meta.dirname, root);
-                  const hasBrowser = globSync(BROWSER, { cwd, exclude: ['**/node_modules/**'] }).length > 0;
-                  const hasNode = globSync('**/*.test.ts', { cwd, exclude: ['**/node_modules/**', BROWSER, WORKERS] }).length > 0;
-                  return [
-                      ...(hasNode ? [{ root, plugins: [bounded], test: { ...test, name: hasBrowser ? `${name} node` : name, exclude: [...defaultExclude, BROWSER, WORKERS] } }] : []),
-                      ...(hasBrowser ? [{ root, test: { ...test, name: hasNode ? `${name} browser` : name, include: [BROWSER], browser: browser(name) } }] : []),
-                  ];
-              }),
-              Match.when({ '@cloudflare/vitest-plugin': Match.string }, () => [
-                  { root, plugins: [bounded], test: { ...test, name: `${name} node`, exclude: [...defaultExclude, WORKERS] } },
-                  { root, plugins: [cloudflareTest({ config: true })], test: { ...test, name: `${name} workers`, include: [WORKERS] } },
-              ]),
-              Match.when({ vitest: Match.string }, () => [{ root, plugins: [bounded], test }]),
-              Match.orElse(() => []),
-          );
 };
 
 const patterns = buildPackageJsonPatterns(import.meta.dirname, (file: string) => readJsonFile<PackageJson>(join(import.meta.dirname, file)));
@@ -89,6 +55,49 @@ export default defineConfig({
         silent: 'passed-only',
         projects: globSync(patterns.positive, { cwd: import.meta.dirname, exclude: ['**/node_modules/**', '**/.*/**'] })
             .filter(Predicate.and((file: string) => file !== 'package.json', buildPackageJsonWorkspacesMatcher(patterns)))
-            .flatMap((file) => suites(dirname(file), readJsonFile<PackageJson>(join(import.meta.dirname, file)))),
+            .flatMap((file): TestProjectInlineConfiguration[] => {
+                const root = dirname(file);
+                const { name, devDependencies = {}, peerDependencies = {} } = readJsonFile<PackageJson>(join(import.meta.dirname, file));
+                const test = { name, env: { CI: 'false', ...(('nx' in devDependencies || '@nx/devkit' in devDependencies) && { NX_DAEMON: 'false', NX_WORKSPACE_DATA_DIRECTORY: '.nx/workspace-data' }) } };
+                return 'vitest' in peerDependencies
+                    ? []
+                    : Match.value(devDependencies).pipe(
+                          Match.when({ '@vitest/browser-playwright': Match.string }, () => {
+                              const cwd = join(import.meta.dirname, root);
+                              const hasBrowser = globSync(BROWSER, { cwd, exclude: ['**/node_modules/**'] }).length > 0;
+                              const hasNode = globSync('**/*.test.ts', { cwd, exclude: ['**/node_modules/**', BROWSER, WORKERS] }).length > 0;
+                              return [
+                                  ...(hasNode ? [{ root, plugins: [bounded], test: { ...test, name: hasBrowser ? `${name} node` : name, exclude: [...defaultExclude, BROWSER, WORKERS] } }] : []),
+                                  ...(hasBrowser
+                                      ? [
+                                            {
+                                                root,
+                                                test: {
+                                                    ...test,
+                                                    name: hasNode ? `${name} browser` : name,
+                                                    include: [BROWSER],
+                                                    browser: {
+                                                        enabled: true,
+                                                        provider: playwright(),
+                                                        headless: true,
+                                                        instances: [{ browser: 'chromium' }],
+                                                        locators: { errorFormat: 'aria' },
+                                                        screenshotDirectory: join(ARTIFACTS, name, 'screenshots'),
+                                                        trace: { mode: 'retain-on-failure', tracesDir: join(ARTIFACTS, name, 'traces', String(pid)) },
+                                                    } satisfies BrowserConfigOptions,
+                                                },
+                                            },
+                                        ]
+                                      : []),
+                              ];
+                          }),
+                          Match.when({ '@cloudflare/vitest-plugin': Match.string }, () => [
+                              { root, plugins: [bounded], test: { ...test, name: `${name} node`, exclude: [...defaultExclude, WORKERS] } },
+                              { root, plugins: [cloudflareTest({ config: true })], test: { ...test, name: `${name} workers`, include: [WORKERS] } },
+                          ]),
+                          Match.when({ vitest: Match.string }, () => [{ root, plugins: [bounded], test }]),
+                          Match.orElse(() => []),
+                      );
+            }),
     },
 });

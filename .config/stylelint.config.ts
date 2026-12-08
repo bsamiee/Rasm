@@ -5,6 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import patches from '@csstools/css-syntax-patches-for-csstree' with { type: 'json' };
 import { fork } from 'css-tree';
+import { Record } from 'effect';
 import { parse, type Root } from 'postcss';
 import stylelint, { type Config, type PostcssResult, type Rule } from 'stylelint';
 import recess from 'stylelint-config-recess-order/groups';
@@ -29,9 +30,6 @@ const colorFunctions = named('color-function', 'Type')
 // --- [SHEETS] --------------------------------------------------------------------------
 
 const isolated = (root: Root) => root.some((node) => node.type === 'rule' && node.selectors.some((selector) => /^:host\b/iu.test(selector)));
-const layered = (root: Root, result: PostcssResult) => [root, ...result.stylelint.referenceRoots].some((sheet) => sheet.some((node) => node.type === 'atrule' && /^layer$/iu.test(node.name)));
-const tokenSheet = (root: Root) =>
-    root.some((node) => node.type === 'atrule' && /^layer$/iu.test(node.name) && node.params.trim() === 'tokens' && (node.nodes?.length ?? 0) > 0) && root.every((node) => node.type === 'comment' || (node.type === 'atrule' && /^layer$/iu.test(node.name) && (node.nodes === undefined || node.params.trim() === 'tokens')));
 const top = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: import.meta.dirname, encoding: 'utf-8' }).trim();
 const listed = (flags: readonly string[]) =>
     execFileSync('git', ['ls-files', '-z', ...flags, '--', '*.css'], { cwd: top, encoding: 'utf-8' })
@@ -44,9 +42,16 @@ const sheets = listed(['--cached', '--others', '--exclude-standard'])
         const at = join(top, file);
         const root = parse(readFileSync(at, 'utf-8'));
         const imports = root.nodes.flatMap((node) => (node.type === 'atrule' && /^import$/iu.test(node.name) ? [resolve(dirname(at), node.params.replaceAll(/^['"]|['"].*$/gu, ''))] : []));
-        return { at, imports, owner: isolated(root) ? at : findPackageJSON(pathToFileURL(at)), tokens: tokenSheet(root) };
+        return {
+            at,
+            imports,
+            owner: isolated(root) ? at : findPackageJSON(pathToFileURL(at)),
+            tokens:
+                root.some((node) => node.type === 'atrule' && /^layer$/iu.test(node.name) && node.params.trim() === 'tokens' && (node.nodes?.length ?? 0) > 0) &&
+                root.every((node) => node.type === 'comment' || (node.type === 'atrule' && /^layer$/iu.test(node.name) && (node.nodes === undefined || node.params.trim() === 'tokens'))),
+        };
     });
-const referenced = sheets.map(({ at, imports, owner, tokens }) => ({
+const overrides = sheets.map(({ at, imports, owner, tokens }) => ({
     files: [at],
     referenceFiles: sheets.filter((other) => other.owner === owner || imports.includes(other.at) || other.imports.includes(at)).map((other) => other.at),
     ...(tokens ? { rules: { 'projectwallace/no-unused-custom-properties': null } } : {}),
@@ -54,10 +59,13 @@ const referenced = sheets.map(({ at, imports, owner, tokens }) => ({
 
 // --- [GATES] ---------------------------------------------------------------------------
 
-const gates = Object.entries({
-    'declaration-property-unit-disallowed-list': { applies: (root: Root) => !isolated(root), settings: { '/^(font|font-size|line-height)$/i': ['px'] } },
-    'rule-nesting-at-rule-required-list': { applies: layered, settings: ['layer'] },
-} satisfies Record<string, { applies: (root: Root, result: PostcssResult) => boolean; settings: unknown }>).map(([ruleName, { applies, settings }]) => ({ name: `rasm/document-${ruleName}`, ruleName, applies, settings }));
+const gates = Record.mapEntries(
+    {
+        'declaration-property-unit-disallowed-list': { applies: (root: Root) => !isolated(root), settings: { '/^(font|font-size|line-height)$/i': ['px'] } },
+        'rule-nesting-at-rule-required-list': { applies: (root: Root, result: PostcssResult) => [root, ...result.stylelint.referenceRoots].some((sheet) => sheet.some((node) => node.type === 'atrule' && /^layer$/iu.test(node.name))), settings: ['layer'] },
+    } satisfies Record.ReadonlyRecord<string, { applies: (root: Root, result: PostcssResult) => boolean; settings: unknown }>,
+    (gate, ruleName) => [`rasm/document-${ruleName}`, { ...gate, ruleName }],
+);
 
 // --- [STYLELINT] -----------------------------------------------------------------------
 
@@ -68,7 +76,7 @@ export default {
         'stylelint-order',
         'stylelint-declaration-block-no-ignored-properties',
         'stylelint-plugin-defensive-css',
-        ...gates.map(({ name, ruleName, applies }) =>
+        ...Record.collect(gates, (name, { ruleName, applies }) =>
             stylelint.createPlugin(
                 name,
                 Object.assign(
@@ -87,7 +95,7 @@ export default {
     ignoreDisables: true,
     ignoreFiles: [join(top, '.artifacts/**'), join(top, '.cache/**'), join(top, 'assets/**'), join(top, '**/dist/**')],
     languageOptions: { directionality: { block: 'top-to-bottom', inline: 'left-to-right' } },
-    overrides: referenced,
+    overrides,
     rules: {
         'alpha-value-notation': 'number',
         'at-rule-property-required-list': { 'font-face': ['font-family', 'src'] },
@@ -141,6 +149,6 @@ export default {
         'value-keyword-case': ['lower', { ignoreKeywords: [`/^(?:${systemColors});?$/i`] }],
         'value-keyword-layout-mappings': 'flow-relative',
         'value-type-custom-property-required-list': [['color', 'easing-function'], { ignoreValues: ['transparent', 'currentcolor', `/^(?:${systemColors}|${easings})$/i`] }],
-        ...Object.fromEntries(gates.map(({ name, settings }) => [name, settings])),
+        ...Record.map(gates, ({ settings }) => settings),
     },
 } satisfies Config;
