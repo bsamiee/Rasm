@@ -67,57 +67,51 @@ const scene = Effect.fnUntraced(function* (
     yield* Effect.promise(() => page.screenshot({ path: join(outputDir, `screenshot-${index + 1}-${name}.png`), scale: 'device', animations: 'disabled' }));
 });
 
-const tile = Effect.fnUntraced(
-    function* (
-        { name, width, height, axis, gap, mark, type, color }: (typeof TILES)[number] & { readonly color: string },
-        { context, built: { folder, root, manifest }, scale, outputDir }: { readonly context: BrowserContext; readonly built: { readonly folder: string; readonly root: string; readonly manifest: chrome.runtime.ManifestV3 }; readonly scale: number; readonly outputDir: string },
-    ) {
-        const fs = yield* FileSystem.FileSystem;
-        const messages = yield* Option.fromUndefinedOr(manifest.default_locale).pipe(
-            Option.map((locale) => Effect.flatMap(fs.readFileString(join(folder, '_locales', locale, 'messages.json')), Schema.decodeUnknownEffect(Messages))),
-            Effect.transposeOption,
-        );
-        const title = Option.fromNullishOr(/^__MSG_(?<key>\w+)__$/u.exec(manifest.name)?.groups?.['key']).pipe(
-            Option.flatMap((key) => Option.flatMap(messages, Record.get(key))),
-            Option.match({ onNone: () => manifest.name, onSome: ({ message }) => message }),
-        );
-        const icon = hosted(pathToFileURL(join(root, 'icons', 'mark.svg')).href);
-        yield* Effect.promise(() => files(context));
-        const page = yield* Effect.acquireDisposable(Effect.promise(() => context.newPage()));
-        yield* Effect.promise(() => page.setViewportSize({ width: width / scale, height: height / scale }));
-        yield* Effect.promise(() =>
-            page.setContent(
-                `<!doctype html><html lang="en"><link rel="stylesheet" href="${hosted(import.meta.resolve('@fontsource-variable/google-sans-flex'))}"><style>:root { color-scheme: light; background: ${color}; color: white; font: 650 ${type / scale}px / 1.1 'Google Sans Flex Variable' } body { display: flex; flex-direction: ${axis}; gap: ${gap / scale}px; align-items: center; justify-content: center; block-size: 100vh; margin: 0 } svg { display: block; block-size: ${mark / scale}px; aspect-ratio: var(--ratio); background: white; mask: url("${icon}") center / contain no-repeat } h1 { margin: 0; font: inherit; letter-spacing: -0.02em }</style><svg aria-hidden="true"></svg><h1></h1>`,
-            ),
-        );
-        yield* Effect.promise(() =>
-            page.evaluate((source) => {
-                const image = Object.assign(new Image(), { src: source });
-                return image.decode().then(() => document.documentElement.style.setProperty('--ratio', `${image.naturalWidth} / ${image.naturalHeight}`));
-            }, icon),
-        );
-        yield* Effect.promise(() => page.locator('h1').evaluate((heading, text) => heading.replaceChildren(text), title));
-        yield* Effect.promise(() => page.evaluate(rendered));
-        yield* Effect.promise(() =>
-            page.locator('h1').evaluate((heading) => {
-                const { x, y } = heading.getBoundingClientRect();
-                const [across, down] = [x, y].map((at) => (Math.round(at * devicePixelRatio) - at * devicePixelRatio) / devicePixelRatio);
-                heading.style.setProperty('translate', `${String(across)}px ${String(down)}px`);
-            }),
-        );
-        yield* Effect.promise(() => page.screenshot({ path: join(outputDir, `${name}.png`), scale: 'device' }));
-    },
-    Effect.scoped,
-    Effect.provide(layer),
-);
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const media = Object.assign(
     (color: string, scenes: Array.NonEmptyReadonlyArray<Omit<Parameters<typeof scene>[0], 'index'>> & { readonly length: 1 | 2 | 3 | 4 | 5 }) => {
         scenes.forEach((row, index) => Extension.test(`captures screenshot ${index + 1}, ${row.name}, at ${row.url}`, ({ page, context, extension, deviceScaleFactor }, { project: { outputDir } }) => Effect.runPromise(scene({ ...row, index }, { page, context, extension, scale: deviceScaleFactor ?? 1, outputDir }))));
-        TILES.forEach((row) =>
-            Extension.test(`draws the ${row.width}x${row.height} ${row.name} from the icon and name of the built manifest`, ({ context, built, deviceScaleFactor }, { project: { outputDir } }) => Effect.runPromise(tile({ ...row, color }, { context, built, scale: deviceScaleFactor ?? 1, outputDir }))),
+        TILES.forEach(({ name, width, height, axis, gap, mark, type }) =>
+            Extension.test(`draws the ${width}x${height} ${name} from the icon and name of the built manifest`, ({ context, built: { folder, root, manifest }, deviceScaleFactor }, { project: { outputDir } }) =>
+                Effect.gen(function* () {
+                    const scale = deviceScaleFactor ?? 1;
+                    const fs = yield* FileSystem.FileSystem;
+                    const messages = yield* Option.fromUndefinedOr(manifest.default_locale).pipe(
+                        Option.map((locale) => Effect.flatMap(fs.readFileString(join(folder, '_locales', locale, 'messages.json')), Schema.decodeUnknownEffect(Messages))),
+                        Effect.transposeOption,
+                    );
+                    const title = Option.fromNullishOr(/^__MSG_(?<key>\w+)__$/u.exec(manifest.name)?.groups?.['key']).pipe(
+                        Option.flatMap((key) => Option.flatMap(messages, Record.get(key))),
+                        Option.match({ onNone: () => manifest.name, onSome: ({ message }) => message }),
+                    );
+                    const icon = hosted(pathToFileURL(join(root, 'icons', 'mark.svg')).href);
+                    yield* Effect.promise(() => files(context));
+                    const page = yield* Effect.acquireDisposable(Effect.promise(() => context.newPage()));
+                    yield* Effect.promise(() => page.setViewportSize({ width: width / scale, height: height / scale }));
+                    yield* Effect.promise(() =>
+                        page.setContent(
+                            `<!doctype html><html lang="en"><link rel="stylesheet" href="${hosted(import.meta.resolve('@fontsource-variable/google-sans-flex'))}"><style>:root { color-scheme: light; background: ${color}; color: white; font: 650 ${type / scale}px / 1.1 'Google Sans Flex Variable' } body { display: flex; flex-direction: ${axis}; gap: ${gap / scale}px; align-items: center; justify-content: center; block-size: 100vh; margin: 0 } svg { display: block; block-size: ${mark / scale}px; aspect-ratio: var(--ratio); background: white; mask: url("${icon}") center / contain no-repeat } h1 { margin: 0; font: inherit; letter-spacing: -0.02em }</style><svg aria-hidden="true"></svg><h1></h1>`,
+                        ),
+                    );
+                    yield* Effect.promise(() =>
+                        page.evaluate((source) => {
+                            const image = Object.assign(new Image(), { src: source });
+                            return image.decode().then(() => document.documentElement.style.setProperty('--ratio', `${image.naturalWidth} / ${image.naturalHeight}`));
+                        }, icon),
+                    );
+                    yield* Effect.promise(() => page.locator('h1').evaluate((heading, text) => heading.replaceChildren(text), title));
+                    yield* Effect.promise(() => page.evaluate(rendered));
+                    yield* Effect.promise(() =>
+                        page.locator('h1').evaluate((heading) => {
+                            const { x, y } = heading.getBoundingClientRect();
+                            const [across, down] = [x, y].map((at) => (Math.round(at * devicePixelRatio) - at * devicePixelRatio) / devicePixelRatio);
+                            heading.style.setProperty('translate', `${String(across)}px ${String(down)}px`);
+                        }),
+                    );
+                    yield* Effect.promise(() => page.screenshot({ path: join(outputDir, `${name}.png`), scale: 'device' }));
+                }).pipe(Effect.scoped, Effect.provide(layer), Effect.runPromise),
+            ),
         );
     },
     { hosted },
