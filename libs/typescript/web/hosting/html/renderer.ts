@@ -16,28 +16,17 @@ interface RendererConfig {
     readonly security?: Parameters<typeof Security.buildHeaders>[0] | undefined;
 }
 
-interface RenderOptions extends Pick<RendererConfig, 'budget' | 'noncePlaceholder' | 'security'> {
-    readonly status?: number | undefined;
-    readonly headers?: Headers.Input | undefined;
-    readonly cookies?: Cookies.Cookies | undefined;
-    readonly template?: string | undefined;
-    readonly key?: string | undefined;
-    readonly static?: boolean | undefined;
-    readonly includeProps?: boolean | undefined;
-    readonly csp?: Parameters<typeof Security.csp.serialize>[0] | undefined;
-    readonly cspReportOnly?: Parameters<typeof Security.csp.serialize>[0] | undefined;
-    readonly styleNonce?: boolean | undefined;
-}
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const REQUIRED_MARKERS = ['<!--app-html-->', '</head>', '</body>'] as const;
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Renderer extends Context.Service<Renderer>()('@rasm/web-hosting/html/renderer', {
     make: Effect.fnUntraced(function* ({ readTemplate, cache = true, budget = Duration.millis(500), noncePlaceholder, security }: RendererConfig) {
-        const load = (path: string) => readTemplate(path).pipe(Effect.flatMap((source) => validateTemplate(path, source)));
+        const load = (path: string) =>
+            readTemplate(path).pipe(
+                Effect.filterOrFail(
+                    (source) => ['<!--app-html-->', '</head>', '</body>'].every((marker) => source.includes(marker)),
+                    () => HostingError.of({ _tag: 'Invalid' }, path)(),
+                ),
+            );
         const cached = cache
             ? yield* Cache.makeWith(load, {
                   capacity: 32,
@@ -72,20 +61,14 @@ class Renderer extends Context.Service<Renderer>()('@rasm/web-hosting/html/rende
     static readonly fromFetcher = (assets: { readonly fetch: (request: Request) => Promise<Response> }, options?: Omit<RendererConfig, 'readTemplate'>) =>
         Renderer.layer({
             ...options,
-            readTemplate: Effect.fnUntraced(function* (path: string) {
-                const response = yield* Effect.tryPromise({
-                    try: (signal) => assets.fetch(new Request(new URL(path, 'http://localhost'), { signal })),
-                    catch: HostingError.of({ _tag: 'Unavailable' }, path),
-                });
-                if (!response.ok) {
-                    yield* Effect.promise(() => response.body?.cancel().catch(Function.constVoid) ?? Promise.resolve());
-                    return yield* HostingError.of({ _tag: 'Unavailable', status: response.status }, path)();
-                }
-                return yield* Effect.tryPromise({
-                    try: () => response.text(),
-                    catch: HostingError.of({ _tag: 'Unavailable' }, path),
-                });
-            }),
+            readTemplate: (path) =>
+                Effect.tryPromise({ try: (signal: AbortSignal) => assets.fetch(new Request(new URL(path, 'http://localhost'), { signal })), catch: HostingError.of({ _tag: 'Unavailable' }, path) }).pipe(
+                    Effect.filterOrElse(
+                        ({ ok }) => ok,
+                        (response) => Effect.promise(() => response.body?.cancel().catch(Function.constVoid) ?? Promise.resolve()).pipe(Effect.andThen(HostingError.of({ _tag: 'Unavailable', status: response.status }, path)())),
+                    ),
+                    Effect.flatMap((response) => Effect.tryPromise({ try: () => response.text(), catch: HostingError.of({ _tag: 'Unavailable' }, path) })),
+                ),
         });
 
     // --- [RENDERING]
@@ -93,81 +76,56 @@ class Renderer extends Context.Service<Renderer>()('@rasm/web-hosting/html/rende
     static readonly render = Effect.fn('Renderer.render', { captureStackTrace: false })(function* <Name extends string, Props, Model, Msg, Events, R, V extends View.Elements, L = unknown, RP = never>(
         component: Component.Members<Name, Props, Model, Msg, Events, R, V, L> & BrowserHost.HtmlRoot<V>,
         props: Component.PropsInput<Props, never, RP>,
-        options: RenderOptions = {},
+        options: Pick<RendererConfig, 'budget' | 'noncePlaceholder' | 'security'> & {
+            readonly status?: number | undefined;
+            readonly headers?: Headers.Input | undefined;
+            readonly cookies?: Cookies.Cookies | undefined;
+            readonly template?: string | undefined;
+            readonly key?: string | undefined;
+            readonly static?: boolean | undefined;
+            readonly includeProps?: boolean | undefined;
+            readonly csp?: Parameters<typeof Security.csp.serialize>[0] | undefined;
+            readonly cspReportOnly?: Parameters<typeof Security.csp.serialize>[0] | undefined;
+            readonly styleNonce?: boolean | undefined;
+        } = {},
     ) {
-        const [{ shell, defaults }, request] = yield* Effect.all([Renderer, Effect.serviceOption(HttpServerRequest.HttpServerRequest)]);
-        const templatePath = options.template ?? '/';
-        const [{ nonce, styleNonce, headers }, template] = yield* Effect.all([resolveResponseHeaders(options, defaults.security, request), shell(templatePath)], { concurrency: 'unbounded' });
-        const rendered = yield* HtmlServer.renderToHtml(component, props, {
-            budget: options.budget ?? defaults.budget,
-            key: options.key,
-            static: options.static,
-            includeProps: options.includeProps,
-            nonce: styleNonce,
-        });
-        if (rendered.failures.length > 0) {
-            yield* Effect.logError('Server render reported component failures').pipe(Effect.annotateLogs({ component: component.definition.name, failures: rendered.failures.length }));
-        }
-        const responseInit = {
-            status: options.status ?? HttpStatus.fromLiteral('OK'),
-            headers,
-            ...(options.cookies === undefined ? {} : { cookies: options.cookies }),
-        };
-        if (Option.exists(request, ({ method }) => method === 'HEAD')) {
-            return HttpServerResponse.empty(responseInit);
-        }
+        const [{ shell, defaults }, request, nonce] = yield* Effect.all([
+            Renderer,
+            Effect.serviceOption(HttpServerRequest.HttpServerRequest),
+            SecureRandom.SecureRandom.pipe(
+                Effect.flatMap((random) => random.randomBytes(16)),
+                Effect.map((bytes) => bytes.toBase64()),
+                Effect.when(Effect.succeed(options.csp !== undefined || options.cspReportOnly !== undefined)),
+                Effect.map(Option.getOrUndefined),
+            ),
+        ]);
+        const styleNonce = options.styleNonce === true ? nonce : undefined;
+        const [template, headers] = yield* Effect.all(
+            [
+                shell(options.template ?? '/'),
+                Effect.fromResult(
+                    Result.gen(function* () {
+                        return {
+                            ...(options.security === undefined && defaults.security === undefined ? {} : yield* Security.buildHeaders({ ...defaults.security, ...options.security }, Option.exists(request, Security.isHttpsRequest))),
+                            ...Headers.fromInput(options.headers),
+                            ...(options.csp === undefined ? {} : { 'content-security-policy': yield* Security.csp.serialize(options.csp, { scriptNonce: nonce, styleNonce }) }),
+                            ...(options.cspReportOnly === undefined ? {} : { 'content-security-policy-report-only': yield* Security.csp.serialize(options.cspReportOnly, { scriptNonce: nonce, styleNonce }) }),
+                        };
+                    }),
+                ),
+            ],
+            { concurrency: 'unbounded' },
+        );
+        const rendered = yield* HtmlServer.renderToHtml(component, props, { budget: options.budget ?? defaults.budget, key: options.key, static: options.static, includeProps: options.includeProps, nonce: styleNonce });
+        yield* Effect.logError('Server render reported component failures').pipe(Effect.annotateLogs({ component: component.definition.name, failures: rendered.failures.length }), Effect.when(Effect.succeed(rendered.failures.length > 0)));
         const placeholder = options.noncePlaceholder ?? defaults.noncePlaceholder;
-        const preparedTemplate = prepareTemplate(template, nonce, placeholder);
         const html = yield* Effect.try({
-            try: () => HtmlServer.document(preparedTemplate, rendered, { nonce }),
+            try: () => HtmlServer.document(nonce === undefined && placeholder !== undefined && placeholder !== '' ? template.replaceAll(new RegExp(`\\s+nonce=(["'])${RegExp.escape(placeholder)}\\1`, 'giu'), '') : template, rendered, { nonce, noncePlaceholder: placeholder }),
             catch: HostingError.of({ _tag: 'Failed' }, component.definition.name),
         });
-        return HttpServerResponse.text(html, responseInit);
+        return HttpServerResponse.text(html, { status: options.status ?? HttpStatus.fromLiteral('OK'), headers, cookies: options.cookies, contentType: 'text/html; charset=utf-8' });
     });
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const validateTemplate = (path: string, source: string): Effect.Effect<string, HostingError> => (REQUIRED_MARKERS.every((marker) => source.includes(marker)) ? Effect.succeed(source) : HostingError.of({ _tag: 'Invalid' }, path)());
-
-const prepareTemplate = (template: string, nonce: string | undefined, placeholder: string | undefined): string => {
-    if (placeholder === undefined || !String.isNonEmpty(placeholder)) {
-        return template;
-    }
-    if (nonce !== undefined) {
-        return template.replaceAll(placeholder, () => nonce);
-    }
-    const escaped = RegExp.escape(placeholder);
-    return template.replaceAll(new RegExp(`\\s+nonce=(?:"${escaped}"|'${escaped}')`, 'giu'), '');
-};
-
-const resolveResponseHeaders = Effect.fnUntraced(function* (options: RenderOptions, defaultSecurity: RendererConfig['security'], request: Option.Option<HttpServerRequest.HttpServerRequest>) {
-    const needsNonce = options.csp !== undefined || options.cspReportOnly !== undefined;
-    const random = yield* needsNonce ? Effect.serviceOption(SecureRandom.SecureRandom) : Effect.succeedNone;
-    const nonce = yield* needsNonce
-        ? Option.match(random, {
-              onNone: () => Effect.sync(() => SecureRandom.randomBytesUnsafe(16)),
-              onSome: (sr) => sr.randomBytes(16),
-          }).pipe(Effect.map((bytes) => bytes.toBase64()))
-        : Effect.undefined;
-    const styleNonce = nonce !== undefined && options.styleNonce === true ? nonce : undefined;
-    const nonceOptions = { ...(nonce === undefined ? {} : { scriptNonce: nonce }), ...(styleNonce === undefined ? {} : { styleNonce }) };
-    const headers = yield* Effect.fromResult(
-        Result.gen(function* () {
-            const cspHeader = options.csp === undefined ? undefined : yield* Security.csp.serialize(options.csp, nonceOptions);
-            const cspReportOnlyHeader = options.cspReportOnly === undefined ? undefined : yield* Security.csp.serialize(options.cspReportOnly, nonceOptions);
-            const baseSecurity = options.security !== undefined || defaultSecurity !== undefined ? yield* Security.buildHeaders({ ...defaultSecurity, ...options.security }, Option.exists(request, Security.isHttpsRequest)) : {};
-            return Headers.fromInput({
-                ...baseSecurity,
-                ...(options.headers === undefined ? {} : Headers.fromInput(options.headers)),
-                'content-type': 'text/html; charset=utf-8',
-                ...(cspHeader === undefined ? {} : { 'content-security-policy': cspHeader }),
-                ...(cspReportOnlyHeader === undefined ? {} : { 'content-security-policy-report-only': cspReportOnlyHeader }),
-            });
-        }),
-    );
-    return { nonce, styleNonce, headers };
-});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

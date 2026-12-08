@@ -1,4 +1,4 @@
-import { Array, Effect, Function, Option, Predicate, Record, Result, String } from 'effect';
+import { Array, Effect, Function, Match, Option, Predicate, Record, Result, Schema, String } from 'effect';
 import { Headers, HttpEffect, HttpMiddleware, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { HttpApiError } from 'effect/http-api';
 import { serializeDictionary, Token } from 'structured-headers';
@@ -38,22 +38,21 @@ type ContentSecurityPolicy = Partial<
     readonly 'report-to'?: string;
 };
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+const SourceToken = Schema.String.check(Schema.isPattern(/^[[\u0021-\u007E]--[;,]]+$/v));
+const ReportGroup = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_!#$%&'*+.^`|~-]+$/u)).pipe(Schema.brand('ReportGroup'));
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [CSP]
 
-const SOURCE_TOKEN = /^[[\u0021-\u007E]--[;,]]+$/v;
 const NONCE_VALUE = /^[A-Za-z0-9+/_-]+={0,2}$/u;
-const REPORT_GROUP = /^[A-Za-z0-9_!#$%&'*+.^`|~-]+$/u;
 const NONE_KEYWORD = "'none'";
 const isNoneToken = (token: string) => String.toLowerCase(token) === NONE_KEYWORD;
 const isStringList = (value: DirectiveValue): value is readonly string[] => Array.isArray(value);
 const mergeSourceLists = (base: readonly string[], extra: readonly string[]): readonly string[] => {
-    if (extra.length > 0 && extra.every(isNoneToken)) {
-        return [NONE_KEYWORD];
-    }
-    const merged = Array.dedupe([...base, ...extra]);
-    const active = merged.filter((token) => !isNoneToken(token));
+    const active = extra.length > 0 && extra.every(isNoneToken) ? [] : Array.dedupe([...base, ...extra]).filter(Predicate.not(isNoneToken));
     return active.length > 0 ? active : [NONE_KEYWORD];
 };
 const merge = (base: ContentSecurityPolicy, overrides: ContentSecurityPolicy = {}): ContentSecurityPolicy => {
@@ -91,42 +90,39 @@ const applyNonce = (policy: Record.ReadonlyRecord<string, DirectiveValue>, prima
         ...(isStringList(primaryValues) || !isStringList(elemValues) ? { [primary]: mergeSourceLists(inherited, [token]) } : {}),
     });
 };
-const serializeDirective = (directive: string, value: DirectiveValue): Result.Result<string | undefined, HostingError> => {
-    if (value === undefined || value === false) {
-        return Result.succeed(undefined);
-    }
-    if (value === true) {
-        return Result.succeed(directive);
-    }
-    if (Predicate.isString(value)) {
-        return REPORT_GROUP.test(value) ? Result.succeed(`${directive} ${value}`) : Result.fail(HostingError.of({ _tag: 'Invalid' }, `${directive} ${value}`)());
-    }
-    const invalid = value.find((token) => !SOURCE_TOKEN.test(token));
-    if (invalid !== undefined) {
-        return Result.fail(HostingError.of({ _tag: 'Invalid' }, `${directive} ${invalid}`)());
-    }
-    if (directive === 'sandbox' || directive === 'require-trusted-types-for') {
-        const deduped = Array.dedupe(value);
-        if (deduped.length === 0) {
-            return Result.succeed(directive === 'sandbox' ? directive : undefined);
-        }
-        return Result.succeed(`${directive} ${deduped.join(' ')}`);
-    }
-    return Result.succeed(`${directive} ${mergeSourceLists(value, []).join(' ')}`);
-};
-const serialize = (policy: ContentSecurityPolicy, { scriptNonce, styleNonce }: { readonly scriptNonce?: string; readonly styleNonce?: string } = {}): Result.Result<string, HostingError> =>
+const serialize = (policy: ContentSecurityPolicy, { scriptNonce, styleNonce }: { readonly scriptNonce?: string | undefined; readonly styleNonce?: string | undefined } = {}): Result.Result<string, HostingError> =>
     Result.gen(function* () {
         const withScript: Record.ReadonlyRecord<string, DirectiveValue> = scriptNonce === undefined ? policy : yield* applyNonce(policy, 'script-src', scriptNonce);
         const effective = styleNonce === undefined ? withScript : yield* applyNonce(withScript, 'style-src', styleNonce);
-        const parts = yield* Result.all(Record.collect(effective, serializeDirective));
+        const parts = yield* Result.all(
+            Record.collect(effective, (directive, value): Result.Result<string | undefined, HostingError> =>
+                Match.value(value).pipe(
+                    Match.when(true, () => Result.succeed(directive)),
+                    Match.when(Schema.is(ReportGroup), (group) => Result.succeed(`${directive} ${group}`)),
+                    Match.when(Predicate.isString, (group) => Result.fail(HostingError.of({ _tag: 'Invalid' }, `${directive} ${group}`)())),
+                    Match.when(isStringList, (tokens) =>
+                        Option.match(Array.findFirst(tokens, Predicate.not(Schema.is(SourceToken))), {
+                            onSome: (token) => Result.fail(HostingError.of({ _tag: 'Invalid' }, `${directive} ${token}`)()),
+                            onNone: () =>
+                                Result.succeed(
+                                    Array.match(tokens, {
+                                        onEmpty: () => Match.value(directive).pipe(Match.when('sandbox', Function.constant(directive)), Match.when('require-trusted-types-for', Function.constUndefined), Match.orElse(Function.constant(`${directive} ${NONE_KEYWORD}`))),
+                                        onNonEmpty: (listed) => `${directive} ${mergeSourceLists(listed, []).join(' ')}`,
+                                    }),
+                                ),
+                        }),
+                    ),
+                    Match.orElse(() => Result.succeed(undefined)),
+                ),
+            ),
+        );
         return parts.filter(Predicate.isNotUndefined).join('; ');
     });
 
 // --- [HEADERS]
 
 const EMPTY_PARAMS = new Map<string, never>();
-const toPermissionsItem = (entry: string): [string | Token, Map<string, never>] => [entry === 'self' || entry === '*' ? new Token(entry) : entry, EMPTY_PARAMS];
-const serializeStructuredHeader = (directive: string, encode: () => string): Result.Result<string, HostingError> => Result.try({ try: encode, catch: HostingError.of({ _tag: 'Invalid' }, directive) });
+const serializeStructuredHeader = (directive: string, dictionary: Parameters<typeof serializeDictionary>[0]): Result.Result<string, HostingError> => Result.try({ try: () => serializeDictionary(dictionary), catch: HostingError.of({ _tag: 'Invalid' }, directive) });
 const buildHeaders = (
     options: {
         readonly frameOptions?: 'DENY' | 'SAMEORIGIN' | false;
@@ -146,8 +142,14 @@ const buildHeaders = (
         if (hsts !== false && (!Number.isSafeInteger(hsts.maxAge) || hsts.maxAge < 0)) {
             return yield* Result.fail(HostingError.of({ _tag: 'Invalid' }, `Strict-Transport-Security ${hsts.maxAge}`)());
         }
-        const permissionsHeader = permissionsPolicy !== undefined && !Record.isEmptyRecord(permissionsPolicy) ? yield* serializeStructuredHeader('Permissions-Policy', () => serializeDictionary(Record.map(permissionsPolicy, (allowlist) => [allowlist.map(toPermissionsItem), EMPTY_PARAMS]))) : undefined;
-        const reportingHeader = reportingEndpoints !== undefined && !Record.isEmptyRecord(reportingEndpoints) ? yield* serializeStructuredHeader('Reporting-Endpoints', () => serializeDictionary(reportingEndpoints)) : undefined;
+        const permissionsHeader =
+            permissionsPolicy !== undefined && !Record.isEmptyRecord(permissionsPolicy)
+                ? yield* serializeStructuredHeader(
+                      'Permissions-Policy',
+                      Record.map(permissionsPolicy, (allowlist) => [allowlist.map((entry): [string | Token, Map<string, never>] => [entry === 'self' || entry === '*' ? new Token(entry) : entry, EMPTY_PARAMS]), EMPTY_PARAMS]),
+                  )
+                : undefined;
+        const reportingHeader = reportingEndpoints !== undefined && !Record.isEmptyRecord(reportingEndpoints) ? yield* serializeStructuredHeader('Reporting-Endpoints', reportingEndpoints) : undefined;
         return {
             'X-Content-Type-Options': 'nosniff',
             ...(referrerPolicy === false ? {} : { 'Referrer-Policy': referrerPolicy }),

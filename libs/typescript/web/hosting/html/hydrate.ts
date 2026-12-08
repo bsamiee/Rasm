@@ -18,11 +18,7 @@ const StateSchema = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Un
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const readState = (stateId = 'state'): Effect.Effect<Renderer.State, HostingError> =>
-    Effect.suspend(() => Effect.fromNullishOr(document.getElementById(stateId)?.textContent)).pipe(
-        Effect.mapError(HostingError.of({ _tag: 'Invalid' }, `#${stateId}`)),
-        Effect.flatMap((raw) => Schema.decodeEffect(StateSchema)(raw).pipe(Effect.mapError(HostingError.of({ _tag: 'Invalid' }, `#${stateId}`)))),
-    );
+const readState = (stateId = 'state'): Effect.Effect<Renderer.State, HostingError> => Effect.suspend(() => Effect.fromNullishOr(document.getElementById(stateId)?.textContent)).pipe(Effect.flatMap(Schema.decodeEffect(StateSchema)), Effect.mapError(HostingError.of({ _tag: 'Invalid' }, `#${stateId}`)));
 
 const resolveContainer = (target: Element | string = '#app'): Effect.Effect<Element, HostingError> => (Predicate.isString(target) ? Effect.suspend(() => Effect.fromNullishOr(document.querySelector(target))).pipe(Effect.mapError(HostingError.of({ _tag: 'Invalid' }, target))) : Effect.succeed(target));
 

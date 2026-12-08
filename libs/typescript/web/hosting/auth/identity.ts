@@ -1,4 +1,4 @@
-import { Array, type Cause, Config, Context, Duration, Effect, Function, Layer, Match, Option, Record, Schema, SchemaGetter, SchemaTransformation, String, Struct } from 'effect';
+import { Array, type Cause, Config, Context, Duration, Effect, Function, Layer, Match, Number, Option, Record, Schema, SchemaGetter, SchemaTransformation, String, Struct } from 'effect';
 import { Signature } from 'effect/crypto';
 import { FetchHttpClient, Headers, HttpClient, HttpEffect, HttpRouter, HttpServerRequest, HttpServerResponse, HttpStatus } from 'effect/http';
 import { HttpApiError } from 'effect/http-api';
@@ -31,17 +31,7 @@ const Origin = Schema.NonEmptyString.pipe(
         encode: SchemaGetter.passthrough(),
     }),
 );
-const Logout = Schema.NonEmptyString.check(
-    Schema.makeFilter(
-        (value) => {
-            if (UNSAFE_PATH_CHAR.test(value)) {
-                return false;
-            }
-            return value.startsWith('/') ? !value.startsWith('//') && URL.parse(value, LOCAL_ORIGIN)?.origin === LOCAL_ORIGIN : URL.parse(value)?.protocol === 'https:';
-        },
-        { expected: 'relative path or HTTPS URL' },
-    ),
-);
+const Logout = Schema.NonEmptyString.check(Schema.makeFilter((value) => !UNSAFE_PATH_CHAR.test(value) && (value.startsWith('/') ? !value.startsWith('//') && URL.parse(value, LOCAL_ORIGIN)?.origin === LOCAL_ORIGIN : URL.parse(value)?.protocol === 'https:'), { expected: 'relative path or HTTPS URL' }));
 const Addresses = Schema.NonEmptyString.pipe(Schema.Array, Schema.fromJsonString);
 const CloudflareClaims = Schema.Struct({
     sub: Schema.optionalKey(Schema.String),
@@ -68,31 +58,85 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
     make: Effect.fnUntraced(function* (allowedEmails: readonly string[] = [], options?: { readonly development?: boolean }) {
         const [configured, addresses] = yield* Effect.all([Config.option(Config.schema(ProviderJson, variables.provider)), Config.schema(Addresses, variables.allowed).pipe(Config.withDefault(allowedEmails))]);
         const allowed = new Set(addresses.map(String.toLowerCase));
-        if (Option.isSome(configured)) {
-            const { read, logout, redactedHeaders } = yield* Provider.match(configured.value, {
-                CloudflareAccess: verifyCloudflare,
-                ForwardAuth: ({ id, email, name, logout: signOut }) =>
-                    Effect.succeed({
-                        read: Effect.map(HttpServerRequest.HttpServerRequest, ({ headers }) => normalizeUser({ id: headers[id], email: headers[email], name: name === undefined ? undefined : headers[name] })),
-                        logout: signOut,
-                        redactedHeaders: [id, email, ...(name === undefined ? [] : [name])],
+        const htmlResponse = (status?: number) =>
+            HtmlServer.renderToHtml(SignInPage, { addresses }).pipe(
+                Effect.map((rendered) =>
+                    Security.noStore(
+                        HttpServerResponse.text(HtmlServer.document('<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><!--app-html--></body></html>', rendered), {
+                            contentType: 'text/html; charset=utf-8',
+                            status,
+                        }),
+                    ),
+                ),
+            );
+        const signInPost = Effect.gen(function* () {
+            yield* Security.crossOriginProtection();
+            const { email } = yield* HttpServerRequest.schemaBodyUrlParams(SignInForm);
+            const encoded = yield* Effect.orDie(Schema.encodeEffect(UserJson)({ id: email, email: Option.some(email), name: Option.none() }));
+            return HttpServerResponse.setCookieUnsafe(yield* redirectBack, DEVELOPMENT_COOKIE, encoded, { path: '/', httpOnly: true, sameSite: 'lax' });
+        }).pipe(Effect.catchTag('SchemaError', () => htmlResponse(HttpStatus.fromLiteral('BadRequest'))));
+        yield* HostingError.of({ _tag: 'Unconfigured' }, 'Identity')().pipe(Effect.when(Effect.succeed(Option.isNone(configured) && options?.development !== true && allowed.size > 0)));
+        const { read, routes } = yield* Option.match(configured, {
+            onNone: () =>
+                Effect.succeed(
+                    options?.development === true
+                        ? {
+                              read: resolveUser(DevelopmentCookie.pipe(HttpServerRequest.schemaCookies, Effect.map(Struct.get(DEVELOPMENT_COOKIE)), Effect.asSome)),
+                              routes: HttpRouter.addAll([
+                                  HttpRouter.route('GET', Session.paths.signIn, htmlResponse()),
+                                  HttpRouter.route('POST', Session.paths.signIn, signInPost),
+                                  ...(['GET', 'POST'] as const).map((method) =>
+                                      HttpRouter.route(
+                                          method,
+                                          Session.paths.signOut,
+                                          guardSignOut.pipe(
+                                              Effect.andThen(redirectBack),
+                                              Effect.map((response) => Security.clearSiteData(HttpServerResponse.expireCookieUnsafe(response, DEVELOPMENT_COOKIE, { path: '/' }))),
+                                          ),
+                                      ),
+                                  ),
+                              ]),
+                          }
+                        : { read: noUser(), routes: Layer.empty },
+                ),
+            onSome: (provider) =>
+                Provider.match(provider, {
+                    CloudflareAccess: Effect.fnUntraced(function* ({ teamDomain, audience }) {
+                        const [client, signature] = yield* Effect.all([HttpClient.HttpClient, Signature.Signature]);
+                        const jwks = yield* Jwks.makeRemote({ url: new URL(CLOUDFLARE.certs, teamDomain).href }).pipe(Effect.provideService(HttpClient.HttpClient, HttpClient.transformResponse(client, Effect.provideService(FetchHttpClient.RequestInit, { redirect: 'manual' }))));
+                        const verified = Effect.gen(function* () {
+                            const { headers, cookies } = yield* HttpServerRequest.HttpServerRequest;
+                            const token = yield* Option.firstSomeOf([Headers.get(headers, CLOUDFLARE.header), Record.get(cookies, CLOUDFLARE.cookie)]).pipe(Option.filter(Function.flow(String.length, Number.isLessThanOrEqualTo(CLOUDFLARE.maxTokenLength))), Effect.fromOption);
+                            const { claims } = yield* Jwt.verifyWithKeySet(CloudflareClaims, token, { issuer: teamDomain.origin, audience, algorithms: [CLOUDFLARE.algorithm], requiredClaims: ['exp'], clockTolerance: CLOUDFLARE.clockTolerance });
+                            return normalizeUser(claims);
+                        }).pipe(Effect.provideService(Jwks.Jwks, jwks), Effect.provideService(Signature.Signature, signature));
+                        return { read: verified, logout: CLOUDFLARE.logout, redactedHeaders: [CLOUDFLARE.header] };
                     }),
-            });
-            return { read: resolveUser(read), allowed, routes: providerRoutes(logout, redactedHeaders) };
-        }
-        if (options?.development === true) {
-            return { ...developmentMode(addresses), allowed };
-        }
-        if (allowed.size > 0) {
-            return yield* HostingError.of({ _tag: 'Unconfigured' }, 'Identity')();
-        }
-        return { read: noUser(), allowed, routes: Layer.empty };
+                    ForwardAuth: ({ id, email, name, logout }) =>
+                        Effect.succeed({
+                            read: Effect.map(HttpServerRequest.HttpServerRequest, ({ headers }) => normalizeUser({ id: headers[id], email: headers[email], name: name === undefined ? undefined : headers[name] })),
+                            logout,
+                            redactedHeaders: [id, email, ...(name === undefined ? [] : [name])],
+                        }),
+                }).pipe(
+                    Effect.map(({ read: provided, logout, redactedHeaders }) => ({
+                        read: resolveUser(provided),
+                        routes: Layer.mergeAll(
+                            HttpRouter.addAll([HttpRouter.route('GET', Session.paths.signIn, redirectBack), ...(['GET', 'POST'] as const).map((method) => HttpRouter.route(method, Session.paths.signOut, Effect.as(guardSignOut, Security.clearSiteData(Security.noStore(HttpServerResponse.redirect(logout))))))]),
+                            Layer.effect(
+                                Headers.CurrentRedactedNames,
+                                Headers.CurrentRedactedNames.useSync((existing) => Array.dedupe([...existing, ...redactedHeaders])),
+                            ),
+                        ),
+                    })),
+                ),
+        });
+        return { read, allowed, routes };
     }),
 }) {
     // --- [DESCRIPTORS]
 
     static readonly variables = variables;
-    static readonly Provider = Provider;
 
     // --- [LAYERS]
 
@@ -139,12 +183,10 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
     // --- [ENCODING]
 
     static readonly encodeEnv = Effect.fnUntraced(function* (provider: typeof Provider.Encoded, allowedEmails?: readonly string[]) {
-        const decoded = yield* Schema.decodeEffect(Provider)(provider);
-        const serialized = yield* Schema.encodeEffect(ProviderJson)(decoded);
-        if (allowedEmails === undefined) {
-            return { [variables.provider]: serialized };
-        }
-        return { [variables.provider]: serialized, [variables.allowed]: yield* Schema.encodeEffect(Addresses)(allowedEmails) };
+        return {
+            [variables.provider]: yield* Schema.decodeEffect(Provider)(provider).pipe(Effect.flatMap(Schema.encodeEffect(ProviderJson))),
+            ...(allowedEmails === undefined ? {} : { [variables.allowed]: yield* Schema.encodeEffect(Addresses)(allowedEmails) }),
+        };
     });
 }
 
@@ -174,17 +216,6 @@ const redirectBack = HttpServerRequest.schemaSearchParams(Session.ReturnTo).pipe
 );
 const normalizeUser = (raw: { readonly id?: string | undefined; readonly sub?: string | undefined; readonly common_name?: string | undefined; readonly email?: string | undefined; readonly name?: string | undefined }): Option.Option<User> =>
     Array.findFirst([raw.id, raw.sub, raw.common_name], Schema.is(Schema.NonEmptyString)).pipe(Option.map((id) => ({ id, email: nonEmpty(raw.email), name: nonEmpty(raw.name) })));
-const providerRoutes = (logout: string, redactedHeaders: readonly string[]) => {
-    const signOut = Effect.as(guardSignOut, Security.clearSiteData(Security.noStore(HttpServerResponse.redirect(logout))));
-    return Layer.mergeAll(
-        HttpRouter.addAll([HttpRouter.route('GET', Session.paths.signIn, redirectBack), HttpRouter.route('GET', Session.paths.signOut, signOut), HttpRouter.route('POST', Session.paths.signOut, signOut)]),
-        Layer.effect(
-            Headers.CurrentRedactedNames,
-            Headers.CurrentRedactedNames.useSync((existing) => Array.dedupe([...existing, ...redactedHeaders])),
-        ),
-    );
-};
-const DEV_SHELL = '<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><!--app-html--></body></html>';
 const SignInPage = Html.component({
     name: 'SignInPage',
     props: Schema.Struct({ addresses: Schema.Array(Schema.String) }),
@@ -211,40 +242,6 @@ const SignInPage = Html.component({
             ' ',
             h.button.attr('type', 'submit').children('Sign in'),
         ),
-});
-const developmentMode = (addresses: readonly string[]) => {
-    const readCookie = HttpServerRequest.schemaCookies(DevelopmentCookie).pipe(Effect.map(Struct.get(DEVELOPMENT_COOKIE)), Effect.asSome);
-    const htmlResponse = (status?: number) => HtmlServer.renderToHtml(SignInPage, { addresses }).pipe(Effect.map((rendered) => Security.noStore(HttpServerResponse.text(HtmlServer.document(DEV_SHELL, rendered), { contentType: 'text/html; charset=utf-8', ...(status === undefined ? {} : { status }) }))));
-    const signOut = guardSignOut.pipe(
-        Effect.andThen(redirectBack),
-        Effect.map((response) => Security.clearSiteData(HttpServerResponse.expireCookieUnsafe(response, DEVELOPMENT_COOKIE, { path: '/' }))),
-    );
-    const signInPost = Effect.gen(function* () {
-        yield* Security.crossOriginProtection();
-        const { email } = yield* HttpServerRequest.schemaBodyUrlParams(SignInForm);
-        const encoded = yield* Effect.orDie(Schema.encodeEffect(UserJson)({ id: email, email: Option.some(email), name: Option.none() }));
-        return HttpServerResponse.setCookieUnsafe(yield* redirectBack, DEVELOPMENT_COOKIE, encoded, { path: '/', httpOnly: true, sameSite: 'lax' });
-    }).pipe(Effect.catchTag('SchemaError', () => htmlResponse(HttpStatus.fromLiteral('BadRequest'))));
-    return {
-        read: resolveUser(readCookie),
-        routes: HttpRouter.addAll([HttpRouter.route('GET', Session.paths.signIn, htmlResponse()), HttpRouter.route('POST', Session.paths.signIn, signInPost), HttpRouter.route('GET', Session.paths.signOut, signOut), HttpRouter.route('POST', Session.paths.signOut, signOut)]),
-    };
-};
-const verifyCloudflare = Effect.fnUntraced(function* ({ teamDomain, audience }: typeof Provider.cases.CloudflareAccess.Type) {
-    const [client, signature] = yield* Effect.all([HttpClient.HttpClient, Signature.Signature]);
-    const noRedirectClient = HttpClient.transformResponse(client, Effect.provideService(FetchHttpClient.RequestInit, { redirect: 'manual' }));
-    const jwks = yield* Jwks.makeRemote({ url: new URL(CLOUDFLARE.certs, teamDomain).href }).pipe(Effect.provideService(HttpClient.HttpClient, noRedirectClient));
-    const read = Effect.gen(function* () {
-        const { headers, cookies } = yield* HttpServerRequest.HttpServerRequest;
-        const token = yield* Headers.get(headers, CLOUDFLARE.header).pipe(
-            Option.orElse(() => Record.get(cookies, CLOUDFLARE.cookie)),
-            Option.filter((value) => value.length <= CLOUDFLARE.maxTokenLength),
-            Effect.fromOption,
-        );
-        const { claims } = yield* Jwt.verifyWithKeySet(CloudflareClaims, token, { issuer: teamDomain.origin, audience, algorithms: [CLOUDFLARE.algorithm], requiredClaims: ['exp'], clockTolerance: CLOUDFLARE.clockTolerance });
-        return normalizeUser(claims);
-    }).pipe(Effect.provideService(Jwks.Jwks, jwks), Effect.provideService(Signature.Signature, signature));
-    return { read, logout: CLOUDFLARE.logout, redactedHeaders: [CLOUDFLARE.header] };
 });
 const noUser = Function.constant<Effect.Effect<Option.Option<User>>>(Effect.succeedNone);
 const resolveUser = (read: Effect.Effect<Option.Option<User>, Cause.NoSuchElementError | Schema.SchemaError | JoseError.JoseError, HttpServerRequest.HttpServerRequest>) =>

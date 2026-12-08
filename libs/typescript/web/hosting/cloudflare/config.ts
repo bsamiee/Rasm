@@ -1,12 +1,8 @@
 import { type BindingDevOptions, bindings, type HyperdriveBindingOptions, type WorkerConfig } from 'cf/config';
-import { Array, Predicate, Record } from 'effect';
+import { Array, Option, Predicate, Record, Result } from 'effect';
 import { CorePaths } from 'miniflare';
 import { WebApp } from '#/app';
 import { HostingError } from '#/errors';
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const invalidEnv = (variable: string) => HostingError.of({ _tag: 'Invalid' }, `env.${variable}`)();
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -22,44 +18,14 @@ const cloudflareConfig = <
     { devBindings, ...worker }: W,
 ) => {
     const name = app.resourceName('production');
-    const baseFlags: readonly string[] = worker.compatibilityFlags ?? [];
-    const addedFlags = [...(worker.compatibilityDate < '2026-11-17' && !baseFlags.includes('disable_request_signal') ? ['enable_request_signal'] : []), ...(worker.compatibilityDate < '2026-08-04' && !baseFlags.includes('nodejs_compat') && !baseFlags.includes('nodejs_als') ? ['nodejs_als'] : [])];
-    const compatibilityFlags = worker.compatibilityFlags !== undefined || addedFlags.length > 0 ? Array.dedupe([...baseFlags, ...addedFlags]) : undefined;
+    const flags: readonly string[] = worker.compatibilityFlags ?? [];
+    const added = [...(worker.compatibilityDate < '2026-11-17' && !flags.includes('disable_request_signal') ? ['enable_request_signal'] : []), ...(worker.compatibilityDate < '2026-08-04' && !flags.includes('nodejs_compat') && !flags.includes('nodejs_als') ? ['nodejs_als'] : [])];
     const devByVariable: Record.ReadonlyRecord<string, HyperdriveBindingOptions['dev'] | undefined> = devBindings ?? {};
-    const hasLocalBuckets = Record.some(app.env, (binding, variable) => WebApp.Binding.$is('Bucket')(binding) && devByVariable[variable]?.remote !== true);
     const workerEnv: NonNullable<WorkerConfig['env']> = worker.env ?? {};
-    const { variable: bindingVariable, binding: defaultBinding } = WebApp.workerAssets;
-    const conflictingEnv = Record.keys(workerEnv).find((variable) => variable === bindingVariable || variable === WebApp.environmentVariable || Object.hasOwn(app.env, variable));
-    if (conflictingEnv !== undefined) {
-        throw invalidEnv(conflictingEnv);
-    }
-    const [explicitBinding, extraBinding] = Record.keys(Record.filter(workerEnv, (entry) => entry !== false && entry?.type === 'assets'));
-    if (extraBinding !== undefined) {
-        throw invalidEnv(extraBinding);
-    }
-    if (explicitBinding === undefined && worker.assets !== undefined && Predicate.isObject(workerEnv[defaultBinding])) {
-        throw invalidEnv(defaultBinding);
-    }
-    const addAssets = explicitBinding === undefined && worker.assets !== undefined && !Object.hasOwn(workerEnv, defaultBinding);
-    const assetBinding = explicitBinding ?? (addAssets ? defaultBinding : undefined);
-    const appBindings = Record.map(app.env, (binding, variable) => {
-        const dev = devByVariable[variable];
-        const remoteDev = dev?.remote === undefined ? {} : { dev: { remote: dev.remote } };
-        return WebApp.Binding.$match(binding, {
-            Sqlite: () => bindings.d1({ name: app.resourceName('production', variable), ...remoteDev }),
-            Postgres: () => bindings.hyperdrive({ id: app.resourceName('production', variable), ...(dev === undefined || Object.keys(dev).length === 0 ? {} : { dev }) }),
-            Bucket: () =>
-                bindings.r2({
-                    name: app.resourceName('production', variable),
-                    dev: dev?.remote === true ? { remote: true } : { experimentalS3Credentials: { accessKeyId: name, secretAccessKey: name }, ...(dev?.remote === undefined ? {} : { remote: dev.remote }) },
-                }),
-            Kv: () => bindings.kv(remoteDev),
-            Secret: () => bindings.secret(),
-            Text: ({ value }) => bindings.text(value),
-            Json: ({ value }) => bindings.json(value),
-        });
-    });
-    const localSigning = hasLocalBuckets
+    const assetKeys = Record.keys(Record.filter(workerEnv, (entry) => entry !== false && entry?.type === 'assets'));
+    const addAssets = assetKeys.length === 0 && worker.assets !== undefined && !Record.has(workerEnv, WebApp.workerAssets.binding);
+    const assetBinding = assetKeys[0] ?? (addAssets ? WebApp.workerAssets.binding : undefined);
+    const localSigning: NonNullable<WorkerConfig['env']> = Record.some(app.env, (binding, variable) => WebApp.Binding.$is('Bucket')(binding) && devByVariable[variable]?.remote !== true)
         ? {
               AWS_ENDPOINT_URL_S3: bindings.text<string>(CorePaths.R2_S3),
               AWS_REGION: bindings.text<string>('auto'),
@@ -67,24 +33,43 @@ const cloudflareConfig = <
               AWS_SECRET_ACCESS_KEY: bindings.text<string>(name),
           }
         : {};
-    if (assetBinding !== undefined && (assetBinding === '' || assetBinding === WebApp.environmentVariable || Object.hasOwn(app.env, assetBinding) || Object.hasOwn(localSigning, assetBinding))) {
-        throw invalidEnv(assetBinding);
-    }
-    const assetBindings = assetBinding === undefined ? { [bindingVariable]: bindings.json(null) } : { ...(addAssets ? { [defaultBinding]: bindings.assets() } : {}), [bindingVariable]: bindings.text(assetBinding) };
-    return {
-        worker: {
-            ...worker,
-            name,
-            ...(compatibilityFlags === undefined ? {} : { compatibilityFlags }),
-            env: {
-                ...localSigning,
-                ...appBindings,
-                ...worker.env,
-                ...assetBindings,
-                [WebApp.environmentVariable]: bindings.text<keyof typeof WebApp.environments>('production'),
-            },
-        },
-    };
+    return Array.head([
+        ...Record.keys(workerEnv).filter((variable) => variable === WebApp.workerAssets.variable || variable === WebApp.environmentVariable || Record.has(app.env, variable) || (variable === WebApp.workerAssets.binding && assetKeys.length === 0 && worker.assets !== undefined && Predicate.isObject(workerEnv[variable]))),
+        ...Array.drop(assetKeys, 1),
+        ...Array.fromNullishOr(assetBinding).filter((binding) => binding === '' || Record.has(app.env, binding) || Record.has(localSigning, binding)),
+    ]).pipe(
+        Option.match({
+            onSome: (variable) => Result.fail(HostingError.of({ _tag: 'Invalid' }, `env.${variable}`)()),
+            onNone: () =>
+                Result.succeed({
+                    worker: {
+                        ...worker,
+                        name,
+                        ...(worker.compatibilityFlags === undefined && added.length === 0 ? {} : { compatibilityFlags: Array.dedupe([...flags, ...added]) }),
+                        env: {
+                            ...localSigning,
+                            ...Record.map(app.env, (binding, variable) => {
+                                const dev = devByVariable[variable];
+                                const configured = dev === undefined ? {} : { dev };
+                                return WebApp.Binding.$match(binding, {
+                                    Sqlite: () => bindings.d1({ name: app.resourceName('production', variable), ...configured }),
+                                    Postgres: () => bindings.hyperdrive({ id: app.resourceName('production', variable), ...configured }),
+                                    Bucket: () => bindings.r2({ name: app.resourceName('production', variable), dev: dev?.remote === true ? { remote: true } : { ...dev, experimentalS3Credentials: { accessKeyId: name, secretAccessKey: name } } }),
+                                    Kv: () => bindings.kv(configured),
+                                    Secret: () => bindings.secret(),
+                                    Text: ({ value }) => bindings.text(value),
+                                    Json: ({ value }) => bindings.json(value),
+                                });
+                            }),
+                            ...worker.env,
+                            ...(assetBinding === undefined ? { [WebApp.workerAssets.variable]: bindings.json(null) } : { ...(addAssets ? { [WebApp.workerAssets.binding]: bindings.assets() } : {}), [WebApp.workerAssets.variable]: bindings.text(assetBinding) }),
+                            [WebApp.environmentVariable]: bindings.text<keyof typeof WebApp.environments>('production'),
+                        },
+                    },
+                }),
+        }),
+        Result.getOrThrow,
+    );
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

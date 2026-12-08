@@ -42,8 +42,8 @@ const serve = Function.flow(
             Effect.gen(function* () {
                 const fibers = yield* FiberSet.make<unknown, never>();
                 return served.pipe(
-                    Layer.provide(Layer.succeed(mount.BackgroundTasks, { waitUntil: (effect) => FiberSet.run(fibers, effect.pipe(Effect.scoped, Effect.ignore({ log: 'Error' }))).pipe(Effect.asVoid) })),
-                    Layer.tap(() => Effect.addFinalizer(Function.constant(FiberSet.awaitEmpty(fibers).pipe(Effect.timeoutOption(options.gracefulShutdownTimeout ?? Duration.seconds(20)), Effect.asVoid)))),
+                    Layer.provide(Layer.succeed(mount.BackgroundTasks, { waitUntil: (effect) => effect.pipe(Effect.scoped, Effect.ignore({ log: 'Error' }), FiberSet.run(fibers), Effect.asVoid) })),
+                    Layer.tap(() => fibers.pipe(FiberSet.awaitEmpty, Effect.timeoutOption(options.gracefulShutdownTimeout ?? Duration.seconds(20)), Effect.asVoid, Function.constant, Effect.addFinalizer)),
                 );
             }),
         ).pipe(

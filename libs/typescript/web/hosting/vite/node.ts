@@ -1,7 +1,7 @@
 import { access } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Array, Effect, Function, Layer, Path, Predicate, Record, Struct } from 'effect';
+import { Array, Effect, Formatter, Function, Layer, Path, Predicate, Record, Struct } from 'effect';
 import { defaultClientConditions, defaultServerConditions, type Plugin, type Rolldown, type UserConfig } from 'vite';
 import { WebApp } from '#/app';
 import { HostingError } from '#/errors';
@@ -85,7 +85,7 @@ const nodeServer = (input: string | { readonly entry: string; readonly external?
             if (name !== WebApp.bundle.environment) {
                 return productionResolve;
             }
-            const nodeEnv = JSON.stringify(isProduction ? 'production' : 'development');
+            const nodeEnv = Formatter.formatJson(isProduction ? 'production' : 'development');
             const existingExternal = config.build?.rolldownOptions?.external;
             const addedExternal =
                 external !== undefined && external.length > 0
@@ -122,7 +122,7 @@ const nodeServer = (input: string | { readonly entry: string; readonly external?
                         handler() {
                             const entryPath = resolve(this.environment.config.root, entry);
                             return Promise.all(['@effect/platform-node/NodeRuntime', '@rasm/telemetry/node'].map((specifier) => this.resolve(specifier, entryPath).then((resolved) => resolved?.id ?? fileURLToPath(import.meta.resolve(specifier))))).then(([nodeRuntime, nodeTelemetry]) => ({
-                                code: `import { runMain } from ${JSON.stringify(nodeRuntime)};\nimport { NodeTelemetry } from ${JSON.stringify(nodeTelemetry)};\nimport served from ${JSON.stringify(entryPath)};\nrunMain(served, { teardown: NodeTelemetry.teardown });`,
+                                code: `import { runMain } from ${Formatter.formatJson(nodeRuntime)};\nimport { NodeTelemetry } from ${Formatter.formatJson(nodeTelemetry)};\nimport served from ${Formatter.formatJson(entryPath)};\nrunMain(served, { teardown: NodeTelemetry.teardown });`,
                                 moduleType: 'js' as const,
                                 description: `Node server entry wrapper for ${entry}`,
                             }));
