@@ -225,7 +225,7 @@ const component = OpenTui.component({
                               .value(offset)
                               .on('change', ({ value }) => Message.Scrolled({ start: Math.round(value) })),
                   ),
-        ];
+        ] as const;
         return Option.fromUndefinedOr(ground).pipe(
             Option.match({
                 onNone: () =>

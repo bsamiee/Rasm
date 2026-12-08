@@ -1,4 +1,5 @@
 import { OpenTui } from '@effect/ui-opentui';
+import { ColorScheme } from '@rasm/color/scheme';
 import { Effect, flow, Match, Option, pipe, Schema, Struct } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
 import { Command, Component, UiSchema } from 'effect/ui';
@@ -24,7 +25,7 @@ class Open extends Command.Service<Open>()('@rasm/tui/CommandPalette/Open', { ar
 
 const Picker = OpenTui.component({
     name: 'CommandPicker',
-    props: Schema.Struct({ items: Schema.Array(List.Item), ...Struct.pick(Palette.fields, ['placeholder', 'empty']) }),
+    props: Schema.Struct({ items: Schema.Array(List.Item), ground: ColorScheme.Ground, ...Struct.pick(Palette.fields, ['placeholder', 'empty']) }),
     model: Schema.Null,
     message: Event,
     events: Event,
@@ -34,7 +35,7 @@ const Picker = OpenTui.component({
     subscriptions: () => [KeyMap.subscribe([{ on: 'dismiss', message: Event.Dismissed() }])],
     view: (h) =>
         List(h, {
-            props: { items: AsyncResult.success(h.props.items), filter: Struct.pick(h.props, ['placeholder']), ...Struct.pick(h.props, ['empty']) },
+            props: { items: AsyncResult.success(h.props.items), filter: Struct.pick(h.props, ['placeholder']), ...Struct.pick(h.props, ['ground', 'empty']) },
             onEmit: List.Event.match({ Activated: ({ item }) => Event.Executed({ id: item.id }), Highlighted: () => undefined, Marked: () => undefined }),
         }),
 });
@@ -59,7 +60,7 @@ const open = Effect.fnUntraced(function* (palette: Palette) {
         frame: { title: palette.title },
         result: Schema.Option(Schema.String),
         content: Picker,
-        props: () => ({ items, ...Struct.pick(palette, ['placeholder', 'empty']) }),
+        props: ({ ground }) => ({ items, ground, ...Struct.pick(palette, ['placeholder', 'empty']) }),
         settle: Event.match({ Executed: ({ id }) => Option.some(Option.some(id)), Dismissed: () => Option.some(Option.none()) }),
     });
 });
