@@ -49,6 +49,7 @@ import { findImports } from 'nx/src/native';
 import { coerceToError } from 'nx/src/project-graph/error-types';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { hashMultiGlobWithWorkspaceContext, multiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
+import type { clean } from '#/executors/clean/executor';
 import type { releasePublish } from '#/executors/release-publish/executor';
 import type { upgrade } from '#/executors/upgrade/executor';
 import { paths } from '#/paths';
@@ -61,21 +62,7 @@ type TargetNames = Readonly<Partial<Record<`${string}TargetName`, string>>>;
 
 type MaybeAsync<A> = A | Promise<A> | Effect.Effect<A, Error | readonly Error[], runtime['Services']>;
 
-type CleanCommand = Array.NonEmptyReadonlyArray<string> | { readonly command: Array.NonEmptyReadonlyArray<string>; readonly cwd?: string; readonly env?: Record.ReadonlyRecord<string, string> };
-
-interface CleanContribution {
-    readonly commands?: readonly CleanCommand[];
-    readonly cwd?: string;
-    readonly folders?: readonly { readonly variable: string; readonly home?: string }[];
-    readonly patterns?: readonly string[];
-    readonly cacheCommands?: readonly CleanCommand[];
-    readonly cacheFolders?: readonly { readonly variable: string; readonly home?: string }[];
-    readonly cachePatterns?: readonly string[];
-    readonly configurations?: TargetConfiguration['configurations'];
-    readonly dependsOn?: TargetConfiguration['dependsOn'];
-    readonly parallelism?: boolean;
-    readonly metadata?: TargetConfiguration['metadata'];
-}
+type CleanContribution = Omit<(typeof clean)['options']['Encoded'], 'cache' | 'dryRun'> & { readonly [Field in (typeof CLEAN_TARGET_FIELDS)[number]]?: TargetConfiguration[Field] | undefined };
 
 type TargetRow = ({ readonly name: string; readonly verb?: never; readonly tool?: never } | { readonly name?: never; readonly verb: string; readonly tool?: string }) & {
     readonly target: TargetConfiguration;
@@ -143,6 +130,7 @@ const TOOL_SEPARATOR = '--';
 const PROJECT_MANIFESTS = ['project.json', 'package.json'] as const;
 const SPREAD_OPTION_KEYS = new Set(['commands', 'directories', 'folders', 'patterns', 'cacheCommands', 'cacheFolders', 'cachePatterns']);
 const PLATFORM_INPUT = { runtime: 'node -p process.platform+process.arch' } as const;
+const CLEAN_TARGET_FIELDS = ['configurations', 'dependsOn', 'parallelism', 'metadata'] as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -547,7 +535,7 @@ const createPlugin = <Options, Encoded>(
                             const cacheBase = Predicate.isObject(cleaned.configurations?.['cache']) ? cleaned.configurations['cache'] : undefined;
                             const cacheConfig = cacheExtras || cacheBase !== undefined ? { ...(cacheExtras && { cache: true }), ...cacheBase } : undefined;
                             const configurations = cleaned.configurations !== undefined || cacheConfig !== undefined ? { ...cleaned.configurations, ...(cacheConfig !== undefined && { cache: cacheConfig }) } : undefined;
-                            const cleanOptions = Struct.pick(cleaned, ['commands', 'cwd', 'folders', 'patterns', 'cacheCommands', 'cacheFolders', 'cachePatterns']);
+                            const cleanOptions = Struct.omit(cleaned, CLEAN_TARGET_FIELDS);
                             const combined = Record.union(
                                 declared,
                                 {
