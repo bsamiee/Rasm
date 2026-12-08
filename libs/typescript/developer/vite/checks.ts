@@ -1,46 +1,18 @@
 import { dirname, relative, resolve } from 'node:path';
-import { Array, Function, Match, Option, Predicate, Record } from 'effect';
-import { normalizePath, type Plugin, searchForWorkspaceRoot } from 'vite';
+import { Array, Function, Match, Predicate, String } from 'effect';
+import { normalizePath, type Plugin, type Rolldown, searchForWorkspaceRoot } from 'vite';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [CONSTANTS] -----------------------------------------------------------------------
 
-const local = (ids: readonly string[]) => Array.isReadonlyArrayNonEmpty(ids) && ids.every((id) => !/(?:^|[\\/])node_modules(?:[\\/]|$)/u.test(id));
-const REFUSED: Record.ReadonlyRecord<string, (ids: readonly string[]) => boolean> = {
-    CANNOT_CALL_NAMESPACE: Function.constTrue,
-    CIRCULAR_DEPENDENCY: local,
-    COMMONJS_VARIABLE_IN_ESM: Function.constTrue,
-    CONFIGURATION_FIELD_CONFLICT: Function.constTrue,
-    COULD_NOT_CLEAN_DIRECTORY: Function.constTrue,
-    DEPRECATED_IMPORT_ASSERTION: Function.constTrue,
-    DROPPED_IMPORT_ATTRIBUTE: Function.constTrue,
-    DUPLICATE_SHEBANG: Function.constTrue,
-    EMPTY_IMPORT_META: Function.constTrue,
-    EVAL: local,
-    FILE_NAME_CONFLICT: Function.constTrue,
-    IMPORT_IS_UNDEFINED: Function.constTrue,
-    INEFFECTIVE_DYNAMIC_IMPORT: local,
-    INVALID_ANNOTATION: Function.constTrue,
-    INVALID_IMPORT_ATTRIBUTE: Function.constTrue,
-    MISSING_GLOBAL_NAME: Function.constTrue,
-    MISSING_NAME_OPTION_FOR_IIFE_EXPORT: Function.constTrue,
-    MIXED_EXPORTS: Function.constTrue,
-    MODULE_LEVEL_DIRECTIVE: local,
-    NAMESPACE_CONFLICT: Function.constTrue,
-    PREFER_BUILTIN_FEATURE: Function.constTrue,
-    SHIMMED_EXPORT: Function.constTrue,
-    SOURCEMAP_BROKEN: Function.constTrue,
-    TOLERATED_TRANSFORM: Function.constTrue,
-    UNRESOLVED_ENTRY: Function.constTrue,
-    UNRESOLVED_IMPORT: Function.constTrue,
-    UNSUPPORTED_TSCONFIG_OPTION: Function.constTrue,
-};
+const NODE_MODULES = /(?:^|[\\/])node_modules(?:[\\/]|$)/u;
+const LOCAL_CODES: ReadonlySet<Rolldown.RolldownLog['code']> = new Set(['CIRCULAR_DEPENDENCY', 'EVAL', 'MODULE_LEVEL_DIRECTIVE']);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const checks = (): Plugin => ({
     name: '@rasm/vite/checks',
     sharedDuringBuild: true,
-    config: () => ({ build: { rolldownOptions: { checks: { circularDependency: true }, experimental: { lazyBarrel: true, importAttributes: true } } } }),
+    config: () => ({ build: { rolldownOptions: { checks: { circularDependency: true, bundlerTimings: false }, experimental: { lazyBarrel: true, importAttributes: true } } } }),
     outputOptions(options) {
         return Match.value(options.sourcemap).pipe(
             Match.when('hidden', () => this.error(`unsupported sourcemap hidden in the ${this.environment.name} environment`)),
@@ -53,18 +25,19 @@ const checks = (): Plugin => ({
         );
     },
     onLog(level, log) {
-        return Option.fromUndefinedOr(log.code).pipe(
-            Option.filter(() => level === 'warn'),
-            Option.flatMap((code) => Record.get(REFUSED, code)),
-            Option.match({ onNone: () => null, onSome: (refuses) => refuses([...Array.fromNullishOr(log.id), ...(log.ids ?? [])]) && this.error(log) }),
+        const modules = [...Array.fromNullishOr(log.id), ...(log.ids ?? [])];
+        return Match.value({ level, dependency: LOCAL_CODES.has(log.code) && Array.isReadonlyArrayNonEmpty(modules) && modules.every((id) => NODE_MODULES.test(id)) }).pipe(
+            Match.not({ level: 'warn' }, Function.constNull),
+            Match.when({ dependency: true }, Function.constFalse),
+            Match.orElse(() => this.error(log)),
         );
     },
     resolveId: {
         order: 'pre',
         filter: { id: /^#[^?]+\?.+/u },
         handler(source, importer, options) {
-            const query = source.indexOf('?');
-            return this.resolve(source.slice(0, query), importer, { ...options, skipSelf: true }).then((resolved) => (resolved?.external === false ? { ...resolved, id: `${resolved.id}${resolved.id.includes('?') ? '&' : '?'}${source.slice(query + 1)}` } : resolved));
+            const [path, ...query] = String.split(source, '?');
+            return this.resolve(path, importer, { ...options, skipSelf: true }).then((resolved) => (resolved?.external === false ? { ...resolved, id: `${resolved.id}${resolved.id.includes('?') ? '&' : '?'}${query.join('?')}` } : resolved));
         },
     },
 });

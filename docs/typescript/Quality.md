@@ -89,8 +89,9 @@ Stylelint `18.2.0` (`.config/stylelint.config.ts`) enforces strict CSS standards
 
 Vite `8.4.1` and Rolldown `1.4.0` bundling rules:
 - CSS uses Vite's default PostCSS transformer with Lightning CSS minification; `css.transformer: 'lightningcss'` crashes on `pdfjs-dist` CSS
-- `@rasm/vite/checks` enables `rolldownOptions.checks.circularDependency: true` and `experimental: { lazyBarrel: true, importAttributes: true }`
-- `@rasm/vite/checks` fails broken warnings (`UNRESOLVED_IMPORT`, `SOURCEMAP_BROKEN`), local cycles, `INEFFECTIVE_DYNAMIC_IMPORT`, `hidden` maps
+- `@rasm/vite/checks` enables `rolldownOptions.checks.circularDependency` and `experimental: { lazyBarrel: true, importAttributes: true }`
+- `@rasm/vite/checks` turns off `checks.bundlerTimings`, a wall-clock share of plugin hooks that varies with machine load and names no defect
+- `@rasm/vite/checks` fails the build on every Rolldown warning and `hidden` maps, dropping cycle, `EVAL`, and directive warnings in `node_modules`
 - `@rasm/vite/checks` resolves Vite-queried `#/` internal specifiers (`#/style.css?inline`)
 
 ## [05]-[HTML_AND_ACCESSIBILITY]

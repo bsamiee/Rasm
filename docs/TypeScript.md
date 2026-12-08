@@ -113,13 +113,13 @@ Program layout rules:
 
 tsconfig layout:
 
-| [INDEX] | [FILE]                    | [HOLDS]                                                                                               |
-| :-----: | :------------------------ | :---------------------------------------------------------------------------------------------------- |
-|  [01]   | Root `tsconfig.base.json` | Every shared compiler option, no `include`, no `files`                                                |
-|  [02]   | Root `tsconfig.json`      | `extends` base, `"include": []`, `references` to each project                                         |
-|  [03]   | Package `tsconfig.json`   | `extends` base, `references`, runtime `types` and `lib`                                               |
-|  [04]   | Root `tsconfig.node.json` | `noEmit: true` over root `vitest.config.ts` and `.config/stylelint.config.ts`, `references` support   |
-|  [05]   | UXP `tsconfig.base.json`  | `extends` root base, UXP `lib`, `module`, and `types`, in `@rasm/uxp`                                 |
+| [INDEX] | [FILE]                    | [HOLDS]                                                                                                  |
+| :-----: | :------------------------ | :------------------------------------------------------------------------------------------------------- |
+|  [01]   | Root `tsconfig.base.json` | Every shared compiler option, no `include`, no `files`                                                   |
+|  [02]   | Root `tsconfig.json`      | `extends` base, `"include": []`, `references` to each project                                            |
+|  [03]   | Package `tsconfig.json`   | `extends` base, `references`, runtime `types` and `lib`                                                  |
+|  [04]   | Root `tsconfig.node.json` | `noEmit: true` over root `vitest.config.ts` and `.config/stylelint.config.ts`, `references` support      |
+|  [05]   | UXP `tsconfig.base.json`  | `extends` root base, UXP `lib`, `module`, and `types`, in `@rasm/uxp`                                    |
 |  [06]   | Hook `tsconfig.base.json` | `extends` root base, `module`, and Claude Code engine declarations in `files`, in `@rasm/claude-harness` |
 
 Written compiler options:
@@ -209,7 +209,7 @@ Build and check strategy by product kind:
 Emit, bundling, and single executables:
 - Libraries publish ES modules alone via `tsc` into `dist/`, preserving `#/` specifiers rewritten through `publishConfig.imports` and `exports`
 - `files` allowlists `dist/**/*.js` and `dist/**/*.d.ts` so source maps, `.ts`, tests, and `*.tsbuildinfo` stay out of tarballs
-- Apps and CLIs bundle with Vite 8 (Rolldown and Oxc); `@rasm/vite/checks` refuses broken warnings, local cycles, and `hidden` sourcemaps
+- Apps and CLIs bundle with Vite 8 (Rolldown and Oxc), listing `@rasm/vite/checks` first among their plugins
 - Server and CLI bundles inline `devDependencies` (`noExternal: true`), disable mangling (`mangle: false`), and emit external source maps
 - `@rasm/telemetry` reads external source maps lazily on first error, leaving `--enable-source-maps` off
 - `@rasm/vite/single-executable` enables Node compile caches under `NODE_COMPILE_CACHE` and runs `strip -x` on macOS before `codesign`
