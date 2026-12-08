@@ -45,7 +45,7 @@ type RouteRequirements<Rpcs extends Rpc.Any, RD = never, EI = never, RAuth = nev
 
 const SUPERSEDED = new Socket.CloseEvent(4000, 'superseded by newer peer of its key');
 const GOING_AWAY = new Socket.CloseEvent(1001, 'server shutting down');
-const CLOSED = new Socket.CloseEvent(1000);
+const CLOSED = new Socket.CloseEvent();
 const REQUESTS = 'requests';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
