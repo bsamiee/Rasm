@@ -2,13 +2,13 @@ import { Unmatched } from '@rasm/search/errors';
 import { Query } from '@rasm/search/query';
 import { Array, Cache, Context, Data, Duration, Effect, Equal, Exit, Function, Hash, Layer, Number, Option, Order, Record, Schema, SchemaGetter, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
-import { AxisFlags, Font, Variation } from 'harfbuzzjs';
+import { AxisFlags, type BaselineTag, type Direction, Font, StyleTag, Variation } from 'harfbuzzjs';
 import { woff2Decode, woffDecode } from 'woff-lib/decode';
 import { TypographyError } from '#/errors';
-import { Color } from '#/font/color';
 import { Layout } from '#/font/layout';
 import { Metrics } from '#/font/metrics';
 import { Names } from '#/font/names';
+import { Palettes } from '#/font/palettes';
 import { Tables } from '#/font/tables';
 import { Tag } from '#/font/tag';
 
@@ -19,7 +19,6 @@ const IDENTITY = ['digest', 'selection', 'instance'] as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Outlines = Schema.Literals(['glyf', 'CFF ', 'CFF2']);
 class Source extends Schema.Opaque<Source>()(Schema.Struct({ data: Schema.Uint8Array, postscriptName: Schema.OptionFromOptionalKey(Schema.String).pipe(Schema.withConstructorDefault(Effect.succeedNone)) })) {}
 class Instance extends Schema.Opaque<Instance>()(
     Schema.Struct({
@@ -39,13 +38,15 @@ class Identity extends Data.Class<{ readonly digest: string; readonly selection:
 class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')({
     ...Record.map(Struct.omit(Names.ids, ['prefix']), () => Schema.OptionFromOptionalKey(Schema.String)),
     ...Struct.Record(['unitsPerEm', 'glyphCount', 'codePoints'], Schema.Int),
-    outlines: Schema.OptionFromOptionalKey(Outlines),
-    embedding: Schema.OptionFromOptionalKey(Schema.Struct({ permission: Schema.Literals(['installable', 'editable', 'preview', 'restricted']), subsetting: Schema.Boolean, outlines: Schema.Boolean })),
-    ...Struct.Record(['weight', 'width'], Schema.OptionFromOptionalKey(Schema.Int)),
+    outlines: Schema.OptionFromOptionalKey(Tables.Outlines),
+    embedding: Schema.OptionFromOptionalKey(Tables.Embedding),
+    ...Struct.Record(['weight', 'width'], Schema.Finite),
     monospace: Schema.Boolean,
     metrics: Metrics,
     layout: Layout,
-    color: Color,
+    palettes: Palettes,
+    languages: Tables.Languages,
+    stat: Schema.Array(Tables.AxisValue.mapFields((fields) => ({ ...Struct.omit(fields, ['nameId']), name: Schema.String }))),
     axes: Schema.Array(Schema.Struct({ tag: Schema.String, name: Schema.OptionFromOptionalKey(Schema.String), ...Struct.Record(['min', 'default', 'max', 'value'], Schema.Finite), hidden: Schema.Boolean })),
     namedInstances: Schema.Array(Schema.Struct({ ...Struct.Record(['style', 'postscriptName'], Schema.OptionFromOptionalKey(Schema.String)), variations: Schema.Record(Schema.String, Schema.Finite) })),
     extenders: Schema.Record(Schema.String, Schema.Array(Schema.Int)),
@@ -64,19 +65,18 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
             onNone: () => Effect.succeed(data),
             onSome: (decode) => Effect.tryPromise({ try: () => decode(data), catch: TypographyError.unreadable(subject) }),
         });
-        const members = yield* Effect.forEach(yield* Tables.members(sfnt, subject), ({ reader, index, handle }) =>
-            Effect.map(Tables.instances(reader, subject), (instances) => {
+        const members = yield* Effect.forEach(yield* Tables.members(sfnt, subject), (handle, index) =>
+            Effect.map(Tables.instances(handle), (instances) => {
                 const names = Names.of(handle);
                 const axisInfos = Array.sortWith(Record.values(handle.getAxisInfos()), Struct.get('axisIndex'), Order.Number);
                 const postscriptName = names.find('postscriptName');
                 return {
                     index,
-                    reader,
                     handle,
                     names,
                     axisInfos,
                     base: { names: { postscriptName, fullName: names.find('fullName'), style: names.find('style') }, keys: Option.toArray(postscriptName), variations: Record.fromIterableWith(axisInfos, ({ tag, default: fallback }) => [tag, fallback]) },
-                    namedInstances: instances.map((record) => ({ ...names.namedInstance(record), variations: Record.fromEntries(Array.zip(axisInfos.map(Struct.get('tag')), record.coord)) })),
+                    namedInstances: instances.map((record) => ({ ...names.namedInstance(record), variations: Record.fromEntries(Array.zip(axisInfos.map(Struct.get('tag')), record.coordinates)) })),
                 };
             }),
         );
@@ -96,7 +96,7 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
                     Effect.fromOption(() => Unmatched.of({ subject: 'face or instance', query: selection, candidates: Array.getSomes(rows.map((row) => row.names.postscriptName)) })),
                 ),
         });
-        const tables = yield* Tables.of(member.reader, subject);
+        const tables = yield* Tables.of(member.handle, subject);
         const requested = { ...variations, ...Record.fromEntries(Array.zip(member.axisInfos.map(Struct.get('tag')), instance.coordinates)), ...instance.variations, ...Record.getSomes({ opsz: instance.size }) };
         const axes = member.axisInfos.map(({ tag, nameId, flags, min, default: fallback, max }) => ({
             tag,
@@ -125,22 +125,25 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
             family: member.names.find('family'),
             version: member.names.find('version'),
             unitsPerEm: member.handle.upem,
-            glyphCount: tables.numGlyphs,
+            glyphCount: member.handle.glyphCount(),
             codePoints: member.handle.collectUnicodes().length,
-            outlines: Array.findFirst(Outlines.literals, (tag) => Option.exists(Record.get(tables.directory.tables, tag), ({ length }) => length > 0)),
-            embedding: Option.map(tables['OS/2'], ({ fsType: { noEmbedding, viewOnly, editable, noSubsetting, bitmapOnly } }) => ({
-                permission: Option.match(Record.findFirst({ editable, preview: viewOnly, restricted: noEmbedding }, Function.identity), { onNone: () => 'installable' as const, onSome: ([permission]) => permission }),
-                subsetting: !noSubsetting,
-                outlines: !bitmapOnly,
-            })),
-            ...Record.map({ weight: 'usWeightClass', width: 'usWidthClass' } as const, (field) => Option.map(tables['OS/2'], Struct.get(field))),
-            monospace: tables.post.isFixedPitch,
-            metrics: Metrics.of({ font, tables, axes }),
-            layout: yield* Layout.of(member.handle, member.names, tables),
-            color: Color.of(member.handle, member.names),
+            outlines: tables.outlines,
+            embedding: tables.fsType,
+            ...Record.map({ weight: StyleTag.WEIGHT, width: StyleTag.WIDTH }, (tag) => font.style(tag)),
+            monospace: tables.fixedPitch,
+            metrics: Metrics.of({ font, tables }),
+            layout: Layout.of(member.handle, member.names, tables),
+            palettes: Palettes.of(member.handle, member.names),
+            languages: tables.languages,
+            stat: tables.axisValues.flatMap(({ values, nameId, elidable }) =>
+                member.names.findById(nameId).pipe(
+                    Option.map((name) => ({ values, name, elidable })),
+                    Option.toArray,
+                ),
+            ),
             axes,
             namedInstances: member.namedInstances.map((row) => ({ style: row.names.style, postscriptName: row.names.postscriptName, variations: row.variations })),
-            extenders: Record.fromIterableWith(tables.JSTF.scriptList, ({ tag, script }) => [tag, Option.getOrElse(script.extenderGlyphs, Array.empty<number>)]),
+            extenders: tables.extenders,
             font,
         });
     });
@@ -167,6 +170,13 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
     }
     height(codePoint: number) {
         return Option.flatMap(this.glyph(codePoint), (glyph) => Option.map(Option.fromUndefinedOr(this.font.glyphExtents(glyph)), ({ yBearing }) => this.em(yBearing)));
+    }
+    colorFormats() {
+        const { face } = this.font;
+        return { layers: face.hasColorLayers(), paint: face.hasColorPaint(), png: face.hasColorPng(), svg: face.hasColorSvg() };
+    }
+    baseline(tag: BaselineTag, { script, language, direction }: { readonly script: string; readonly language: Option.Option<string>; readonly direction: Direction }) {
+        return this.em(this.font.baseline(tag, direction, script, Option.getOrUndefined(language)));
     }
     sizeRatio(other: Face, metric: { readonly [K in keyof Metrics]: Metrics[K] extends Option.Option<number> ? K : never }[keyof Metrics], codePoint: number) {
         return Option.map(Option.all([this.height(codePoint), Option.filter(other.metrics[metric], Number.isGreaterThan(0))]), ([own, matched]) => own / matched);

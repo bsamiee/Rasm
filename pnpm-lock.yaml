@@ -489,9 +489,6 @@ catalogs:
     flo-mat:
       specifier: 5.0.7
       version: 5.0.7
-    fontkit:
-      specifier: 3.0.0
-      version: 3.0.0
     harfbuzzjs:
       specifier: workspace:@rasm/harfbuzz@*
       version: workspace:@rasm/harfbuzz@*
@@ -1797,6 +1794,9 @@ importers:
 
   libs/typescript/graphics/typography:
     dependencies:
+      '@rasm/color':
+        specifier: workspace:*
+        version: link:../color
       '@rasm/format':
         specifier: workspace:*
         version: link:../../data/format
@@ -1806,9 +1806,6 @@ importers:
       flo-bezier3:
         specifier: 'catalog:'
         version: 10.0.1(patch_hash=49e23c3a13ed375e43377dcb0f3c20bd0ca78337511da64593cbc5d3dcd6f08f)
-      fontkit:
-        specifier: 'catalog:'
-        version: 3.0.0
       harfbuzzjs:
         specifier: 'catalog:'
         version: link:../harfbuzz
@@ -9310,9 +9307,6 @@ packages:
     resolution: {integrity: sha512-cUUWFydSRbf9NltbIcuZHJ+4SvyXb8DvEMiCV/0jEuoDYpP6OE/gpvt4tFg8C48aDZyAOHwo3usZVe1EaYEv8w==}
     engines: {node: '>=12'}
 
-  brotli@2.1.0:
-    resolution: {integrity: sha512-4KAtOr4Z3jaIQlXy9AeuaVz1vPWTyZ6eiQYu4SsSz6VcUsV6Epz6kA3Vf7eTGTaspaqlnQLBqvkozKP5WyQMZQ==}
-
   browserslist@4.29.6:
     resolution: {integrity: sha512-CmVVIQ3RVc5HxYEc9X84GvxK/C8C1wH8TlKAiO7uTxF8PDwt7r8t9Qk3J9NkMOVzX5O/HbLv3yzxZg9HPrnI9w==}
     engines: {node: ^6 || ^7 || ^8 || ^9 || ^10 || ^11 || ^12 || >=13.7}
@@ -9625,9 +9619,6 @@ packages:
     resolution: {integrity: sha512-epZuWb/6Q62L+nDHJc/hQAqf8pylsqgk3BpZXVBx1CDnr3nkrVNn73Uu1rXcFzkNcc+hkP3whuOg7JZYaQB65Q==}
     engines: {node: '>= 16.0.0'}
     hasBin: true
-
-  dfa@2.0.0:
-    resolution: {integrity: sha512-4Z/ig4JY/6CyXaPvkjuJu7q5+6SikugixA/1wf/52A9Z+WOJr8NFKd60pv6KCwsdVdDmCCE3JrGwPFYxNcw8xw==}
 
   dfx@1.1.2:
     resolution: {integrity: sha512-Wb9NxAVsh+Kf9AjlNs/wdU9T+nQnilEawXwovQ90Pwjmrz8/5BGIkLMDtdY83O+JDLojcf6Igbcsv7VK59exCw==}
@@ -9996,9 +9987,6 @@ packages:
     peerDependenciesMeta:
       debug:
         optional: true
-
-  fontkit@3.0.0:
-    resolution: {integrity: sha512-sjSkmtEw6RYJcvEbd+LHHLp2HFDaXdAia2RTbaGcBu/5QaDhxz35249eH9G07E0PzrtlkPF9FYXHF6YXxcAa1w==}
 
   for-each@0.3.5:
     resolution: {integrity: sha512-dKx12eRCVIzqCxFGplyFKJMPvLEWgmNtUrpTiJIR5u97zEhRG8ySrtboPHZXx7daLxQVrl643cTzbab2tkQjxg==}
@@ -11271,9 +11259,6 @@ packages:
     resolution: {integrity: sha512-l+sSefzHpj5qimhFSE5a8nufZYAM3sBSVMAPtYkmC+4EH2anSGaEMXSD0izRQbu9nfyQ9y5JrVmp7E8oZrUjvA==}
     engines: {node: '>=8'}
 
-  restructure@3.0.2:
-    resolution: {integrity: sha512-gSfoiOEA0VPE6Tukkrr7I0RBdE0s7H1eFCDBk05l1KIQT1UIKNc5JZy6jdyW6eYH3aR3g5b3PuL77rq0hvwtAw==}
-
   resvg-napi-android-arm-eabi@0.15.1:
     resolution: {integrity: sha512-9m/t7BRvdSoy9v+VIUU12DQSle60w97g4WS6vVuEHXdNiVuH0gekUlLuF3WZnofHzo3NtFLbo8R2ZVq/aTxQ/Q==}
     engines: {node: '>= 20.3'}
@@ -11930,16 +11915,9 @@ packages:
     resolution: {integrity: sha512-JQ84qTuMg4nVkx8ga4A16a1epI9H6uTXAknqxkGF/aFfRLw1xC/Bp24HNLaZhHSkWd3+84t8iXnp1J0kYcZHhg==}
     engines: {node: '>=4'}
 
-  unicode-properties@2.0.2:
-    resolution: {integrity: sha512-7MWOxBC6aT/+xeMKjdnp3GEuAMLmu0uRGD3jAN3PrGnjKynnellVkvQ6OYdeSIBwSdo67+zvgs1//7Qenb9iSA==}
-
   unicode-property-aliases-ecmascript@2.2.0:
     resolution: {integrity: sha512-hpbDzxUY9BFwX+UeBnxv3Sh1q7HFxj48DTmXchNgRa46lO8uj3/1iEn3MiNUYTg1g9ctIqXCCERn8gYZhHC5lQ==}
     engines: {node: '>=4'}
-
-  unicode-trie@3.0.0:
-    resolution: {integrity: sha512-Cy+7EIpopVQ7ZCVZ8dFo1fmTk1lHMNxY62SeEhxsVEmISZEryEGgKSLzz6z6pquJXXopamfpi2AzsDCJ7KmAOA==}
-    engines: {node: '>=20.17.0'}
 
   unicorn-magic@0.3.0:
     resolution: {integrity: sha512-+QBBXBCvifc56fsbuxZQ6Sic3wqqc3WWaqxs58gvJrcOuN83HGTCwz3oS5phzU9LthRNE9VrJCFCLUgHeeFnfA==}
@@ -16587,10 +16565,6 @@ snapshots:
 
   brotli-lib@0.1.1: {}
 
-  brotli@2.1.0:
-    dependencies:
-      base64-js: 1.5.1
-
   browserslist@4.29.6:
     dependencies:
       baseline-browser-mapping: 2.11.38
@@ -16885,8 +16859,6 @@ snapshots:
   detect-port@2.1.0:
     dependencies:
       address: 2.0.3
-
-  dfa@2.0.0: {}
 
   dfx@1.1.2(effect@4.2.1(patch_hash=a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2)):
     dependencies:
@@ -17307,15 +17279,6 @@ snapshots:
   follow-redirects@1.16.3(debug@4.4.3(supports-color@10.2.2)):
     optionalDependencies:
       debug: 4.4.3(supports-color@10.2.2)
-
-  fontkit@3.0.0:
-    dependencies:
-      brotli: 2.1.0
-      dfa: 2.0.0
-      fflate: 0.8.3
-      restructure: 3.0.2
-      unicode-properties: 2.0.2
-      unicode-trie: 3.0.0
 
   for-each@0.3.5:
     dependencies:
@@ -18709,8 +18672,6 @@ snapshots:
       onetime: 5.1.2
       signal-exit: 3.0.7
 
-  restructure@3.0.2: {}
-
   resvg-napi-android-arm-eabi@0.15.1:
     optional: true
 
@@ -19442,15 +19403,7 @@ snapshots:
 
   unicode-match-property-value-ecmascript@2.2.1: {}
 
-  unicode-properties@2.0.2:
-    dependencies:
-      unicode-trie: 3.0.0
-
   unicode-property-aliases-ecmascript@2.2.0: {}
-
-  unicode-trie@3.0.0:
-    dependencies:
-      fflate: 0.8.3
 
   unicorn-magic@0.3.0: {}
 

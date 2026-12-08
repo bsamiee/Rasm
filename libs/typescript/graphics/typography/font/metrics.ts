@@ -1,6 +1,6 @@
-import { Array, Option, Predicate, Record, Schema, Struct } from 'effect';
-import { type Font, MetricsTag } from 'harfbuzzjs';
-import type { Face } from '#/font/face';
+import { Option, Predicate, Record, Schema, Struct } from 'effect';
+import type { Font } from 'harfbuzzjs';
+import { MetricsTag, StyleTag } from 'harfbuzzjs/constants';
 import type { Tables } from '#/font/tables';
 import type { ShapedText } from '#/shaping/shaped-text';
 
@@ -17,7 +17,7 @@ class Metrics extends Schema.Class<Metrics, { readonly brand: unique symbol }>('
     bounds: Schema.Struct(Struct.Record(['minX', 'minY', 'maxX', 'maxY'], Schema.Finite)),
     italicAngle: Schema.Finite,
 }) {
-    static readonly of = ({ font, tables, axes }: { readonly font: Font; readonly tables: Tables; readonly axes: Face['axes'] }) => {
+    static readonly of = ({ font, tables }: { readonly font: Font; readonly tables: Pick<Tables, 'bounds'> }) => {
         const em = (units: number) => units / font.face.upem;
         const metric = (tag: MetricsTag) => Option.map(Option.fromUndefinedOr(font.getMetricPosition(tag)), em);
         const drawn = Option.filter(({ thickness }: Stroke) => thickness !== 0);
@@ -30,15 +30,12 @@ class Metrics extends Schema.Class<Metrics, { readonly brand: unique symbol }>('
                 vertical: Option.all({ ascender: metric(MetricsTag.VERTICAL_ASCENDER), descender: metric(MetricsTag.VERTICAL_DESCENDER), lineGap: metric(MetricsTag.VERTICAL_LINE_GAP) }),
             },
             ...Record.map({ xHeight: MetricsTag.X_HEIGHT, capHeight: MetricsTag.CAP_HEIGHT }, (tag) => Option.filter(metric(tag), Predicate.isTruthy)),
-            underline: Option.orElse(stroke([MetricsTag.UNDERLINE_OFFSET, MetricsTag.UNDERLINE_SIZE]), () => Option.map(tables['CFF '], ({ topDict: { UnderlinePosition, UnderlineThickness, FontMatrix } }) => ({ position: UnderlinePosition * FontMatrix[3], thickness: UnderlineThickness * FontMatrix[3] })).pipe(drawn)),
+            underline: stroke([MetricsTag.UNDERLINE_OFFSET, MetricsTag.UNDERLINE_SIZE]),
             strikeout: stroke([MetricsTag.STRIKEOUT_OFFSET, MetricsTag.STRIKEOUT_SIZE]),
             superscript: shift('SUPERSCRIPT'),
             subscript: shift('SUBSCRIPT'),
-            bounds: Record.map(Struct.renameKeys(tables.head, { xMin: 'minX', yMin: 'minY', xMax: 'maxX', yMax: 'maxY' }), em),
-            italicAngle: Option.match(
-                Array.findFirst(axes, ({ tag }) => tag === 'slnt'),
-                { onNone: () => tables.post.italicAngle, onSome: Struct.get('value') },
-            ),
+            bounds: Record.map(tables.bounds, em),
+            italicAngle: font.style(StyleTag.SLANT_ANGLE),
         });
     };
 

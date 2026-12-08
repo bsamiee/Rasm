@@ -24,6 +24,7 @@
         "./font/metrics": "./font/metrics.ts",
         "./font/fallback": "./font/fallback.ts",
         "./font/character-sets": "./font/character-sets.ts",
+        "./font/palettes": "./font/palettes.ts",
         "./style/character": "./style/character.ts",
         "./style/paragraph": "./style/paragraph.ts",
         "./text/style": "./text/style.ts",
@@ -51,6 +52,7 @@
             "./font/metrics": "./dist/font/metrics.js",
             "./font/fallback": "./dist/font/fallback.js",
             "./font/character-sets": "./dist/font/character-sets.js",
+            "./font/palettes": "./dist/font/palettes.js",
             "./style/character": "./dist/style/character.js",
             "./style/paragraph": "./dist/style/paragraph.js",
             "./text/style": "./dist/text/style.js",
@@ -70,10 +72,10 @@
         "access": "public"
     },
     "dependencies": {
+        "@rasm/color": "workspace:*",
         "@rasm/format": "workspace:*",
         "@rasm/search": "workspace:*",
         "flo-bezier3": "catalog:",
-        "fontkit": "catalog:",
         "harfbuzzjs": "catalog:",
         "icu": "catalog:",
         "justif": "catalog:",
