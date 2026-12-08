@@ -17,6 +17,7 @@ Extensions sit in `products/apps/chrome/<name>/`, each file stating one part of 
 Extension code shares `@rasm/web-extension`:
 - `ContentUi` draws content-script UI as a manual popover in a shadow root, restores page focus on close, and releases itself once the page drops it
 - `Zoom.forward` in the service worker and `Zoom.follow` in the content UI hold that UI at Chrome's own size under page zoom
+- The surface carries the page zoom as `--page-zoom` and an incognito window as `data-incognito`, which `ContentUi`'s base sheet reads for `zoom` and `color-scheme`
 - `localize` sets `lang` and `dir` from the extension's UI language and fills `data-message` elements from `_locales`
 
 Suites sit in `tests/products/apps/chrome/<name>/`, and `*.media.ts` files of a suite write store images:

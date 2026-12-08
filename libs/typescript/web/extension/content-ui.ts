@@ -46,12 +46,14 @@ const open = <K extends keyof HTMLElementTagNameMap>({ tag, surface, mode, css, 
                 MutableRef.set(restore, focused());
             }
         };
-        const sheet = new CSSStyleSheet();
-        sheet.replaceSync(css);
-        root.adoptedStyleSheets = [sheet];
+        root.adoptedStyleSheets = [':host > [popover] { zoom: calc(1 / var(--page-zoom)); color-scheme: light dark; &[data-incognito] { color-scheme: dark; } }', css].map((text) => {
+            const sheet = new CSSStyleSheet();
+            sheet.replaceSync(text);
+            return sheet;
+        });
         host.style.setProperty('all', 'initial', 'important');
-        host.style.setProperty('color-scheme', browser.extension.inIncognitoContext ? 'dark' : 'light dark', 'important');
         Object.assign(element, { popover: 'manual' } satisfies Partial<HTMLElement>);
+        element.toggleAttribute('data-incognito', browser.extension.inIncognitoContext);
         localize(element);
         Zoom.follow(element, zoom, signal);
         document.addEventListener('focusin', refresh, { capture: true, signal });
