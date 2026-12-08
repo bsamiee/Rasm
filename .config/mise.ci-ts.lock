@@ -100,4 +100,5 @@ backend = "core:rust"
 specifiers = ["nightly-2026-11-12"]
 
 [tools.rust.options]
+components = "rust-src"
 profile = "minimal"

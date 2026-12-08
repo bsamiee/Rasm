@@ -12,10 +12,14 @@ postinstall = ["mise deps install"]
 
 [settings]
 enable_tools = [
+    "ast-grep",
+    "cargo:icu4x-datagen",
     "gh",
+    "http:emsdk",
     "jq",
     "node",
     "pnpm",
+    "ripgrep",
     "rust",
     "uv",
 ]
@@ -23,4 +27,4 @@ enable_tools = [
 # --- [TOOLS] ----------------------------------------------------------------------------
 
 [tools]
-rust = { profile = "minimal", version = "{{ read_toml(path=config_root ~ '/rust-toolchain.toml')['toolchain']['channel'] }}" } # Nx graph's cargo metadata call needs the pinned nightly to parse bindeps manifests
+rust = { components = ["rust-src"], profile = "minimal", version = "{{ read_toml(path=config_root ~ '/rust-toolchain.toml')['toolchain']['channel'] }}" } # Nx graph's cargo metadata call needs the pinned nightly to parse bindeps manifests, and @rasm/icu codegen's build-std its rust-src
