@@ -3,11 +3,11 @@ import { machine } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, posix, relative, resolve } from 'node:path';
 import { platform } from 'node:process';
 import { pathToFileURL } from 'node:url';
-import { DependencyType, escapeGlob, getOutputsForTargetAndConfiguration, normalizePath, type NxPlugin, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
+import { DependencyType, escapeGlob, getOutputsForTargetAndConfiguration, normalizePath, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
 import { getDaemonClientEnvGeneration, hashFile, hashObject, mergeTargetConfigurations, PluginCache, quoteShellArg } from '@nx/devkit/internal';
 import { paths } from '@rasm/nx/paths';
 import { createPlugin } from '@rasm/nx/plugin';
-import { Array, Cause, Config, Effect, Equal, FileSystem, Function, Glob, Graph, Match, Option, Predicate, Record, Ref, Result, Schema, SemVer, Struct } from 'effect';
+import { Array, Cause, Config, Effect, Equal, FileSystem, Function, Glob, Graph, Match, Option, Predicate, Record, Ref, Result, Schema, SemVer, Struct, UndefinedOr } from 'effect';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { hashMultiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
 import { analyzer } from '#/analyzer';
@@ -328,7 +328,7 @@ const base = createPlugin({
     options: Options,
     versionActions: true,
     dependencies: true,
-    prepare: (missed: Array.NonEmptyReadonlyArray<string>, context: createPlugin<Options>) =>
+    nodes: (missed, context) =>
         platform === 'darwin'
             ? Effect.gen(function* () {
                   const { options, workspaceRoot, configFiles, glob, isProject, relativize, executor, nxExecutor, targetName, resolveOutput } = context;
@@ -983,16 +983,12 @@ const base = createPlugin({
                               ),
                           ),
                   );
-                  return { byFile, failures };
+                  return (file: string) => UndefinedOr.match(failures.get(file), { onUndefined: () => byFile.get(file), onDefined: Effect.fail });
               })
-            : Effect.succeed({ byFile: new Map(missed.map((file) => makeFileEntry(file, { sources: [escapeGlob(file)] }))), failures: new Map<string, Error>() }),
-    nodes: (file, _context, prepared) => {
-        const failure = prepared.failures.get(file);
-        return failure === undefined ? prepared.byFile.get(file) : Effect.fail(failure);
-    },
+            : (file: string) => ({ sources: [escapeGlob(file)] }),
 });
 
-const plugin: NxPlugin<Options> = {
+const plugin: typeof base = {
     ...base,
     createDependencies: (options, context) => {
         const consumers = Record.collect(context.projects, (name, data) =>

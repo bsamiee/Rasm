@@ -54,88 +54,88 @@ const plugin = createPlugin({
     module: import.meta.url,
     glob: '{nx.json,**/package.json,**/Dockerfile,**/Dockerfile.*}',
     options: Schema.Struct({
-        clients: Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey),
+        clients: Schema.NonEmptyString.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed(['testcontainers', '@pulumi/docker']))),
         memory: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
         disk: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
-        ...Struct.Record(['tag', 'installTargetName', 'cleanTargetName', 'upgradeDockerTargetName', 'upgradeTargetName'], Schema.optionalKey(Schema.NonEmptyString)),
+        tag: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('docker'))),
+        ...Struct.Record(['installTargetName', 'cleanTargetName', 'upgradeDockerTargetName', 'upgradeTargetName'], Schema.optionalKey(Schema.NonEmptyString)),
     }),
-    prepare: (_missed, context) => ({
-        lockfile: getLockFileName(detectPackageManager(context.workspaceRoot)),
-        configSet: new Set(context.configFiles),
-        dockerfilesByRoot: Array.groupBy(context.configFiles.filter((file) => /^Dockerfile(?:\.|$)/u.test(posix.basename(file))).toSorted(), posix.dirname),
-    }),
-    nodes: (file, context, prepared) =>
-        Match.value(file).pipe(
-            Match.when('nx.json', () => {
-                const flags = (['memory', 'disk'] as const).flatMap((flag) => Array.fromNullishOr(context.options[flag]).map((value) => `--${flag} ${value} `)).join('');
-                const start = (args: string) =>
-                    `mkdir -p "$COLIMA_HOME" && { colima status > /dev/null 2>&1 || { colima start --activate=false --ssh-config=false --mount none --port-forwarder grpc ${flags}--cpus "$(c=$(getconf _NPROCESSORS_ONLN); [ "$c" -gt 1 ] && echo $((c / 2)) || echo 1)"${args} && colima update && colima ssh -- sudo sh -c 'tune2fs -o discard "$(findmnt -nvo SOURCE -T /var/lib/docker)" && mount -o remount,discard /var/lib/docker'; }; }`;
-                const base = { name: 'docker', metadata: { technologies: ['docker'] } };
-                const colimaProject = {
-                    ...base,
-                    targets: [
-                        installTarget(start(' {args}'), 'Starts the Colima VM on half the cores where none runs, updates its container runtime, mounts /var/lib/docker with discard so freed blocks return to this machine, and leaves it running', { command: 'colima start --help', example: { args: ['--verbose'] } }),
-                    ],
-                    clean: {
-                        commands: [['sh', '-c', start('')] as const, ['docker', 'image', 'prune', '--all', '--force'] as const, ['docker', 'builder', 'prune', '--force'] as const],
-                        configurations: { cache: { commands: [['colima', 'delete', '--data', '--force'] as const, ['colima', 'prune', '--all', '--force'] as const] } },
-                        metadata: {
-                            description: 'Starts the VM as install does, then removes images no container uses and dangling build cache, and under configuration cache deletes the VM with its data and every asset Colima downloaded',
-                            help: { command: 'colima delete --help', example: { args: [] } },
-                        },
-                    },
-                };
-                const serviceProject = {
-                    ...base,
-                    targets: [installTarget('docker version', 'Confirms the Docker Engine at DOCKER_HOST or the default socket answers, with docker version', { command: 'docker version --help', example: { args: [] } })],
-                };
-                const engine = [...Option.toArray(readEnv('COLIMA_HOME')).map((at) => [at, colimaProject] as const), ...Option.toArray(readEnv('CACHE_DIR')).map((at) => [join(at, 'docker'), serviceProject] as const)]
-                    .map(([at, project]) => [context.relativize(resolve(context.workspaceRoot, at)), project] as const)
-                    .find(([root]) => paths.isContained(root) && root !== '.');
-                return { ...(engine !== undefined && { projects: { [engine[0]]: engine[1] } }), sources: ['nx.json'], environment: ['COLIMA_HOME', 'CACHE_DIR'] };
-            }),
-            Match.when(
-                (at) => !context.isProject(posix.dirname(at)),
-                (at) => context.unregistered(posix.dirname(at), [escapeGlob(at)]),
-            ),
-            Match.when(
-                (at) => posix.basename(at) === 'package.json',
-                (at) => {
-                    const root = posix.dirname(at);
-                    const parsed = context.readJson(at, PackageManifest);
-                    const names = Option.match(parsed, { onNone: Array.empty, onSome: (manifest) => Record.keys({ ...manifest.dependencies, ...manifest.devDependencies }) });
-                    const resolved = names.flatMap((name) => Option.toArray(Option.liftThrowable(readModulePackageJson)(name, [join(context.workspaceRoot, root)])));
-                    const tagged = Array.intersection(context.options.clients ?? ['testcontainers', '@pulumi/docker'], [...names, ...resolved.flatMap(({ packageJson }) => Record.keys(packageJson.dependencies ?? {}))]).length > 0;
-                    const dockerfiles = prepared.dockerfilesByRoot[root] ?? [];
-                    const hasImages = Option.exists(parsed, (manifest) => !Record.isEmptyRecord(manifest.nx?.metadata?.docker?.images ?? {}));
-                    const hasUpgrade = hasImages || dockerfiles.length > 0;
-                    return {
-                        ...((tagged || hasUpgrade) && {
-                            projects: {
-                                [root]: {
-                                    ...(tagged && { tags: [context.options.tag ?? 'docker'] }),
-                                    ...(hasUpgrade && { targets: [buildUpgradeRow(context.executor('upgrade'), hasImages, dockerfiles)] }),
-                                },
+    nodes: (_missed, context) => {
+        const lockfile = getLockFileName(detectPackageManager(context.workspaceRoot));
+        const dockerfilesByRoot = Array.groupBy(context.configFiles.filter((file) => /^Dockerfile(?:\.|$)/u.test(posix.basename(file))).toSorted(), posix.dirname);
+        return (file) =>
+            Match.value(file).pipe(
+                Match.when('nx.json', () => {
+                    const flags = (['memory', 'disk'] as const).flatMap((flag) => Array.fromNullishOr(context.options[flag]).map((value) => `--${flag} ${value} `)).join('');
+                    const start = (args: string) =>
+                        `mkdir -p "$COLIMA_HOME" && { colima status > /dev/null 2>&1 || { colima start --activate=false --ssh-config=false --mount none --port-forwarder grpc ${flags}--cpus "$(c=$(getconf _NPROCESSORS_ONLN); [ "$c" -gt 1 ] && echo $((c / 2)) || echo 1)"${args} && colima update && colima ssh -- sudo sh -c 'tune2fs -o discard "$(findmnt -nvo SOURCE -T /var/lib/docker)" && mount -o remount,discard /var/lib/docker'; }; }`;
+                    const base = { name: 'docker', metadata: { technologies: ['docker'] } };
+                    const colimaProject = {
+                        ...base,
+                        targets: [
+                            installTarget(start(' {args}'), 'Starts the Colima VM on half the cores where none runs, updates its container runtime, mounts /var/lib/docker with discard so freed blocks return to this machine, and leaves it running', { command: 'colima start --help', example: { args: ['--verbose'] } }),
+                        ],
+                        clean: {
+                            commands: [['sh', '-c', start('')] as const, ['docker', 'image', 'prune', '--all', '--force'] as const, ['docker', 'builder', 'prune', '--force'] as const],
+                            configurations: { cache: { commands: [['colima', 'delete', '--data', '--force'] as const, ['colima', 'prune', '--all', '--force'] as const] } },
+                            metadata: {
+                                description: 'Starts the VM as install does, then removes images no container uses and dangling build cache, and under configuration cache deletes the VM with its data and every asset Colima downloaded',
+                                help: { command: 'colima delete --help', example: { args: [] } },
                             },
-                        }),
-                        sources: Array.dedupe([escapeGlob(at), escapeGlob(prepared.lockfile)]),
-                        listings: dockerfileGlobs(root),
-                        installed: Array.dedupe(resolved.map(Struct.get('path'))),
+                        },
                     };
-                },
-            ),
-            Match.orElse((at) => {
-                const root = posix.dirname(at);
-                const manifestFile = posix.join(root, 'package.json');
-                const hasManifest = prepared.configSet.has(manifestFile);
-                const dockerfiles = prepared.dockerfilesByRoot[root] ?? [at];
-                return {
-                    ...(!hasManifest && dockerfiles[0] === at && { projects: { [root]: { targets: [buildUpgradeRow(context.executor('upgrade'), false, dockerfiles)] } } }),
-                    sources: [escapeGlob(at)],
-                    listings: hasManifest ? [escapeGlob(manifestFile)] : Array.dedupe([escapeGlob(manifestFile), ...dockerfileGlobs(root)]),
-                };
-            }),
-        ),
+                    const serviceProject = {
+                        ...base,
+                        targets: [installTarget('docker version', 'Confirms the Docker Engine at DOCKER_HOST or the default socket answers, with docker version', { command: 'docker version --help', example: { args: [] } })],
+                    };
+                    const engine = [...Option.toArray(readEnv('COLIMA_HOME')).map((at) => [at, colimaProject] as const), ...Option.toArray(readEnv('CACHE_DIR')).map((at) => [join(at, 'docker'), serviceProject] as const)]
+                        .map(([at, project]) => [context.relativize(resolve(context.workspaceRoot, at)), project] as const)
+                        .find(([root]) => paths.isContained(root) && root !== '.');
+                    return { ...(engine !== undefined && { projects: { [engine[0]]: engine[1] } }), sources: ['nx.json'], environment: ['COLIMA_HOME', 'CACHE_DIR'] };
+                }),
+                Match.when(
+                    (at) => !context.isProject(posix.dirname(at)),
+                    (at) => context.unregistered(posix.dirname(at), [escapeGlob(at)]),
+                ),
+                Match.when(
+                    (at) => posix.basename(at) === 'package.json',
+                    (at) => {
+                        const root = posix.dirname(at);
+                        const parsed = context.readJson(at, PackageManifest);
+                        const names = Option.match(parsed, { onNone: Array.empty, onSome: (manifest) => Record.keys({ ...manifest.dependencies, ...manifest.devDependencies }) });
+                        const resolved = names.flatMap((name) => Option.toArray(Option.liftThrowable(readModulePackageJson)(name, [join(context.workspaceRoot, root)])));
+                        const tagged = Array.intersection(context.options.clients, [...names, ...resolved.flatMap(({ packageJson }) => Record.keys(packageJson.dependencies ?? {}))]).length > 0;
+                        const dockerfiles = dockerfilesByRoot[root] ?? [];
+                        const hasImages = Option.exists(parsed, (manifest) => !Record.isEmptyRecord(manifest.nx?.metadata?.docker?.images ?? {}));
+                        const hasUpgrade = hasImages || dockerfiles.length > 0;
+                        return {
+                            ...((tagged || hasUpgrade) && {
+                                projects: {
+                                    [root]: {
+                                        ...(tagged && { tags: [context.options.tag] }),
+                                        ...(hasUpgrade && { targets: [buildUpgradeRow(context.executor('upgrade'), hasImages, dockerfiles)] }),
+                                    },
+                                },
+                            }),
+                            sources: Array.dedupe([escapeGlob(at), escapeGlob(lockfile)]),
+                            listings: dockerfileGlobs(root),
+                            installed: Array.dedupe(resolved.map(Struct.get('path'))),
+                        };
+                    },
+                ),
+                Match.orElse((at) => {
+                    const root = posix.dirname(at);
+                    const manifestFile = posix.join(root, 'package.json');
+                    const hasManifest = context.configFiles.includes(manifestFile);
+                    const dockerfiles = dockerfilesByRoot[root] ?? [at];
+                    return {
+                        ...(!hasManifest && dockerfiles[0] === at && { projects: { [root]: { targets: [buildUpgradeRow(context.executor('upgrade'), false, dockerfiles)] } } }),
+                        sources: [escapeGlob(at)],
+                        listings: hasManifest ? [escapeGlob(manifestFile)] : Array.dedupe([escapeGlob(manifestFile), ...dockerfileGlobs(root)]),
+                    };
+                }),
+            );
+    },
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

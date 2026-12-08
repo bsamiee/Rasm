@@ -122,7 +122,7 @@ const plugin = createPlugin({
     technology: 'rust',
     versionActions: true,
     dependencies: true,
-    prepare: (missed, context) =>
+    nodes: (missed, context) =>
         Stream.paginate(
             Array.sortWith(missed, (file) => file.split('/').length, Order.Number),
             Effect.fnUntraced(
@@ -502,8 +502,11 @@ const plugin = createPlugin({
                         }),
                     ),
             ),
-        ).pipe(Stream.runCollect, Effect.map(Record.fromEntries)),
-    nodes: (file, _context, prepared) => UndefinedOr.map(prepared[file], (reading) => Effect.fromResult(reading).pipe(Effect.map(({ manifest, result }) => (manifest === file ? result : { sources: [escapeGlob(file), escapeGlob(manifest)], environment: CONFIG_ENV_VARS })))),
+        ).pipe(
+            Stream.runCollect,
+            Effect.map(Record.fromEntries),
+            Effect.map((readings) => (file: string) => UndefinedOr.map(readings[file], (reading) => Effect.fromResult(reading).pipe(Effect.map(({ manifest, result }) => (manifest === file ? result : { sources: [escapeGlob(file), escapeGlob(manifest)], environment: CONFIG_ENV_VARS }))))),
+        ),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

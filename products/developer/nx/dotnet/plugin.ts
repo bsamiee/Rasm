@@ -45,7 +45,7 @@ class Options extends Schema.Opaque<Options>()(
             ],
             Schema.optionalKey(Schema.NonEmptyString),
         ),
-        ...Struct.Record(['yakCredential', 'nugetCredential'], Schema.optionalKey(Schema.NonEmptyString.check(Schema.isPattern(/^[A-Za-z_][A-Za-z0-9_]*$/u)))),
+        ...Record.map({ yakCredential: 'YAK_TOKEN', nugetCredential: 'NUGET_API_KEY' }, (fallback) => Schema.NonEmptyString.check(Schema.isPattern(/^[A-Za-z_][A-Za-z0-9_]*$/u)).pipe(Schema.withDecodingDefaultKey(Effect.succeed(fallback)))),
     }),
 ) {}
 
@@ -131,154 +131,151 @@ const plugin = createPlugin({
     technology: 'dotnet',
     versionActions: true,
     dependencies: true,
-    prepare: (_missed, context) =>
-        Effect.gen(function* () {
-            const fs = yield* FileSystem.FileSystem;
-            const publish = `${formatArgv(['dotnet', 'publish', context.relativize(SOURCE), '--output', context.relativize(dirname(ANALYZER))])} builds it`;
-            const [dotnet, published, editable] = yield* Effect.all(
-                [
-                    Effect.tryPromise({
-                        try: () => which('dotnet', { nothrow: true }),
-                        catch: (cause) => new Cause.UnknownError(cause, 'Failed to locate dotnet on PATH'),
-                    }),
-                    fs.exists(ANALYZER),
-                    fs.exists(SOURCE),
-                ],
-                { concurrency: 'unbounded' },
-            );
-            return yield* Result.fromNullishOr(dotnet, () => 'dotnet absent').pipe(
-                Result.filterOrFail(
-                    () => published,
-                    () => `${context.relativize(ANALYZER)} absent, ${publish}`,
-                ),
-                Result.match({
-                    onFailure: (reason) => {
-                        const error = new Cause.UnknownError(reason, `no MSBuild project: ${reason}`);
-                        return Effect.when(
-                            Config.Boolean('NX_DOTNET_REQUIRE_PROJECT_GRAPH').pipe(
-                                Config.withDefault(false),
-                                Effect.filterOrFail((required) => !required, Function.constant(error)),
-                                Effect.andThen(Effect.logWarning(error.message)),
-                            ),
-                            Effect.succeed(context.configFiles.some((file) => PROJECTS.includes(posix.extname(file).toLowerCase()))),
-                        ).pipe(Effect.as(undefined));
-                    },
-                    onSuccess: Effect.fnUntraced(function* (host) {
-                        const sourceDir = dirname(SOURCE);
-                        const folder = context.relativize(sourceDir);
-                        const [sources, realHost] = yield* Effect.all(
-                            [
-                                Effect.when(
-                                    Effect.all([fs.readFileString(CHECKSUM).pipe(Effect.orElseSucceed(() => '')), fs.glob('**/*.cs', { root: sourceDir }).pipe(Effect.orElseSucceed(Array.empty<string>))], { concurrency: 'unbounded' }).pipe(
-                                        Effect.flatMap(([text, compiled]) => {
-                                            const sums = new Set(text.split(/\r?\n/u).filter(String.isNonEmpty).map(normalizePath));
-                                            const listed = Array.dedupe([basename(SOURCE), ...Array.flatMapNullishOr([...sums], (row) => / (?<path>.*)/u.exec(row)?.groups?.['path']?.trim()), ...compiled.map(normalizePath).filter((at) => !at.startsWith('obj/') && !at.startsWith('bin/'))]);
-                                            return Effect.filter(listed, (at) => Effect.match(fs.readFile(join(sourceDir, at)), { onFailure: Function.constTrue, onSuccess: (bytes) => !sums.has(`${hash('sha256', bytes).toUpperCase()}  ${at}`) }), { concurrency: 'unbounded' }).pipe(
-                                                Effect.filterOrFail(Array.isReadonlyArrayEmpty, (modified) => new Cause.UnknownError(modified, `${context.relativize(ANALYZER)} predates ${modified.map((at) => context.relativize(join(sourceDir, at))).join(', ')}, ${publish}`)),
-                                                Effect.as(listed),
-                                            );
-                                        }),
-                                    ),
-                                    Effect.succeed(editable),
+    nodes: Effect.fnUntraced(function* (_missed, context) {
+        const fs = yield* FileSystem.FileSystem;
+        const publish = `${formatArgv(['dotnet', 'publish', context.relativize(SOURCE), '--output', context.relativize(dirname(ANALYZER))])} builds it`;
+        const [dotnet, hasAnalyzer, editable] = yield* Effect.all(
+            [
+                Effect.tryPromise({
+                    try: () => which('dotnet', { nothrow: true }),
+                    catch: (cause) => new Cause.UnknownError(cause, 'Failed to locate dotnet on PATH'),
+                }),
+                fs.exists(ANALYZER),
+                fs.exists(SOURCE),
+            ],
+            { concurrency: 'unbounded' },
+        );
+        const analyzed = yield* Result.fromNullishOr(dotnet, () => 'dotnet absent').pipe(
+            Result.filterOrFail(
+                () => hasAnalyzer,
+                () => `${context.relativize(ANALYZER)} absent, ${publish}`,
+            ),
+            Result.match({
+                onFailure: (reason) => {
+                    const error = new Cause.UnknownError(reason, `no MSBuild project: ${reason}`);
+                    return Effect.when(
+                        Config.Boolean('NX_DOTNET_REQUIRE_PROJECT_GRAPH').pipe(
+                            Config.withDefault(false),
+                            Effect.filterOrFail((required) => !required, Function.constant(error)),
+                            Effect.andThen(Effect.logWarning(error.message)),
+                        ),
+                        Effect.succeed(context.configFiles.some((file) => PROJECTS.includes(posix.extname(file).toLowerCase()))),
+                    ).pipe(Effect.as(undefined));
+                },
+                onSuccess: Effect.fnUntraced(function* (host) {
+                    const sourceDir = dirname(SOURCE);
+                    const folder = context.relativize(sourceDir);
+                    const [sources, realHost] = yield* Effect.all(
+                        [
+                            Effect.when(
+                                Effect.all([fs.readFileString(CHECKSUM).pipe(Effect.orElseSucceed(() => '')), fs.glob('**/*.cs', { root: sourceDir }).pipe(Effect.orElseSucceed(Array.empty<string>))], { concurrency: 'unbounded' }).pipe(
+                                    Effect.flatMap(([text, compiled]) => {
+                                        const sums = new Set(text.split(/\r?\n/u).filter(String.isNonEmpty).map(normalizePath));
+                                        const listed = Array.dedupe([basename(SOURCE), ...Array.flatMapNullishOr([...sums], (row) => / (?<path>.*)/u.exec(row)?.groups?.['path']?.trim()), ...compiled.map(normalizePath).filter((at) => !at.startsWith('obj/') && !at.startsWith('bin/'))]);
+                                        return Effect.filter(listed, (at) => Effect.match(fs.readFile(join(sourceDir, at)), { onFailure: Function.constTrue, onSuccess: (bytes) => !sums.has(`${hash('sha256', bytes).toUpperCase()}  ${at}`) }), { concurrency: 'unbounded' }).pipe(
+                                            Effect.filterOrFail(Array.isReadonlyArrayEmpty, (modified) => new Cause.UnknownError(modified, `${context.relativize(ANALYZER)} predates ${modified.map((at) => context.relativize(join(sourceDir, at))).join(', ')}, ${publish}`)),
+                                            Effect.as(listed),
+                                        );
+                                    }),
                                 ),
-                                Effect.orElseSucceed(fs.realPath(host), () => host),
-                            ],
-                            { concurrency: 'unbounded' },
-                        );
-                        const limit = yield* Config.schema(Schema.Finite.check(Schema.isGreaterThan(0)), 'NX_DOTNET_PROJECT_GRAPH_TIMEOUT').pipe(Config.withDefault(isCI() === false ? 120 : 600), Config.map(Duration.seconds));
-                        yield* Config.option(Config.String('DOTNET_DbgMiniDumpName')).pipe(
-                            Effect.flatMap(
-                                flow(
-                                    Option.map((at) => fs.makeDirectory(dirname(at), { recursive: true })),
-                                    Effect.transposeOption,
-                                ),
+                                Effect.succeed(editable),
                             ),
-                        );
-                        const argv = ['dotnet', ANALYZER, context.workspaceRoot] as const;
-                        const { stdout } = yield* run(argv, {
-                            cwd: context.workspaceRoot,
-                            env: ENVIRONMENT,
-                            stdin: Stream.encodeText(Stream.make(context.configFiles.join('\n'))),
-                            within: limit,
-                        }).pipe(Effect.catchTag('TimeoutError', (error) => new Cause.UnknownError(error, `${formatArgv(argv)} ran past ${Duration.format(limit)}, NX_DOTNET_PROJECT_GRAPH_TIMEOUT sets the limit in seconds`)));
-                        const report = yield* Schema.decodeEffect(Report)(stdout).pipe(Effect.catchTag('SchemaError', (error) => new Cause.UnknownError(error, `${context.relativize(ANALYZER)} report unreadable, ${publish}: ${error.message}`)));
-                        const probed = Array.dedupe(report.probed.map((at) => context.relativize(at)).filter((at) => paths.isContained(at) && at !== '.'));
-                        const manifests = Array.dedupe(report.nodes.map(({ file }) => posix.join(posix.dirname(file), 'manifest.yml')));
-                        const tracked = new Set((yield* context.glob(Array.dedupe([...report.nodes.flatMap(({ inputs, testInputs }) => [...inputs, ...testInputs]), ...Record.values(report.solutions).flatMap(({ inputs, upgrade }) => [...inputs, ...upgrade]), ...probed, ...manifests]).map(escapeGlob))).flat());
-                        const track = (files: readonly string[]) => files.filter((at) => tracked.has(at));
-                        const yaks = Record.fromEntries(
-                            Array.getSomes(
-                                yield* Effect.forEach(
-                                    track(manifests),
-                                    (file) =>
-                                        fs.readFileString(join(context.workspaceRoot, file)).pipe(
-                                            Effect.map(
-                                                flow(
-                                                    Yaml.parse,
-                                                    Result.getSuccess,
-                                                    Option.flatMap(Schema.decodeUnknownOption(YakManifest)),
-                                                    Option.map(({ name, version }) => [posix.dirname(file), { name, versioned: !version.startsWith('$') }] as const),
-                                                ),
+                            Effect.orElseSucceed(fs.realPath(host), () => host),
+                        ],
+                        { concurrency: 'unbounded' },
+                    );
+                    const limit = yield* Config.schema(Schema.Finite.check(Schema.isGreaterThan(0)), 'NX_DOTNET_PROJECT_GRAPH_TIMEOUT').pipe(Config.withDefault(isCI() === false ? 120 : 600), Config.map(Duration.seconds));
+                    yield* Config.option(Config.String('DOTNET_DbgMiniDumpName')).pipe(
+                        Effect.flatMap(
+                            flow(
+                                Option.map((at) => fs.makeDirectory(dirname(at), { recursive: true })),
+                                Effect.transposeOption,
+                            ),
+                        ),
+                    );
+                    const argv = ['dotnet', ANALYZER, context.workspaceRoot] as const;
+                    const { stdout } = yield* run(argv, {
+                        cwd: context.workspaceRoot,
+                        env: ENVIRONMENT,
+                        stdin: Stream.encodeText(Stream.make(context.configFiles.join('\n'))),
+                        within: limit,
+                    }).pipe(Effect.catchTag('TimeoutError', (error) => new Cause.UnknownError(error, `${formatArgv(argv)} ran past ${Duration.format(limit)}, NX_DOTNET_PROJECT_GRAPH_TIMEOUT sets the limit in seconds`)));
+                    const report = yield* Schema.decodeEffect(Report)(stdout).pipe(Effect.catchTag('SchemaError', (error) => new Cause.UnknownError(error, `${context.relativize(ANALYZER)} report unreadable, ${publish}: ${error.message}`)));
+                    const probed = Array.dedupe(report.probed.map((at) => context.relativize(at)).filter((at) => paths.isContained(at) && at !== '.'));
+                    const manifests = Array.dedupe(report.nodes.map(({ file }) => posix.join(posix.dirname(file), 'manifest.yml')));
+                    const tracked = new Set((yield* context.glob(Array.dedupe([...report.nodes.flatMap(({ inputs, testInputs }) => [...inputs, ...testInputs]), ...Record.values(report.solutions).flatMap(({ inputs, upgrade }) => [...inputs, ...upgrade]), ...probed, ...manifests]).map(escapeGlob))).flat());
+                    const track = (files: readonly string[]) => files.filter((at) => tracked.has(at));
+                    const yaks = Record.fromEntries(
+                        Array.getSomes(
+                            yield* Effect.forEach(
+                                track(manifests),
+                                (file) =>
+                                    fs.readFileString(join(context.workspaceRoot, file)).pipe(
+                                        Effect.map(
+                                            flow(
+                                                Yaml.parse,
+                                                Result.getSuccess,
+                                                Option.flatMap(Schema.decodeUnknownOption(YakManifest)),
+                                                Option.map(({ name, version }) => [posix.dirname(file), { name, versioned: !version.startsWith('$') }] as const),
                                             ),
                                         ),
-                                    { concurrency: 'unbounded' },
-                                ),
+                                    ),
+                                { concurrency: 'unbounded' },
                             ),
-                        );
-                        const located = report.nodes.map((node) => ({
-                            ...node,
-                            root: posix.dirname(node.file),
-                            platforms: Option.all(node.platforms.map((identifier) => Record.get(PLATFORMS, identifier.toLowerCase()))).pipe(
-                                Option.map((list) => Array.dedupe(list).toSorted()),
-                                Option.filter(({ length }) => length > 0 && length < ALL_PLATFORMS),
-                            ),
-                        }));
-                        const foreign = new Set(located.filter(({ platforms }) => Option.exists(platforms, (supported) => !supported.includes(platform))).map(Struct.get('root')));
-                        const nodes = located.map((node, index) => {
-                            const yak = Option.fromUndefinedOr(yaks[node.root]);
-                            return {
-                                ...node,
-                                index,
-                                yak,
-                                released: (node.versioned && (node.packable || node.publishable || Option.isSome(yak))) || Option.exists(yak, Struct.get('versioned')),
-                                inputs: track(node.inputs),
-                                testInputs: track(node.testInputs),
-                                references: node.references.filter(({ linked, root }) => linked || !foreign.has(root)),
-                                test: node.test && !foreign.has(node.root),
-                                benchmarks: node.test || foreign.has(node.root) ? [] : node.benchmarks,
-                            };
-                        });
-                        const roots = Record.fromIterableWith(nodes, (node) => [node.root, node] as const);
-                        const references = Graph.fromSnapshot({
-                            type: 'directed',
-                            nodes: nodes.map((data) => ({ index: data.index, data })),
-                            edges: nodes.flatMap((node) => Array.flatMapNullishOr(node.references, ({ root }) => roots[root]).map((data) => ({ source: node.index, target: data.index, data }))).map((edge, index) => ({ ...edge, index })),
-                        });
-                        const analyzer = context.relativize(dirname(ANALYZER));
+                        ),
+                    );
+                    const located = report.nodes.map((node) => ({
+                        ...node,
+                        root: posix.dirname(node.file),
+                        platforms: Option.all(node.platforms.map((identifier) => Record.get(PLATFORMS, identifier.toLowerCase()))).pipe(
+                            Option.map((list) => Array.dedupe(list).toSorted()),
+                            Option.filter(({ length }) => length > 0 && length < ALL_PLATFORMS),
+                        ),
+                    }));
+                    const foreign = new Set(located.filter(({ platforms }) => Option.exists(platforms, (supported) => !supported.includes(platform))).map(Struct.get('root')));
+                    const nodes = located.map((node, index) => {
+                        const yak = Option.fromUndefinedOr(yaks[node.root]);
                         return {
-                            nodes: Record.fromIterableWith(nodes, (node) => [node.file, node] as const),
-                            names: Record.fromIterableWith(nodes, (node) => [node.name, node.root] as const),
-                            solutions: Record.map(report.solutions, ({ members, inputs, upgrade }) => ({ members: members.filter(paths.isContained), inputs: track(inputs), upgrade: track(upgrade) })),
-                            failures: Record.fromIterableWith(report.failures, ({ file, message }) => [file, Effect.fail(new Cause.UnknownError(file, message))] as const),
-                            references,
-                            unreleased: Graph.mutate(references, (mutable) => {
-                                Graph.filterEdges(mutable, ({ released }) => !released);
-                            }),
-                            replay: paths.isContained(analyzer) ? [{ fileset: posix.join('{workspaceRoot}', escapeGlob(analyzer), '*.{dll,json}'), includeIgnored: true }, posix.join('{workspaceRoot}', escapeGlob(posix.dirname(analyzer)), '**/*.cs')] : [],
-                            evaluated: report.evaluated,
-                            absent: probed.filter((at) => !tracked.has(at)),
-                            environment: Array.dedupe(['PATH', 'DOTNET_ROOT', 'DOTNET_MULTILEVEL_LOOKUP', 'NX_DOTNET_REQUIRE_PROJECT_GRAPH', ...report.variables]),
-                            installed: Array.dedupe([ANALYZER, CHECKSUM, host, realHost, ...Option.getOrElse(sources, Array.empty).map((at) => join(sourceDir, at))]),
-                            analyzerSources: editable && paths.isContained(folder) ? [posix.join(escapeGlob(folder), '**/*.cs')] : [],
+                            ...node,
+                            index,
+                            yak,
+                            released: (node.versioned && (node.packable || node.publishable || Option.isSome(yak))) || Option.exists(yak, Struct.get('versioned')),
+                            inputs: track(node.inputs),
+                            testInputs: track(node.testInputs),
+                            references: node.references.filter(({ linked, root }) => linked || !foreign.has(root)),
+                            test: node.test && !foreign.has(node.root),
+                            benchmarks: node.test || foreign.has(node.root) ? [] : node.benchmarks,
                         };
-                    }),
+                    });
+                    const roots = Record.fromIterableWith(nodes, (node) => [node.root, node] as const);
+                    const references = Graph.fromSnapshot({
+                        type: 'directed',
+                        nodes: nodes.map((data) => ({ index: data.index, data })),
+                        edges: nodes.flatMap((node) => Array.flatMapNullishOr(node.references, ({ root }) => roots[root]).map((data) => ({ source: node.index, target: data.index, data }))).map((edge, index) => ({ ...edge, index })),
+                    });
+                    const analyzer = context.relativize(dirname(ANALYZER));
+                    return {
+                        nodes: Record.fromIterableWith(nodes, (node) => [node.file, node] as const),
+                        names: Record.fromIterableWith(nodes, (node) => [node.name, node.root] as const),
+                        solutions: Record.map(report.solutions, ({ members, inputs, upgrade }) => ({ members: members.filter(paths.isContained), inputs: track(inputs), upgrade: track(upgrade) })),
+                        failures: Record.fromIterableWith(report.failures, ({ file, message }) => [file, Effect.fail(new Cause.UnknownError(file, message))] as const),
+                        references,
+                        unreleased: Graph.mutate(references, (mutable) => {
+                            Graph.filterEdges(mutable, ({ released }) => !released);
+                        }),
+                        replay: paths.isContained(analyzer) ? [{ fileset: posix.join('{workspaceRoot}', escapeGlob(analyzer), '*.{dll,json}'), includeIgnored: true }, posix.join('{workspaceRoot}', escapeGlob(posix.dirname(analyzer)), '**/*.cs')] : [],
+                        evaluated: report.evaluated,
+                        absent: probed.filter((at) => !tracked.has(at)),
+                        environment: Array.dedupe(['PATH', 'DOTNET_ROOT', 'DOTNET_MULTILEVEL_LOOKUP', 'NX_DOTNET_REQUIRE_PROJECT_GRAPH', ...report.variables]),
+                        installed: Array.dedupe([ANALYZER, CHECKSUM, host, realHost, ...Option.getOrElse(sources, Array.empty).map((at) => join(sourceDir, at))]),
+                        analyzerSources: editable && paths.isContained(folder) ? [posix.join(escapeGlob(folder), '**/*.cs')] : [],
+                    };
                 }),
-            );
-        }),
-    nodes: (file, context, prepared) =>
-        UndefinedOr.match(prepared, {
-            onUndefined: Function.constUndefined,
-            onDefined: (workspace) =>
+            }),
+        );
+        return UndefinedOr.match(analyzed, {
+            onUndefined: () => Function.constUndefined,
+            onDefined: (workspace) => (file: string) =>
                 UndefinedOr.match(workspace.nodes[file], {
                     onUndefined: () =>
                         UndefinedOr.match(workspace.solutions[file], {
@@ -506,7 +503,7 @@ const plugin = createPlugin({
                                                                             executor: context.nxExecutor('release-publish'),
                                                                             dependsOn: [packName],
                                                                             inputs: [{ dependentTasksOutputFiles: '**/[!.]*.nupkg' }],
-                                                                            options: { commands: [`dotnet nuget push {args.file} --skip-duplicate --api-key "$${options.nugetCredential ?? 'NUGET_API_KEY'}"`], credentials: [options.nugetCredential ?? 'NUGET_API_KEY'] },
+                                                                            options: { commands: [`dotnet nuget push {args.file} --skip-duplicate --api-key "$${options.nugetCredential}"`], credentials: [options.nugetCredential] },
                                                                             metadata: { description: `Publishes ${node.name} NuGet packages` },
                                                                         } satisfies TargetConfiguration,
                                                                     },
@@ -563,8 +560,8 @@ const plugin = createPlugin({
                                                                   dependsOn: [packName],
                                                                   inputs: [{ dependentTasksOutputFiles: '**/[!.]*.yak' }],
                                                                   options: {
-                                                                      commands: [`${(options.yakCredential ?? 'YAK_TOKEN') === 'YAK_TOKEN' ? '' : `YAK_TOKEN="$${options.yakCredential}" `}yak push {args.file}${options.yakSource === undefined ? '' : ` --source ${quoteShellArg(options.yakSource)}`}`],
-                                                                      credentials: [options.yakCredential ?? 'YAK_TOKEN'],
+                                                                      commands: [`${options.yakCredential === 'YAK_TOKEN' ? '' : `YAK_TOKEN="$${options.yakCredential}" `}yak push {args.file}${options.yakSource === undefined ? '' : ` --source ${quoteShellArg(options.yakSource)}`}`],
+                                                                      credentials: [options.yakCredential],
                                                                   },
                                                                   metadata: { description: `Publishes ${name} .yak archives to the Rhino Yak server` },
                                                               } satisfies TargetConfiguration,
@@ -590,7 +587,8 @@ const plugin = createPlugin({
                         };
                     },
                 }),
-        }),
+        });
+    }),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -43,197 +43,201 @@ const plugin = createPlugin({
     glob: '**/{vite,vitest}.config.{js,mjs,ts,cjs,mts,cts}',
     technology: 'vitest',
     options: Options,
-    nodes: (file, { workspaceRoot, configFiles, pluginName, options, exec, executor, isProject, input, relativize, resolveOutput, glob, platformInput }) => {
-        const folder = posix.dirname(file);
-        const isVitestFile = posix.parse(file).name === 'vitest.config';
-        const siblingVitest = posix.join(escapeGlob(folder), 'vitest.config.{js,mjs,ts,cjs,mts,cts}');
-        return !isVitestFile && configFiles.some((other) => posix.dirname(other) === folder && posix.parse(other).name === 'vitest.config')
-            ? { sources: [siblingVitest] }
-            : Effect.gen(function* () {
-                  const evaluated = yield* evaluate({ worker: import.meta.resolve('#/worker'), reply: Reply, source: { workspaceRoot, file }, task: { pluginName } });
-                  const baseSources = [...evaluated.loaded.map(escapeGlob), ...(isVitestFile ? [] : [siblingVitest])];
-                  return yield* Option.match(evaluated.suite, {
-                      onNone: () =>
-                          Effect.succeed({
-                              sources: Array.dedupe(baseSources),
-                              installed: evaluate.findPackages({ workspaceRoot, file, specifiers: ['vite'], loaded: evaluated.loaded }).installed,
-                              environment: ['NODE_ENV'],
-                          }),
-                      onSome: Effect.fnUntraced(function* (suite) {
-                          const fs = yield* FileSystem.FileSystem;
-                          const scope = (home: string, pattern: string) => {
-                              const [ups, down] = Array.span(posix.normalize(normalizePath(pattern)).split('/'), (part) => part === '..');
-                              return isAbsolute(pattern) ? Option.liftPredicate(relativize(pattern), paths.isContained) : Option.map(Option.liftPredicate(posix.join(home, ...ups), paths.isContained), (base) => posix.join(escapeGlob(base), ...down));
-                          };
-                          const projects = yield* Effect.forEach(suite.listed || isProject(folder) ? suite.projects : [], ({ base, benchBase, ...project }) => {
-                              const home = relativize(base);
-                              const folders = suite.listed ? paths.ancestors(posix.join(home, 'package.json')) : [folder];
-                              return Effect.fromOption(Array.findFirst(folders, isProject), () => new Cause.UnknownError(base, `${file} declares a project under ${home}, which no project root holds`)).pipe(
-                                  Effect.map((root) => ({ ...project, root, home, benchHome: relativize(benchBase), folders, setup: project.setup.map(relativize) })),
-                              );
-                          });
-                          const grouped = Array.groupBy(projects, Struct.get('root'));
-                          const triggers = suite.triggers.map((trigger) => (isAbsolute(trigger) ? relativize(trigger) : normalizePath(trigger))).filter(paths.isContained);
-                          const roots = new Map(Array.difference(Record.keys(grouped), paths.ancestors(file)).map((root) => [root, root]));
-                          const prepared = Record.collect(grouped, (root, group) => {
-                              const setup = Array.dedupe(group.flatMap(Struct.get('setup')));
-                              return {
-                                  root,
-                                  group,
-                                  setup,
-                                  loadedConfigFiles: Array.dedupe([...evaluated.loaded.filter((at) => (findProjectForPath(at, roots) ?? root) === root), ...setup]),
-                                  benches: Array.dedupe(
-                                      group.map(({ project, benchHome, benchmark }) => {
-                                          const [kept, negated] = Array.partition([...benchmark.include, ...benchmark.includeSource], (raw) => (raw.startsWith('!') ? Result.fail(raw.slice(1)) : Result.succeed(raw)));
-                                          return {
-                                              project,
-                                              home: benchHome,
-                                              positive: Array.dedupe(kept.flatMap((raw) => Option.toArray(scope(benchHome, raw)))),
-                                              exclude: Array.dedupe([...negated.flatMap((raw) => Option.toArray(scope(benchHome, raw))), ...benchmark.exclude.flatMap((pattern) => (pattern.startsWith('**/') ? [pattern] : Option.toArray(scope(benchHome, pattern))))]),
-                                          };
-                                      }),
-                                  ),
+    nodes:
+        (_missed, { workspaceRoot, configFiles, pluginName, options, exec, executor, isProject, input, relativize, resolveOutput, glob, platformInput }) =>
+        (file) => {
+            const folder = posix.dirname(file);
+            const isVitestFile = posix.parse(file).name === 'vitest.config';
+            const siblingVitest = posix.join(escapeGlob(folder), 'vitest.config.{js,mjs,ts,cjs,mts,cts}');
+            return !isVitestFile && configFiles.some((other) => posix.dirname(other) === folder && posix.parse(other).name === 'vitest.config')
+                ? { sources: [siblingVitest] }
+                : Effect.gen(function* () {
+                      const evaluated = yield* evaluate({ worker: import.meta.resolve('#/worker'), reply: Reply, source: { workspaceRoot, file }, task: { pluginName } });
+                      const baseSources = [...evaluated.loaded.map(escapeGlob), ...(isVitestFile ? [] : [siblingVitest])];
+                      return yield* Option.match(evaluated.suite, {
+                          onNone: () =>
+                              Effect.succeed({
+                                  sources: Array.dedupe(baseSources),
+                                  installed: evaluate.findPackages({ workspaceRoot, file, specifiers: ['vite'], loaded: evaluated.loaded }).installed,
+                                  environment: ['NODE_ENV'],
+                              }),
+                          onSome: Effect.fnUntraced(function* (suite) {
+                              const fs = yield* FileSystem.FileSystem;
+                              const scope = (home: string, pattern: string) => {
+                                  const [ups, down] = Array.span(posix.normalize(normalizePath(pattern)).split('/'), (part) => part === '..');
+                                  return isAbsolute(pattern) ? Option.liftPredicate(relativize(pattern), paths.isContained) : Option.map(Option.liftPredicate(posix.join(home, ...ups), paths.isContained), (base) => posix.join(escapeGlob(base), ...down));
                               };
-                          });
-                          const existingFiles = new Set(yield* Effect.filter(Array.dedupe(prepared.flatMap(Struct.get('loadedConfigFiles'))), (at) => fs.exists(join(workspaceRoot, at)), { concurrency: 'unbounded' }));
-                          const matched = new Set(
-                              (yield* Effect.forEach(
-                                  Record.toEntries(
-                                      Array.groupBy(
-                                          prepared.flatMap(Struct.get('benches')).filter(({ positive }) => Array.isReadonlyArrayNonEmpty(positive)),
-                                          ({ exclude }) => exclude.join('\0'),
-                                      ),
-                                  ),
-                                  Effect.fnUntraced(function* ([excludeKey, benches]) {
-                                      const positives = Array.dedupe(benches.flatMap(Struct.get('positive')));
-                                      const matches = yield* glob(positives, Array.headNonEmpty(benches).exclude);
-                                      return Iterator.zip([positives, matches])
-                                          .filter(([, found]) => Array.isReadonlyArrayNonEmpty(found))
-                                          .map(([pattern]) => `${excludeKey}\0${pattern}`)
-                                          .toArray();
-                                  }),
-                                  { concurrency: 'unbounded' },
-                              )).flat(),
-                          );
-                          const packagesByFiles = new Map<string, readonly string[]>();
-                          const sharedJsonCache = new Map();
-                          const evaluatedSuites = yield* Effect.forEach(
-                              prepared,
-                              Effect.fnUntraced(function* ({ root, group, setup, loadedConfigFiles, benches }) {
-                                  const attachmentsDir = UndefinedOr.map(options.outputPath, (template) => posix.join(resolveOutput(template, root), 'attachments'));
-                                  const written = Array.dedupe([...Array.fromNullishOr(attachmentsDir), ...[...group.flatMap(Struct.get('written')), ...(Record.size(grouped) === 1 ? [...(attachmentsDir === undefined ? [suite.attachmentsDir] : []), ...suite.reports] : [])].map(relativize)]).filter(paths.isContained);
-                                  const existingConfigFiles = loadedConfigFiles.filter((at) => existingFiles.has(at));
-                                  const configInput = yield* evaluate.configInputs({
-                                      workspaceRoot,
-                                      root,
-                                      input: input(root),
-                                      loaded: loadedConfigFiles,
-                                      packages: packagesByFiles.getOrInsertComputed(existingConfigFiles.toSorted().join('\0'), () => evaluate.findPackages({ workspaceRoot, file, specifiers: ['vitest'], loaded: existingConfigFiles }).packages),
-                                      folders: [root, ...setup.map(posix.dirname)],
-                                      jsonCache: sharedJsonCache,
-                                  });
-                                  const providers = Array.dedupe(group.flatMap(Struct.get('providers')));
-                                  const sharedInputs = Array.dedupe([
-                                      'default',
-                                      ...[
-                                          ...group
-                                              .flatMap(({ home, benchHome }) => [home, benchHome])
-                                              .filter((home) => home !== root && paths.isContained(home))
-                                              .map((home) => posix.join(escapeGlob(home), '**/*')),
-                                          ...triggers,
-                                      ].map((at) => posix.join('{workspaceRoot}', at)),
-                                      ...configInput.inputs,
-                                      platformInput,
-                                      { env: 'NODE_ENV' },
-                                  ]);
-                                  const benched = benches.filter(({ positive, exclude }) => positive.some((pattern) => matched.has(`${exclude.join('\0')}\0${pattern}`)));
+                              const projects = yield* Effect.forEach(suite.listed || isProject(folder) ? suite.projects : [], ({ base, benchBase, ...project }) => {
+                                  const home = relativize(base);
+                                  const folders = suite.listed ? paths.ancestors(posix.join(home, 'package.json')) : [folder];
+                                  return Effect.fromOption(Array.findFirst(folders, isProject), () => new Cause.UnknownError(base, `${file} declares a project under ${home}, which no project root holds`)).pipe(
+                                      Effect.map((root) => ({ ...project, root, home, benchHome: relativize(benchBase), folders, setup: project.setup.map(relativize) })),
+                                  );
+                              });
+                              const grouped = Array.groupBy(projects, Struct.get('root'));
+                              const triggers = suite.triggers.map((trigger) => (isAbsolute(trigger) ? relativize(trigger) : normalizePath(trigger))).filter(paths.isContained);
+                              const roots = new Map(Array.difference(Record.keys(grouped), paths.ancestors(file)).map((root) => [root, root]));
+                              const prepared = Record.collect(grouped, (root, group) => {
+                                  const setup = Array.dedupe(group.flatMap(Struct.get('setup')));
                                   return {
                                       root,
-                                      node: {
-                                          ...(providers.length > 0 && { metadata: { technologies: Array.dedupe(['vitest', ...providers]) } }),
-                                          targets: [
-                                              {
-                                                  verb: 'test',
-                                                  target: {
-                                                      executor: executor(providers.length > 0 ? 'browser' : 'test'),
-                                                      options: {
-                                                          config: file,
-                                                          projects: Array.dedupe(group.map(Struct.get('project'))),
-                                                          ...(attachmentsDir !== undefined && { attachmentsDir }),
-                                                      },
-                                                      dependsOn: [...configInput.dependsOn],
-                                                      cache: true,
-                                                      inputs: sharedInputs,
-                                                      outputs: written.filter((at) => Array.isReadonlyArrayEmpty(Array.intersection(written, paths.ancestors(at)))).map((at) => posix.join('{workspaceRoot}', escapeGlob(at))),
-                                                      metadata: { help: { command: `${exec} vitest run --help`, example: { args: ['--reporter', 'verbose'] } } },
-                                                  },
-                                              },
-                                              ...(benched.length === 0
-                                                  ? []
-                                                  : [
-                                                        {
-                                                            verb: 'bench',
-                                                            standalone: true,
-                                                            target: {
-                                                                executor: executor('bench'),
-                                                                options: {
-                                                                    config: file,
-                                                                    projects: Array.dedupe(benched.map(Struct.get('project'))),
-                                                                    benchmark: true,
-                                                                    ...(attachmentsDir !== undefined && { attachmentsDir }),
-                                                                },
-                                                                dependsOn: Array.dedupe([...configInput.dependsOn, '^build']),
-                                                                cache: false,
-                                                                parallelism: false,
-                                                                inputs: Array.dedupe([...sharedInputs, ...benched.flatMap(Struct.get('positive')).map((at) => posix.join('{workspaceRoot}', at))]),
-                                                                metadata: { help: { command: `${exec} vitest bench --help`, example: { args: ['--reporter', 'verbose'] } } },
-                                                            },
-                                                        },
-                                                    ]),
-                                          ],
-                                      },
-                                      tsconfigs: configInput.tsconfigs,
+                                      group,
+                                      setup,
+                                      loadedConfigFiles: Array.dedupe([...evaluated.loaded.filter((at) => (findProjectForPath(at, roots) ?? root) === root), ...setup]),
+                                      benches: Array.dedupe(
+                                          group.map(({ project, benchHome, benchmark }) => {
+                                              const [kept, negated] = Array.partition([...benchmark.include, ...benchmark.includeSource], (raw) => (raw.startsWith('!') ? Result.fail(raw.slice(1)) : Result.succeed(raw)));
+                                              return {
+                                                  project,
+                                                  home: benchHome,
+                                                  positive: Array.dedupe(kept.flatMap((raw) => Option.toArray(scope(benchHome, raw)))),
+                                                  exclude: Array.dedupe([...negated.flatMap((raw) => Option.toArray(scope(benchHome, raw))), ...benchmark.exclude.flatMap((pattern) => (pattern.startsWith('**/') ? [pattern] : Option.toArray(scope(benchHome, pattern))))]),
+                                              };
+                                          }),
+                                      ),
                                   };
-                              }),
-                              { concurrency: 'unbounded' },
-                          );
-                          const nodes = Record.fromIterableWith(evaluatedSuites, ({ root, node }) => [root, node]);
-                          return {
-                              projects: Array.findFirst(paths.ancestors(file), isProject).pipe(
-                                  Option.filter(() => evaluatedSuites.length > 0),
-                                  Option.match({
-                                      onNone: () => nodes,
-                                      onSome: (owner) => ({
-                                          ...nodes,
-                                          [owner]: {
-                                              ...nodes[owner],
-                                              clean: {
-                                                  cacheCommands: [{ command: Array.make('vitest', '--clearCache', '--config', posix.basename(file)), cwd: folder }],
-                                                  metadata: {
-                                                      description: `Under configuration cache, empties every Vitest cache of ${file}`,
-                                                      help: { command: `${exec} vitest --help`, example: { args: ['--clearCache'] } },
+                              });
+                              const existingFiles = new Set(yield* Effect.filter(Array.dedupe(prepared.flatMap(Struct.get('loadedConfigFiles'))), (at) => fs.exists(join(workspaceRoot, at)), { concurrency: 'unbounded' }));
+                              const matched = new Set(
+                                  (yield* Effect.forEach(
+                                      Record.toEntries(
+                                          Array.groupBy(
+                                              prepared.flatMap(Struct.get('benches')).filter(({ positive }) => Array.isReadonlyArrayNonEmpty(positive)),
+                                              ({ exclude }) => exclude.join('\0'),
+                                          ),
+                                      ),
+                                      Effect.fnUntraced(function* ([excludeKey, benches]) {
+                                          const positives = Array.dedupe(benches.flatMap(Struct.get('positive')));
+                                          const matches = yield* glob(positives, Array.headNonEmpty(benches).exclude);
+                                          return Iterator.zip([positives, matches])
+                                              .filter(([, found]) => Array.isReadonlyArrayNonEmpty(found))
+                                              .map(([pattern]) => `${excludeKey}\0${pattern}`)
+                                              .toArray();
+                                      }),
+                                      { concurrency: 'unbounded' },
+                                  )).flat(),
+                              );
+                              const packagesByFiles = new Map<string, readonly string[]>();
+                              const sharedJsonCache = new Map();
+                              const evaluatedSuites = yield* Effect.forEach(
+                                  prepared,
+                                  Effect.fnUntraced(function* ({ root, group, setup, loadedConfigFiles, benches }) {
+                                      const attachmentsDir = UndefinedOr.map(options.outputPath, (template) => posix.join(resolveOutput(template, root), 'attachments'));
+                                      const written = Array.dedupe([...Array.fromNullishOr(attachmentsDir), ...[...group.flatMap(Struct.get('written')), ...(Record.size(grouped) === 1 ? [...(attachmentsDir === undefined ? [suite.attachmentsDir] : []), ...suite.reports] : [])].map(relativize)]).filter(
+                                          paths.isContained,
+                                      );
+                                      const existingConfigFiles = loadedConfigFiles.filter((at) => existingFiles.has(at));
+                                      const configInput = yield* evaluate.configInputs({
+                                          workspaceRoot,
+                                          root,
+                                          input: input(root),
+                                          loaded: loadedConfigFiles,
+                                          packages: packagesByFiles.getOrInsertComputed(existingConfigFiles.toSorted().join('\0'), () => evaluate.findPackages({ workspaceRoot, file, specifiers: ['vitest'], loaded: existingConfigFiles }).packages),
+                                          folders: [root, ...setup.map(posix.dirname)],
+                                          jsonCache: sharedJsonCache,
+                                      });
+                                      const providers = Array.dedupe(group.flatMap(Struct.get('providers')));
+                                      const sharedInputs = Array.dedupe([
+                                          'default',
+                                          ...[
+                                              ...group
+                                                  .flatMap(({ home, benchHome }) => [home, benchHome])
+                                                  .filter((home) => home !== root && paths.isContained(home))
+                                                  .map((home) => posix.join(escapeGlob(home), '**/*')),
+                                              ...triggers,
+                                          ].map((at) => posix.join('{workspaceRoot}', at)),
+                                          ...configInput.inputs,
+                                          platformInput,
+                                          { env: 'NODE_ENV' },
+                                      ]);
+                                      const benched = benches.filter(({ positive, exclude }) => positive.some((pattern) => matched.has(`${exclude.join('\0')}\0${pattern}`)));
+                                      return {
+                                          root,
+                                          node: {
+                                              ...(providers.length > 0 && { metadata: { technologies: Array.dedupe(['vitest', ...providers]) } }),
+                                              targets: [
+                                                  {
+                                                      verb: 'test',
+                                                      target: {
+                                                          executor: executor(providers.length > 0 ? 'browser' : 'test'),
+                                                          options: {
+                                                              config: file,
+                                                              projects: Array.dedupe(group.map(Struct.get('project'))),
+                                                              ...(attachmentsDir !== undefined && { attachmentsDir }),
+                                                          },
+                                                          dependsOn: [...configInput.dependsOn],
+                                                          cache: true,
+                                                          inputs: sharedInputs,
+                                                          outputs: written.filter((at) => Array.isReadonlyArrayEmpty(Array.intersection(written, paths.ancestors(at)))).map((at) => posix.join('{workspaceRoot}', escapeGlob(at))),
+                                                          metadata: { help: { command: `${exec()} vitest run --help`, example: { args: ['--reporter', 'verbose'] } } },
+                                                      },
+                                                  },
+                                                  ...(benched.length === 0
+                                                      ? []
+                                                      : [
+                                                            {
+                                                                verb: 'bench',
+                                                                standalone: true,
+                                                                target: {
+                                                                    executor: executor('bench'),
+                                                                    options: {
+                                                                        config: file,
+                                                                        projects: Array.dedupe(benched.map(Struct.get('project'))),
+                                                                        benchmark: true,
+                                                                        ...(attachmentsDir !== undefined && { attachmentsDir }),
+                                                                    },
+                                                                    dependsOn: Array.dedupe([...configInput.dependsOn, '^build']),
+                                                                    cache: false,
+                                                                    parallelism: false,
+                                                                    inputs: Array.dedupe([...sharedInputs, ...benched.flatMap(Struct.get('positive')).map((at) => posix.join('{workspaceRoot}', at))]),
+                                                                    metadata: { help: { command: `${exec()} vitest bench --help`, example: { args: ['--reporter', 'verbose'] } } },
+                                                                },
+                                                            },
+                                                        ]),
+                                              ],
+                                          },
+                                          tsconfigs: configInput.tsconfigs,
+                                      };
+                                  }),
+                                  { concurrency: 'unbounded' },
+                              );
+                              const nodes = Record.fromIterableWith(evaluatedSuites, ({ root, node }) => [root, node]);
+                              return {
+                                  projects: Array.findFirst(paths.ancestors(file), isProject).pipe(
+                                      Option.filter(() => evaluatedSuites.length > 0),
+                                      Option.match({
+                                          onNone: () => nodes,
+                                          onSome: (owner) => ({
+                                              ...nodes,
+                                              [owner]: {
+                                                  ...nodes[owner],
+                                                  clean: {
+                                                      cacheCommands: [{ command: Array.make('vitest', '--clearCache', '--config', posix.basename(file)), cwd: folder }],
+                                                      metadata: {
+                                                          description: `Under configuration cache, empties every Vitest cache of ${file}`,
+                                                          help: { command: `${exec()} vitest --help`, example: { args: ['--clearCache'] } },
+                                                      },
                                                   },
                                               },
-                                          },
+                                          }),
                                       }),
-                                  }),
-                              ),
-                              installed: evaluate.findPackages({ workspaceRoot, file, specifiers: ['vitest', 'vite'], loaded: evaluated.loaded }).installed,
-                              sources: Array.dedupe([
-                                  ...baseSources,
-                                  ...evaluatedSuites.flatMap(Struct.get('tsconfigs')).map(escapeGlob),
-                                  'pnpm-workspace.yaml',
-                                  'lerna.json',
-                                  ...(suite.listed ? buildPackageJsonPatterns(workspaceRoot, (at) => readJsonFile<PackageJson>(join(workspaceRoot, at))).positive : []),
-                                  ...['.', folder, ...projects.flatMap(Struct.get('folders'))].flatMap((at) => [escapeGlob(posix.join(at, 'package.json')), escapeGlob(posix.join(at, 'project.json'))]),
-                              ]),
-                              listings: Array.dedupe(prepared.flatMap(({ benches }) => benches.flatMap(Struct.get('positive')))),
-                              environment: ['NODE_ENV'],
-                          };
-                      }),
+                                  ),
+                                  installed: evaluate.findPackages({ workspaceRoot, file, specifiers: ['vitest', 'vite'], loaded: evaluated.loaded }).installed,
+                                  sources: Array.dedupe([
+                                      ...baseSources,
+                                      ...evaluatedSuites.flatMap(Struct.get('tsconfigs')).map(escapeGlob),
+                                      'pnpm-workspace.yaml',
+                                      'lerna.json',
+                                      ...(suite.listed ? buildPackageJsonPatterns(workspaceRoot, (at) => readJsonFile<PackageJson>(join(workspaceRoot, at))).positive : []),
+                                      ...['.', folder, ...projects.flatMap(Struct.get('folders'))].flatMap((at) => [escapeGlob(posix.join(at, 'package.json')), escapeGlob(posix.join(at, 'project.json'))]),
+                                  ]),
+                                  listings: Array.dedupe(prepared.flatMap(({ benches }) => benches.flatMap(Struct.get('positive')))),
+                                  environment: ['NODE_ENV'],
+                              };
+                          }),
+                      });
                   });
-              });
-    },
+        },
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

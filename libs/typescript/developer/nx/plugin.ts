@@ -103,13 +103,11 @@ interface PluginContext<Options> extends CreateNodesContext {
     readonly options: Options;
     readonly configFiles: readonly string[];
     readonly pluginName: string;
-    readonly exec: string;
+    readonly exec: () => string;
     readonly executor: (name: string) => string;
     readonly nxExecutor: (name: string) => string;
     readonly targetName: (verb: string, tool?: string) => string;
     readonly isProject: (root: string) => boolean;
-    readonly isContained: (relativePath: string) => boolean;
-    readonly ancestors: (at: string) => readonly string[];
     readonly input: (root: string) => 'production' | 'default';
     readonly relativize: (absolutePath: string) => string;
     readonly readJson: <A>(file: string, schema: Schema.Decoder<A, never>) => Option.Option<A>;
@@ -117,30 +115,9 @@ interface PluginContext<Options> extends CreateNodesContext {
     readonly readProjectName: (root: string, fallback?: string) => string;
     readonly resolveOutput: (template: string, root: string, projectName?: string) => string;
     readonly unregistered: (root: string, extraSources?: readonly string[]) => NodeResult;
-    readonly multiGlob: (globs: readonly string[], exclude?: readonly string[]) => Promise<readonly (readonly string[])[]>;
     readonly glob: (globs: readonly string[], exclude?: readonly string[]) => Effect.Effect<readonly (readonly string[])[], Cause.UnknownError>;
     readonly platformInput: typeof PLATFORM_INPUT;
 }
-
-type PluginSpec<Options, Prepared = undefined> = ({ readonly name: string; readonly module?: string } | { readonly name?: string; readonly module: string }) & {
-    readonly glob: string;
-    readonly technology?: string;
-    readonly versionActions?: string | true;
-    readonly dependencies?: boolean;
-    readonly hooks?: {
-        readonly preTasksExecution?: (options: Options, context: Parameters<PreTasksExecution>[1]) => MaybeAsync<void>;
-        readonly postTasksExecution?: (options: Options, context: Parameters<PostTasksExecution>[1]) => MaybeAsync<void>;
-    };
-} & (
-        | {
-              readonly prepare: (missed: Array.NonEmptyReadonlyArray<string>, context: PluginContext<Options>) => MaybeAsync<Prepared>;
-              readonly nodes: (file: string, context: PluginContext<Options>, prepared: Prepared) => MaybeAsync<NodeResult | undefined>;
-          }
-        | {
-              readonly prepare?: undefined;
-              readonly nodes: (file: string, context: PluginContext<Options>) => MaybeAsync<NodeResult | undefined>;
-          }
-    );
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -274,12 +251,30 @@ const emitWarnings = (warnings: readonly string[]) => {
     warnings.forEach((warning) => emitPluginWorkerLog('warn', warning));
 };
 
-const buildPlugin = <Options, Prepared>(spec: PluginSpec<Options, Prepared>, decodeOptions: (raw: Options | undefined) => Options): NxPlugin<Options> => {
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+type createPlugin<Options> = PluginContext<Options>;
+
+const createPlugin = <Options, Encoded>(
+    spec: ({ readonly name: string; readonly module?: string } | { readonly name?: string; readonly module: string }) & {
+        readonly glob: string;
+        readonly options: Schema.Codec<Options, Encoded>;
+        readonly technology?: string;
+        readonly versionActions?: string | true;
+        readonly dependencies?: boolean;
+        readonly hooks?: {
+            readonly preTasksExecution?: (options: Options, context: Parameters<PreTasksExecution>[1]) => MaybeAsync<void>;
+            readonly postTasksExecution?: (options: Options, context: Parameters<PostTasksExecution>[1]) => MaybeAsync<void>;
+        };
+        readonly nodes: (missed: Array.NonEmptyReadonlyArray<string>, context: PluginContext<Options>) => MaybeAsync<(file: string) => MaybeAsync<NodeResult | undefined>>;
+    },
+): NxPlugin<Encoded> => {
+    const decodeOptions = (raw: unknown) => Result.getOrThrow(Schema.decodeUnknownResult(spec.options)(raw ?? {}));
     const pluginName = spec.name ?? (spec.module === undefined ? '' : paths.readPackageManifest(spec.module).name);
     const versionActions = spec.versionActions === true ? `${pluginName}/version-actions` : spec.versionActions;
     const links = new Map<string, Map<string, readonly RawProjectGraphDependency[]>>();
 
-    const createDependencies: CreateDependencies<Options> | undefined =
+    const createDependencies: CreateDependencies<Encoded> | undefined =
         spec.dependencies === true
             ? (_, context: CreateDependenciesContext) => {
                   const names = createProjectRootMappingsFromProjectConfigurations(context.projects);
@@ -296,8 +291,8 @@ const buildPlugin = <Options, Prepared>(spec: PluginSpec<Options, Prepared>, dec
               }
             : undefined;
 
-    const preTasksExecution: PreTasksExecution<Options> | undefined = spec.hooks?.preTasksExecution === undefined ? undefined : (raw, context) => Effect.runPromise(settle(spec.hooks?.preTasksExecution?.(decodeOptions(raw), context)));
-    const postTasksExecution: PostTasksExecution<Options> | undefined = spec.hooks?.postTasksExecution === undefined ? undefined : (raw, context) => Effect.runPromise(settle(spec.hooks?.postTasksExecution?.(decodeOptions(raw), context)));
+    const preTasksExecution: PreTasksExecution<Encoded> | undefined = spec.hooks?.preTasksExecution === undefined ? undefined : (raw, context) => Effect.runPromise(settle(spec.hooks?.preTasksExecution?.(decodeOptions(raw), context)));
+    const postTasksExecution: PostTasksExecution<Encoded> | undefined = spec.hooks?.postTasksExecution === undefined ? undefined : (raw, context) => Effect.runPromise(settle(spec.hooks?.postTasksExecution?.(decodeOptions(raw), context)));
 
     return {
         name: pluginName,
@@ -380,15 +375,11 @@ const buildPlugin = <Options, Prepared>(spec: PluginSpec<Options, Prepared>, dec
                         options,
                         configFiles: files,
                         pluginName,
-                        get exec() {
-                            return readExec(context);
-                        },
+                        exec: () => readExec(context),
                         executor: (name) => `${pluginName}:${name}`,
                         nxExecutor: (name) => `${paths.library.name}:${name}`,
                         targetName: (verb, tool) => resolveTargetName(options, verb, tool),
                         isProject,
-                        isContained: paths.isContained,
-                        ancestors: paths.ancestors,
                         input: (root) => ('production' in getNamedInputs(resolve(workspaceRoot, root), context) ? 'production' : 'default'),
                         relativize: (absolutePath) => paths.relativize(workspaceRoot, absolutePath),
                         readJson,
@@ -403,11 +394,10 @@ const buildPlugin = <Options, Prepared>(spec: PluginSpec<Options, Prepared>, dec
                             const dir = paths.normalizeRoot(root);
                             return { sources: Array.dedupe([escapeGlob(posix.join(dir, 'project.json')), escapeGlob(posix.join(dir, 'package.json')), ...paths.WORKSPACE_MANIFESTS, ...extraSources]) };
                         },
-                        multiGlob: (globs, exclude) => multiGlobWithWorkspaceContext(workspaceRoot, [...globs], exclude === undefined ? undefined : [...exclude]),
                         glob: (globs, exclude) => Effect.tryPromise({ try: () => multiGlobWithWorkspaceContext(workspaceRoot, [...globs], exclude === undefined ? undefined : [...exclude]), catch: (cause) => new Cause.UnknownError(cause, `workspace glob ${globs.join(' ')}`) }),
                         platformInput: PLATFORM_INPUT,
                     };
-                    const node = yield* spec.prepare === undefined ? Effect.succeed((file: string) => spec.nodes(file, pluginContext)) : Effect.map(settle(spec.prepare(missed, pluginContext)), (prepared) => (file: string) => spec.nodes(file, pluginContext, prepared));
+                    const node = yield* settle(spec.nodes(missed, pluginContext));
                     const [readings, errors] = yield* Effect.partition(
                         missed,
                         (file) =>
@@ -594,22 +584,12 @@ const buildPlugin = <Options, Prepared>(spec: PluginSpec<Options, Prepared>, dec
                     const results: CreateNodesResultArray = [...hitResults, ...evaluated.map(({ file, entry }) => [file, entry.result] as const)];
                     return Array.isReadonlyArrayNonEmpty(errors) ? yield* Effect.die(new AggregateCreateNodesError(errors, results)) : results;
                 }).pipe(Effect.runPromise),
-        ] satisfies CreateNodes<Options>,
+        ] satisfies CreateNodes<Encoded>,
         ...(createDependencies !== undefined && { createDependencies }),
         ...(preTasksExecution !== undefined && { preTasksExecution }),
         ...(postTasksExecution !== undefined && { postTasksExecution }),
     };
 };
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-type createPlugin<Options = Record<string, unknown>> = PluginContext<Options>;
-
-function createPlugin<Options, Prepared = undefined>(spec: PluginSpec<Options, Prepared> & { readonly options: Schema.Decoder<Options> }): NxPlugin<Options>;
-function createPlugin<Prepared = undefined>(spec: PluginSpec<Record<string, unknown>, Prepared> & { readonly options?: undefined }): NxPlugin<Record<string, unknown>>;
-function createPlugin<Options, Prepared = undefined>(spec: (PluginSpec<Options, Prepared> & { readonly options: Schema.Decoder<Options> }) | (PluginSpec<Record<string, unknown>, Prepared> & { readonly options?: undefined })): NxPlugin<Options> | NxPlugin<Record<string, unknown>> {
-    return spec.options === undefined ? buildPlugin(spec, (raw) => (Predicate.isObject(raw) ? raw : {})) : buildPlugin(spec, (raw) => Result.getOrThrow(Schema.decodeResult(spec.options)(raw ?? {})));
-}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

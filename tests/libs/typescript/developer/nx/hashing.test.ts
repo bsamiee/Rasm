@@ -5,6 +5,7 @@ import { execPath } from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DependencyType, parseJson, type TargetConfiguration } from '@nx/devkit';
 import manifest from '@rasm/nx/package.json' with { type: 'json' };
+import { paths } from '@rasm/nx/paths';
 import { createPlugin } from '@rasm/nx/plugin';
 import { it } from '@rasm/testing/nx';
 import { Cause, Effect, Formatter, MutableRef, Option, Record, Schema, String } from 'effect';
@@ -43,7 +44,8 @@ const stating = (targets: Readonly<Record<string, TargetConfiguration>>) =>
         module: import.meta.url,
         glob: 'app/package.json',
         technology: 'fixture',
-        nodes: () => ({
+        options: Schema.Struct({}),
+        nodes: () => () => ({
             projects: { app: { targets: { ...targets } } },
         }),
     });
@@ -60,12 +62,15 @@ const reading = (sources: readonly string[], module = import.meta.url, environme
         name: 'test-nx',
         module,
         glob: 'tool.lock',
-        nodes: (_file, { workspaceRoot }) => ({
-            sources,
-            installed: [join(workspaceRoot, 'installed.json')],
-            environment,
-            projects: { lib: { name: 'lib', metadata: { description: readFileSync(join(workspaceRoot, 'read.txt'), 'utf-8') } } },
-        }),
+        options: Schema.Struct({}),
+        nodes:
+            (_missed, { workspaceRoot }) =>
+            () => ({
+                sources,
+                installed: [join(workspaceRoot, 'installed.json')],
+                environment,
+                projects: { lib: { name: 'lib', metadata: { description: readFileSync(join(workspaceRoot, 'read.txt'), 'utf-8') } } },
+            }),
     });
 
 const inferred = async ({ createNodes }: ReturnType<typeof stating>, workspaceRoot: string) => {
@@ -78,18 +83,21 @@ const refusing = createPlugin({
     name: 'refuser',
     module: import.meta.url,
     glob: '**/project.json',
-    nodes: (file, context) => (file.startsWith('refused/') ? Effect.fail(new Cause.NoSuchElementError(file)) : { projects: { [dirname(file)]: { metadata: { description: context.input(dirname(file)) } } } }),
+    options: Schema.Struct({}),
+    nodes: (_missed, context) => (file) => (file.startsWith('refused/') ? Effect.fail(new Cause.NoSuchElementError(file)) : { projects: { [dirname(file)]: { metadata: { description: context.input(dirname(file)) } } } }),
 });
 
 const linked = (scope: string) => `${LINKED_ROOT}/${scope}.txt`;
 
 const pluginSource = (pluginName: string, app: object) =>
     `import { createPlugin } from ${Formatter.formatJson(import.meta.resolve('@rasm/nx/plugin'))};
+import { Schema } from ${Formatter.formatJson(import.meta.resolve('effect'))};
 export const { name, createNodes } = createPlugin({
     name: ${Formatter.formatJson(pluginName)},
     module: import.meta.url,
     glob: 'app/package.json',
-    nodes: () => ({ projects: { app: ${Formatter.formatJson(app)} } }),
+    options: Schema.Struct({}),
+    nodes: () => () => ({ projects: { app: ${Formatter.formatJson(app)} } }),
 });\n`;
 
 const mergedPluginSource = (pluginName: string) =>
@@ -197,7 +205,8 @@ describe('cache passes', () => {
             name: 'test-listings',
             module: import.meta.url,
             glob: 'tool.lock',
-            nodes: () => ({
+            options: Schema.Struct({}),
+            nodes: () => () => ({
                 sources: ['tool.lock'],
                 listings: ['specs/*.spec.ts'],
                 projects: { lib: { name: 'lib', metadata: { description: `run:${MutableRef.incrementAndGet(calls)}` } } },
@@ -243,13 +252,14 @@ describe('cache passes', () => {
 
 describe('inferred projects', () => {
     it('omits createDependencies, preTasksExecution, and postTasksExecution unless declared', () => {
-        const minimal = createPlugin({ name: 'minimal', glob: '**/package.json', nodes: () => undefined });
+        const minimal = createPlugin({ name: 'minimal', glob: '**/package.json', options: Schema.Struct({}), nodes: () => () => undefined });
         const hooked = createPlugin({
             name: 'hooked',
             glob: '**/package.json',
             dependencies: true,
             hooks: { preTasksExecution: () => undefined, postTasksExecution: () => undefined },
-            nodes: () => undefined,
+            options: Schema.Struct({}),
+            nodes: () => () => undefined,
         });
 
         expect(['createDependencies' in minimal, 'preTasksExecution' in minimal, 'postTasksExecution' in minimal]).toStrictEqual([false, false, false]);
@@ -266,12 +276,11 @@ describe('inferred projects', () => {
             }),
             technology: 'rust',
             versionActions: '@fixture/rust/version-actions',
-            prepare: (missed) => missed.length,
-            nodes: (_file, _context, count) => ({
+            nodes: (missed) => () => ({
                 projects: {
                     app: {
                         release: {},
-                        metadata: { description: `prepared:${count}` },
+                        metadata: { description: `prepared:${missed.length}` },
                         clean: {
                             commands: [['rm', '-rf', 'tmp']],
                             cachePatterns: ['app/*.cache'],
@@ -372,7 +381,8 @@ describe('inferred projects', () => {
                 module: import.meta.url,
                 glob: '**/project.json',
                 dependencies: true,
-                nodes: (file) => ({
+                options: Schema.Struct({}),
+                nodes: () => (file) => ({
                     projects: { [dirname(file)]: {} },
                     edges: [{ source: 'lib', target: 'app', type: DependencyType.static, sourceFile }],
                 }),
@@ -457,7 +467,7 @@ describe('inferred projects', () => {
                 buildTargetName: Schema.optionalKey(Schema.NonEmptyString),
                 checkLintTargetName: Schema.optionalKey(Schema.NonEmptyString),
             }),
-            nodes: (file, context) => {
+            nodes: (_missed, context) => (file) => {
                 const root = dirname(file);
                 if (!context.isProject(root)) {
                     return context.unregistered(root);
@@ -474,8 +484,8 @@ describe('inferred projects', () => {
                                     nxExec: context.nxExecutor('run'),
                                     buildTarget: context.targetName('build'),
                                     lintTarget: context.targetName('check', 'lint'),
-                                    contained: [context.isContained('a/b'), context.isContained('..'), context.isContained('/abs')],
-                                    ancestors: context.ancestors('a/b/c'),
+                                    contained: [paths.isContained('a/b'), paths.isContained('..'), paths.isContained('/abs')],
+                                    ancestors: paths.ancestors('a/b/c'),
                                     projectName: context.readProjectName(root),
                                     manifestPresent: manifestData._tag === 'Some',
                                     output: context.resolveOutput('/{workspaceRoot}/.artifacts/out/{projectName}/', root),
@@ -525,7 +535,8 @@ describe('inferred projects', () => {
             name: 'test-unregistered-refresh',
             module: import.meta.url,
             glob: '**/marker.txt',
-            nodes: (file, context) => {
+            options: Schema.Struct({}),
+            nodes: (_missed, context) => (file) => {
                 const root = dirname(file);
                 if (!context.isProject(root)) {
                     return context.unregistered(root);
@@ -540,7 +551,7 @@ describe('inferred projects', () => {
                                     rootName: context.readProjectName(''),
                                     projectOutput: context.resolveOutput('{projectRoot}/dist', ''),
                                     leadingOutput: context.resolveOutput('/.artifacts/out', root),
-                                    winAncestors: context.ancestors('a\\b\\c\\'),
+                                    winAncestors: paths.ancestors('a\\b\\c\\'),
                                 }),
                             },
                         },
