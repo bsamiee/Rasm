@@ -17,7 +17,7 @@ type Break = Data.TaggedEnum<{
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const SOFT_HYPHEN = '­';
+const SOFT_HYPHEN = '\u{AD}';
 const MANDATORY = new Set([LineBreak.MandatoryBreak, LineBreak.CarriageReturn, LineBreak.LineFeed, LineBreak.NextLine]);
 const FALLBACK = new LocaleFallbacker().forConfig({ priority: LocaleFallbackPriority.Language });
 const APPLIED = {
@@ -40,91 +40,82 @@ const Hyphenated = Schema.Literals(Struct.keys(languages));
 class Breaks extends Data.Class<{ readonly text: string; readonly breaks: readonly Break[] }> {
     static readonly Break = Break;
     static readonly of = Effect.fn('Breaks.of')(function* (text: string, style: Pick<ParagraphStyle, 'lineBreak' | 'hyphens'>, spans: readonly { readonly span: Span; readonly language: Option.Option<string> }[]) {
-        const keyed = spans.map(({ span, language }) => ({
-            span,
-            language,
-            key: pipe(
-                language,
-                Option.filter(() => HYPHENS[style.hyphens].patterns),
-                Option.flatMap((tag) => {
-                    const locale = new Intl.Locale(tag);
-                    const maximized = locale.maximize();
-                    return Array.findFirst(
-                        [
-                            locale.toString(),
-                            ...[tag, maximized.baseName].flatMap((each) =>
-                                Iterator.from(FALLBACK.fallbackForLocale(Locale.fromString(each)))
-                                    .map((fallback) => fallback.toString())
-                                    .toArray(),
-                            ),
-                            ...Option.fromUndefinedOr(maximized.script).pipe(
-                                Option.map((script) => new Intl.Locale('mul', { script }).toString()),
-                                Option.toArray,
-                            ),
-                        ],
-                        Schema.is(Hyphenated),
-                    );
-                }),
-            ),
-        }));
-        const spanAt = (offset: number) => Array.findFirst(keyed, ({ span }) => span.contains(offset));
-        const runs = ScriptRun.of(text).filter(({ spacing }) => APPLIED.strictness[style.lineBreak.strictness] && APPLIED.words[style.lineBreak.words] && HYPHENATES[spacing]);
+        const applied = APPLIED.strictness[style.lineBreak.strictness] && APPLIED.words[style.lineBreak.words];
         const options = { strictness: LineBreakStrictness[style.lineBreak.strictness], wordOption: LineBreakWordOption[style.lineBreak.words] };
-        const opportunities = Array.dedupeWith([Option.none<string>(), ...spans.map(Struct.get('language'))], Equal.equals)
-            .flatMap((language) =>
-                Array.unfold(LineSegmenter.autoWithOptions(language.pipe(Option.map(Locale.fromString), Option.getOrNull), options).segment(text), (iterator) =>
-                    Option.map(
-                        Option.liftPredicate(iterator.next(), (offset) => offset >= 0),
-                        (offset) => [offset, iterator] as const,
-                    ),
-                ).filter((offset) => offset > 0 && Equal.equals(spanAt(offset - 1).pipe(Option.flatMap(Struct.get('language'))), language)),
-            )
-            .toSorted(Order.Number)
-            .flatMap((offset): readonly Break[] =>
-                Match.value({
-                    mandatory: offset === text.length || MANDATORY.has(LineBreak.forChar(text.charCodeAt(offset - 1))),
-                    soft: text[offset - 1] === SOFT_HYPHEN && runs.some(({ span }) => span.contains(offset - 1)),
-                }).pipe(
-                    Match.when({ mandatory: true }, () => [Break.Mandatory({ offset })]),
-                    Match.when({ soft: true }, () => (HYPHENS[style.hyphens].soft ? [Break.Hyphenation({ offset, explicit: true })] : [])),
-                    Match.orElse(() => [Break.Opportunity({ offset })]),
+        const opportunities = Array.dedupeWith([Option.none<string>(), ...spans.map(Struct.get('language'))], Equal.equals).flatMap((language) =>
+            Array.unfold(LineSegmenter.autoWithOptions(language.pipe(Option.map(Locale.fromString), Option.getOrNull), options).segment(text), (iterator) =>
+                Option.map(
+                    Option.liftPredicate(iterator.next(), (offset) => offset >= 0),
+                    (offset) => [offset, iterator] as const,
                 ),
-            );
-        const segmented = Words.of(text, spans);
-        const words = runs
-            .flatMap(({ span }) => segmented.within(span).filter(Words.Word.$is('Letter')))
-            .map(({ span }) => ({ start: span.start, word: span.slice(text) }))
-            .filter(({ word }) => !word.includes(SOFT_HYPHEN))
-            .flatMap((word) =>
+            )
+                .filter((offset) => offset > 0 && Equal.equals(Array.findFirst(spans, ({ span }) => span.contains(offset - 1)).pipe(Option.flatMap(Struct.get('language'))), language))
+                .flatMap((offset): readonly Break[] =>
+                    Match.value({
+                        mandatory: offset === text.length || MANDATORY.has(LineBreak.forChar(text.charCodeAt(offset - 1))),
+                        soft: applied && text[offset - 1] === SOFT_HYPHEN,
+                    }).pipe(
+                        Match.when({ mandatory: true }, () => [Break.Mandatory({ offset })]),
+                        Match.when({ soft: true }, () => (HYPHENS[style.hyphens].soft ? [Break.Hyphenation({ offset, explicit: true })] : [])),
+                        Match.orElse(() => [Break.Opportunity({ offset })]),
+                    ),
+                ),
+        );
+        const hyphenators = yield* Effect.forEach(
+            spans.flatMap(({ span, language }) =>
                 pipe(
-                    spanAt(word.start),
-                    Option.flatMap(Struct.get('key')),
-                    Option.map((key) => ({ ...word, key })),
+                    language,
+                    Option.filter(() => applied && HYPHENS[style.hyphens].patterns),
+                    Option.flatMap((tag) => {
+                        const locale = new Intl.Locale(tag);
+                        const maximized = locale.maximize();
+                        return Array.findFirst(
+                            [
+                                locale.toString(),
+                                ...[tag, maximized.baseName].flatMap((each) =>
+                                    Iterator.from(FALLBACK.fallbackForLocale(Locale.fromString(each)))
+                                        .map(String)
+                                        .toArray(),
+                                ),
+                                ...Option.fromUndefinedOr(maximized.script).pipe(
+                                    Option.map((script) => new Intl.Locale('mul', { script }).toString()),
+                                    Option.toArray,
+                                ),
+                            ],
+                            Schema.is(Hyphenated),
+                        );
+                    }),
+                    Option.map((key) => ({ span, key })),
                     Option.toArray,
                 ),
-            );
-        const hyphenators = yield* Effect.forEach(Array.dedupe(words.map(Struct.get('key'))), (key) => Effect.map(Effect.promise(languages[key]), ({ patterns }) => ({ key, hyphenate: HYPHENATOR(patterns) })), { concurrency: 'unbounded' });
-        const points = hyphenators.flatMap(({ key, hyphenate }) =>
+            ),
+            ({ span, key }) => Effect.map(Effect.promise(languages[key]), ({ patterns }) => ({ span, hyphenate: HYPHENATOR(patterns) })),
+            { concurrency: 'unbounded' },
+        );
+        const words = Array.match(hyphenators, {
+            onEmpty: Array.empty,
+            onNonEmpty: () => {
+                const segmented = Words.of(text, spans);
+                return ScriptRun.of(text)
+                    .filter(({ spacing }) => HYPHENATES[spacing])
+                    .flatMap(({ span }) => segmented.within(span))
+                    .filter((word) => Words.Word.$is('Letter')(word) && !word.span.slice(text).includes(SOFT_HYPHEN));
+            },
+        });
+        const points = hyphenators.flatMap(({ span, hyphenate }) =>
             words
-                .filter((word) => word.key === key)
-                .flatMap(({ start, word }) => {
-                    const graphemes = Span.graphemes(word).map((grapheme) => ({ end: grapheme.end, composed: grapheme.slice(word).normalize('NFC') }));
-                    const [, ends] = Array.mapAccum(graphemes, 0, (at, { end, composed }) => {
-                        const next = at + composed.length;
-                        return [next, [next, end] as const] as const;
+                .filter((word) => span.contains(word.span.start))
+                .flatMap((word) => {
+                    const [composed, ends] = Array.mapAccum(Span.graphemes(text, word.span), '', (held, grapheme) => {
+                        const next = `${held}${grapheme.slice(text).normalize('NFC')}`;
+                        return [next, [next.length, grapheme.end] as const] as const;
                     });
-                    const [, starts] = Array.mapAccum(hyphenate(graphemes.map(Struct.get('composed')).join('')), 0, (at, fragment) => [at + fragment.length, at] as const);
                     const source = new Map(ends);
-                    return starts.flatMap((at) => Option.toArray(Option.fromUndefinedOr(source.get(at)))).map((end) => Break.Hyphenation({ offset: start + end, explicit: false }));
+                    const [, starts] = Array.mapAccum(hyphenate(composed), 0, (at, fragment) => [at + fragment.length, at] as const);
+                    return starts.flatMap((at) => Option.toArray(Option.fromUndefinedOr(source.get(at)))).map((offset) => Break.Hyphenation({ offset, explicit: false }));
                 }),
         );
-        return new Breaks({
-            text,
-            breaks: Array.sort(
-                [...opportunities, ...points],
-                Order.mapInput(Order.Number, ({ offset }: Break) => offset),
-            ),
-        });
+        return new Breaks({ text, breaks: Array.sortWith([...opportunities, ...points], Struct.get('offset'), Order.Number) });
     });
 
     within(span: Span) {
