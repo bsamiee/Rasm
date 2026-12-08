@@ -1,6 +1,6 @@
 import { Array, Data, Match, Number, Option, Order, pipe, Struct } from 'effect';
 import { StyleTag } from 'harfbuzzjs/constants';
-import { CodePointSetData, Script } from 'icu';
+import { CodePointSetData } from 'icu';
 import { Face } from '#/font/face';
 import { Variations } from '#/font/variations';
 import { CharacterStyle } from '#/style/character';
@@ -31,7 +31,6 @@ const PRESENTATIONS: Record<CharacterStyle['emoji'], { readonly presented: Prese
     emoji: { presented: 'emoji', pictographic: Option.some('emoji') },
     text: { presented: 'text', pictographic: Option.some('text') },
 };
-const UNRESOLVED = new Set([Script.Common, Script.Inherited]);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -84,8 +83,8 @@ class FontStack extends Data.Class<{ readonly families: Array.NonEmptyReadonlyAr
                         Array.findFirst(face.axes, (entry) => entry.tag === tag),
                         Struct.pick(['min', 'max']),
                     );
-                const italic = face.font.style(StyleTag.ITALIC) > 0;
                 const lean = -face.metrics.italicAngle;
+                const italic = face.font.style(StyleTag.ITALIC) > 0 || lean > 0;
                 return {
                     face,
                     width: Option.getOrElse(axis(Variations.registered.width), () => ({ min: face.width, max: face.width })),
@@ -116,16 +115,12 @@ class FontStack extends Data.Class<{ readonly families: Array.NonEmptyReadonlyAr
         return Array.map(
             Array.match(
                 resolve({ matched, text, emoji: style.emoji, within }).map(({ span, matched: choice }) => ({ span, matched: Option.getOrElse(choice, () => first) })),
-                {
-                    onEmpty: () => Array.of({ span: within, matched: first }),
-                    onNonEmpty: (pieces) =>
-                        Array.map(
-                            Array.groupWith(pieces, (left, right) => left.matched === right.matched),
-                            (group) => ({ span: Span.make({ start: Array.headNonEmpty(group).span.start, end: Array.lastNonEmpty(group).span.end }), matched: Array.headNonEmpty(group).matched }),
-                        ),
-                },
+                { onEmpty: () => Array.of(Array.of({ span: within, matched: first })), onNonEmpty: Array.groupWith((left, right) => left.matched === right.matched) },
             ),
-            ({ span, matched: { face, synthesis } }) => ({ span, face, synthesis, scale: Option.match(target, { onNone: () => 1, onSome: ({ metric, aspect }) => aspect / face.aspect(metric) }) }),
+            (group) => {
+                const { face, synthesis } = Array.headNonEmpty(group).matched;
+                return { span: Span.make({ start: Array.headNonEmpty(group).span.start, end: Array.lastNonEmpty(group).span.end }), face, synthesis, scale: Option.match(target, { onNone: () => 1, onSome: ({ metric, aspect }) => aspect / face.aspect(metric) }) };
+            },
         );
     }
     missing(text: string, style: CharacterStyle) {
@@ -184,14 +179,11 @@ const narrow = (descriptors: Array.NonEmptyReadonlyArray<Descriptor>, stages: re
         }),
     );
 const resolve = ({ matched, text, emoji, within }: { readonly matched: Array.NonEmptyReadonlyArray<Matched>; readonly text: string; readonly emoji: CharacterStyle['emoji']; readonly within: Span }) => {
-    const wanted = (unit: string) => {
-        const point = unit.codePointAt(0) ?? 0;
-        return CodePointSetData.emojiPresentationForChar(point) ? Option.some(PRESENTATIONS[emoji].presented) : Option.filter(PRESENTATIONS[emoji].pictographic, () => CodePointSetData.extendedPictographicForChar(point));
-    };
     const covering = (unit: string) => {
         const points = Iterator.from(unit).toArray();
+        const point = unit.codePointAt(0) ?? 0;
         const tiers: readonly ((face: Face) => boolean)[] = [
-            ...wanted(unit).pipe(
+            ...(CodePointSetData.emojiPresentationForChar(point) ? Option.some(PRESENTATIONS[emoji].presented) : Option.filter(PRESENTATIONS[emoji].pictographic, () => CodePointSetData.extendedPictographicForChar(point))).pipe(
                 Option.map((presentation) => (face: Face) => face.covers(unit, presentation)),
                 Option.toArray,
             ),
@@ -204,32 +196,11 @@ const resolve = ({ matched, text, emoji, within }: { readonly matched: Array.Non
         ];
         return Array.findFirst(tiers, (covered) => Array.findFirst(matched, ({ face }) => covered(face)));
     };
-    const piece = (span: Span, choice: Option.Option<Matched>) => ({ span, matched: choice, weak: UNRESOLVED.has(Script.forChar(text.codePointAt(span.start) ?? 0)) });
-    const pieces = Span.graphemes(text, within).flatMap((span) =>
-        Option.match(covering(span.slice(text)), {
-            onSome: (choice) => [piece(span, Option.some(choice))],
-            onNone: () => {
-                const [, units] = Array.mapAccum(Iterator.from(span.slice(text)).toArray(), span.start, (at, point) => [at + point.length, Span.make({ start: at, end: at + point.length })] as const);
-                const single = (unit: Span) => piece(unit, covering(unit.slice(text)));
-                return Option.match(
-                    Array.findFirst(units.slice(0, -1).toReversed(), (unit) => Option.map(covering(text.slice(span.start, unit.end)), (choice) => piece(Span.make({ start: span.start, end: unit.end }), Option.some(choice)))),
-                    { onNone: () => units.map(single), onSome: (prefix) => [prefix, ...units.filter((unit) => unit.start >= prefix.span.end).map(single)] },
-                );
-            },
-        }),
-    );
-    const [, following] = Array.mapAccum(pieces.toReversed(), Option.none<Matched>(), (next, current) => [current.weak ? next : Option.orElse(current.matched, () => next), next] as const);
-    const [, resolved] = Array.mapAccum(Array.zip(pieces, following.toReversed()), Option.none<Matched>(), (previous, [current, next]) => {
-        const unit = current.span.slice(text);
-        const choice = current.weak
-            ? Option.orElse(
-                  Array.findFirst([previous, next].flatMap(Option.toArray), (neighbor) => neighbor.face.covers(unit, Option.getOrUndefined(wanted(unit)))),
-                  () => current.matched,
-              )
-            : current.matched;
-        return [Option.orElse(choice, () => previous), { span: current.span, matched: choice }] as const;
+    return Span.graphemes(text, within).flatMap((span) => {
+        const [, units] = Array.mapAccum(Iterator.from(span.slice(text)).toArray(), span.start, (at, point) => [at + point.length, Span.make({ start: at, end: at + point.length })] as const);
+        const prefix = Array.findFirst(units.toReversed(), (unit) => Option.map(covering(text.slice(span.start, unit.end)), (choice) => ({ span: Span.make({ start: span.start, end: unit.end }), matched: Option.some(choice) })));
+        return [...Option.toArray(prefix), ...units.filter((unit) => !Option.exists(prefix, (covered) => covered.span.contains(unit.start))).map((unit) => ({ span: unit, matched: covering(unit.slice(text)) }))];
     });
-    return resolved;
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
