@@ -33,17 +33,10 @@ const serve = Function.flow(
                             [
                                 Config.Literals(Struct.keys(WebApp.environments), WebApp.environmentVariable).pipe(Config.withDefault('production')),
                                 decode(RuntimeBinding.bucket, variable),
-                                Config.option(Config.NonEmptyString('AWS_ENDPOINT_URL_S3')).pipe(
-                                    Effect.flatMap(
-                                        Option.match({
-                                            onNone: () => Effect.undefined,
-                                            onSome: () =>
-                                                Effect.flatMap(
-                                                    Effect.promise(() => import('@rasm/object-storage/storage')),
-                                                    ({ ObjectStorage }) => ObjectStorage.awsEnvConfig,
-                                                ),
-                                        }),
-                                    ),
+                                Effect.promise(() => import('@rasm/object-storage/storage')).pipe(
+                                    Effect.flatMap(({ ObjectStorage }) => ObjectStorage.awsEnvConfig),
+                                    Effect.when(Effect.map(Config.option(Config.NonEmptyString('AWS_ENDPOINT_URL_S3')), Option.isSome)),
+                                    Effect.map(Option.getOrUndefined),
                                 ),
                                 Effect.promise(() => import('@rasm/object-storage/r2')),
                             ],
