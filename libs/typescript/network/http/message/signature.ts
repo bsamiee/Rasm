@@ -101,7 +101,12 @@ class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: 
                                 return label.pipe(
                                     Option.flatMap((held) => Record.get(pemDecoders, held)),
                                     Option.match({
-                                        onNone: () => invalidKey('Signature', `PEM ${Record.keys(pemDecoders).join(', ')}`, Option.getOrElse(label, () => 'text holding no PEM block')),
+                                        onNone: () =>
+                                            invalidKey(
+                                                'Signature',
+                                                `PEM ${Record.keys(pemDecoders).join(', ')}`,
+                                                Option.getOrElse(label, () => 'text holding no PEM block'),
+                                            ),
                                         onSome: (decode) => decode(spec, text),
                                     }),
                                 );
@@ -132,10 +137,7 @@ class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: 
             const { contentDigest } = this;
             const digested = yield* Option.liftPredicate(contentDigest, Predicate.isString).pipe(
                 Option.map((algorithm) =>
-                    Effect.all([
-                        Effect.fromOption(Option.fromUndefinedOr(keys.find((key) => key.digest !== undefined)?.digest), () => new Cause.IllegalArgumentError('content-digest: key was loaded with no digest service')),
-                        Content.bytes(message.body),
-                    ]).pipe(
+                    Effect.all([Effect.fromOption(Option.fromUndefinedOr(keys.find((key) => key.digest !== undefined)?.digest), () => new Cause.IllegalArgumentError('content-digest: key was loaded with no digest service')), Content.bytes(message.body)]).pipe(
                         Effect.flatMap(([digest, body]) => digest(body)),
                         Effect.map((bytes) => serializeDictionary({ [algorithm]: new Uint8Array(bytes) })),
                     ),
