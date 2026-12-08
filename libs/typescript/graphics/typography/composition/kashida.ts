@@ -32,7 +32,6 @@ const extender = ({ face, font, style, script }: Pick<Justification, 'face' | 'f
         Option.filter(({ advance }) => advance > 0),
     );
 };
-const joins = ({ text, words }: Pick<Words, 'text' | 'words'>) => words.flatMap(({ span }) => Joining.joins(text, span).map((join) => ({ word: span, join })));
 const elongationOf = (paragraph: Pick<ParagraphStyle, 'kashida'>) => Option.liftPredicate(paragraph.kashida, ParagraphStyle.fields.kashida.schema.elongated);
 const members = Function.memoize((set: Option.Option.Value<Elongation['places'][number]['before']>) => new Set(Array.getSomes(set.groups.map((name) => Schema.decodeOption(Joining.Group)(name))).map((group) => group.toIntegerValue())));
 const matchesGroups = (groups: Elongation['places'][number]['before']) => (group: JoiningGroup) => Option.match(groups, { onNone: Function.constTrue, onSome: (set) => members(set).has(group.toIntegerValue()) !== set.except });
@@ -161,7 +160,6 @@ const elongate = (state: Justification, elongation: Elongation, { unit, clusters
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Kashida = {
-    joins,
     isSupported: (item: Pick<Justification, 'face' | 'font' | 'style' | 'script'>) => item.script.spacing !== 'cursive' || Option.isSome(extender(item)),
     prepare: (state: Justification) =>
         Option.match(Option.all([elongationOf(state.paragraph), extender(state)]), {
