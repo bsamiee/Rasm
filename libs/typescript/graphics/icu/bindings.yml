@@ -1,0 +1,74 @@
+id: buffer-finalizer
+language: JavaScript
+rule:
+    pattern: DiplomatBufferFinalizer.register(this, () => this.free())
+    inside: { stopBy: end, kind: class_declaration, has: { field: name, regex: '^DiplomatBuf$' } }
+fix: DiplomatBufferFinalizer.register(this, free)
+---
+id: write-finalizer
+language: JavaScript
+rule:
+    pattern: DiplomatBufferFinalizer.register(this, () => this.free())
+    inside: { stopBy: end, kind: class_declaration, has: { field: name, regex: '^DiplomatWriteBuf$' } }
+fix: DiplomatBufferFinalizer.register(this, this.#wasm.diplomat_buffer_write_destroy.bind(null, this.#buffer))
+---
+id: arena-finalizer
+language: JavaScript
+rule:
+    pattern: DiplomatBufferFinalizer.register(self, () => self.free())
+    inside: { stopBy: end, kind: class_declaration, has: { field: name, regex: '^CleanupArena$' } }
+fix: DiplomatBufferFinalizer.register(self, Array.prototype.forEach.bind(self.#items, (item) => item.free()))
+---
+id: code-points
+language: JavaScript
+rule:
+    pattern: { context: 'class A { constructor(symbol, ptr, selfEdge, aEdge) { $$$BODY } }', selector: method_definition }
+    inside: { stopBy: end, kind: class_declaration, has: { field: name, regex: '^CodePointRangeIterator$' } }
+fix: |-
+    *[Symbol.iterator]() {
+        for (let range = this.next(); !range.done; range = this.next()) {
+            for (let codePoint = range.start; codePoint <= range.end; codePoint++) {
+                yield codePoint;
+            }
+        }
+    }
+
+    constructor(symbol, ptr, selfEdge, aEdge) {
+        $$$BODY
+    }
+---
+id: code-points-declaration
+language: TypeScript
+rule:
+    pattern: { context: 'class A { next(): CodePointRangeIteratorResult; }', selector: method_signature }
+    inside: { stopBy: end, kind: class_declaration, has: { field: name, regex: '^CodePointRangeIterator$' } }
+fix: |-
+    next(): CodePointRangeIteratorResult;
+
+    [Symbol.iterator](): Generator<codepoint, void, undefined>
+---
+id: offsets
+language: JavaScript
+rule:
+    pattern: { context: 'class A { constructor(symbol, ptr, selfEdge, aEdge) { $$$BODY } }', selector: method_definition }
+    inside: { stopBy: end, kind: class_declaration, has: { field: name, regex: 'BreakIterator(Latin1|Utf8|Utf16)$' } }
+fix: |-
+    *[Symbol.iterator]() {
+        for (let offset = this.next(); offset >= 0; offset = this.next()) {
+            yield offset;
+        }
+    }
+
+    constructor(symbol, ptr, selfEdge, aEdge) {
+        $$$BODY
+    }
+---
+id: offsets-declaration
+language: TypeScript
+rule:
+    pattern: { context: 'class A { next(): number; }', selector: method_signature }
+    inside: { stopBy: end, kind: class_declaration, has: { field: name, regex: 'BreakIterator(Latin1|Utf8|Utf16)$' } }
+fix: |-
+    next(): number;
+
+    [Symbol.iterator](): Generator<number, void, undefined>
