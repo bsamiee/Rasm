@@ -69,10 +69,8 @@ jobs:
               env:
                   BASE: ${{ steps.base.outputs.base }}
               run: |-
-                  changed='[]'
-                  [[ -z "${BASE}" ]] || changed="$(git diff -z --name-only "${BASE}" HEAD | jq -Rsc 'split("\u0000") | map(select(. != ""))')"
                   engines="$(git ls-files -z -- '*.uproject' | xargs -0 -r jq -cs -L .github 'include "ci"; engines')"
-                  plan="$(jq -cn -L .github --arg base "${BASE}" --argjson files "${changed}" --argjson engines "${engines:-[]}" 'include "ci"; plan($base; $files; $engines)')"
+                  plan="$({ [[ -z "${BASE}" ]] || git diff -z --name-only "${BASE}" HEAD; } | jq -Rsc -L .github --arg base "${BASE}" --argjson engines "${engines:-[]}" 'include "ci"; plan($base; split("\u0000") | map(select(. != "")); $engines)')"
                   jq -r '"matrix=\(.matrix | tojson)", "engines=\(.engines | tojson)"' <<< "${plan}" >> "${GITHUB_OUTPUT}"
                   jq -r -L .github 'include "ci"; summary' <<< "${plan}" | tee -a "${GITHUB_STEP_SUMMARY}"
 
