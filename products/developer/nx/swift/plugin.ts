@@ -3,11 +3,10 @@ import { machine } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, posix, relative, resolve } from 'node:path';
 import { platform } from 'node:process';
 import { pathToFileURL } from 'node:url';
-import { type CreateNodesResultArray, DependencyType, escapeGlob, getOutputsForTargetAndConfiguration, normalizePath, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
+import { DependencyType, escapeGlob, getOutputsForTargetAndConfiguration, normalizePath, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
 import { getDaemonClientEnvGeneration, hashFile, hashObject, PluginCache, quoteShellArg } from '@nx/devkit/internal';
 import { paths } from '@rasm/nx/paths';
 import { createPlugin } from '@rasm/nx/plugin';
-import { runtime } from '@rasm/nx/runtime';
 import { Array, Cause, Config, Effect, FileSystem, Glob, Graph, Match, Option, Predicate, Record, Ref, Result, Schema, SemVer, Struct, UndefinedOr } from 'effect';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { hashMultiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
@@ -37,7 +36,6 @@ interface ProjectPart {
     readonly manifest: string | undefined;
     readonly feed: string | undefined;
     readonly buildFiles: readonly string[];
-    readonly resources: readonly string[];
     readonly targets: readonly TargetPart[];
     readonly clean: CleanPart | undefined;
 }
@@ -146,8 +144,6 @@ const BuildFilesMetadata = Schema.Struct({
     technologies: Schema.Array(Schema.String),
     buildFiles: Schema.Array(Schema.String),
 });
-
-const ResourcesMetadata = Schema.Struct({ resources: Schema.Array(Schema.String) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -316,12 +312,14 @@ const base = createPlugin({
                       const included = listing ? reported.filter((other) => container.projects.includes(other.path)) : [];
                       const packaging = Array.dedupe(schemes.filter((scheme) => listing && scheme.containers.some(isPackagePath)).map(Struct.get('name')));
                       const held = reported.filter((other) => building(other.path) === path).flatMap(Struct.get('schemes'));
+                      const documents = container.buildFiles.filter((at) => paths.isContained(at) && extname(at) === '.icon');
                       return {
                           ...container,
                           inputs: [...container.inputs, ...extraInputs],
                           projects: Array.union(container.projects, included.flatMap(Struct.get('projects'))),
                           buildFiles: Array.union(container.buildFiles, included.flatMap(Struct.get('buildFiles'))),
-                          documents: container.buildFiles.filter((at) => paths.isContained(at) && extname(at) === '.icon'),
+                          documents,
+                          masters: Array.dedupe(documents.map(() => join(dirname(path), 'icons'))),
                           schemes: schemes.filter((scheme) => scheme.containers.length > 0),
                           packages: schemes
                               .flatMap(Struct.get('containers'))
@@ -539,7 +537,7 @@ const base = createPlugin({
                           const modules = targets.filter((target) => target.type !== 'test' && target.name !== title).map((target) => ({ name: target.name, root: target.at, target, rows: tidyTargets(target), clean: undefined }));
                           return [{ name, root, target: main, rows: [...packageTargets, ...Array.fromNullishOr(main).flatMap(tidyTargets)], clean: packageClean }, ...modules].map(({ target, rows, clean, ...part }): ProjectPart => {
                               const [product, plist, entitlements = []] = [target?.product, target?.plist, target?.entitlements];
-                              const shared = { file, name: part.name, root: part.root, technology: 'swift' as const, feed: undefined, buildFiles: [], resources: targets.filter(({ root: owner }) => owner === part.root).flatMap(Struct.get('resources')), clean };
+                              const shared = { file, name: part.name, root: part.root, technology: 'swift' as const, feed: undefined, buildFiles: [], clean };
                               return Option.match(Option.fromUndefinedOr(product), {
                                   onNone: () => ({ ...shared, manifest: undefined, targets: rows }),
                                   onSome: (productName) => {
@@ -577,7 +575,7 @@ const base = createPlugin({
                           });
                       }),
                       ...analyzedContainers.map((container): ProjectPart => {
-                          const { path, schemes, projects, products, file, root, name, built, located, documents } = container;
+                          const { path, schemes, projects, products, file, root, name, built, located, documents, masters } = container;
                           const resolvedOutput = options.outputPath === undefined ? undefined : resolveOutput(options.outputPath, root, name);
                           const [buildTarget, packTarget, upgradeTarget] = [targetName('build'), targetName('pack'), targetName('upgrade')];
                           const isWorkspace = extname(built) === '.xcworkspace';
@@ -641,7 +639,6 @@ const base = createPlugin({
                           const maxTestResults = Math.max(defaults.length, ...Record.values(plans).map((rows) => rows.length));
                           const otherPackageNames = Array.dedupe(packages.map(Struct.get('name'))).filter((packageName) => packageName !== name);
                           const feeds = Array.dedupe(archived.flatMap(({ feed }) => Array.fromNullishOr(feed)));
-                          const masters = Array.dedupe(documents.map(() => join(root, 'icons')));
                           const codegen = masters.map((folder) => ({
                               name: targetName('codegen'),
                               technology: 'xcode' as const,
@@ -817,7 +814,7 @@ const base = createPlugin({
                                     }
                                   : undefined;
 
-                          return { file, root, name, technology: 'xcode', manifest: released && archived.length > 0 ? relative(root, file) : undefined, feed: feeds[0], buildFiles, resources: masters, targets, clean };
+                          return { file, root, name, technology: 'xcode', manifest: released && archived.length > 0 ? relative(root, file) : undefined, feed: feeds[0], buildFiles, targets, clean };
                       }),
                   ];
                   const [validGroups, conflictGroups] = Array.partition(Record.toEntries(Array.groupBy(allParts, Struct.get('root'))), (entry) => (entry[1].every(({ name }) => name === entry[1][0].name) ? Result.succeed(entry) : Result.fail(entry)));
@@ -827,11 +824,25 @@ const base = createPlugin({
                       ...packageFailures,
                       ...conflictGroups.map(([root, group]) => [group[0].file, new Cause.UnknownError(root, `${root} holds projects named ${group.map(Struct.get('name')).join(' and ')}`)] as const),
                   ]);
+                  const listed = Array.dedupe([...describedPackages.flatMap(({ targets }) => targets.flatMap(Struct.get('resources'))), ...analyzedContainers.flatMap(Struct.get('masters'))]).flatMap((at) => [escapeGlob(at), join(escapeGlob(at), '**/*')]);
+                  const symlinks = yield* Effect.filterMapEffect(
+                      (yield* listed.length > 0 ? glob(listed) : Effect.succeed(Array.empty<readonly string[]>())).flat(),
+                      (entry) =>
+                          Effect.all([fs.realPath(join(workspaceRoot, entry)), fs.stat(join(workspaceRoot, entry))]).pipe(
+                              Effect.map(([real, { type }]) => {
+                                  const at = relativize(real);
+                                  return at === entry || !paths.isWorkspacePath(at) ? Result.failVoid : Result.succeed({ entry, fileset: type === 'Directory' ? paths.fileset(at, '**/*') : paths.fileset(at) });
+                              }),
+                              Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Result.failVoid)),
+                          ),
+                      { concurrency: 'unbounded' },
+                  );
+                  const linked = { sources: Array.dedupe(symlinks.map(({ entry }) => escapeGlob(entry))), listings: listed };
+                  const matched = new Map<string, readonly (typeof symlinks)[number][]>();
                   const assembled = validGroups.map(([root, group]) => {
                       const owner = group.find(({ technology }) => technology === 'xcode') ?? group[0];
                       const [manifest, feed, cleanParts] = [owner.manifest ?? group.flatMap((part) => Array.fromNullishOr(part.manifest))[0], owner.feed ?? group.flatMap((part) => Array.fromNullishOr(part.feed))[0], group.flatMap((part) => Array.fromNullishOr(part.clean))];
                       const buildFiles = Array.dedupe(group.flatMap(Struct.get('buildFiles')));
-                      const resources = Array.dedupe(group.flatMap(Struct.get('resources')));
                       const inputs = Record.map(
                           Array.groupBy(
                               group.flatMap(Struct.get('targets')).filter((row) => row.verb !== undefined),
@@ -852,15 +863,31 @@ const base = createPlugin({
                           owner,
                           project: {
                               name: owner.name,
-                              metadata: { technologies: Array.dedupe(group.map(Struct.get('technology'))), platforms: ['darwin'], ...(buildFiles.length > 0 && { buildFiles }), ...(resources.length > 0 && { resources }) },
+                              metadata: { technologies: Array.dedupe(group.map(Struct.get('technology'))), platforms: ['darwin'], ...(buildFiles.length > 0 && { buildFiles }) },
                               ...(manifest !== undefined && { release: { version: { versionActionsOptions: { manifest, ...(feed !== undefined && { feed }) } } } }),
                               targets: group.flatMap(({ targets }) =>
-                                  targets.map((row) =>
-                                      UndefinedOr.match(
+                                  targets.map((row) => {
+                                      const target = UndefinedOr.match(
                                           UndefinedOr.map(row.verb, (verb) => inputs[verb]),
-                                          { onUndefined: () => row, onDefined: (joined) => ({ ...row, target: { ...row.target, inputs: joined } }) },
-                                      ),
-                                  ),
+                                          { onUndefined: () => row.target, onDefined: (joined) => ({ ...row.target, inputs: joined }) },
+                                      );
+                                      const stated = (target.inputs ?? []).filter(Predicate.isString);
+                                      const read = (negated: boolean) =>
+                                          new Set(
+                                              stated
+                                                  .filter((input) => input.startsWith('!') === negated)
+                                                  .map((input) => posix.relative('{workspaceRoot}', input.replace(/^!/u, '').replace('{projectRoot}', paths.fileset(root))))
+                                                  .filter(paths.isContained)
+                                                  .flatMap((pattern) =>
+                                                      matched.getOrInsertComputed(pattern, () => {
+                                                          const covering = Glob.make(pattern, { dot: true });
+                                                          return symlinks.filter(({ entry }) => Glob.match(covering, entry));
+                                                      }),
+                                                  ),
+                                          );
+                                      const added = read(false).difference(read(true));
+                                      return { ...row, target: added.size === 0 ? target : { ...target, inputs: Array.dedupe([...(target.inputs ?? []), ...added.values().map(Struct.get('fileset'))]) } };
+                                  }),
                               ),
                               ...(Array.isReadonlyArrayNonEmpty(cleanParts) && {
                                   clean: {
@@ -900,7 +927,8 @@ const base = createPlugin({
                           : {
                                 projects: projectsByOwnerFile.get(file) ?? {},
                                 edges: containerEdgesByFile.get(file) ?? [],
-                                sources: [XCODE_GLOB, XCODE_AUX_GLOB, ...analyzerStampSources, '**/Package.swift', '**/Package@swift-*.swift', '**/package.json'],
+                                sources: [XCODE_GLOB, XCODE_AUX_GLOB, ...analyzerStampSources, '**/Package.swift', '**/Package@swift-*.swift', '**/package.json', ...linked.sources],
+                                listings: linked.listings,
                                 installed: [...analyzerInstalled, ...swiftInstalled],
                                 environment: ['XCODE_XCCONFIG_FILE', 'DEVELOPER_DIR', 'TOOLCHAINS'],
                                 warnings: warningsFor(file),
@@ -916,7 +944,8 @@ const base = createPlugin({
                                           onSome: () => ({
                                               projects: projectsByOwnerFile.get(file) ?? {},
                                               edges: edgesByFile.get(file) ?? [],
-                                              sources: [escapeGlob(file), join(escapeGlob(dirname(file)), 'Package@swift-*.swift'), escapeGlob(join(dirname(file), 'package.json')), '**/Package.swift', '**/{Info.plist,*.entitlements}', XCODE_GLOB, '**/*.xcscheme'],
+                                              sources: [escapeGlob(file), join(escapeGlob(dirname(file)), 'Package@swift-*.swift'), escapeGlob(join(dirname(file), 'package.json')), '**/Package.swift', '**/{Info.plist,*.entitlements}', XCODE_GLOB, '**/*.xcscheme', ...linked.sources],
+                                              listings: linked.listings,
                                               installed: [...swiftInstalled, ...analyzerInstalled],
                                               environment: ['DEVELOPER_DIR', 'TOOLCHAINS'],
                                               warnings: warningsFor(file),
@@ -932,76 +961,8 @@ const base = createPlugin({
             : (file: string) => ({ sources: [escapeGlob(file)] }),
 });
 
-const { createNodes } = base;
-
 const plugin: typeof base = {
     ...base,
-    ...(createNodes !== undefined && {
-        createNodes: [
-            createNodes[0],
-            (files, options, context) =>
-                runtime(
-                    Effect.gen(function* () {
-                        const { workspaceRoot } = context;
-                        const results = yield* Effect.promise(() => Promise.resolve(createNodes[1](files, options, context)));
-                        const fs = yield* FileSystem.FileSystem;
-                        const located = (at: string) => resolve(workspaceRoot, at);
-                        const resources = Array.dedupe(results.flatMap(([, { projects = {} }]) => Record.values(projects).flatMap(({ metadata }) => Option.match(Schema.decodeUnknownOption(ResourcesMetadata)(metadata), { onNone: Array.empty<string>, onSome: Struct.get('resources') }))));
-                        const entries = yield* Effect.forEach(
-                            resources,
-                            (resource) =>
-                                fs.stat(located(resource)).pipe(
-                                    Effect.flatMap(({ type }) => (type === 'Directory' ? fs.readDirectory(located(resource), { recursive: true }).pipe(Effect.map(Array.map((entry) => posix.join(resource, entry)))) : Effect.succeed([resource]))),
-                                    Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>())),
-                                ),
-                            { concurrency: 'unbounded' },
-                        );
-                        const links = yield* Effect.filterMapEffect(
-                            entries.flat(),
-                            (entry) =>
-                                Effect.all([fs.realPath(located(entry)), fs.stat(located(entry))]).pipe(
-                                    Effect.map(([real, { type }]) => {
-                                        const at = paths.relativize(workspaceRoot, real);
-                                        return at === entry || !paths.isWorkspacePath(at) ? Result.failVoid : Result.succeed({ entry, fileset: type === 'Directory' ? paths.fileset(at, '**/*') : paths.fileset(at) });
-                                    }),
-                                    Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Result.failVoid)),
-                                ),
-                            { concurrency: 'unbounded' },
-                        );
-                        const matched = new Map<string, readonly (typeof links)[number][]>();
-                        return links.length === 0
-                            ? results
-                            : results.map(([file, { projects = {}, ...result }]): CreateNodesResultArray[number] => [
-                                  file,
-                                  {
-                                      ...result,
-                                      projects: Record.map(projects, ({ targets = {}, ...project }, root) => ({
-                                          ...project,
-                                          targets: Record.map(targets, (target) => {
-                                              const stated = (target.inputs ?? []).filter(Predicate.isString);
-                                              const read = (negated: boolean) =>
-                                                  new Set(
-                                                      stated
-                                                          .filter((input) => input.startsWith('!') === negated)
-                                                          .map((input) => posix.relative('{workspaceRoot}', input.replace(/^!/u, '').replace('{projectRoot}', paths.fileset(root))))
-                                                          .filter(paths.isContained)
-                                                          .flatMap((pattern) =>
-                                                              matched.getOrInsertComputed(pattern, () => {
-                                                                  const glob = Glob.make(pattern, { dot: true });
-                                                                  return links.filter(({ entry }) => Glob.match(glob, entry));
-                                                              }),
-                                                          ),
-                                                  );
-                                              const added = read(false).difference(read(true));
-                                              return added.size === 0 ? target : { ...target, inputs: Array.dedupe([...(target.inputs ?? []), ...added.values().map(Struct.get('fileset'))]) };
-                                          }),
-                                      })),
-                                  },
-                              ]);
-                    }),
-                ),
-        ],
-    }),
     createDependencies: (options, context) => {
         const consumers = Record.collect(context.projects, (name, data) =>
             Schema.decodeUnknownOption(BuildFilesMetadata)(data.metadata).pipe(
