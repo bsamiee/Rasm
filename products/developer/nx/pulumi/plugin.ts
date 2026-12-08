@@ -2,9 +2,10 @@ import { join, posix } from 'node:path';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
 import { Dependencies } from '@rasm/nx/dependencies';
+import { paths } from '@rasm/nx/paths';
 import { createPlugin } from '@rasm/nx/plugin';
 import { evaluate } from '@rasm/nx/worker';
-import { Array, Cause, Effect, FileSystem, Function, Match, Option, Order, Predicate, Record, Schema, String, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Effect, FileSystem, Match, Option, Order, Predicate, Record, Schema, String, Struct, UndefinedOr } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -33,6 +34,8 @@ const PackageManifest = Schema.fromJsonString(
         }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
     }),
 );
+
+const Commands = Schema.Struct({ name: Schema.String, bin: Schema.optionalKey(Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.String)])) });
 
 class ClosureReply extends Schema.Opaque<ClosureReply>()(
     Schema.Struct({
@@ -105,7 +108,15 @@ const plugin = createPlugin({
     technology: 'pulumi',
     options: Options,
     nodes: Effect.fnUntraced(function* (missed, context) {
-        const { workspaceRoot, configFiles, isProject, input, targetName, readProjectName, readDeclaredTargets, glob } = context;
+        const { workspaceRoot, configFiles, isProject, input, targetName, readJson, readProjectName, readDeclaredTargets, glob } = context;
+        const compilersOf = (root: string) =>
+            Array.findFirst(paths.ancestorsOrSelf(root), (folder) => {
+                const manifest = join(workspaceRoot, folder, 'package.json');
+                const providers = Option.match(readJson(manifest, Dependencies), { onNone: Array.empty, onSome: (held) => Dependencies.names(held, ['dependencies', 'devDependencies']) })
+                    .flatMap((name) => Option.toArray(Option.flatMap(Option.fromUndefinedOr(paths.findManifest(name, manifest)), (at) => Option.map(readJson(at, Commands), (stated) => ({ name, at, stated })))))
+                    .filter(({ stated: { name: owner, bin } }) => (Predicate.isString(bin) ? posix.basename(owner) === 'tsc' : Record.has(bin ?? {}, 'tsc')));
+                return Option.liftPredicate(providers, Array.isReadonlyArrayNonEmpty);
+            }).pipe(Option.getOrElse(Array.empty));
         const manifests = yield* Effect.forEach(
             configFiles
                 .toSorted(Order.String)
@@ -142,15 +153,13 @@ const plugin = createPlugin({
                 .map((manifest) => ({
                     ...manifest,
                     entry: posix.join(manifest.root, manifest.commands[0] ?? ''),
-                    compilers: Array.match(
-                        ['@typescript/native', '@effect/tsgo', 'typescript'].filter((name) => manifest.deps.includes(name)),
-                        { onEmpty: () => ['typescript'], onNonEmpty: Function.identity },
-                    ),
+                    compilers: compilersOf(manifest.root),
                 })),
             ({ file, root, projectName, packageName, entry, compilers, declaredTargets, pulumi }) =>
                 Effect.map(inspectClosure({ workspaceRoot, entry, root, input: input(root), seedPackages: ['@pulumi/pulumi'], task: { projectRoot: join(workspaceRoot, root), sdksRoot: join(workspaceRoot, root, 'sdks'), workspacePackages } }), (inspected) => ({
                     ...pulumi,
                     ...inspected,
+                    installed: Array.dedupe([...inspected.installed, ...compilers.map(Struct.get('at'))]),
                     file,
                     root,
                     projectName,
@@ -215,7 +224,7 @@ const plugin = createPlugin({
                                                                 parallel: false,
                                                             },
                                                             cache: true,
-                                                            inputs: [{ json: '{projectRoot}/package.json', fields: ['nx.metadata.pulumi.packages'] }, { runtime: 'pulumi version' }, { externalDependencies: ['@pulumi/pulumi', '@types/node', ...program.compilers] }],
+                                                            inputs: [{ json: '{projectRoot}/package.json', fields: ['nx.metadata.pulumi.packages'] }, { runtime: 'pulumi version' }, { externalDependencies: ['@pulumi/pulumi', '@types/node', ...program.compilers.map(Struct.get('name'))] }],
                                                             outputs: ['{projectRoot}/sdks'],
                                                             metadata: { description: 'Generates and compiles a Node SDK per nx.metadata.pulumi.packages row into sdks/<name>/nodejs' },
                                                         } satisfies TargetConfiguration,

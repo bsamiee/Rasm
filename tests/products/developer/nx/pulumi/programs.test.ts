@@ -135,7 +135,7 @@ describe('Pulumi programs and the packages running them', () => {
         });
     });
 
-    it('derives the codegen compiler from the program manifest alone and honors *TargetName overrides with zero fabricated tags', async ({ workspace }) => {
+    it('derives the codegen compiler from the dependency whose installed manifest provides tsc and honors *TargetName overrides with zero fabricated tags', async ({ workspace }) => {
         const graph = await workspace
             .write({
                 ...WORKSPACES,
@@ -145,6 +145,8 @@ describe('Pulumi programs and the packages running them', () => {
                     nx: { metadata: { pulumi: { packages: { provider: { source: 'terraform-provider', version: '1.0.0' } } } } },
                 }),
                 'packages/infra/stacks.mjs': 'export {};',
+                'packages/infra/node_modules/@typescript/native/package.json': '{"name":"typescript","version":"7.0.0","exports":"./index.js","bin":{"tsc":"./bin/tsc"}}',
+                'packages/infra/node_modules/@typescript/native/index.js': 'export {};',
             })
             .graph(pulumi, { codegenTargetName: 'gen-sdks', deployTargetName: 'ship', dryRunTargetName: 'plan', upgradePulumiTargetName: 'upgrade--sdks', upgradeTargetName: 'bump' });
 
