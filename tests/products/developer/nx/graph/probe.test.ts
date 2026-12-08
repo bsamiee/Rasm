@@ -3,7 +3,7 @@ import type { NxJsonConfiguration, ProjectGraph, TargetConfiguration } from '@nx
 import { it } from '@rasm/testing/nx';
 import { Effect, Predicate, Record, Struct } from 'effect';
 import { expect } from 'vitest';
-import { Probe } from '#/invalidation';
+import { Probe } from '#/probe';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
