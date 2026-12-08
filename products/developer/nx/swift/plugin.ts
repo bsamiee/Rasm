@@ -444,7 +444,7 @@ const base = createPlugin({
                               target: {
                                   executor: executor('codegen'),
                                   cache: true,
-                                  inputs: [...masters.flatMap((folder) => [paths.fileset(folder, '**/*'), ...(linkedMasters[folder] ?? []).map((at) => paths.fileset(at))]), { input: 'production', projects: '@rasm/iconography', dependencies: true }],
+                                  inputs: masters.flatMap((folder) => [paths.fileset(folder, '**/*'), ...(linkedMasters[folder] ?? []).map((at) => paths.fileset(at))]),
                                   outputs: icons.map((document) => paths.fileset(document)),
                                   options: { documents: icons },
                                   metadata: { description: 'Writes each Icon Composer document the project builds from the mark master in the icons folder beside it' },
