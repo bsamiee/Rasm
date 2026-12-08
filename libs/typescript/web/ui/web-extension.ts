@@ -40,6 +40,7 @@ const WebExtension = {
     forwardZoom: ({ tabId, newZoomFactor }: chrome.tabs.OnZoomChangeInfo): void => {
         Effect.promise(() => browser.tabs.sendMessage(tabId, { pageZoom: newZoomFactor })).pipe(Effect.ignoreCause, Effect.runFork);
     },
+    holdsShortcut: ({ altKey, ctrlKey, metaKey }: KeyboardEvent | MouseEvent): boolean => altKey || ctrlKey || metaKey,
     localize: (): void => {
         Object.assign(document.documentElement, locale());
         [document, ...Array.from(document.querySelectorAll('template'), ({ content }) => content)]

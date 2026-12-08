@@ -91,10 +91,8 @@ const filter = Effect.gen(function* () {
 
 // --- [ACTS]
 
-const holds = ({ altKey, ctrlKey, metaKey }: KeyboardEvent | MouseEvent): boolean => altKey || ctrlKey || metaKey;
-
 const pin = (event: KeyboardEvent | MouseEvent): void => {
-    query.readOnly &&= holds(event);
+    query.readOnly &&= WebExtension.holdsShortcut(event);
 };
 
 const dismiss: Act = Cause.done(undefined);
@@ -186,7 +184,7 @@ if (globalThis.origin === location.origin) {
                             }
                         },
                         onkeyup: (event) => {
-                            if (query.readOnly && !holds(event)) {
+                            if (query.readOnly && !WebExtension.holdsShortcut(event)) {
                                 event.preventDefault();
                                 Queue.offerUnsafe(acts, choose);
                             }

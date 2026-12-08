@@ -15,7 +15,7 @@ const open = (key: string, held: boolean, zoom: number): Promise<void> | undefin
         if (event.key === 'Alt') {
             event.preventDefault();
         }
-        if (!(event.altKey || event.ctrlKey || event.metaKey)) {
+        if (!WebExtension.holdsShortcut(event)) {
             removeEventListener('keyup', released, true);
             browser.runtime.sendMessage<Message>({ _tag: 'Released', key }).catch(reportError);
         }
