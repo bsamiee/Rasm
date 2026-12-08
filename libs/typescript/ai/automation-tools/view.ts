@@ -140,7 +140,7 @@ const View = {
                 .some(({ element }) => element._tag === 'container' && element.window !== undefined && numbers.has(element.window) && isSparseContainer(element));
             return { ...still, text: (described && targeted.some(({ container }) => container === undefined)) || sparse } satisfies Capture['mode'];
         });
-        return yield* Match.value(of).pipe(
+        const captured = yield* Match.value(of).pipe(
             Match.when(
                 Match.is('front', 'all'),
                 Effect.fnUntraced(function* (scope: 'front' | 'all') {
@@ -209,6 +209,7 @@ const View = {
                 }),
             ),
         );
+        return { ...captured, ...(yield* Target.condition(captured.captures.map(Struct.get('instance')))) };
     }, Effect.scoped),
     Side,
     FrameStore,

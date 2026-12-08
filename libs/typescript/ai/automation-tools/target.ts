@@ -1,3 +1,4 @@
+import { Host } from '@rasm/darwin/host';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client';
@@ -188,6 +189,19 @@ const blocking = (name: string, find: (rows: readonly Instance[]) => Option.Opti
 const ends = Effect.flatMap(Effect.all([Server.Handle.use((handle) => handle.get(Key)), ApplicationCatalog.use(Struct.get('byBundle'))]), ([{ held }, bundles]) =>
     Option.flatMap(held, ({ bundle, instance }) => Option.map(Record.get(bundles, bundle), ({ name }) => ({ name, instance }))).pipe(Option.match({ onNone: () => Effect.succeed(Stream.never), onSome: ({ name, instance }) => blocking(name, (rows) => Record.get(Instance.byInstance(rows), instance)) })),
 );
+const condition = Effect.fnUntraced(function* (instances: readonly Instance['instance'][], troubled: boolean = false) {
+    const [{ session, running }, { pressure }] = yield* Effect.all([AutomationClient, Host]);
+    const listed = Instance.byInstance(yield* SubscriptionRef.get(running));
+    const strained = troubled || instances.some((instance) => Record.get(listed, instance).pipe(Option.exists(({ state }) => Instance.State.matchOrElse(state, { running: ({ status }) => !Instance.State.Status.isAnyOf(['responding'])(status) }, Function.constTrue))));
+    const [screen, strain] = yield* Effect.all([session, pressure.pipe(Effect.result, Effect.when(Effect.succeed(strained)))]);
+    return {
+        ...screen.pipe(
+            Option.filter(({ onConsole, locked, asleep, secureInput }) => !onConsole || locked || asleep || secureInput),
+            Option.match({ onNone: () => ({}), onSome: (read) => ({ session: read }) }),
+        ),
+        ...Option.match(strain, { onNone: () => ({}), onSome: (read) => ({ pressure: read }) }),
+    };
+});
 const Target = Object.assign(Key, {
     layer: Effect.gen(function* () {
         const [server, catalog, served] = yield* Effect.all([AutomationClient, ApplicationCatalog, Server]);
@@ -326,6 +340,7 @@ const Target = Object.assign(Key, {
     hold,
     ends,
     blocking,
+    condition,
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

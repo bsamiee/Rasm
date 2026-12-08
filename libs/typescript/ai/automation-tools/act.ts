@@ -215,7 +215,6 @@ const Act = {
         );
         yield* Effect.forEach(recorded, ({ source, frames }) => View.emitFrames({ instance: live.instance, state, before: live.state }, source, Result.getOrElse(frames, Array.empty)), { discard: true });
         const written = acted.flatMap(({ written: urls }) => Array.fromNullishOr(urls));
-        const screen = Option.filter(yield* server.session, ({ onConsole, locked, asleep, secureInput }) => !onConsole || locked || asleep || secureInput);
         return {
             steps: [...ran.map(({ index, opener, outcome }) => ({ index, opener, outcome })), ...refused.map(({ index, failure }) => ({ index, opener: false, outcome: Result.fail(failure) }))],
             state,
@@ -231,7 +230,10 @@ const Act = {
             released: acted.flatMap(Struct.get('released')),
             ...(Array.isReadonlyArrayEmpty(recorded) ? {} : { frames: Result.map(Result.all(recorded.map(Struct.get('frames'))), (taken) => taken.flat().map(Struct.omit(['png']))) }),
             events: yield* Ref.get(seen),
-            ...Option.match(screen, { onNone: () => ({}), onSome: (session) => ({ session }) }),
+            ...(yield* Target.condition(
+                [live.instance],
+                ran.some(({ outcome }) => Result.isFailure(outcome) || outcome.success.proof === 'unanswered'),
+            )),
         } satisfies Tool.Success<typeof Tools.act>;
     }, Effect.scoped),
 };

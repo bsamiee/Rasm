@@ -16,6 +16,9 @@
         },
         {
             "path": "../../data/database"
+        },
+        {
+            "path": "../../macos/darwin"
         }
     ]
 }

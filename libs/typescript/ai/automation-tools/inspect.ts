@@ -18,7 +18,7 @@ const Inspect = {
         if (within === Tools.Clipboard.literal) {
             const pasteboard = yield* server.pasteboard({ content: true });
             const ref = yield* Effect.flatMap(server.intern({ instance: live.instance, locators: [pasteboard.locator] }), (refs) => Effect.fromOption(Array.head(refs), () => new Cause.NoSuchElementError(`locator ${pasteboard.locator}: no reference interned`)));
-            return { clipboard: { ...pasteboard, ref } } satisfies Tool.Success<typeof Tools.inspect>;
+            return { clipboard: { ...pasteboard, ref }, ...(yield* Target.condition([live.instance])) } satisfies Tool.Success<typeof Tools.inspect>;
         }
         const searched = find !== undefined || kind !== undefined || unopened;
         const before = yield* InterfaceIndex.lastOf(live.instance);
@@ -104,6 +104,7 @@ const Inspect = {
             ...Option.match(event, { onNone: () => ({}), onSome: (changed) => ({ event: changed }) }),
             ...(Array.isReadonlyArrayEmpty(unread) ? {} : { unread }),
             ...Option.match(cursorTools, { onNone: () => ({}), onSome: (tools) => ({ cursorTools: tools }) }),
+            ...(yield* Target.condition([live.instance])),
         } satisfies Tool.Success<typeof Tools.inspect>;
     }, Effect.scoped),
 } as const;

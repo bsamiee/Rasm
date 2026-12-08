@@ -1,3 +1,4 @@
+import { Host } from '@rasm/darwin/host';
 import { Action } from '@rasm/macos-automation/action';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog';
 import { Installation } from '@rasm/macos-automation/application/installation';
@@ -38,6 +39,7 @@ const timing = {
     count: Action.Timing.count.annotate({ description: 'Presses, 2 a double click' }),
     edge: Action.Timing.edge.annotate({ description: 'Posts that edge alone' }),
 };
+const condition = { session: Schema.optionalKey(Event.cases.session.fields.read.success), pressure: Schema.optionalKey(ApplicationFailure.read(Host.Pressure)) };
 const Step = Schema.Union([
     Action.Step.cases.key.mapFields(
         (fields) => ({
@@ -143,6 +145,7 @@ const applications = Tool.make('applications', {
         tree: Schema.optionalKey(Element.InterfaceTree),
         quit: Schema.Struct({ instance: Instance, outcome: ApplicationFailure.read(Schema.Struct({ released: Schema.optionalKey(ApplicationFailure.Stated) })) }).pipe(Schema.Array, Schema.optionalKey),
         unread: ApplicationFailure.Thrown.pipe(Schema.Array, Schema.optionalKey),
+        ...condition,
     }),
     failure: Schema.ErrorInstance(),
     dependencies: [Server.Handle],
@@ -156,6 +159,7 @@ const view = Tool.make('view', {
         captures: Schema.Array(Capture.Result.mapFields(Struct.assign({ instance: Instance.fields.instance, frames: Schema.Array(ApplicationFailure.read(Frame)), movie: Schema.optionalKey(Schema.URL) }))),
         elements: Element.pipe(Schema.Array, Schema.optionalKey),
         object: Schema.optionalKey(Schema.Struct({ title: Schema.String, ...Struct.pick(Frame.fields, ['width', 'height']) })),
+        ...condition,
     }),
     failure: Schema.ErrorInstance(),
     dependencies: [Server.Handle],
@@ -178,6 +182,7 @@ const inspect = Tool.make('inspect', {
         event: Schema.optionalKey(Event.InstanceEvent),
         unread: Schema.Struct({ ref: Element.Ref, total: Schema.Natural, read: ApplicationFailure.read(Schema.Natural) }).pipe(Schema.Array, Schema.optionalKey),
         cursorTools: Schema.String.pipe(Schema.Array, Schema.optionalKey),
+        ...condition,
     }),
     failure: Schema.ErrorInstance(),
     dependencies: [Server.Handle],
@@ -193,7 +198,7 @@ const act = Tool.make('act', {
         ...Struct.pick(Action.Outcome.fields, ['state', 'diagnosis', 'written', 'pasteboard', 'released']),
         frames: Schema.optionalKey(ApplicationFailure.read(Schema.Array(Frame))),
         events: Schema.Array(Event.InstanceEvent),
-        session: Schema.optionalKey(Event.cases.session.fields.read.success),
+        ...condition,
     }),
     failure: Schema.ErrorInstance(),
     dependencies: [Server.Handle],

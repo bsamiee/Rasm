@@ -37,6 +37,7 @@
         "access": "public"
     },
     "dependencies": {
+        "@rasm/darwin": "workspace:*",
         "@rasm/database": "workspace:*",
         "@rasm/macos-automation": "workspace:*",
         "@rasm/mcp": "workspace:*",

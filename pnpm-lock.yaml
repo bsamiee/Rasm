@@ -1247,6 +1247,9 @@ importers:
 
   libs/typescript/ai/automation-tools:
     dependencies:
+      '@rasm/darwin':
+        specifier: workspace:*
+        version: link:../../macos/darwin
       '@rasm/database':
         specifier: workspace:*
         version: link:../../data/database

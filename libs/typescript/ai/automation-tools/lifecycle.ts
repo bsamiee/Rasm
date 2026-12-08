@@ -66,6 +66,7 @@ const Applications = {
                         onFailure: (failure) => ({ unread: [failure] }),
                         onSuccess: ({ tree }) => ({ tree: { ...tree, elements: tree.elements.filter((element) => element._tag === 'container' && element.kind !== 'menuBar' && element.kind !== 'menu') } }),
                     }),
+                    ...(yield* Target.condition([live.instance])),
                 } satisfies Listed;
             }, Effect.scoped),
             close: Effect.fnUntraced(function* () {
