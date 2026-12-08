@@ -93,7 +93,7 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 
 ## [06]-[EDITOR]
 
-[STATE]: Editor components use `effect/ui/kit` (`Dialog`, `AlertDialog`, `Tabs`, `Toolbar`, `Form`, `Field`, `Input`, `Slider`, `Checkbox`, `CheckboxGroup`, `RadioGroup`, `Select`, `Menu`, `SortableList`, `FileDrop`, `Progress`) and `@rasm/web-ui` (`icons/lucide`, `validation/schema`, `interaction/confirm-dialog`, `interaction/action-menu`, `interaction/reorderable`):
+[STATE]: Editor components use `effect/ui/kit` (`Dialog`, `AlertDialog`, `Tabs`, `Toolbar`, `Form`, `Field`, `Input`, `Slider`, `Checkbox`, `CheckboxGroup`, `RadioGroup`, `Select`, `Menu`, `SortableList`, `FileDrop`, `Progress`) and `@rasm/web-ui` (`icon`, `form`, `interaction/confirm-dialog`, `interaction/action-menu`, `interaction/reorderable`):
 - Editor async operations in `editor/state.ts` run `HttpApiClient.make(Api)` inside `Command.make`, returning `Schema.TaggedUnion` outcomes
 - Draft edits are `Optic` modifications returning a new portfolio; identity against last saved or loaded snapshot marks unsaved work
 - Save failures keep edits; `SchemaValidation.lines` and `SchemaValidation.fieldErrors` report issues; `FormFocusInvalid` uses `HtmlCommand.focus`

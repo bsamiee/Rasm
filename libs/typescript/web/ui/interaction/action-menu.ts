@@ -19,13 +19,13 @@ const ActionMenu = Html.component({
 }).make({
     init: () => ({ open: false }),
     update: {
-        RequestedOpen: ($) => ($.props.disabled === true ? $.model : $.evolve({ open: true })),
+        RequestedOpen: ($) => $.evolve({ open: $.props.disabled !== true }),
         RequestedClose: ($) => $.evolve({ open: false }),
         PickedItem: ($, { value }) => $.set({ open: false }).emit(ActionMenuEvents.Picked({ value })),
     },
     view: (h, model) => {
         const { props } = h;
-        const disabled = props.disabled === true || props.items.every(({ disabled: itemDisabled }) => itemDisabled === true);
+        const disabled = props.disabled === true || props.items.every((item) => item.disabled === true);
         return Menu(h, {
             props: { open: model.open, items: props.items, disabled, side: props.side, align: props.align },
             onEmit: {

@@ -159,7 +159,7 @@ const PdfSheet = Html.component({
         const iconBtn = (label: string, icon: IconNode, action: typeof Pdf.Action.Type, disabled = false) =>
             Button(h, { props: { disabled }, onPress: issue(action) })
                 .attr('aria-label', label)
-                .children(Icon.lucide(h, icon, { size: 16 }));
+                .children(Icon(h, icon, { size: 16 }));
         const controls =
             model.status === 'loading'
                 ? undefined
@@ -176,14 +176,14 @@ const PdfSheet = Html.component({
                                     .children(
                                         Button(h, { element: tb.button({ element: h.button.key('zoom-out'), value: 'zoom-out' }), onPress: issue({ _tag: 'StepScale', delta: -1 }) })
                                             .attr('aria-label', 'Zoom out')
-                                            .children(Icon.lucide(h, Minus, { size: 16 })),
+                                            .children(Icon(h, Minus, { size: 16 })),
                                         ...Record.collect(FIT_SCALES, (scale, label) => Toggle(h, { element: tb.button({ element: h.button.key(scale), value: scale }), props: { pressed: model.currentScaleValue === scale }, onToggle: () => issue({ _tag: 'SetScale', value: scale }) }).children(label)),
                                         Button(h, { element: tb.button({ element: h.button.key('zoom-in'), value: 'zoom-in' }), onPress: issue({ _tag: 'StepScale', delta: 1 }) })
                                             .attr('aria-label', 'Zoom in')
-                                            .children(Icon.lucide(h, Plus, { size: 16 })),
+                                            .children(Icon(h, Plus, { size: 16 })),
                                     ),
                         }),
-                        h.a.attrs({ href: `${url}#page=${model.currentPageNumber}`, rel: 'noreferrer', target: '_blank' }).children('Original', Icon.lucide(h, ArrowUpRight, { size: 16 })),
+                        h.a.attrs({ href: `${url}#page=${model.currentPageNumber}`, rel: 'noreferrer', target: '_blank' }).children('Original', Icon(h, ArrowUpRight, { size: 16 })),
                         h.div.attrs({ role: 'group', 'aria-label': 'Pages' }).children(
                             iconBtn('Previous page', ChevronLeft, { _tag: 'StepPage', delta: -1 }, model.currentPageNumber <= 1),
                             h.select
@@ -211,7 +211,7 @@ const PdfSheet = Html.component({
                                         .attr('aria-label', 'View options')
                                         .children(
                                             Toggle(h, { element: tb.button({ element: h.button.key('pan'), value: 'pan' }), props: { pressed: model.pan }, onToggle: ({ pressed }) => PdfSheetMessage.ToggledPan({ pan: pressed }) }).children('Pan'),
-                                            Button(h, { element: tb.button({ element: h.button.key('rotate'), value: 'rotate' }), onPress: issue({ _tag: 'Rotate' }) }).children(Icon.lucide(h, RotateCw, { size: 16 }), 'Rotate view'),
+                                            Button(h, { element: tb.button({ element: h.button.key('rotate'), value: 'rotate' }), onPress: issue({ _tag: 'Rotate' }) }).children(Icon(h, RotateCw, { size: 16 }), 'Rotate view'),
                                         ),
                             }),
                             h.p('Select text to copy. Drag with Pan on or press arrow keys on focused page to move'),

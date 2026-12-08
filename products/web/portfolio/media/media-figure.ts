@@ -74,14 +74,14 @@ const LazyPanzoom = Component.lazy('Panzoom', () =>
                                     .children(
                                         Button(h, { element: tb.button({ element: h.button.key('zoom-out'), value: 'zoom-out' }), onPress: MediaViewport.Action.Scale({ factor: 1 / factor }) })
                                             .attr('aria-label', 'Zoom out')
-                                            .children(Icon.lucide(h, Minus, { size: 16 })),
+                                            .children(Icon(h, Minus, { size: 16 })),
                                         Button(h, { element: tb.button({ element: h.button.key('fit'), value: 'fit' }), onPress: MediaViewport.Action.Reset() }).children('Fit'),
                                         Button(h, { element: tb.button({ element: h.button.key('zoom-in'), value: 'zoom-in' }), onPress: MediaViewport.Action.Scale({ factor }) })
                                             .attr('aria-label', 'Zoom in')
-                                            .children(Icon.lucide(h, Plus, { size: 16 })),
+                                            .children(Icon(h, Plus, { size: 16 })),
                                     ),
                         }),
-                        h.a.attrs({ href: h.props.href, rel: 'noreferrer', target: '_blank' }).children('Original', Icon.lucide(h, ArrowUpRight, { size: 16 })),
+                        h.a.attrs({ href: h.props.href, rel: 'noreferrer', target: '_blank' }).children('Original', Icon(h, ArrowUpRight, { size: 16 })),
                     ),
                     h.div.class('viewer-stage').children(
                         h.div
@@ -185,7 +185,7 @@ const MediaFigure = Html.component({
                                         },
                                         view: (dialog) =>
                                             h.div.class('viewer-trigger-host').children(
-                                                dialog.trigger(h.button.class('icon-button').attrs({ id: `d${h.id('viewer-trigger')}`, 'aria-label': `Expand ${Labels.placementTitle(viewer)}` })).children(Icon.lucide(h, Expand, { size: 18, strokeWidth: 1.5 })),
+                                                dialog.trigger(h.button.class('icon-button').attrs({ id: `d${h.id('viewer-trigger')}`, 'aria-label': `Expand ${Labels.placementTitle(viewer)}` })).children(Icon(h, Expand, { size: 18, strokeWidth: 1.5 })),
                                                 dialog.portal(h.div)?.children(
                                                     dialog.backdrop(h.div.class('modal-backdrop', 'viewer-backdrop')),
                                                     dialog.viewport(h.div.class('modal-viewport')).children(
@@ -194,7 +194,7 @@ const MediaFigure = Html.component({
                                                                 .class('viewer-header')
                                                                 .children(
                                                                     dialog.title(h.h2.class('viewer-heading')).children(viewer.kind === 'pdf' ? viewer.asset.name : Labels.placementTitle(viewer)),
-                                                                    dialog.close(h.button.class('icon-button').attr('aria-label', 'Close viewer')).children(Icon.lucide(h, X, { size: 24, strokeWidth: 1.5 })),
+                                                                    dialog.close(h.button.class('icon-button').attr('aria-label', 'Close viewer')).children(Icon(h, X, { size: 24, strokeWidth: 1.5 })),
                                                                 ),
                                                             viewer.kind === 'image' ? dialog.description(h.p.class('viewer-hint')).children('Scroll, pinch, or press + and − to zoom. Drag or press arrow keys to move') : undefined,
                                                             viewer.kind === 'pdf'

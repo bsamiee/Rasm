@@ -1,11 +1,10 @@
-import { Effect, Function, Option, Predicate, Record, type Scope } from 'effect';
+import { Effect, Function, Match, Option, Predicate, Record, type Scope } from 'effect';
 import reset from '#/overlay.css?inline';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 interface Host {
-    readonly resolveShadowRoot?: ((element: Element) => ShadowRoot | null) | undefined;
-    readonly locale?: (() => { readonly lang?: string | undefined; readonly dir?: string | undefined }) | undefined;
+    readonly resolveShadowRoot: (element: Element) => ShadowRoot | null;
     readonly attributes?: (() => Record.ReadonlyRecord<string, boolean | string | undefined>) | undefined;
 }
 
@@ -21,87 +20,73 @@ interface Options<K extends keyof HTMLElementTagNameMap> {
 
 const sheets = new Map<string, CSSStyleSheet>();
 const controllers = new WeakMap<Element, AbortController>();
-const restoreTargets = new WeakMap<Element, EventTarget>();
-const domHost: Host = { resolveShadowRoot: (element) => element.shadowRoot };
+const restoreTargets = new WeakMap<Element, Option.Option<EventTarget>>();
+const dom: Host = { resolveShadowRoot: (element) => element.shadowRoot };
 const webExtension: Host = {
     resolveShadowRoot: (element) => (element instanceof HTMLElement ? browser.dom.openOrClosedShadowRoot(element) : null),
-    locale: () => ({ lang: browser.i18n.getUILanguage(), dir: browser.i18n.getMessage('@@bidi_dir') }),
-    attributes: () => ({ 'data-incognito': browser.extension.inIncognitoContext }),
+    attributes: () => ({ lang: browser.i18n.getUILanguage(), dir: browser.i18n.getMessage('@@bidi_dir'), 'data-incognito': browser.extension.inIncognitoContext }),
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const whenSome = <A>(option: Option.Option<A>, run: (value: A) => void): void => Option.match(option, { onNone: Function.constVoid, onSome: run });
-const isFocusable = (target: EventTarget): target is HTMLElement | SVGElement | MathMLElement => target instanceof HTMLElement || target instanceof SVGElement || target instanceof MathMLElement;
 
-const compileSheet = (css: string): CSSStyleSheet =>
-    Option.getOrElse(Option.fromUndefinedOr(sheets.get(css)), () => {
-        const sheet = new CSSStyleSheet();
-        sheet.replaceSync(css);
-        sheets.set(css, sheet);
-        return sheet;
-    });
-
-const deepActive = (root: DocumentOrShadowRoot, resolveShadow: (element: Element) => ShadowRoot | null): Option.Option<Element> =>
+const deepActive = (root: DocumentOrShadowRoot, resolveShadowRoot: Host['resolveShadowRoot']): Option.Option<Element> =>
     Option.fromNullishOr(root.activeElement).pipe(
         Option.map((active) =>
-            Option.fromNullishOr(resolveShadow(active)).pipe(
-                Option.flatMap((shadow) => deepActive(shadow, resolveShadow)),
+            Option.fromNullishOr(resolveShadowRoot(active)).pipe(
+                Option.flatMap((shadow) => deepActive(shadow, resolveShadowRoot)),
                 Option.getOrElse(() => active),
             ),
         ),
     );
 
-const toggleAttr = (element: HTMLElement, name: string, flag: boolean): void => {
-    element.toggleAttribute(name, flag);
-};
-
-const applyAttributes = (element: HTMLElement, attributes: Record.ReadonlyRecord<string, boolean | string | undefined>): void =>
-    Record.toEntries(attributes).forEach(([name, value]) =>
-        Option.match(Option.fromUndefinedOr(value), {
-            onNone: () => element.removeAttribute(name),
-            onSome: (present) => (Predicate.isBoolean(present) ? toggleAttr(element, name, present) : element.setAttribute(name, present)),
-        }),
-    );
-
-const open = <K extends keyof HTMLElementTagNameMap>({ tag, surface, mode, css, host: adapter = domHost }: Options<K>): HTMLElementTagNameMap[K] => {
-    const resolveShadow = adapter.resolveShadowRoot ?? ((element: Element) => element.shadowRoot);
+const open = <K extends keyof HTMLElementTagNameMap>({ tag, surface, mode, css, host: { resolveShadowRoot, attributes } = dom }: Options<K>): HTMLElementTagNameMap[K] => {
     const host = document.querySelector<HTMLElement>(tag) ?? document.createElement(tag);
-    const root = resolveShadow(host) ?? host.attachShadow({ mode });
+    const root = resolveShadowRoot(host) ?? host.attachShadow({ mode });
     const element = root.querySelector(surface) ?? document.createElement(surface);
     const outer = document.activeElement;
-    const inner = deepActive(document, resolveShadow);
+    const inner = deepActive(document, resolveShadowRoot);
     const controller = new AbortController();
     const { signal } = controller;
     controllers.get(host)?.abort();
     controllers.set(host, controller);
-    root.adoptedStyleSheets = [reset, css].map(compileSheet);
-    applyAttributes(element, { popover: 'manual', ...adapter.locale?.(), ...adapter.attributes?.() });
-    const setTarget = (target: Option.Option<EventTarget>): void =>
-        Option.match(target, {
-            onNone: () => {
-                restoreTargets.delete(host);
-            },
-            onSome: (node) => {
-                restoreTargets.set(host, node);
-            },
-        });
-    const settle = (): void =>
-        whenSome(
-            Option.liftPredicate(host, () => !element.matches(':popover-open') && (document.hidden || element.getAnimations().length === 0)),
-            (mounted) => {
-                controller.abort();
-                mounted.remove();
-            },
+    root.adoptedStyleSheets = [reset, css].map((text) =>
+        Option.getOrElse(Option.fromUndefinedOr(sheets.get(text)), () => {
+            const sheet = new CSSStyleSheet();
+            sheet.replaceSync(text);
+            sheets.set(text, sheet);
+            return sheet;
+        }),
+    );
+    Record.toEntries({ popover: 'manual', ...attributes?.() }).forEach(([name, value]) => {
+        Match.value(value).pipe(
+            Match.when(Predicate.isUndefined, () => element.removeAttribute(name)),
+            Match.when(Predicate.isBoolean, (flag) => element.toggleAttribute(name, flag)),
+            Match.orElse((text) => element.setAttribute(name, text)),
         );
-    ['toggle', 'transitionend', 'transitioncancel'].forEach((name) => element.addEventListener(name, settle, { signal }));
+    });
+    ['toggle', 'transitionend', 'transitioncancel'].forEach((name) => {
+        element.addEventListener(
+            name,
+            () =>
+                whenSome(
+                    Option.liftPredicate(host, () => !element.matches(':popover-open') && (document.hidden || element.getAnimations().length === 0)),
+                    (mounted) => {
+                        controller.abort();
+                        mounted.remove();
+                    },
+                ),
+            { signal },
+        );
+    });
     element.addEventListener(
         'beforetoggle',
         (event) =>
             whenSome(
-                Option.fromUndefinedOr(restoreTargets.get(host)).pipe(
+                (restoreTargets.get(host) ?? Option.none()).pipe(
                     Option.filter(() => event instanceof ToggleEvent && event.newState === 'closed' && document.activeElement === host),
-                    Option.filter(isFocusable),
+                    Option.filter((target) => target instanceof HTMLElement || target instanceof SVGElement || target instanceof MathMLElement),
                 ),
                 (previous) => previous.focus({ preventScroll: true }),
             ),
@@ -110,8 +95,14 @@ const open = <K extends keyof HTMLElementTagNameMap>({ tag, surface, mode, css, 
     whenSome(
         Option.liftPredicate(host, (mounted) => outer !== mounted),
         (mounted) => {
-            setTarget(inner);
-            mounted.addEventListener('focus', ({ relatedTarget }) => setTarget(relatedTarget === outer || (relatedTarget === null && outer instanceof HTMLIFrameElement) ? inner : Option.fromNullishOr(relatedTarget)), { signal });
+            restoreTargets.set(mounted, inner);
+            mounted.addEventListener(
+                'focus',
+                ({ relatedTarget }) => {
+                    restoreTargets.set(mounted, relatedTarget === outer || (relatedTarget === null && outer instanceof HTMLIFrameElement) ? inner : Option.fromNullishOr(relatedTarget));
+                },
+                { signal },
+            );
         },
     );
     whenSome(
@@ -125,31 +116,28 @@ const open = <K extends keyof HTMLElementTagNameMap>({ tag, surface, mode, css, 
     return element;
 };
 
-const close = (element: HTMLElement): void =>
-    Option.match(
-        Option.liftPredicate(element, (node) => node.isConnected && node.matches(':popover-open')),
-        {
-            onSome: (node) => node.hidePopover(),
-            onNone: () =>
-                whenSome(
-                    Option.liftPredicate(element.getRootNode(), (node): node is ShadowRoot => node instanceof ShadowRoot),
-                    (shadow) => {
-                        controllers.get(shadow.host)?.abort();
-                        shadow.host.remove();
-                    },
-                ),
-        },
-    );
-
 const mount = <K extends keyof HTMLElementTagNameMap>(options: Options<K>): Effect.Effect<HTMLElementTagNameMap[K], never, Scope.Scope> =>
     Effect.acquireRelease(
         Effect.sync(() => open(options)),
-        (element) => Effect.sync(() => close(element)),
+        (element) =>
+            Effect.sync(() => {
+                Match.value(element.getRootNode()).pipe(
+                    Match.when(
+                        () => element.isConnected && element.matches(':popover-open'),
+                        () => element.hidePopover(),
+                    ),
+                    Match.when(Match.instanceOf(ShadowRoot), (shadow) => {
+                        controllers.get(shadow.host)?.abort();
+                        shadow.host.remove();
+                    }),
+                    Match.option,
+                );
+            }),
     );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Overlay = { dom: domHost, webExtension, open, mount } as const;
+const Overlay = { dom, webExtension, open, mount } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

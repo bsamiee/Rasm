@@ -79,8 +79,8 @@ Rasm styles `effect/ui/kit` exclusively with native CSS cascade layers, `@scope`
 |  [02]   | `./styles/tokens.css`          | `@layer tokens` OKLCH `light-dark()` semantic palette, spacing, and typography tokens              |
 |  [03]   | `./styles/kit.css`             | `@layer base` styling for `effect/ui/kit` `[data-*]` states and `[popover]` overlays               |
 |  [04]   | `./overlay.css`                | `:host` reset with page-zoom and `color-scheme` rules for overlay `[popover]` surfaces             |
-|  [05]   | `./icon`                       | `Icon` (`lucide` converting `IconNode` tuples to `h.svg(...)`, `sprite` drawing `<use href>` refs) |
-|  [06]   | `./form`                       | `Form` (`lines`, `fieldErrors`, `rule`, `focusFirstInvalid`, `summary`)                            |
+|  [05]   | `./icon`                       | `Icon` drawing a Lucide `IconNode` or an iconography `SpriteRef` as `h.svg(...)`                   |
+|  [06]   | `./form`                       | `Form` (`lines`, `fieldErrors`, `rule`, `firstInvalid`, `summary`)                                 |
 |  [07]   | `./overlay`                    | `Overlay` (`open`, `mount`, `dom`, `webExtension`) placing a manual `[popover]` in a shadow root   |
 |  [08]   | `./interaction/confirm-dialog` | `ConfirmDialog` over `AlertDialog` setting `initialFocus` on Cancel                                |
 |  [09]   | `./interaction/action-menu`    | `ActionMenu` stateful `Menu` trigger emitting typed pick events                                    |

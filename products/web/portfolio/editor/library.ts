@@ -67,8 +67,8 @@ const Library = <Msg>(
                                         .children(
                                             h.div.class('library-thumb').children(
                                                 Asset.match(asset, {
-                                                    pdf: () => Icon.lucide(h, FileText, { size: 24 }),
-                                                    video: () => Icon.lucide(h, Film, { size: 24 }),
+                                                    pdf: () => Icon(h, FileText, { size: 24 }),
+                                                    video: () => Icon(h, Film, { size: 24 }),
                                                     image: (image) =>
                                                         MediaFigure(h, {
                                                             key: `lib-${image.id}`,

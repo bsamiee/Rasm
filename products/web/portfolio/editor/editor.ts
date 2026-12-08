@@ -356,7 +356,7 @@ const Editor = Html.component({
                       draft: EditorState.updatePortfolio(
                           Optic.id<Portfolio>()
                               .key('entries')
-                              .modify((entries) => Reorderable.moveSelection(entries, new Set(movedIds), targetId, Struct.get('id'))),
+                              .modify((entries) => Reorderable.moveSelection(entries, movedIds, targetId)),
                       )($.model.draft),
                   }),
         RemovedEntries: ($, { keys }) => {
@@ -400,7 +400,7 @@ const Editor = Html.component({
                       draft: EditorState.updateEntry(
                           entry,
                           Struct.evolve({
-                              compositions: (items) => Reorderable.moveSelection(items, new Set(movedIds), targetId, Struct.get('id')),
+                              compositions: (items) => Reorderable.moveSelection(items, movedIds, targetId),
                           }),
                       )($.model.draft),
                   }),
@@ -661,7 +661,7 @@ const Editor = Html.component({
                             .children(`Add to ${Labels.entryTitle(placing.entry)}`),
                         Button(h, { onPress: EditorMessage.OpenedEntry({ entry: placing.entry.id, composition: null }) })
                             .class('button', 'button-ghost')
-                            .children(Icon.lucide(h, ArrowLeft, { size: 16 }), 'Back to entry'),
+                            .children(Icon(h, ArrowLeft, { size: 16 }), 'Back to entry'),
                     ),
                     PlaceFile(h, {
                         key: `place-${placing.entry.id}-${placing.asset ?? 'none'}`,
@@ -909,7 +909,7 @@ const Editor = Html.component({
                                             Match.when('ready', () => undefined),
                                             Match.exhaustive,
                                         ),
-                                        dialog.close(h.button.class('icon-button').attrs({ 'aria-label': 'Close portfolio editor', disabled: working ? '' : undefined })).children(Icon.lucide(h, X, { size: 20 })),
+                                        dialog.close(h.button.class('icon-button').attrs({ 'aria-label': 'Close portfolio editor', disabled: working ? '' : undefined })).children(Icon(h, X, { size: 20 })),
                                     ),
                                     model.draftStatus === 'failed' && model.loadError !== null ? h.div.class('editor-failure').children(RequestAlert(h, { error: model.loadError }), Button(h, { onPress: EditorMessage.RetriedLoad() }).class('button').children('Try again')) : undefined,
                                     ...(model.draft === null ? [] : renderDraft(model.draft)),

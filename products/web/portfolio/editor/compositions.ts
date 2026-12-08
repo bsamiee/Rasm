@@ -2,7 +2,7 @@ import { Icon } from '@rasm/web-ui/icon';
 import { ActionMenu } from '@rasm/web-ui/interaction/action-menu';
 import { ConfirmDialog } from '@rasm/web-ui/interaction/confirm-dialog';
 import { Reorderable } from '@rasm/web-ui/interaction/reorderable';
-import { Array, Option, Struct } from 'effect';
+import { Array, Option } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import type { Renderer } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
@@ -44,7 +44,7 @@ const Compositions = <Msg>(
         Option.orElse(() => Array.head(entry.compositions)),
         Option.getOrUndefined,
     );
-    const pruned = Reorderable.pruneSelection(selectedIds, entry.compositions, Struct.get('id'));
+    const pruned = Reorderable.pruneSelection(selectedIds, entry.compositions);
     const selectedSet = new Set(pruned);
     const replaceItem = (targetId: Composition['id'], ...values: readonly Composition[]) => onUpdateCompositions(Array.flatMap(entry.compositions, (candidate) => (candidate.id === targetId ? values : [candidate])));
     const renderEditor = (current: Composition) => {
@@ -175,12 +175,12 @@ const Compositions = <Msg>(
                                                     key: `select-comp-${candidate.id}`,
                                                     props: { checked: isSelected },
                                                     onEmit: { Toggled: ({ checked }) => onToggle(candidate.id, checked) },
-                                                    view: (checkbox) => checkbox.root(h.button.class('editor-checkbox', 'sequence-checkbox').attr('aria-label', `Select ${label}`)).children(checkbox.indicator(h.span.class('checkbox-box')).children(Icon.lucide(h, Check, { size: 14, className: 'lucide-check' }))),
+                                                    view: (checkbox) => checkbox.root(h.button.class('editor-checkbox', 'sequence-checkbox').attr('aria-label', `Select ${label}`)).children(checkbox.indicator(h.span.class('checkbox-box')).children(Icon(h, Check, { size: 14, className: 'lucide-check' }))),
                                                 }),
                                                 sortable
                                                     .handle({ element: h.button.class('sequence-handle'), id: candidate.id })
                                                     .attr('aria-label', `Reorder ${label}`)
-                                                    .children(Icon.lucide(h, GripVertical, { size: 16, className: 'lucide-grip-vertical' })),
+                                                    .children(Icon(h, GripVertical, { size: 16, className: 'lucide-grip-vertical' })),
                                                 ActionMenu(h, {
                                                     key: `move-comp-${candidate.id}`,
                                                     props: {
@@ -198,7 +198,7 @@ const Compositions = <Msg>(
                                     );
                                 }),
                             ),
-                            sortable.status(h.div.class('sr-only')).children(Reorderable.formatAnnouncement(entry.compositions, Struct.get('id'), Labels.compositionLabel, sortable.announcement)),
+                            sortable.status(h.div.class('sr-only')).children(Reorderable.formatAnnouncement(entry.compositions, Labels.compositionLabel, sortable.announcement)),
                         ),
                 }),
             ),

@@ -262,21 +262,21 @@ const Chapter = Html.component({
                                                             element: toolbar.button({ element: h.button.class('overview-trigger').key('overview'), value: 'overview' }),
                                                             props: { open: model.overviewOpen, popupId: overviewId },
                                                             onPress: ChapterMessage.OpenedOverview(),
-                                                        }).children(Icon.lucide(h, Grid2x2, { size: 16, strokeWidth: 1.5 }), 'Overview'),
+                                                        }).children(Icon(h, Grid2x2, { size: 16, strokeWidth: 1.5 }), 'Overview'),
                                                         Button(h, {
                                                             element: toolbar.button({ element: h.button.class('button', 'button-ghost').key('prev'), value: 'prev' }),
                                                             props: { disabled: !model.canGoToPrev, focusableWhenDisabled: true },
                                                             onPress: ChapterMessage.IssuedCarousel({ action: { _tag: 'Prev' } }),
                                                         })
                                                             .attr('aria-label', 'Previous composition')
-                                                            .children(Icon.lucide(h, ArrowLeft, { size: 20, strokeWidth: 1.5 })),
+                                                            .children(Icon(h, ArrowLeft, { size: 20, strokeWidth: 1.5 })),
                                                         Button(h, {
                                                             element: toolbar.button({ element: h.button.class('button', 'button-ghost').key('next'), value: 'next' }),
                                                             props: { disabled: !model.canGoToNext, focusableWhenDisabled: true },
                                                             onPress: ChapterMessage.IssuedCarousel({ action: { _tag: 'Next' } }),
                                                         })
                                                             .attr('aria-label', 'Next composition')
-                                                            .children(Icon.lucide(h, ArrowRight, { size: 20, strokeWidth: 1.5 })),
+                                                            .children(Icon(h, ArrowRight, { size: 20, strokeWidth: 1.5 })),
                                                     ),
                                         }),
                                         Overview(h, {

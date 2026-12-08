@@ -117,7 +117,7 @@ const PlaceFile = Html.component({
                                               checkbox
                                                   .root(h.button.class('editor-checkbox'))
                                                   .children(
-                                                      checkbox.indicator(h.span.class('checkbox-box')).children(Icon.lucide(h, Check, { size: 14, className: 'lucide-check' })),
+                                                      checkbox.indicator(h.span.class('checkbox-box')).children(Icon(h, Check, { size: 14, className: 'lucide-check' })),
                                                       h.span.class('sheet-choice-label').children(Labels.sheetLabel(placement.page, pages.length), position === -1 ? undefined : h.span(`Order ${position + 1}`)),
                                                   ),
                                       }),

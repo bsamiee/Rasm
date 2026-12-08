@@ -1,6 +1,7 @@
-import { Array, Equivalence, Option, Predicate, Record, Result, Schema, SchemaIssue, Struct } from 'effect';
+import { Array, Equivalence, Function, Option, Predicate, Record, Result, Schema, SchemaIssue, Struct } from 'effect';
 import { type Renderer, Validation } from 'effect/ui';
-import { type Html, HtmlCommand } from 'effect/ui/html';
+import type { Html } from 'effect/ui/html';
+import { Button } from 'effect/ui/kit';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -16,7 +17,7 @@ const defaultFormatter = SchemaIssue.makeFormatterDefault();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const lines = (issue: SchemaIssue.Issue): readonly IssueLine[] => standardFormatter(issue).issues.map(({ path = [], message }) => ({ path: path.map((segment): PropertyKey => (Predicate.hasProperty(segment, 'key') ? segment.key : segment)), message }));
+const lines = (issue: SchemaIssue.Issue): readonly IssueLine[] => Array.dedupe(standardFormatter(issue).issues.map(({ path = [], message }) => ({ path: path.map((segment): PropertyKey => (Predicate.hasProperty(segment, 'key') ? segment.key : segment)), message })));
 
 const fieldErrors = (issue: SchemaIssue.Issue, formatPath: (path: readonly PropertyKey[]) => string = (path) => path.map(String).join('.')): Record.ReadonlyRecord<string, Array.NonEmptyReadonlyArray<string>> =>
     Record.map(
@@ -24,19 +25,23 @@ const fieldErrors = (issue: SchemaIssue.Issue, formatPath: (path: readonly Prope
         Array.map(Struct.get('message')),
     );
 
-const rule = <A, I>(schema: Schema.Codec<A, I>, message?: Validation.RuleMessage<I>): Validation.Rule<I> => {
-    const decode = Schema.decodeResult(schema);
-    return Validation.Rule.fromSchema(schema, message ?? ((value) => Result.match(decode(value), { onSuccess: () => '', onFailure: ({ issue }) => defaultFormatter(issue) })));
-};
+const rule = <A, I>(schema: Schema.Codec<A, I>, message?: Validation.RuleMessage<I>): Validation.Rule<I> => Validation.Rule.fromSchema(schema, message ?? Function.flow(Schema.decodeResult(schema), Result.match({ onSuccess: () => '', onFailure: ({ issue }) => defaultFormatter(issue) })));
 
-const focusFirstInvalid = <K extends string, Msg>(order: readonly K[], errors: Record.ReadonlyRecord<string, Array.NonEmptyReadonlyArray<string>>, refs: Record.ReadonlyRecord<K, Renderer.Ref<HTMLElement>>, onResult: (result: HtmlCommand.Found) => Msg, options?: Html.FocusOptions) =>
-    Array.findFirst(order, (key) => Record.has(errors, key)).pipe(Option.map((key) => HtmlCommand.focus(refs[key], onResult, options)));
+const firstInvalid = (refs: Record.ReadonlyRecord<string, Renderer.Ref<HTMLElement>>, errors: Record.ReadonlyRecord<string, Array.NonEmptyReadonlyArray<string>>): Option.Option<Renderer.Ref<HTMLElement>> => Record.findFirst(refs, (_, key) => Record.has(errors, key)).pipe(Option.map(([, ref]) => ref));
 
-const summary = <Msg>(h: Html.H<Msg>, { issue, heading, formatLine, onSelect }: { readonly issue: Option.Option<SchemaIssue.Issue>; readonly heading?: string | undefined; readonly formatLine?: ((line: IssueLine) => string) | undefined; readonly onSelect?: ((path: readonly PropertyKey[]) => Msg) | undefined }) =>
+const summary = <Msg>(
+    h: Html.H<Msg>,
+    {
+        issue,
+        heading,
+        formatLine = ({ path, message }) => (Array.isReadonlyArrayNonEmpty(path) ? `${path.map(String).join(' › ')} · ${message}` : message),
+        onSelect,
+    }: { readonly issue: Option.Option<SchemaIssue.Issue>; readonly heading?: string | undefined; readonly formatLine?: ((line: IssueLine) => string) | undefined; readonly onSelect?: ((path: readonly PropertyKey[]) => Msg) | undefined },
+) =>
     issue.pipe(
         Option.map((current) =>
             Array.dedupeWith(
-                lines(current).map((line) => ({ path: line.path, text: formatLine?.(line) ?? (Array.isReadonlyArrayNonEmpty(line.path) ? `${line.path.map(String).join(' › ')} · ${line.message}` : line.message) })),
+                lines(current).map((line) => ({ path: line.path, text: formatLine(line) })),
                 Equivalence.mapInput(Equivalence.String, Struct.get('text')),
             ),
         ),
@@ -49,9 +54,8 @@ const summary = <Msg>(h: Html.H<Msg>, { issue, heading, formatLine, onSelect }: 
                         h.li.key(text).children(
                             onSelect === undefined
                                 ? text
-                                : h.button
-                                      .attrs({ 'data-form-summary-action': '', type: 'button' })
-                                      .on('click', () => onSelect(path))
+                                : Button(h, { onPress: onSelect(path) })
+                                      .attr('data-form-summary-action', '')
                                       .children(text),
                         ),
                     ),
@@ -63,7 +67,7 @@ const summary = <Msg>(h: Html.H<Msg>, { issue, heading, formatLine, onSelect }: 
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Form = { lines, fieldErrors, rule, focusFirstInvalid, summary } as const;
+const Form = { lines, fieldErrors, rule, firstInvalid, summary } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
