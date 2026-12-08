@@ -239,7 +239,7 @@ const issued = (line: string | undefined) => Schema.decodeUnknownOption(Issued)(
 
 const connected = Effect.fnUntraced(function* <E, R>(beside: Layer.Layer<never, E, R>) {
     const [probe, scheme] = yield* Effect.all([Probe.make, Server.scheme(MANIFEST.name)]);
-    const client = yield* McpTest.makeClient(Layer.provide(Layer.mergeAll(app(probe), beside), Server.layer({ ...SETTINGS, scheme }).pipe(Layer.provide([layerAead, layerSecureRandom, layer]), Layer.orDie)), { protocols: [McpProtocol.v2025_11_25] });
+    const client = yield* McpTest.makeClient(Layer.provide(Layer.mergeAll(app(probe), beside), Server.layer({ ...SETTINGS, implementation: { ...MANIFEST, name: scheme } }).pipe(Layer.provide([layerAead, layerSecureRandom, layer]), Layer.orDie)), { protocols: [McpProtocol.v2025_11_25] });
     return { probe, client };
 });
 
@@ -256,7 +256,7 @@ const proxied = Effect.fnUntraced(function* (protocol: McpProtocol.ProtocolAdapt
     return { client, token, rejected, restart: Effect.map(upstream(protocol, token, rejected), ({ handler: next }) => MutableRef.set(handler, next)) };
 });
 
-const Fixtures = { Called, connected, hosted, INSTRUCTIONS, issued, lines, names, opened, PEER, PEER_LABEL, proxied, relisted, SETTLED, STATE, TEXT };
+const Fixtures = { Called, connected, hosted, INSTRUCTIONS, issued, lines, MANIFEST, names, opened, PEER, PEER_LABEL, proxied, relisted, SETTLED, STATE, TEXT };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

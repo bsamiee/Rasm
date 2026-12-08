@@ -1,7 +1,8 @@
 import { layerSecureRandom } from '@effect/platform-node/NodeCrypto';
 import { assert, describe, it } from '@effect/vitest';
 import { Upstream } from '@rasm/mcp/client/upstream';
-import { Array, Cause, Duration, Effect, Function, HashSet, MutableRef, Option, Queue, Result, Schema, Stream, Struct, SubscriptionRef } from 'effect';
+import { Server } from '@rasm/mcp/server';
+import { Array, Cause, Duration, Effect, Function, HashSet, Layer, MutableRef, Option, Queue, Result, Schema, Stream, Struct, SubscriptionRef } from 'effect';
 import { McpProtocol, type McpTest } from 'effect/ai';
 import { FetchHttpClient } from 'effect/http';
 import { Fixtures } from '#/fixtures';
@@ -145,7 +146,7 @@ describe('upstream session', () => {
                 );
                 assert.deepStrictEqual(first, Option.some([]));
             },
-            Effect.provide([FetchHttpClient.layer, layerSecureRandom]),
+            Effect.provide([FetchHttpClient.layer, layerSecureRandom, Layer.succeed(Server.Implementation, Fixtures.MANIFEST)]),
         ),
     );
 });

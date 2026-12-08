@@ -113,6 +113,7 @@ class Server extends Context.Service<
         ),
     );
     static readonly scheme = Schema.decodeEffect(Schema.String.check(Schema.isPattern(/^[A-Za-z][\d+.A-Za-z-]*$/u)).pipe(Schema.brand('Scheme')));
+    static readonly Implementation = Context.Service<McpSchema.Implementation, McpSchema.Implementation>('@rasm/mcp/server/Implementation');
     static readonly Instructions = Context.Reference<readonly string[]>('@rasm/mcp/server/Instructions', { defaultValue: () => [] });
     static readonly Visibility = Context.Reference<Effect.Effect<boolean, Error>>('@rasm/mcp/server/Visibility', { defaultValue: () => Effect.succeed(true) });
     static readonly RowChange = RowChange;
@@ -122,7 +123,7 @@ class Server extends Context.Service<
     static readonly layer = Effect.fnUntraced(function* (settings: Parameters<typeof openServerState>[0]) {
         const state = yield* openServerState(settings);
         const service = Server.of({
-            uri: (path) => `${state.scheme}://${path}`,
+            uri: (path) => `${state.implementation.name}://${path}`,
             events: ({ stream, route, press }) =>
                 Ref.update(state.pressers, Array.appendAll(Array.fromNullishOr(press))).pipe(
                     Effect.andThen(
@@ -272,7 +273,7 @@ class Server extends Context.Service<
             addResourceTemplate: (options) => Effect.flatMap(visibilityServices(state, { [ATTR_MCP_RESOURCE_URI]: options.template.uriTemplate }, options), (services) => state.server.addResourceTemplate({ ...options, services, completions: Record.map(options.completions, rankCompletions) })),
             addPrompt: (options) => Effect.flatMap(visibilityServices(state, { [ATTR_GEN_AI_PROMPT_NAME]: options.prompt.name }, options), (services) => state.server.addPrompt({ ...options, services, completions: Record.map(options.completions, rankCompletions) })),
         });
-        return Context.make(McpServer.McpServer, served).pipe(Context.add(Server, service));
+        return Context.make(McpServer.McpServer, served).pipe(Context.add(Server, service), Context.add(Server.Implementation, state.implementation));
     }, Layer.effectContext);
     static readonly layerStdio = <E, R>(manifest: Parameters<typeof buildServerOptions>[0], settings: Parameters<typeof buildServerOptions>[1], app: Layer.Layer<never, E, R>) =>
         buildServerOptions(manifest, settings, app).pipe(Effect.map(Struct.get('options')), Effect.map(McpServer.layerStdio), Layer.unwrap, Layer.provideMerge(McpServer.McpServer.layer));
@@ -357,11 +358,11 @@ const rankCompletions =
 const notFoundError = () => HttpApiError.NotFound.make();
 const buildServerOptions = Effect.fnUntraced(function* <E, R>(
     manifest: { readonly name: Effect.Success<ReturnType<typeof Server.scheme>> } & Pick<Parameters<typeof McpServer.layerHttp>[0], 'version' | 'description' | 'websiteUrl' | 'icons' | 'extensions' | 'cacheHints'>,
-    { instructions, ...settings }: Omit<Parameters<typeof Server.layer>[0], 'scheme'> & { readonly instructions: readonly string[] },
+    { instructions, ...settings }: Omit<Parameters<typeof Server.layer>[0], 'implementation'> & { readonly instructions: readonly string[] },
     app: Layer.Layer<never, E, R>,
 ) {
     const server = yield* McpServer.McpServer;
-    const built = yield* app.pipe(Layer.provideMerge(Server.layer({ scheme: manifest.name, ...settings })), Layer.build);
+    const built = yield* app.pipe(Layer.provideMerge(Server.layer({ implementation: Struct.pick(manifest, ['name', 'version', 'description', 'websiteUrl', 'icons']), ...settings })), Layer.build);
     const served = Context.get(built, Server);
     yield* Effect.addFinalizer(() => served.drain);
     const shown = yield* Effect.filter([...server.tools, ...server.resources, ...server.resourceTemplates, ...server.prompts], ({ annotations }) => Context.get(annotations, Server.Visibility));
@@ -447,14 +448,14 @@ const endCall = (state: ServerState, { row, callEnd }: { readonly row: TxSubscri
 // --- [SERVER_LIFECYCLE]
 
 const openServerState = Effect.fnUntraced(function* ({
-    scheme,
+    implementation,
     retention,
     limit,
     within,
     state,
     draining,
 }: {
-    readonly scheme: Effect.Success<ReturnType<typeof Server.scheme>>;
+    readonly implementation: McpSchema.Implementation & { readonly name: Effect.Success<ReturnType<typeof Server.scheme>> };
     readonly retention: Duration.Duration;
     readonly limit: number;
     readonly within: Duration.Duration;
@@ -480,7 +481,7 @@ const openServerState = Effect.fnUntraced(function* ({
         }),
         idleTimeToLive: retention,
     });
-    const store = yield* HandleStore.open({ scheme, folder: state });
+    const store = yield* HandleStore.open({ scheme: implementation.name, folder: state });
     const sequence = yield* TxRef.make(store.sequence);
     const interrupted = yield* Effect.forEach(store.entries, ({ handle, body }) =>
         RcMap.get(handles, handle).pipe(
@@ -513,7 +514,7 @@ const openServerState = Effect.fnUntraced(function* ({
     const retentionText = Duration.format(retention);
     const handleArgument = Schema.Struct({ handle: Schema.optionalKey(Schema.String.annotate({ description: `Handle a result gave, omit to start one; a handle idle for ${retentionText} ends` })) });
     const handleProperties = Record.map(handleArgument.fields, (field) => Schema.toJsonSchemaDocument(field).schema);
-    return { scheme, limit, within, retentionText, server, scope, live, handles, nextSequence, random, crypto, key, draining: signal, persisted, pressers, visibilitySnapshot, handleArgument, handleProperties };
+    return { implementation, limit, within, retentionText, server, scope, live, handles, nextSequence, random, crypto, key, draining: signal, persisted, pressers, visibilitySnapshot, handleArgument, handleProperties };
 });
 const findHandle = (state: ServerState, known: string) => state.handles.pipe(RcMap.getOption(known), Effect.flatMap(Effect.fromOption));
 const issueHandle = (state: ServerState) => Effect.flatMap(state.random.uuidV7(), (id) => RcMap.get(state.handles, id));

@@ -1,4 +1,3 @@
-import manifest from '@rasm/mcp/package.json' with { type: 'json' };
 import type { Peer } from '@rasm/rpc/transport/peer';
 import { Unmatched } from '@rasm/search/errors';
 import { Array, Cause, Context, Data, Duration, Effect, Equal, FiberMap, Function, Match, Option, Predicate, pipe, Queue, RcRef, Record, Ref, Result, Schedule, Schema, Stream, Struct, Tuple } from 'effect';
@@ -31,7 +30,6 @@ type Forward<P> = <B, E, R>(at: string, given: Record.ReadonlyRecord<string, unk
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const CLIENT_INFO = Struct.pick(manifest, ['name', 'version', 'description']);
 const PROTOCOLS = Array.filter(Server.protocols, (adapter) => adapter.protocolVersion !== McpProtocol.v2024_11_05.protocolVersion);
 const URI_TEMPLATE_SEGMENT = /\{(?<operator>[#&+./;?]?)(?<names>[^}]+)\}|[^{]+/gu;
 const URI_TEMPLATE_MODIFIER = /\*$|:\d+$/u;
@@ -93,10 +91,10 @@ class Upstream<P = unknown> extends Data.Class<
         readonly annotations?: Context.Context<never>;
         readonly onCall?: Effect.Effect<void, never, McpSchema.McpRequestContext>;
         readonly refresh: Duration.Input;
-    }): Stream.Stream<readonly Upstream<Target>[], never, R | HttpClient.HttpClient | SecureRandom.SecureRandom> => {
+    }): Stream.Stream<readonly Upstream<Target>[], never, R | HttpClient.HttpClient | SecureRandom.SecureRandom | McpSchema.Implementation> => {
         const { key, endpoint, presence = Stream.succeed(true), refresh } = options;
-        const connect = Effect.flatMap(endpoint, (at) =>
-            Effect.forEach(PROTOCOLS, (protocol) => Effect.flip(Effect.all({ client: McpClient.make(CLIENT_INFO), transport: McpClient.Transport }).pipe(Effect.provideServiceEffect(McpClient.Transport, McpClient.http({ ...at, protocol }))))).pipe(
+        const connect = Effect.flatMap(Effect.all([endpoint, Server.Implementation]), ([at, implementation]) =>
+            Effect.forEach(PROTOCOLS, (protocol) => Effect.flip(Effect.all({ client: McpClient.make(implementation), transport: McpClient.Transport, implementation: Effect.succeed(implementation) }).pipe(Effect.provideServiceEffect(McpClient.Transport, McpClient.http({ ...at, protocol }))))).pipe(
                 Effect.flip,
                 Effect.mapError((failures) => new Cause.UnknownError(failures, `${key}: no MCP protocol answered, ${Array.map(failures, Struct.get('message')).join('; ')}`)),
             ),
@@ -131,7 +129,7 @@ class Upstream<P = unknown> extends Data.Class<
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const list = ({ client, transport }: { readonly client: McpClient.McpClient; readonly transport: McpClient.Transport }) =>
+const list = ({ client, ...connection }: { readonly client: McpClient.McpClient; readonly transport: McpClient.Transport; readonly implementation: McpSchema.Implementation }) =>
     Effect.all({
         tools: client.listTools(),
         resources: client.listResources(),
@@ -140,7 +138,7 @@ const list = ({ client, transport }: { readonly client: McpClient.McpClient; rea
                 ? Effect.succeed([])
                 : Stream.runCollect(
                       Stream.paginate({}, (params: { readonly cursor?: string }) =>
-                          Effect.map(request(transport, McpSchema.ListResourceTemplates, params), ({ resourceTemplates, nextCursor }) =>
+                          Effect.map(request(connection, McpSchema.ListResourceTemplates, params), ({ resourceTemplates, nextCursor }) =>
                               Tuple.make(
                                   resourceTemplates,
                                   Option.map(Option.fromUndefinedOr(nextCursor), (cursor) => ({ cursor })),
@@ -180,12 +178,12 @@ const refuse =
             ),
             Match.orElse(() => McpSchema.InternalError.make({ message: fallback })),
         );
-const request = Effect.fnUntraced(function* <S extends Schema.Top>(transport: McpClient.Transport, rpc: { readonly _tag: string; readonly successSchema: S }, params: object) {
+const request = Effect.fnUntraced(function* <S extends Schema.Top>({ transport, implementation }: { readonly transport: McpClient.Transport; readonly implementation: McpSchema.Implementation }, rpc: { readonly _tag: string; readonly successSchema: S }, params: object) {
     const invalid = (cause: unknown) => McpClientError.McpClientError.make({ reason: McpClientError.ValidationError.make({ description: `Invalid MCP ${rpc._tag} payload or result`, cause }) });
     const rpcDef = yield* Effect.fromOption(Option.filter(Option.fromUndefinedOr(transport.protocol.clientRpcs.requests.get(rpc._tag)), Rpc.isRpc), () =>
         McpClientError.McpClientError.make({ reason: McpClientError.UnsupportedError.make({ description: `MCP ${transport.protocol.protocolVersion} declares no ${rpc._tag}` }) }),
     );
-    const [codecs, meta] = [transport.protocol.payloadCodecs(rpcDef), { 'io.modelcontextprotocol/protocolVersion': transport.protocol.protocolVersion, 'io.modelcontextprotocol/clientInfo': CLIENT_INFO, 'io.modelcontextprotocol/clientCapabilities': {} }];
+    const [codecs, meta] = [transport.protocol.payloadCodecs(rpcDef), { 'io.modelcontextprotocol/protocolVersion': transport.protocol.protocolVersion, 'io.modelcontextprotocol/clientInfo': implementation, 'io.modelcontextprotocol/clientCapabilities': {} }];
     const payload = yield* codecs.decode(Predicate.isTagged(transport.protocol.runtime, 'Stateless') ? { ...params, _meta: meta } : params).pipe(Effect.flatMap(codecs.encode), Effect.filterOrFail(Predicate.isReadonlyObject), Effect.mapError(invalid));
     const response = yield* transport.request({ jsonrpc: '2.0', id: yield* SecureRandom.SecureRandom.use((random) => random.uuidV7()), method: rpc._tag, params: payload });
     return yield* 'error' in response ? McpClientError.McpClientError.make({ reason: McpClientError.ProtocolError.make({ code: response.error.code, data: response.error.data, description: response.error.message }) }) : Effect.mapError(Schema.decodeUnknownEffect(rpc.successSchema)(response.result), invalid);
@@ -402,7 +400,7 @@ const buildHttpUpstream = <Target>(
             }),
         read: (uri) => run(({ client }) => client.readResource({ uri })).pipe(Effect.mapError(mapError)),
         get: (name, given) => Effect.flatMap(lookup(prompts, name), (prompt) => run(({ client }) => client.getPrompt({ prompt, arguments: given })).pipe(Effect.mapError(mapError))),
-        complete: (payload) => run(({ client, transport }) => (client.capabilities.completions === undefined ? Effect.succeed(McpSchema.CompleteResult.empty) : request(transport, McpSchema.Complete, payload))).pipe(Effect.mapError(mapError)),
+        complete: (payload) => run(({ client, ...connection }) => (client.capabilities.completions === undefined ? Effect.succeed(McpSchema.CompleteResult.empty) : request(connection, McpSchema.Complete, payload))).pipe(Effect.mapError(mapError)),
     });
 };
 
