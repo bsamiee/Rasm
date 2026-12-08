@@ -5,7 +5,7 @@ import { Dependencies } from '@rasm/nx/dependencies';
 import { paths } from '@rasm/nx/paths';
 import { createPlugin } from '@rasm/nx/plugin';
 import { evaluate } from '@rasm/nx/worker';
-import { Array, Cause, Effect, FileSystem, Option, Order, Predicate, Record, Schema, String, Struct } from 'effect';
+import { Array, Cause, Effect, FileSystem, Option, Order, Predicate, Record, Schema, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -60,22 +60,11 @@ const plugin = createPlugin({
                 FileSystem.FileSystem.pipe(
                     Effect.flatMap((fs) => fs.readFileString(join(workspaceRoot, file))),
                     Effect.flatMap(Schema.decodeEffect(PackageManifest)),
-                    Effect.mapBoth({
-                        onFailure: (cause) => new Cause.UnknownError(cause, `${file} does not decode`),
-                        onSuccess: (manifest) => ({
-                            ...manifest,
-                            file,
-                            root,
-                            packageName: Option.fromUndefinedOr(manifest.name).pipe(
-                                Option.filter(String.isNonEmpty),
-                                Option.getOrElse(() => root),
-                            ),
-                        }),
-                    }),
+                    Effect.mapBoth({ onFailure: (cause) => new Cause.UnknownError(cause, `${file} does not decode`), onSuccess: (manifest) => ({ ...manifest, file, root }) }),
                 ),
             { concurrency: 'unbounded' },
         );
-        const workspacePackages = Record.fromIterableWith(manifests, ({ packageName, root }) => [packageName, join(workspaceRoot, root)]);
+        const workspacePackages = Record.fromEntries(manifests.flatMap(({ name, root }) => Array.fromNullishOr(name).map((held) => [held, join(workspaceRoot, root)] as const)));
         const inspect = Effect.fnUntraced(function* (root: string, entry: string, { seeds = [], ...task }: { readonly seeds?: readonly string[]; readonly sdksRoot?: string } = {}) {
             const closure = yield* evaluate({ worker: import.meta.resolve('#/worker'), reply: ClosureReply, source: { workspaceRoot, file: entry }, task: { ...task, projectRoot: join(workspaceRoot, root), workspacePackages } });
             const found = evaluate.findPackages({ workspaceRoot, file: entry, specifiers: seeds, loaded: closure.loaded });
@@ -132,8 +121,8 @@ const plugin = createPlugin({
                 inputs,
                 before,
                 after,
-                ordered = [],
-            }: { readonly root: string; readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly before: NonNullable<TargetConfiguration['dependsOn']>; readonly after: (name: string) => NonNullable<TargetConfiguration['dependsOn']>; readonly ordered?: NonNullable<TargetConfiguration['inputs']> },
+                ordered,
+            }: { readonly root: string; readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly before: NonNullable<TargetConfiguration['dependsOn']>; readonly after: (name: string) => NonNullable<TargetConfiguration['dependsOn']>; readonly ordered: NonNullable<TargetConfiguration['inputs']> },
         ) =>
             Record.collect(RUNS, (verb, { args, serial, ...configured }) => {
                 const dependsOn = [...before, ...(serial ? after(targetName(verb)) : [])];
@@ -146,7 +135,7 @@ const plugin = createPlugin({
                         ...(serial && { parallelism: false }),
                         inputs: [...inputs, ...(serial ? ordered : [])],
                         ...configured,
-                        metadata: { description: `Runs Pulumi program ${program.packageName}` },
+                        metadata: { description: `Runs Pulumi program ${program.name ?? program.root}` },
                     } satisfies TargetConfiguration,
                 };
             });
@@ -206,7 +195,7 @@ const plugin = createPlugin({
                                                   } satisfies TargetConfiguration,
                                               },
                                           ]),
-                                    ...runs(program, { root: program.root, inputs: [input(program.root), ...program.config.inputs], before: program.hasCodegen ? [targetName('codegen')] : [], after: (name) => [...builds, `^${name}`] }),
+                                    ...runs(program, { root: program.root, inputs: [input(program.root), ...program.config.inputs], before: program.hasCodegen ? [targetName('codegen')] : [], after: (name) => [...builds, `^${name}`], ordered: [] }),
                                 ],
                             },
                         },
