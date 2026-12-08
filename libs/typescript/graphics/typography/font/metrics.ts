@@ -42,7 +42,7 @@ class Metrics extends Schema.Class<Metrics, { readonly brand: unique symbol }>('
         });
     };
 
-    get edges() {
+    edges() {
         return { over: Option.getOrElse(Option.firstSomeOf([Option.as(this.capHeight, 'cap' as const), Option.as(this.xHeight, 'ex' as const)]), () => 'text' as const), under: 'alphabetic' as const };
     }
     underlined(shaped: Pick<ShapedText, 'extents'>) {
