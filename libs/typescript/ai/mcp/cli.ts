@@ -13,7 +13,7 @@ import { NodeTelemetry } from '@rasm/telemetry/node';
 import { Array, Cause, Config, ConfigProvider, Console, Context, Deferred, Duration, Effect, FileSystem, Function, Layer, Match, Option, type PlatformError, Record, Schema, Stream, String, Struct } from 'effect';
 import { McpClient, type McpProtocol, McpSchema, type McpServer } from 'effect/ai';
 import { Argument, CliError, CliOutput, Command, Flag, GlobalFlag } from 'effect/cli';
-import { HttpBody, HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse, Mime } from 'effect/http';
+import { HttpBody, HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse, HttpStatus, Mime } from 'effect/http';
 import { AddressResolver, Host, NetAddress } from 'effect/net';
 import { UserDirectories } from 'effect/persistence';
 import { type RpcMessage, RpcSerialization } from 'effect/rpc';
@@ -219,14 +219,14 @@ const serveHttp = Effect.fnUntraced(function* <E, R>(
             const message = Cause.pretty(cause);
             const serialization = RpcSerialization.jsonRpc({ strict: true });
             const parser = serialization.makeUnsafe();
-            const unavailable = HttpServerResponse.text(message, { status: 503 });
+            const unavailable = HttpServerResponse.text(message, { status: HttpStatus.fromLiteral('ServiceUnavailable') });
             const exit: RpcMessage.ResponseExitEncoded['exit'] = { _tag: 'Failure', cause: [{ _tag: 'Fail', error: McpSchema.InternalError.make({ message }) }] };
             const answered = Effect.gen(function* () {
                 const request = yield* HttpServerRequest.HttpServerRequest;
                 const body = yield* request.text;
                 const messages = yield* Effect.try({ try: () => parser.decode(body), catch: (error) => new Cause.UnknownError(error, `${request.method} ${request.url} holds no JSON-RPC message`) });
                 const encoded = parser.encode(messages.filter(Schema.is(Called)).map(({ id }): RpcMessage.ResponseExitEncoded => ({ _tag: 'Exit', requestId: id, exit })));
-                return encoded === undefined ? HttpServerResponse.empty({ status: 202 }) : HttpServerResponse.raw(encoded, { contentType: serialization.contentType });
+                return encoded === undefined ? HttpServerResponse.empty({ status: HttpStatus.fromLiteral('Accepted') }) : HttpServerResponse.raw(encoded, { contentType: serialization.contentType });
             });
             return Effect.andThen(Effect.logError('application failed to start', cause), HttpRouter.toHttpEffect(Layer.mergeAll(HttpRouter.add('POST', '/', answered), HttpRouter.add('GET', '/', unavailable), HttpRouter.add('DELETE', '/', unavailable), HttpRouter.add('*', '/handles/*', unavailable))));
         }),

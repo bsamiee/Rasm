@@ -1,7 +1,7 @@
 import type { HttpSecurityError } from '@rasm/http/errors';
 import type { OriginPolicy } from '@rasm/http/policy/origin';
 import { Array, Cause, Context, Deferred, Duration, Effect, Exit, flow, Function, Latch, Layer, MutableRef, Number, Option, Predicate, Record, Ref, Result, Schedule, Schema, Scope, Stream, TxRef, TxSubscriptionRef } from 'effect';
-import { HttpRouter, type HttpServerError, HttpServerRequest, HttpServerRespondable, HttpServerResponse, Url, UrlParams } from 'effect/http';
+import { HttpRouter, type HttpServerError, HttpServerRequest, HttpServerRespondable, HttpServerResponse, HttpStatus, Url, UrlParams } from 'effect/http';
 import { NetAddress } from 'effect/net';
 import { type Rpc, RpcClient, type RpcClientError, type RpcGroup, type RpcSerialization, RpcServer } from 'effect/rpc';
 import { Socket, SocketServer } from 'effect/socket';
@@ -266,7 +266,7 @@ const register = Effect.fnUntraced(function* <Rpcs extends Rpc.Any, Identity, EI
         Effect.gen(function* () {
             const request = yield* HttpServerRequest.HttpServerRequest;
             const proceed = () => upgradePeer(group, options, { links, identify: resolved });
-            const authorized = authorize === undefined ? proceed() : authorize(request).pipe(Effect.result, Effect.flatMap(Result.match({ onFailure: (failure) => HttpServerRespondable.toResponseOrElse(failure, HttpServerResponse.empty({ status: 403 })), onSuccess: proceed })));
+            const authorized = authorize === undefined ? proceed() : authorize(request).pipe(Effect.result, Effect.flatMap(Result.match({ onFailure: (failure) => HttpServerRespondable.toResponseOrElse(failure, HttpServerResponse.empty({ status: HttpStatus.fromLiteral('Forbidden') })), onSuccess: proceed })));
             return yield* Option.fromUndefinedOr(origin).pipe(
                 Option.map((policy) => policy.upgrade()),
                 Effect.transposeOption,

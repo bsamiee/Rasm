@@ -1,10 +1,10 @@
-import { createRequire } from 'node:module';
+import manifest from '@rasm/mcp/package.json' with { type: 'json' };
 import type { Peer } from '@rasm/rpc/peer';
 import { Unmatched } from '@rasm/search/errors';
 import { Array, Cause, Context, Data, Duration, Effect, Equal, FiberMap, Function, Match, Option, Predicate, pipe, Queue, RcRef, Record, Ref, Result, Schedule, Schema, Stream, Struct, Tuple } from 'effect';
 import { McpClient, McpClientError, McpProtocol, McpSchema, McpServer } from 'effect/ai';
 import { SecureRandom } from 'effect/crypto';
-import type { HttpClient } from 'effect/http';
+import { type HttpClient, HttpStatus } from 'effect/http';
 import { Rpc, RpcClientError, type RpcGroup } from 'effect/rpc';
 import { PeerTools } from '#/peer-tools';
 import { Server } from '#/server';
@@ -31,7 +31,7 @@ type Forward<P> = <B, E, R>(at: string, given: Record.ReadonlyRecord<string, unk
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const CLIENT_INFO = Result.getOrThrow(Schema.decodeUnknownResult(Schema.Struct({ name: Schema.String, version: Schema.String, description: Schema.String }))(createRequire(import.meta.url)('@rasm/mcp/package.json')));
+const CLIENT_INFO = Struct.pick(manifest, ['name', 'version', 'description']);
 const PROTOCOLS = Array.filter(Server.protocols, (adapter) => adapter.protocolVersion !== McpProtocol.v2024_11_05.protocolVersion);
 const URI_TEMPLATE_SEGMENT = /\{(?<operator>[#&+./;?]?)(?<names>[^}]+)\}|[^{]+/gu;
 const URI_TEMPLATE_MODIFIER = /\*$|:\d+$/u;
@@ -156,13 +156,13 @@ const allows = (key: string, { allow, deny = [] }: Filter = {}) => {
 };
 const isSessionExpired = Match.type<McpClientError.McpClientErrorReason>().pipe(
     Match.tag('ClosedError', ({ sessionExpired }) => sessionExpired === true),
-    Match.when({ _tag: 'HttpError', status: (status: number) => status === 401 || status === 403 }, Function.constTrue),
+    Match.when({ _tag: 'HttpError', status: (status: number) => status === HttpStatus.fromLiteral('Unauthorized') || status === HttpStatus.fromLiteral('Forbidden') }, Function.constTrue),
     Match.orElse(Function.constFalse),
 );
 const isDisconnected = Match.type<McpClientError.McpClientErrorReason>().pipe(
     Match.when(isSessionExpired, Function.constTrue),
     Match.tag('ClosedError', 'TransportError', 'TimeoutError', Function.constTrue),
-    Match.when({ _tag: 'HttpError', status: (status: number) => status === 404 || status >= 500 }, Function.constTrue),
+    Match.when({ _tag: 'HttpError', status: (status: number) => status === HttpStatus.fromLiteral('NotFound') || status >= HttpStatus.fromLiteral('InternalServerError') }, Function.constTrue),
     Match.orElse(Function.constFalse),
 );
 const refuse =
