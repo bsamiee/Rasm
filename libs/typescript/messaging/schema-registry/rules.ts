@@ -1,6 +1,6 @@
 import { type AwsKmsDriver, clearKmsClients, type EncryptionExecutor, type FieldEncryptionExecutor, getKmsDriver, type RuleAction, type RuleExecutor, type RuleOverride, RuleRegistry } from '@confluentinc/schemaregistry';
 import { Array, Clock, Context, Effect, flow, Layer, Option, Schema } from 'effect';
-import { ContractError } from '#/errors';
+import { SchemaRegistryError } from '#/errors';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -8,7 +8,7 @@ const RuleConfig = Schema.Record(Schema.String, Schema.Union([Schema.String, Sch
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class RuleExecutors extends Context.Service<RuleExecutors>()('@rasm/event-contracts/rules/RuleExecutors', {
+class RuleExecutors extends Context.Service<RuleExecutors>()('@rasm/schema-registry/rules/RuleExecutors', {
     make: Effect.fnUntraced(function* ({
         executors = [],
         encryption = [],
@@ -25,8 +25,8 @@ class RuleExecutors extends Context.Service<RuleExecutors>()('@rasm/event-contra
         readonly ruleConfig?: typeof RuleConfig.Type;
     } = {}) {
         const clock = yield* Clock.Clock;
-        const configuration = ContractError.of({ _tag: 'Configuration' }, RuleRegistry.name);
-        yield* Effect.forEach(kms, (driver) => Effect.try({ try: () => Option.getOrElse(Option.liftThrowable(getKmsDriver)(driver.PREFIX), () => driver.register()), catch: ContractError.of({ _tag: 'Configuration' }, driver.PREFIX) }), { discard: true });
+        const configuration = SchemaRegistryError.of({ _tag: 'Configuration' }, RuleRegistry.name);
+        yield* Effect.forEach(kms, (driver) => Effect.try({ try: () => Option.getOrElse(Option.liftThrowable(getKmsDriver)(driver.PREFIX), () => driver.register()), catch: SchemaRegistryError.of({ _tag: 'Configuration' }, driver.PREFIX) }), { discard: true });
         const registry = yield* Effect.acquireRelease(
             Effect.try({
                 try: () => {

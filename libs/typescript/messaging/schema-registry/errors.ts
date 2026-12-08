@@ -5,7 +5,7 @@ import { HttpClient } from 'effect/http';
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-class ContractError extends Schema.TaggedError<ContractError, { readonly brand: unique symbol }>()('ContractError', {
+class SchemaRegistryError extends Schema.TaggedError<SchemaRegistryError, { readonly brand: unique symbol }>()('SchemaRegistryError', {
     reason: Schema.TaggedUnion({
         Unavailable: { status: Schema.optionalKey(Schema.Finite) },
         Rejected: { status: Schema.Finite, errorCode: Schema.Finite },
@@ -18,12 +18,12 @@ class ContractError extends Schema.TaggedError<ContractError, { readonly brand: 
 }) {
     // --- [CONSTRUCTORS]
 
-    static readonly of = (reason: ContractError['reason'], subject: string) => (cause?: unknown) => ContractError.make({ reason, subject, ...(cause === undefined ? {} : { cause }), message: [subject, String.noCase(reason._tag), ...Record.values(Struct.omit(reason, ['_tag']))].join(' ') });
+    static readonly of = (reason: SchemaRegistryError['reason'], subject: string) => (cause?: unknown) => SchemaRegistryError.make({ reason, subject, ...(cause === undefined ? {} : { cause }), message: [subject, String.noCase(reason._tag), ...Record.values(Struct.omit(reason, ['_tag']))].join(' ') });
 
     static readonly fromForeign = (subject: string) => (cause: unknown) =>
-        ContractError.of(
+        SchemaRegistryError.of(
             Match.value(cause).pipe(
-                Match.withReturnType<ContractError['reason']>(),
+                Match.withReturnType<SchemaRegistryError['reason']>(),
                 Match.when(
                     (foreign: unknown): foreign is RestError => foreign instanceof RestError && isRetriable(foreign.status),
                     ({ status }) => ({ _tag: 'Unavailable', status }),
@@ -56,4 +56,4 @@ class ContractError extends Schema.TaggedError<ContractError, { readonly brand: 
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ContractError };
+export { SchemaRegistryError };

@@ -1,8 +1,8 @@
 import type { Buffer } from 'node:buffer';
 import { type Client, type Deserializer, type DeserializerConfig, type RuleRegistry, type SchemaInfo, SerdeType, type Serializer, type SerializerConfig, SubjectNameStrategyType } from '@confluentinc/schemaregistry';
 import { Cache, Effect, Formatter, Match, Option, Result, Schema, type SchemaAST, SchemaGetter, SchemaIssue, Struct } from 'effect';
-import { ContractError } from '#/errors';
-import { SchemaRegistry } from '#/registry';
+import { SchemaRegistry } from '#/client';
+import { SchemaRegistryError } from '#/errors';
 import { RuleExecutors } from '#/rules';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -24,7 +24,7 @@ const toSchemaInfo =
     (definition: unknown, options: ConfluentSerde) =>
         Schema.encodeResult(codec)(definition).pipe(
             Result.map((schema) => ({ schema, schemaType, ...Struct.pick(options, ['references', 'metadata', 'ruleSet']) })),
-            Result.mapError(ContractError.fromForeign(schemaType)),
+            Result.mapError(SchemaRegistryError.fromForeign(schemaType)),
         );
 
 const codec = Effect.fnUntraced(function* <A, RD, RE, O extends ConfluentSerde>({
@@ -44,7 +44,7 @@ const codec = Effect.fnUntraced(function* <A, RD, RE, O extends ConfluentSerde>(
 }) {
     const { client, call } = yield* SchemaRegistry;
     const { registry, ruleConfig } = Option.getOrElse(yield* Effect.serviceOption(RuleExecutors), () => ({ registry: undefined, ruleConfig: {} }));
-    const configuration = ContractError.of({ _tag: 'Configuration' }, Serializer.name);
+    const configuration = SchemaRegistryError.of({ _tag: 'Configuration' }, Serializer.name);
     const serdeType = options.serdeType ?? SerdeType.VALUE;
     const config = {
         ...options,
@@ -59,7 +59,7 @@ const codec = Effect.fnUntraced(function* <A, RD, RE, O extends ConfluentSerde>(
     const serializers = yield* Cache.makeWith((useSchemaId: number) => Effect.try({ try: () => new Serializer(client, serdeType, { ...config, autoRegisterSchemas: false, useSchemaId }, registry), catch: configuration }), { capacity: options.cacheCapacity ?? 1000 });
     return {
         encode: Effect.fnUntraced(function* (topic: string, value: A, headers: Record<string, unknown> = {}) {
-            const encoded = yield* Effect.mapError(Schema.encodeEffect(message)(value, options.parseOptions), ContractError.fromForeign(topic));
+            const encoded = yield* Effect.mapError(Schema.encodeEffect(message)(value, options.parseOptions), SchemaRegistryError.fromForeign(topic));
             const selected = yield* Option.match(Option.fromUndefinedOr(schemaInfo), {
                 onNone: () => Effect.succeed(serializer),
                 onSome: (info) =>
@@ -70,7 +70,7 @@ const codec = Effect.fnUntraced(function* <A, RD, RE, O extends ConfluentSerde>(
             });
             return { payload: yield* call(topic, () => selected.serialize(topic, encoded, headers)), headers };
         }),
-        decode: (topic: string, payload: Buffer, headers?: Record<string, unknown>) => call(topic, () => deserializer.deserialize(topic, payload, headers)).pipe(Effect.flatMap((decoded) => Effect.mapError(Schema.decodeUnknownEffect(message)(decoded, options.parseOptions), ContractError.fromForeign(topic)))),
+        decode: (topic: string, payload: Buffer, headers?: Record<string, unknown>) => call(topic, () => deserializer.deserialize(topic, payload, headers)).pipe(Effect.flatMap((decoded) => Effect.mapError(Schema.decodeUnknownEffect(message)(decoded, options.parseOptions), SchemaRegistryError.fromForeign(topic)))),
     };
 });
 

@@ -1,12 +1,12 @@
 {
-    "name": "@rasm/event-contracts",
+    "name": "@rasm/cloudevents",
     "version": "0.1.0",
-    "description": "Event schema contracts, Confluent and Apicurio wire framing, Schema Registry client, and JSON, Protobuf, and Avro Effect codecs",
+    "description": "CloudEvents 1.0 SDK over Effect 4 with typed event catalogs, extensions, JSON/Protobuf/Avro formats, HTTP/Webhook/SSE/WebSocket bindings, and OpenTelemetry propagation",
     "license": "MIT",
     "repository": {
         "type": "git",
         "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "libs/typescript/events/contracts"
+        "directory": "libs/typescript/messaging/cloudevents"
     },
     "files": [
         "dist/**/*.js",
@@ -19,12 +19,13 @@
     },
     "exports": {
         "./errors": "./errors.ts",
-        "./wire": "./wire.ts",
-        "./registry": "./registry.ts",
-        "./json": "./json.ts",
-        "./protobuf": "./protobuf.ts",
+        "./event": "./event.ts",
+        "./extension": "./extension.ts",
+        "./catalog": "./catalog.ts",
+        "./format": "./format.ts",
         "./avro": "./avro.ts",
-        "./rules": "./rules.ts",
+        "./binding": "./binding.ts",
+        "./http": "./http.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -33,39 +34,29 @@
         },
         "exports": {
             "./errors": "./dist/errors.js",
-            "./wire": "./dist/wire.js",
-            "./registry": "./dist/registry.js",
-            "./json": "./dist/json.js",
-            "./protobuf": "./dist/protobuf.js",
+            "./event": "./dist/event.js",
+            "./extension": "./dist/extension.js",
+            "./catalog": "./dist/catalog.js",
+            "./format": "./dist/format.js",
             "./avro": "./dist/avro.js",
-            "./rules": "./dist/rules.js",
+            "./binding": "./dist/binding.js",
+            "./http": "./dist/http.js",
             "./package.json": "./package.json"
         },
         "access": "public"
     },
     "dependencies": {
-        "@confluentinc/schemaregistry": "catalog:"
+        "@opentelemetry/semantic-conventions": "catalog:"
     },
     "devDependencies": {
-        "@bufbuild/protobuf": "catalog:",
-        "@bufbuild/protovalidate": "catalog:",
-        "@types/node": "catalog:",
         "avsc": "catalog:",
         "effect": "catalog:"
     },
     "peerDependencies": {
-        "@bufbuild/protobuf": "catalog:peers",
-        "@bufbuild/protovalidate": "catalog:peers",
         "avsc": "catalog:peers",
         "effect": "catalog:peers"
     },
     "peerDependenciesMeta": {
-        "@bufbuild/protobuf": {
-            "optional": true
-        },
-        "@bufbuild/protovalidate": {
-            "optional": true
-        },
         "avsc": {
             "optional": true
         }

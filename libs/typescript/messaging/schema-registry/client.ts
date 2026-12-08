@@ -1,7 +1,7 @@
 import { type Client, SchemaRegistryClient } from '@confluentinc/schemaregistry';
 import { Config, Context, Duration, Effect, Layer, Schema, SchemaGetter } from 'effect';
 import { FetchHttpClient, HttpBody, HttpClient, HttpClientRequest } from 'effect/http';
-import { ContractError } from '#/errors';
+import { SchemaRegistryError } from '#/errors';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -37,11 +37,11 @@ class RegistryConfig extends Schema.Opaque<RegistryConfig>()(
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class SchemaRegistry extends Context.Service<SchemaRegistry>()('@rasm/event-contracts/registry/SchemaRegistry', {
+class SchemaRegistry extends Context.Service<SchemaRegistry>()('@rasm/schema-registry/client/SchemaRegistry', {
     make: Effect.fnUntraced(function* (config: RegistryConfig) {
         const context = yield* Effect.context<never>();
         const http = yield* HttpClient.HttpClient;
-        const configuration = ContractError.of({ _tag: 'Configuration' }, config.baseURLs[0]);
+        const configuration = SchemaRegistryError.of({ _tag: 'Configuration' }, config.baseURLs[0]);
         const encoded = yield* Effect.mapError(Schema.encodeEffect(RegistryConfig)(config), configuration);
         const client = yield* Effect.acquireRelease(
             Effect.try({
@@ -71,7 +71,7 @@ class SchemaRegistry extends Context.Service<SchemaRegistry>()('@rasm/event-cont
         );
         return {
             client,
-            call: <A>(subject: string, run: (client: Client) => Promise<A>) => Effect.tryPromise({ try: () => run(client), catch: ContractError.fromForeign(subject) }),
+            call: <A>(subject: string, run: (client: Client) => Promise<A>) => Effect.tryPromise({ try: () => run(client), catch: SchemaRegistryError.fromForeign(subject) }),
         };
     }),
 }) {

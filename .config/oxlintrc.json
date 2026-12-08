@@ -350,12 +350,9 @@
             "files": [
                 "**/libs/typescript/data/format/**/*.ts",
                 "**/libs/typescript/data/search/**/*.ts",
-                "**/libs/typescript/events/cloudevents/**/*.ts",
-                "**/libs/typescript/events/contracts/**/*.ts",
                 "**/libs/typescript/graphics/color/**/*.ts",
                 "**/libs/typescript/graphics/vector/**/*.ts",
-                "**/libs/typescript/messaging/chat/**/*.ts",
-                "**/libs/typescript/messaging/webhooks/**/*.ts",
+                "**/libs/typescript/messaging/**/*.ts",
                 "**/libs/typescript/network/rpc/**/*.ts",
                 "**/libs/typescript/web/hosting/**/*.ts",
                 "**/libs/typescript/web/media/**/*.ts",

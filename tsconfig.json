@@ -339,10 +339,10 @@
             "path": "./tests/products/apps/chrome/varaq"
         },
         {
-            "path": "./libs/typescript/events/cloudevents"
+            "path": "./libs/typescript/messaging/cloudevents"
         },
         {
-            "path": "./libs/typescript/events/contracts"
+            "path": "./libs/typescript/messaging/schema-registry"
         },
         {
             "path": "./tests/libs/typescript/system/process"

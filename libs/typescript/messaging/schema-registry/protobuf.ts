@@ -4,7 +4,7 @@ import { FileDescriptorProtoSchema, FileDescriptorSetSchema } from '@bufbuild/pr
 import { createValidator, type ValidationResult, type Validator, type ValidatorOptions } from '@bufbuild/protovalidate';
 import { PROTOBUF_TYPE, ProtobufDeserializer, ProtobufSerializer } from '@confluentinc/schemaregistry';
 import { Array, Effect, Match, Option, Predicate, Schema, String } from 'effect';
-import { ContractError } from '#/errors';
+import { SchemaRegistryError } from '#/errors';
 import { ConfluentSerde } from '#/serde';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -96,7 +96,7 @@ const fileRegistry: Schema.Codec<FileRegistry, Uint8Array> = Schema.Uint8Array.p
 const toSchemaInfo = (file: DescFile, options: ProtobufOptions = {}) => ConfluentSerde.toSchemaInfo(PROTOBUF_TYPE, Schema.Uint8ArrayFromBase64)(toBinary(FileDescriptorProtoSchema, file.proto), options);
 
 const codec = <Desc extends DescMessage>(descMessage: Desc, options: ProtobufOptions = {}) =>
-    Effect.try({ try: () => message(descMessage, options), catch: ContractError.of({ _tag: 'Configuration' }, descMessage.typeName) }).pipe(
+    Effect.try({ try: () => message(descMessage, options), catch: SchemaRegistryError.of({ _tag: 'Configuration' }, descMessage.typeName) }).pipe(
         Effect.flatMap((validated) =>
             ConfluentSerde.codec({
                 message: validated,

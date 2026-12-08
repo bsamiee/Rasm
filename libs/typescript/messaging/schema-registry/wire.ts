@@ -1,7 +1,7 @@
 import { Buffer } from 'node:buffer';
 import { AVRO_TYPE, DualSchemaIdDeserializer, MAGIC_BYTE_V0, PrefixSchemaIdSerializer, SchemaId, type SchemaIdSerializerFunc, SerdeType } from '@confluentinc/schemaregistry';
 import { Array, identity, Match, Option, Result, Schema, String } from 'effect';
-import { ContractError } from '#/errors';
+import { SchemaRegistryError } from '#/errors';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -38,19 +38,19 @@ const encodeConfluent = (
 ) =>
     Schema.decodeResult(ConfluentId)(schemaId).pipe(
         Result.flatMap(() => Result.try(() => ({ payload: schemaIdSerializer(topic, serdeType, payload, schemaId, headers), headers }))),
-        Result.mapError(ContractError.of({ _tag: 'Serialization' }, topic)),
+        Result.mapError(SchemaRegistryError.of({ _tag: 'Serialization' }, topic)),
     );
 
 const decodeConfluent = (topic: string, payload: Buffer, { headers = {}, serdeType = SerdeType.VALUE, schemaType = AVRO_TYPE }: { readonly headers?: Record<string, unknown>; readonly serdeType?: SerdeType; readonly schemaType?: string } = {}) => {
     const schemaId = new SchemaId(schemaType);
     return Result.try(() => payload.subarray(DualSchemaIdDeserializer(topic, serdeType, payload, schemaId, headers))).pipe(
         Result.flatMap((rest) => Result.map(Schema.decodeResult(ConfluentId)(schemaId), () => ({ schemaId, payload: rest }))),
-        Result.mapError(ContractError.of({ _tag: 'Serialization' }, topic)),
+        Result.mapError(SchemaRegistryError.of({ _tag: 'Serialization' }, topic)),
     );
 };
 
 const encodeApicurio = (topic: string, payload: Buffer, { id, width = 8 }: { readonly id: bigint; readonly width?: 4 | 8 }) =>
-    Result.liftPredicate(Buffer.from(Array.makeBy(width, (index) => Number(BigInt.asUintN(8, id >> BigInt(8 * (width - 1 - index)))))), (bytes) => id >= 0n && signed(bytes) === id, ContractError.of({ _tag: 'Serialization' }, topic)).pipe(Result.map((bytes) => Buffer.concat([MAGIC_BYTE_V0, bytes, payload])));
+    Result.liftPredicate(Buffer.from(Array.makeBy(width, (index) => Number(BigInt.asUintN(8, id >> BigInt(8 * (width - 1 - index)))))), (bytes) => id >= 0n && signed(bytes) === id, SchemaRegistryError.of({ _tag: 'Serialization' }, topic)).pipe(Result.map((bytes) => Buffer.concat([MAGIC_BYTE_V0, bytes, payload])));
 
 const decodeApicurio = (topic: string, payload: Buffer, { headers = {}, serdeType = SerdeType.VALUE, width = 8 }: { readonly headers?: Record<string, unknown>; readonly serdeType?: SerdeType; readonly width?: 4 | 8 } = {}) =>
     Array.findFirst(ApicurioFrame.fields.idKind.schema.literals, (idKind) => Option.map(Option.fromUndefinedOr(headers[`apicurio.${String.toLowerCase(serdeType)}.${idKind}`]), (value) => ({ idKind, payload, id: headerId(value) }))).pipe(
@@ -62,7 +62,7 @@ const decodeApicurio = (topic: string, payload: Buffer, { headers = {}, serdeTyp
         ),
         Result.fromOption(() => payload),
         Result.flatMap(Schema.decodeUnknownResult(ApicurioFrame)),
-        Result.mapError(ContractError.of({ _tag: 'Serialization' }, topic)),
+        Result.mapError(SchemaRegistryError.of({ _tag: 'Serialization' }, topic)),
     );
 
 const WireFormat = {
