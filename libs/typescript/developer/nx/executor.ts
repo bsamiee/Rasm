@@ -82,7 +82,8 @@ const executor = Object.assign(
                         const [written, dependencies] = [inspected[id]?.depOutputs ?? [], Array.difference(Record.keys(inspected), [id])];
                         return written.length > 0 || dependencies.length === 0 ? written.toSorted() : yield* new Cause.NoSuchElementError(`dependentTasksOutputFiles of ${id} from ${dependencies.join(' ')}`);
                     });
-                    return { success: (yield* Pull.catchDone(operate(decoded, { ...context, project, files: outputs(target), outputs }), (reason: string) => Console.log(reason))) !== false };
+                    yield* Pull.catchDone(operate(decoded, { ...context, project, files: outputs(target), outputs }), Console.log);
+                    return { success: true };
                 },
                 (effect) => runtime(effect),
             ),
