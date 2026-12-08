@@ -81,7 +81,12 @@ class Frame extends Schema.Class<Frame, { readonly brand: unique symbol }>('Fram
                 const width = columnOf(setting);
                 const end = start + Array.takeWhile(slots.slice(start), (slot, at) => at === 0 || slot.index > 0 || !STARTS[styleOf(slot).keep.start].frame).length;
                 const aligned = (slot: Slot) => Option.filter(grid, () => GRID[styleOf(slot).grid](slot.index));
-                const obstacles = exclusions.flatMap((exclusion) => exclusion.bounds().pipe(Option.map((bounds) => ({ exclusion, bounds })), Option.toArray));
+                const obstacles = exclusions.flatMap((exclusion) =>
+                    exclusion.bounds().pipe(
+                        Option.map((bounds) => ({ exclusion, bounds })),
+                        Option.toArray,
+                    ),
+                );
                 const blocked = (left: number, { slot, baseline }: Pick<Placed, 'slot' | 'baseline'>) => {
                     const strip = Box.make({ x: left, y: box.y + baseline - slot.line.ascent - slot.line.descent, width, height: slot.line.ascent + slot.line.descent });
                     return Array.sortWith(
@@ -229,8 +234,9 @@ class Frame extends Schema.Class<Frame, { readonly brand: unique symbol }>('Fram
         const settle = (widths: Widths, seen: readonly Widths[]): ReturnType<typeof layout> => {
             const laid = layout(widths);
             const bands = new Map(laid.frames.flatMap(({ columns }) => columns.flatMap(({ lines }) => lines.map(({ slot, band }) => [slot.line, band.width] as const))));
-            const next = laid.composed.map((lines, at) => lines.map((line, index) => bands.get(line) ?? lineWidthAt(Array.getUnsafe(widths, at), index)));
-            return [widths, ...seen].some((tried) => next.every((row, at) => row.every((value, index) => value === lineWidthAt(Array.getUnsafe(tried, at), index)))) ? laid : settle(next, [widths, ...seen]);
+            const tight = laid.composed.map((lines, at) => lines.map((line, index) => bands.get(line) ?? lineWidthAt(Array.getUnsafe(widths, at), index)));
+            const next = seen.some(same(tight)) ? tight.map((row, at) => row.map((value, index) => Math.min(value, lineWidthAt(Array.getUnsafe(widths, at), index)))) : tight;
+            return same(next)(widths) ? laid : settle(next, [widths, ...seen]);
         };
         const { slots, frames } = settle(
             paragraphs.map(() => [columnOf(Array.headNonEmpty(thread))]),
@@ -276,6 +282,7 @@ const bisect = (low: number, high: number, holds: (probe: number) => boolean): r
     const middle = (low + high) / 2;
     return high - low > ROUNDING * Math.max(1, high) ? Function.pipe(holds(middle), (held) => bisect(held ? low : middle, held ? middle : high, holds)) : [low, high];
 };
+const same = (state: Widths) => (tried: Widths) => state.every((row, at) => row.every((value, index) => value === lineWidthAt(Array.getUnsafe(tried, at), index)));
 const greatest = (target: number, over: (amount: number) => boolean) => {
     const [low, high] = bisect(0, target, over);
     return over(high) ? low : high;
