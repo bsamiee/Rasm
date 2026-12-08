@@ -1,5 +1,5 @@
-import { Content } from '@rasm/http/content';
 import { HttpSecurityError } from '@rasm/http/errors';
+import { Content } from '@rasm/http/message/content';
 import { Array, Cause, Data, Effect, Equivalence, Option, Order, Predicate, type Redacted, Result, String } from 'effect';
 import { Digest, Mac } from 'effect/crypto';
 import { Base64, Hex } from 'effect/encoding';

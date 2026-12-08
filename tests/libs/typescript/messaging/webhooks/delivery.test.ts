@@ -1,6 +1,6 @@
 import { layer } from '@effect/platform-node/NodeCrypto';
 import { assert, it } from '@effect/vitest';
-import { MessageSignature } from '@rasm/http/message-signature';
+import { MessageSignature } from '@rasm/http/message/signature';
 import { Egress } from '@rasm/http/policy/egress';
 import { Endpoint } from '@rasm/webhooks/endpoint';
 import { CloudEvents } from '@rasm/webhooks/providers/cloudevents';

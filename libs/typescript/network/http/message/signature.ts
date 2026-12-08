@@ -3,8 +3,8 @@ import { CryptoError, Digest, KeyFormat, Mac, Signature } from 'effect/crypto';
 import { Headers, type HttpClientError, HttpClientRequest, type HttpClientResponse, type HttpServerError, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { component, componentIdentity, createSignature, isSignatureError, type MessageDescriptor, type RequestDescriptor, type SignatureError, type SignatureFields, type VerifiedSignature, verifySignature } from 'http-message-sig';
 import { isValidKeyStr, parseDictionary, serializeDictionary } from 'structured-headers';
-import { Content } from '#/content';
 import { HttpSecurityError } from '#/errors';
+import { Content } from '#/message/content';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

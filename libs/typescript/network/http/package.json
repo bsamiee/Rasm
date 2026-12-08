@@ -18,10 +18,10 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./content": "./content.ts",
         "./errors": "./errors.ts",
         "./event-source": "./event-source.ts",
-        "./message-signature": "./message-signature.ts",
+        "./message/content": "./message/content.ts",
+        "./message/signature": "./message/signature.ts",
         "./policy/egress": "./policy/egress.ts",
         "./policy/egress.node": "./policy/egress.node.ts",
         "./policy/origin": "./policy/origin.ts",
@@ -34,10 +34,10 @@
             "#/*": "./dist/*.js"
         },
         "exports": {
-            "./content": "./dist/content.js",
             "./errors": "./dist/errors.js",
             "./event-source": "./dist/event-source.js",
-            "./message-signature": "./dist/message-signature.js",
+            "./message/content": "./dist/message/content.js",
+            "./message/signature": "./dist/message/signature.js",
             "./policy/egress": "./dist/policy/egress.js",
             "./policy/egress.node": "./dist/policy/egress.node.js",
             "./policy/origin": "./dist/policy/origin.js",
