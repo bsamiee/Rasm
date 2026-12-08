@@ -1,5 +1,5 @@
 import { Array, Data, Equal, Function, Number, Option, Record, Struct } from 'effect';
-import { CaseMapper, CodePointMapData8, type CodePointRangeIterator, CodePointSetData, EastAsianWidth, GeneralCategory, HangulSyllableType, LeadingAdjustment, Locale, TrailingCase } from 'icu';
+import { CaseMapper, CodePointMapData8, CodePointSetData, EastAsianWidth, GeneralCategory, HangulSyllableType, LeadingAdjustment, Locale, TrailingCase } from 'icu';
 import type { CharacterStyle } from '#/style/character';
 import { ItalicMappings } from '#/text/italic-mappings';
 import { Span } from '#/text/span';
@@ -45,6 +45,7 @@ class TextTransform extends Data.Class<{ readonly text: string; readonly offset:
             ? Words.of(
                   text,
                   runs.map(({ span, style: { language } }) => ({ span, language })),
+                  Option.none(),
               )
                   .words.filter(Words.Word.$is('Letter'))
                   .flatMap((word) =>
@@ -94,13 +95,6 @@ class TextTransform extends Data.Class<{ readonly text: string; readonly offset:
 const decomposed = (point: number) => String.fromCodePoint(point).normalize('NFKD');
 const decomposes = (point: number) => decomposed(point) !== String.fromCodePoint(point);
 const sliced = (text: string, source: Span): Piece => ({ source, text: source.slice(text) });
-const codePoints = (ranges: CodePointRangeIterator): readonly number[] =>
-    Array.unfold(ranges, (iterator) =>
-        Option.map(
-            Option.liftPredicate(iterator.next(), (range) => !range.done),
-            (range) => [Array.range(range.start, range.end), iterator] as const,
-        ),
-    ).flat();
 const tile = (text: string, span: Span, pieces: readonly Piece[]): readonly Piece[] => {
     const [end, placed] = Array.mapAccum(pieces, span.start, (cursor, piece) => [piece.source.end, [sliced(text, Span.make({ start: cursor, end: piece.source.start })), piece] as const] as const);
     return [...placed.flat(), sliced(text, Span.make({ start: end, end: span.end }))].filter(({ source }) => source.length > 0);
@@ -116,10 +110,10 @@ const aligned = ({ text, span, locale }: Unit, map: (part: string, locale: Local
         return Number.sumAll(lengths) === whole.length ? Array.mapAccum(Array.zip(group, lengths), 0, (at, [grapheme, length]) => [at + length, { source: grapheme, text: whole.slice(at, at + length) }] as const)[1] : [{ source, text: whole }];
     });
 const widths = Function.memoize((data: CodePointMapData8): ReadonlyMap<string, string> => {
-    const variants = Record.values(Record.map(WIDTHS, (pair, width) => ({ pair, points: codePoints(data.iterRangesForValue(EastAsianWidth[width].toIntegerValue())).filter(decomposes) })));
+    const variants = Record.values(Record.map(WIDTHS, (pair, width) => ({ pair, points: Array.fromIterable(data.iterRangesForValue(EastAsianWidth[width].toIntegerValue())).filter(decomposes) })));
     const held = new Set(variants.flatMap(Struct.get('points')));
     const compatibility = Map.groupBy(
-        codePoints(CodePointSetData.createChangesWhenNfkcCasefolded().iterRanges()).filter((point) => decomposes(point) && !held.has(point)),
+        Array.fromIterable(CodePointSetData.createChangesWhenNfkcCasefolded().iterRanges()).filter((point) => decomposes(point) && !held.has(point)),
         decomposed,
     );
     return new Map(

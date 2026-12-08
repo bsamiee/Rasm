@@ -142,7 +142,7 @@ class Paragraph extends Data.Class<{
         const styled = Array.filterMap(placed, Filter.tagged('Text'));
         const languages = styled.map(({ span, style: { language } }) => ({ span, language }));
         const bidi = BidiInfo.of(text, style.direction, Array.getSomes(styled.map(({ span, style: { direction } }) => Option.map(direction, (overriding) => ({ span, direction: overriding })))));
-        const words = Words.of(text, languages);
+        const words = Words.of(text, languages, yield* Words.dictionaries(text));
         const rows = yield* Array.match(styled.flatMap(Struct.get('faces')), {
             onEmpty: () => Effect.succeed([]),
             onNonEmpty: (held) =>

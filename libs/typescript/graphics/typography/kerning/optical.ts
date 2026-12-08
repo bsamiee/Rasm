@@ -1,5 +1,6 @@
 import { Array, Data, Effect, Option, Order, Record, Result, Schema, Stream, Struct } from 'effect';
 import { Feature } from 'harfbuzzjs';
+import type { DataProvider } from 'icu';
 import type { TypographyError } from '#/errors';
 import type { Face } from '#/font/face';
 import { Variations } from '#/font/variations';
@@ -50,13 +51,17 @@ class OpticalKerning extends Schema.Class<OpticalKerning, { readonly brand: uniq
     prior: Schema.OptionFromOptionalKey(Prior).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
 }) {
     kerns(bidi: BidiInfo, runs: Array.NonEmptyReadonlyArray<Run>) {
-        return Stream.suspend(() => {
-            const session = new Session({ bidi, runs, settings: this });
-            return Stream.fromIterable(runs.keys()).pipe(Stream.mapEffect((index) => session.kernRun(index)));
-        });
+        return Stream.unwrap(
+            Words.dictionaries(bidi.text).pipe(
+                Effect.map((dictionaries) => {
+                    const session = new Session({ bidi, runs, settings: this, dictionaries });
+                    return Stream.fromIterable(runs.keys()).pipe(Stream.mapEffect((index) => session.kernRun(index)));
+                }),
+            ),
+        );
     }
 }
-class Session extends Data.Class<{ readonly bidi: BidiInfo; readonly runs: Array.NonEmptyReadonlyArray<Run>; readonly settings: OpticalKerning }> {
+class Session extends Data.Class<{ readonly bidi: BidiInfo; readonly runs: Array.NonEmptyReadonlyArray<Run>; readonly settings: OpticalKerning; readonly dictionaries: Option.Option<DataProvider> }> {
     readonly #shaping = this.runs.map(({ face, synthesis, style }) => {
         const set = CharacterStyle.make({ ...style, size: 1, numberingSystem: Option.none() });
         return { font: { ...Variations.font(face, style, synthesis), unitsPerEm: face.unitsPerEm }, set, em: CharacterStyle.make({ ...set, tracking: 0 }) };
@@ -64,6 +69,7 @@ class Session extends Data.Class<{ readonly bidi: BidiInfo; readonly runs: Array
     readonly #words = Words.of(
         this.bidi.text,
         this.runs.map(({ span, style }) => ({ span, language: style.language })),
+        this.dictionaries,
     );
     readonly #chunks = this.bidi.text
         .matchAll(CHUNKS)

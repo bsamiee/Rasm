@@ -42,8 +42,15 @@ class Breaks extends Data.Class<{ readonly text: string; readonly breaks: readon
     static readonly of = Effect.fn('Breaks.of')(function* (text: string, style: Pick<ParagraphStyle, 'lineBreak' | 'hyphens'>, spans: readonly { readonly span: Span; readonly language: Option.Option<string> }[]) {
         const applied = APPLIED.strictness[style.lineBreak.strictness] && APPLIED.words[style.lineBreak.words];
         const options = { strictness: LineBreakStrictness[style.lineBreak.strictness], wordOption: LineBreakWordOption[style.lineBreak.words] };
-        const opportunities = Array.dedupeWith([Option.none<string>(), ...spans.map(Struct.get('language'))], Equal.equals).flatMap((language) =>
-            Array.fromIterable(LineSegmenter.autoWithOptions(language.pipe(Option.map(Locale.fromString), Option.getOrNull), options).segment(text))
+        const dictionaries = yield* Words.dictionaries(text);
+        const opportunities = Array.dedupeWith([Option.none<string>(), ...spans.map(Struct.get('language'))], Equal.equals).flatMap((language) => {
+            const locale = language.pipe(Option.map(Locale.fromString), Option.getOrNull);
+            return Array.fromIterable(
+                Option.match(dictionaries, {
+                    onNone: () => LineSegmenter.dictionaryWithOptions(locale, options),
+                    onSome: (provider) => LineSegmenter.dictionaryWithOptionsAndProvider(provider, locale, options),
+                }).segment(text),
+            )
                 .filter((offset) => offset > 0 && Equal.equals(Array.findFirst(spans, ({ span }) => span.contains(offset - 1)).pipe(Option.flatMap(Struct.get('language'))), language))
                 .flatMap((offset): readonly Break[] =>
                     Match.value({
@@ -54,8 +61,8 @@ class Breaks extends Data.Class<{ readonly text: string; readonly breaks: readon
                         Match.when({ soft: true }, () => (HYPHENS[style.hyphens].soft ? [Break.Hyphenation({ offset, explicit: true })] : [])),
                         Match.orElse(() => [Break.Opportunity({ offset })]),
                     ),
-                ),
-        );
+                );
+        });
         const hyphenators = yield* Effect.forEach(
             spans.flatMap(({ span, language }) =>
                 pipe(
@@ -90,7 +97,7 @@ class Breaks extends Data.Class<{ readonly text: string; readonly breaks: readon
         const words = Array.match(hyphenators, {
             onEmpty: Array.empty,
             onNonEmpty: () => {
-                const segmented = Words.of(text, spans);
+                const segmented = Words.of(text, spans, dictionaries);
                 return ScriptRun.of(text)
                     .filter(({ spacing }) => HYPHENATES[spacing])
                     .flatMap(({ span }) => segmented.within(span))
