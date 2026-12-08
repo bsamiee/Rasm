@@ -45,7 +45,7 @@ const normalizeError = (error: unknown): Error =>
             (value: unknown) => Array.isArray(value),
             (errors) => new AggregateError(errors, errors.map((each) => (Error.isError(each) ? each.message : Formatter.format(each))).join('\n')),
         ),
-        Match.when(Error.isError, (caught) => (caught.cause === undefined ? caught : new Cause.UnknownError(caught, Formatter.format(caught)))),
+        Match.when(Error.isError, (caught) => caught),
         Match.orElse((other) => new Cause.UnknownError(other, Formatter.format(other))),
     );
 

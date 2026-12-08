@@ -43,7 +43,7 @@ import {
     quoteShellArg,
     readModulePackageJson,
 } from '@nx/devkit/internal';
-import { Array, Cause, Clock, Effect, Function, Option, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Clock, Effect, Formatter, Function, Option, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 import type { ExecutorsJson } from 'nx/src/config/misc-interfaces';
 import { findImports } from 'nx/src/native';
 import { coerceToError } from 'nx/src/project-graph/error-types';
@@ -414,7 +414,7 @@ const buildPlugin = <Options, Prepared>(spec: PluginSpec<Options, Prepared>, dec
                             Effect.suspend(() => settle(node(file))).pipe(
                                 Effect.map((stated): { readonly file: string; readonly stated: NodeResult } => ({ file, stated: stated ?? {} })),
                                 Effect.sandbox,
-                                Effect.mapError((cause): [string, Error] => [file, cause.pipe(Cause.squash, coerceToError)]),
+                                Effect.mapError((cause): [string, Error] => [file, cause.pipe(Cause.squash, coerceToError, (error) => (error.cause === undefined ? error : new Cause.UnknownError(error, Formatter.format(error))))]),
                             ),
                         { concurrency: 'unbounded' },
                     );
