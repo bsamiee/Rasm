@@ -206,6 +206,12 @@ const quoteCommands = Struct.evolve({ command: quoteCommand, commands: Array.map
 
 const withSpread = <A>(items: readonly A[]): (A | '...')[] => (items[0] === '...' ? [...items] : ['...', ...items]);
 
+const joinLists = (earlier: Record.ReadonlyRecord<string, unknown>, later: Record.ReadonlyRecord<string, unknown>, stated: readonly Record.ReadonlyRecord<string, unknown>[] = [earlier, later]) =>
+    Record.filter(
+        Record.fromIterableWith(Array.dedupe([...Record.keys(earlier), ...Record.keys(later)]), (key) => [key, Array.dedupe([earlier[key], later[key]].flatMap((held) => (Array.isArray(held) ? held : [])))] as const),
+        (joined, key) => (Array.isArray(earlier[key]) || Array.isArray(later[key])) && (joined.length > 0 || stated.some((held) => key in held)),
+    );
+
 const resolveTargetName = (options: unknown, verb: string, tool?: string): string => {
     const key = tool === undefined ? verb : `${verb}-${tool}`;
     const candidate = Predicate.isObject(options) ? options[`${String.camelCase(key)}TargetName`] : undefined;
@@ -408,23 +414,61 @@ const createPlugin = <Options, Encoded>(
                             ),
                         { concurrency: 'unbounded' },
                     );
-                    const shaped = readings
-                        .flatMap(({ file, stated }) => Record.toEntries(stated.projects ?? {}).map(([root, project]) => ({ file, root, project })))
-                        .map(({ file, root, project: { targets, clean, release, ...rest } }) => {
-                            const rows = (Array.isArray<ProjectDefinition['targets']>(targets) ? targets : Record.toEntries(targets ?? {}).map(([name, target]): TargetRow => ({ name, target }))).map((row) => {
+                    const rows = readings.flatMap(({ file, stated }) =>
+                        Record.toEntries(stated.projects ?? {}).flatMap(([root, { targets }]) =>
+                            (Array.isArray<ProjectDefinition['targets']>(targets) ? targets : Record.toEntries(targets ?? {}).map(([name, target]): TargetRow => ({ name, target }))).map((row) => {
                                 const base = row.merge === true ? spreadTarget(row.target) : row.target;
                                 const metadata = {
                                     ...(row.standalone === true && { standalone: true }),
                                     ...(row.technology !== undefined && row.technology !== null && { technologies: [row.technology] }),
                                     ...base.metadata,
                                 };
-                                return { name: row.name ?? resolveTargetName(options, row.verb, row.tool), target: { ...base, ...(Struct.keys(metadata).length > 0 && { metadata }) }, release: row.release === true, suppressed: row.technology === null };
-                            });
-                            const declared = Record.map(Record.fromEntries(rows.map(({ name, target }) => [name, target] as const)), (target): TargetConfiguration => {
+                                return { project: `${file}\0${root}`, name: row.name ?? resolveTargetName(options, row.verb, row.tool), target: { ...base, ...(Struct.keys(metadata).length > 0 && { metadata }) }, release: row.release === true, suppressed: row.technology === null };
+                            }),
+                        ),
+                    );
+                    const owned = Array.groupBy(rows, Struct.get('project'));
+                    const merged = Record.map(
+                        Array.groupBy(rows, ({ project, name }) => `${project}\0${name}`),
+                        (group) =>
+                            Array.reduce(Array.tailNonEmpty(group), Array.headNonEmpty(group).target, (base, { target }): TargetConfiguration => {
+                                const combined = mergeTargetConfigurations(target, base, undefined, undefined, undefined, false);
+                                const [baseOptions, ownOptions] = [Predicate.isObject(base.options) ? base.options : {}, Predicate.isObject(target.options) ? target.options : {}];
+                                const configured = { ...base.configurations, ...target.configurations };
+                                const technologies = Array.dedupe([...(base.metadata?.technologies ?? []), ...(target.metadata?.technologies ?? [])]);
+                                return {
+                                    ...combined,
+                                    ...(technologies.length > 0 && { metadata: { ...combined.metadata, technologies } }),
+                                    ...(base.executor !== undefined &&
+                                        base.executor === target.executor && {
+                                            ...((base.parallelism === false || target.parallelism === false) && { parallelism: false }),
+                                            ...(base.dependsOn !== undefined || target.dependsOn !== undefined ? { dependsOn: Array.dedupe([...(base.dependsOn ?? []), ...(target.dependsOn ?? [])]) } : {}),
+                                            ...(base.syncGenerators !== undefined || target.syncGenerators !== undefined ? { syncGenerators: Array.dedupe([...(base.syncGenerators ?? []), ...(target.syncGenerators ?? [])]) } : {}),
+                                            ...(base.inputs !== undefined || target.inputs !== undefined ? { inputs: Array.dedupe([...(base.inputs ?? []), ...(target.inputs ?? [])]) } : {}),
+                                            options: { ...baseOptions, ...ownOptions, ...joinLists(baseOptions, ownOptions) },
+                                            ...(Struct.keys(configured).length > 0 && {
+                                                configurations: Record.map(configured, (_, name) => {
+                                                    const stated: unknown = base.configurations?.[name];
+                                                    const own: unknown = target.configurations?.[name];
+                                                    const [before, after] = [Predicate.isObject(stated) ? stated : {}, Predicate.isObject(own) ? own : {}];
+                                                    return { ...before, ...after, ...joinLists({ ...baseOptions, ...Record.filter(before, Predicate.isNotNullish) }, { ...ownOptions, ...Record.filter(after, Predicate.isNotNullish) }, [before, after]) };
+                                                }),
+                                            }),
+                                        }),
+                                };
+                            }),
+                    );
+                    const shaped = readings
+                        .flatMap(({ file, stated }) => Record.toEntries(stated.projects ?? {}).map(([root, project]) => ({ file, root, project, own: owned[`${file}\0${root}`] ?? [] })))
+                        .map(({ file, root, own, project }) => {
+                            const { clean, release } = project;
+                            const rest = Struct.omit(project, ['targets', 'clean', 'release']);
+                            const declared = Record.fromIterableWith(Array.dedupe(own.map(Struct.get('name'))), (name): readonly [string, TargetConfiguration] => {
+                                const target = merged[`${file}\0${root}\0${name}`] ?? {};
                                 const states = [target.options, ...Record.values<string, unknown>(target.configurations ?? {})].filter((held): held is { readonly outputs: readonly unknown[] } => Predicate.hasProperty(held, 'outputs') && Array.isArray(held.outputs));
-                                return { ...(states.length > 0 && { outputs: Array.dedupe(states.flatMap(({ outputs }) => outputs.keys().toArray())).map((index) => `{options.outputs.${index}}`) }), ...target };
+                                return [name, { ...(states.length > 0 && { outputs: Array.dedupe(states.flatMap(({ outputs }) => outputs.keys().toArray())).map((index) => `{options.outputs.${index}}`) }), ...target }];
                             });
-                            const releaseTargets = rows.filter(Struct.get('release')).map(Struct.get('name'));
+                            const releaseTargets = Array.dedupe(own.filter(Struct.get('release')).map(Struct.get('name')));
                             const cleaned: CleanContribution = clean ?? {};
                             const cacheExtras = [cleaned.cacheCommands, cleaned.cacheFolders, cleaned.cachePatterns].some((list) => (list?.length ?? 0) > 0);
                             const cacheBase = Predicate.isObject(cleaned.configurations?.['cache']) ? cleaned.configurations['cache'] : undefined;
@@ -455,7 +499,7 @@ const createPlugin = <Options, Encoded>(
                                 rest,
                                 combined,
                                 executors: Record.values(combined).flatMap(({ executor }) => Array.fromNullishOr(executor)),
-                                suppressed: new Set(rows.filter(Struct.get('suppressed')).map(Struct.get('name'))),
+                                suppressed: new Set(own.filter(Struct.get('suppressed')).map(Struct.get('name'))),
                                 release: resolvedRelease,
                                 hasRelease: resolvedRelease !== undefined && Struct.keys(resolvedRelease).length > 0,
                             };
