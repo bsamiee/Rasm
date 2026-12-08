@@ -1,4 +1,4 @@
-import { Array, Duration, Effect, Function, Match, Predicate, Result, Schema, type Types } from 'effect';
+import { Array, ByteSize, Duration, Effect, Function, Match, Option, Predicate, Result, Schema, Stream, type Types } from 'effect';
 import { ALL_FORMATS, BlobSource, Input, type InputTrack } from 'mediabunny';
 import { MediaAsset } from '#/asset';
 import { MediaError } from '#/errors';
@@ -7,6 +7,13 @@ import { encodePlaceholder } from '#/ingest/placeholder';
 import { Rendition } from '#/rendition';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const { High, Standard } = MediaAsset.cases.video.fields.dynamicRange.cases;
+const ranged = ({ transfer }: VideoColorSpaceInit) =>
+    Match.value(transfer).pipe(
+        Match.when(Schema.is(High.fields.transfer), (signal) => High.make({ transfer: signal })),
+        Match.orElse(() => Standard.make({})),
+    );
 
 const probe = Effect.fn('probe')(function* (file: File, { ladder, concurrency }: { readonly ladder: typeof Rendition.Ladder.Type; readonly concurrency: Types.Concurrency }) {
     const unreadable = MediaError.of({ _tag: 'Unreadable' }, file.name);
@@ -43,27 +50,72 @@ const probe = Effect.fn('probe')(function* (file: File, { ladder, concurrency }:
     return yield* Match.value(file.type).pipe(
         Match.when(Schema.is(MediaAsset.cases.image.fields.mime), (mime) =>
             Effect.gen(function* () {
-                const source = yield* Encoder.decode(file, file.name);
+                const { source, dynamicRange } = yield* Effect.all(
+                    {
+                        source: Encoder.decode(file, file.name),
+                        dynamicRange: Effect.gen(function* () {
+                            const decoder = yield* Effect.acquireRelease(Effect.try({ try: () => new ImageDecoder({ data: file.stream(), type: mime }), catch: unreadable }), (opened) => Effect.sync(() => opened.close()));
+                            const { image } = yield* Effect.acquireRelease(
+                                read(() => decoder.decode()),
+                                ({ image: frame }) => Effect.sync(() => frame.close()),
+                            );
+                            return ranged(image.colorSpace);
+                        }).pipe(Effect.scoped, Effect.when(Predicate.hasProperty(globalThis, 'ImageDecoder') ? read(() => ImageDecoder.isTypeSupported(mime)) : Effect.succeed(false))),
+                    },
+                    { concurrency: 'unbounded' },
+                );
                 const scale = Math.min(1, 100 / Math.max(source.width, source.height));
                 const sample = new OffscreenCanvas(Math.max(1, Math.round(source.width * scale)), Math.max(1, Math.round(source.height * scale)));
                 const context = yield* Effect.mapError(Effect.fromNullishOr(sample.getContext('2d', { colorSpace: 'display-p3' })), MediaError.of({ _tag: 'Unsupported' }, file.name));
                 context.imageSmoothingQuality = 'high';
                 context.drawImage(source, 0, 0, sample.width, sample.height);
                 const placeholder = yield* Effect.fromResult(encodePlaceholder(context.getImageData(0, 0, sample.width, sample.height)));
-                const encoded = yield* Effect.forEach(
-                    Array.cartesianWith(ladder.formats, Rendition.widths(ladder, source.width), (format, width) => ({ ...format, width, subject: file.name })).filter((target) => target.mime !== mime || target.width < source.width),
-                    (target) => Encoder.encode(source, target),
+                const original: readonly Pick<Rendition, 'width' | 'size'>[] = [{ width: source.width, size: ByteSize.bytes(file.size) }];
+                const ladders = yield* Effect.forEach(
+                    ladder.formats,
+                    (format) =>
+                        Stream.runCollect(
+                            Stream.unfold(format.mime === mime ? original : [], (rungs) =>
+                                Option.match(Rendition.next(ladder, source.width, rungs), {
+                                    onNone: () => Effect.undefined,
+                                    onSome: (width) => Effect.map(Encoder.encode(source, { ...format, width, subject: file.name }), (encoded) => [encoded, [...rungs, encoded.rendition]] as const),
+                                }),
+                            ),
+                        ),
                     { concurrency },
                 );
-                const kept = encoded.filter(({ blob }) => blob.size < file.size);
-                return { asset: MediaAsset.cases.image.make({ mime, width: source.width, height: source.height, placeholder, renditions: kept.map(({ rendition }) => rendition) }), encoded: kept };
+                const kept = Array.flatten(ladders).filter(({ blob }) => blob.size < file.size);
+                return {
+                    asset: MediaAsset.cases.image.make({
+                        mime,
+                        width: source.width,
+                        height: source.height,
+                        ...dynamicRange.pipe(
+                            Option.map((range) => ({ dynamicRange: range })),
+                            Option.getOrUndefined,
+                        ),
+                        placeholder,
+                        renditions: kept.map(({ rendition }) => rendition),
+                    }),
+                    encoded: kept,
+                };
             }),
         ),
         Match.when(Schema.is(MediaAsset.cases.video.fields.mime), (mime) =>
             Effect.gen(function* () {
                 const { track, ...fields } = yield* timed((input) => input.getPrimaryVideoTrack());
-                const extent = yield* Effect.all({ width: read(() => track.getDisplayWidth()), height: read(() => track.getDisplayHeight()) }, { concurrency: 'unbounded' });
-                return { asset: yield* Effect.mapError(MediaAsset.cases.video.makeEffect({ mime, ...extent, ...fields, poster: [] }), unreadable), encoded: [] };
+                const framed = yield* Effect.all(
+                    {
+                        width: read(() => track.getDisplayWidth()),
+                        height: read(() => track.getDisplayHeight()),
+                        dynamicRange: Effect.map(
+                            read(() => track.getColorSpace()),
+                            ranged,
+                        ),
+                    },
+                    { concurrency: 'unbounded' },
+                );
+                return { asset: yield* Effect.mapError(MediaAsset.cases.video.makeEffect({ mime, ...framed, ...fields, poster: [] }), unreadable), encoded: [] };
             }),
         ),
         Match.when(Schema.is(MediaAsset.cases.audio.fields.mime), (mime) =>

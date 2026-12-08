@@ -5,7 +5,7 @@ import { pdfjs } from '@rasm/pdf/pdfjs/vite';
 import { checks } from '@rasm/vite/checks';
 import { nodeServer } from '@rasm/web-hosting/vite/node';
 import { siteAssets } from '@rasm/web-hosting/vite/site-assets';
-import { exiftool } from '@rasm/web-media/vite';
+import { ingest } from '@rasm/web-media/vite';
 import { defineConfig, type PluginOption } from 'vite';
 import theme from '#/theme.config';
 
@@ -19,5 +19,5 @@ const devTools: PluginOption = DevToolsVite.plugin({
 
 export default defineConfig({
     build: { target: 'esnext', sourcemap: true },
-    plugins: [checks(), theme.plugin(), devTools, pdfjs, exiftool, readySignal(), siteAssets({ scheme: theme.color, fill: 'accent', background: 'canvas', icon: 'icons/mark.svg' }), cloudflare({ types: { generate: false } }), nodeServer('./server/main.ts')],
+    plugins: [checks(), theme.plugin(), devTools, pdfjs, ingest, readySignal(), siteAssets({ scheme: theme.color, fill: 'accent', background: 'canvas', icon: 'icons/mark.svg' }), cloudflare({ types: { generate: false } }), nodeServer('./server/main.ts')],
 });

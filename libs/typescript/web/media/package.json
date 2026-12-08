@@ -57,6 +57,7 @@
         "@6over3/zeroperl-ts": "catalog:",
         "@effect/platform-browser": "catalog:",
         "@jsquash/avif": "catalog:",
+        "@jsquash/jxl": "catalog:",
         "@jsquash/webp": "catalog:",
         "@rasm/color": "workspace:*",
         "@uswriting/exiftool": "catalog:",

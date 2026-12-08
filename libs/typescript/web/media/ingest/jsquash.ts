@@ -7,16 +7,18 @@ import { Encoder } from '#/ingest/encoder';
 const jsquash = Layer.effect(
     Encoder,
     Effect.all(
-        Record.map({ 'image/avif': () => import('@jsquash/avif/encode.js'), 'image/webp': () => import('@jsquash/webp/encode.js') }, (load: () => Promise<{ readonly init: () => Promise<unknown>; readonly default: (pixels: ImageData, options: { readonly quality?: number }) => Promise<ArrayBuffer> }>, mime) =>
-            Effect.tryPromise({ try: load, catch: MediaError.of({ _tag: 'Unavailable' }, mime) }).pipe(
-                Effect.tap((codec) => Effect.tryPromise({ try: () => codec.init(), catch: MediaError.of({ _tag: 'Unavailable' }, mime) })),
-                Effect.map(
-                    (codec) =>
-                        (pixels: ImageData, { quality }: Pick<ImageEncodeOptions, 'quality'>) =>
-                            codec.default(pixels, quality === undefined ? {} : { quality: quality * 100 }),
+        Record.map(
+            { 'image/jxl': () => import('@jsquash/jxl/encode.js'), 'image/avif': () => import('@jsquash/avif/encode.js'), 'image/webp': () => import('@jsquash/webp/encode.js') },
+            (load: () => Promise<{ readonly init: () => Promise<unknown>; readonly default: (pixels: ImageData, options: { readonly quality?: number }) => Promise<ArrayBuffer> }>, mime) =>
+                Effect.tryPromise({ try: load, catch: MediaError.of({ _tag: 'Unavailable' }, mime) }).pipe(
+                    Effect.tap((codec) => Effect.tryPromise({ try: () => codec.init(), catch: MediaError.of({ _tag: 'Unavailable' }, mime) })),
+                    Effect.map(
+                        (codec) =>
+                            (pixels: ImageData, { quality }: Pick<ImageEncodeOptions, 'quality'>) =>
+                                codec.default(pixels, quality === undefined ? {} : { quality: quality * 100 }),
+                    ),
+                    Effect.cachedWithTTL((exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero)),
                 ),
-                Effect.cachedWithTTL((exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero)),
-            ),
         ),
     ),
 );

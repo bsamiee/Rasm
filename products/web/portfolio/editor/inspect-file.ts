@@ -3,7 +3,7 @@ import { MediaError } from '@rasm/web-media/errors';
 import { MetadataEngine } from '@rasm/web-media/ingest/metadata';
 import { IngestWorker } from '@rasm/web-media/ingest/worker';
 import { Rendition } from '@rasm/web-media/rendition';
-import { Array, Effect, Function, Schema, Struct } from 'effect';
+import { Array, ByteSize, Effect, Function, Schema, Struct } from 'effect';
 import { Asset } from '#/model/asset';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -18,7 +18,7 @@ const inspectFile = Effect.fn('inspectFile')(function* (file: File, id: string) 
         : MetadataEngine.use((engine) => engine.strip(file)).pipe(
               Effect.catchReason('MediaError', 'Unsupported', () => Effect.succeed(file)),
               Effect.flatMap((stripped) =>
-                  IngestWorker.use((ingest) => ingest.probe(stripped, { ladder: Rendition.Ladder.make({ minimumWidth: 256, ratio: 2, formats: [{ mime: Schema.is(mime)(file.type) ? file.type : Array.lastNonEmpty(mime.literals) }] }), concurrency: 8 })).pipe(
+                  IngestWorker.use((ingest) => ingest.probe(stripped, { ladder: Rendition.Ladder.make({ widths: { _tag: 'Bytes', minimum: 256, step: ByteSize.kilobytes(20), limit: 5 }, formats: [{ mime: Schema.is(mime)(file.type) ? file.type : Array.lastNonEmpty(mime.literals) }] }), concurrency: 8 })).pipe(
                       Effect.map((probed) => ({ ...probed, asset: MediaAsset.matchOrElse(probed.asset, { image: (image) => Struct.omit(image, ['renditions']) }, Function.identity), original: stripped })),
                       Effect.provide(IngestWorker.layer),
                   ),
