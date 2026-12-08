@@ -3,6 +3,7 @@ import { Script } from 'icu';
 import { Line } from '#/composition/line';
 import { Paragraph } from '#/composition/paragraph';
 import { ShapedText } from '#/shaping/shaped-text';
+import type { BidiInfo } from '#/text/bidi';
 import { Direction } from '#/text/direction';
 import { ScriptRun } from '#/text/script';
 import { Span } from '#/text/span';
@@ -48,9 +49,9 @@ class Ruby extends Data.Class<{ readonly bases: Array.NonEmptyReadonlyArray<Para
             })[1],
         });
 
-    inline(source: string, at: number) {
+    inline(context: BidiInfo, at: number) {
         const { bases, levels, align } = this;
-        const direction = Array.headNonEmpty(bases).bidi.base();
+        const direction = context.directionAt(at);
         const count = Math.max(bases.length, ...levels.map(({ annotations }) => annotations.length));
         const order = Array.makeBy(count, Function.identity);
         const visual = Direction.reorder(direction, order);
@@ -116,7 +117,7 @@ class Ruby extends Data.Class<{ readonly bases: Array.NonEmptyReadonlyArray<Para
         const inset = (column: number, side: 'left' | 'right') => Option.match(Array.getUnsafe(settled, column), { onNone: () => Array.getUnsafe(widths, column), onSome: (box) => box[side] });
         const [start, end] = Direction.toVisual(direction, inset(Array.headNonEmpty(visual), 'left'), Array.getUnsafe(gutters, Array.lastNonEmpty(visual)) > 0 ? 0 : inset(Array.lastNonEmpty(visual), 'right'));
         const half = Math.max(0, ...interlinear.map(Struct.get('size'))) / 2;
-        const hung = (offset: number, hang: number, allowed: boolean) => (allowed && Option.exists(Option.fromUndefinedOr(source.codePointAt(offset)), (point) => !UNHUNG.test(String.fromCodePoint(point))) ? Math.min(hang, half) : 0);
+        const hung = (offset: number, hang: number, allowed: boolean) => (allowed && Option.exists(Option.fromUndefinedOr(context.text.codePointAt(offset)), (point) => !UNHUNG.test(String.fromCodePoint(point))) ? Math.min(hang, half) : 0);
         const overhang = { start: hung(at - 1, start, ALIGNS[align].hangs.start), end: hung(at + 1, end, ALIGNS[align].hangs.end) };
         const [left, right] = Direction.toVisual(direction, overhang.start, overhang.end);
         return Object.assign(
