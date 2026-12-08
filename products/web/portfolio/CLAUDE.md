@@ -68,9 +68,9 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 - `site/chapter.ts` mounts `embla-carousel` via `Mount.makeStream`, moving it to the model's selected slide, with `kit.Toolbar` and `kit.Button`
 - `site/overview.ts` lays the contact sheet out as a `listbox` grid, arrow keys moving by tile geometry through `SpatialNavigation`
 
-[STYLE]: `site/theme.css` imports `@rasm/web-ui/styles/{reset,tokens,kit}.css` (supplying `reset`) and declares layer order `tokens, base, vendor, components, editor`; lazy chunks import `editor/editor.css` and `media/pdf-sheet.css`:
+[STYLE]: `site/main.ts` imports `virtual:@rasm/web-ui/theme.css`, which the web-ui theme plugin serves from `theme.config.ts`, and `site/theme.css` imports `@rasm/web-ui/styles/{reset,base}.css` (supplying `reset`) and declares layer order `tokens, base, vendor, components, editor`; lazy chunks import `editor/editor.css` and `media/pdf-sheet.css`:
 - Kebab-case classes and `effect/ui/kit` `data-*` state attributes style controls; third-party CSS enters via `@import ... layer(vendor)`
-- `@rasm/web-ui/styles/tokens.css` sets `color-scheme: light dark` and `oklch()` `light-dark()` tokens for `siteAssets` favicons and `theme-color`
+- `virtual:@rasm/web-ui/theme.css` sets `color-scheme: light dark` and `oklch()` `light-dark()` tokens, and `siteAssets` reads the same `ColorScheme` for favicons and `theme-color`
 - Styles use features Chrome, Safari, and Firefox support; partial features sit in `@supports` where pages read cleanly without them
 - Figures pass continuous values (ratio, focus) as registered `style` properties and closed sets (alignment, scale, framing) as `data-*`
 - Editor control rules sit inside `@scope (.editor) to (.media-figure)`, keeping site controls and hosted figures isolated
@@ -94,7 +94,7 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 
 ## [06]-[EDITOR]
 
-[STATE]: Editor components use `effect/ui/kit` (`Dialog`, `AlertDialog`, `Tabs`, `Toolbar`, `Form`, `Field`, `Input`, `Slider`, `Checkbox`, `CheckboxGroup`, `RadioGroup`, `Select`, `Menu`, `SortableList`, `FileDrop`, `Progress`) and `@rasm/web-ui` (`icon`, `form`, `interaction/confirm-dialog`, `interaction/action-menu`, `interaction/reorderable`):
+[STATE]: Editor components use `effect/ui/kit` (`Dialog`, `AlertDialog`, `Tabs`, `Toolbar`, `Form`, `Field`, `Input`, `Slider`, `Checkbox`, `CheckboxGroup`, `RadioGroup`, `Select`, `Menu`, `SortableList`, `FileDrop`, `Progress`) and `@rasm/web-ui` (`icon`, `form`, `overlay/confirm-dialog`, `collection/action-menu`, `collection/reorderable`):
 - Editor async operations in `editor/state.ts` run `HttpApiClient.make(Api)` inside `Command.make`, returning `Schema.TaggedUnion` outcomes
 - Draft edits are `Optic` modifications returning a new portfolio; identity against last saved or loaded snapshot marks unsaved work
 - Unions holding a draft portfolio build through `UiSchema.TaggedEnum` constructors, as schema `make` copies nested values
