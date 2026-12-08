@@ -37,7 +37,7 @@ const Spacing = Schema.Struct(
     .annotate({ description: 'InDesign justification: word and letter ratios of the space advance, letter added between letters, glyph ratio of glyph width, min and max bounding justified paragraphs alone' });
 const Priority = Schema.Struct(Record.map({ word: 0, alternates: 1, ligatures: 2, letter: 9, glyph: 10 }, (rank) => Rank.pipe(Schema.withConstructorDefault(Effect.succeed(rank)))));
 const Groups = Schema.Struct({
-    groups: Schema.Array(Schema.String.annotate({ description: 'ICU joining group (Beh, FarsiYeh)' })),
+    groups: Schema.Array(Schema.String.annotate({ description: 'ICU joining group or its Unicode alias (Beh, Farsi_Yeh), decoded where kashida reads it' })),
     except: Schema.Boolean.annotate({ description: 'Every joining group outside listed groups' }).pipe(initial(Effect.succeed(false))),
 });
 const among = (...groups: readonly string[]) => Option.some(Groups.make({ groups }));
@@ -49,20 +49,23 @@ const Place = Schema.Struct({
     stage: Schema.Literals(['text', 'line'])
         .annotate({ description: 'text elongates before line breaking, line fits slack after line breaking' })
         .pipe(initial(Effect.succeed('line'))),
+    script: Schema.OptionFromOptionalKey(Schema.String.annotate({ description: 'ISO 15924 code of the run script the place holds in (Syrc), every script when absent' })).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
     ...Struct.Record(['before', 'after'], Schema.OptionFromOptionalKey(Groups.annotate({ description: 'Letter beside the place, any when absent' })).pipe(Schema.withConstructorDefault(Effect.succeedNone))),
     next: Schema.OptionFromOptionalKey(Next).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
+    half: Schema.OptionFromOptionalKey(Schema.Literals(['start', 'end']).annotate({ description: 'Half of the word holding the pair by letter count, the pair nearest that word edge first; any pair, the one nearest the word end first, when absent' })).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
 });
 const Elongated = {
     lower: Count.annotate({ description: 'Fewest extender advances per place, target at text stage' }),
     upper: Count.annotate({ description: 'Most extender advances per place' }),
     fractional: Schema.Boolean.annotate({ description: 'Extenders narrow to the exact length, whole extender advances when false' }).pipe(initial(Effect.succeed(false))),
     places: Schema.Array(Place)
-        .annotate({ description: 'Each word elongates at its lowest-rank matching letter pair, Uniscribe naskh priorities when absent' })
+        .annotate({ description: 'Each word elongates at its lowest-rank matching letter pair: Uniscribe naskh priorities, then Syriac pairs from the word end to its midpoint, then from its start, when absent' })
         .pipe(
             initial(
                 Effect.sync(() => {
                     const notYeh = Option.some(Groups.make({ groups: ['Yeh', 'FarsiYeh'], except: true }));
                     const end = Option.some(Next.cases.End.make({}));
+                    const syriac = Option.some('Syrc');
                     return [
                         { rank: 2, after: among('NoJoiningGroup') },
                         { rank: 3, before: among('Seen') },
@@ -71,7 +74,9 @@ const Elongated = {
                         { rank: 4, after: among('TehMarbuta', 'Heh', 'Dal'), next: end },
                         { rank: 5, after: among('Alef', 'Tah', 'Lam', 'Kaf', 'Gaf'), next: end },
                         { rank: 6, after: among('Beh'), next: Option.some(Next.cases.Letter.make({ groups: among('Reh', 'Yeh', 'FarsiYeh') })) },
+                        { rank: 6, script: syriac, half: Option.some('end' as const) },
                         { rank: 7, after: among('Waw', 'Ain', 'Qaf', 'Feh'), next: end },
+                        { rank: 7, script: syriac, half: Option.some('start' as const) },
                         { rank: 8, after: notYeh, next: end },
                     ].map((row) => Place.make(row));
                 }),

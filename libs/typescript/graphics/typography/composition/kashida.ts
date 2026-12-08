@@ -1,4 +1,4 @@
-import { Array, Equal, Function, Match, Number, Option, Order, Predicate, Struct } from 'effect';
+import { Array, Equal, Function, Match, Number, Option, Order, Predicate, Schema, Struct } from 'effect';
 import { Feature } from 'harfbuzzjs';
 import type { JoiningGroup } from 'icu';
 import type { Justification } from '#/composition/justification';
@@ -17,6 +17,7 @@ type Extender = { readonly character: string; readonly advance: number };
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const BY_RANK = Order.Struct({ rank: Order.Number, cluster: Order.flip(Order.Number) });
+const BY_PLACE = Order.Struct({ rank: Order.Number, distance: Order.Number });
 const BY_ADDED_WIDTH = Order.mapInput(Order.Number, (state: Justification) => state.added.kashida);
 const SAFE_TO_INSERT = new WeakMap<ShapedText, Map<number, boolean>>();
 
@@ -33,7 +34,8 @@ const extender = ({ face, font, style, script }: Pick<Justification, 'face' | 'f
 };
 const joins = ({ text, words }: Pick<Words, 'text' | 'words'>) => words.flatMap(({ span }) => Joining.joins(text, span).map((join) => ({ word: span, join })));
 const elongationOf = (paragraph: Pick<ParagraphStyle, 'kashida'>) => Option.liftPredicate(paragraph.kashida, ParagraphStyle.fields.kashida.schema.elongated);
-const matchesGroups = (groups: Elongation['places'][number]['before']) => (group: JoiningGroup) => Option.match(groups, { onNone: Function.constTrue, onSome: (set) => set.groups.includes(group.value) !== set.except });
+const members = Function.memoize((set: Option.Option.Value<Elongation['places'][number]['before']>) => new Set(Array.getSomes(set.groups.map((name) => Schema.decodeOption(Joining.Group)(name))).map((group) => group.toIntegerValue())));
+const matchesGroups = (groups: Elongation['places'][number]['before']) => (group: JoiningGroup) => Option.match(groups, { onNone: Function.constTrue, onSome: (set) => members(set).has(group.toIntegerValue()) !== set.except });
 const lengthen = ({ run, words }: Pick<Justification, 'run' | 'words'>, chosen: readonly number[], inserted: string) => {
     const shifted = (offset: number, precedes: (cluster: number, offset: number) => boolean) => offset + inserted.length * chosen.filter((cluster) => precedes(cluster, offset)).length;
     const moved = ({ start, end }: Span) => Span.make({ start: shifted(start, Number.isLessThan), end: shifted(end, Number.isLessThan) });
@@ -43,7 +45,7 @@ const lengthen = ({ run, words }: Pick<Justification, 'run' | 'words'>, chosen: 
     return { shifted, run: { ...run, text, item: Option.map(run.item, moved), features, kerns }, words: new Words({ text, words: words.words.map((word) => Words.Word[word._tag]({ span: moved(word.span) })) }) };
 };
 const eligible = (state: Justification, { places }: Pick<Elongation, 'places'>, { unit: { character }, stretched, rank }: { readonly unit: Extender; readonly stretched: boolean; readonly rank: Option.Option<number> }) => {
-    const { face, font, style, run, shaped, words } = state;
+    const { face, font, style, run, shaped, words, script } = state;
     const clusters = new Set(shaped.glyphs.map(Struct.get('cluster')));
     const alternated = new Set(shaped.glyphs.filter((glyph) => stretched && face.layout.covers(Layout.justificationAlternates, glyph.glyph)).map(Struct.get('cluster')));
     const safe = SAFE_TO_INSERT.getOrInsertComputed(
@@ -55,19 +57,31 @@ const eligible = (state: Justification, { places }: Pick<Elongation, 'places'>, 
                     .map(({ cluster }) => [cluster, true] as const),
             ),
     );
-    const rows = places.filter((row) => row.stage === (Option.isNone(rank) ? 'text' : 'line'));
+    const rows = places.filter((row) => row.stage === (Option.isNone(rank) ? 'text' : 'line') && Option.match(row.script, { onNone: Function.constTrue, onSome: (code) => code === script.code }));
     const item = Option.getOrElse(run.item, () => Span.of(run.text));
-    return joins({ ...words, words: words.words.filter(({ span }) => span.overlaps(item)) })
-        .map(({ word, join }) => ({ word, join, letters: Joining.groups(join.slice(run.text)) }))
-        .flatMap(({ word, join, letters }) =>
-            Array.window(letters, 2).flatMap(([before, after], at) => {
-                const next = Option.map(Array.get(letters, at + 2), Struct.get('group'));
+    return words.words
+        .filter(({ span }) => span.overlaps(item))
+        .flatMap(({ span }) => {
+            const letters = Joining.groups(span.slice(run.text)).map(({ offset, group }) => ({ at: span.start + offset, group }));
+            return Joining.joins(run.text, span).map((join) => ({ word: span, letters, joined: letters.filter(({ at }) => join.contains(at)) }));
+        })
+        .flatMap(({ word, letters, joined }) =>
+            Array.window(joined, 2).flatMap(([before, after], at) => {
+                const next = Option.map(Array.get(joined, at + 2), Struct.get('group'));
+                const index = letters.indexOf(before);
+                const half = index < Math.floor((letters.length - 1) / 2) ? 'start' : 'end';
                 return rows
-                    .filter((row) => matchesGroups(row.before)(before.group) && matchesGroups(row.after)(after.group) && Option.match(row.next, { onNone: Function.constTrue, onSome: Match.valueTags({ End: () => Option.isNone(next), Letter: ({ groups }) => Option.exists(next, matchesGroups(groups)) }) }))
-                    .map((row) => ({ word, cluster: join.start + after.offset, rank: row.rank }));
+                    .filter(
+                        (row) =>
+                            matchesGroups(row.before)(before.group) &&
+                            matchesGroups(row.after)(after.group) &&
+                            Option.match(row.next, { onNone: Function.constTrue, onSome: Match.valueTags({ End: () => Option.isNone(next), Letter: ({ groups }) => Option.exists(next, matchesGroups(groups)) }) }) &&
+                            Option.match(row.half, { onNone: Function.constTrue, onSome: (wanted) => wanted === half }),
+                    )
+                    .map((row) => ({ word, cluster: after.at, rank: row.rank, distance: Option.contains(row.half, 'start') ? index : letters.length - 2 - index }));
             }),
         )
-        .toSorted(BY_RANK)
+        .toSorted(BY_PLACE)
         .reduce(
             (held, place) =>
                 held.has(place.word) ||
@@ -92,8 +106,9 @@ const eligible = (state: Justification, { places }: Pick<Elongation, 'places'>, 
         )
         .values()
         .filter((place) => Option.match(rank, { onNone: Function.constTrue, onSome: (wanted) => place.rank === wanted }))
-        .map(Struct.get('cluster'))
-        .toArray();
+        .toArray()
+        .toSorted(BY_RANK)
+        .map(Struct.get('cluster'));
 };
 const solve = ({ lower, upper, limit, fractional }: Elongation, { places, advance }: { readonly places: number; readonly advance: number }, room: Option.Option<number>) => {
     const most = Math.min(places, Option.getOrElse(limit, Function.constant(places)));
