@@ -92,6 +92,7 @@ catalog:
     # --- [FILES]
 
     '@types/which': 3.0.4
+    npm-run-path: 6.0.0 # PATH with every node_modules/.bin from a folder up, as nx:run-commands builds it
     which: 7.0.0 # Executable lookup over PATH and PATHEXT
 
     # --- [AUTHENTICATION]

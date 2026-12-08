@@ -3,17 +3,7 @@ import { detectPackageManager } from '@nx/devkit';
 import { interpolate } from '@nx/devkit/internal';
 import { executor } from '@rasm/nx/executor';
 import { run } from '@rasm/process/run';
-import { Array, Effect, FileSystem, Option, Schema, String } from 'effect';
-import { packCommand } from '#/pack';
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const prepareDestination = Effect.fnUntraced(function* (destination: string) {
-    const fs = yield* FileSystem.FileSystem;
-    yield* fs.makeDirectory(destination, { recursive: true });
-    const stale = yield* fs.glob(['*.tgz'], { root: destination }).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>())));
-    yield* Effect.forEach(stale, (file) => fs.remove(join(destination, file), { force: true }), { concurrency: 'unbounded', discard: true });
-});
+import { Effect, FileSystem, Option, Schema, String } from 'effect';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -23,18 +13,24 @@ const packTypescript = executor(
     }).annotate({
         description: 'Packs a workspace package into a tarball using the workspace package manager',
     }),
-    function* ({ outputPath, __unparsed__: words }, { root, project }) {
+    function* ({ outputPath, __unparsed__ }, { root, project }) {
+        const fs = yield* FileSystem.FileSystem;
         const manager = detectPackageManager(root);
-        const projectDir = resolve(root, project.data.root);
         const destination = Option.fromUndefinedOr(outputPath).pipe(
             Option.filter(String.isNonEmpty),
             Option.map((raw) => resolve(root, interpolate(raw.replace(/^\/+/u, ''), { workspaceRoot: '.', projectRoot: project.data.root, projectName: project.name }).replace(/^\/+/u, ''))),
         );
-        yield* Option.match(destination, {
-            onNone: () => Effect.void,
-            onSome: prepareDestination,
-        });
-        yield* run(Array.appendAll(packCommand(manager, Option.getOrUndefined(destination)), words), { cwd: projectDir, stdout: 'inherit', stderr: 'inherit' });
+        yield* destination.pipe(
+            Option.map((folder) => fs.makeDirectory(folder, { recursive: true }).pipe(Effect.andThen(fs.glob('*.tgz', { root: folder })), Effect.flatMap(Effect.forEach((file) => fs.remove(join(folder, file), { force: true }), { concurrency: 'unbounded', discard: true })))),
+            Effect.transposeOption,
+        );
+        const { words, flags } = {
+            npm: { words: ['pack'], flags: (folder: string) => ['--pack-destination', folder] },
+            bun: { words: ['pm', 'pack'], flags: (folder: string) => ['--destination', folder] },
+            pnpm: { words: ['pack'], flags: (folder: string) => ['--out', join(folder, '%s.tgz')] },
+            yarn: { words: ['pack'], flags: (folder: string) => ['--out', join(folder, '%s.tgz')] },
+        }[manager];
+        yield* run([manager, ...words, ...Option.toArray(destination).flatMap(flags), ...__unparsed__], { cwd: resolve(root, project.data.root), stdout: 'inherit', stderr: 'inherit' });
     },
 );
 

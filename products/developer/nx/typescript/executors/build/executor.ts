@@ -1,20 +1,8 @@
-import { delimiter, join, resolve } from 'node:path';
-import { env } from 'node:process';
+import { join, resolve } from 'node:path';
 import { executor } from '@rasm/nx/executor';
 import { run } from '@rasm/process/run';
-import { Array, Effect, FileSystem, type Record, Schema } from 'effect';
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const withLocalBins = (workspaceRoot: string, cwd: string): Record.ReadonlyRecord<string, string> => ({
-    PATH: [join(cwd, 'node_modules', '.bin'), join(workspaceRoot, 'node_modules', '.bin'), env['PATH'] ?? env['Path'] ?? ''].filter((entry) => entry.length > 0).join(delimiter),
-});
-
-const removeStaleOutputs = Effect.fnUntraced(function* (workingDir: string, stale: Array.NonEmptyReadonlyArray<string>) {
-    const fs = yield* FileSystem.FileSystem;
-    const matched = yield* fs.glob(stale, { root: workingDir }).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>())));
-    yield* Effect.forEach(matched, (file) => fs.remove(join(workingDir, file), { force: true }), { concurrency: 'unbounded', discard: true });
-});
+import { Array, Effect, FileSystem, PathFilter, Schema } from 'effect';
+import { npmRunPathEnv } from 'npm-run-path';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -28,14 +16,13 @@ const buildTypescript = executor(
     }).annotate({
         description: 'Removes declared stale TypeScript emit globs, then compiles one or more TypeScript programs',
     }),
-    function* ({ commands, stale, cwd, __unparsed__: words }, { root }) {
+    function* ({ commands, stale, cwd, __unparsed__ }, { root }) {
+        const fs = yield* FileSystem.FileSystem;
         const workingDir = resolve(root, cwd);
-        yield* Array.match(stale, {
-            onEmpty: () => Effect.void,
-            onNonEmpty: (patterns) => removeStaleOutputs(workingDir, patterns),
-        });
-        const pathEnv = withLocalBins(root, workingDir);
-        yield* Effect.forEach(commands, (command) => run(Array.appendAll(command, words), { cwd: workingDir, env: pathEnv, stdout: 'inherit', stderr: 'inherit' }), { discard: true });
+        const matched = yield* fs.glob(PathFilter.select(stale), { root: workingDir });
+        yield* Effect.forEach(matched, (file) => fs.remove(join(workingDir, file), { force: true }), { concurrency: 'unbounded', discard: true });
+        const env = npmRunPathEnv({ cwd: workingDir });
+        yield* Effect.forEach(commands, (command) => run(Array.appendAll(command, __unparsed__), { cwd: workingDir, env, stdout: 'inherit', stderr: 'inherit' }), { discard: true });
     },
 );
 
