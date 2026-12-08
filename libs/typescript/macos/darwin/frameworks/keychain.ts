@@ -1,6 +1,6 @@
 import { Array, Context, Effect, Function, Layer, Match, Option, Predicate, Record, Result } from 'effect';
-import { CoreFoundation } from '#/core-foundation';
 import { Ffi } from '#/ffi';
+import { CoreFoundation } from '#/frameworks/core-foundation';
 import { sdk } from '#/sdk';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -10,7 +10,7 @@ type Attributes = { readonly [Key in keyof typeof sdk.strings.SecItem]?: keyof (
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Keychain extends Context.Service<Keychain>()('@rasm/darwin/keychain', {
+class Keychain extends Context.Service<Keychain>()('@rasm/darwin/frameworks/keychain', {
     make: Effect.gen(function* () {
         const [{ functions }, cf] = yield* Effect.all([Ffi, CoreFoundation]);
         const call = (method: string, syscall: { readonly name: string }): Parameters<Ffi['Service']['failPosix']>[0] => ({ module: Keychain.key, method, syscall: syscall.name });

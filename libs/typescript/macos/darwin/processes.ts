@@ -1,8 +1,8 @@
 import { Buffer } from 'node:buffer';
 import { constants } from 'node:os';
 import { Array, ByteSize, Context, DateTime, Duration, Effect, Equal, flow, Layer, Option, PlatformError, Predicate, Record, Result, Schema, Struct } from 'effect';
-import { CoreFoundation } from '#/core-foundation';
 import { Ffi } from '#/ffi';
+import { CoreFoundation } from '#/frameworks/core-foundation';
 import { sdk } from '#/sdk';
 
 // --- [TYPES] ---------------------------------------------------------------------------

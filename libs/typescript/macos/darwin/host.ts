@@ -1,7 +1,7 @@
 import { Array, Context, Duration, Effect, Layer, Match, Option, PlatformError, Predicate, Record, Schema, Stream, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
-import { CoreFoundation } from '#/core-foundation';
 import { Ffi } from '#/ffi';
+import { CoreFoundation } from '#/frameworks/core-foundation';
 import { DarwinNotification } from '#/notification';
 import { sdk } from '#/sdk';
 

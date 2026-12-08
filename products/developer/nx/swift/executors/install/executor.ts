@@ -1,7 +1,7 @@
 import { homedir, userInfo } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { env } from 'node:process';
-import { CoreFoundation } from '@rasm/darwin/core-foundation';
+import { CoreFoundation } from '@rasm/darwin/frameworks/core-foundation';
 import { Processes } from '@rasm/darwin/processes';
 import { executor } from '@rasm/nx/executor';
 import { install } from '@rasm/nx/install';

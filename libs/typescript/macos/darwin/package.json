@@ -21,14 +21,14 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./core-foundation": "./core-foundation.ts",
+        "./frameworks/core-foundation": "./frameworks/core-foundation.ts",
+        "./frameworks/keychain": "./frameworks/keychain.ts",
         "./host": "./host.ts",
-        "./keychain": "./keychain.ts",
         "./launchd": "./launchd.ts",
-        "./log": "./log.ts",
         "./notification": "./notification.ts",
         "./processes": "./processes.ts",
-        "./statistics": "./statistics.ts",
+        "./telemetry/log": "./telemetry/log.ts",
+        "./telemetry/statistics": "./telemetry/statistics.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -36,14 +36,14 @@
             "#/*": "./dist/*.js"
         },
         "exports": {
-            "./core-foundation": "./dist/core-foundation.js",
+            "./frameworks/core-foundation": "./dist/frameworks/core-foundation.js",
+            "./frameworks/keychain": "./dist/frameworks/keychain.js",
             "./host": "./dist/host.js",
-            "./keychain": "./dist/keychain.js",
             "./launchd": "./dist/launchd.js",
-            "./log": "./dist/log.js",
             "./notification": "./dist/notification.js",
             "./processes": "./dist/processes.js",
-            "./statistics": "./dist/statistics.js",
+            "./telemetry/log": "./dist/telemetry/log.js",
+            "./telemetry/statistics": "./dist/telemetry/statistics.js",
             "./package.json": "./package.json"
         },
         "access": "public"

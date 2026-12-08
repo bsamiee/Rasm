@@ -5,8 +5,8 @@ import process from 'node:process';
 import { Format } from '@rasm/format/format';
 import { Array, Cause, ConfigProvider, Context, Duration, Effect, Exit, FileSystem, flow, Function, Layer, Match, Option, PlatformError, Predicate, Record, Result, Schema, String, Struct } from 'effect';
 import { Host } from 'effect/net';
-import { CoreFoundation } from '#/core-foundation';
 import { Ffi } from '#/ffi';
+import { CoreFoundation } from '#/frameworks/core-foundation';
 import { sdk } from '#/sdk';
 
 // --- [MODELS] --------------------------------------------------------------------------

@@ -11,7 +11,7 @@ type Value = PropertyList<URL | X509Certificate>;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/core-foundation/CoreFoundation', {
+class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/frameworks/core-foundation/CoreFoundation', {
     make: Effect.gen(function* () {
         const { ffi, functions, symbols, send } = yield* Ffi;
         const { kCFStringEncodingUTF16LE, kCFNumberFloat64Type, kCFNumberSInt64Type, kCFURLPOSIXPathStyle, kCFPropertyListImmutable, kCFAbsoluteTimeIntervalSince1970 } = sdk.constants;
