@@ -60,7 +60,7 @@ const open = (key: string, held: boolean, zoom: number): Promise<void> | undefin
             frame.focus();
         }
     };
-    Object.assign(frame, { src: browser.runtime.getURL(`switcher/switcher.html#${key}`), title: browser.i18n.getMessage('switcher'), allow: 'keyboard-map', onload: () => loaded.resolve() } satisfies Partial<HTMLIFrameElement>);
+    Object.assign(frame, { src: browser.runtime.getURL(`switcher.html#${key}`), title: browser.i18n.getMessage('switcher'), allow: 'keyboard-map', onload: () => loaded.resolve() } satisfies Partial<HTMLIFrameElement>);
     browser.runtime.onMessage.addListener(shown);
     closing.signal.addEventListener('abort', () => {
         browser.runtime.onMessage.removeListener(shown);
