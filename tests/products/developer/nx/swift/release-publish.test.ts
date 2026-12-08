@@ -2,19 +2,18 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import swiftPlugin from '@rasm/nx-swift';
 import { releasePublish } from '@rasm/nx/executors/release-publish';
-import * as Testing from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
 import { listen } from '@rasm/testing/server';
 import { Workspace } from '@rasm/testing/workspace';
+import { Formatter } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const PATTERN = '{projectName}-v{version}';
 const TAGS = ['Other-v1.0.0', 'Relay-v1.0.0'];
-const REFERENCE = '<BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="A10000000000000000000002" BuildableName="Relay.app" BlueprintName="Relay" ReferencedContainer="container:Relay.xcodeproj"/>';
 const relayApp = (feedUrl: string) => ({
     '.gitignore': 'dist\n',
-    'nx.json': JSON.stringify({ release: { groups: { apps: { projects: ['Relay'], projectsRelationship: 'independent', releaseTag: { pattern: PATTERN } } } } }),
+    'nx.json': Formatter.formatJson({ release: { groups: { apps: { projects: ['Relay'], projectsRelationship: 'independent', releaseTag: { pattern: '{projectName}-v{version}' } } } } }),
     'apps/Relay/Relay.xcodeproj/project.xcproj': `{
   "default-configuration": "Release",
   "configurations": [ { "name": "Debug" }, { "name": "Release" } ],
@@ -36,14 +35,14 @@ const relayApp = (feedUrl: string) => ({
   "build-settings": { "MACOSX_DEPLOYMENT_TARGET": "27.0", "MARKETING_VERSION": "1.0.0", "PRODUCT_NAME": "$(TARGET_NAME)", "SDKROOT": "macosx", "SWIFT_VERSION": "6.0" },
 }
 `,
-    'apps/Relay/Relay.xcodeproj/xcshareddata/xcschemes/Relay.xcscheme': `<?xml version="1.0" encoding="UTF-8"?>\n<Scheme LastUpgradeVersion="2720" version="1.7">\n    <BuildAction parallelizeBuildables="YES" buildImplicitDependencies="YES">\n        <BuildActionEntries>\n            <BuildActionEntry buildForRunning="YES" buildForArchiving="YES">\n                ${REFERENCE}\n            </BuildActionEntry>\n        </BuildActionEntries>\n    </BuildAction>\n</Scheme>\n`,
+    'apps/Relay/Relay.xcodeproj/xcshareddata/xcschemes/Relay.xcscheme': `<?xml version="1.0" encoding="UTF-8"?>\n<Scheme LastUpgradeVersion="2720" version="1.7">\n    <BuildAction parallelizeBuildables="YES" buildImplicitDependencies="YES">\n        <BuildActionEntries>\n            <BuildActionEntry buildForRunning="YES" buildForArchiving="YES">\n                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="A10000000000000000000002" BuildableName="Relay.app" BlueprintName="Relay" ReferencedContainer="container:Relay.xcodeproj"/>\n            </BuildActionEntry>\n        </BuildActionEntries>\n    </BuildAction>\n</Scheme>\n`,
     'apps/Relay/Info.plist': '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict/></plist>\n',
     'apps/Relay/Sources/RelayApp.swift': 'print("relay")\n',
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = Testing.it
+const test = it
     .extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined))
     .extend('sparkle', { auto: true }, ({}) => {
         vi.stubEnv('SPARKLE_ED_PRIVATE_KEY', 'fixture-key');
@@ -61,7 +60,7 @@ const it = Testing.it
     });
 
 describe('Sparkle R2 release-publish', () => {
-    it('syncs existing R2 versions into scratch, stages the versioned DMG, generates the signed appcast, and syncs back to R2', async ({ workspace, tagged }) => {
+    test('syncs existing R2 versions into scratch, stages the versioned DMG, generates the signed appcast, and syncs back to R2', async ({ workspace, tagged }) => {
         const { port } = await listen(0, (_, response) => {
             response.writeHead(404).end();
         });
@@ -103,7 +102,7 @@ printf '<rss />' > "${'$'}{last}/appcast.xml"
         });
     });
 
-    it('skips publishing cleanly when the live Sparkle appcast already lists the HEAD tag version', async ({ workspace, tagged, log }) => {
+    test('skips publishing cleanly when the live Sparkle appcast already lists the HEAD tag version', async ({ workspace, tagged, log }) => {
         const { port } = await listen(0, (_, response) => {
             response.setHeader('content-type', 'application/xml');
             response.end('<rss><channel><item><sparkle:shortVersionString>1.0.0</sparkle:shortVersionString></item></channel></rss>');
@@ -121,7 +120,7 @@ printf '<rss />' > "${'$'}{last}/appcast.xml"
         });
     });
 
-    it('skips publishing cleanly when any R2 credential is absent', async ({ workspace, tagged, log }) => {
+    test('skips publishing cleanly when any R2 credential is absent', async ({ workspace, tagged, log }) => {
         vi.stubEnv('RCLONE_S3_ENDPOINT', '');
         const graph = await tagged({ ...relayApp('https://updates.example.com/Relay/appcast.xml'), 'dist/packages/Relay/Relay.dmg': 'dmg-bytes' }, TAGS);
 
@@ -136,7 +135,7 @@ printf '<rss />' > "${'$'}{last}/appcast.xml"
         });
     });
 
-    it('previews expanded Sparkle R2 commands in dryRun mode without running rclone', async ({ workspace, tagged, log }) => {
+    test('previews expanded Sparkle R2 commands in dryRun mode without running rclone', async ({ workspace, tagged, log }) => {
         const { port } = await listen(0, (_, response) => {
             response.writeHead(404).end();
         });

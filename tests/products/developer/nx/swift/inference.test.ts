@@ -1,23 +1,71 @@
-import { realpathSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { join, matchesGlob, relative, resolve, sep } from 'node:path';
+import { env } from 'node:process';
+import swiftPlugin from '@rasm/nx-swift';
 import { installSwift } from '@rasm/nx-swift/executors/install';
 import { runSwift } from '@rasm/nx-swift/executors/run';
 import { upgradeSwift } from '@rasm/nx-swift/executors/upgrade';
+import { it } from '@rasm/testing/nx';
 import { Workspace } from '@rasm/testing/workspace';
-import { Array, Option, Predicate, Record } from 'effect';
+import { Array, Effect, Formatter, Option, Predicate, Record, Schema } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { collectEnabledTaskSyncGeneratorsFromTaskGraph } from 'nx/src/utils/sync-generators';
-import { describe, expect } from 'vitest';
-import { compiledBy, invoked, it, MODULES, readPlatforms, settings, SHARED } from '#/fixtures';
+import { describe, expect, vi } from 'vitest';
+import { Fixture } from '#/fixtures';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const MODULES = ['Core', 'Loose', 'Middle', 'Tool'] as const;
+const SHARED = '.config/shared.xcconfig';
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const Described = Schema.fromJsonString(Schema.Struct({ targets: Schema.Array(Schema.Struct({ path: Schema.String, sources: Schema.Array(Schema.String) })) }));
+const Settings = Schema.Struct({ buildSettings: Schema.Struct({ SRCROOT: Schema.String, INFOPLIST_FILE: Schema.String, CODE_SIGN_ENTITLEMENTS: Schema.String, DSTROOT: Schema.String, TARGET_BUILD_DIR: Schema.String, WRAPPER_NAME: Schema.String }) }).pipe(Schema.Array, Schema.fromJsonString);
+const PlatformsMetadata = Schema.Struct({ platforms: Schema.Array(Schema.String) });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const readPlatforms = (metadata: unknown) => Option.getOrThrow(Schema.decodeUnknownOption(PlatformsMetadata)(metadata)).platforms;
+
+const settings = (workspace: Workspace, argv: readonly string[]) => Effect.runSync(Schema.decodeEffect(Settings)(execFileSync(...workspace.spawned('xcodebuild', ['-showBuildSettings', '-json', ...argv], { encoding: 'utf-8', env: { CFFIXED_USER_HOME: workspace.root } }))));
+
+const compiledBy = (workspace: Workspace, folder: string) =>
+    Effect.runSync(Schema.decodeEffect(Described)(execFileSync(...workspace.spawned('swift', ['package', '--package-path', folder, 'describe', '--type', 'json'], { encoding: 'utf-8' })))).targets.flatMap(({ path, sources }) => sources.map((source) => join(folder, path, source)));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+const test = it.extend('fixture', { scope: 'file' }, ({ fileWorkspace }, { onCleanup }) =>
+    Effect.runPromise(
+        Effect.gen(function* () {
+            const [temporary, scratch] = [Option.fromUndefinedOr(env['TMPDIR']), join(fileWorkspace.root, 'tmp')];
+            mkdirSync(scratch, { recursive: true });
+            Object.assign(env, { TMPDIR: scratch });
+            onCleanup(() => {
+                Option.match(temporary, { onNone: () => delete env['TMPDIR'], onSome: (at) => Object.assign(env, { TMPDIR: at }) });
+                Fixture.unregisterLaunchServices(fileWorkspace.root);
+            });
+            vi.stubEnv('XCODE_XCCONFIG_FILE', join(fileWorkspace.root, SHARED));
+            const graph = yield* Effect.promise(() =>
+                fileWorkspace
+                    .install(...Fixture.INSTALLED)
+                    .write({ ...Fixture.PACKAGES, ...Fixture.XCODE, '.config/hk.pkl': '// fixture\n', [SHARED]: 'SWIFT_TREAT_WARNINGS_AS_ERRORS = NO\n' })
+                    .graph(swiftPlugin, { outputPath: 'dist' }),
+            );
+            vi.unstubAllEnvs();
+            const fetched = ['packages/remote/Package.resolved', 'packages/remote/.build/workspace-state.json', 'packages/remote/.build/checkouts'].filter((at) => existsSync(join(fileWorkspace.root, at)));
+            return { root: fileWorkspace.root, graph, workspace: fileWorkspace, fetched };
+        }),
+    ),
+);
+
 describe('SwiftPM packages as swift package describe reports them', () => {
-    it('reads a package with a remote dependency and no resolved file without resolving or fetching it', ({ fixture: { graph, fetched } }) => {
+    test('reads a package with a remote dependency and no resolved file without resolving or fetching it', ({ fixture: { graph, fetched } }) => {
         expect({ inferred: 'Remote' in graph.nodes, fetched }).toStrictEqual({ inferred: true, fetched: [] });
     });
 
-    it('infers one project per package, the scheme building it naming and holding it, and one per module other than a test, held by a product or not, at the module folder', ({ fixture: { graph } }) => {
+    test('infers one project per package, the scheme building it naming and holding it, and one per module other than a test, held by a product or not, at the module folder', ({ fixture: { graph } }) => {
         expect(Record.collect(graph.nodes, (name, { data: { root } }) => `${name}@${root}`).toSorted()).toStrictEqual([
             'Consumer@packages/consumer',
             'Core@libs/Core',
@@ -36,7 +84,7 @@ describe('SwiftPM packages as swift package describe reports them', () => {
         ]);
     });
 
-    it('records a local package dependency as static on its manifest and each module dependency SwiftPM reports as implicit', ({ fixture: { graph } }) => {
+    test('records a local package dependency as static on its manifest and each module dependency SwiftPM reports as implicit', ({ fixture: { graph } }) => {
         expect({ Consumer: new Set(graph.dependencies['Consumer']), Middle: graph.dependencies['Middle'], Tool: graph.dependencies['Tool'] }).toStrictEqual({
             Consumer: new Set([
                 { source: 'Consumer', target: 'KitPackage', type: 'static' },
@@ -47,15 +95,15 @@ describe('SwiftPM packages as swift package describe reports them', () => {
         });
     });
 
-    it('hashes every source file SwiftPM compiles for a package and each local package it depends on, and no source of another package', ({ fixture: { graph, workspace } }) => {
-        const compiled = ['packages/consumer', 'packages/kit'].flatMap((folder) => compiledBy(workspace, folder));
+    test('hashes every source file SwiftPM compiles for a package and each local package it depends on, and no source of another package', ({ fixture: { graph, workspace } }) => {
+        const compiled = [...compiledBy(workspace, 'packages/consumer'), ...compiledBy(workspace, 'packages/kit')];
         const inputs = (graph.nodes['Consumer']?.data.targets?.['build']?.inputs ?? []).filter(Predicate.isString).map((input) => input.replace(/^\{workspaceRoot\}\//u, ''));
         const covered = (file: string) => inputs.some((input) => matchesGlob(file, input));
 
         expect({ compiled: compiled.length, uncovered: compiled.filter((file) => !covered(file)), foreign: ['apps/Tool/main.swift', 'packages/signer/Sources/Signer/main.swift'].filter(covered) }).toStrictEqual({ compiled: 2, uncovered: [], foreign: [] });
     });
 
-    it('signs and versions an executable product named apart from its module by the entitlements and Info.plist that module holds', async ({ fixture: { graph } }) => {
+    test('signs and versions an executable product named apart from its module by the entitlements and Info.plist that module holds', async ({ fixture: { graph } }) => {
         const { products = [] } = await Workspace.targetOptions(installSwift.options, { graph, project: 'Signer', target: 'install' });
         const signer = graph.nodes['Signer']?.data;
 
@@ -76,7 +124,7 @@ describe('SwiftPM packages as swift package describe reports them', () => {
 });
 
 describe('Xcode projects and their shared schemes', () => {
-    it('gives the folder of a Swift package and an Xcode project one project merging the targets of both under zero fabricated tags', async ({ fixture: { graph } }) => {
+    test('gives the folder of a Swift package and an Xcode project one project merging the targets of both under zero fabricated tags', async ({ fixture: { graph } }) => {
         const viewer = Option.getOrThrow(Record.get(graph.nodes, 'Viewer'));
         const { runs } = await Workspace.targetOptions(runSwift.options, { graph, project: 'Viewer', target: 'build' });
 
@@ -95,7 +143,7 @@ describe('Xcode projects and their shared schemes', () => {
         });
     });
 
-    it('runs xcodebuild analyze in check with zero hk invocation even when .config/hk.pkl exists', async ({ fixture: { graph } }) => {
+    test('runs xcodebuild analyze in check with zero hk invocation even when .config/hk.pkl exists', async ({ fixture: { graph } }) => {
         const [viewerCheck, packageCheck] = await Promise.all([Workspace.targetOptions(runSwift.options, { graph, project: 'Viewer', target: 'check' }), Workspace.targetOptions(runSwift.options, { graph, project: 'Fixture-Package', target: 'check' })]);
 
         expect({
@@ -103,11 +151,11 @@ describe('Xcode projects and their shared schemes', () => {
             package: packageCheck.runs,
         }).toStrictEqual({
             viewer: ['xcodebuild analyze'],
-            package: invoked('analyze'),
+            package: Fixture.invoked('analyze'),
         });
     });
 
-    it('hashes each Info.plist and entitlements file xcodebuild resolves for the target in every configuration', ({ fixture: { root, graph, workspace } }) => {
+    test('hashes each Info.plist and entitlements file xcodebuild resolves for the target in every configuration', ({ fixture: { root, graph, workspace } }) => {
         const located = ['Debug', 'Release']
             .flatMap((configuration) => settings(workspace, ['-project', 'apps/Viewer/Viewer.xcodeproj', '-configuration', configuration]))
             .flatMap(({ buildSettings: { SRCROOT, INFOPLIST_FILE, CODE_SIGN_ENTITLEMENTS } }) => [resolve(SRCROOT, INFOPLIST_FILE), resolve(SRCROOT, CODE_SIGN_ENTITLEMENTS)])
@@ -117,7 +165,7 @@ describe('Xcode projects and their shared schemes', () => {
         expect({ resolved: Array.dedupe(located).length, unhashed: Array.difference(located, hashed) }).toStrictEqual({ resolved: 3, unhashed: [] });
     });
 
-    it('hashes the file XCODE_XCCONFIG_FILE names into every xcodebuild target, which applies it to each target it builds', ({ fixture: { graph } }) => {
+    test('hashes the file XCODE_XCCONFIG_FILE names into every xcodebuild target, which applies it to each target it builds', ({ fixture: { graph } }) => {
         const targets = [
             ['Viewer', 'build'],
             ['Viewer', 'install'],
@@ -128,7 +176,7 @@ describe('Xcode projects and their shared schemes', () => {
         expect(targets.map(([project, target]) => graph.nodes[project]?.data.targets?.[target]?.inputs?.includes(`{workspaceRoot}/${SHARED}`))).toStrictEqual([true, true, true, true]);
     });
 
-    it('runs each target that calls xcodebuild into the shared build folder alone, and leaves SwiftPM targets free to run beside others', ({ fixture: { graph } }) => {
+    test('runs each target that calls xcodebuild into the shared build folder alone, and leaves SwiftPM targets free to run beside others', ({ fixture: { graph } }) => {
         const targets = [
             ['Viewer', 'build'],
             ['Viewer', 'install'],
@@ -144,24 +192,24 @@ describe('Xcode projects and their shared schemes', () => {
         expect(targets.map(([project, target]) => graph.nodes[project]?.data.targets?.[target]?.parallelism)).toStrictEqual([false, false, false, false, false, false, false, true, true]);
     });
 
-    it('hashes the folder of each package target the products it links reach, and no other target or test target of that package', ({ fixture: { graph } }) => {
+    test('hashes the folder of each package target the products it links reach, and no other target or test target of that package', ({ fixture: { graph } }) => {
         const hashed = graph.nodes['Viewer']?.data.targets?.['build']?.inputs?.filter(Predicate.isString) ?? [];
 
         expect(['libs/Middle', 'libs/Core', 'libs/Loose', 'apps/Tool', 'libs/tests/CoreTests'].filter((folder) => hashed.includes(join('{workspaceRoot}', folder, '**/*')))).toStrictEqual(['libs/Middle', 'libs/Core']);
     });
 
-    it('archives the application its install command installs at /Applications/Viewer.app below its DSTROOT, as xcodebuild resolves that command', async ({ fixture: { graph, workspace } }) => {
+    test('archives the application its install command installs at /Applications/Viewer.app below its DSTROOT, as xcodebuild resolves that command', async ({ fixture: { graph, workspace } }) => {
         const { runs = [] } = await Workspace.targetOptions(installSwift.options, { graph, project: 'Viewer', target: 'install' });
         const [tool, ...archive] = runs[0] ?? [];
 
         expect({ invocations: runs.length, tool, landed: settings(workspace, archive).map(({ buildSettings }) => join(sep, relative(buildSettings.DSTROOT, buildSettings.TARGET_BUILD_DIR), buildSettings.WRAPPER_NAME)) }).toStrictEqual({ invocations: 1, tool: 'xcodebuild', landed: ['/Applications/Viewer.app'] });
     });
 
-    it('releases an application whose Info.plist states no SUFeedURL through attach alone, with no Sparkle feed to publish', ({ fixture: { graph } }) => {
+    test('releases an application whose Info.plist states no SUFeedURL through attach alone, with no Sparkle feed to publish', ({ fixture: { graph } }) => {
         expect(Array.intersection(['attach', 'nx-release-publish'], Record.keys(graph.nodes['Viewer']?.data.targets ?? {}))).toStrictEqual(['attach']);
     });
 
-    it('attaches pack outputs cleanly without keeping the .xcarchive beside them', ({ fixture: { graph } }) => {
+    test('attaches pack outputs cleanly without keeping the .xcarchive beside them', ({ fixture: { graph } }) => {
         const tasks = Workspace.taskGraph({ graph, projects: ['Viewer'], targets: ['attach'], configuration: 'release' });
         const packReleaseOutputs = Workspace.outputs({ graph, project: 'Viewer', target: 'pack', configuration: 'release' });
         const buildReleaseOutputs = Workspace.outputs({ graph, project: 'Viewer', target: 'build', configuration: 'release' });
@@ -179,18 +227,18 @@ describe('Xcode projects and their shared schemes', () => {
 });
 
 describe('a package a workspace scheme lists', () => {
-    it('builds and tests the package through its workspace scheme in place of swift build and swift test, hashing the Package.resolved the workspace one links to', async ({ fixture: { graph } }) => {
+    test('builds and tests the package through its workspace scheme in place of swift build and swift test, hashing the Package.resolved the workspace one links to', async ({ fixture: { graph } }) => {
         const targets = ['build', 'check', 'test'] as const;
-        const [build, test] = await Promise.all([Workspace.targetOptions(runSwift.options, { graph, project: 'Fixture-Package', target: 'build' }), Workspace.targetOptions(runSwift.options, { graph, project: 'Fixture-Package', target: 'test' })]);
+        const [built, tested] = await Promise.all([Workspace.targetOptions(runSwift.options, { graph, project: 'Fixture-Package', target: 'build' }), Workspace.targetOptions(runSwift.options, { graph, project: 'Fixture-Package', target: 'test' })]);
 
         expect({
             compiled: Array.intersection([...targets], Record.keys(graph.nodes['Fixture-Package']?.data.targets ?? {})),
-            runs: [build.runs, test.runs],
+            runs: [built.runs, tested.runs],
             locked: targets.map((target) => graph.nodes['Fixture-Package']?.data.targets?.[target]?.inputs?.includes('{workspaceRoot}/Package.resolved')),
-        }).toStrictEqual({ compiled: targets, runs: [invoked('build'), invoked('test')], locked: [true, true, true] });
+        }).toStrictEqual({ compiled: targets, runs: [Fixture.invoked('build'), Fixture.invoked('test')], locked: [true, true, true] });
     });
 
-    it('runs the sync generator writing the scheme from SwiftPM before the build and test of the scheme, and before no task of an application scheme', ({ fixture: { root, graph } }) => {
+    test('runs the sync generator writing the scheme from SwiftPM before the build and test of the scheme, and before no task of an application scheme', ({ fixture: { root, graph } }) => {
         const synced = (project: string, target: string) => [...collectEnabledTaskSyncGeneratorsFromTaskGraph(Workspace.taskGraph({ graph, projects: [project], targets: [target] }), graph, readNxJson(root))];
 
         expect({ build: synced('Fixture-Package', 'build'), test: synced('Fixture-Package', 'test'), application: synced('Viewer', 'build') }).toStrictEqual({
@@ -200,7 +248,7 @@ describe('a package a workspace scheme lists', () => {
         });
     });
 
-    it('selects the build, check, and test of the scheme by the folder of every module an edit touches, a module no test target reaches included', ({ fixture: { graph } }) => {
+    test('selects the build, check, and test of the scheme by the folder of every module an edit touches, a module no test target reaches included', ({ fixture: { graph } }) => {
         const folders = MODULES.map((module) => `{workspaceRoot}/${graph.nodes[module]?.data.root}/**/*`);
 
         expect(Record.fromIterableWith(['build', 'check', 'test'], (target) => [target, Array.intersection(folders, (graph.nodes['Fixture-Package']?.data.targets?.[target]?.inputs ?? []).filter(Predicate.isString))])).toStrictEqual({
@@ -210,7 +258,7 @@ describe('a package a workspace scheme lists', () => {
         });
     });
 
-    it('gives an executable module its install, pack, attach, and clean targets, and a library module no target', ({ fixture: { graph } }) => {
+    test('gives an executable module its install, pack, attach, and clean targets, and a library module no target', ({ fixture: { graph } }) => {
         expect({ Tool: Record.keys(graph.nodes['Tool']?.data.targets ?? {}).toSorted(), Core: Record.keys(graph.nodes['Core']?.data.targets ?? {}) }).toStrictEqual({
             Tool: ['attach', 'clean', 'install', 'pack'],
             Core: [],
@@ -218,7 +266,7 @@ describe('a package a workspace scheme lists', () => {
         expect(graph.nodes['Tool']?.data.targets?.['clean']?.executor).toBe('@rasm/nx:clean');
     });
 
-    it('places the package in one project named after the scheme building it at the workspace folder with zero fabricated tags and merged upgrade and clean', ({ fixture: { graph } }) => {
+    test('places the package in one project named after the scheme building it at the workspace folder with zero fabricated tags and merged upgrade and clean', ({ fixture: { graph } }) => {
         const scheme = graph.nodes['Fixture-Package']?.data;
 
         expect({
@@ -240,7 +288,7 @@ describe('a package a workspace scheme lists', () => {
         });
     });
 
-    it('merges SwiftPM and Xcode upgrade on Fixture-Package without self-dependence and depends Viewer upgrade on Fixture-Package', async ({ fixture: { graph } }) => {
+    test('merges SwiftPM and Xcode upgrade on Fixture-Package without self-dependence and depends Viewer upgrade on Fixture-Package', async ({ fixture: { graph } }) => {
         const upgrades = Record.collect(graph.nodes, (name, { data }) => ({ name, dependsOn: data.targets?.['upgrade']?.dependsOn ?? [] })).filter(({ dependsOn }) => dependsOn.length > 0);
         const packageOptions = await Workspace.targetOptions(upgradeSwift.options, { graph, project: 'Fixture-Package', target: 'upgrade' });
 
@@ -261,7 +309,7 @@ describe('a package a workspace scheme lists', () => {
 });
 
 describe('the graph as a whole', () => {
-    it('states every root, input, output, and working folder workspace-relative and posix, naming no folder of this machine', ({ fixture: { graph, root } }) => {
-        expect({ unportable: Workspace.unportable(graph), machine: JSON.stringify(graph).includes(root) }).toStrictEqual({ unportable: [], machine: false });
+    test('states every root, input, output, and working folder workspace-relative and posix, naming no folder of this machine', ({ fixture: { graph, root } }) => {
+        expect({ unportable: Workspace.unportable(graph), machine: Formatter.formatJson(graph).includes(root) }).toStrictEqual({ unportable: [], machine: false });
     });
 });

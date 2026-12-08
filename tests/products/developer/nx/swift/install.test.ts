@@ -5,16 +5,22 @@ import { join } from 'node:path';
 import { execPath } from 'node:process';
 import { installSwift } from '@rasm/nx-swift/executors/install';
 import { it } from '@rasm/testing/nx';
+import { Formatter } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const VIEWER = { nodes: { Viewer: { name: 'Viewer', type: 'app', data: { root: '.' } } }, dependencies: {} } as const;
-const ARCHIVED = 'if [ "$2" = -showBuildSettings ]; then printf %s "$0"; else bundle="$3/Products$1/Viewer.app/Contents/MacOS"; mkdir -p "$bundle" && printf new > "$bundle/Viewer"; fi';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const archiving = (INSTALL_PATH: string) => ['sh', '-c', ARCHIVED, JSON.stringify([{ action: 'archive', buildSettings: { PRODUCT_TYPE: 'com.apple.product-type.application', TARGET_BUILD_DIR: 'build', FULL_PRODUCT_NAME: 'Viewer.app', INSTALL_PATH, HOME: INSTALL_PATH } }]), INSTALL_PATH];
+const archiving = (INSTALL_PATH: string) => [
+    'sh',
+    '-c',
+    'if [ "$2" = -showBuildSettings ]; then printf %s "$0"; else bundle="$3/Products$1/Viewer.app/Contents/MacOS"; mkdir -p "$bundle" && printf new > "$bundle/Viewer"; fi',
+    Formatter.formatJson([{ action: 'archive', buildSettings: { PRODUCT_TYPE: 'com.apple.product-type.application', TARGET_BUILD_DIR: 'build', FULL_PRODUCT_NAME: 'Viewer.app', INSTALL_PATH, HOME: INSTALL_PATH } }]),
+    INSTALL_PATH,
+];
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
