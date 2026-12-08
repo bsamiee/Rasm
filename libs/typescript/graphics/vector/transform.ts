@@ -1,4 +1,4 @@
-import { Array, Function, Match, Number, Option, Result, Schema, Struct } from 'effect';
+import { Array, Function, Match, Option, Result, Schema, Struct } from 'effect';
 import { applyToPoints, compose, fromDefinition, fromTransformAttribute, identity, inverse } from 'transformation-matrix';
 import { Box } from '#/box';
 import { VectorError } from '#/errors';
@@ -49,7 +49,7 @@ class Transform extends Schema.Class<Transform, { readonly brand: unique symbol 
     // --- [OPERATIONS]
 
     inverse(): Option.Option<Transform> {
-        return Option.liftPredicate(this, ({ a, b, c, d }) => Number.Number.isFinite(a * d - b * c)).pipe(Option.map(inverse), Option.flatMap(Schema.decodeOption(Transform)));
+        return Schema.decodeOption(Transform)(inverse(this));
     }
     applyBox(box: Box): Box {
         return Option.getOrElse(Box.fromPoints(applyToPoints(this, Array.cartesianWith([box.minX, box.maxX], [box.minY, box.maxY], Point.of))), () => Box.zero);

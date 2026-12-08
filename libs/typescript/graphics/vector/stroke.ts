@@ -14,9 +14,7 @@ class Stroke extends Schema.Class<Stroke, { readonly brand: unique symbol }>('St
     miterLimit: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(4))),
     dashArray: Schema.Array(Box.Size.fields.width).pipe(Schema.withConstructorDefault(Effect.succeed([]))),
     dashOffset: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(0))),
-    tolerance: Schema.optionalKey(Schema.Finite),
-    precision: Schema.optionalKey(Schema.Finite),
-    arcTolerance: Schema.optionalKey(Schema.Finite),
+    tolerance: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))),
 }) {
     // --- [OPERATIONS]
 
@@ -36,11 +34,11 @@ class Stroke extends Schema.Class<Stroke, { readonly brand: unique symbol }>('St
             : path;
     }
     expand(path: Path): Path {
-        const { precision, rings } = polygons([path], { pad: this.width, minFeature: this.width / 2, tolerance: this.tolerance, precision: this.precision });
+        const { tolerance, precision, rings } = polygons([path], { pad: this.width, minFeature: this.width / 2, tolerance: this.tolerance });
         const { closed, open } = rings(this.width > 0 ? this.dash(path) : Path.empty, 2);
         return Path.fromPolygons(
             unionD(
-                [Tuple.make(closed, EndType.Joined), Tuple.make(open, this.cap)].flatMap(([paths, end]) => inflatePathsD(paths, this.width / 2, this.join, end, this.miterLimit, precision, this.arcTolerance)),
+                [Tuple.make(closed, EndType.Joined), Tuple.make(open, this.cap)].flatMap(([paths, end]) => inflatePathsD(paths, this.width / 2, this.join, end, this.miterLimit, precision, tolerance)),
                 FillRule.NonZero,
                 precision,
             ),

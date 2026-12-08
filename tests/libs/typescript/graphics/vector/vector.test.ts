@@ -44,9 +44,9 @@ describe('@rasm/vector', () => {
         const transformedSample = Option.getOrThrow(transformed.closestPoint(Point.of(32, 9)));
         assert.closeTo(transformedSample.distance, 0, 1e-9, 'transformed corner (10,6)->(32,9) on path');
 
-        assert.strictEqual(Box.parseViewBox('1 2 3').pipe(Result.flip, Result.getOrThrow).reason._tag, 'InvalidViewBox');
+        assert.isTrue(Result.isFailure(Schema.decodeResult(Box.ViewBox)('1 2 3')));
 
-        const viewBox = Result.getOrThrow(Box.parseViewBox('0 0 100 50'));
+        const viewBox = Schema.decodeSync(Box.ViewBox)('0 0 100 50');
         const target = Box.make({ x: 10, y: 20, width: 200, height: 200 });
         const meetMax = applyToPoint(Transform.viewport(viewBox, target, 'xMinYMin meet'), Point.of(100, 50));
         assert.closeTo(meetMax.x, 210, 1e-9, 'xMinYMin meet max x');

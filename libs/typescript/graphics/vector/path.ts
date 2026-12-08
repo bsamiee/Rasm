@@ -160,7 +160,7 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
         return Option.map(Option.liftPredicate(hits, Array.isArrayNonEmpty), Array.min(Order.mapInput(Number.Order, Struct.get('distance'))));
     }
     containsPoint(point: Point, options?: Pick<PointInPathOptions, 'fillRule'>): boolean {
-        return Option.exists(this.bounds(), ({ width, height }) => isPointInPath(toPathArray(this), point, { ...options, tolerance: Number.clamp(Math.max(width, height) * 1e-3, { minimum: 1e-9, maximum: 0.1 }) }));
+        return !this.isEmpty && isPointInPath(toPathArray(this), point, { ...options, tolerance: polygons([this]).tolerance });
     }
     intersections(other: Path) {
         const right = boxedCurves(other);
@@ -249,7 +249,7 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
             false,
         );
     }
-    flatten(tolerance = 0.25) {
+    flatten(tolerance = polygons([this]).tolerance) {
         return this.contours.map((contour) => {
             const points = [
                 contour.start,
@@ -265,8 +265,8 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
     resample(count: number, mode: Parameters<typeof resamplePath>[2] = 'curve'): Path {
         return Path.make({ contours: fromPathArray(resamplePath(toPathArray(this), count, mode)).contours.map((contour, index) => ({ ...contour, closed: this.contours[index]?.closed ?? contour.closed })) });
     }
-    simplify(tolerance = 1): Path {
-        return fromPathArray(simplifyPath(toPathArray(this), { tolerance: Number.Number.isFinite(tolerance) ? Math.max(1e-6, tolerance) : 1 }));
+    simplify(tolerance?: number): Path {
+        return fromPathArray(simplifyPath(toPathArray(this), tolerance));
     }
 
     // --- [REGIONS]
@@ -292,15 +292,15 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
                 .flat(),
         );
     }
-    combine(clip: Path, { operation, fillRule = FillRule.NonZero, ...options }: { readonly operation: ClipType; readonly fillRule?: FillRule; readonly tolerance?: number; readonly precision?: number }): Path {
+    combine(clip: Path, { operation, fillRule = FillRule.NonZero, ...options }: { readonly operation: ClipType; readonly fillRule?: FillRule; readonly tolerance?: number }): Path {
         const { precision, rings } = polygons([this, clip], options);
         return Path.fromPolygons(booleanOpD(operation, rings(this).closed, rings(clip).closed, fillRule, precision));
     }
-    offset(delta: number, { join = JoinType.Miter, miterLimit, arcTolerance, ...options }: { readonly join?: JoinType; readonly miterLimit?: number; readonly tolerance?: number; readonly precision?: number; readonly arcTolerance?: number } = {}): Path {
-        const { precision, rings } = polygons([this], { ...options, pad: Math.abs(delta), minFeature: Math.abs(delta) });
-        return Path.fromPolygons(inflatePathsD(rings(this).closed, delta, join, EndType.Polygon, miterLimit, precision, arcTolerance));
+    offset(delta: number, { join = JoinType.Miter, miterLimit, tolerance }: { readonly join?: JoinType; readonly miterLimit?: number; readonly tolerance?: number } = {}): Path {
+        const resolution = polygons([this], { tolerance, pad: Math.abs(delta), minFeature: Math.abs(delta) });
+        return Path.fromPolygons(inflatePathsD(resolution.rings(this).closed, delta, join, EndType.Polygon, miterLimit, resolution.precision, resolution.tolerance));
     }
-    minkowski(pattern: Path, { operation = minkowskiSumD, closed = true, ...options }: { readonly operation?: typeof minkowskiSumD; readonly closed?: boolean; readonly tolerance?: number; readonly precision?: number } = {}): Path {
+    minkowski(pattern: Path, { operation = minkowskiSumD, closed = true, ...options }: { readonly operation?: typeof minkowskiSumD; readonly closed?: boolean; readonly tolerance?: number } = {}): Path {
         const { precision, rings } = polygons([pattern, this], options);
         const targets = rings(this, closed ? 3 : 2);
         return Path.fromPolygons(
@@ -311,7 +311,7 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
             ),
         );
     }
-    clipRect(rect: Box, options?: { readonly tolerance?: number; readonly precision?: number }): Path {
+    clipRect(rect: Box, options?: { readonly tolerance?: number }): Path {
         const { precision, rings } = polygons([this], { ...options, extraBox: rect });
         const { closed, open } = rings(this);
         const bounds = { left: rect.minX, top: rect.minY, right: rect.maxX, bottom: rect.maxY };

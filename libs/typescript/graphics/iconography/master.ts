@@ -61,7 +61,7 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
         const root = yield* Master.parseSvgRoot(decoded, subject);
         const explicitViewBox = yield* Xml.attribute(root, '', 'viewBox').pipe(
             Option.map((raw) =>
-                Effect.fromResult(Box.parseViewBox(raw)).pipe(
+                Schema.decodeEffect(Box.ViewBox)(raw).pipe(
                     Effect.filterOrFail((box) => !box.isEmpty),
                     Effect.mapError(IconographyError.of({ _tag: 'Unreadable', detail: 'invalid viewBox' }, subject)),
                 ),

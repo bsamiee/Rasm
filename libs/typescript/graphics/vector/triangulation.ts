@@ -14,7 +14,7 @@ class Triangulation extends Schema.Class<Triangulation, { readonly brand: unique
 }) {
     // --- [CONSTRUCTORS]
 
-    static readonly of = (path: Path, { fillRule = FillRule.NonZero, ...options }: { readonly fillRule?: FillRule; readonly tolerance?: number; readonly precision?: number } = {}): Triangulation => {
+    static readonly of = (path: Path, { fillRule = FillRule.NonZero, ...options }: { readonly fillRule?: FillRule; readonly tolerance?: number } = {}): Triangulation => {
         const { precision, rings } = polygons([path], options);
         const tree = new PolyTreeD();
         booleanOpDWithPolyTree(ClipType.Union, rings(path).closed, null, tree, fillRule, precision);

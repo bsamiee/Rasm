@@ -6,7 +6,6 @@ class VectorError extends Schema.TaggedError<VectorError, { readonly brand: uniq
     reason: Schema.TaggedUnion({
         InvalidPath: {},
         InvalidTransform: {},
-        InvalidViewBox: {},
         InvalidBuffer: {},
         InvalidPointCount: {},
     }),

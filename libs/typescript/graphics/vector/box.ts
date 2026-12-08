@@ -1,11 +1,12 @@
-import { Function, Number, Option, Result, Schema, Struct } from 'effect';
-import { VectorError } from '#/errors';
+import { Array, Function, Number, Option, Schema, SchemaTransformation, Struct } from 'effect';
 import { Point } from '#/point';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const EXTENTS = Struct.makeReducer({ minX: Number.ReducerMin, minY: Number.ReducerMin, maxX: Number.ReducerMax, maxY: Number.ReducerMax });
 const OVERLAP = Struct.makeReducer({ minX: Number.ReducerMax, minY: Number.ReducerMax, maxX: Number.ReducerMin, maxY: Number.ReducerMin });
+const VIEW_BOX = new RegExp(String.raw`^\s*${Array.makeBy(4, Function.constant(String.raw`[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?`)).join(String.raw`(?:\s*,\s*|\s+)`)}\s*$`, 'iu');
+const viewBoxText = ({ x, y, width, height }: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }): string => [x, y, width, height].join(' ');
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -21,6 +22,21 @@ class Box extends Schema.Class<Box, { readonly brand: unique symbol }>('Box')({
     // --- [SCHEMAS]
 
     static readonly Size = Size;
+    static readonly ViewBox = Schema.String.check(Schema.isPattern(VIEW_BOX)).pipe(
+        Schema.decodeTo(
+            Box,
+            SchemaTransformation.transform({
+                decode: (text) => {
+                    const [x = 0, y = 0, width = 0, height = 0] = text
+                        .trim()
+                        .split(/\s*,\s*|\s+/u)
+                        .map(Number.Number);
+                    return { x, y, width, height };
+                },
+                encode: viewBoxText,
+            }),
+        ),
+    );
 
     // --- [CONSTRUCTORS]
 
@@ -29,11 +45,6 @@ class Box extends Schema.Class<Box, { readonly brand: unique symbol }>('Box')({
     static readonly fromPoints = (points: Iterable<Point>): Option.Option<Box> => Box.unionAll(Iterator.from(points).map(({ x, y }) => ({ minX: x, minY: y, maxX: x, maxY: y })));
     static readonly centered = (box: Box, width: number, height = width): Box => Box.make({ x: box.x + (box.width - width) / 2, y: box.y + (box.height - height) / 2, width, height });
     static readonly unionAll = (extents: Iterable<Pick<Box, 'minX' | 'minY' | 'maxX' | 'maxY'>>): Option.Option<Box> => Option.liftPredicate(EXTENTS.combineAll(extents), ({ minX }) => Number.Number.isFinite(minX)).pipe(Option.map(Box.fromBounds));
-    static readonly parseViewBox = (text: string): Result.Result<Box, VectorError> => {
-        const tokens = text.trim().split(/\s*,\s*|\s+/u);
-        const [x, y, width, height] = tokens.map(Number.Number);
-        return Result.liftPredicate({ x, y, width, height }, () => tokens.length === 4 && tokens.every((token) => /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/iu.test(token)), Function.constUndefined).pipe(Result.flatMap(Schema.decodeUnknownResult(Box)), Result.mapError(VectorError.of('InvalidViewBox', text)));
-    };
 
     // --- [BOUNDS]
 
@@ -86,7 +97,7 @@ class Box extends Schema.Class<Box, { readonly brand: unique symbol }>('Box')({
         return Schema.decodeOption(Box)({ x: this.x + horizontal, y: this.y + vertical, width: this.width - 2 * horizontal, height: this.height - 2 * vertical });
     }
     toViewBox(): string {
-        return `${this.x} ${this.y} ${this.width} ${this.height}`;
+        return viewBoxText(this);
     }
 }
 
