@@ -28,7 +28,7 @@
         "effecttsgo/missing-concurrency-option": "off", // Sequential execution is the default `Effect.all` and `Effect.forEach` contract
         "effecttsgo/missing-pipeable-signature": "off", // Internal helpers take fixed arguments without dual pipeable overloads
         "effecttsgo/new-schema-class": "off", // `make` returns a generic class at its default type arguments, where `new X<A>(...)` keeps them, and Effect documents `new` for a distinct instance
-        "effecttsgo/node-builtin-import": "off", // Enabled as `error` on isomorphic library override below; Node boundary modules import `node:` built-ins directly
+        "effecttsgo/node-builtin-import": "off", // `import/no-nodejs-modules` refuses every `node:` built-in on the isomorphic library override below; Node boundary modules import them directly
         "effecttsgo/prefer-effect-array": "off", // Native `Array` methods stay idiomatic for plain synchronous transforms
         "effecttsgo/prefer-effect-string": "off", // Native `String` methods stay idiomatic for plain string operations
         "effecttsgo/strict-effect-provide": "off", // Flags per-call layers (`LayerMap.get`, layers built from call arguments), which Effect provides where the call builds them
@@ -193,7 +193,7 @@
         "import/no-commonjs": "off", // Restates `unicorn/prefer-module` without its scope check, flagging an imported `exports` binding
         "import/no-mutable-exports": "off", // `rasm/no-imperative` and `no-var` own every mutable binding
         "import/no-named-export": "off", // With `import/no-default-export` no export remains
-        "import/no-nodejs-modules": "off", // Scoped to browser code, `no-restricted-globals` requires `node:` imports
+        "import/no-nodejs-modules": "off", // Scoped to isomorphic libraries and browser code; elsewhere `no-restricted-globals` requires `node:` imports
         "import/no-unassigned-import": ["error", { "allow": ["**/*.css", "pdfjs-dist", "core-js/modules/*", "sh-syntax/vendors/wasm_exec"] }],
         "import/prefer-default-export": "off", // Contradicts `import/no-default-export`
 
@@ -362,7 +362,7 @@
             ],
             "excludeFiles": ["**/node/**", "**/vite/**", "**/vite.ts", "**/testing/**", "**/cloudflare/deploy.ts", "**/staging.ts", "**/*.node.ts", "**/*.test.ts"],
             "rules": {
-                "effecttsgo/node-builtin-import": "error" // Isomorphic libraries run across Node, browsers, and Workers without `node:` built-ins
+                "import/no-nodejs-modules": "error" // Isomorphic libraries run across Node, browsers, Workers, and UXP, where `node:` built-ins resolve on Node alone
             }
         },
         {
