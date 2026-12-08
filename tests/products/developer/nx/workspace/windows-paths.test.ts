@@ -17,7 +17,6 @@ const files = {
     '.config/mise.toml': '[tools]\n',
     '.config/mise.lock': '',
     '.config/mise.ci.lock': '',
-    '.config/hk.pkl': '',
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

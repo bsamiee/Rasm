@@ -8,20 +8,13 @@
             "description": "Locked mise environment names bumped independently after the default lockfile",
             "default": [],
             "items": {
-                "type": "string"
+                "type": "string",
+                "minLength": 1
             }
-        },
-        "miseLock": {
-            "type": "string",
-            "description": "Default mise.lock path relative to the workspace root for reading the locked hk version"
-        },
-        "hkConfig": {
-            "type": "string",
-            "description": "Path to hk.pkl relative to the workspace root whose hk@<version> URIs stay synced with mise.lock"
         },
         "dryRun": {
             "type": "boolean",
-            "description": "Previews upgrades, lockfile bumps, and hk.pkl version updates without writing files, default from NX_DRY_RUN"
+            "description": "Previews upgrades and lockfile bumps without writing files, default from NX_DRY_RUN"
         },
         "__unparsed__": {
             "type": "array",
@@ -36,5 +29,5 @@
         }
     },
     "additionalProperties": true,
-    "description": "Upgrades mise tools, bumps each locked mise environment independently, and keeps hk.pkl synchronized with the locked hk version"
+    "description": "Upgrades mise tools and bumps each locked mise environment independently"
 }

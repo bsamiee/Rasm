@@ -13,8 +13,6 @@ import { describe, expect } from 'vitest';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const NX = fileURLToPath(import.meta.resolve('nx/bin/nx'));
-const HK_PKL = (version: string) => `amends "package://github.com/jdx/hk/releases/download/v${version}/hk@${version}#/Config.pkl"\n\nimport "package://github.com/jdx/hk/releases/download/v${version}/hk@${version}#/Builtins.pkl"\n`;
-const MISE_LOCK = (version: string) => `[[tools.hk]]\nversion = "${version}"\nbackend = "packslip:github.com/jdx/hk"\n`;
 
 const repository = {
     'package.json': '{ "name": "repo", "private": true }',
@@ -126,57 +124,25 @@ describe('task hashes', () => {
 });
 
 describe('upgrade executor', () => {
-    it('wires upgrade--mise to @rasm/nx-workspace:upgrade, bumps each locked mise environment independently in parent-before-child order, and syncs .config/hk.pkl with .config/mise.lock', async ({ workspace }) => {
-        const log = join(workspace.root, 'mise.log');
-        Workspace.prependPath(join(workspace.root, '.bin'), {
-            mise: `printf '%s\\n' "$*" >> '${log}'\ncase "$*" in *"lock --bump"*) printf '%s\\n' '[[tools.hk]]' 'version = "2.16.1"' 'backend = "packslip:github.com/jdx/hk"' > '${join(workspace.root, '.config/mise.lock')}' ;; esac`,
-        });
-        const graph = await workspace
-            .write({
-                'package.json': '{ "name": "repo", "private": true }',
-                '.config/mise.toml': '[tools]\nhk = "latest"\n',
-                '.config/mise.lock': MISE_LOCK('2.15.0'),
-                '.config/mise.ci-llvm.lock': '',
-                '.config/mise.ci.lock': '',
-                '.config/mise.ci-clangsharp.lock': '',
-                '.config/hk.pkl': HK_PKL('2.15.0'),
-            })
-            .graph(plugin);
-
-        expect(graph.nodes['repo']?.data.targets?.['upgrade--mise']?.executor).toBe('@rasm/nx-workspace:upgrade');
-        await expect(workspace.execute(upgradeWorkspace, { graph, project: 'repo', target: 'upgrade--mise' })).resolves.toStrictEqual({ success: true });
-
-        expect({
-            commands: readFileSync(log, 'utf-8').trim().split('\n'),
-            hkPkl: readFileSync(join(workspace.root, '.config/hk.pkl'), 'utf-8'),
-        }).toStrictEqual({
-            commands: ['upgrade', 'lock --bump', '--env ci lock --bump', '--env ci-clangsharp lock --bump', '--env ci-llvm lock --bump'],
-            hkPkl: HK_PKL('2.16.1'),
-        });
-    });
-
-    it('previews mise upgrades, per-env lock bumps, and hk.pkl updates without writing files in dryRun mode', async ({ workspace }) => {
+    it.for([
+        { mode: 'apply', options: {}, locks: ['mise.ci-llvm', 'mise.ci', 'mise.ci-clangsharp'], commands: ['upgrade', 'lock --bump', '--env ci lock --bump', '--env ci-clangsharp lock --bump', '--env ci-llvm lock --bump'] },
+        { mode: 'dryRun', options: { dryRun: true }, locks: ['mise.ci'], commands: ['upgrade --dry-run', 'lock --bump --dry-run', '--env ci lock --bump --dry-run'] },
+    ])('wires upgrade--mise to @rasm/nx-workspace:upgrade, which bumps each locked mise environment independently in parent-before-child order under $mode', async ({ options, locks, commands }, { workspace }) => {
         const log = join(workspace.root, 'mise.log');
         Workspace.prependPath(join(workspace.root, '.bin'), { mise: `printf '%s\\n' "$*" >> '${log}'` });
         const graph = await workspace
             .write({
                 'package.json': '{ "name": "repo", "private": true }',
                 '.config/mise.toml': '[tools]\nhk = "latest"\n',
-                '.config/mise.lock': MISE_LOCK('2.16.1'),
-                '.config/mise.ci.lock': '',
-                '.config/hk.pkl': HK_PKL('2.15.0'),
+                '.config/mise.lock': '',
+                ...Record.fromEntries(locks.map((lock) => [`.config/${lock}.lock`, ''] as const)),
             })
             .graph(plugin);
 
-        await expect(workspace.execute(upgradeWorkspace, { graph, project: 'repo', target: 'upgrade--mise' }, { dryRun: true })).resolves.toStrictEqual({ success: true });
+        expect(graph.nodes['repo']?.data.targets?.['upgrade--mise']?.executor).toBe('@rasm/nx-workspace:upgrade');
+        await expect(workspace.execute(upgradeWorkspace, { graph, project: 'repo', target: 'upgrade--mise' }, options)).resolves.toStrictEqual({ success: true });
 
-        expect({
-            commands: readFileSync(log, 'utf-8').trim().split('\n'),
-            hkPkl: readFileSync(join(workspace.root, '.config/hk.pkl'), 'utf-8'),
-        }).toStrictEqual({
-            commands: ['upgrade --dry-run', 'lock --bump --dry-run', '--env ci lock --bump --dry-run'],
-            hkPkl: HK_PKL('2.15.0'),
-        });
+        expect(readFileSync(log, 'utf-8').trim().split('\n')).toStrictEqual(commands);
     });
 });
 

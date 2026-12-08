@@ -4,15 +4,11 @@ import { fileURLToPath } from 'node:url';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { paths } from '@rasm/nx/paths';
 import { createPlugin } from '@rasm/nx/plugin';
-import { Array, Cause, Config, Console, Effect, Match, Option, Order, Predicate, Record, Schema, String, UndefinedOr } from 'effect';
+import { Array, Cause, Config, Console, Effect, Option, Order, Predicate, Record, Schema, String, UndefinedOr } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ROOT_GLOBS = ['{.config/mise.toml,mise.toml}', '{.config/mise.*.lock,mise.*.lock}', '{.config/hk.pkl,hk.pkl}', '.github/workflows/*', '**/action.{yml,yaml}'];
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const pickPrimary = (found: readonly string[], candidates: readonly string[]) => candidates.find((candidate) => found.includes(candidate));
+const ROOT_GLOBS = ['{.config/mise.toml,mise.toml}', '{.config/mise.*.lock,mise.*.lock}', '{.github/workflows/*,**/action.{yml,yaml}}'];
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -21,134 +17,111 @@ const plugin = createPlugin({
     glob: '**/{package,project}.json',
     options: Schema.Struct({}),
     nodes: Effect.fnUntraced(function* (missed, { configFiles, glob, isProject, unregistered, executor, nxExecutor, targetName, toolTarget, toolGlob, upgrade, readDeclaredTargets }) {
-        const rootFile = pickPrimary(configFiles, ['package.json', 'project.json']);
-        const [miseFiles = [], lockFiles = [], hkFiles = [], workflows = [], actions = []] = Option.getOrElse(yield* Effect.when(glob(ROOT_GLOBS), Effect.succeed(rootFile !== undefined && missed.includes(rootFile))), () => []);
-        const mise = UndefinedOr.map(pickPrimary(miseFiles, ['.config/mise.toml', 'mise.toml']), (config) => {
-            const dir = posix.dirname(config);
-            return {
-                config,
-                dir,
-                environments: Array.sort(
-                    lockFiles
-                        .filter((file) => posix.dirname(file) === dir)
-                        .map((file) => posix.basename(file, '.lock').slice('mise.'.length))
-                        .filter(String.isNonEmpty),
-                    Order.combine(
-                        Order.mapInput(Order.Number, (name: string) => name.split('-').length),
-                        Order.String,
-                    ),
-                ),
-            };
-        });
-        const hkConfig = pickPrimary(hkFiles, ['.config/hk.pkl', 'hk.pkl']);
-        const hasActions = workflows.length > 0 || actions.length > 0;
+        const rootFile = ['package.json', 'project.json'].find((candidate) => configFiles.includes(candidate));
+        const [miseFiles = [], lockFiles = [], actions = []] = Option.getOrElse(yield* Effect.when(glob(ROOT_GLOBS), Effect.succeed(rootFile !== undefined && missed.includes(rootFile))), () => []);
+        const mise = UndefinedOr.map(
+            ['.config/mise.toml', 'mise.toml'].find((candidate) => miseFiles.includes(candidate)),
+            (config) => ({ config, dir: posix.dirname(config) }),
+        );
+        const environments = Array.sort(
+            lockFiles
+                .filter((file) => posix.dirname(file) === mise?.dir)
+                .map((file) => posix.basename(file, '.lock').slice('mise.'.length))
+                .filter(String.isNonEmpty),
+            Order.combine(
+                Order.mapInput(Order.Number, (name: string) => name.split('-').length),
+                Order.String,
+            ),
+        );
+        const envFlags = [[], ...environments.map((environment) => ['--env', environment])];
+        const technologies = [...(mise === undefined ? [] : ['mise']), ...(actions.length > 0 ? ['github-actions'] : [])];
         return (file: string) => {
             const root = posix.dirname(file);
-            const readBridged = () => Record.filter(readDeclaredTargets(root), (target, name): target is TargetConfiguration => Option.isSome(toolTarget(name)) && Predicate.isObject(target) && (target['executor'] !== undefined || target['command'] !== undefined || target['inputs'] !== undefined));
-            return Match.value(file).pipe(
-                Match.when(
-                    (at) => at !== rootFile && !isProject(root),
-                    () => unregistered(root),
-                ),
-                Match.when(
-                    (at) => at !== rootFile,
-                    () => {
-                        const sources = root === '.' ? Array.dedupe([escapeGlob(file), 'package.json']) : [escapeGlob(file)];
-                        const bridged = readBridged();
-                        return Record.isEmptyRecord(bridged) ? { sources } : { projects: { [root]: { targets: bridged } }, sources };
-                    },
-                ),
-                Match.orElse(() => {
-                    const envFlags = [[], ...(mise?.environments ?? []).map((environment) => ['--env', environment])];
-                    const technologies = [...(mise === undefined ? [] : ['mise']), ...(hasActions ? ['github-actions'] : [])];
-                    return {
-                        projects: {
-                            '.': {
-                                ...(technologies.length > 0 && { metadata: { technologies } }),
-                                clean: {
-                                    ...(mise !== undefined && { commands: [Array.make('mise', 'prune', '--yes')], cacheCommands: [Array.make('mise', 'cache', 'clear')] }),
-                                    folders: [{ variable: 'ARTIFACTS_DIR' }],
-                                    cacheFolders: [{ variable: 'CACHE_DIR' }],
-                                    parallelism: false,
-                                    metadata: {
-                                        description:
-                                            mise === undefined ? 'Empties ARTIFACTS_DIR, and under configuration cache empties CACHE_DIR before resetting Nx' : 'Prunes unused mise tool versions and empties ARTIFACTS_DIR, and under configuration cache clears the mise cache and empties CACHE_DIR before resetting Nx',
-                                        help: { command: mise === undefined ? 'nx reset --help' : 'mise prune --help', example: { options: { dryRun: true } } },
-                                    },
-                                },
-                                targets: [
-                                    { verb: 'clean', target: { inputs: [] } },
-                                    ...Record.collect(readBridged(), (name, target) => ({ name, target })),
-                                    ...(mise === undefined
-                                        ? []
-                                        : [
-                                              {
-                                                  verb: 'check',
-                                                  tool: 'mise',
-                                                  technology: 'mise',
-                                                  target: {
-                                                      executor: nxExecutor('run'),
-                                                      options: { commands: envFlags.map((envFlag) => ['mise', ...envFlag, 'lock', '--check']) },
-                                                      cache: true,
-                                                      inputs: [...['mise*.toml', 'miserc.toml', 'mise*.lock'].map((name) => paths.fileset(mise.dir, name)), ...(mise.dir === '.config' ? ['{workspaceRoot}/.config/mise/locks/**/*'] : []), '{workspaceRoot}/rust-toolchain.toml', { runtime: 'mise --version' }],
-                                                      metadata: {
-                                                          description: `Reports tool rows of ${mise.config} and each locked environment that their lock lacks for a locked platform`,
-                                                          help: { command: 'mise lock --help', example: { args: ['--check'] } },
-                                                      },
-                                                  },
-                                              },
-                                              {
-                                                  verb: 'fix',
-                                                  merge: true,
-                                                  technology: 'mise',
-                                                  target: {
-                                                      executor: nxExecutor('run'),
-                                                      options: { commands: envFlags.map((envFlag) => ['mise', ...envFlag, 'lock']) },
-                                                      inputs: [],
-                                                      metadata: {
-                                                          description: 'Writes the lock rows check--mise reports, moving no pinned version',
-                                                          help: { command: 'mise lock --help', example: { args: ['--platform', 'linux-x64'] } },
-                                                      },
-                                                  },
-                                              },
-                                              {
-                                                  verb: 'upgrade',
-                                                  tool: 'mise',
-                                                  technology: 'mise',
-                                                  target: {
-                                                      executor: executor('upgrade'),
-                                                      dependsOn: [{ projects: '*', target: toolGlob('upgrade', targetName('upgrade', 'mise')), params: 'forward' }],
-                                                      options: {
-                                                          environments: mise.environments,
-                                                          miseLock: posix.join(mise.dir, 'mise.lock'),
-                                                          ...(hkConfig !== undefined && { hkConfig }),
-                                                      },
-                                                      inputs: [],
-                                                      metadata: {
-                                                          description: 'Moves every mise tool and locked environment to its newest release after every other upgrade target and keeps hk.pkl synced',
-                                                          help: { command: 'mise upgrade --help', example: { options: { dryRun: true } } },
-                                                      },
-                                                  } satisfies TargetConfiguration,
-                                              },
-                                          ]),
-                                    ...(hasActions
-                                        ? [
-                                              upgrade('jactionlint', {
-                                                  technology: 'github-actions',
-                                                  options: { commands: [{ apply: ['jactionlint', 'update', '--apply'], preview: ['jactionlint', 'update', '--diff'] }] },
-                                                  inputs: ['{projectRoot}/.github/**/*', '{projectRoot}/**/action.{yml,yaml}'],
-                                                  description: 'Moves external actions and reusable workflows to their newest release, keeping commit pins and version comments',
-                                                  help: 'jactionlint update --help',
-                                              }),
-                                          ]
-                                        : []),
-                                ],
-                            },
-                        },
-                        sources: [escapeGlob(file), ...ROOT_GLOBS],
-                    };
-                }),
-            );
+            const bridged = Record.filter(readDeclaredTargets(root), (target, name): target is TargetConfiguration => Option.isSome(toolTarget(name)) && Predicate.isObject(target) && (target['executor'] !== undefined || target['command'] !== undefined || target['inputs'] !== undefined));
+            return file === rootFile
+                ? {
+                      projects: {
+                          '.': {
+                              ...(technologies.length > 0 && { metadata: { technologies } }),
+                              clean: {
+                                  ...(mise !== undefined && { commands: [Array.make('mise', 'prune', '--yes')], cacheCommands: [Array.make('mise', 'cache', 'clear')] }),
+                                  folders: [{ variable: 'ARTIFACTS_DIR' }],
+                                  cacheFolders: [{ variable: 'CACHE_DIR' }],
+                                  parallelism: false,
+                                  metadata: {
+                                      description:
+                                          mise === undefined ? 'Empties ARTIFACTS_DIR, and under configuration cache empties CACHE_DIR before resetting Nx' : 'Prunes unused mise tool versions and empties ARTIFACTS_DIR, and under configuration cache clears the mise cache and empties CACHE_DIR before resetting Nx',
+                                      help: { command: mise === undefined ? 'nx reset --help' : 'mise prune --help', example: { options: { dryRun: true } } },
+                                  },
+                              },
+                              targets: [
+                                  { verb: 'clean', target: { inputs: [] } },
+                                  ...Record.collect(bridged, (name, target) => ({ name, target })),
+                                  ...(mise === undefined
+                                      ? []
+                                      : [
+                                            {
+                                                verb: 'check',
+                                                tool: 'mise',
+                                                technology: 'mise',
+                                                target: {
+                                                    executor: nxExecutor('run'),
+                                                    options: { commands: envFlags.map((envFlag) => ['mise', ...envFlag, 'lock', '--check']) },
+                                                    cache: true,
+                                                    inputs: [...['mise*.toml', 'miserc.toml', 'mise*.lock'].map((name) => paths.fileset(mise.dir, name)), ...(mise.dir === '.config' ? ['{workspaceRoot}/.config/mise/locks/**/*'] : []), '{workspaceRoot}/rust-toolchain.toml', { runtime: 'mise --version' }],
+                                                    metadata: {
+                                                        description: `Reports tool rows of ${mise.config} and each locked environment that their lock lacks for a locked platform`,
+                                                        help: { command: 'mise lock --help', example: { args: ['--check'] } },
+                                                    },
+                                                },
+                                            },
+                                            {
+                                                verb: 'fix',
+                                                merge: true,
+                                                technology: 'mise',
+                                                target: {
+                                                    executor: nxExecutor('run'),
+                                                    options: { commands: envFlags.map((envFlag) => ['mise', ...envFlag, 'lock']) },
+                                                    inputs: [],
+                                                    metadata: {
+                                                        description: 'Writes the lock rows check--mise reports, moving no pinned version',
+                                                        help: { command: 'mise lock --help', example: { args: ['--platform', 'linux-x64'] } },
+                                                    },
+                                                },
+                                            },
+                                            {
+                                                verb: 'upgrade',
+                                                tool: 'mise',
+                                                technology: 'mise',
+                                                target: {
+                                                    executor: executor('upgrade'),
+                                                    dependsOn: [{ projects: '*', target: toolGlob('upgrade', targetName('upgrade', 'mise')), params: 'forward' }],
+                                                    options: { environments },
+                                                    inputs: [],
+                                                    metadata: {
+                                                        description: 'Moves every mise tool and locked environment to its newest release after every other upgrade target',
+                                                        help: { command: 'mise upgrade --help', example: { options: { dryRun: true } } },
+                                                    },
+                                                } satisfies TargetConfiguration,
+                                            },
+                                        ]),
+                                  ...(actions.length > 0
+                                      ? [
+                                            upgrade('jactionlint', {
+                                                technology: 'github-actions',
+                                                options: { commands: [{ apply: ['jactionlint', 'update', '--apply'], preview: ['jactionlint', 'update', '--diff'] }] },
+                                                inputs: ['{projectRoot}/.github/**/*', '{projectRoot}/**/action.{yml,yaml}'],
+                                                description: 'Moves external actions and reusable workflows to their newest release, keeping commit pins and version comments',
+                                                help: 'jactionlint update --help',
+                                            }),
+                                        ]
+                                      : []),
+                              ],
+                          },
+                      },
+                      sources: [escapeGlob(file), ...ROOT_GLOBS],
+                  }
+                : { ...(isProject(root) && !Record.isEmptyRecord(bridged) && { projects: { [root]: { targets: bridged } } }), ...unregistered(root) };
         };
     }),
     hooks: {
