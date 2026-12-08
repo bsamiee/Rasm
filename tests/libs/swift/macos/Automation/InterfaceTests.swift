@@ -34,11 +34,14 @@ struct InterfaceTests {
         let listed = #"{"kCGWindowOwnerPID":501,"kCGWindowNumber":61,"kCGWindowLayer":101,"kCGWindowBounds":{"X":300,"Y":120,"Width":220,"Height":90},"kCGWindowIsOnscreen":true}"#
         let host: [String: Any] = try #require(try JSONSerialization.jsonObject(with: Data(listed.utf8)) as? [String: Any])
         let menu: InstanceState.Window = try #require(InstanceState.Window(row: host))
+        func line(_ text: String, at imageFrame: CGRect, enabled: Bool, trailing: Bool = false) -> RecognizedText {
+            RecognizedText(text: text, frame: imageFrame.offsetBy(dx: menu.frame.minX, dy: menu.frame.minY), imageFrame: imageFrame, enabled: enabled, trailing: trailing)
+        }
         let lines: [RecognizedText] = [
-            RecognizedText(text: "Edit", frame: CGRect(x: 310, y: 125, width: 60, height: 18), enabled: false, trailing: false),
-            RecognizedText(text: "Copy", frame: CGRect(x: 310, y: 150, width: 60, height: 18), enabled: true, trailing: false),
-            RecognizedText(text: "26C", frame: CGRect(x: 470, y: 150, width: 30, height: 18), enabled: true, trailing: true),
-            RecognizedText(text: "Paste Style", frame: CGRect(x: 310, y: 175, width: 90, height: 18), enabled: false, trailing: false),
+            line("Edit", at: CGRect(x: 10, y: 5, width: 60, height: 18), enabled: false),
+            line("Copy", at: CGRect(x: 10, y: 30, width: 60, height: 18), enabled: true),
+            line("26C", at: CGRect(x: 170, y: 30, width: 30, height: 18), enabled: true, trailing: true),
+            line("Paste Style", at: CGRect(x: 10, y: 55, width: 90, height: 18), enabled: false),
         ]
         let snapshot = AccessibilitySnapshot(
             elements: [],
