@@ -10,10 +10,13 @@
     },
     "files": [
         "dist/**/*.js",
-        "dist/**/*.d.ts"
+        "dist/**/*.d.ts",
+        "view/*.css"
     ],
     "type": "module",
-    "sideEffects": false,
+    "sideEffects": [
+        "./view/*.css"
+    ],
     "imports": {
         "#/*": "./*.ts"
     },
@@ -29,6 +32,12 @@
         "./ingest/placeholder": "./ingest/placeholder.ts",
         "./ingest/probe": "./ingest/probe.ts",
         "./ingest/worker": "./ingest/worker.ts",
+        "./view/gallery": "./view/gallery.ts",
+        "./view/gallery.css": "./view/gallery.css",
+        "./view/lightbox": "./view/lightbox.ts",
+        "./view/lightbox.css": "./view/lightbox.css",
+        "./view/picture": "./view/picture.ts",
+        "./view/picture.css": "./view/picture.css",
         "./vite": "./vite.ts",
         "./package.json": "./package.json"
     },
@@ -48,6 +57,12 @@
             "./ingest/placeholder": "./dist/ingest/placeholder.js",
             "./ingest/probe": "./dist/ingest/probe.js",
             "./ingest/worker": "./dist/ingest/worker.js",
+            "./view/gallery": "./dist/view/gallery.js",
+            "./view/gallery.css": "./view/gallery.css",
+            "./view/lightbox": "./dist/view/lightbox.js",
+            "./view/lightbox.css": "./view/lightbox.css",
+            "./view/picture": "./dist/view/picture.js",
+            "./view/picture.css": "./view/picture.css",
             "./vite": "./dist/vite.js",
             "./package.json": "./package.json"
         },
@@ -60,7 +75,9 @@
         "@jsquash/jxl": "catalog:",
         "@jsquash/webp": "catalog:",
         "@rasm/color": "workspace:*",
+        "@rasm/web-ui": "workspace:*",
         "@uswriting/exiftool": "catalog:",
+        "lucide": "catalog:",
         "mediabunny": "catalog:",
         "thumbhash": "catalog:"
     },

@@ -2398,9 +2398,15 @@ importers:
       '@rasm/color':
         specifier: workspace:*
         version: link:../../graphics/color
+      '@rasm/web-ui':
+        specifier: workspace:*
+        version: link:../ui
       '@uswriting/exiftool':
         specifier: 'catalog:'
         version: 1.0.9
+      lucide:
+        specifier: 'catalog:'
+        version: 1.88.0
       mediabunny:
         specifier: 'catalog:'
         version: 1.66.5

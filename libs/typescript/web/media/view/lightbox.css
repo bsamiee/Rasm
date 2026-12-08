@@ -1,0 +1,91 @@
+/* --- [LIGHTBOX] --------------------------------------------------------------------- */
+
+@layer components {
+    [data-overlay-viewport] > [data-overlay-popup]:has(> [data-media-lightbox]) {
+        grid-template-rows: auto minmax(0, 1fr) auto;
+        inline-size: 100%;
+        max-inline-size: none;
+        block-size: 100%;
+    }
+
+    [data-media-lightbox] {
+        display: grid;
+        grid-template-rows: minmax(0, 1fr) auto;
+        gap: var(--space-2xs);
+        min-block-size: 0;
+    }
+
+    [data-media-lightbox-stage] {
+        container-type: size;
+
+        img {
+            display: block;
+            inline-size: 100cqi;
+            block-size: 100cqb;
+            object-fit: contain;
+            background-size: contain;
+        }
+    }
+
+    [data-media-lightbox-controls] {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-2xs);
+        align-items: center;
+        justify-content: center;
+
+        > [role='group'] {
+            display: flex;
+            gap: var(--space-3xs);
+        }
+    }
+
+    [data-media-lightbox-step]:dir(rtl) [data-icon] {
+        scale: -1 1;
+    }
+
+    :root {
+        --media-lightbox-heading: 1;
+
+        &:dir(rtl) {
+            --media-lightbox-heading: -1;
+        }
+    }
+
+    ::view-transition-group(.media-lightbox) {
+        animation-duration: var(--duration-spatial-2);
+        animation-timing-function: var(--ease-spatial);
+    }
+
+    :active-view-transition-type(lightbox-next, lightbox-previous) {
+        &::view-transition-old(.media-lightbox) {
+            animation-name: media-lightbox-leave;
+        }
+
+        &::view-transition-new(.media-lightbox) {
+            animation-name: media-lightbox-enter;
+        }
+    }
+
+    :active-view-transition-type(lightbox-previous) {
+        --media-lightbox-heading: -1;
+
+        &:dir(rtl) {
+            --media-lightbox-heading: 1;
+        }
+    }
+
+    @keyframes media-lightbox-leave {
+        100% {
+            opacity: 0;
+            translate: calc(var(--media-lightbox-heading) * -25%) 0;
+        }
+    }
+
+    @keyframes media-lightbox-enter {
+        0% {
+            opacity: 0;
+            translate: calc(var(--media-lightbox-heading) * 25%) 0;
+        }
+    }
+}

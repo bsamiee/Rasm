@@ -1,0 +1,27 @@
+/* --- [PICTURE] ---------------------------------------------------------------------- */
+
+@layer components {
+    picture[data-media-picture] {
+        display: contents;
+
+        > img {
+            object-position: var(--media-focus, 50% 50%);
+            background-color: var(--media-color, transparent);
+            background-image: var(--media-placeholder, none);
+            background-repeat: no-repeat;
+            background-position: var(--media-focus, 50% 50%);
+            background-size: cover;
+        }
+    }
+
+    [data-media-picture][data-status='failed'] {
+        display: grid;
+        gap: var(--space-2xs);
+        place-content: center;
+        justify-items: center;
+        padding: var(--space-s);
+        color: var(--color-muted);
+        text-align: center;
+        background: var(--color-panel);
+    }
+}

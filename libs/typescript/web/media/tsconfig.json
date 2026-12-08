@@ -11,6 +11,9 @@
         },
         {
             "path": "../../graphics/color"
+        },
+        {
+            "path": "../ui"
         }
     ]
 }
