@@ -66,7 +66,7 @@ const plugin = createPlugin({
             unregisteredConfigs,
         };
     },
-    nodes: (file, { options, workspaceRoot, configFiles, exec, targetName, isProject, isContained, input, relativize, readJson, resolveOutput, unregistered }, prepared) => {
+    nodes: (file, { options, workspaceRoot, configFiles, exec, targetName, isProject, input, relativize, readJson, resolveOutput, unregistered, platformInput }, prepared) => {
         const home = posix.dirname(file);
         return isProject(home)
             ? Effect.gen(function* () {
@@ -82,7 +82,7 @@ const plugin = createPlugin({
                   );
                   const resolvedOutput = UndefinedOr.map(outputTemplate, (template) => resolveOutput(template, home));
                   const resolved = yield* evaluate({ worker: import.meta.resolve('#/worker'), reply: Reply, workspaceRoot, file, task: { ...(resolvedOutput !== undefined && { outputPath: resolvedOutput }) }, fresh: true });
-                  const scripts = resolved.scripts.map(relativize).filter(isContained);
+                  const scripts = resolved.scripts.map(relativize).filter(paths.isContained);
                   const loadedWithScripts = Array.dedupe([...resolved.loaded, ...scripts]);
                   const { packages, installed } = evaluate.findPackages({ workspaceRoot, file, specifiers: ['@playwright/test', ...declaredPackages], loaded: loadedWithScripts });
                   const [tasks, unparsed] = Array.partition(resolved.commands, (command) => Result.mapError(Schema.decodeUnknownResult(Target)(NX_RUN.exec(command)?.groups), () => command));
@@ -94,12 +94,12 @@ const plugin = createPlugin({
                       ...suite,
                       testDir: relativize(suite.testDir),
                       outputDir: relativize(suite.outputDir),
-                      files: suite.files.map(relativize).filter(isContained),
+                      files: suite.files.map(relativize).filter(paths.isContained),
                   }));
-                  const testDirs = Array.dedupe(suites.map(Struct.get('testDir')).filter(isContained));
+                  const testDirs = Array.dedupe(suites.map(Struct.get('testDir')).filter(paths.isContained));
                   const scanned = testDirs.map((dir) => posix.join(escapeGlob(dir), '**/*'));
                   const outsideTestDirs = testDirs.filter((dir) => !isUnder(dir, home)).map((dir) => posix.join('{workspaceRoot}', escapeGlob(dir), '**/*'));
-                  const reported = Array.dedupe(resolved.reported.map(relativize).filter(isContained));
+                  const reported = Array.dedupe(resolved.reported.map(relativize).filter(paths.isContained));
                   const to = posix.relative(home, resolvedOutput ?? home);
                   const resolvedFolders = resolvedOutput === undefined ? [] : ['test-results', ...resolved.routes].map((leaf) => posix.join(resolvedOutput, leaf));
                   const outputFolders = outputTemplate === undefined ? [] : ['test-results', ...resolved.routes].map((leaf) => posix.join(outputTemplate, leaf));
@@ -141,7 +141,7 @@ const plugin = createPlugin({
                                         dependsOn: sharedDependsOn,
                                         cache: true,
                                         inputs: [...sharedInputs, ...[...packedFiles.difference(testedFiles)].map((at) => `!${posix.join('{workspaceRoot}', escapeGlob(at))}`)],
-                                        outputs: Array.dedupe([...outputFolders, ...(resolvedOutput === undefined ? tested.map(Struct.get('outputDir')).filter(isContained).map(escapeGlob) : []), ...reported.filter(apart).map(escapeGlob)]).map((at) => posix.join('{workspaceRoot}', at)),
+                                        outputs: Array.dedupe([...outputFolders, ...(resolvedOutput === undefined ? tested.map(Struct.get('outputDir')).filter(paths.isContained).map(escapeGlob) : []), ...reported.filter(apart).map(escapeGlob)]).map((at) => posix.join('{workspaceRoot}', at)),
                                         metadata: {
                                             description: `Runs every Playwright project a run without --project selects and ${packName} does not run, with the projects each depends on and its teardown, after builds of dependencies and once each reused webServer task is ready`,
                                             help,
@@ -159,12 +159,12 @@ const plugin = createPlugin({
                                         options: { command: command(packed, '--reporter=list'), cwd: home },
                                         dependsOn: sharedDependsOn,
                                         cache: true,
-                                        inputs: [...sharedInputs, { runtime: 'node -p process.platform+process.arch' }, ...[...testedFiles.difference(packedFiles)].map((at) => `!${posix.join('{workspaceRoot}', escapeGlob(at))}`)],
+                                        inputs: [...sharedInputs, platformInput, ...[...testedFiles.difference(packedFiles)].map((at) => `!${posix.join('{workspaceRoot}', escapeGlob(at))}`)],
                                         outputs: Array.dedupe(
                                             suites
                                                 .filter(({ name }) => reached.has(name))
                                                 .map(Struct.get('outputDir'))
-                                                .filter(isContained)
+                                                .filter(paths.isContained)
                                                 .map((outputDir) => posix.join('{workspaceRoot}', escapeGlob(outputDir))),
                                         ),
                                         metadata: {
