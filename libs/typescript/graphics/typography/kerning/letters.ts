@@ -63,7 +63,7 @@ const sweep = (sides: Map<number, readonly OffsetRow[]>, partners: ReadonlyMap<n
 const height = (face: Face, { metric, ink }: (typeof CASES)[Case]) => Option.orElse(face.metrics[metric], () => face.height(ink.codePointAt(0) ?? 0));
 const analyze = ({ face, script, language }: Context, xHeight: number) => {
     const extensions = Option.map(Option.fromNullishOr(Script.tryFromStr(script)), (decoded) => EXTENSIONS.getScriptExtensionsSet(decoded.toIntegerValue()));
-    const mapped = Iterator.from(face.font.face.collectUnicodes())
+    const mapped = Iterator.from(face.codePoints)
         .map((codePoint) => String.fromCodePoint(codePoint))
         .toArray();
     const letters = mapped.filter((character) => LETTER.test(character) && character.normalize('NFD') === character && Option.exists(extensions, (set) => set.contains(character.codePointAt(0) ?? 0)));

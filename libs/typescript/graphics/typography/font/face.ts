@@ -2,7 +2,7 @@ import { Unmatched } from '@rasm/search/errors';
 import { Query } from '@rasm/search/query';
 import { Array, Cache, Context, Data, Duration, Effect, Equal, Exit, Function, Hash, Layer, Number, Option, Order, Record, Schema, SchemaGetter, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
-import { AxisFlags, type BaselineTag, type Direction, Font, StyleTag, Variation } from 'harfbuzzjs';
+import { AxisFlags, type BaselineTag, Buffer, type Direction, Font, shape, StyleTag, Variation } from 'harfbuzzjs';
 import { CodePointSetData } from 'icu';
 import { woff2Decode, woffDecode } from 'woff-lib/decode';
 import { TypographyError } from '#/errors';
@@ -12,6 +12,7 @@ import { Names } from '#/font/names';
 import { Palettes } from '#/font/palettes';
 import { Tables } from '#/font/tables';
 import { Tag } from '#/font/tag';
+import { Variations } from '#/font/variations';
 import { CharacterStyle } from '#/style/character';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -27,7 +28,6 @@ const PRESENTATIONS: ReadonlyMap<number, Presentation> = new Map([
     [0xfe_0e, 'text'],
     [0xfe_0f, 'emoji'],
 ]);
-const EMBOLDEN = 1 / 24;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -56,7 +56,8 @@ class Identity extends Data.Class<{ readonly digest: string; readonly selection:
 const unencoded = <S extends Schema.Top>(schema: S) => schema.pipe(Schema.encodeTo(Schema.optionalKey(Schema.Never), { decode: SchemaGetter.forbidden(() => 'Encoded face omits font data'), encode: SchemaGetter.omit() }));
 class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')({
     ...Record.map(Struct.omit(Names.ids, ['prefix']), () => Schema.OptionFromOptionalKey(Schema.String)),
-    ...Struct.Record(['unitsPerEm', 'glyphCount', 'codePoints'], Schema.Int),
+    ...Struct.Record(['unitsPerEm', 'glyphCount'], Schema.Int),
+    codePoints: Schema.ReadonlySet(Schema.Int),
     outlines: Schema.OptionFromOptionalKey(Tables.Outlines),
     embedding: Schema.OptionFromOptionalKey(Tables.Embedding),
     ...Struct.Record(['weight', 'width'], Schema.Finite),
@@ -76,23 +77,11 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
     static readonly Instance = Instance;
     static readonly Synthesis = Synthesis;
     static readonly #aspects: Record.ReadonlyRecord<Aspect, (face: Face) => number> = {
-        'ex-height': (face) =>
-            face.metrics.xHeight.pipe(
-                Option.orElse(() => face.height(0x78)),
-                Option.getOrElse(() => 0.5),
-            ),
-        'cap-height': (face) =>
-            face.metrics.capHeight.pipe(
-                Option.orElse(() => face.height(0x48)),
-                Option.getOrElse(() => face.metrics.extents.horizontal.ascender),
-            ),
+        'ex-height': (face) => Option.getOrElse(Option.firstSomeOf([face.metrics.xHeight, face.height(0x78)]), () => 0.5),
+        'cap-height': (face) => Option.getOrElse(Option.firstSomeOf([face.metrics.capHeight, face.height(0x48)]), () => face.metrics.extents.horizontal.ascender),
         'ch-width': (face) => Option.getOrElse(face.advance(0x30), () => 0.5),
         'ic-width': (face) => Option.getOrElse(face.advance(0x6c_34), () => 1),
-        'ic-height': (face) =>
-            face.glyph(0x6c_34).pipe(
-                Option.map((glyph) => face.em(Math.abs(face.font.glyphVAdvance(glyph)))),
-                Option.getOrElse(() => 1),
-            ),
+        'ic-height': (face) => Option.getOrElse(face.glyph(0x6c_34).pipe(Option.map((glyph) => face.em(Math.abs(face.font.glyphVAdvance(glyph))))), () => 1),
     };
     static readonly layer = (capacity: number) => Layer.effect(Faces, Effect.all({ digest: Digest.Digest, faces: Cache.makeWith(Face.#read, { capacity, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) }) }));
     static readonly open = Effect.fn('Face.open')(function* ({ data, postscriptName }: Source, instance: Instance = Instance.make({})) {
@@ -137,7 +126,7 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
                 ),
         });
         const tables = yield* Tables.of(member.handle, subject);
-        const requested = { ...variations, ...Record.fromEntries(Array.zip(member.axisInfos.map(Struct.get('tag')), instance.coordinates)), ...instance.variations, ...Record.getSomes({ opsz: instance.size }) };
+        const requested = { ...variations, ...Record.getSomes({ [Variations.registered.size]: instance.size }), ...Record.fromEntries(Array.zip(member.axisInfos.map(Struct.get('tag')), instance.coordinates)), ...instance.variations };
         const axes = member.axisInfos.map(({ tag, nameId, flags, min, default: fallback, max }) => ({
             tag,
             name: member.names.findById(nameId),
@@ -166,22 +155,17 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
             version: member.names.find('version'),
             unitsPerEm: member.handle.upem,
             glyphCount: member.handle.glyphCount(),
-            codePoints: member.handle.collectUnicodes().length,
+            codePoints: new Set(member.handle.collectUnicodes()),
             outlines: tables.outlines,
             embedding: tables.fsType,
-            ...Record.map({ weight: StyleTag.WEIGHT, width: StyleTag.WIDTH }, (tag) => font.style(tag)),
+            ...Record.map({ weight: StyleTag.WEIGHT, width: StyleTag.WIDTH }, (tag, style) => Option.getOrElse(Option.liftPredicate(font.style(tag), Schema.is(CharacterStyle.fields[style])), () => CharacterStyle.make({})[style])),
             monospace: tables.fixedPitch,
             metrics: Metrics.of({ font, tables }),
             layout: Layout.of(member.handle, member.names, tables),
             palettes: Palettes.of(member.handle, member.names),
             languages: tables.languages,
             stat: {
-                values: tables.stat.values.flatMap(({ nameId, ...value }) =>
-                    member.names.findById(nameId).pipe(
-                        Option.map((name) => ({ ...value, name })),
-                        Option.toArray,
-                    ),
-                ),
+                values: tables.stat.values.flatMap(({ nameId, ...value }) => Option.match(member.names.findById(nameId), { onNone: Array.empty, onSome: (name) => [{ ...value, name }] })),
                 fallback: Option.flatMap(tables.stat.fallbackNameId, (id) => member.names.findById(id)),
             },
             axes,
@@ -203,22 +187,25 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
             {
                 onEmpty: Function.constTrue,
                 onNonEmpty: ([base, ...marks]) => {
-                    const { face } = this.font;
                     const selector = Option.filter(Array.head(marks), (point) => CodePointSetData.variationSelectorForChar(point));
-                    const wanted = selector.pipe(
-                        Option.flatMapNullishOr((point) => PRESENTATIONS.get(point)),
-                        Option.orElse(() => Option.fromUndefinedOr(presentation)),
-                    );
-                    const fits = (glyph: number) => !Option.exists(wanted, (want) => want !== (face.glyphHasColorPaint(glyph) || Array.isArrayNonEmpty(face.getGlyphColorLayers(glyph)) || this.font.getGlyphColorPng(glyph) !== undefined || face.glyphSvg(glyph) !== undefined ? 'emoji' : 'text'));
-                    const resolved = Option.match(selector, {
-                        onNone: () => this.glyph(base),
-                        onSome: (point) => Option.orElse(Option.fromUndefinedOr(this.font.glyph(base, point)), () => (PRESENTATIONS.has(point) ? this.glyph(base) : Option.none())),
-                    });
                     const composed = cluster.normalize('NFC');
                     const single = composed.codePointAt(0) ?? 0;
                     return (
-                        ((CodePointSetData.defaultIgnorableCodePointForChar(base) || Option.exists(resolved, fits)) && marks.every((point) => CodePointSetData.defaultIgnorableCodePointForChar(point) || Option.isSome(this.glyph(point)))) ||
-                        (Array.isArrayNonEmpty(marks) && String.fromCodePoint(single) === composed && Option.exists(this.glyph(single), fits))
+                        (((CodePointSetData.defaultIgnorableCodePointForChar(base) || this.font.glyph(base, Option.getOrUndefined(selector)) !== undefined || (Option.exists(selector, (point) => PRESENTATIONS.has(point) || Option.isSome(this.glyph(point))) && Option.isSome(this.glyph(base)))) &&
+                            marks.every((point) => CodePointSetData.defaultIgnorableCodePointForChar(point) || Option.isSome(this.glyph(point)))) ||
+                            (String.fromCodePoint(single) === composed && Option.isSome(this.glyph(single)))) &&
+                        !selector.pipe(
+                            Option.flatMapNullishOr((point) => PRESENTATIONS.get(point)),
+                            Option.orElse(() => Option.fromUndefinedOr(presentation)),
+                            Option.exists((wanted) => {
+                                const buffer = new Buffer();
+                                buffer.addText(cluster);
+                                buffer.guessSegmentProperties();
+                                shape(this.font, buffer);
+                                const { face } = this.font;
+                                return wanted !== (buffer.getGlyphInfos().some(({ codepoint }) => face.glyphHasColorPaint(codepoint) || Array.isArrayNonEmpty(face.getGlyphColorLayers(codepoint)) || this.font.getGlyphColorPng(codepoint) !== undefined || face.glyphSvg(codepoint) !== undefined) ? 'emoji' : 'text');
+                            }),
+                        )
                     );
                 },
             },
@@ -235,15 +222,10 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
     }
     instance(variations: Record.ReadonlyRecord<string, number>, synthesis: Synthesis = Synthesis.make({})) {
         const font = new Font(this.font.face);
-        const strength = synthesis.bold ? EMBOLDEN : 0;
+        const strength = synthesis.bold ? 1 / 24 : 0;
         font.setVariations(this.axes.map(({ tag, value }) => new Variation(tag, Option.getOrElse(Record.get(variations, tag), Function.constant(value)))));
         font.setSyntheticBold(strength, strength, true);
-        font.setSyntheticSlant(
-            synthesis.slant.pipe(
-                Option.map((angle) => Math.tan((angle * Math.PI) / 180)),
-                Option.getOrElse(() => 0),
-            ),
-        );
+        font.setSyntheticSlant(Math.tan((Option.getOrElse(synthesis.slant, () => 0) * Math.PI) / 180));
         return font;
     }
     height(codePoint: number) {

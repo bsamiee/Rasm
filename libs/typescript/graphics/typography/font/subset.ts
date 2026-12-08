@@ -150,7 +150,7 @@ class Subset extends Context.Service<Subset, Exports>()('@rasm/typography/font/s
         return yield* CONTAINERS[plan.container](sfnt, subject);
     });
     static readonly slices = (face: Face) => {
-        const codePoints = Array.fromIterable(face.font.face.collectUnicodes());
+        const codePoints = Array.fromIterable(face.codePoints);
         const owners = [...new Set(codePoints.map((codePoint) => Script.forChar(codePoint))).difference(SHARED)].flatMap((script) =>
             Option.fromNullishOr(script.shortName()).pipe(
                 Option.map((code) => ({ code, extensions: EXTENSIONS.getScriptExtensionsSet(script.toIntegerValue()) })),

@@ -12,7 +12,7 @@ class FontFallback extends Schema.Class<FontFallback, { readonly brand: unique s
     static readonly of = Effect.fn('FontFallback.of')(function* (web: Face, local: Face, language: string) {
         const [{ ShapedText }, { ExemplarCharacters, Locale }] = yield* Effect.all([Effect.promise(() => import('#/shaping/shaped-text')), Effect.promise(() => import('icu'))], { concurrency: 'unbounded' });
         const exemplars = yield* Effect.try({ try: () => ExemplarCharacters.createMain(Locale.fromString(language)), catch: TypographyError.of({ _tag: 'Unsupported' }, `language ${language}`) });
-        const sample = Iterator.from(web.font.face.collectUnicodes())
+        const sample = Iterator.from(web.codePoints)
             .filter((point) => exemplars.contains(point))
             .map((point) => String.fromCodePoint(point))
             .filter((character) => local.covers(character))
