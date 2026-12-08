@@ -117,13 +117,15 @@ class Ruby extends Data.Class<{ readonly bases: Array.NonEmptyReadonlyArray<Para
         const [start, end] = Direction.toVisual(direction, inset(Array.headNonEmpty(visual), 'left'), Array.getUnsafe(gutters, Array.lastNonEmpty(visual)) > 0 ? 0 : inset(Array.lastNonEmpty(visual), 'right'));
         const half = Math.max(0, ...interlinear.map(Struct.get('size'))) / 2;
         const hung = (offset: number, hang: number, allowed: boolean) => (allowed && Option.exists(Option.fromUndefinedOr(source.codePointAt(offset)), (point) => !UNHUNG.test(String.fromCodePoint(point))) ? Math.min(hang, half) : 0);
-        const [left, right] = Direction.toVisual(direction, hung(at - 1, start, ALIGNS[align].hangs.start), hung(at + 1, end, ALIGNS[align].hangs.end));
+        const overhang = { start: hung(at - 1, start, ALIGNS[align].hangs.start), end: hung(at + 1, end, ALIGNS[align].hangs.end) };
+        const [left, right] = Direction.toVisual(direction, overhang.start, overhang.end);
         return Object.assign(
             Paragraph.Styled.Inline({
                 span: Span.make({ start: at, end: at + 1 }),
                 width: Math.sumPrecise([...widths, ...gutters]) - left - right,
                 ascent: Math.max(reach.over, ...Array.getSomes(based).map(({ line }) => line.ascent)),
                 descent: Math.max(reach.under, ...Array.getSomes(based).map(({ line }) => line.descent)),
+                overhang,
             }),
             {
                 runs: [
