@@ -1,7 +1,7 @@
 import { assert, describe, it } from '@effect/vitest';
 import { Array, Effect, Option, Schema, Struct } from 'effect';
 import { McpProtocol } from 'effect/ai';
-import { INSTRUCTIONS, opened } from '#/fixtures';
+import { Fixtures } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -28,7 +28,7 @@ describe('DNS-rebinding gate of an endpoint bound to 192.0.2.10:7000 allowing mc
     ] as const)(
         'answers a request addressed to Host $host with $status',
         Effect.fnUntraced(function* ({ host, status }) {
-            const { post } = yield* opened(PROTOCOL);
+            const { post } = yield* Fixtures.opened(PROTOCOL);
             assert.strictEqual((yield* post(INITIALIZE, { headers: { host } })).status, status);
         }),
     );
@@ -42,7 +42,7 @@ describe('DNS-rebinding gate of an endpoint bound to 192.0.2.10:7000 allowing mc
     ] as const)(
         'answers a request from Origin $origin with $status',
         Effect.fnUntraced(function* ({ origin, status }) {
-            const { post } = yield* opened(PROTOCOL);
+            const { post } = yield* Fixtures.opened(PROTOCOL);
             assert.strictEqual((yield* post(INITIALIZE, { headers: { origin } })).status, status);
         }),
     );
@@ -52,11 +52,11 @@ describe('session of a stateful client', () => {
     it.live(
         'states the instructions of the server and of each visible registration at initialize, never those of a hidden one',
         Effect.fnUntraced(function* () {
-            const { initialize, messages } = yield* opened(PROTOCOL);
+            const { initialize, messages } = yield* Fixtures.opened(PROTOCOL);
             const [message] = yield* Effect.flatMap(initialize, messages);
             const lines = (yield* Schema.decodeUnknownEffect(Instructed)(message)).result.instructions.split('\n');
             assert.deepStrictEqual(
-                [INSTRUCTIONS.stated, INSTRUCTIONS.shown, INSTRUCTIONS.hidden].map((line) => lines.includes(line)),
+                [Fixtures.INSTRUCTIONS.stated, Fixtures.INSTRUCTIONS.shown, Fixtures.INSTRUCTIONS.hidden].map((line) => lines.includes(line)),
                 [true, true, false],
             );
         }),
@@ -65,7 +65,7 @@ describe('session of a stateful client', () => {
     it.live(
         'reports each progress step under the token of its request before the result, and none to a request without a token',
         Effect.fnUntraced(function* () {
-            const { call } = yield* opened(PROTOCOL);
+            const { call } = yield* Fixtures.opened(PROTOCOL);
             const tokened = yield* call('tools/call', { name: 'test_tool_with_progress', arguments: {}, _meta: { progressToken: 'progress-1' } }, 'tokened');
             const plain = yield* call('tools/call', { name: 'test_tool_with_progress', arguments: {} }, 'plain');
             assert.deepStrictEqual(

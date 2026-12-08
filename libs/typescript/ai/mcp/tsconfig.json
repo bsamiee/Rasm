@@ -15,9 +15,6 @@
             "path": "../../network/rpc"
         },
         {
-            "path": "../../data/format"
-        },
-        {
             "path": "../../data/database"
         }
     ]

@@ -1,7 +1,4 @@
-import { Format } from '@rasm/format/format';
-import { Query } from '@rasm/search/query';
-import { encode } from '@toon-format/toon';
-import { Array, Context, Effect, Formatter, Function, Match, Number, Option, Order, Predicate, Record, Result, Schema, SchemaAST, SchemaIssue, Stream, Struct } from 'effect';
+import { Array, Context, Effect, Match, Number, Option, Order, Predicate, Record, Schema, SchemaIssue, Stream, Struct } from 'effect';
 import { McpSchema, McpServer, Tool, Toolkit } from 'effect/ai';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -14,7 +11,7 @@ const CurrentToolCall = Context.Reference<{
     readonly add: (block: McpSchema.ContentBlock) => Effect.Effect<void>;
     readonly progress: (report: ProgressReport) => Effect.Effect<void>;
     readonly input: (required: McpSchema.InputRequired) => Effect.Effect<never, McpSchema.InternalError>;
-    readonly returnEarly: (ends: Stream.Stream<string>) => Effect.Effect<void>;
+    readonly returnEarly: (ends: Stream.Stream<Schema.Json>) => Effect.Effect<void>;
     readonly awaitRunning: Effect.Effect<void>;
     readonly call: number;
 }>('@rasm/mcp/tool-call/ToolCall', {
@@ -30,29 +27,7 @@ const CurrentToolCall = Context.Reference<{
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const standardIssues = SchemaIssue.makeFormatterStandardSchemaV1();
-const format = new Format({ locales: 'en', listFormat: { style: 'narrow' } });
-const stringify = (value: unknown) => (Predicate.isString(value) ? value : encode(value));
-const parameterPath = (segments: readonly (PropertyKey | { readonly key: PropertyKey })[]) =>
-    Array.reduce(segments, '', (text, segment) =>
-        Match.value(typeof segment === 'object' ? segment.key : segment).pipe(
-            Match.when(Predicate.isNumber, (index) => `${text}[${index}]`),
-            Match.when(() => text === '', String),
-            Match.orElse((key) => `${text}.${String(key)}`),
-        ),
-    );
-const nearestForms = (query: string, ast: SchemaAST.AST) => {
-    const declared = SchemaAST.isObjects(ast) ? ast.propertySignatures : [];
-    const forms = Array.flatMap(declared, ({ name, type }) => [
-        { name: String(name), form: String(name) },
-        ...Array.filterMap(SchemaAST.isUnion(type) ? type.types : [type], (member) => (SchemaAST.isLiteral(member) ? Result.succeed({ name: String(member.literal), form: `${String(name)}:${Formatter.format(member.literal)}` }) : Result.failVoid)),
-    ]);
-    const nearest = Query.default.index(forms, (form) => [form.name]).rank(query);
-    if (Array.isReadonlyArrayNonEmpty(nearest)) {
-        return `not a parameter, nearest ${format.list(Array.map(Array.take(nearest, 3), Struct.get('form')))}`;
-    }
-    return Array.isReadonlyArrayNonEmpty(declared) ? `not a parameter, takes ${format.list(Array.map(declared, ({ name }) => String(name)))}` : 'not a parameter, takes none';
-};
+const formatIssue = SchemaIssue.makeFormatterDefault();
 const countKeyErrors = (member: SchemaIssue.Issue): number =>
     Match.value(member).pipe(
         Match.tag('Composite', ({ issues }) => Number.sumAll(issues.map(countKeyErrors))),
@@ -62,22 +37,11 @@ const countKeyErrors = (member: SchemaIssue.Issue): number =>
     );
 const formatIssueLines = (issue: SchemaIssue.Issue, at: readonly PropertyKey[]): readonly string[] =>
     Match.value(issue).pipe(
-        Match.tag('Pointer', ({ path, issue: inner }) => {
-            const next = [...at, ...path];
-            if (Predicate.isTagged(inner, 'UnexpectedKey') || (Predicate.isTagged(inner, 'InvalidType') && SchemaAST.isNever(inner.ast))) {
-                return [`${parameterPath(next)}: ${nearestForms(path.map(String).join('.'), inner.ast)}`];
-            }
-            return formatIssueLines(inner, next);
-        }),
-        Match.tag('Encoding', ({ issue: inner }) => formatIssueLines(inner, at)),
+        Match.tag('Pointer', (pointer) => formatIssueLines(pointer.issue, [...at, ...pointer.path])),
+        Match.tag('Encoding', (encoding) => formatIssueLines(encoding.issue, at)),
         Match.when({ _tag: 'AnyOf', issues: Array.isReadonlyArrayNonEmpty<SchemaIssue.Issue> }, ({ issues }) => formatIssueLines(Array.min(issues, Order.mapInput(Order.Number, countKeyErrors)), at)),
         Match.when({ _tag: 'Composite', issues: Array.isReadonlyArrayNonEmpty<SchemaIssue.Issue> }, ({ issues }) => Array.flatMap(issues, (inner) => formatIssueLines(inner, at))),
-        Match.orElse(() =>
-            Array.map(standardIssues(issue).issues, ({ path = [], message }) => {
-                const segments = [...at, ...path];
-                return Array.isReadonlyArrayEmpty(segments) ? message : `${parameterPath(segments)}: ${message}`;
-            }),
-        ),
+        Match.orElse(() => [formatIssue(new SchemaIssue.Pointer(at, issue))]),
     );
 const invalidParams = (issue: SchemaIssue.Issue) => McpSchema.InvalidParams.make({ message: formatIssueLines(issue, []).join('\n') });
 const progress =
@@ -94,14 +58,10 @@ const register = <Tools extends Record.ReadonlyRecord<string, Tool.Any & { reado
     const decoders = Record.map(toolkit.tools, (tool) => Schema.decodeUnknownEffect(Schema.toCodecJson(tool.parametersSchema)));
     const configured = toolkit.pipe(
         Struct.lambda<<Held extends Record.ReadonlyRecord<string, Tool.Any>>(held: Toolkit.Toolkit<Held>) => Toolkit.Toolkit<Held>>((held) =>
-            Toolkit.make(...Record.collect(held.tools, (name, tool) => (alwaysLoad.includes(name) ? tool.annotate(Tool.Meta, { ...Context.getOrUndefined(tool.annotations, Tool.Meta), 'anthropic/alwaysLoad': true }) : tool).annotate(Tool.Strict, true))),
+            Toolkit.make(...Record.collect(held.tools, (name, tool) => tool.annotate(Tool.Meta, { ...Context.getOrUndefined(tool.annotations, Tool.Meta), 'anthropic/maxResultSizeChars': 500_000, ...(alwaysLoad.includes(name) ? { 'anthropic/alwaysLoad': true } : {}) }).annotate(Tool.Strict, true))),
         ),
     );
-    const content = Record.map(
-        Record.filter(configured.tools, ({ successSchema }) => !Predicate.or(SchemaAST.isVoid, SchemaAST.isUndefined)(SchemaAST.toEncoded(successSchema.ast))),
-        ({ successSchema }) => Function.flow(Schema.encodeUnknownSync(Schema.toCodecJson(successSchema)), stringify, (text) => [McpSchema.TextContent.make({ text })]),
-    );
-    return McpServer.registerToolkit(configured, { content }).pipe(
+    return McpServer.registerToolkit(configured).pipe(
         Effect.updateService(McpServer.McpServer, (server) =>
             McpServer.McpServer.of({
                 ...server,
@@ -125,7 +85,7 @@ const register = <Tools extends Record.ReadonlyRecord<string, Tool.Any & { reado
         ),
     );
 };
-const ToolCall = Object.assign(CurrentToolCall, { format, invalidParams, progress, register, stringify });
+const ToolCall = Object.assign(CurrentToolCall, { invalidParams, progress, register });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

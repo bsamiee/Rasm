@@ -8,7 +8,7 @@ class Row extends Schema.Opaque<Row>()(Schema.Struct({ key: Schema.String, text:
 class Notice extends Schema.Opaque<Notice>()(
     Schema.Struct({
         sequence: Schema.Natural,
-        text: Schema.String,
+        event: Schema.Json,
         push: Schema.Boolean,
         wake: Schema.Boolean,
         key: Schema.OptionFromOptionalKey(Row.fields.key),

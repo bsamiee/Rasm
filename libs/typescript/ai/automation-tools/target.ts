@@ -117,7 +117,7 @@ class Watches extends Context.Service<Watches, (instance: Instance['instance']) 
                     const lines = Iterator.from(ended)
                         .map(([, bundle]) => ({ head: [Option.match(Record.get(bundles, bundle), { onNone: () => path(new URL(bundle)), onSome: Struct.get('name') }), Instance.State.cases.exited.fields._tag.schema.literal], facts: ['during server restart'] }))
                         .toArray();
-                    return Array.isReadonlyArrayEmpty(lines) ? Option.none() : Option.some({ notice: { text: new Report({ rows: lines }).render(), push: true }, state: Context.add(state, Key, target.without(HashMap.keys(ended))) });
+                    return Array.isReadonlyArrayEmpty(lines) ? Option.none() : Option.some({ notice: { event: new Report({ rows: lines }).render(), push: true }, state: Context.add(state, Key, target.without(HashMap.keys(ended))) });
                 },
             });
             yield* served.events({
@@ -142,7 +142,7 @@ class Watches extends Context.Service<Watches, (instance: Instance['instance']) 
             ]);
             yield* served.events({
                 stream: Stream.fromPubSub(failed),
-                route: ({ row, failure }, state) => Option.liftPredicate({ notice: { text: new Report({ rows: [{ head: [row.name ?? row.identifier, 'not watched'], facts: [failure.message] }] }).render(), push: true } }, () => Context.get(state, Key).attaches(row)),
+                route: ({ row, failure }, state) => Option.liftPredicate({ notice: { event: new Report({ rows: [{ head: [row.name ?? row.identifier, 'not watched'], facts: [failure.message] }] }).render(), push: true } }, () => Context.get(state, Key).attaches(row)),
             });
             const watch = (row: Instance, mode: typeof Instance.ObservationMode.Type, attempt: number) =>
                 Effect.result(server.watch({ instance: row.instance, mode })).pipe(

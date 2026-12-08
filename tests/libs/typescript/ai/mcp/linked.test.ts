@@ -5,7 +5,7 @@ import { Peer } from '@rasm/rpc/peer';
 import { Array, Effect, Layer, Schema, Stream, Struct } from 'effect';
 import { Tool, Toolkit } from 'effect/ai';
 import { Rpc, RpcGroup, RpcTest } from 'effect/rpc';
-import { connected, lines, names, relisted } from '#/fixtures';
+import { Fixtures } from '#/fixtures';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -31,12 +31,11 @@ const linked = Effect.fnUntraced(function* (silent: readonly Stream.Stream<reado
         disconnect: () => Effect.void,
     };
     const proxy = Upstream.serve(Array.append(silent, Upstream.fromPeers(Stream.concat(Stream.succeed([peer]), Stream.never), { label: Struct.get('key'), events: ({ client: rpc }) => rpc.events() })), { route: (peers) => Effect.succeed(Array.headNonEmpty(peers)) }).pipe(Layer.effectDiscard);
-    const { client: mcp } = yield* connected(proxy);
-    const offers = (name: string) => relisted(mcp, names(mcp), Array.contains(name));
+    const { client: mcp } = yield* Fixtures.connected(proxy);
+    const offers = (name: string) => Fixtures.relisted(mcp, Fixtures.names(mcp), Array.contains(name));
     yield* offers('unique');
-    const [issued] = lines(yield* mcp.callTool({ name: 'test_simple_text', arguments: {} }));
-    const handle = yield* Effect.fromNullishOr(issued?.match(/^handle: (?<id>\S+)$/u)?.groups?.['id']);
-    return { client: mcp, handle, offers };
+    const [line] = Fixtures.lines(yield* mcp.callTool({ name: 'test_simple_text', arguments: {} }));
+    return { client: mcp, handle: yield* Effect.fromOption(Fixtures.issued(line)), offers };
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -47,7 +46,7 @@ describe('linked plugin', () => {
         Effect.fnUntraced(function* () {
             const { client, handle } = yield* linked();
             const refused = yield* client.callTool({ name: 'unique', arguments: { handle, extra: 'kept' } });
-            assert.deepStrictEqual([refused.isError, lines(refused)], [true, ['extra: not a parameter, takes none']]);
+            assert.deepStrictEqual([refused.isError, Fixtures.lines(refused)], [true, ['Expected never', '  at ["extra"]']]);
         }, Effect.scoped),
     );
 

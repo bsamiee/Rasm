@@ -1,5 +1,5 @@
 import { layerAead, layerSecureRandom } from '@effect/platform-node/NodeCrypto';
-import { layer as fileSystem } from '@effect/platform-node/NodeFileSystem';
+import { layer } from '@effect/platform-node/NodeFileSystem';
 import { Resource } from '@rasm/mcp/resource';
 import { Server } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/tool-call';
@@ -17,19 +17,12 @@ interface Message {
     readonly method?: string;
     readonly params?: Record.ReadonlyRecord<string, unknown>;
 }
-interface Sent {
-    readonly method?: string;
-    readonly headers?: Record.ReadonlyRecord<string, string>;
-}
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==';
 const TEXT = 'This is a simple text response for testing.';
 const MIXED = { text: 'Multiple content types test:', uri: 'test://mixed-content-resource', json: '{"test":"data","value":123}' } as const;
-const STATIC = 'This is the content of the static text resource.';
-const EMBEDDED = 'This is an embedded resource content.';
-const FAILURE = 'This tool intentionally returns an error for testing';
 const STEPS = [0, 50, 100] as const;
 const IDS = ['beta', 'opal', 'alpha'] as const;
 const STATE = 'asked once';
@@ -56,7 +49,8 @@ const Valued = Schema.Struct({ value: Schema.String });
 const Echoing = Schema.Struct({ echoed: Schema.String });
 const Lined = Schema.Struct({ type: Schema.Literal('text'), text: Schema.String });
 const Block = Schema.Struct({ type: Schema.String, text: Schema.optionalKey(Schema.String) });
-const Called = Schema.Struct({ result: Schema.Struct({ content: Schema.Array(Block), isError: Schema.optionalKey(Schema.Boolean), structuredContent: Schema.optionalKey(Schema.Unknown) }) });
+const Called = Schema.Struct({ result: Schema.Struct({ content: Schema.Array(Block), isError: Schema.optionalKey(Schema.Boolean), structuredContent: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)) }) });
+const Issued = Schema.fromJsonString(Schema.Struct({ handle: Schema.String.check(Schema.isUUID(7)) }));
 const Tools = Toolkit.make(
     Tool.make('echo', { description: 'Echoes its value', parameters: Valued, success: Echoing }),
     Tool.make('secret', { description: 'Refused by the filter', success: Schema.String }),
@@ -86,7 +80,7 @@ class Probe extends Context.Service<Probe>()('@rasm/test-mcp/fixtures/Probe', {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const served = ({ calls }: Probe['Service']) => {
+const app = ({ calls, watched, versions }: Probe['Service']) => {
     const called = <A, E, R>(name: string, answer: Effect.Effect<A, E, R>) => calls.pipe(Ref.update(Array.append(name)), Effect.andThen(answer));
     const image = McpSchema.ImageContent.make({ data: Uint8Array.fromBase64(PNG), mimeType: 'image/png' });
     const added = (name: string, blocks: readonly McpSchema.ContentBlock[]) =>
@@ -94,45 +88,51 @@ const served = ({ calls }: Probe['Service']) => {
             name,
             ToolCall.use(({ add }) => Effect.forEach(blocks, add, { discard: true })),
         );
-    return Served.toLayer({
-        test_simple_text: () => called('test_simple_text', Effect.succeed(TEXT)),
-        test_value: ({ value }) => called('test_value', Effect.succeed(value)),
-        test_image_content: () => added('test_image_content', [image]),
-        test_embedded_resource: () => added('test_embedded_resource', [McpSchema.EmbeddedResource.make({ resource: McpSchema.TextResourceContents.make({ uri: 'test://embedded-resource', mimeType: 'text/plain', text: EMBEDDED }) })]),
-        test_multiple_content_types: () => added('test_multiple_content_types', [McpSchema.TextContent.make({ text: MIXED.text }), image, McpSchema.EmbeddedResource.make({ resource: McpSchema.TextResourceContents.make({ uri: MIXED.uri, mimeType: 'application/json', text: MIXED.json }) })]),
-        test_structured: () => called('test_structured', Effect.succeed({ temperature: 22.5, conditions: 'Partly cloudy' })),
-        test_error_handling: () => called('test_error_handling', Effect.fail(new Cause.IllegalArgumentError(FAILURE))),
-        test_hidden: () => called('test_hidden', Effect.succeed(TEXT)),
-        test_tool_with_progress: () =>
-            called(
-                'test_tool_with_progress',
-                Stream.fromIterable(STEPS).pipe(
-                    ToolCall.progress((progress) => ({ progress, total: 100 })),
-                    Stream.runDrain,
-                    Effect.as('done'),
-                ),
+    return Server.toolkit(Served).pipe(
+        Layer.provide(
+            Served.toLayer({
+                test_simple_text: () => called('test_simple_text', Effect.succeed(TEXT)),
+                test_value: ({ value }) => called('test_value', Effect.succeed(value)),
+                test_image_content: () => added('test_image_content', [image]),
+                test_embedded_resource: () => added('test_embedded_resource', [McpSchema.EmbeddedResource.make({ resource: McpSchema.TextResourceContents.make({ uri: 'test://embedded-resource', mimeType: 'text/plain', text: 'This is an embedded resource content.' }) })]),
+                test_multiple_content_types: () => added('test_multiple_content_types', [McpSchema.TextContent.make({ text: MIXED.text }), image, McpSchema.EmbeddedResource.make({ resource: McpSchema.TextResourceContents.make({ uri: MIXED.uri, mimeType: 'application/json', text: MIXED.json }) })]),
+                test_structured: () => called('test_structured', Effect.succeed({ temperature: 22.5, conditions: 'Partly cloudy' })),
+                test_error_handling: () => called('test_error_handling', Effect.fail(new Cause.IllegalArgumentError('This tool intentionally returns an error for testing'))),
+                test_hidden: () => called('test_hidden', Effect.succeed(TEXT)),
+                test_tool_with_progress: () =>
+                    called(
+                        'test_tool_with_progress',
+                        Stream.fromIterable(STEPS).pipe(
+                            ToolCall.progress((progress) => ({ progress, total: 100 })),
+                            Stream.runDrain,
+                            Effect.as('done'),
+                        ),
+                    ),
+                test_input: Effect.fnUntraced(function* () {
+                    const [{ requestState }, { input }] = yield* Effect.all([McpSchema.McpRequestContext, ToolCall]);
+                    return yield* called('test_input', UndefinedOr.match(requestState, { onUndefined: () => input(McpSchema.InputRequired.make({ requestState: STATE })), onDefined: Effect.succeed }));
+                }),
+            }),
+        ),
+        Layer.merge(
+            Layer.effectDiscard(
+                Effect.gen(function* () {
+                    yield* Resource.register({ name: 'static-text', description: 'A static text resource for testing', mimeType: 'text/plain', schema: Schema.String, changes: Stream.empty, content: Effect.succeed('This is the content of the static text resource.') });
+                    yield* Resource.register({ name: 'static-binary', description: 'A static binary resource for testing', mimeType: 'image/png', schema: Schema.Uint8Array, changes: Stream.empty, content: Effect.succeed(Uint8Array.fromBase64(PNG)) });
+                    yield* Resource.register({ name: 'watched-resource', description: 'A resource whose value changes', mimeType: 'text/plain', schema: Schema.String, changes: SubscriptionRef.changes(watched), content: SubscriptionRef.get(watched) });
+                    yield* Resource.register`template/${McpSchema.param('id', Schema.String)}/data`({
+                        name: 'template',
+                        description: 'A resource template with one variable',
+                        schema: Templated,
+                        changes: SubscriptionRef.changes(versions),
+                        completion: { id: () => Effect.succeed([...IDS]) },
+                        content: (_, id) => SubscriptionRef.get(versions).pipe(Effect.map((held) => ({ id, templateTest: true as const, data: `Data for ID: ${id}`, version: held[id] ?? 0 }))),
+                    });
+                }),
             ),
-        test_input: Effect.fnUntraced(function* () {
-            const [{ requestState }, { input }] = yield* Effect.all([McpSchema.McpRequestContext, ToolCall]);
-            return yield* called('test_input', UndefinedOr.match(requestState, { onUndefined: () => input(McpSchema.InputRequired.make({ requestState: STATE })), onDefined: Effect.succeed }));
-        }),
-    });
+        ),
+    );
 };
-const registered = Effect.fnUntraced(function* ({ watched, versions }: Probe['Service']) {
-    yield* Resource.register({ name: 'static-text', description: 'A static text resource for testing', mimeType: 'text/plain', schema: Schema.String, changes: Stream.empty, content: Effect.succeed(STATIC) });
-    yield* Resource.register({ name: 'static-binary', description: 'A static binary resource for testing', mimeType: 'image/png', schema: Schema.Uint8Array, changes: Stream.empty, content: Effect.succeed(Uint8Array.fromBase64(PNG)) });
-    yield* Resource.register({ name: 'watched-resource', description: 'A resource whose value changes', mimeType: 'text/plain', schema: Schema.String, changes: SubscriptionRef.changes(watched), content: SubscriptionRef.get(watched) });
-    yield* Resource.register`template/${McpSchema.param('id', Schema.String)}/data`({
-        name: 'template',
-        description: 'A resource template with one variable',
-        schema: Templated,
-        changes: SubscriptionRef.changes(versions),
-        completion: { id: () => Effect.succeed([...IDS]) },
-        content: (_, id) => SubscriptionRef.get(versions).pipe(Effect.map((held) => ({ id, templateTest: true as const, data: `Data for ID: ${id}`, version: held[id] ?? 0 }))),
-    });
-});
-
-const app = (probe: Probe['Service']) => Server.toolkit(Served).pipe(Layer.provide(served(probe)), Layer.merge(Layer.effectDiscard(registered(probe))));
 
 const registrations = Layer.mergeAll(
     McpServer.toolkit(Tools).pipe(Layer.provide(Tools.toLayer({ echo: ({ value }) => Effect.succeed({ echoed: value }), secret: () => Effect.succeed('secret'), test_simple_text: () => Effect.succeed('upstream') }))),
@@ -174,27 +174,31 @@ const messages = Effect.fnUntraced(function* (response: Response) {
 });
 
 const opened = Effect.fnUntraced(function* (protocol: McpProtocol.ProtocolAdapter) {
-    const { probe, layer } = yield* hosted('192.0.2.10:7000');
-    const { handler, dispose } = HttpRouter.toWebHandler(layer, { disableLogger: true });
+    const hosting = yield* hosted('192.0.2.10:7000');
+    const { handler, dispose } = HttpRouter.toWebHandler(hosting.layer, { disableLogger: true });
     yield* Effect.addFinalizer(() => Effect.promise(dispose));
     const stateless = Predicate.isTagged(protocol.runtime, 'Stateless');
-    const post = (body: unknown, { method = 'POST', headers = {} }: Sent = {}) =>
+    const post = (body: unknown, { method = 'POST', headers = {} }: { readonly method?: string; readonly headers?: Record.ReadonlyRecord<string, string> } = {}) =>
         Effect.orDie(Schema.encodeUnknownEffect(Json)(body)).pipe(Effect.flatMap((text) => Effect.promise(() => handler(new Request(ENDPOINT, { method, headers: { accept: 'application/json, text/event-stream', 'content-type': 'application/json', ...headers }, body: text })))));
-    const enveloped = ({ method, params = {}, ...rest }: Message & { readonly method: string }) => {
-        const meta = Option.getOrUndefined(Schema.decodeUnknownOption(Meta)(params))?._meta;
-        const named = Record.get(ROUTED, method).pipe(
-            Option.flatMap((key) => Record.get(params, key)),
-            Option.filter(Predicate.isString),
-            Option.map((target) => ({ 'Mcp-Name': target })),
-        );
-        return {
-            body: { ...rest, method, params: { ...params, _meta: { ...meta, 'io.modelcontextprotocol/protocolVersion': protocol.protocolVersion, 'io.modelcontextprotocol/clientCapabilities': {}, 'io.modelcontextprotocol/clientInfo': CLIENT } } },
-            headers: { 'MCP-Protocol-Version': protocol.protocolVersion, 'Mcp-Method': method, ...Option.getOrUndefined(named) },
-        };
-    };
     const send = (held: Record.ReadonlyRecord<string, string>, { method, ...rest }: Message) => {
-        const { body, headers } = stateless && method !== undefined ? enveloped({ ...rest, method }) : { body: { ...rest, ...(method === undefined ? {} : { method }) }, headers: held };
-        return post(body, { headers });
+        const params = rest.params ?? {};
+        return stateless && method !== undefined
+            ? post(
+                  { ...rest, method, params: { ...params, _meta: { ...Option.getOrUndefined(Schema.decodeUnknownOption(Meta)(params))?._meta, 'io.modelcontextprotocol/protocolVersion': protocol.protocolVersion, 'io.modelcontextprotocol/clientCapabilities': {}, 'io.modelcontextprotocol/clientInfo': CLIENT } } },
+                  {
+                      headers: {
+                          'MCP-Protocol-Version': protocol.protocolVersion,
+                          'Mcp-Method': method,
+                          ...Record.get(ROUTED, method).pipe(
+                              Option.flatMap((key) => Record.get(params, key)),
+                              Option.filter(Predicate.isString),
+                              Option.map((target) => ({ 'Mcp-Name': target })),
+                              Option.getOrUndefined,
+                          ),
+                      },
+                  },
+              )
+            : post({ ...rest, ...(method === undefined ? {} : { method }) }, { headers: held });
     };
     const initialize = post({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: protocol.protocolVersion, capabilities: {}, clientInfo: CLIENT } });
     const handshake = Effect.gen(function* () {
@@ -207,8 +211,18 @@ const opened = Effect.fnUntraced(function* (protocol: McpProtocol.ProtocolAdapte
     const call = (method: string, params: Record.ReadonlyRecord<string, unknown> = {}, id: string | number = 'request') => Effect.flatMap(send(held, { jsonrpc: '2.0', id, method, params }), messages);
     const answer = (method: string, params?: Record.ReadonlyRecord<string, unknown>, id?: string | number) => Effect.flatMap(call(method, params, id), (all) => Effect.fromNullishOr(all.at(-1)));
     const tool = (name: string, given: Record.ReadonlyRecord<string, unknown> = {}, extra: Record.ReadonlyRecord<string, unknown> = {}) => answer('tools/call', { name, arguments: given, ...extra });
-    const request = (path: string, init?: RequestInit) => Effect.promise(() => handler(new Request(new URL(path, ENDPOINT), init)));
-    return { probe, post, request, messages, initialize, send: (message: Message) => send(held, message), call, answer, tool, called: (name: string, given?: Record.ReadonlyRecord<string, unknown>) => tool(name, given).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Called)), Effect.map(Struct.get('result'))) };
+    return {
+        probe: hosting.probe,
+        post,
+        request: (path: string, init?: RequestInit) => Effect.promise(() => handler(new Request(new URL(path, ENDPOINT), init))),
+        messages,
+        initialize,
+        send: (message: Message) => send(held, message),
+        call,
+        answer,
+        tool,
+        called: (name: string, given?: Record.ReadonlyRecord<string, unknown>) => tool(name, given).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Called)), Effect.map(Struct.get('result'))),
+    };
 });
 
 const names = (client: McpTest.Client) => Effect.map(client.listTools(), ({ tools }) => Array.map(tools, Struct.get('name')));
@@ -221,27 +235,29 @@ const relisted = <A, E>(client: McpTest.Client, read: Effect.Effect<A, E>, done:
         Effect.timeoutOrElse({ duration: SETTLED, orElse: () => Effect.fail(new Cause.UnknownError(undefined, `no list change brings the awaited list after ${Duration.format(SETTLED)}`)) }),
     );
 const lines = ({ content }: { readonly content: readonly unknown[] }) => Array.flatMap(Array.getSomes(Array.map(content, (block) => Schema.decodeUnknownOption(Lined)(block))), ({ text }) => text.split('\n'));
+const issued = (line: string | undefined) => Schema.decodeUnknownOption(Issued)(line).pipe(Option.map(Struct.get('handle')));
 
 const connected = Effect.fnUntraced(function* <E, R>(beside: Layer.Layer<never, E, R>) {
     const [probe, scheme] = yield* Effect.all([Probe.make, Server.scheme(MANIFEST.name)]);
-    const client = yield* McpTest.makeClient(Layer.provide(Layer.mergeAll(app(probe), beside), Server.layer({ ...SETTINGS, scheme }).pipe(Layer.provide([layerAead, layerSecureRandom, fileSystem]), Layer.orDie)), { protocols: [McpProtocol.v2025_11_25] });
+    const client = yield* McpTest.makeClient(Layer.provide(Layer.mergeAll(app(probe), beside), Server.layer({ ...SETTINGS, scheme }).pipe(Layer.provide([layerAead, layerSecureRandom, layer]), Layer.orDie)), { protocols: [McpProtocol.v2025_11_25] });
     return { probe, client };
 });
 
 const proxied = Effect.fnUntraced(function* (protocol: McpProtocol.ProtocolAdapter, { presence = Stream.succeed(true), filters = { tools: { deny: ['secret'] } } }: { readonly presence?: Stream.Stream<boolean>; readonly filters?: Parameters<typeof Upstream.fromHttp>[0]['filters'] } = {}) {
     const [token, rejected] = [MutableRef.make('first'), MutableRef.make(0)];
     const handler = MutableRef.make((yield* upstream(protocol, token, rejected)).handler);
-    const fetch: typeof globalThis.fetch = (input, init) => MutableRef.get(handler)(new Request(input, init));
     const proxy = Layer.effectDiscard(
         Upstream.serve([Upstream.fromHttp({ peer: PEER, key: PEER_LABEL, label: PEER_LABEL, endpoint: Effect.sync(() => ({ url: UPSTREAM, headers: { authorization: `Bearer ${MutableRef.get(token)}` } })), refresh: Duration.infinity, filters, presence })], {
             route: (peers) => Effect.succeed(Array.headNonEmpty(peers)),
         }),
-    ).pipe(Layer.provide([FetchHttpClient.layer, Layer.succeed(FetchHttpClient.Fetch, fetch), layerSecureRandom]));
+    ).pipe(Layer.provide([FetchHttpClient.layer, Layer.succeed(FetchHttpClient.Fetch, (input, init) => MutableRef.get(handler)(new Request(input, init))), layerSecureRandom]));
     const { client } = yield* connected(proxy);
     yield* relisted(client, client.listResources(), ({ resources }) => resources.some(({ uri }) => uri === 'upstream://note'));
     return { client, token, rejected, restart: Effect.map(upstream(protocol, token, rejected), ({ handler: next }) => MutableRef.set(handler, next)) };
 });
 
+const Fixtures = { Called, connected, hosted, INSTRUCTIONS, issued, lines, names, opened, PEER, PEER_LABEL, proxied, relisted, SETTLED, STATE, TEXT };
+
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Called, connected, hosted, INSTRUCTIONS, lines, names, opened, PEER, PEER_LABEL, proxied, relisted, SETTLED, STATE, TEXT };
+export { Fixtures };

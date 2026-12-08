@@ -4,7 +4,6 @@ import { Server } from '#/server';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Descriptor = Omit<typeof McpServer.registerResource extends { (options: infer Options): unknown; (...template: never): unknown } ? Options : never, 'uri' | 'content'>;
 type Params<Schemas extends readonly Schema.Constraint[]> = {
     readonly [K in keyof McpServer.ResourceCompletions<Schemas>]: McpServer.ResourceCompletions<Schemas>[K] extends (...args: never) => Effect.Effect<readonly (infer Value)[], infer _E, infer _R> ? Value : never;
 };
@@ -12,7 +11,7 @@ interface Entry<A> {
     readonly read: Effect.Effect<A, Error>;
     readonly value: A;
 }
-type ResourceOptions<A, R> = Descriptor & {
+type ResourceOptions<A, R> = Omit<typeof McpServer.registerResource extends { (options: infer Options): unknown; (...template: never): unknown } ? Options : never, 'uri' | 'content'> & {
     readonly schema: Schema.Codec<A, unknown>;
     readonly changes: Stream.Stream<unknown, never, R>;
 };
@@ -23,7 +22,6 @@ type TemplateOptions<Schemas extends readonly Schema.Codec<unknown, unknown>[], 
     readonly completion?: { readonly [K in keyof Params<Schemas>]?: (input: string, given: Partial<Params<Schemas>>) => Effect.Effect<Params<Schemas>[K][], Error, R> } | undefined;
     readonly content: (uri: string, ...params: { readonly [K in keyof Schemas]: Schemas[K]['Type'] }) => Effect.Effect<A, E, R>;
 };
-type TemplateEffect<Schemas extends readonly Schema.Codec<unknown, unknown>[], R> = Effect.Effect<void, never, McpServer.McpServer | Server | Scope.Scope | R | McpServer.ResourceTemplateRequirements<[...Schemas], never, Record<never, never>>>;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -58,11 +56,17 @@ const track = Effect.fnUntraced(function* <A, R>({ schema, changes, uri, mimeTyp
     const record = <E extends Error>(at: string, read: Effect.Effect<A, E>) =>
         read.pipe(
             Effect.tap((value) => SubscriptionRef.update(store, HashMap.set<string, Entry<A>>(at, { read, value }))),
-            Effect.tapError((error) => (Cause.isNoSuchElementError(error) ? SubscriptionRef.update(store, HashMap.remove(at)) : Effect.void)),
+            Effect.tapError((error) => store.pipe(SubscriptionRef.update(HashMap.remove(at)), Effect.when(Effect.succeed(Cause.isNoSuchElementError(error))))),
         );
     yield* changes.pipe(
         Stream.mapEffect(() => SubscriptionRef.get(store)),
-        Stream.tap((entries) => (uri === undefined || HashMap.has(entries, uri) ? Effect.void : notify(uri))),
+        Stream.tap((entries) =>
+            Option.fromUndefinedOr(uri).pipe(
+                Option.filter((at) => !HashMap.has(entries, at)),
+                Option.map(notify),
+                Effect.transposeOption,
+            ),
+        ),
         Stream.flattenIterable,
         Stream.mapEffect(([at, { read }]) => record(at, read).pipe(Effect.catchNoSuchElement, Effect.ignoreCause({ log: 'Error' })), { concurrency: 'unbounded' }),
         Stream.runDrain,
@@ -86,14 +90,16 @@ const registerTemplate = <const Schemas extends readonly Schema.Codec<unknown, u
         const [server, tracker] = yield* Effect.all([Server, track({ ...descriptor, schema, changes })]);
         const prefixUri = Array.map((part: string, index: number) => (index === 0 ? server.uri(part) : part));
         const decoders = Record.fromEntries(Array.map(schemas, (each, index) => Tuple.make(McpSchema.isParam(each) ? each.name : `param${index}`, Schema.decodeUnknownOption(Schema.toCodecStringTree(each)))));
-        const wrapCompletion = (complete: ((input: string, given: Partial<Params<Schemas>>) => Effect.Effect<Params<Schemas>[keyof Params<Schemas>][], Error, R>) | undefined) => (input: string, context: (typeof McpSchema.Complete.payloadSchema.Type)['context']) =>
-            complete === undefined ? Effect.succeed([]) : tracker.provide(complete(input, decodeCompletionContext<Schemas>(decoders, context)));
         yield* McpServer.registerResource(
             Object.assign(prefixUri(path), { raw: prefixUri(path.raw) }),
             ...schemas,
         )({
             ...tracker.descriptor,
-            completion: Record.map({ ...completion }, wrapCompletion),
+            completion: Record.map(
+                { ...completion },
+                (complete: ((input: string, given: Partial<Params<Schemas>>) => Effect.Effect<Params<Schemas>[keyof Params<Schemas>][], Error, R>) | undefined) => (input: string, context: (typeof McpSchema.Complete.payloadSchema.Type)['context']) =>
+                    complete === undefined ? Effect.succeed([]) : tracker.provide(complete(input, decodeCompletionContext<Schemas>(decoders, context))),
+            ),
             content: (at, ...params) => tracker.read(at, content(at, ...params)),
         });
     });
@@ -101,7 +107,10 @@ const registerTemplate = <const Schemas extends readonly Schema.Codec<unknown, u
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 function register<A, E extends Error, R>(options: StaticOptions<A, E, R>): Effect.Effect<void, never, McpServer.McpServer | Server | Scope.Scope | R>;
-function register<const Schemas extends readonly Schema.Codec<unknown, unknown>[]>(path: TemplateStringsArray, ...schemas: Schemas): <A, E extends Error, R>(options: TemplateOptions<Schemas, A, E, R>) => TemplateEffect<Schemas, R>;
+function register<const Schemas extends readonly Schema.Codec<unknown, unknown>[]>(
+    path: TemplateStringsArray,
+    ...schemas: Schemas
+): <A, E extends Error, R>(options: TemplateOptions<Schemas, A, E, R>) => Effect.Effect<void, never, McpServer.McpServer | Server | Scope.Scope | R | McpServer.ResourceTemplateRequirements<[...Schemas], never, Record<never, never>>>;
 function register<A, E extends Error, R, const Schemas extends readonly Schema.Codec<unknown, unknown>[]>(first: StaticOptions<A, E, R> | TemplateStringsArray, ...schemas: Schemas) {
     return 'raw' in first ? registerTemplate(first, schemas) : registerStatic(first);
 }

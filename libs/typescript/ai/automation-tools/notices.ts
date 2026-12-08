@@ -36,7 +36,7 @@ const WINDOWED = Schema.is(Element.cases.container.fields.kind.pick(['window', '
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const notify = (push: boolean, lines: readonly Report['rows'][number][], { key, ...rest }: { readonly key?: string; readonly row?: ReturnType<typeof Server.RowChange.Shown | typeof Server.RowChange.Cleared>; readonly state?: Context.Context<never> } = {}) =>
-    Option.some({ ...rest, ...(Array.isReadonlyArrayNonEmpty(lines) ? { notice: { text: new Report({ rows: lines }).render(), push, ...UndefinedOr.match(key, { onUndefined: () => ({}), onDefined: (held) => ({ key: held }) }) } } : {}) });
+    Option.some({ ...rest, ...(Array.isReadonlyArrayNonEmpty(lines) ? { notice: { event: new Report({ rows: lines }).render(), push, ...UndefinedOr.match(key, { onUndefined: () => ({}), onDefined: (held) => ({ key: held }) }) } } : {}) });
 const observe = (tracked: TrackedInstances, { changed, targets }: Pick<NoticeInput, 'changed' | 'targets'>): readonly [TrackedInstances, readonly NoticeInput[]] => {
     const write = (held: TrackedInstances, instance: Instance['instance'], change: (each: HashMap.HashMap.Value<TrackedInstances>) => HashMap.HashMap.Value<TrackedInstances>) =>
         HashMap.modifyAt(held, instance, (found) => Option.some(change(Option.getOrElse(found, () => ({ name: Option.none(), url: Option.none(), unresponsive: Option.none(), secure: [] })))));

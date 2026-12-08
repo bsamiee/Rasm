@@ -2,7 +2,7 @@ import { Engine } from '@rasm/claude-harness/engine';
 import { mount } from '@rasm/claude-harness/mount';
 import { HandlesApi } from '@rasm/mcp/handles';
 import type { On, ToolMcpServer } from 'claude-code';
-import { Array, Context, Data, Duration, Effect, Equal, FiberMap, Function, HashMap, HashSet, Layer, Match, Option, Predicate, Record, Ref, Result, Schema, Stream, Struct, SynchronizedRef } from 'effect';
+import { Array, Context, Data, Duration, Effect, Equal, FiberMap, Formatter, Function, HashMap, HashSet, Layer, Match, Option, Predicate, Record, Ref, Result, Schema, Stream, Struct, SynchronizedRef } from 'effect';
 import { HttpClient, HttpClientRequest, HttpStatus } from 'effect/http';
 import { HttpApiClient } from 'effect/http-api';
 import { Host, NetAddress } from 'effect/net';
@@ -59,7 +59,7 @@ class Bindings extends Context.Service<Bindings>()('@rasm/risman/hooks/register/
                             const busy = yield* engine.isRunning(agent);
                             yield* Array.last(answer.notices).pipe(
                                 Option.filter(() => busy || answer.notices.some(Struct.get('wake'))),
-                                Option.map(({ sequence }) => engine.deliver(Engine.Delivery.Message({ agent, text: Array.map(answer.notices, Struct.get('text')).join('\n') })).pipe(Effect.andThen(Ref.set(follower.after, sequence)))),
+                                Option.map(({ sequence }) => engine.deliver(Engine.Delivery.Message({ agent, text: Array.map(answer.notices, ({ event }) => Formatter.formatJson(event)).join('\n') })).pipe(Effect.andThen(Ref.set(follower.after, sequence)))),
                                 Effect.transposeOption,
                             );
                             return answer.rows.revision;

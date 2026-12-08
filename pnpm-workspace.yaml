@@ -213,7 +213,6 @@ catalog:
     '@effect/ai-openrouter': 4.2.1
     '@effect/ai-typesafe': 4.2.1
     '@modelcontextprotocol/ext-apps': 2.1.0 # MCP application protocol and browser client
-    '@toon-format/toon': 4.4.0 # Token-Oriented Object Notation of tool results an agent reads
 
     # --- [USER_INTERFACE]
 
