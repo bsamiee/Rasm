@@ -48,20 +48,21 @@ Runtime behavior:
 
 `@rasm/web-hosting` integrates `effect/http`, `effect/http-api`, and `effect/ui/html` across Node and Cloudflare Workers:
 
-| [INDEX] | [SUBPATH]             | [ROLE]                                                                                                             |
-| :-----: | :-------------------- | :----------------------------------------------------------------------------------------------------------------- |
-|  [01]   | `./server`            | Conditional export: `./cloudflare/serve.ts` on `workerd`, `./node/serve.ts` on Node                                |
-|  [02]   | `./mount`             | `Mount.make` composes app routes, probes, and `ResponsePolicy` middleware; `Mount.untraced` leaves routes untraced |
-|  [03]   | `./html/renderer`     | `Renderer` over `HtmlServer.renderToHtml` + `HtmlServer.document` with nonce replacement                           |
-|  [04]   | `./html/hydrate`      | `hydrate` reads the `#state` script and props, then runs `HtmlHydrate.hydrateEffect`                               |
-|  [05]   | `./auth/identity`     | `Identity.provide` composes identity, session middleware, and sign-in routes for declared access                   |
-|  [06]   | `./auth/current-user` | `CurrentUser` service, its `User` schema, and the `RequireSignedIn`/`RequireAllowed` middleware                    |
-|  [07]   | `./auth/session`      | Visitor-safe `Session.State`, `ReturnTo`, `paths`, and `signIn` link, importing `effect` `Schema` alone            |
-|  [08]   | `./cloudflare/worker` | `Worker.make` Worker handler over one isolate `Layer` graph; `Worker` is the invocation's `ExecutionContext`       |
-|  [09]   | `./cloudflare/kv`     | `WorkersKv.layer` provides `KeyValueStore` over a Workers KV namespace                                             |
-|  [10]   | `./vite/node`         | Vite Node server build plugin adding `'production'` resolve condition                                              |
-|  [11]   | `./vite/site-assets`  | Generates light/dark favicons and `theme-color` meta tags from the roles of a site's `ColorScheme`                 |
+| [INDEX] | [SUBPATH]             | [ROLE]                                                                                                          |
+| :-----: | :-------------------- | :-------------------------------------------------------------------------------------------------------------- |
+|  [01]   | `./server`            | Conditional export: `./cloudflare/serve.ts` on `workerd`, `./node/serve.ts` on Node                             |
+|  [02]   | `./mount`             | `Mount.make` composes app routes, probes, and `ResponsePolicy` middleware; `Mount.untraced` skips route tracing |
+|  [03]   | `./html/renderer`     | `Renderer` over `HtmlServer.renderToHtml` + `HtmlServer.document` with nonce replacement                        |
+|  [04]   | `./html/hydrate`      | `hydrate` reads the `#state` script and props, then runs `HtmlHydrate.hydrateEffect`                            |
+|  [05]   | `./auth/identity`     | `Identity.provide` composes identity, session middleware, and sign-in routes for declared access                |
+|  [06]   | `./auth/current-user` | `CurrentUser` service, its `User` schema, and the `RequireSignedIn`/`RequireAllowed` middleware                 |
+|  [07]   | `./auth/session`      | Visitor-safe `Session.State`, `ReturnTo`, `paths`, and `signIn` link, importing `effect` `Schema` alone         |
+|  [08]   | `./cloudflare/worker` | `Worker.make` Worker handler over one isolate `Layer` graph; `Worker` is the invocation's `ExecutionContext`    |
+|  [09]   | `./cloudflare/kv`     | `WorkersKv.layer` provides `KeyValueStore` over a Workers KV namespace                                          |
+|  [10]   | `./vite/node`         | Vite Node server build plugin adding `'production'` resolve condition                                           |
+|  [11]   | `./vite/site-assets`  | Generates light/dark favicons and `theme-color` meta tags from the roles of a site's `ColorScheme`              |
 
 Server entry contract:
 - Both `node/serve.ts` and `cloudflare/serve.ts` statically import `Renderer` from `#/html/renderer`
 - `serve(...)` mounts every server through `Mount.make` and provides `Renderer.fromFileSystem` or `Renderer.fromFetcher`
+- `Mount.make` answers a route failing with `HostingError` by the Problem response its reason maps to, reporting the error at its severity

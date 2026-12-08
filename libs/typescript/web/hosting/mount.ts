@@ -1,7 +1,8 @@
 import type { Engine } from '@rasm/database/engine';
 import { ResponsePolicy } from '@rasm/http/policy/response';
+import { Problem } from '@rasm/http/problem';
 import type { ObjectStorage } from '@rasm/object-storage/storage';
-import { Config, Context, type Duration, Effect, Layer, Option, Predicate, Record, Ref, Schema, type Scope, Struct } from 'effect';
+import { Cause, Config, Context, type Duration, Effect, ErrorReporter, Filter, Layer, Option, Predicate, Record, Ref, Schema, type Scope, Struct } from 'effect';
 import { Aead, Cipher, Digest, Kdf, KeyAgreement, KeyWrap, Mac, SecureRandom, Signature } from 'effect/crypto';
 import { FindMyWay, type HttpClient, HttpMiddleware, HttpRouter, type HttpServer, HttpServerResponse, HttpStatus } from 'effect/http';
 import type { KeyValueStore } from 'effect/persistence';
@@ -97,6 +98,7 @@ class Mount extends Context.Service<Mount, { readonly waitUntil: <A, E>(effect: 
             const probe = (options.readiness ?? Effect.void).pipe(Effect.tapError(Effect.logWarning), Effect.match({ onFailure: () => serviceUnavailable, onSuccess: () => noContent }));
             const hosted = Layer.mergeAll(
                 Mount.untraced(HttpRouter.addAll([HttpRouter.route('GET', WebApp.probes.liveness, noContent), HttpRouter.route('GET', WebApp.probes.readiness, Ref.get(draining).pipe(Effect.flatMap((closing) => (closing ? Effect.succeed(serviceUnavailable) : probe))))]).pipe(Layer.provide(HttpRouter.disableLogger))),
+                Mount.#problems,
                 options.responses === false ? Layer.empty : HttpRouter.middleware((options.responses ?? ResponsePolicy.make({})).middleware(), { global: true }),
             );
             return {
@@ -153,6 +155,19 @@ class Mount extends Context.Service<Mount, { readonly waitUntil: <A, E>(effect: 
                 ),
             };
         };
+
+    // --- [PROBLEMS]
+
+    static readonly #statuses = {
+        Unavailable: 'ServiceUnavailable',
+        Unconfigured: 'ServiceUnavailable',
+        Missing: 'InternalServerError',
+        Invalid: 'InternalServerError',
+        Unsupported: 'InternalServerError',
+        Failed: 'InternalServerError',
+    } as const satisfies Record<HostingError['reason']['_tag'], HttpStatus.Literal>;
+
+    static readonly #problems = HttpRouter.middleware((effect) => Effect.catchCauseFilter(effect, Filter.composePassthrough(Cause.findError, Filter.instanceOf(HostingError)), (error, cause) => ErrorReporter.report(cause).pipe(Effect.as(Problem.blank(Mount.#statuses[error.reason._tag])))), { global: true });
 
     // --- [ROUTES]
 

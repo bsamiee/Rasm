@@ -1,6 +1,7 @@
-import { Cause, Effect, Option, Predicate, Schema } from 'effect';
+import { Effect, Function, Option, Predicate, Schema } from 'effect';
 import type { Component, View } from 'effect/ui';
 import { type BrowserHost, HtmlHydrate } from 'effect/ui/html';
+import { HostingError } from '#/errors';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -22,9 +23,10 @@ const hydrate = Effect.fn('hydrate')(function* <Name extends string, Props, EPro
         readonly mount?: Omit<BrowserHost.MountOptions<V, RF, Events>, 'key'> | undefined;
     } = {},
 ) {
+    const stateNode = `#${stateId}`;
     const [root, state] = yield* Effect.all([
-        Predicate.isString(container) ? Effect.suspend(() => Effect.fromOption(Option.fromNullishOr(document.querySelector(container)), () => new Cause.NoSuchElementError(container))) : Effect.succeed(container),
-        Effect.suspend(() => Effect.fromOption(Option.fromNullishOr(document.getElementById(stateId)?.textContent), () => new Cause.NoSuchElementError(`#${stateId}`))).pipe(Effect.flatMap(Schema.decodeEffect(StateSchema))),
+        Predicate.isString(container) ? Effect.suspend(() => Effect.fromOption(Option.fromNullishOr(document.querySelector(container)), HostingError.of({ _tag: 'Missing' }, container))) : Effect.succeed(container),
+        Effect.suspend(() => Effect.fromOption(Option.fromNullishOr(document.getElementById(stateId)?.textContent), HostingError.of({ _tag: 'Missing' }, stateNode))).pipe(Effect.flatMap(Function.flow(Schema.decodeEffect(StateSchema), Effect.mapError(HostingError.of({ _tag: 'Invalid' }, stateNode))))),
     ]);
     const resolved: Component.PropsInput<Props, EP | Schema.SchemaError, RP> = props ?? HtmlHydrate.decodeProps(component, state);
     return yield* HtmlHydrate.hydrateEffect(component, resolved, root, state, mount);

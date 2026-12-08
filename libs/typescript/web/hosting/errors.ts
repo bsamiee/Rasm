@@ -1,51 +1,41 @@
-import { Problem } from '@rasm/http/problem';
-import { Effect, ErrorReporter, type LogLevel, Record, Schema, String, Struct } from 'effect';
-import { HttpServerRespondable, type HttpStatus } from 'effect/http';
+import { ErrorReporter, type LogLevel, Record, Schema, String, Struct } from 'effect';
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-class HostingError
-    extends Schema.TaggedError<HostingError, { readonly brand: unique symbol }>()('HostingError', {
-        reason: Schema.TaggedUnion({
-            Unavailable: { status: Schema.optionalKey(Schema.Int) },
-            Unconfigured: {},
-            Invalid: {},
-            Unsupported: { fields: Schema.NonEmptyArray(Schema.String) },
-            Failed: {},
-        }),
-        subject: Schema.String,
-        cause: Schema.optionalKey(Schema.Defect()),
-        message: Schema.String,
-    })
-    implements HttpServerRespondable.Respondable
-{
+class HostingError extends Schema.TaggedError<HostingError, { readonly brand: unique symbol }>()('HostingError', {
+    reason: Schema.TaggedUnion({
+        Unavailable: { status: Schema.optionalKey(Schema.Int) },
+        Unconfigured: {},
+        Missing: {},
+        Invalid: {},
+        Unsupported: { fields: Schema.NonEmptyArray(Schema.String) },
+        Failed: {},
+    }),
+    subject: Schema.String,
+    cause: Schema.optionalKey(Schema.Defect()),
+    message: Schema.String,
+}) {
     // --- [CONSTRUCTORS]
 
     static readonly of = (reason: HostingError['reason'], subject: string) => (cause?: unknown) => HostingError.make({ reason, subject, ...(cause === undefined ? {} : { cause }), message: [subject, String.noCase(reason._tag), ...Record.values(Struct.omit(reason, ['_tag'])).flat()].join(' ') });
 
     // --- [REPORTING]
 
-    static readonly #responses = {
-        Unavailable: { status: 'ServiceUnavailable', severity: 'Warn' },
-        Unconfigured: { status: 'ServiceUnavailable', severity: 'Error' },
-        Invalid: { status: 'InternalServerError', severity: 'Error' },
-        Unsupported: { status: 'InternalServerError', severity: 'Error' },
-        Failed: { status: 'InternalServerError', severity: 'Error' },
-    } as const satisfies Record<HostingError['reason']['_tag'], { readonly status: HttpStatus.Literal; readonly severity: LogLevel.Severity }>;
+    static readonly #severities = {
+        Unavailable: 'Warn',
+        Unconfigured: 'Error',
+        Missing: 'Error',
+        Invalid: 'Error',
+        Unsupported: 'Error',
+        Failed: 'Error',
+    } as const satisfies Record<HostingError['reason']['_tag'], LogLevel.Severity>;
 
     override get [ErrorReporter.severity]() {
-        return HostingError.#responses[this.reason._tag].severity;
+        return HostingError.#severities[this.reason._tag];
     }
 
     override get [ErrorReporter.attributes]() {
         return { reason: this.reason._tag, subject: this.subject };
-    }
-
-    // --- [HTTP]
-
-    [HttpServerRespondable.symbol]() {
-        const { status } = HostingError.#responses[this.reason._tag];
-        return Effect.succeed(Problem.blank(status));
     }
 }
 
