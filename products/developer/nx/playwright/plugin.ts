@@ -188,7 +188,7 @@ const plugin = createPlugin({
                                   }),
                               },
                           },
-                          sources: Array.dedupe([...resolved.loaded, ...configInput.tsconfigs, manifest, posix.join(home, 'project.json'), ...(unregisteredConfigs.some((at) => Order.String(at, file) < 0) ? paths.WORKSPACE_MANIFESTS : [])]).map(escapeGlob),
+                          sources: Array.dedupe([...resolved.loaded, ...configInput.tsconfigs, ...(unregisteredConfigs.some((at) => Order.String(at, file) < 0) ? paths.WORKSPACE_MANIFESTS : [])]).map(escapeGlob),
                           listings: Array.dedupe([...scanned, PLAYWRIGHT_CONFIG_GLOB, ...earlierManifests]),
                           installed,
                           environment: resolved.environment,

@@ -255,7 +255,7 @@ const plugin = createPlugin({
                                       ],
                                   },
                               },
-                              sources: Array.dedupe([program.file, posix.join(program.root, 'project.json'), program.entry, ...program.closure.loaded, ...program.config.tsconfigs].map(escapeGlob)),
+                              sources: Array.dedupe([program.file, program.entry, ...program.closure.loaded, ...program.config.tsconfigs].map(escapeGlob)),
                               installed: program.installed,
                           };
                       }),

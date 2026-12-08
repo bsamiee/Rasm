@@ -314,7 +314,7 @@ const plugin = createPlugin({
                                             ],
                                         },
                                     },
-                                    sources: Array.dedupe([CONFIG_GLOB, ...[file, posix.join(root, 'project.json'), posix.join(root, 'package.json'), ...members, ...inputs, ...upgrade, ...workspace.absent].map(escapeGlob), ...workspace.analyzerSources]),
+                                    sources: Array.dedupe([CONFIG_GLOB, ...[file, ...members, ...inputs, ...upgrade, ...workspace.absent].map(escapeGlob), ...workspace.analyzerSources]),
                                     installed: workspace.installed,
                                     environment: workspace.environment,
                                 };

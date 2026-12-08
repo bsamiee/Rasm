@@ -123,6 +123,7 @@ interface PluginContext<Options> extends CreateNodesContext {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const SELECTIVE_VERBS = new Set(['test', 'bench']);
+const PROJECT_MANIFESTS = ['project.json', 'package.json'] as const;
 const SPREAD_OPTION_KEYS = new Set(['commands', 'directories', 'folders', 'patterns', 'cacheCommands', 'cacheFolders', 'cachePatterns']);
 const PLATFORM_INPUT = { runtime: 'node -p process.platform+process.arch' } as const;
 
@@ -399,7 +400,7 @@ const createPlugin = <Options, Encoded>(
                         },
                         unregistered: (root, extraSources = []) => {
                             const dir = paths.normalizeRoot(root);
-                            return { sources: Array.dedupe([escapeGlob(posix.join(dir, 'project.json')), escapeGlob(posix.join(dir, 'package.json')), ...paths.WORKSPACE_MANIFESTS, ...extraSources]) };
+                            return { sources: Array.dedupe([...PROJECT_MANIFESTS.map((name) => escapeGlob(posix.join(dir, name))), ...paths.WORKSPACE_MANIFESTS, ...extraSources]) };
                         },
                         glob: (globs, exclude) => Effect.tryPromise({ try: () => multiGlobWithWorkspaceContext(workspaceRoot, [...globs], exclude === undefined ? undefined : [...exclude]), catch: (cause) => new Cause.UnknownError(cause, `workspace glob ${globs.join(' ')}`) }),
                         platformInput: PLATFORM_INPUT,
@@ -614,7 +615,7 @@ const createPlugin = <Options, Encoded>(
                             cacheable: Array.isReadonlyArrayNonEmpty(stated.sources ?? []),
                             entry: {
                                 result: { ...(Struct.keys(configured).length > 0 && { projects: configured }), ...(stated.externalNodes !== undefined && Struct.keys(stated.externalNodes).length > 0 && { externalNodes: { ...stated.externalNodes } }) } satisfies CreateNodesResult,
-                                sources: Array.dedupe([...(stated.sources ?? []), ...own.flatMap(({ executors }) => executors.flatMap((executor) => modules.get(executor) ?? []))]),
+                                sources: Array.dedupe([...(stated.sources ?? []), ...own.flatMap(({ root, executors }) => [...PROJECT_MANIFESTS.map((name) => escapeGlob(posix.join(root, name))), ...executors.flatMap((executor) => modules.get(executor) ?? [])])]),
                                 listings: Array.dedupe(stated.listings ?? []),
                                 installed: stated.installed ?? [],
                                 environment: stated.environment ?? [],
