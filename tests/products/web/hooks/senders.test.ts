@@ -3,9 +3,9 @@ import { BoundSocket } from 'node:net';
 import { join } from 'node:path';
 import process from 'node:process';
 import { layerNodeHttpOptions } from '@effect/platform-node/NodeHttpClient';
-import { layer as services } from '@effect/platform-node/NodeServices';
+import { layer } from '@effect/platform-node/NodeServices';
 import { PgClient } from '@effect/sql-pg';
-import { assert, layer } from '@effect/vitest';
+import { assert, it } from '@effect/vitest';
 import { containers } from '@rasm/testing/containers';
 import { outputPath } from '@rasm/testing/output-path';
 import { WebApp } from '@rasm/web-hosting/app';
@@ -21,7 +21,7 @@ const sender = { secret: 'tskey-webhook-kExample1CNTRL-0123456789abcdef', header
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const event = (message: string) => JSON.stringify([{ timestamp: '2022-09-21T13:37:51.658918-04:00', version: 1, type: 'test', tailnet: 'example.com', message, data: null }]);
+const event = (message: string) => Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))([{ timestamp: '2022-09-21T13:37:51.658918-04:00', version: 1, type: 'test', tailnet: 'example.com', message, data: null }]);
 const signed = (at: number, body: string, secret: string = sender.secret) => ({ [sender.header]: [`t=${at}`, createHmac('sha256', secret).update(`${at}.${body}`).digest('hex')].join(',v1=') });
 const posted = (body: string, headers: Readonly<Record<string, string>>) => Effect.map(HttpClient.post(sender.path, { headers, body: HttpBody.text(body, 'application/json') }), ({ status }) => status);
 const digest = (body: string) => hash('sha256', body);
@@ -63,10 +63,10 @@ const receiver = Layer.unwrap(
         );
         return client.pipe(Layer.succeed(HttpClient.HttpClient), Layer.merge(PgClient.layer({ url: Redacted.make(database.getConnectionUri()) })));
     }),
-).pipe(Layer.provide([layerNodeHttpOptions({ keepAlive: true }), services]));
+).pipe(Layer.provide([layerNodeHttpOptions({ keepAlive: true }), layer]));
 
-layer(receiver, { excludeTestServices: true })('webhook receiver', (it) => {
-    it.effect.each([
+it.layer(receiver, { excludeTestServices: true })('webhook receiver', (methods) => {
+    methods.effect.each([
         { label: 'now', offset: 0, secret: sender.secret, status: 204, worked: true },
         { label: '290 seconds ago, inside 5 minutes', offset: -290, secret: sender.secret, status: 204, worked: true },
         { label: '310 seconds ago, past 5 minutes', offset: -310, secret: sender.secret, status: 401, worked: false },
@@ -74,16 +74,16 @@ layer(receiver, { excludeTestServices: true })('webhook receiver', (it) => {
     ])(
         'answers a delivery signed $label with $status, and adds to its Postgres queue only a delivery it accepts, worked once',
         Effect.fnUntraced(function* ({ label, offset, secret, status, worked }) {
-            const body = event(`delivery ${label}`);
+            const body = yield* event(`delivery ${label}`);
             const now = DateTime.toEpochSeconds(yield* DateTime.now);
             assert.deepStrictEqual(yield* added(posted(body, signed(now + offset, body, secret))), { answered: status, added: worked ? [{ id: digest(body), state: 'completed', attempts: 1 }] : [] });
         }),
     );
 
-    it.effect(
+    methods.effect(
         'answers a delivery a sender repeats after its work without working it again',
         Effect.fnUntraced(function* () {
-            const body = event('repeated delivery');
+            const body = yield* event('repeated delivery');
             const headers = signed(DateTime.toEpochSeconds(yield* DateTime.now), body);
             const first = yield* added(posted(body, headers));
             const worked = (yield* settled).filter(({ id }) => id === digest(body));
