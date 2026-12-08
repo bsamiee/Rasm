@@ -10,8 +10,6 @@ type Coordinates = Record.ReadonlyRecord<string, number>;
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const registered = Record.map({ weight: StyleTag.WEIGHT, width: StyleTag.WIDTH, italic: StyleTag.ITALIC, slant: StyleTag.SLANT_ANGLE, size: StyleTag.OPTICAL_SIZE }, (tag) => String.fromCharCode(tag >>> 24, (tag >>> 16) & 0xff, (tag >>> 8) & 0xff, tag & 0xff));
-const SIGNS = { clockwise: 1, counterclockwise: -1 } as const;
-const SHEAR = CharacterStyle.fields.slope.schema.cases.Oblique.make({}).angle;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -20,7 +18,7 @@ const resolve = (face: Face, style: CharacterStyle): Coordinates => {
     const axes = Record.fromIterableWith(face.axes, (axis) => [axis.tag, axis]);
     const slope = CharacterStyle.fields.slope.schema.match(style.slope, {
         Normal: (): Coordinates => ({ [registered.italic]: 0, [registered.slant]: 0 }),
-        Italic: ({ slant }): Coordinates => (Record.has(axes, registered.italic) ? { [registered.italic]: 1 } : { [registered.slant]: -Option.match(slant, { onNone: () => 1, onSome: (side) => SIGNS[side] }) * SHEAR }),
+        Italic: (): Coordinates => (Record.has(axes, registered.italic) ? { [registered.italic]: 1 } : { [registered.slant]: -style.angle() }),
         Oblique: ({ angle }): Coordinates => (Record.has(axes, registered.slant) ? { [registered.italic]: 0, [registered.slant]: -angle } : { [registered.italic]: angle > 0 ? 1 : 0 }),
     });
     return Record.filterMap({ [registered.weight]: style.weight, [registered.width]: style.width, ...slope, ...{ auto: { [registered.size]: style.size }, none: {} }[style.opticalSizing], ...style.variations }, (value, tag) =>

@@ -17,8 +17,6 @@ type Matched = { readonly face: Face; readonly synthesis: typeof Face.Synthesis.
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const THRESHOLDS = { weight: { min: 400, max: 500 }, width: 100, oblique: 11, bold: 600 } as const;
-const SIGNS = { clockwise: 1, counterclockwise: -1 } as const;
-const SHEAR = CharacterStyle.fields.slope.schema.cases.Oblique.make({}).angle;
 const SHEARS = {
     auto: { Normal: false, Italic: true, Oblique: true },
     'oblique-only': { Normal: false, Italic: false, Oblique: true },
@@ -36,7 +34,7 @@ const PRESENTATIONS: Record<CharacterStyle['emoji'], { readonly presented: Prese
 class FontStack extends Data.Class<{ readonly families: Array.NonEmptyReadonlyArray<Array.NonEmptyReadonlyArray<Face>> }> {
     static readonly of = (...families: Array.NonEmptyReadonlyArray<Array.NonEmptyReadonlyArray<Face>>) => new FontStack({ families });
 
-    match(style: Pick<CharacterStyle, 'weight' | 'width' | 'slope' | 'synthesis'>): Array.NonEmptyReadonlyArray<Matched> {
+    match(style: Pick<CharacterStyle, 'weight' | 'width' | 'slope' | 'synthesis' | 'angle'>): Array.NonEmptyReadonlyArray<Matched> {
         const { stages, shear } = CharacterStyle.fields.slope.schema.match(style.slope, {
             Normal: () => {
                 const italic = slanted('italic', 1);
@@ -44,15 +42,12 @@ class FontStack extends Data.Class<{ readonly families: Array.NonEmptyReadonlyAr
                 return { stages: [oblique(up(0)), italic(up(0)), oblique(down(0)), italic(down(0))], shear: Option.none<number>() };
             },
             Italic: ({ slant }) => {
-                const side = Option.map(slant, (direction) => SIGNS[direction]);
-                const italic = slanted('italic', 1, side);
-                const oblique = slanted(
-                    'oblique',
-                    Option.getOrElse(side, () => 1),
-                );
+                const angle = style.angle();
+                const italic = slanted('italic', 1, Option.as(slant, Math.sign(angle)));
+                const oblique = slanted('oblique', Math.sign(angle));
                 return {
                     stages: [italic(up(1)), italic(down(1, 0, true)), oblique(up(THRESHOLDS.oblique)), oblique(down(THRESHOLDS.oblique, 0, true)), italic(down(0), false), oblique(down(0), false)],
-                    shear: Option.some(Option.getOrElse(side, () => 1) * SHEAR),
+                    shear: Option.some(angle),
                 };
             },
             Oblique: ({ angle }) => {

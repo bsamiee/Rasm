@@ -3,6 +3,11 @@ import { Array, Effect, Number, Option, Predicate, Record, Result, Schema, Schem
 import { Tag } from '#/font/tag';
 import { Direction } from '#/text/direction';
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const SLANTS = { clockwise: 1, counterclockwise: -1 } as const;
+const OBLIQUE = 14;
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
@@ -26,12 +31,12 @@ const Width = NonNegative.annotate({ description: 'CSS font-width in percent of 
 const Slope = Schema.TaggedUnion({
     Normal: {},
     Italic: {
-        slant: Schema.OptionFromOptionalKey(Schema.Literals(['clockwise', 'counterclockwise']).annotate({ description: 'Slant sign of the italic face, CSS left clockwise and right counterclockwise, either sign when absent' })).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
+        slant: Schema.OptionFromOptionalKey(Schema.Literals(Struct.keys(SLANTS)).annotate({ description: 'Slant sign of the italic face, CSS left clockwise and right counterclockwise, either sign when absent' })).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
     },
     Oblique: {
         angle: Schema.Finite.check(Schema.isBetween({ minimum: -90, maximum: 90 }))
             .annotate({ description: 'Degrees of slant, positive clockwise' })
-            .pipe(Schema.withConstructorDefault(Effect.succeed(14))),
+            .pipe(Schema.withConstructorDefault(Effect.succeed(OBLIQUE))),
     },
 }).annotate({ description: 'CSS font-style: Italic selects italic faces, then oblique faces of its slant, Oblique selects faces nearest its angle' });
 const Allowance = Schema.Literals(['auto', 'none']);
@@ -131,6 +136,9 @@ class CharacterStyle extends Schema.Class<CharacterStyle, { readonly brand: uniq
             }),
         }).pipe(Effect.mapError((issue) => new Schema.SchemaError(issue)));
 
+    angle() {
+        return Slope.match(this.slope, { Normal: () => 0, Italic: ({ slant }) => Option.match(slant, { onNone: () => 1, onSome: (side) => SLANTS[side] }) * OBLIQUE, Oblique: Struct.get('angle') });
+    }
     formatDigits(text: string) {
         const [end, pieces] = Array.mapAccum(text, 0, (target, character) => {
             const value = Option.match(this.numberingSystem, { onNone: () => character, onSome: (digits) => digits.format(character) });
