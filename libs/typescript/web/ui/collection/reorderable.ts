@@ -104,11 +104,16 @@ const of = <A, I>({ item, key, label }: { readonly item: Schema.Codec<A, I>; rea
                         ),
                         actions: p.part((builder) => builder.attrs({ role: 'group', 'aria-label': messages.selected(selected.length) })),
                         move: p.part('button', (builder, toward: keyof typeof steps) => {
-                            const at = Option.getOrElse(start, () => 0) + steps[toward];
-                            const unchanged = unavailable || sameOrder(place(items, marked, at).map(key), items.map(key));
-                            return builder
-                                .attrs({ type: 'button', 'aria-label': messages[arrows[orientation][p.reads.locale?.getTextInfo().direction ?? 'ltr'][toward]], 'aria-disabled': unchanged ? 'true' : undefined, 'data-disabled': unchanged ? '' : undefined })
-                                .on('click', () => (unchanged ? undefined : Message.Moved({ at })));
+                            const target = start.pipe(
+                                Option.map((at) => at + steps[toward]),
+                                Option.filter((at) => p.props.disabled !== true && !sameOrder(place(items, marked, at).map(key), items.map(key))),
+                            );
+                            return builder.attrs({ type: 'button', 'aria-label': messages[arrows[orientation][p.reads.locale?.getTextInfo().direction ?? 'ltr'][toward]], 'aria-disabled': Option.isNone(target) ? 'true' : undefined, 'data-disabled': Option.isNone(target) ? '' : undefined }).on('click', () =>
+                                target.pipe(
+                                    Option.map((at) => Message.Moved({ at })),
+                                    Option.getOrUndefined,
+                                ),
+                            );
                         }),
                         moveTo: p.part('select', (builder) =>
                             builder
