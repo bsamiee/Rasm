@@ -138,7 +138,6 @@ export default definePlugin({
                     aliasedImport: 'Avoid renaming `{{imported}}` to `{{local}}`; import the original name directly.',
                     aliasedExport: 'Avoid renaming `{{local}}` to `{{exported}}` on export; declare the symbol with its exported name directly.',
                     aliasedField: 'Avoid renaming field `{{key}}` to `{{local}}`; bind it as `{{key}}`, or read it from its object.',
-                    discardedField: 'Drop `{{key}}` through `Struct.omit` in place of binding it to an unread `{{local}}` beside a rest element.',
                 },
             },
             create: (context) => ({
@@ -161,23 +160,23 @@ export default definePlugin({
                         Option.let('discarded', ({ local, scope }) => node.parent.properties.some(({ type }) => type === 'RestElement') && Option.exists(Option.fromNullishOr(scope.set.get(local)), ({ references }) => references.every((reference) => !reference.isRead()))),
                         Option.filter(
                             ({ key, local, scope, discarded }) =>
-                                discarded ||
-                                (!(/^[a-z][a-zA-Z\d]*$/u.test(local) && !/^[a-z][a-zA-Z\d]*$/u.test(key)) &&
-                                    !scope.through.some(({ identifier }) => identifier.name === key) &&
-                                    !context.sourceCode.scopeManager.scopes.some(
-                                        (held) =>
-                                            held.block.range[0] <= node.range[0] &&
-                                            node.range[1] <= held.block.range[1] &&
-                                            (held.set.get(key)?.defs ?? []).some(
-                                                ({ type, name, node: declared, parent }) =>
-                                                    (held === scope || type === 'FunctionName' || name.range[1] <= node.range[0]) &&
-                                                    !['TSTypeAliasDeclaration', 'TSInterfaceDeclaration', 'TSTypeParameter'].includes(declared.type) &&
-                                                    !(declared.type === 'ImportSpecifier' && declared.importKind === 'type') &&
-                                                    !(parent?.type === 'ImportDeclaration' && parent.importKind === 'type'),
-                                            ),
-                                    )),
+                                !discarded &&
+                                !(/^[a-z][a-zA-Z\d]*$/u.test(local) && !/^[a-z][a-zA-Z\d]*$/u.test(key)) &&
+                                !scope.through.some(({ identifier }) => identifier.name === key) &&
+                                !context.sourceCode.scopeManager.scopes.some(
+                                    (held) =>
+                                        held.block.range[0] <= node.range[0] &&
+                                        node.range[1] <= held.block.range[1] &&
+                                        (held.set.get(key)?.defs ?? []).some(
+                                            ({ type, name, node: declared, parent }) =>
+                                                (held === scope || type === 'FunctionName' || name.range[1] <= node.range[0]) &&
+                                                !['TSTypeAliasDeclaration', 'TSInterfaceDeclaration', 'TSTypeParameter'].includes(declared.type) &&
+                                                !(declared.type === 'ImportSpecifier' && declared.importKind === 'type') &&
+                                                !(parent?.type === 'ImportDeclaration' && parent.importKind === 'type'),
+                                        ),
+                                ),
                         ),
-                        Option.match({ onNone: Function.constVoid, onSome: ({ key, local, discarded }) => context.report({ node, messageId: discarded ? 'discardedField' : 'aliasedField', data: { key, local } }) }),
+                        Option.match({ onNone: Function.constVoid, onSome: ({ key, local }) => context.report({ node, messageId: 'aliasedField', data: { key, local } }) }),
                     ),
             }),
         }),
