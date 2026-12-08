@@ -39,11 +39,6 @@ const versioned = async (files: Record.ReadonlyRecord<string, string>, release?:
     return { tree, actions: await Workspace.versionActions(PythonVersionActions, { tree, graph: GRAPH, project: 'my-lib', release }) };
 };
 
-const read = async (version: string): Promise<unknown> => {
-    const { tree, actions } = await versioned({ [MANIFEST]: `[project]\nname = "my-lib"\nversion = "${version}"\n` });
-    return actions.readCurrentVersionFromSourceManifest(tree).catch((error: unknown) => error);
-};
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('project version', () => {
@@ -65,9 +60,14 @@ describe('project version', () => {
 
         const versions = ['1!1.0.0', '1.0.0.post1', '1.0.0.dev1', '1.0.0+local', '1.0.0.1'];
 
-        const refusals = await Promise.all(versions.map(read));
+        const refusals = await Promise.allSettled(
+            versions.map(async (version) => {
+                const { tree, actions } = await versioned({ [MANIFEST]: `[project]\nname = "my-lib"\nversion = "${version}"\n` });
+                return actions.readCurrentVersionFromSourceManifest(tree);
+            }),
+        );
 
-        expect(refusals).toMatchObject(versions.map((version): { readonly message: unknown } => ({ message: expect.stringContaining(version) })));
+        expect(refusals).toMatchObject(versions.map((version): { readonly reason: { readonly message: unknown } } => ({ reason: { message: expect.stringContaining(version) } })));
     });
 });
 

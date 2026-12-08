@@ -2,14 +2,15 @@ import python from '@rasm/nx-python';
 import { clean } from '@rasm/nx/executors/clean';
 import { runCommands } from '@rasm/nx/executors/run';
 import { describe, expect, vi } from 'vitest';
-import { it, LIBRARY, locked, TESTED } from '#/fixtures';
+import { test } from '#/fixtures';
+import { uv } from '#/uv';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const FILES = {
     'pyproject.toml': '[project]\nname = "root"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n\n[dependency-groups]\ndev = ["mypy"]\ntest = ["pytest>=8"]\n\n[tool.uv.workspace]\nmembers = ["proj/*"]\n',
-    ...LIBRARY,
-    ...TESTED,
+    ...uv.library,
+    ...uv.tested,
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -19,8 +20,8 @@ const kept = (file: string) => file.startsWith('tmp/environments/library/') || (
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('python clean', () => {
-    it('keeps what the checkers and tests of a member wrote under plain clean, and removes its environments, tool caches, and __pycache__ folders under configuration cache', async ({ workspace }) => {
-        locked(workspace, FILES);
+    test('keeps what the checkers and tests of a member wrote under plain clean, and removes its environments, tool caches, and __pycache__ folders under configuration cache', async ({ workspace }) => {
+        uv.lock(workspace, FILES);
         vi.stubEnv('NX_WORKSPACE_ROOT', workspace.root);
         vi.stubEnv('PYTHONPYCACHEPREFIX', undefined);
         const graph = await workspace.graph(python, { environmentPath: 'tmp/environments/{projectName}' });

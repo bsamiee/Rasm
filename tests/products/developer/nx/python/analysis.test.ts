@@ -7,7 +7,8 @@ import { refused } from '@rasm/testing/errors';
 import { Workspace } from '@rasm/testing/workspace';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { BUILT, it } from '#/fixtures';
+import { test } from '#/fixtures';
+import { uv } from '#/uv';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -19,11 +20,11 @@ const ADDED = {
     'nested/proj/pyproject.toml': '[tool.uv.workspace]\nmembers = ["library", "added"]\n',
     'nested/proj/added/pyproject.toml': '[project]\nname = "added"\nversion = "0.1.0"\n',
 };
-const PACKAGED = { ...NESTED, 'nested/proj/library/pyproject.toml': `[project]\nname = "library"\nversion = "0.1.0"\n${BUILT}` };
-const SCRIPTED = { 'nested/proj/library/pyproject.toml': `[project]\nname = "library"\nversion = "0.1.0"\n\n[project.scripts]\nlibrary = "library:main"\n${BUILT}` };
+const PACKAGED = { ...NESTED, 'nested/proj/library/pyproject.toml': `[project]\nname = "library"\nversion = "0.1.0"\n${uv.built}` };
+const SCRIPTED = { 'nested/proj/library/pyproject.toml': `[project]\nname = "library"\nversion = "0.1.0"\n\n[project.scripts]\nlibrary = "library:main"\n${uv.built}` };
 const ROOTED = {
     'pyproject.toml': '[project]\nname = "root"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n\n[tool.uv.workspace]\nmembers = ["proj/*"]\n',
-    'proj/library/pyproject.toml': `[project]\nname = "library"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n${BUILT}`,
+    'proj/library/pyproject.toml': `[project]\nname = "library"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n${uv.built}`,
 };
 const OTHER = {
     'nested/other/pyproject.toml': '[tool.uv.workspace]\nmembers = ["pkg"]\n',
@@ -44,7 +45,7 @@ const counted = (workspace: Workspace, name: string) => {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('uv workspace metadata', () => {
-    it.for([
+    test.for([
         { file: 'uv.toml', content: 'compile-bytecode = false\n' },
         { file: '.python-version', content: '3.13\n' },
         { file: '.python-versions', content: '3.13\n' },
@@ -58,7 +59,7 @@ describe('uv workspace metadata', () => {
         expect([graph.nodes['library']?.data.root, calls().length]).toStrictEqual(['nested/proj/library', 1]);
     });
 
-    it('asks uv again through another uv binary on PATH', async ({ workspace }) => {
+    test('asks uv again through another uv binary on PATH', async ({ workspace }) => {
         locked(workspace.write(NESTED), 'nested/proj');
         counted(workspace, 'first');
         await workspace.graph(python);
@@ -69,7 +70,7 @@ describe('uv workspace metadata', () => {
         expect(calls()).toHaveLength(1);
     });
 
-    it('reads the workspace again once a lock below the Nx workspace root changes', async ({ workspace }) => {
+    test('reads the workspace again once a lock below the Nx workspace root changes', async ({ workspace }) => {
         locked(workspace.write(NESTED), 'nested/proj');
         await workspace.graph(python);
         locked(workspace.write(ADDED), 'nested/proj');
@@ -79,7 +80,7 @@ describe('uv workspace metadata', () => {
         expect(graph.nodes['added']?.data.root).toBe('nested/proj/added');
     });
 
-    it('reads the workspace again once a member manifest declares scripts, which no lock states', async ({ workspace }) => {
+    test('reads the workspace again once a member manifest declares scripts, which no lock states', async ({ workspace }) => {
         locked(workspace.write(PACKAGED), 'nested/proj');
         const before = await workspace.graph(python);
 
@@ -88,7 +89,7 @@ describe('uv workspace metadata', () => {
         expect([before, after].map((graph) => 'install' in (graph.nodes['library']?.data.targets ?? {}))).toStrictEqual([false, true]);
     });
 
-    it('keeps every member a project, warns once, and leaves the lock check failing once a member is added without uv lock', async ({ workspace }) => {
+    test('keeps every member a project, warns once, and leaves the lock check failing once a member is added without uv lock', async ({ workspace }) => {
         locked(workspace.write(ROOTED), '.');
         const warned = vi.spyOn(console, 'warn').mockReturnValue(undefined);
 
@@ -105,7 +106,7 @@ describe('uv workspace metadata', () => {
         expect(warned.mock.calls).toStrictEqual([[expect.stringMatching(/^no checker, test, or build target from uv\.lock, uv lock rewrites it: /u)]]);
     });
 
-    it('keeps the projects of every other lock while one lock fails', async ({ workspace }) => {
+    test('keeps the projects of every other lock while one lock fails', async ({ workspace }) => {
         locked(workspace.write(NESTED), 'nested/proj');
         workspace.write({ 'broken/pyproject.toml': '[project\nname = ', 'broken/uv.lock': 'version = 1\n' });
 
@@ -115,7 +116,7 @@ describe('uv workspace metadata', () => {
         await expect(graphed).rejects.toHaveProperty(['partialProjectConfigurationsResult', 'projects', 'nested/proj/library', 'name'], 'library');
     });
 
-    it('isolates each uv workspace even when UV_PROJECT points to another workspace', async ({ workspace }) => {
+    test('isolates each uv workspace even when UV_PROJECT points to another workspace', async ({ workspace }) => {
         locked(workspace.write({ ...ROOTED, ...OTHER }), '.');
         locked(workspace, 'nested/other');
         vi.stubEnv('UV_PROJECT', join(workspace.root, 'nested/other'));

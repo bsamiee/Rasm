@@ -2,29 +2,25 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import python from '@rasm/nx-python';
-import type { Workspace } from '@rasm/testing/workspace';
-import { Array, Effect } from 'effect';
+import { Array } from 'effect';
 import { describe, expect } from 'vitest';
-import { BUILT, it } from '#/fixtures';
+import { test } from '#/fixtures';
+import { uv } from '#/uv';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const MEMBER = {
     'nx.json': '{ "namedInputs": { "default": ["{projectRoot}/**/*", "!{projectRoot}/README.md"] } }',
     'pyproject.toml': '[tool.uv.workspace]\nmembers = ["proj/*"]\n',
-    'proj/my-lib/pyproject.toml': `[project]\nname = "my-lib"\nversion = "0.1.0"\nrequires-python = ">=3.13"\nreadme = "README.md"\n${BUILT}`,
+    'proj/my-lib/pyproject.toml': `[project]\nname = "my-lib"\nversion = "0.1.0"\nrequires-python = ">=3.13"\nreadme = "README.md"\n${uv.built}`,
     'proj/my-lib/README.md': '# my-lib\n',
     'proj/my-lib/src/my_lib/__init__.py': 'def one() -> int:\n    return 1\n',
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const appended = (workspace: Workspace, file: string) => Effect.promise(async () => workspace.hashed({ graph: await workspace.write({ [file]: `${readFileSync(join(workspace.root, file), 'utf-8')}\n` }).graph(python), project: 'my-lib', target: 'build' }));
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('python build', () => {
-    it.for([
+    test.for([
         { case: 'no plugin options', options: undefined, folder: 'dist/' },
         { case: 'outputPath', options: { outputPath: '.artifacts/uv/{projectName}' }, folder: '.artifacts/uv/my-lib/' },
     ])('writes the sdist and wheel of a member only to the outputs it declares, with $case', async ({ options, folder }, { workspace }) => {
@@ -46,7 +42,7 @@ describe('python build', () => {
         expect([...written.difference(workspace.cached({ graph, project: 'my-lib', target: 'build' }))]).toStrictEqual([]);
     });
 
-    it('changes the build hash of a member after an edit to each source file uv packs into its sdist', async ({ workspace }) => {
+    test('changes the build hash of a member after an edit to each source file uv packs into its sdist', async ({ workspace }) => {
         execFileSync(...workspace.write(MEMBER).spawned('uv', ['lock', '--offline', '--quiet']));
         const graph = await workspace.graph(python);
         const sources = workspace.files();
@@ -58,7 +54,7 @@ describe('python build', () => {
             .toSorted();
         const built = await workspace.hashed({ graph, project: 'my-lib', target: 'build' });
 
-        const edited = await Effect.runPromise(Effect.forEach(packed, (file) => appended(workspace, file)));
+        const edited = await packed.reduce<Promise<readonly string[]>>(async (prior, file) => [...(await prior), await workspace.hashed({ graph: await workspace.write({ [file]: `${readFileSync(join(workspace.root, file), 'utf-8')}\n` }).graph(python), project: 'my-lib', target: 'build' })], Promise.resolve([]));
 
         expect(packed).toStrictEqual(['proj/my-lib/README.md', 'proj/my-lib/pyproject.toml', 'proj/my-lib/src/my_lib/__init__.py']);
         expect(Array.window([built, ...edited], 2).map(([before, after]) => before !== after)).toStrictEqual([true, true, true]);
