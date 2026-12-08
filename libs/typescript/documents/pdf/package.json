@@ -108,7 +108,6 @@
         "@rasm/vector": "workspace:*",
         "@u1f992/gs-wasm": "catalog:",
         "@use-gesture/vanilla": "catalog:",
-        "@xmldom/xmldom": "catalog:",
         "kura-pdf": "catalog:",
         "kura-pdf-wasm": "catalog:",
         "mupdf": "catalog:",

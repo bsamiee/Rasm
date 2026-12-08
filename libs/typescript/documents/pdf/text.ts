@@ -4,8 +4,8 @@ import { Span } from '@rasm/typography/text/span';
 import { Box } from '@rasm/vector/box';
 import { Point } from '@rasm/vector/point';
 import { Quad } from '@rasm/vector/quad';
-import { DOMParser, type Element, onWarningStopParsing } from '@xmldom/xmldom';
 import { Array, type Cause, Effect, Equal, Equivalence, Filter, Function, Number, Option, Order, Predicate, pipe, Record, Schema, SchemaGetter, SchemaTransformation, Stream, String, Struct } from 'effect';
+import { Xml } from 'effect/encoding';
 import type { PDFDocument } from 'mupdf';
 import { Document } from '#/document';
 import { PdfError } from '#/errors';
@@ -325,10 +325,10 @@ class Options extends Schema.Opaque<Options>()(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const encoded = (xml: Element): Readonly<Record<string, unknown>> => ({
-    ...Record.fromEntries(Array.map(Array.fromIterable(xml.attributes), ({ name, value }) => [name, value] as const)),
-    _tag: xml.tagName,
-    children: Array.map(Array.fromIterable(xml.children), encoded),
+const encoded = (xml: Xml.Element): Readonly<Record<string, unknown>> => ({
+    ...xml.attributes,
+    _tag: xml.name,
+    children: xml.children.filter((node): node is Xml.Element => !Predicate.isString(node)).map(encoded),
 });
 
 const decoded = (children: readonly unknown[]): Effect.Effect<readonly (typeof StextTree.Type)[], Schema.SchemaError> => Effect.forEach(children, (child) => Schema.decodeUnknownEffect(StextTree)(child));
@@ -499,10 +499,7 @@ const extract = Effect.fn('Text.extract')(function* (document: PDFDocument, inde
     const subject = `page ${index + 1} stext`;
     const reading = READING[order];
     const xml = yield* written(document, 'stext', { ...flags, structured: reading.structured, pages: [index] });
-    const tree = yield* Effect.try({
-        try: () => Array.map(Array.fromIterable(new DOMParser({ onError: onWarningStopParsing }).parseFromString(xml, 'text/xml').getElementsByTagName('page')), encoded),
-        catch: PdfError.of({ _tag: 'Malformed' }, subject),
-    });
+    const tree = yield* Stream.make(xml).pipe(Stream.pipeThroughChannel(Xml.decodeString()), Stream.pipeThroughChannel(Xml.elements(['document', 'page'], { maxElementSize: Infinity })), Stream.map(encoded), Stream.runCollect, Effect.mapError(PdfError.of({ _tag: 'Malformed' }, subject)));
     const base = Option.fromUndefinedOr(direction);
     const segmenter = new Intl.Segmenter(locale, { granularity: 'word' });
     return yield* Effect.flatMap(decoded(tree), (held) => assemble(held, [], (stext) => Line.fromStext(stext, base, segmenter))).pipe(Effect.mapBoth({ onFailure: PdfError.of({ _tag: 'Malformed' }, subject), onSuccess: (arranged) => Layout.make({ blocks: reading.arrange(arranged, base) }) }));
