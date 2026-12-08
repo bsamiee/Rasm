@@ -255,6 +255,9 @@ class Layout extends Schema.Class<Layout, { readonly brand: unique symbol }>('La
             .map((lines) => `${lines.map((line) => `${line.flow().map(Struct.get('text')).join('')}${line.joined ? '' : '\n'}`).join('')}\n`)
             .join('');
     }
+    hasText(): boolean {
+        return String.isNonEmpty(this.text().trim());
+    }
     words(): readonly Word[] {
         return this.blocks.flatMap(passages).flatMap((lines) => lines.flatMap((line) => line.words()));
     }

@@ -2,7 +2,7 @@ import type { ContentOperation, Op } from '@libpdf/core';
 import { Box } from '@rasm/vector/primitives/box';
 import { Length } from '@rasm/vector/primitives/length';
 import { Transform } from '@rasm/vector/primitives/transform';
-import { Array, Cause, Effect, Equal, Match, Number, Optic, Option, Order, Predicate, Record, Result, Schema, SchemaIssue, String, Struct } from 'effect';
+import { Array, Cause, Effect, Equal, Match, Number, Optic, Option, Order, Predicate, Record, Result, Schema, SchemaIssue, Struct } from 'effect';
 import type { PDFDocument, PDFObject } from 'mupdf';
 import { Raster } from '#/content/raster';
 import { Text } from '#/content/text';
@@ -668,7 +668,7 @@ const autotag = Effect.fn('Structure.autotag')(function* (document: PDFDocument,
             const pixmap = yield* Raster.render({ document, index }, { resolution, colorSpace: 'RGB' });
             const recognition = yield* Effect.flatMap(Raster.bitmap(pixmap), (bitmap) => recognizer.recognize(bitmap, { languages }));
             const layout = yield* geometric(index);
-            const { words } = String.isNonEmpty(layout.text().trim()) ? { words: 0 } : yield* TextLayer.write(document, index, { recognition, resolution });
+            const { words } = layout.hasText() ? { words: 0 } : yield* TextLayer.write(document, index, { recognition, resolution });
             const [{ bytes, spans }, { blocks }] = words > 0 ? yield* Effect.all([parse(index), geometric(index)]) : [parsed, layout];
             const scale = Length.to({ _tag: 'Absolute', value: 1 / resolution, unit: 'in' }, 'pt');
             const { x, y } = Document.boundaries(yield* Document.page(document, index)).CropBox;

@@ -1,7 +1,7 @@
 import { Length } from '@rasm/vector/primitives/length';
 import { Point } from '@rasm/vector/primitives/point';
 import { Quad } from '@rasm/vector/primitives/quad';
-import { Array, Effect, Option, Order, Record, Result, Schema, SchemaTransformation, Stream, String, Struct } from 'effect';
+import { Array, Effect, Option, Order, Record, Result, Schema, SchemaTransformation, Stream, Struct } from 'effect';
 import type { PDFDocument, PDFObject } from 'mupdf';
 import { Raster } from '#/content/raster';
 import { Text } from '#/content/text';
@@ -36,7 +36,7 @@ const GlyphName = Schema.String.check(Schema.makeFilter((name) => name.split('_'
                         const { sequence, single } = COMPONENT.exec(part)?.groups ?? {};
                         return [...(sequence?.match(/[\dA-F]{4}/gu) ?? []), ...Option.toArray(Option.fromUndefinedOr(single))];
                     })
-                    .map((hex) => globalThis.String.fromCodePoint(Number.parseInt(hex, 16)))
+                    .map((hex) => String.fromCodePoint(Number.parseInt(hex, 16)))
                     .join(''),
             encode: (text) =>
                 Array.map(
@@ -274,7 +274,7 @@ const write = Effect.fn('TextLayer.write')(function* (document: PDFDocument, ind
 
 const recognize = (document: PDFDocument, { resolution, languages, pages }: { readonly resolution: number; readonly languages: readonly Intl.Locale[]; readonly pages?: readonly number[] }) =>
     Option.match(Option.fromUndefinedOr(pages), {
-        onNone: () => Stream.fromIterable(Document.indices(document)).pipe(Stream.filterEffect((index) => Effect.map(Text.extract({ document, index }), (layout) => !String.isNonEmpty(layout.text().trim())))),
+        onNone: () => Stream.fromIterable(Document.indices(document)).pipe(Stream.filterEffect((index) => Effect.map(Text.extract({ document, index }), (layout) => !layout.hasText()))),
         onSome: Stream.fromIterable,
     }).pipe(
         Stream.mapEffect((page) =>
