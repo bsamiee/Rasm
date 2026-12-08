@@ -2,31 +2,27 @@ import { createServer } from 'node:http';
 import { isDeepStrictEqual } from 'node:util';
 import { layer as listening } from '@effect/platform-node/NodeHttpServer';
 import { assert, layer } from '@effect/vitest';
-import { cases, content } from '@rasm/test-portfolio/rendering';
-import { OWNER, platform, published, served } from '@rasm/test-portfolio/served';
+import { Rendering } from '@rasm/test-portfolio/rendering';
+import { Published } from '@rasm/test-portfolio/served';
 import { Context, Effect, Layer, Schedule } from 'effect';
 import { HttpClient, HttpClientRequest, HttpServer, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { Builder, type WebDriver } from 'selenium-webdriver';
 import BrowsingContext from 'selenium-webdriver/bidi/browsingContext.js';
 import { Options } from 'selenium-webdriver/firefox.js';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const HEIGHT = 900;
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Site extends Context.Service<Site, Readonly<Record<(typeof cases)[number]['viewer'], string>>>()('@rasm/test-portfolio-webdriver/rendering.test/Site') {
+class Site extends Context.Service<Site, Readonly<Record<Rendering['viewer'], string>>>()('@rasm/test-portfolio-webdriver/rendering.test/Site') {
     static readonly layer = Effect.gen(function* () {
-        const [client, server, { origin }] = yield* Effect.all([HttpClient.HttpClient, HttpServer.HttpServer, served]);
-        yield* published(origin, content);
+        const [client, server, { origin }] = yield* Effect.all([HttpClient.HttpClient, HttpServer.HttpServer, Published.serve]);
+        yield* Published.publish(origin, Rendering.content);
         yield* HttpServerRequest.HttpServerRequest.pipe(
-            Effect.flatMap((request) => client.execute(HttpServerRequest.toClientRequest(request).pipe(HttpClientRequest.setUrl(new URL(request.url, origin)), HttpClientRequest.setHeaders(OWNER)))),
+            Effect.flatMap((request) => client.execute(HttpServerRequest.toClientRequest(request).pipe(HttpClientRequest.setUrl(new URL(request.url, origin)), HttpClientRequest.setHeaders(Published.OWNER)))),
             Effect.map(HttpServerResponse.fromClientResponse),
             HttpServer.serveEffect(),
         );
         return { visitor: origin, owner: HttpServer.formatAddress(server.address) };
-    }).pipe(Layer.effect(Site), Layer.provide(listening(createServer, { host: '127.0.0.1', port: 0 })), Layer.provide(platform));
+    }).pipe(Layer.effect(Site), Layer.provide(listening(createServer, { host: '127.0.0.1', port: 0 })), Layer.provide(Published.platform));
 }
 
 class Session extends Context.Service<Session, { readonly driver: WebDriver; readonly viewed: Awaited<ReturnType<typeof BrowsingContext>> }>()('@rasm/test-portfolio-webdriver/rendering.test/Session') {
@@ -39,19 +35,18 @@ class Session extends Context.Service<Session, { readonly driver: WebDriver; rea
     }).pipe(Layer.effect(Session));
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const drawn = Effect.fnUntraced(function* ({ viewer, path, width, read, expected }: (typeof cases)[number]) {
-    const [site, { driver, viewed }] = yield* Effect.all([Site, Session]);
-    yield* Effect.promise(() => driver.get('about:blank'));
-    yield* Effect.promise(() => viewed.setViewport(width, HEIGHT));
-    yield* Effect.promise(() => driver.get(new URL(path, site[viewer]).href));
-    const seen = yield* Effect.promise(() => driver.executeScript(read)).pipe(Effect.repeat({ until: (value) => isDeepStrictEqual(value, expected), schedule: Schedule.upTo(Schedule.spaced('50 millis'), { duration: '10 seconds' }) }));
-    assert.deepStrictEqual(seen, expected);
-});
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 layer(Layer.mergeAll(Site.layer, Session.layer), { excludeTestServices: true })('the portfolio in Firefox', (it) => {
-    it.effect.each(cases.filter(({ gecko }) => gecko))('$viewer at $width: $shows', drawn);
+    it.effect.each(Rendering.cases.filter(({ gecko }) => gecko))(
+        '$viewer at $width: $shows',
+        Effect.fnUntraced(function* ({ viewer, path, width, read, expected }: Rendering) {
+            const [site, { driver, viewed }] = yield* Effect.all([Site, Session]);
+            yield* Effect.promise(() => driver.get('about:blank'));
+            yield* Effect.promise(() => viewed.setViewport(width, 900));
+            yield* Effect.promise(() => driver.get(new URL(path, site[viewer]).href));
+            const seen = yield* Effect.promise(() => driver.executeScript(read)).pipe(Effect.repeat({ until: (value) => isDeepStrictEqual(value, expected), schedule: Schedule.upTo(Schedule.spaced('50 millis'), { duration: '10 seconds' }) }));
+            assert.deepStrictEqual(seen, expected);
+        }),
+    );
 });

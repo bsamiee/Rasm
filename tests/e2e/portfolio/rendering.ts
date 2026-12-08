@@ -3,7 +3,7 @@ import type { Published } from '#/served';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface Case {
+interface Rendering {
     readonly viewer: keyof typeof drawn;
     readonly path: string;
     readonly shows: string;
@@ -64,95 +64,16 @@ const content = {
 const indexes = () => {
     const title = document.querySelector('h1')?.getBoundingClientRect();
     const shown = [...document.querySelectorAll('nav[aria-label="Work index"] :is(.work-index, select)')].filter((control) => control.checkVisibility());
-    const apart = ({ left, right, top, bottom }: DOMRect) => title === undefined || right <= title.left || left >= title.right || bottom <= title.top || top >= title.bottom;
-    return { forms: shown.map((control) => (control instanceof HTMLSelectElement ? 'select' : 'links')), clear: shown.every((control) => apart(control.getBoundingClientRect())) };
-};
-
-const cover = () => {
-    const chapter = [...document.querySelectorAll('h3')].find(({ textContent }) => textContent === 'Tide Archive');
-    const figure = chapter?.closest('section')?.querySelector('figure');
-    const box = figure?.getBoundingClientRect();
-    return box === undefined ? null : { ratio: Math.round((box.width / box.height) * 10) / 10, image: figure?.querySelector('img') !== null };
-};
-
-const focus = () => {
-    const photograph = document.querySelector('img[alt="Reading room"]');
-    return photograph === null ? null : getComputedStyle(photograph).objectPosition;
-};
-
-const stated = () => ({
-    titles: Array.from(document.querySelectorAll('title'), ({ textContent }) => textContent),
-    descriptions: Array.from(document.querySelectorAll('meta[name="description"]'), (described) => described.getAttribute('content')),
-    work: Array.from(document.querySelectorAll('h3'), ({ textContent }) => textContent),
-});
-
-const picked = () => {
-    [...document.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Work index"] a')].find(({ textContent }) => textContent === 'Timber Joints')?.click();
     return {
-        current: Array.from(document.querySelectorAll('[aria-current="location"]'), ({ textContent }) => textContent),
-        focused: document.activeElement instanceof HTMLHeadingElement ? document.activeElement.textContent : null,
-        titles: Array.from(document.querySelectorAll('title'), ({ textContent }) => textContent),
+        forms: shown.map((control) => (control instanceof HTMLSelectElement ? 'select' : 'links')),
+        clear: shown.map((control) => control.getBoundingClientRect()).every(({ left, right, top, bottom }) => title === undefined || right <= title.left || left >= title.right || bottom <= title.top || top >= title.bottom),
     };
-};
-
-const aligned = () =>
-    Object.fromEntries(
-        [...document.querySelectorAll<HTMLElement>('[aria-label="Harbour Library compositions"] .composition')].slice(0, 9).map((composition) => {
-            const frame = composition.getBoundingClientRect();
-            const items = composition.firstElementChild?.getBoundingClientRect() ?? frame;
-            const free = frame.width - items.width;
-            return [`${composition.dataset['scale']} ${composition.dataset['align']}`, Math.round(free) === 0 ? 'fills' : Math.abs(Math.round(((items.left - frame.left) / free) * 100))];
-        }),
-    );
-
-const scaled = () => {
-    const measured = [...document.querySelectorAll<HTMLElement>('[aria-label="Harbour Library compositions"] .composition')].slice(0, 9).map((composition) => ({ scale: composition.dataset['scale'], align: composition.dataset['align'], width: composition.firstElementChild?.getBoundingClientRect().width ?? 0 }));
-    const narrowing = measured.toSorted((narrow, wide) => narrow.width - wide.width);
-    return Object.fromEntries(['left', 'center', 'right'].map((align) => [align, narrowing.filter((composition) => composition.align === align).map(({ scale }) => scale)]));
 };
 
 const paired = () => {
     const composition = document.querySelector('[aria-label="Harbour Library compositions"] .composition:has(figure + figure)');
     const [first, second] = Array.from(composition?.querySelectorAll('.media-frame') ?? [], (frame) => frame.getBoundingClientRect());
     return composition === null || first === undefined || second === undefined ? null : { beside: second.left >= first.right, beneath: second.top >= first.bottom };
-};
-
-const levelled = () => {
-    const [first, second] = Array.from(document.querySelectorAll('[aria-label="Harbour Library compositions"] .composition:has(figure + figure) .media-frame'), (frame) => frame.getBoundingClientRect());
-    return first === undefined || second === undefined ? null : { taller: Math.abs(Math.round(first.height - second.height)), shapes: [first, second].map(({ width, height }) => Math.round((width / height) * 10) / 10) };
-};
-
-const shown = () => {
-    const carousel = document.querySelector('[aria-label="Harbour Library compositions"]');
-    const viewport = carousel?.querySelector('fieldset')?.parentElement?.parentElement;
-    viewport?.scrollIntoView({ block: 'center', behavior: 'instant' });
-    const box = viewport?.getBoundingClientRect();
-    const middle = box === undefined ? null : document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
-    return box === undefined
-        ? null
-        : {
-              within: [...(carousel?.querySelectorAll('fieldset') ?? [])].filter((slide) => slide.getBoundingClientRect().right > box.left + 1 && slide.getBoundingClientRect().left < box.right - 1).map((slide) => slide.getAttribute('aria-label')),
-              centre: middle?.closest('fieldset')?.getAttribute('aria-label') ?? null,
-              spill: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-          };
-};
-
-const advanced = () => {
-    const carousel = document.querySelector('[aria-label="Harbour Library compositions"]');
-    const viewport = carousel?.querySelector('fieldset')?.parentElement?.parentElement;
-    const selected = () => carousel?.querySelector('fieldset:not([inert])')?.getAttribute('aria-label') ?? null;
-    viewport?.scrollIntoView({ block: 'center', behavior: 'instant' });
-    (selected() === '1 of 10' ? carousel?.querySelector<HTMLElement>('[aria-label="Next composition"]') : null)?.click();
-    const box = viewport?.getBoundingClientRect();
-    const middle = box === undefined ? null : document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
-    return box === undefined
-        ? null
-        : {
-              selected: selected(),
-              within: [...(carousel?.querySelectorAll('fieldset') ?? [])].filter((slide) => slide.getBoundingClientRect().right > box.left + 1 && slide.getBoundingClientRect().left < box.right - 1).map((slide) => slide.getAttribute('aria-label')),
-              centre: middle?.closest('fieldset')?.getAttribute('aria-label') ?? null,
-              spill: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-          };
 };
 
 const expanded = () => {
@@ -170,124 +91,9 @@ const expanded = () => {
           };
 };
 
-const listed = () => {
-    const modal = document.querySelector('.overview');
-    (modal === null ? [...document.querySelectorAll<HTMLElement>('[aria-label="Harbour Library composition controls"] button')].find(({ textContent }) => textContent === 'Overview') : undefined)?.click();
-    const list = modal?.querySelector('[role="listbox"]');
-    list?.scrollTo({ top: list.scrollHeight, behavior: 'instant' });
-    const last = [...(list?.querySelectorAll('[role="option"]') ?? [])].at(-1);
-    const close = modal?.querySelector('[aria-label="Close overview"]')?.getBoundingClientRect();
-    const reached = close === undefined ? null : document.elementFromPoint(close.left + close.width / 2, close.top + close.height / 2);
-    return list === null || list === undefined || close === undefined
-        ? null
-        : {
-              scrolled: list.scrollTop > 0,
-              last: last?.querySelector('.eyebrow')?.textContent ?? null,
-              close: reached?.closest('button')?.getAttribute('aria-label') ?? null,
-              focused: list.contains(document.activeElement),
-          };
-};
-
-const sheeted = () => {
-    const viewer = document.querySelector('.viewer-dialog');
-    (viewer === null ? document.querySelector<HTMLElement>('[aria-label="Expand drawing-set.pdf · Sheet 1 of 1"]') : null)?.click();
-    const scroller = viewer?.querySelector('.sheet-scroller');
-    const text = scroller?.querySelector('.textLayer span')?.getBoundingClientRect();
-    return scroller === null || scroller === undefined || text === undefined
-        ? null
-        : {
-              overflow: [scroller.scrollWidth - scroller.clientWidth, scroller.scrollHeight - scroller.clientHeight],
-              under: document.elementFromPoint(text.left + text.width / 2, text.top + text.height / 2)?.textContent ?? null,
-          };
-};
-
-const zoomed = () => {
-    const viewer = document.querySelector('.viewer-dialog');
-    (viewer === null ? document.querySelector<HTMLElement>('[aria-label="Expand drawing-set.pdf · Sheet 1 of 1"]') : null)?.click();
-    const scroller = viewer?.querySelector('.sheet-scroller');
-    const spare = scroller === null || scroller === undefined || scroller.querySelector('.textLayer span') === null ? undefined : [scroller.scrollWidth - scroller.clientWidth - 40, scroller.scrollHeight - scroller.clientHeight - 30];
-    (spare?.some((gap) => gap < 0) === true ? viewer?.querySelector<HTMLElement>('[aria-label="Zoom in"]') : null)?.click();
-    scroller?.scrollTo({ left: 40, top: 30, behavior: 'instant' });
-    return scroller === null || scroller === undefined ? null : [scroller.scrollLeft, scroller.scrollTop].map(Math.round);
-};
-
-const panned = () => {
-    const viewer = document.querySelector('.viewer-dialog');
-    (viewer === null ? document.querySelector<HTMLElement>('[aria-label="Expand drawing-set.pdf · Sheet 1 of 1"]') : null)?.click();
-    const scroller = viewer?.querySelector<HTMLElement>('.sheet-scroller');
-    const tools = [...(viewer?.querySelectorAll('details') ?? [])].find((group) => group.querySelector('summary')?.textContent === 'Tools');
-    tools?.toggleAttribute('open', true);
-    (scroller?.dataset['pan'] === undefined ? [...(tools?.querySelectorAll('button') ?? [])].find(({ textContent }) => textContent === 'Pan') : undefined)?.click();
-    const text = scroller?.querySelector('.textLayer span')?.getBoundingClientRect();
-    return scroller === null || scroller === undefined || text === undefined ? null : { pans: scroller.dataset['pan'] !== undefined, touch: getComputedStyle(scroller).touchAction, text: document.elementFromPoint(text.left + text.width / 2, text.top + text.height / 2)?.closest('.textLayer') !== null };
-};
-
 const docked = () => {
     const editor = document.querySelector('.editor')?.getBoundingClientRect();
     return editor === undefined ? null : { edges: [document.documentElement.clientWidth - editor.right, editor.top, document.documentElement.clientHeight - editor.bottom].map((gap) => Math.abs(Math.round(gap))), beside: Math.round(editor.left) > 0 };
-};
-
-const panelled = () => {
-    const editor = document.querySelector('.editor');
-    const [create, named] = [[...(editor?.querySelectorAll('button') ?? [])].find(({ textContent }) => textContent === 'New project'), editor?.querySelector('input[name="name"]')];
-    return create === undefined ? null : { entries: create.checkVisibility(), profile: named?.checkVisibility() === true };
-};
-
-const slid = () => {
-    const editor = document.querySelector('.editor');
-    const tab = [...(editor?.querySelectorAll<HTMLElement>('[role="tab"]') ?? [])].find(({ textContent }) => textContent === 'Profile and hero');
-    (tab?.getAttribute('aria-selected') === 'false' ? tab : undefined)?.click();
-    return Array.from(editor?.querySelectorAll('[role="group"]:has(input[type="range"])') ?? [], (slider) => {
-        const [track, thumb] = [slider.lastElementChild, slider.lastElementChild?.firstElementChild].map((element) => element?.getBoundingClientRect());
-        return track === undefined || thumb === undefined ? null : { value: slider.querySelector('output')?.textContent, along: Math.round(((thumb.left + thumb.width / 2 - track.left) / track.width) * 100) };
-    });
-};
-
-const moved = () => {
-    const menu = document.querySelector('[role="menu"]');
-    (menu === null ? document.querySelector<HTMLElement>('.editor [aria-label="Move Harbour Library"]') : null)?.click();
-    const items = [...(menu?.querySelectorAll('[role="menuitem"]') ?? [])];
-    const second = items.at(1)?.getBoundingClientRect();
-    return menu === null || second === undefined
-        ? null
-        : {
-              items: items.map(({ textContent }) => textContent),
-              front: document.elementFromPoint(second.left + second.width / 2, second.top + second.height / 2)?.textContent ?? null,
-              focused: menu.contains(document.activeElement),
-          };
-};
-
-const confirmed = () => {
-    const dialog = document.querySelector('[role="alertdialog"]');
-    (dialog === null ? [...document.querySelectorAll<HTMLElement>('.editor [role="row"][aria-label="Harbour Library"] button')].find(({ textContent }) => textContent === 'Remove entry') : undefined)?.click();
-    const saveButton = [...document.querySelectorAll('.editor button')].find(({ textContent }) => textContent === 'Save draft');
-    const [keep, save] = [dialog?.querySelector('button'), saveButton].map((element) => element?.getBoundingClientRect());
-    const portal = dialog?.closest('[data-dialog-portal]');
-    const atSave = save === undefined ? null : document.elementFromPoint(save.left + save.width / 2, save.top + save.height / 2);
-    return dialog === null || keep === undefined || save === undefined
-        ? null
-        : {
-              focused: document.activeElement?.textContent ?? null,
-              front: document.elementFromPoint(keep.left + keep.width / 2, keep.top + keep.height / 2)?.textContent ?? null,
-              covered: atSave !== null && atSave !== saveButton && portal?.contains(atSave) === true,
-          };
-};
-
-const destined = () => {
-    const editor = document.querySelector('.editor');
-    const tab = [...(editor?.querySelectorAll<HTMLElement>('[role="tab"]') ?? [])].find(({ textContent }) => textContent === 'Files');
-    (tab?.getAttribute('aria-selected') === 'false' ? tab : undefined)?.click();
-    const button = editor?.querySelector<HTMLElement>('button[aria-haspopup="listbox"]');
-    const list = document.querySelector('[role="listbox"]');
-    (list === null ? button : null)?.click();
-    const options = [...(list?.querySelectorAll('[role="option"]') ?? [])];
-    const first = options.at(0)?.getBoundingClientRect();
-    return first === undefined
-        ? null
-        : {
-              options: options.map(({ textContent }) => textContent),
-              front: document.elementFromPoint(first.left + first.width / 2, first.top + first.height / 2)?.textContent ?? null,
-          };
 };
 
 const sequenced = () => {
@@ -307,44 +113,214 @@ const drawn = {
         rows: [
             { shows: 'shows the side index as the one Work index at desktop width, clear of the page title', width: DESKTOP, read: indexes, expected: { forms: ['links'], clear: true } },
             { shows: 'shows the select as the one Work index at phone width', width: PHONE, read: indexes, expected: { forms: ['select'], clear: true }, gecko: true },
-            { shows: 'sizes the cover of an entry below the fold to the 1600 by 1000 of its drawing before its image is in the page', width: DESKTOP, read: cover, expected: { ratio: 1.6, image: false }, gecko: true },
-            { shows: 'frames the hero photograph around its focus point of 20 across and 80 down', width: DESKTOP, read: focus, expected: '20% 80%' },
+            {
+                shows: 'sizes the cover of an entry below the fold to the 1600 by 1000 of its drawing before its image is in the page',
+                width: DESKTOP,
+                read: () => {
+                    const chapter = [...document.querySelectorAll('h3')].find(({ textContent }) => textContent === 'Tide Archive');
+                    const figure = chapter?.closest('section')?.querySelector('figure');
+                    const box = figure?.getBoundingClientRect();
+                    return box === undefined ? null : { ratio: (box.width / box.height).toFixed(1), image: figure?.querySelector('img') !== null };
+                },
+                expected: { ratio: '1.6', image: false },
+                gecko: true,
+            },
+            {
+                shows: 'frames the hero photograph around its focus point of 20 across and 80 down',
+                width: DESKTOP,
+                read: () => {
+                    const photograph = document.querySelector('img[alt="Reading room"]');
+                    return photograph === null ? null : getComputedStyle(photograph).objectPosition;
+                },
+                expected: '20% 80%',
+            },
             {
                 shows: 'serves one title and one description from the published profile with every published entry',
                 width: DESKTOP,
-                read: stated,
+                read: () => ({
+                    titles: Array.from(document.querySelectorAll('title'), ({ textContent }) => textContent),
+                    descriptions: Array.from(document.querySelectorAll('meta[name="description"]'), (described) => described.getAttribute('content')),
+                    work: Array.from(document.querySelectorAll('h3'), ({ textContent }) => textContent),
+                }),
                 expected: { titles: ['Studio Rasm · Architecture'], descriptions: ['Housing, civic buildings, and studies of timber construction.'], work: ['Harbour Library', 'Timber Joints', 'Quay Pavilion', 'Tide Archive'] },
             },
             {
                 shows: 'hydrates the streamed document under its one title, an entry picked from the side index becoming the current work and taking focus',
                 width: DESKTOP,
-                read: picked,
+                read: () => {
+                    [...document.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Work index"] a')].find(({ textContent }) => textContent === 'Timber Joints')?.click();
+                    return {
+                        current: Array.from(document.querySelectorAll('[aria-current="location"]'), ({ textContent }) => textContent),
+                        focused: document.activeElement instanceof HTMLHeadingElement ? document.activeElement.textContent : null,
+                        titles: Array.from(document.querySelectorAll('title'), ({ textContent }) => textContent),
+                    };
+                },
                 expected: { current: ['Timber Joints'], focused: 'Timber Joints', titles: ['Studio Rasm · Architecture'] },
                 gecko: true,
             },
             {
                 shows: 'fills its container at full scale and puts a narrower composition at the left edge, the middle, or the right edge its alignment names',
                 width: DESKTOP,
-                read: aligned,
-                expected: { 'full left': 'fills', 'full center': 'fills', 'full right': 'fills', 'medium left': 0, 'medium center': 50, 'medium right': 100, 'small left': 0, 'small center': 50, 'small right': 100 },
+                read: () =>
+                    [...document.querySelectorAll<HTMLElement>('[aria-label="Harbour Library compositions"] .composition')].slice(0, 9).map((composition) => {
+                        const frame = composition.getBoundingClientRect();
+                        const items = composition.firstElementChild?.getBoundingClientRect() ?? frame;
+                        const free = frame.width - items.width;
+                        return [`${composition.dataset['scale']} ${composition.dataset['align']}`, Math.round(free) === 0 ? 'fills' : Math.abs(Math.round(((items.left - frame.left) / free) * 100))];
+                    }),
+                expected: [
+                    ['full left', 'fills'],
+                    ['medium left', 0],
+                    ['small left', 0],
+                    ['full center', 'fills'],
+                    ['medium center', 50],
+                    ['small center', 50],
+                    ['full right', 'fills'],
+                    ['medium right', 100],
+                    ['small right', 100],
+                ],
             },
-            { shows: 'draws small narrower than medium and medium narrower than full at every alignment', width: DESKTOP, read: scaled, expected: { left: ['small', 'medium', 'full'], center: ['small', 'medium', 'full'], right: ['small', 'medium', 'full'] } },
+            {
+                shows: 'draws small narrower than medium and medium narrower than full at every alignment',
+                width: DESKTOP,
+                read: () => {
+                    const measured = [...document.querySelectorAll<HTMLElement>('[aria-label="Harbour Library compositions"] .composition')]
+                        .slice(0, 9)
+                        .map((composition) => ({ scale: composition.dataset['scale'], align: composition.dataset['align'], width: composition.firstElementChild?.getBoundingClientRect().width ?? 0 }));
+                    const narrowing = measured.toSorted((narrow, wide) => narrow.width - wide.width);
+                    const along = (align: string) => narrowing.filter((composition) => composition.align === align).map(({ scale }) => scale);
+                    return { left: along('left'), center: along('center'), right: along('right') };
+                },
+                expected: { left: ['small', 'medium', 'full'], center: ['small', 'medium', 'full'], right: ['small', 'medium', 'full'] },
+            },
             { shows: 'sets the two items of a composition side by side at desktop width', width: DESKTOP, read: paired, expected: { beside: true, beneath: false } },
             { shows: 'stacks the two items of a composition at phone width', width: PHONE, read: paired, expected: { beside: false, beneath: true } },
-            { shows: 'gives two items side by side one height, each frame in the shape of its file, 1600 by 1000 and 1200 by 1800', width: DESKTOP, read: levelled, expected: { taller: 0, shapes: [1.6, 0.7] }, gecko: true },
-            { shows: 'shows the first of ten compositions alone in its carousel, under the pointer at its middle, the rest clipped inside the page width', width: DESKTOP, read: shown, expected: { within: ['1 of 10'], centre: '1 of 10', spill: 0 }, gecko: true },
-            { shows: 'shows the second composition alone once Next composition is pressed, the rest clipped inside the page width', width: DESKTOP, read: advanced, expected: { selected: '2 of 10', within: ['2 of 10'], centre: '2 of 10', spill: 0 }, gecko: true },
+            {
+                shows: 'gives two items side by side one height, each frame in the shape of its file, 1600 by 1000 and 1200 by 1800',
+                width: DESKTOP,
+                read: () => {
+                    const [first, second] = Array.from(document.querySelectorAll('[aria-label="Harbour Library compositions"] .composition:has(figure + figure) .media-frame'), (frame) => frame.getBoundingClientRect());
+                    return first === undefined || second === undefined ? null : { taller: Math.abs(Math.round(first.height - second.height)), shapes: [first, second].map(({ width, height }) => (width / height).toFixed(1)) };
+                },
+                expected: { taller: 0, shapes: ['1.6', '0.7'] },
+                gecko: true,
+            },
+            {
+                shows: 'shows the first of ten compositions alone in its carousel, under the pointer at its middle, the rest clipped inside the page width',
+                width: DESKTOP,
+                read: () => {
+                    const carousel = document.querySelector('[aria-label="Harbour Library compositions"]');
+                    const viewport = carousel?.querySelector('fieldset')?.parentElement?.parentElement;
+                    viewport?.scrollIntoView({ block: 'center', behavior: 'instant' });
+                    const box = viewport?.getBoundingClientRect();
+                    const middle = box === undefined ? null : document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+                    return box === undefined
+                        ? null
+                        : {
+                              within: [...(carousel?.querySelectorAll('fieldset') ?? [])].filter((slide) => slide.getBoundingClientRect().right > box.left + 1 && slide.getBoundingClientRect().left < box.right - 1).map((slide) => slide.getAttribute('aria-label')),
+                              centre: middle?.closest('fieldset')?.getAttribute('aria-label') ?? null,
+                              spill: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+                          };
+                },
+                expected: { within: ['1 of 10'], centre: '1 of 10', spill: 0 },
+                gecko: true,
+            },
+            {
+                shows: 'shows the second composition alone once Next composition is pressed, the rest clipped inside the page width',
+                width: DESKTOP,
+                read: () => {
+                    const carousel = document.querySelector('[aria-label="Harbour Library compositions"]');
+                    const viewport = carousel?.querySelector('fieldset')?.parentElement?.parentElement;
+                    const selected = () => carousel?.querySelector('fieldset:not([inert])')?.getAttribute('aria-label') ?? null;
+                    viewport?.scrollIntoView({ block: 'center', behavior: 'instant' });
+                    (selected() === '1 of 10' ? carousel?.querySelector<HTMLElement>('[aria-label="Next composition"]') : null)?.click();
+                    const box = viewport?.getBoundingClientRect();
+                    const middle = box === undefined ? null : document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+                    return box === undefined
+                        ? null
+                        : {
+                              selected: selected(),
+                              within: [...(carousel?.querySelectorAll('fieldset') ?? [])].filter((slide) => slide.getBoundingClientRect().right > box.left + 1 && slide.getBoundingClientRect().left < box.right - 1).map((slide) => slide.getAttribute('aria-label')),
+                              centre: middle?.closest('fieldset')?.getAttribute('aria-label') ?? null,
+                              spill: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+                          };
+                },
+                expected: { selected: '2 of 10', within: ['2 of 10'], centre: '2 of 10', spill: 0 },
+                gecko: true,
+            },
             { shows: 'opens the viewer in front of the page with a margin and focus inside it at desktop width', width: DESKTOP, read: expanded, expected: { bleeds: false, front: true, focused: true }, gecko: true },
             { shows: 'opens the viewer over the whole page with focus inside it at phone width', width: PHONE, read: expanded, expected: { bleeds: true, front: true, focused: true } },
             {
                 shows: 'opens the contact sheet, which scrolls to its last composition while Close overview stays in reach and focus stays in the list',
                 width: DESKTOP,
-                read: listed,
+                read: () => {
+                    const modal = document.querySelector('.overview');
+                    (modal === null ? [...document.querySelectorAll<HTMLElement>('[aria-label="Harbour Library composition controls"] button')].find(({ textContent }) => textContent === 'Overview') : undefined)?.click();
+                    const list = modal?.querySelector('[role="listbox"]');
+                    list?.scrollTo({ top: list.scrollHeight, behavior: 'instant' });
+                    const last = [...(list?.querySelectorAll('[role="option"]') ?? [])].at(-1);
+                    const close = modal?.querySelector('[aria-label="Close overview"]')?.getBoundingClientRect();
+                    const reached = close === undefined ? null : document.elementFromPoint(close.left + close.width / 2, close.top + close.height / 2);
+                    return list === null || list === undefined || close === undefined
+                        ? null
+                        : {
+                              scrolled: list.scrollTop > 0,
+                              last: last?.querySelector('.eyebrow')?.textContent ?? null,
+                              close: reached?.closest('button')?.getAttribute('aria-label') ?? null,
+                              focused: list.contains(document.activeElement),
+                          };
+                },
                 expected: { scrolled: true, last: 'Composition 10', close: 'Close overview', focused: true },
             },
-            { shows: 'fits a sheet in the viewer stage with its text under the pointer and nothing to scroll', width: DESKTOP, read: sheeted, expected: { overflow: [0, 0], under: 'Harbour section' }, gecko: true },
-            { shows: 'scrolls a zoomed sheet inside the viewer stage to 40 across and 30 down', width: DESKTOP, read: zoomed, expected: [40, 30], gecko: true },
-            { shows: 'passes a pointer over sheet text to the page under it with Pan on, and takes touch drags itself', width: DESKTOP, read: panned, expected: { pans: true, touch: 'none', text: false }, gecko: true },
+            {
+                shows: 'fits a sheet in the viewer stage with its text under the pointer and nothing to scroll',
+                width: DESKTOP,
+                read: () => {
+                    const viewer = document.querySelector('.viewer-dialog');
+                    (viewer === null ? document.querySelector<HTMLElement>('[aria-label="Expand drawing-set.pdf · Sheet 1 of 1"]') : null)?.click();
+                    const scroller = viewer?.querySelector('.sheet-scroller');
+                    const text = scroller?.querySelector('.textLayer span')?.getBoundingClientRect();
+                    return scroller === null || scroller === undefined || text === undefined
+                        ? null
+                        : {
+                              overflow: [scroller.scrollWidth - scroller.clientWidth, scroller.scrollHeight - scroller.clientHeight],
+                              under: document.elementFromPoint(text.left + text.width / 2, text.top + text.height / 2)?.textContent ?? null,
+                          };
+                },
+                expected: { overflow: [0, 0], under: 'Harbour section' },
+                gecko: true,
+            },
+            {
+                shows: 'scrolls a zoomed sheet inside the viewer stage to 40 across and 30 down',
+                width: DESKTOP,
+                read: () => {
+                    const viewer = document.querySelector('.viewer-dialog');
+                    (viewer === null ? document.querySelector<HTMLElement>('[aria-label="Expand drawing-set.pdf · Sheet 1 of 1"]') : null)?.click();
+                    const scroller = viewer?.querySelector('.sheet-scroller');
+                    const spare = scroller === null || scroller === undefined || scroller.querySelector('.textLayer span') === null ? undefined : [scroller.scrollWidth - scroller.clientWidth - 40, scroller.scrollHeight - scroller.clientHeight - 30];
+                    (spare?.some((gap) => gap < 0) === true ? viewer?.querySelector<HTMLElement>('[aria-label="Zoom in"]') : null)?.click();
+                    scroller?.scrollTo({ left: 40, top: 30, behavior: 'instant' });
+                    return scroller === null || scroller === undefined ? null : [scroller.scrollLeft, scroller.scrollTop].map(Math.round);
+                },
+                expected: [40, 30],
+                gecko: true,
+            },
+            {
+                shows: 'passes a pointer over sheet text to the page under it with Pan on, and takes touch drags itself',
+                width: DESKTOP,
+                read: () => {
+                    const viewer = document.querySelector('.viewer-dialog');
+                    (viewer === null ? document.querySelector<HTMLElement>('[aria-label="Expand drawing-set.pdf · Sheet 1 of 1"]') : null)?.click();
+                    const scroller = viewer?.querySelector<HTMLElement>('.sheet-scroller');
+                    const tools = [...(viewer?.querySelectorAll('details') ?? [])].find((group) => group.querySelector('summary')?.textContent === 'Tools');
+                    tools?.toggleAttribute('open', true);
+                    (scroller?.dataset['pan'] === undefined ? [...(tools?.querySelectorAll('button') ?? [])].find(({ textContent }) => textContent === 'Pan') : undefined)?.click();
+                    const text = scroller?.querySelector('.textLayer span')?.getBoundingClientRect();
+                    return scroller === null || scroller === undefined || text === undefined ? null : { pans: scroller.dataset['pan'] !== undefined, touch: getComputedStyle(scroller).touchAction, text: document.elementFromPoint(text.left + text.width / 2, text.top + text.height / 2)?.closest('.textLayer') !== null };
+                },
+                expected: { pans: true, touch: 'none', text: false },
+                gecko: true,
+            },
         ],
     },
     owner: {
@@ -352,11 +328,28 @@ const drawn = {
         rows: [
             { shows: 'docks the editor at the end of the page from top to bottom, the page in view beside it at desktop width', width: DESKTOP, read: docked, expected: { edges: [0, 0, 0], beside: true } },
             { shows: 'spans the editor over the whole page at phone width', width: PHONE, read: docked, expected: { edges: [0, 0, 0], beside: false } },
-            { shows: 'draws the entries panel and keeps the profile fields out of view', width: DESKTOP, read: panelled, expected: { entries: true, profile: false } },
+            {
+                shows: 'draws the entries panel and keeps the profile fields out of view',
+                width: DESKTOP,
+                read: () => {
+                    const editor = document.querySelector('.editor');
+                    const [create, named] = [[...(editor?.querySelectorAll('button') ?? [])].find(({ textContent }) => textContent === 'New project'), editor?.querySelector('input[name="name"]')];
+                    return create === undefined ? null : { entries: create.checkVisibility(), profile: named?.checkVisibility() === true };
+                },
+                expected: { entries: true, profile: false },
+            },
             {
                 shows: 'puts each focal point thumb at 20 and 80 along its track beside the value it shows',
                 width: DESKTOP,
-                read: slid,
+                read: () => {
+                    const editor = document.querySelector('.editor');
+                    const tab = [...(editor?.querySelectorAll<HTMLElement>('[role="tab"]') ?? [])].find(({ textContent }) => textContent === 'Profile and hero');
+                    (tab?.getAttribute('aria-selected') === 'false' ? tab : undefined)?.click();
+                    return Array.from(editor?.querySelectorAll('[role="group"]:has(input[type="range"])') ?? [], (slider) => {
+                        const [track, thumb] = [slider.lastElementChild, slider.lastElementChild?.firstElementChild].map((element) => element?.getBoundingClientRect());
+                        return track === undefined || thumb === undefined ? null : { value: slider.querySelector('output')?.textContent, along: Math.round(((thumb.left + thumb.width / 2 - track.left) / track.width) * 100) };
+                    });
+                },
                 expected: [
                     { value: '20', along: 20 },
                     { value: '80', along: 80 },
@@ -366,20 +359,61 @@ const drawn = {
             {
                 shows: 'opens Move as a menu in front of the editor with one item per entry and focus inside',
                 width: DESKTOP,
-                read: moved,
+                read: () => {
+                    const menu = document.querySelector('[role="menu"]');
+                    (menu === null ? document.querySelector<HTMLElement>('.editor [aria-label="Move Harbour Library"]') : null)?.click();
+                    const items = [...(menu?.querySelectorAll('[role="menuitem"]') ?? [])];
+                    const second = items.at(1)?.getBoundingClientRect();
+                    return menu === null || second === undefined
+                        ? null
+                        : {
+                              items: items.map(({ textContent }) => textContent),
+                              front: document.elementFromPoint(second.left + second.width / 2, second.top + second.height / 2)?.textContent ?? null,
+                              focused: menu.contains(document.activeElement),
+                          };
+                },
                 expected: { items: ['Harbour Library', 'Timber Joints', 'Quay Pavilion', 'Tide Archive'], front: 'Timber Joints', focused: true },
                 gecko: true,
             },
             {
                 shows: 'opens the Remove entry confirmation in front of the editor with focus on Keep and Save draft out of reach',
                 width: DESKTOP,
-                read: confirmed,
+                read: () => {
+                    const dialog = document.querySelector('[role="alertdialog"]');
+                    (dialog === null ? [...document.querySelectorAll<HTMLElement>('.editor [role="row"][aria-label="Harbour Library"] button')].find(({ textContent }) => textContent === 'Remove entry') : undefined)?.click();
+                    const saveButton = [...document.querySelectorAll('.editor button')].find(({ textContent }) => textContent === 'Save draft');
+                    const [keep, save] = [dialog?.querySelector('button'), saveButton].map((element) => element?.getBoundingClientRect());
+                    const portal = dialog?.closest('[data-dialog-portal]');
+                    const atSave = save === undefined ? null : document.elementFromPoint(save.left + save.width / 2, save.top + save.height / 2);
+                    return dialog === null || keep === undefined || save === undefined
+                        ? null
+                        : {
+                              focused: document.activeElement?.textContent ?? null,
+                              front: document.elementFromPoint(keep.left + keep.width / 2, keep.top + keep.height / 2)?.textContent ?? null,
+                              covered: atSave !== null && atSave !== saveButton && portal?.contains(atSave) === true,
+                          };
+                },
                 expected: { focused: 'Keep', front: 'Keep', covered: true },
             },
             {
                 shows: 'opens one option per destination in front of the editor',
                 width: DESKTOP,
-                read: destined,
+                read: () => {
+                    const editor = document.querySelector('.editor');
+                    const tab = [...(editor?.querySelectorAll<HTMLElement>('[role="tab"]') ?? [])].find(({ textContent }) => textContent === 'Files');
+                    (tab?.getAttribute('aria-selected') === 'false' ? tab : undefined)?.click();
+                    const button = editor?.querySelector<HTMLElement>('button[aria-haspopup="listbox"]');
+                    const list = document.querySelector('[role="listbox"]');
+                    (list === null ? button : null)?.click();
+                    const options = [...(list?.querySelectorAll('[role="option"]') ?? [])];
+                    const first = options.at(0)?.getBoundingClientRect();
+                    return first === undefined
+                        ? null
+                        : {
+                              options: options.map(({ textContent }) => textContent),
+                              front: document.elementFromPoint(first.left + first.width / 2, first.top + first.height / 2)?.textContent ?? null,
+                          };
+                },
                 expected: {
                     options: ['Library', 'Hero (one file)', 'Harbour Library · Project', 'Timber Joints · Study', 'Quay Pavilion · Project', 'Tide Archive · Project'],
                     front: 'Library',
@@ -391,8 +425,8 @@ const drawn = {
     },
 } as const;
 
-const cases: readonly Case[] = Record.toEntries(drawn).flatMap(([viewer, { path, rows }]) => rows.map((row) => ({ ...row, viewer, path })));
+const Rendering = { content, cases: Record.toEntries(drawn).flatMap(([viewer, { path, rows }]) => rows.map((row): Rendering => ({ ...row, viewer, path }))) } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { type Case, cases, content };
+export { Rendering };

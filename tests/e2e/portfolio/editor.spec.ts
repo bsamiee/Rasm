@@ -2,14 +2,14 @@ import { AxeBuilder } from '@axe-core/playwright';
 import { expect, type Page } from '@playwright/test';
 import { Accessibility } from '@rasm/testing/axe';
 import { portfolio } from '#/fixtures';
-import { content } from '#/rendering';
+import { Rendering } from '#/rendering';
 import { Published } from '#/served';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const EDITING = '/?edit=true';
 const UNREVISED = { 'if-match': '"0"' } as const;
-const [PLACED] = content.files;
+const [PLACED] = Rendering.content.files;
 const SPARE = { asset: { ...PLACED.asset, id: 'c3d4e5f6-a7b8-4c9d-8e0f-2a3b4c5d6e7f', name: 'spare-section.png' }, bytes: PLACED.bytes } as const;
 const OWNED = { ...Published.OWNER, ...Published.SAME_ORIGIN } as const;
 const TWO = {
@@ -119,7 +119,7 @@ blank('publishes a draft to the page of the owner at once and of a visitor on th
 });
 
 blank('serves the published site with its landmarks and no WCAG A or AA violation', async ({ page, site }) => {
-    await site.publish(content);
+    await site.publish(Rendering.content);
     await page.goto('/');
     await expect(page.getByRole('main').getByRole('heading', { level: 1 })).toBeVisible();
     await expect(page.getByRole('heading', { level: 2, name: 'Projects and studies' })).toBeVisible();
@@ -157,7 +157,7 @@ blank('keeps edits when another tab saved a newer draft, and saves them over it 
 });
 
 blank('deletes a library file no work places, and refuses to delete a file the published page places', async ({ site, request }) => {
-    await site.publish({ files: [...content.files, SPARE], portfolio: content.portfolio });
+    await site.publish({ files: [...Rendering.content.files, SPARE], portfolio: Rendering.content.portfolio });
     const deleted = (id: string) => request.delete(`/api/assets/${id}`, { headers: OWNED }).then((response) => response.status());
     const read = (id: string) => request.get(`/api/assets/${id}`, { headers: Published.OWNER }).then((response) => response.status());
     expect({ placed: await deleted(PLACED.asset.id), spare: await deleted(SPARE.asset.id), kept: await read(PLACED.asset.id), gone: await read(SPARE.asset.id) }).toStrictEqual({ placed: 409, spare: 204, kept: 200, gone: 404 });
