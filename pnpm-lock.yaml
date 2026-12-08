@@ -760,6 +760,7 @@ overrides:
   vite>yaml: 3.0.0-2
 
 patchedDependencies:
+  '@cloudflare/vite-plugin@2.0.0-rc.9': 17a791924248bac6a47973c8a7e4376da4dbf14c9f9c2d1480b8b7a233e129df
   '@effect/platform-node-shared@4.2.1': c344ae7978f24b126f20acfce4732c193618d7d3b5f7abd6a8f225b21fe93385
   '@leeoniya/ufuzzy@1.0.19': 0e3049ebb3beddbcb20a9da53f2ba459dbe663c8b9ca905f3a562d9d36d1a4c0
   '@neslinesli93/qpdf-wasm@0.3.1': 7161e712850d7fde6bd3b7feeb046de72530a7c288878754dcb2d59f03a7263d
@@ -3442,7 +3443,7 @@ importers:
     devDependencies:
       '@cloudflare/vite-plugin':
         specifier: 'catalog:'
-        version: 2.0.0-rc.9(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(vite@8.4.1(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2))(workerd@1.20261201.1)
+        version: 2.0.0-rc.9(patch_hash=17a791924248bac6a47973c8a7e4376da4dbf14c9f9c2d1480b8b7a233e129df)(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(vite@8.4.1(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2))(workerd@1.20261201.1)
       '@cloudflare/workers-types':
         specifier: 'catalog:'
         version: 5.20261203.1
@@ -13709,7 +13710,7 @@ snapshots:
     optionalDependencies:
       workerd: 1.20261201.1
 
-  '@cloudflare/vite-plugin@2.0.0-rc.9(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(vite@8.4.1(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2))(workerd@1.20261201.1)':
+  '@cloudflare/vite-plugin@2.0.0-rc.9(patch_hash=17a791924248bac6a47973c8a7e4376da4dbf14c9f9c2d1480b8b7a233e129df)(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(vite@8.4.1(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2))(workerd@1.20261201.1)':
     dependencies:
       '@cloudflare/build-output-utils': 1.0.0-rc.8
       '@cloudflare/config': 1.0.0-rc.7

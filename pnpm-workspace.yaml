@@ -22,6 +22,7 @@ storeDir: .cache/pnpm/store
 # --- [PATCHES] --------------------------------------------------------------------------
 
 patchedDependencies:
+    '@cloudflare/vite-plugin@2.0.0-rc.9': .config/patches/@cloudflare__vite-plugin@2.0.0-rc.9.patch # `skipFsCheck` on the Worker module runner's hot channel, a transport no network client reaches, so Worker modules `cloudflare.config.ts` also imports load past the `server.fs.deny` rows the plugin adds for every config dependency, until the plugin's `createHotChannel` sets it
     '@effect/platform-node-shared@4.2.1': .config/patches/@effect__platform-node-shared@4.2.1.patch # `ENAMETOOLONG` mapped to the `BadResource` reason `ENOTDIR` and `ELOOP` take, until `handleErrnoException` maps it in a release
     '@leeoniya/ufuzzy@1.0.19': .config/patches/@leeoniya__ufuzzy@1.0.19.patch # Number unions in place of ambient const enums `isolatedModules` refuses, until the package declares `IntraMode` and `BoundMode` as values
     '@libpdf/core@0.5.4': .config/patches/@libpdf__core@0.5.4.patch # `SignOptions.certification` writing the DocMDP signature reference (ISO 32000-2 Table 257) and the catalog `/Perms /DocMDP` entry, refusing a document already signed, until `sign()` certifies upstream
