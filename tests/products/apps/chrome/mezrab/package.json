@@ -9,7 +9,6 @@
     "devDependencies": {
         "@fontsource-variable/inter": "catalog:",
         "@fontsource-variable/source-serif-4": "catalog:",
-        "@material-symbols/svg-400": "catalog:",
         "@playwright/test": "catalog:",
         "@rasm/mezrab": "workspace:*",
         "@rasm/testing": "workspace:*",
