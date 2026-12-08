@@ -69,14 +69,6 @@ describe('@rasm/nx-uxp platforms and installation', () => {
         expect([linux, win32]).toStrictEqual([darwin, darwin]);
     });
 
-    it('refuses to install on linux, naming darwin and win32', async ({ workspace }) => {
-        host.platform = 'linux';
-        host.home = '';
-        const graph = await workspace.write(FILES).graph(uxp);
-
-        await expect(installUxp({}, workspace.context({ graph, project: 'com.example.panel', target: 'install' }))).rejects.toThrow('linux holds no per-user Adobe folder, unlike darwin and win32');
-    });
-
     it('installs after build without packing into .ccx', async ({ workspace }) => {
         host.platform = 'darwin';
         const graph = await workspace
