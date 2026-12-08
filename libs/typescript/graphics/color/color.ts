@@ -16,6 +16,8 @@ import { ColorError } from '#/errors';
 
 type Level = Partial<Readonly<Record<Algorithms, number>>>;
 
+type Mapping = (Omit<ToGamutOptions, 'space'> & { readonly space?: ColorSpace; readonly gamut?: never }) | { readonly gamut: (typeof Color.gamuts)[keyof typeof Color.gamuts]; readonly method: GamutMapMethod; readonly space?: never };
+
 // --- [SPACES] --------------------------------------------------------------------------
 
 const relativeTo = (space: RGBColorSpace, boundary: ColorGamut, engine: { readonly oklch?: GamutRelativeColorSpace; readonly okhsl?: ColorSpace; readonly okhsv?: ColorSpace } = {}) => ({
@@ -201,15 +203,22 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         return colorSpace.xyz.wavelength(...this.toXyz100())[0] ?? Number.Number.NaN;
     }
 
-    toGamut(options: (Omit<ToGamutOptions, 'space'> & { readonly space?: ColorSpace; readonly gamut?: never }) | { readonly gamut: (typeof Color.gamuts)[keyof typeof Color.gamuts]; readonly method: GamutMapMethod; readonly space?: never } = {}): Color {
-        return Match.value(options).pipe(
-            Match.when({ gamut: Match.defined }, ({ gamut, method }) => {
-                const [lightness, chroma, hue] = this.to(spaces.OKLCH).coords;
+    static readonly gamutMapping = (mapping: Mapping, space: ColorSpace): ((plain: PlainColorObject) => PlainColorObject) =>
+        Match.value(mapping).pipe(
+            Match.when({ gamut: Match.defined }, ({ gamut, method }) => (plain: PlainColorObject) => {
+                const [lightness, chroma, hue] = to(plain, spaces.OKLCH).coords;
                 const [x = 0, y = 0, z = 0] = gamutMapOKLCH([lightness ?? 0, chroma ?? 0, hue ?? 0], gamut.boundary, XYZ, [0, 0, 0], method);
-                return Color.of(spaces.XYZ_D65, [x, y, z], this.alpha).to(gamut.space);
+                return to({ space: spaces.XYZ_D65, coords: [x, y, z], alpha: plain.alpha }, gamut.space);
             }),
-            Match.orElse(({ space = this.space, ...rest }) => Color.fromPlain(toGamut(this.toPlain(), { ...rest, space: space.gamutSpace })).to(space)),
+            Match.orElse(
+                ({ space: bound = space, ...rest }) =>
+                    (plain: PlainColorObject) =>
+                        to(toGamut(plain, { ...rest, space: bound.gamutSpace }), bound),
+            ),
         );
+
+    toGamut(mapping: Mapping = {}): Color {
+        return Color.fromPlain(Color.gamutMapping(mapping, this.space)(this.toPlain()));
     }
 
     adapt(from: Color, target: Color, method?: typeof Color.Adaptation.Type): Color {

@@ -14,22 +14,9 @@ type Cube = readonly [path: string, text: string];
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const CODE = Raster.scale(new Uint8Array());
+const PIXELS = Float64Array.from(Raster.ramps.flat());
 
-const RAMPS = Array.flatMap(
-    Array.makeBy(CODE + 1, (step) => step / CODE),
-    (level) =>
-        [
-            [level, 0, 0],
-            [0, level, 0],
-            [0, 0, level],
-            [level, level, level],
-        ] as const,
-);
-
-const PIXELS = Float64Array.from(RAMPS.flat());
-
-const BARS = Array.flatMap(RAMPS, () => colorSpace['lab-d65'].range.map(([low, high]) => conformance.tolerance * (high - low)));
+const BARS = Array.flatMap(Raster.ramps, () => colorSpace['lab-d65'].range.map(([low, high]) => conformance.tolerance * (high - low)));
 
 const NATIVE = Record.keys(colorSpace).filter((id) => Predicate.isNotNull(colorspace(id)));
 
@@ -101,7 +88,7 @@ class Ocio extends Schema.Class<Ocio, { readonly brand: unique symbol }>('Ocio')
 
 const native = (space: ColorSpace) => {
     const held = Array.zip(
-        RAMPS.flatMap(([r, g, b]) => to({ space, coords: [r, g, b], alpha: 1 }, spaces.Lab_D65).coords),
+        Raster.ramps.flatMap(([r, g, b]) => to({ space, coords: [r, g, b], alpha: 1 }, spaces.Lab_D65).coords),
         BARS,
     );
     return Array.findFirst(NATIVE, (id) => Array.zip(colorSpace[id]['lab-d65'](PIXELS), held).every(([expected, [lab, bar]]) => lab !== null && Math.abs(expected - lab) <= bar));

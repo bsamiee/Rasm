@@ -1,10 +1,7 @@
-import { XYZ, gamutMapOKLCH } from '@texel/color';
-import { apply } from 'color-space/lut';
-import { type ColorSpace, type PlainColorObject, RGBColorSpace, spaces, to, toGamut } from 'colorjs.io/fn';
-import { Array, Function, Match, Number, Option, Record, Result, Schema } from 'effect';
+import { type ColorSpace, type PlainColorObject, RGBColorSpace, spaces, to } from 'colorjs.io/fn';
+import { Array, Function, Number, Option, Record, Result, Schema } from 'effect';
 import { Color } from '#/color';
 import { ColorError } from '#/errors';
-import type { Lut } from '#/lut';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -65,6 +62,17 @@ class Raster extends Schema.Class<Raster, { readonly brand: unique symbol }>('Ra
 
     static readonly scale = (data: Raster['data']): number => SAMPLES[data[Symbol.toStringTag]].scale;
 
+    static readonly ramps = Array.flatMap(
+        Array.makeBy(SAMPLES.Uint8Array.scale + 1, (step) => (SAMPLES.Uint8Array.scale - step) / SAMPLES.Uint8Array.scale),
+        (level) =>
+            [
+                [level, 0, 0],
+                [0, level, 0],
+                [0, 0, level],
+                [level, level, level],
+            ] as const,
+    );
+
     // --- [CONVERSIONS]
 
     toPlain(): readonly PlainColorObject[] {
@@ -114,30 +122,9 @@ class Raster extends Schema.Class<Raster, { readonly brand: unique symbol }>('Ra
         });
     }
 
-    to(space: RGBColorSpace, mapping: Parameters<Color['toGamut']>[0] = {}): Raster {
-        const mapped = Match.value(mapping).pipe(
-            Match.when({ gamut: Match.defined }, ({ gamut, method }) => (plain: PlainColorObject) => {
-                const [lightness, chroma, hue] = to(plain, spaces.OKLCH).coords;
-                const [x = 0, y = 0, z = 0] = gamutMapOKLCH([lightness ?? 0, chroma ?? 0, hue ?? 0], gamut.boundary, XYZ, [0, 0, 0], method);
-                return to(to({ space: spaces.XYZ_D65, coords: [x, y, z], alpha: plain.alpha }, gamut.space), space);
-            }),
-            Match.orElse(
-                ({ space: bound = space, ...rest }) =>
-                    (plain: PlainColorObject) =>
-                        to(to(toGamut(plain, { ...rest, space: bound.gamutSpace }), bound), space),
-            ),
-        );
-        return this.map(space, mapped);
-    }
-
-    apply(lut: Lut): Raster {
-        return this.map(lut.output, (plain) => {
-            const [r = 0, g = 0, b = 0] = apply(
-                lut.lattice,
-                to(plain, lut.input).coords.map((coord) => coord ?? 0),
-            );
-            return { space: lut.output, coords: [r, g, b], alpha: plain.alpha };
-        });
+    to(space: RGBColorSpace, mapping: Parameters<typeof Color.gamutMapping>[0] = {}): Raster {
+        const mapped = Color.gamutMapping(mapping, space);
+        return this.map(space, (plain) => to(mapped(plain), space));
     }
 
     // --- [LAYOUT]

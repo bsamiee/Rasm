@@ -11,19 +11,6 @@ import { Raster } from '#/raster';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const CODE = Raster.scale(new Uint8Array());
-
-const RAMPS = Array.flatMap(
-    Array.makeBy(CODE + 1, (step) => (CODE - step) / CODE),
-    (level) =>
-        [
-            [level, 0, 0],
-            [0, level, 0],
-            [0, 0, level],
-            [level, level, level],
-        ] as const,
-);
-
 const RGB_SPACES = Record.values(spaces).filter(Schema.is(Schema.instanceOf(RGBColorSpace)));
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -147,7 +134,7 @@ const described = (source: IccProfile['source']) =>
         }).pipe(Result.mapError(ColorError.of({ _tag: 'Profile' }, engine.name)));
         const measured = yield* Result.transposeMapOption(
             Option.liftPredicate(header, ({ profileClass, dataSpace }) => profileClass !== 'link' && dataSpace === 'RGB'),
-            () => measure(engine, RAMPS),
+            () => measure(engine, Raster.ramps),
         );
         return IccProfile.make({
             source,
@@ -157,7 +144,7 @@ const described = (source: IccProfile['source']) =>
             fingerprint: Option.liftPredicate(engine.profileFingerprint, Predicate.isString),
             space: Option.flatMap(measured, (samples) => {
                 const ramps = Array.zip(
-                    RAMPS,
+                    Raster.ramps,
                     Array.map(samples, (sample) => to(sample, spaces.OKLab)),
                 );
                 return Array.findFirst(RGB_SPACES, (space) => ramps.every(([[r, g, b], sample]) => deltaEOK({ space, coords: [r, g, b], alpha: 1 }, sample) <= Color.jnd));
