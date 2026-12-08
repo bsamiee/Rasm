@@ -7,7 +7,7 @@ import plugin from '@rasm/nx-workspace';
 import { upgradeWorkspace } from '@rasm/nx-workspace/executors/upgrade';
 import { it } from '@rasm/testing/nx';
 import { Workspace } from '@rasm/testing/workspace';
-import { Option, Record, Schema } from 'effect';
+import { Formatter, Option, Record, Schema } from 'effect';
 import { describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -31,7 +31,6 @@ const plugged = {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Json = Schema.fromJsonString(Schema.Unknown);
 const Explained = Schema.fromJsonString(Schema.Struct({ affected: Schema.Record(Schema.String, Schema.Array(Schema.Struct({ kind: Schema.String }))) }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -90,7 +89,7 @@ describe('override rows', () => {
         { case: 'a project.json', file: 'lib/project.json', stated: { name: 'lib', targets: { 'check--tsc': { inputs: ['...', '{projectRoot}/stated/**'] } } } },
     ])('hash into the verb target of their project where $case states them', async ({ file, stated }, { workspace }) => {
         const held = { ...repository, 'package.json': '{ "name": "repo", "private": true, "workspaces": ["lib"] }', 'lib/stated/one.txt': 'one\n' };
-        const graph = await workspace.write({ ...held, [file]: Schema.encodeSync(Json)(stated) }).graph(plugin);
+        const graph = await workspace.write({ ...held, [file]: Formatter.formatJson(stated) }).graph(plugin);
         const before = await workspace.hashed({ graph, project: 'lib', target: 'check' });
 
         const after = await workspace.hashed({ graph: await workspace.write({ 'lib/stated/one.txt': 'two\n' }).graph(plugin), project: 'lib', target: 'check' });
@@ -102,7 +101,7 @@ describe('override rows', () => {
         const graph = await workspace
             .write({
                 'package.json': '{ "name": "repo", "private": true, "workspaces": ["lib"] }',
-                'lib/package.json': Schema.encodeSync(Json)({ name: 'lib', scripts: { 'check--custom': 'echo ok' }, targets: { 'check--raw': { command: 'true' } } }),
+                'lib/package.json': Formatter.formatJson({ name: 'lib', scripts: { 'check--custom': 'echo ok' }, targets: { 'check--raw': { command: 'true' } } }),
             })
             .graph(plugin);
 
