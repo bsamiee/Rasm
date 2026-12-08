@@ -1,7 +1,7 @@
 import { Array, Cause, Effect, Number, Option, Order, Record, Schema, SchemaGetter } from 'effect';
+import { Raster } from '#/content/raster';
 import { Document } from '#/document';
 import { Ghostscript } from '#/prepress/ghostscript';
-import { Raster } from '#/raster';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

@@ -4,8 +4,8 @@ import { join } from 'node:path';
 import type { PdfStandard } from '@myriaddreamin/typst-ts-node-compiler';
 import { DateTime, Effect, Function, Option, Record, Schema, String, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
+import { Standard } from '#/conformance/standard';
 import { PdfError } from '#/errors';
-import { Standard } from '#/standard';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -2,8 +2,8 @@ import { Array, Context, DateTime, Duration, Effect, Exit, Layer, Match, Option,
 import type { KuraOptions as NativeOptions } from 'kura-pdf';
 import type { KuraOptions } from 'kura-pdf-wasm';
 import { Finding } from '#/conformance/finding';
+import { Standard } from '#/conformance/standard';
 import { PdfError } from '#/errors';
-import { Standard } from '#/standard';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

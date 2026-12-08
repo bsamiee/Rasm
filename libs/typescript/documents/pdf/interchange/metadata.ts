@@ -1,8 +1,8 @@
 import { Array, DateTime, Effect, Optic, Option, pipe, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import type { DocumentPermission, PDFDocument, PDFObject } from 'mupdf';
+import { Standard } from '#/conformance/standard';
 import { PdfError } from '#/errors';
-import { Standard } from '#/standard';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

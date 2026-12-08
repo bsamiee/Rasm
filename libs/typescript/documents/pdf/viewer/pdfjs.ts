@@ -5,7 +5,7 @@ import type { DocumentInitParameters } from 'pdfjs-dist/types/src/display/api.js
 import type { PDFViewerOptions } from 'pdfjs-dist/types/web/pdf_viewer.js';
 import type { PDFViewer } from 'pdfjs-dist/web/pdf_viewer.mjs';
 import { PdfError } from '#/errors';
-import { PdfjsAssets } from '#/pdfjs/assets';
+import { PdfjsAssets } from '#/viewer/assets';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

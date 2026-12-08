@@ -2,8 +2,8 @@ import { Array, Effect, Option, Record, Result, Schema, Struct, Tuple } from 'ef
 import type { ValidationErrorKind, ValidationOptions } from 'page-validation-wasm';
 import { Finding } from '#/conformance/finding';
 import { Kura } from '#/conformance/kura';
+import { Standard } from '#/conformance/standard';
 import { PdfError } from '#/errors';
-import { Standard } from '#/standard';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

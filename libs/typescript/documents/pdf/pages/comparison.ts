@@ -2,11 +2,11 @@ import { Box } from '@rasm/vector/box';
 import { Length } from '@rasm/vector/length';
 import { Array, type Cause, Effect, Equivalence, Filter, Graph, type JsonPatch, Option, Predicate, Schema, type Scope, Stream, Struct, TextDiff } from 'effect';
 import type { PDFDocument } from 'mupdf';
+import { Inspection } from '#/content/inspection';
+import { Raster } from '#/content/raster';
+import { Text } from '#/content/text';
 import { Document } from '#/document';
 import { PdfError } from '#/errors';
-import { Inspection } from '#/inspection';
-import { Raster } from '#/raster';
-import { Text } from '#/text';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

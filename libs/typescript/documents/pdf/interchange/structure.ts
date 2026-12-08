@@ -2,7 +2,7 @@ import { Array, Cause, Effect, Equal, Match, Number, Optic, Option, Order, Predi
 import type { PDFDocument, PDFObject } from 'mupdf';
 import { Document } from '#/document';
 import { PdfError } from '#/errors';
-import { Role } from '#/role';
+import { Role } from '#/interchange/role';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

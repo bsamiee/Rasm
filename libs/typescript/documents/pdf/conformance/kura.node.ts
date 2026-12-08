@@ -2,8 +2,8 @@ import { Array, Context, Effect, FileSystem, Layer, Match, Option, Path, Predica
 import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 import { binaryPath, type KuraOptions } from 'kura-pdf';
 import { Kura } from '#/conformance/kura';
+import type { Standard } from '#/conformance/standard';
 import { PdfError } from '#/errors';
-import type { Standard } from '#/standard';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

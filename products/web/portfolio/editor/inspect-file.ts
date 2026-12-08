@@ -11,7 +11,7 @@ import { Asset } from '#/model/asset';
 const inspectFile = Effect.fn('inspectFile')(function* (file: File, id: string) {
     const { mime } = Asset.Stored.cases.image.fields.renditions.schema.value.fields;
     const { asset, encoded, original } = yield* Schema.is(Asset.Stored.cases.pdf.fields.mime)(file.type)
-        ? Effect.tryPromise({ try: () => import('@rasm/pdf/pdfjs/viewer'), catch: MediaError.of({ _tag: 'Unavailable' }, file.name) }).pipe(
+        ? Effect.tryPromise({ try: () => import('@rasm/pdf/viewer/pdfjs'), catch: MediaError.of({ _tag: 'Unavailable' }, file.name) }).pipe(
               Effect.flatMap(({ Pdf }) => Pdf.pages(file, { concurrency: 8 })),
               Effect.map((pages) => ({ asset: { kind: 'pdf', mime: file.type, pages }, encoded: [], original: file })),
           )

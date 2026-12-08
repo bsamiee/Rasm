@@ -1,9 +1,9 @@
 import { Effect, Option, Record, Schema, SchemaGetter } from 'effect';
 import type { PDFDocument, PDFObject } from 'mupdf';
+import { Standard } from '#/conformance/standard';
 import { Document } from '#/document';
 import { PdfError } from '#/errors';
 import { Ghostscript } from '#/prepress/ghostscript';
-import { Standard } from '#/standard';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

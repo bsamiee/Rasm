@@ -23,7 +23,7 @@ class Options extends Schema.Opaque<Options>()(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const document = Effect.fn('Conversion.document')(function* (sources: Array.NonEmptyReadonlyArray<Source>, options: Options = {}) {
+const document = Effect.fn('Formats.document')(function* (sources: Array.NonEmptyReadonlyArray<Source>, options: Options = {}) {
     const { layout, style, page } = yield* Schema.decodeEffect(Options)(options);
     const mupdf = yield* Document.mupdf;
     const output = yield* Document.acquire(() => new mupdf.Buffer(), 'conversion output');
@@ -73,8 +73,8 @@ const document = Effect.fn('Conversion.document')(function* (sources: Array.NonE
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Conversion = { Source, Options, document } as const;
+const Formats = { Source, Options, document } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Conversion };
+export { Formats };

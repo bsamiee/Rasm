@@ -19,13 +19,13 @@ const write = (document: PDF): Effect.Effect<Uint8Array, PdfError> => Effect.try
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Security = {
-    protect: Effect.fn('Security.protect')(function* (bytes: Uint8Array, protection: ProtectionOptions, password?: string) {
+const Encryption = {
+    protect: Effect.fn('Encryption.protect')(function* (bytes: Uint8Array, protection: ProtectionOptions, password?: string) {
         const document = yield* load(bytes, password);
         yield* Effect.try({ try: () => document.setProtection(protection), catch: PdfError.of({ _tag: 'Engine', engine: 'libpdf' }, 'document protection') });
         return yield* write(document);
     }),
-    unprotect: Effect.fn('Security.unprotect')(function* (bytes: Uint8Array, password: string, options?: RemoveProtectionOptions) {
+    unprotect: Effect.fn('Encryption.unprotect')(function* (bytes: Uint8Array, password: string, options?: RemoveProtectionOptions) {
         const { PermissionDeniedError } = yield* libpdf;
         const document = yield* load(bytes, password);
         yield* Effect.try({
@@ -38,4 +38,4 @@ const Security = {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Security };
+export { Encryption };

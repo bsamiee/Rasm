@@ -3,9 +3,9 @@ import { Array, Bytes, Cause, DateTime, Effect, Equal, Number, Option, Order, Re
 import { Hex } from 'effect/encoding';
 import type { PDFDocument, PDFObject } from 'mupdf';
 import type { Certificate, CertificateChainValidationEngine, SignedData } from 'pkijs';
-import { Comparison } from '#/comparison';
 import { Document } from '#/document';
 import { PdfError } from '#/errors';
+import { Comparison } from '#/pages/comparison';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

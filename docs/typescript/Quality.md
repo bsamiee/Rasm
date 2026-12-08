@@ -36,7 +36,7 @@ Type checking and linting split responsibilities with zero duplicate runs:
 - `max-depth` caps blocks at 3; `no-instanceof-builtins` includes DOM/Event with `useErrorIsError`
 - `rasm/max-nested-callbacks` caps callbacks at 3 and reads a generator its call binds or returns as its declaration's body
 - `rasm/max-params` caps owned signatures at 3 with rest tuples, passing overrides, construct signatures, and callbacks a callee types
-- `import/no-nodejs-modules` blocks `node:*` imports across browser apps, Chrome extensions, `@rasm/web-extension`, `@rasm/web-ui`, `@rasm/web-media`, and `@rasm/pdf/pdfjs/viewer`
+- `import/no-nodejs-modules` blocks `node:*` imports across browser apps, Chrome extensions, `@rasm/web-extension`, `@rasm/web-ui`, `@rasm/web-media`, and `@rasm/pdf/viewer/pdfjs`
 - `vitest/no-standalone-expect` registers `it.effect`, `it.effect.each`, `it.live`, `it.live.each`, `it.scoped`, `it.scopedLive`, and `it.prop`
 - `rasm/single-export` allows one exported name per module, off in `version-actions.ts`, where Nx reads `afterAllProjectsVersioned`
 - `prefer-const`, `init-declarations`, and `import/no-mutable-exports` stay off, as `rasm/no-imperative` reports every `let`

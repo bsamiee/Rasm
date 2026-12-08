@@ -1,5 +1,5 @@
 import { ErrorReporter, type LogLevel, Record, Schema, String } from 'effect';
-import { Standard } from '#/standard';
+import { Standard } from '#/conformance/standard';
 
 // --- [MODELS] --------------------------------------------------------------------------
 

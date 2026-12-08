@@ -1,7 +1,7 @@
 import { Context, Effect, Layer, Match, Option, Record, Schema } from 'effect';
 import { HttpClient, type HttpClientError, HttpClientRequest } from 'effect/http';
+import { Standard } from '#/conformance/standard';
 import { PdfError } from '#/errors';
-import { Standard } from '#/standard';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -17,7 +17,7 @@ const Conformance = Schema.TaggedUnion({
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Office extends Context.Service<Office, { readonly convert: (file: Source, options?: Options) => Effect.Effect<Uint8Array, PdfError> }>()('@rasm/pdf/office') {
+class Office extends Context.Service<Office, { readonly convert: (file: Source, options?: Options) => Effect.Effect<Uint8Array, PdfError> }>()('@rasm/pdf/conversion/office') {
     // --- [CONSTRUCTORS]
 
     static readonly Conformance = Conformance;

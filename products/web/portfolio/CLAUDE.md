@@ -88,7 +88,7 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 - `media/media-figure.ts` and `media/pdf-sheet.ts` pair `kit.Dialog` with `$.viewTransition()`, keeping `view-transition-name: active-media` unique
 - Expanded views display the cached thumbnail while `Viewport` or `Pdf.mount` upgrades
 - `@rasm/web-ui/interaction/viewport` (`Viewport`) owns image pan and zoom: its `frame` part takes `@use-gesture/vanilla` gestures and keys, its `surface` part the transform, and `Panzoom` passes step, wheel rate, and bounds
-- `@rasm/pdf/pdfjs/viewer` (`Pdf.mount`) opens each sheet's document, previews through range requests (`disableStream`, `disableAutoFetch`)
+- `@rasm/pdf/viewer/pdfjs` (`Pdf.mount`) opens each sheet's document, previews through range requests (`disableStream`, `disableAutoFetch`)
 - `Pdf.mount` mounts `PDFViewer`, `ResizeObserver`, and `@use-gesture/vanilla`, run by `Mount.makeStream` with `kit.Toolbar` controls
 - Sheet previews draw annotations without a text layer; videos carry no text track because owners burn captions in and write transcripts
 

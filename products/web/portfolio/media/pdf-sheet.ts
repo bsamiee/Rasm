@@ -1,5 +1,5 @@
 import { PdfError } from '@rasm/pdf/errors';
-import { Pdf } from '@rasm/pdf/pdfjs/viewer';
+import { Pdf } from '@rasm/pdf/viewer/pdfjs';
 import { Icon } from '@rasm/web-ui/display/icon';
 import { Effect, Match, Record, Schema, Stream, String } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';

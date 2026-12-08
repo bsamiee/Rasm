@@ -1,8 +1,8 @@
 import { Array, Effect, Option, Order, Predicate, Record, Schema, Struct } from 'effect';
 import type { PDFAnnotationType, PDFDocument, PDFObject } from 'mupdf';
+import { OptionalContent } from '#/content/optional-content';
 import { Document } from '#/document';
 import { PdfError } from '#/errors';
-import { OptionalContent } from '#/optional-content';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

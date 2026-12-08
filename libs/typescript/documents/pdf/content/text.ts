@@ -9,7 +9,7 @@ import { Xml } from 'effect/encoding';
 import type { PDFDocument } from 'mupdf';
 import { Document } from '#/document';
 import { PdfError } from '#/errors';
-import { Role } from '#/role';
+import { Role } from '#/interchange/role';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
