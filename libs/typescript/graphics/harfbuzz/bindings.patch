@@ -39,7 +39,7 @@ index 9d140c4..404c795 100644
  _malloc
  _free
 diff --git a/harfbuzz.symbols b/harfbuzz.symbols
-index 00fdc5c..1f8a2bb 100644
+index 00fdc5c..ee90bb4 100644
 --- a/harfbuzz.symbols
 +++ b/harfbuzz.symbols
 @@ -25,8 +25,11 @@ _hb_buffer_set_message_func
@@ -64,7 +64,7 @@ index 00fdc5c..1f8a2bb 100644
  _hb_font_get_h_extents
  _hb_font_get_v_extents
  _hb_font_get_glyph_extents
-@@ -107,28 +113,59 @@ _hb_ot_color_has_paint
+@@ -107,28 +113,60 @@ _hb_ot_color_has_paint
  _hb_ot_color_glyph_has_paint
  _hb_ot_color_has_png
  _hb_ot_color_glyph_reference_png
@@ -72,6 +72,7 @@ index 00fdc5c..1f8a2bb 100644
 +_hb_ot_color_glyph_reference_svg
  _hb_glyph_info_get_glyph_flags
  _hb_ot_layout_table_get_script_tags
++_hb_ot_layout_table_select_script
  _hb_ot_layout_table_get_feature_tags
  _hb_ot_layout_script_get_language_tags
  _hb_ot_layout_language_get_feature_tags
@@ -283,10 +284,10 @@ index 0000000..5ade306
 +export { SubsetFlag, SubsetSets } from "./subset";
 +export { hb_tag as tagFromString, hb_untag as tagToString } from "./helpers";
 diff --git a/src/face.ts b/src/face.ts
-index 203aa35..d3bfa62 100644
+index 203aa35..2dd88a7 100644
 --- a/src/face.ts
 +++ b/src/face.ts
-@@ -8,14 +8,20 @@ import {
+@@ -8,14 +8,21 @@ import {
    utf16_ptr_to_string,
    language_to_string,
    language_from_string,
@@ -303,19 +304,21 @@ index 203aa35..d3bfa62 100644
    NameEntry,
    FeatureNameIds,
 +  LookupGlyphs,
++  SelectedScript,
 +  AatFeature,
    PaletteColor,
    ColorPalette,
    ColorLayer,
-@@ -23,6 +29,7 @@ import type {
+@@ -23,6 +30,8 @@ import type {
  import type { Blob } from "./blob";
  
  const HB_OT_NAME_ID_INVALID = 0xffff;
 +const HB_AAT_LAYOUT_NO_SELECTOR_INDEX = 0xffff;
++const HB_OT_LAYOUT_NO_SCRIPT_INDEX = 0xffff;
  
  export const GlyphClass = {
    UNCLASSIFIED: 0,
-@@ -61,18 +68,45 @@ export class Face {
+@@ -61,18 +70,45 @@ export class Face {
    }
  
    /**
@@ -369,7 +372,7 @@ index 203aa35..d3bfa62 100644
    }
  
    /**
-@@ -102,6 +136,47 @@ export class Face {
+@@ -102,6 +138,47 @@ export class Face {
      return result;
    }
  
@@ -417,7 +420,49 @@ index 203aa35..d3bfa62 100644
    /**
     * Return unicodes the face supports.
     * @returns A Uint32Array of supported Unicode code points.
-@@ -301,6 +376,107 @@ export class Face {
+@@ -264,6 +341,41 @@ export class Face {
+     return tags;
+   }
+ 
++  /**
++   * Select the script of the specified face's GSUB table or GPOS table that
++   * HarfBuzz shapes a run with: the first of the requested scripts the table
++   * holds, else its `DFLT`, `dflt` or `latn` script.
++   * @param table The table to query, either "GSUB" or "GPOS".
++   * @param scriptTags The OpenType script tags requested, in order of
++   *  preference, such as {@link otTagsFromScriptAndLanguage} returns.
++   * @returns The {@link SelectedScript}, or undefined if the table holds none
++   *  of the requested or fallback scripts.
++   */
++  selectTableScript(
++    table: "GSUB" | "GPOS",
++    scriptTags: readonly string[],
++  ): SelectedScript | undefined {
++    const sp = Module.stackSave();
++    const scriptTagsPtr = Module.stackAlloc(scriptTags.length * 4);
++    const scriptIndexPtr = Module.stackAlloc(4);
++    const chosenScriptPtr = Module.stackAlloc(4);
++    Module.HEAPU32.set(scriptTags.map(hb_tag), scriptTagsPtr / 4);
++    const requested = !!exports.hb_ot_layout_table_select_script(
++      this.ptr,
++      hb_tag(table),
++      scriptTags.length,
++      scriptTagsPtr,
++      scriptIndexPtr,
++      chosenScriptPtr,
++    );
++    const index = Module.HEAPU32[scriptIndexPtr / 4];
++    const tag = hb_untag(Module.HEAPU32[chosenScriptPtr / 4]);
++    Module.stackRestore(sp);
++    return index == HB_OT_LAYOUT_NO_SCRIPT_INDEX
++      ? undefined
++      : { index, tag, requested };
++  }
++
+   /**
+    * Fetches a list of all lookups enumerated for the specified feature, in
+    * the specified face's GSUB table or GPOS table.
+@@ -301,6 +413,107 @@ export class Face {
      return lookups;
    }
  
@@ -525,7 +570,7 @@ index 203aa35..d3bfa62 100644
    /**
     * Get the GDEF class of the requested glyph.
     * @param glyph The glyph to get the class of.
-@@ -332,6 +508,26 @@ export class Face {
+@@ -332,6 +545,26 @@ export class Face {
      return entries;
    }
  
@@ -552,7 +597,7 @@ index 203aa35..d3bfa62 100644
    /**
     * Get the name of the specified face.
     * @param nameId The ID of the name to get.
-@@ -412,6 +608,96 @@ export class Face {
+@@ -412,6 +645,96 @@ export class Face {
      return names;
    }
  
@@ -649,7 +694,7 @@ index 203aa35..d3bfa62 100644
    /**
     * Tests whether a face includes a `CPAL` color-palette table.
     * @returns `true` if data found, `false` otherwise.
-@@ -538,4 +824,41 @@ export class Face {
+@@ -538,4 +861,41 @@ export class Face {
    hasColorPng(): boolean {
      return !!exports.hb_ot_color_has_png(this.ptr);
    }
@@ -1720,10 +1765,10 @@ index 0000000..0c5559c
 +  }
 +}
 diff --git a/src/types.ts b/src/types.ts
-index 19c5d55..723c39d 100644
+index 19c5d55..6e44555 100644
 --- a/src/types.ts
 +++ b/src/types.ts
-@@ -319,6 +319,96 @@ export interface FeatureNameIds {
+@@ -319,6 +319,109 @@ export interface FeatureNameIds {
    paramUiLabelNameIds: number[];
  }
  
@@ -1738,6 +1783,19 @@ index 19c5d55..723c39d 100644
 +  postscriptNameId: number | undefined;
 +  /** The design-space coordinates of the instance, one per axis. */
 +  coordinates: readonly number[];
++}
++
++/** The script of a `GSUB` or `GPOS` table HarfBuzz shapes a run with. */
++export interface SelectedScript {
++  /** The index of the script in the table's script list. */
++  index: number;
++  /** The OpenType tag of the script. */
++  tag: string;
++  /**
++   * `true` if the script is one of the requested tags, `false` if it is the
++   * `DFLT`, `dflt` or `latn` script HarfBuzz falls back to.
++   */
++  requested: boolean;
 +}
 +
 +/** The glyphs a `GSUB` or `GPOS` lookup reads and writes. */
