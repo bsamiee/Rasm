@@ -20,6 +20,7 @@
     "exports": {
         "./asset": "./asset.ts",
         "./errors": "./errors.ts",
+        "./jsquash": "./jsquash.ts",
         "./metadata": "./metadata.ts",
         "./placeholder": "./placeholder.ts",
         "./probe": "./probe.ts",
@@ -34,6 +35,7 @@
         "exports": {
             "./asset": "./dist/asset.js",
             "./errors": "./dist/errors.js",
+            "./jsquash": "./dist/jsquash.js",
             "./metadata": "./dist/metadata.js",
             "./placeholder": "./dist/placeholder.js",
             "./probe": "./dist/probe.js",
