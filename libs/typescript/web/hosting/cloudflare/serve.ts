@@ -1,3 +1,4 @@
+import { env } from 'cloudflare:workers';
 import { Config, type Context, Effect, Function, Layer, Option, Predicate, Redacted, Schema, Struct } from 'effect';
 import { FetchHttpClient, HttpMiddleware, HttpRouter } from 'effect/http';
 import { WebApp } from '#/app';
@@ -16,13 +17,15 @@ const RuntimeBinding = {
     assets: Schema.declare((value): value is Fetcher => Predicate.hasProperty(value, 'fetch') && Predicate.isFunction(value.fetch), { expected: 'Fetcher' }),
 } as const;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decode = <S extends Schema.Decoder<unknown>>(schema: S, variable: string) => Schema.decodeUnknownEffect(schema)(Reflect.get(env, variable)).pipe(Effect.mapError(HostingError.of({ _tag: 'Invalid' }, `env.${variable}`)));
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const serve = Function.flow(
     mount(({ app, options }) =>
         Effect.gen(function* () {
-            const env = yield* Worker.Env;
-            const decode = <S extends Schema.Decoder<unknown>>(schema: S, variable: string) => Schema.decodeUnknownEffect(schema)(Reflect.get(env, variable)).pipe(Effect.mapError(HostingError.of({ _tag: 'Invalid' }, `env.${variable}`)));
             const configured = yield* decode(Schema.NullishOr(Schema.NonEmptyString), WebApp.workerAssets.variable);
             const assets = configured === null ? undefined : yield* decode(configured === undefined ? Schema.UndefinedOr(RuntimeBinding.assets) : RuntimeBinding.assets, configured ?? WebApp.workerAssets.binding);
             return {

@@ -1,6 +1,7 @@
 import { layer } from '@effect/platform-cloudflare/CloudflareTracer';
 import { ATTR_FAAS_CRON, ATTR_FAAS_INVOCATION_START_TIME, ATTR_FAAS_TRIGGER, ATTR_MESSAGING_DESTINATION_NAME, ATTR_MESSAGING_MESSAGE_ID, ATTR_MESSAGING_OPERATION_TYPE, FAAS_TRIGGER_VALUE_TIMER, MESSAGING_OPERATION_TYPE_VALUE_PROCESS } from '@opentelemetry/semantic-conventions/incubating';
 import type { OtlpTelemetry } from '@rasm/telemetry/otlp';
+import { env } from 'cloudflare:workers';
 import { Clock, ConfigProvider, Context, DateTime, Deferred, Duration, Effect, Exit, Function, Layer, Option, Predicate, Record, References, Scheduler, Schema, Scope, Stream } from 'effect';
 import { FetchHttpClient, HttpEffect, HttpMiddleware, HttpRouter, HttpServer, type HttpServerRequest, type HttpServerResponse } from 'effect/http';
 import { OtlpExporter } from 'effect/observability';
@@ -9,8 +10,6 @@ import { KeyValueStore } from 'effect/persistence';
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Execution extends Context.Service<Execution, ExecutionContext>()('@rasm/web-hosting/cloudflare/worker/Execution') {}
-
-class Env extends Context.Service<Env, Cloudflare.Env>()('@rasm/web-hosting/cloudflare/worker/Env') {}
 
 class Pending extends Context.Service<Pending, Set<Promise<unknown>>>()('@rasm/web-hosting/cloudflare/worker/Pending') {}
 
@@ -24,23 +23,27 @@ const SYNC = Context.make(Scheduler.Scheduler, new Scheduler.MixedScheduler('syn
 
 // --- [CONFIG]
 
-const configFor = Function.memoize((env: Cloudflare.Env) => {
-    const bindings: Record.ReadonlyRecord<string, unknown> = { ...env };
-    const secrets = Record.filter(bindings, (value): value is SecretsStoreSecret => Predicate.hasProperty(value, 'get') && Predicate.isFunction(value.get) && value.get.length === 0 && ['put', 'head', 'delete', 'list', 'idFromName', 'create', 'fetch', 'connect', 'send', 'prepare'].every((member) => !(member in value)));
-    return ConfigProvider.fromEnvRecord(Record.filter(bindings, Predicate.isString)).pipe(
-        ConfigProvider.orElse(ConfigProvider.fromUnknown(Record.filter(bindings, (value) => Predicate.isNumber(value) || Predicate.isBoolean(value) || (Predicate.isObjectOrArray(value) && [Object.prototype, Array.prototype, null].includes(Reflect.getPrototypeOf(value)))))),
-        ConfigProvider.orElse(
-            ConfigProvider.make((path) => {
-                const key = path.join('_');
-                return Option.match(Record.get(secrets, key), {
-                    onNone: () => Effect.undefined,
-                    onSome: (secret) => Effect.tryPromise({ try: () => secret.get(), catch: (cause) => new ConfigProvider.SourceError({ message: `Failed to read Secrets Store binding ${key}`, cause }) }).pipe(Effect.map(ConfigProvider.makeValue)),
-                });
-            }),
-        ),
-    );
-});
-const ENV_CONFIG = ConfigProvider.make((path) => Effect.withFiber((fiber) => fiber.context.pipe(Context.getUnsafe(Env), configFor).load(path)));
+const ENV_CONFIG = ConfigProvider.layer(
+    Effect.sync(() => {
+        const bindings: Record.ReadonlyRecord<string, unknown> = { ...env };
+        const secrets = Record.filter(
+            bindings,
+            (value): value is SecretsStoreSecret => Predicate.hasProperty(value, 'get') && Predicate.isFunction(value.get) && value.get.length === 0 && ['put', 'head', 'delete', 'list', 'idFromName', 'create', 'fetch', 'connect', 'send', 'prepare'].every((member) => !(member in value)),
+        );
+        return ConfigProvider.fromEnvRecord(Record.filter(bindings, Predicate.isString)).pipe(
+            ConfigProvider.orElse(ConfigProvider.fromUnknown(Record.filter(bindings, (value) => Predicate.isNumber(value) || Predicate.isBoolean(value) || (Predicate.isObjectOrArray(value) && [Object.prototype, Array.prototype, null].includes(Reflect.getPrototypeOf(value)))))),
+            ConfigProvider.orElse(
+                ConfigProvider.make((path) => {
+                    const key = path.join('_');
+                    return Option.match(Record.get(secrets, key), {
+                        onNone: () => Effect.undefined,
+                        onSome: (secret) => Effect.tryPromise({ try: () => secret.get(), catch: (cause) => new ConfigProvider.SourceError({ message: `Failed to read Secrets Store binding ${key}`, cause }) }).pipe(Effect.map(ConfigProvider.makeValue)),
+                    });
+                }),
+            ),
+        );
+    }),
+);
 
 // --- [KV]
 
@@ -49,22 +52,22 @@ const kvError = (fields: { readonly method: string; readonly key?: string }) => 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const createWorker = <R, E, AF = never, EF = never, HE = never, HGE = never, ES = never, EQ = never, S extends Schema.Decoder<unknown, R> = Schema.Decoder<unknown, never>, ET = never, EE = never>(
-    services: Layer.Layer<R, E, Env>,
+    services: Layer.Layer<R, E>,
     handlers: {
-        readonly fetch?: Layer.Layer<AF, EF, R | Env | Layer.Success<typeof HttpServer.layerServices> | HttpRouter.HttpRouter | HttpRouter.Request<'Requires', R | Execution | Env> | HttpRouter.Request<'GlobalRequires', R | Execution | Env> | HttpRouter.Request<'Error', HE> | HttpRouter.Request<'GlobalError', HGE>>;
+        readonly fetch?: Layer.Layer<AF, EF, R | Layer.Success<typeof HttpServer.layerServices> | HttpRouter.HttpRouter | HttpRouter.Request<'Requires', R | Execution> | HttpRouter.Request<'GlobalRequires', R | Execution> | HttpRouter.Request<'Error', HE> | HttpRouter.Request<'GlobalError', HGE>>;
         readonly fetchMiddleware?: <FE, FR>(app: Effect.Effect<HttpServerResponse.HttpServerResponse, FE, FR>) => Effect.Effect<HttpServerResponse.HttpServerResponse, FE, FR | HttpServerRequest.HttpServerRequest>;
         readonly disableLogger?: boolean;
         readonly passThroughOnException?: boolean;
         readonly flushTimeout?: Duration.Input;
-        readonly scheduled?: (controller: ScheduledController) => Effect.Effect<unknown, ES, R | Execution | Env | Scope.Scope>;
+        readonly scheduled?: (controller: ScheduledController) => Effect.Effect<unknown, ES, R | Execution | Scope.Scope>;
         readonly queue?: {
             readonly schema: S;
-            readonly work: (body: S['Type'], delivery: Pick<Message, 'id' | 'attempts' | 'timestamp'> & { readonly queue: string; readonly retry: (options?: QueueRetryOptions) => void; readonly ack: () => void }) => Effect.Effect<unknown, EQ, R | Execution | Env | Scope.Scope>;
+            readonly work: (body: S['Type'], delivery: Pick<Message, 'id' | 'attempts' | 'timestamp'> & { readonly queue: string; readonly retry: (options?: QueueRetryOptions) => void; readonly ack: () => void }) => Effect.Effect<unknown, EQ, R | Execution | Scope.Scope>;
             readonly concurrency?: number;
-            readonly onDecodeError?: (error: Schema.SchemaError, message: Message) => Effect.Effect<void, EQ, R | Execution | Env | Scope.Scope>;
+            readonly onDecodeError?: (error: Schema.SchemaError, message: Message) => Effect.Effect<void, EQ, R | Execution | Scope.Scope>;
         };
-        readonly tail?: (events: readonly TraceItem[]) => Effect.Effect<unknown, ET, R | Execution | Env | Scope.Scope>;
-        readonly email?: (message: ForwardableEmailMessage) => Effect.Effect<unknown, EE, R | Execution | Env | Scope.Scope>;
+        readonly tail?: (events: readonly TraceItem[]) => Effect.Effect<unknown, ET, R | Execution | Scope.Scope>;
+        readonly email?: (message: ForwardableEmailMessage) => Effect.Effect<unknown, EE, R | Execution | Scope.Scope>;
     },
 ): ExportedHandler<Cloudflare.Env> => {
     const { scheduled, queue, tail, email } = handlers;
@@ -83,48 +86,47 @@ const createWorker = <R, E, AF = never, EF = never, HE = never, HGE = never, ES 
             return HttpEffect.toWebHandlerWith<never, Effect.Services<typeof app>, never>(yield* Deferred.await(router))(app, handlers.disableLogger === true ? HttpMiddleware.baggage : Function.flow(HttpMiddleware.logger, HttpMiddleware.baggage));
         }),
     ).pipe(Layer.provideMerge(services));
-    type Isolate = Context.Context<Layer.Success<typeof graph> | Env>;
+    type Isolate = Context.Context<Layer.Success<typeof graph>>;
     const state: { ready?: Isolate; attempt?: { readonly deadline: bigint; readonly built: Promise<Exit.Exit<Isolate, Layer.Error<typeof graph>>> } } = {};
-    const acquire = (env: Cloudflare.Env): Effect.Effect<Isolate, Layer.Error<typeof graph>> =>
-        Effect.flatMap(Clock.monotonicTimeNanos, (now) => {
-            const { ready, attempt } = state;
-            if (ready !== undefined) {
-                return Effect.succeed(ready);
-            }
-            if (attempt !== undefined && attempt.deadline > now) {
-                return Effect.flatten(Effect.promise(() => attempt.built)).pipe(Effect.timeoutOrElse({ duration: Duration.nanos(attempt.deadline - now), orElse: () => acquire(env) }));
-            }
-            const started = {
-                deadline: now + Duration.toNanosUnsafe(Duration.seconds(15)),
-                built: Effect.gen(function* () {
-                    const scope = yield* Scope.make();
-                    const context = yield* graph.pipe(
-                        Layer.provideMerge(Layer.mergeAll(Layer.succeedContext(SYNC), Layer.succeed(Env, env), ConfigProvider.layer(ENV_CONFIG))),
-                        Layer.buildWithScope(scope),
-                        Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
-                    );
-                    state.ready ??= context;
-                    if (state.ready !== context) {
-                        yield* Scope.close(scope, Exit.void);
+    const acquire: Effect.Effect<Isolate, Layer.Error<typeof graph>> = Effect.flatMap(Clock.monotonicTimeNanos, (now) => {
+        const { ready, attempt } = state;
+        if (ready !== undefined) {
+            return Effect.succeed(ready);
+        }
+        if (attempt !== undefined && attempt.deadline > now) {
+            return Effect.flatten(Effect.promise(() => attempt.built)).pipe(Effect.timeoutOrElse({ duration: Duration.nanos(attempt.deadline - now), orElse: () => acquire }));
+        }
+        const started = {
+            deadline: now + Duration.toNanosUnsafe(Duration.seconds(15)),
+            built: Effect.gen(function* () {
+                const scope = yield* Scope.make();
+                const context = yield* graph.pipe(
+                    Layer.provideMerge(Layer.succeedContext(SYNC).pipe(Layer.merge(ENV_CONFIG))),
+                    Layer.buildWithScope(scope),
+                    Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
+                );
+                state.ready ??= context;
+                if (state.ready !== context) {
+                    yield* Scope.close(scope, Exit.void);
+                }
+                return state.ready;
+            }).pipe(Effect.runPromiseExitWith(SYNC)),
+        };
+        state.attempt = started;
+        return Effect.flatten(Effect.promise(() => started.built)).pipe(
+            Effect.onError(() =>
+                Effect.sync(() => {
+                    if (state.attempt === started) {
+                        delete state.attempt;
                     }
-                    return state.ready;
-                }).pipe(Effect.runPromiseExitWith(SYNC)),
-            };
-            state.attempt = started;
-            return Effect.flatten(Effect.promise(() => started.built)).pipe(
-                Effect.onError(() =>
-                    Effect.sync(() => {
-                        if (state.attempt === started) {
-                            delete state.attempt;
-                        }
-                    }),
-                ),
-            );
-        });
-    const invoke = <A, EI>(env: Cloudflare.Env, execution: ExecutionContext, effect: Effect.Effect<A, EI, Layer.Success<typeof graph> | Execution | Env | Pending | Scope.Scope>): Promise<A> =>
+                }),
+            ),
+        );
+    });
+    const invoke = <A, EI>(execution: ExecutionContext, effect: Effect.Effect<A, EI, Layer.Success<typeof graph> | Execution | Pending | Scope.Scope>): Promise<A> =>
         Effect.gen(function* () {
             const pending = new Set<Promise<unknown>>();
-            const invocation = (yield* acquire(env)).pipe(Context.add(Execution, execution), Context.add(Env, env), Context.add(Pending, pending));
+            const invocation = (yield* acquire).pipe(Context.add(Execution, execution), Context.add(Pending, pending));
             const scope = yield* Scope.make('parallel');
             const exit = yield* effect.pipe(Scope.provide(scope), Effect.provideContext(invocation), Effect.exit);
             execution.waitUntil(
@@ -146,25 +148,23 @@ const createWorker = <R, E, AF = never, EF = never, HE = never, HGE = never, ES 
         }).pipe(Effect.runPromiseWith(SYNC));
     return {
         ...(handlers.fetch && {
-            fetch: (request, env, execution) => {
+            fetch: (request, _, execution) => {
                 if (handlers.passThroughOnException === true) {
                     execution.passThroughOnException();
                 }
                 return invoke(
-                    env,
                     execution,
                     Effect.gen(function* () {
                         const handle = yield* FetchHandler;
-                        const context = yield* Effect.context<Execution | Env | Pending>();
-                        return yield* Effect.promise(() => handle(request, Context.pick(Execution, Env, Pending, References.CurrentLogAnnotations)(context)));
+                        const context = yield* Effect.context<Execution | Pending>();
+                        return yield* Effect.promise(() => handle(request, Context.pick(Execution, Pending, References.CurrentLogAnnotations)(context)));
                     }).pipe(Effect.annotateLogs(Record.getSomes({ cfRay: Option.fromNullishOr(request.headers.get('cf-ray')) }))),
                 );
             },
         }),
         ...(scheduled && {
-            scheduled: (controller, env, execution) =>
+            scheduled: (controller, _, execution) =>
                 invoke(
-                    env,
                     execution,
                     Effect.suspend(() => scheduled(controller)).pipe(
                         Effect.withSpan(`scheduled ${controller.cron}`, {
@@ -179,9 +179,8 @@ const createWorker = <R, E, AF = never, EF = never, HE = never, HGE = never, ES 
                 ),
         }),
         ...(queue && {
-            queue: (batch, env, execution) =>
+            queue: (batch, _, execution) =>
                 invoke(
-                    env,
                     execution,
                     Effect.forEach(
                         batch.messages,
@@ -206,14 +205,13 @@ const createWorker = <R, E, AF = never, EF = never, HE = never, HGE = never, ES 
                     ),
                 ),
         }),
-        ...(tail && { tail: (events, env, execution) => invoke(env, execution, Effect.suspend(() => tail(events)).pipe(Effect.withSpan('tail'), Effect.asVoid)) }),
-        ...(email && { email: (message, env, execution) => invoke(env, execution, Effect.suspend(() => email(message)).pipe(Effect.withSpan('email'), Effect.asVoid)) }),
+        ...(tail && { tail: (events, _, execution) => invoke(execution, Effect.suspend(() => tail(events)).pipe(Effect.withSpan('tail'), Effect.asVoid)) }),
+        ...(email && { email: (message, _, execution) => invoke(execution, Effect.suspend(() => email(message)).pipe(Effect.withSpan('email'), Effect.asVoid)) }),
     };
 };
 
 const Worker = Object.assign(createWorker, {
     Execution,
-    Env,
     waitUntil: Effect.fnUntraced(function* <A, E, R = never>(effect: Effect.Effect<A, E, R | Execution | Scope.Scope>) {
         const services = yield* Effect.context<Exclude<R, Scope.Scope> | Execution>();
         const task = effect.pipe(Effect.scoped, Effect.ignore({ log: 'Error' }), Effect.runPromiseWith(services));
