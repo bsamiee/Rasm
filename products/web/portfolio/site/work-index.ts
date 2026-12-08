@@ -2,7 +2,7 @@ import { SectionNav } from '@rasm/web-ui/navigation/section-nav';
 import { Array, Option, Schema } from 'effect';
 import type { Html } from 'effect/ui/html';
 import { Labels } from '#/media/labels';
-import { Entry } from '#/model/portfolio';
+import type { Entry } from '#/model/portfolio';
 import { SiteNavigation } from '#/site/navigation';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -24,8 +24,8 @@ const WorkIndex = <Msg>(
                 onNonEmpty: (listed) =>
                     SectionNav(h, {
                         key: 'sections',
-                        props: { sections: Array.map(listed, (entry) => ({ id: entry.id, label: Labels.entryTitle(entry) })), orientation: 'vertical' },
-                        onEmit: { Navigated: ({ id }) => options.onSettled(Option.flatMap(id, Schema.decodeOption(Entry.fields.id))) },
+                        props: { sections: Array.map(listed, (entry) => ({ id: Schema.encodeSync(SiteNavigation.Anchor)(entry.id), label: Labels.entryTitle(entry) })), orientation: 'vertical' },
+                        onEmit: { Navigated: ({ id }) => options.onSettled(Option.flatMap(id, Schema.decodeUnknownOption(SiteNavigation.Anchor))) },
                     }),
             }),
         ),

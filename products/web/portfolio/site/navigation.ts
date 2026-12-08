@@ -1,4 +1,4 @@
-import { Array, Data, Effect, Equal, Option, Queue, Ref, Schema, Stream, Struct } from 'effect';
+import { Array, Data, Effect, Equal, Option, Queue, Ref, Schema, SchemaTransformation, Stream, Struct } from 'effect';
 import { Command, Component, Mount } from 'effect/ui';
 import { Composition, Entry } from '#/model/portfolio';
 import { SiteState } from '#/site/state';
@@ -16,6 +16,7 @@ const jump = Symbol('jump');
 // --- [MODELS] --------------------------------------------------------------------------
 
 class Position extends Schema.Opaque<Position>()(Schema.Struct({ project: Entry.fields.id, composition: Schema.optional(Composition.fields.id) }).pipe(Schema.fromURLSearchParams)) {}
+const Anchor = Schema.TemplateLiteralParser(['entry-', Entry.fields.id]).pipe(Schema.decodeTo(Schema.toType(Entry.fields.id), SchemaTransformation.transform({ decode: ([, id]) => id, encode: (id) => ['entry-', id] as const })));
 const Place = Data.taggedEnum<Place>();
 const top = Place.Anchor({ id: 'top' });
 const work = Place.Anchor({ id: 'work' });
@@ -34,13 +35,13 @@ const read = (hash: string): Option.Option<Place> => {
     const text = hash.slice(1) || top.id;
     return Array.findFirst([top, work], ({ id }) => id === text).pipe(
         Option.orElse(() => Option.map(Schema.decodeOption(Position)(new URLSearchParams(text)), Place.Project)),
-        Option.orElse(() => Option.map(Schema.decodeOption(Entry.fields.id)(text), (id) => Place.Project({ project: id }))),
+        Option.orElse(() => Option.map(Schema.decodeUnknownOption(Anchor)(text), (id) => Place.Project({ project: id }))),
     );
 };
 
 const project = (place: Option.Option<Place>) => place.pipe(Option.filter(Place.$is('Project')), Option.map(Struct.get('project')));
 
-const chapterOf = (root: Element, id: Entry['id']) => Option.fromNullOr(root.ownerDocument.getElementById(id));
+const chapterOf = (root: Element, id: Entry['id']) => Option.fromNullOr(root.ownerDocument.getElementById(Schema.encodeSync(Anchor)(id)));
 
 const visit = (place: Place, mode: NavigationHistoryBehavior) => {
     const destination = href(place);
@@ -173,6 +174,7 @@ const Mounted = Mount.makeStream('SiteNavigation', { args: { entryIds: Schema.Ar
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const SiteNavigation = Object.assign(Mounted, {
+    Anchor,
     Event,
     Visit,
     shownComposition,

@@ -9,6 +9,7 @@ import { CompositionGrid } from '#/media/composition-grid';
 import { Labels } from '#/media/labels';
 import { MediaFigure } from '#/media/media-figure';
 import { Composition, Entry } from '#/model/portfolio';
+import { SiteNavigation } from '#/site/navigation';
 import { SiteState } from '#/site/state';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -77,7 +78,7 @@ const Chapter = Html.component({
         const details = Record.getSomes({ Role: Option.fromUndefinedOr(entry.role), Credits: Option.fromUndefinedOr(entry.credits) });
         return h.section
             .class('chapter')
-            .attrs({ id: entry.id, 'aria-labelledby': headingId })
+            .attrs({ id: Schema.encodeSync(SiteNavigation.Anchor)(entry.id), 'aria-labelledby': headingId })
             .onMount(HtmlMount.OnScreen({ rootMargin: '700px 0px' }).pipe(Mount.map((near) => ChapterMessage.ChangedNear({ near }))))
             .children(
                 h.div.class('chapter-heading').children(
