@@ -139,11 +139,13 @@ const TuiHarness = {
         const decode = yield* decoder;
         const live = yield* keymap;
         const context = yield* Layer.build(
-            Layer.mergeAll(Overlay.layer({ size: { width, height }, focused: () => null }), Layer.effectDiscard(Effect.flatMap(themed({ theme, depth }), (value) => AtomRegistry.AtomRegistry.useSync((registry) => registry.set(Theme.atom, value))))).pipe(
-                Layer.provideMerge(KeyMap.layer({ keymap: live.keymap, typing: { get: Function.constFalse, subscribe: () => Function.constVoid }, actions })),
-                Layer.provideMerge(Layer.mergeAll(TestOpenTuiEvents.layer, AtomRegistry.layer)),
-                Layer.provideMerge(TestHost.layer(scheduler)),
-            ),
+            Layer.mergeAll(
+                Overlay.layer({ size: { width, height }, focused: () => null }),
+                themed({ theme, depth }).pipe(
+                    Effect.flatMap((value) => AtomRegistry.AtomRegistry.useSync((registry) => registry.set(Theme.atom, value))),
+                    Layer.effectDiscard,
+                ),
+            ).pipe(Layer.provideMerge(KeyMap.layer({ keymap: live.keymap, typing: { get: Function.constFalse, subscribe: () => Function.constVoid }, actions })), Layer.provideMerge(Layer.mergeAll(TestOpenTuiEvents.layer, AtomRegistry.layer)), Layer.provideMerge(TestHost.layer(scheduler))),
         );
         const root = yield* OpenTuiPlay.make(component, props).pipe(Effect.provideContext(context));
         const overlay = yield* OpenTuiPlay.make(Overlay.Host, {}).pipe(Effect.provideContext(context));

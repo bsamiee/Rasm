@@ -2,7 +2,7 @@ import { OpenTui } from '@effect/ui-opentui';
 import { ColorScheme } from '@rasm/color/scheme';
 import { Array, Effect, flow, Layer, Option, Predicate, Record, Schema } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
-import { Command, Component, UiSchema, Validation } from 'effect/ui';
+import { Command, type Component, UiSchema, Validation } from 'effect/ui';
 import { KeyMap } from '#/keymap';
 import { Overlay } from '#/overlay';
 import { Theme } from '#/theme';
@@ -11,8 +11,6 @@ import { List } from '#/widgets/list';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Spec = Parameters<Overlay['Service']['open']>[0];
-
-type Hosted = Component.Requirements<Spec['content']>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -30,7 +28,7 @@ const Field = { label: Schema.String, submit: Schema.String, placeholder: Schema
 
 const Check = {
     required: Schema.optionalKey(Schema.String),
-    rules: Schema.optionalKey(Schema.Array(Schema.declare((rule): rule is Validation.Rule<string> => Array.isArray(rule) && Predicate.isTupleOf(rule, 2) && Predicate.isFunction(rule[0])))),
+    rules: Schema.declare((rule): rule is Validation.Rule<string> => Array.isArray(rule) && Predicate.isTupleOf(rule, 2) && Predicate.isFunction(rule[0])).pipe(Schema.Array, Schema.optionalKey),
 };
 
 const Listing = { items: Schema.NonEmptyArray(List.Item), filter: Schema.optionalKey(Schema.Struct({ placeholder: Schema.optionalKey(Schema.String) })), empty: Schema.optionalKey(Schema.String) };
@@ -46,7 +44,7 @@ const custom = <P, E, A>({
 }: {
     readonly title?: NonNullable<Spec['frame']>['title'];
     readonly placement?: Spec['placement'] | undefined;
-    readonly content: Component.Mountable<P, E, Hosted>;
+    readonly content: Component.Mountable<P, E, Component.Requirements<Spec['content']>>;
     readonly props: (layer: Parameters<Spec['props']>[0]) => P;
     readonly result: Schema.Codec<A, unknown>;
     readonly settle: (event: E) => Option.Option<A>;
@@ -54,7 +52,7 @@ const custom = <P, E, A>({
 
 const answered = <A>({ value }: { readonly value: A }) => Option.some(value);
 
-const actions = <Msg>(h: OpenTui.H<Msg>, theme: Theme, ground: (typeof ColorScheme.Ground)['Type'], rows: ReadonlyArray<Omit<Parameters<Theme['row']>[0], 'ground'> & { readonly label: string; readonly message: Msg }>) =>
+const actions = <Msg>({ h, theme, ground, rows }: { readonly h: OpenTui.H<Msg>; readonly theme: Theme; readonly ground: (typeof ColorScheme.Ground)['Type']; readonly rows: readonly (Omit<Parameters<Theme['row']>[0], 'ground'> & { readonly label: string; readonly message: Msg })[] }) =>
     h.box.style({ ...theme.stack('row', 'item'), justifyContent: 'flex-end' }).children(
         rows.map(({ label, message, ...state }) => {
             const { box, text } = theme.row({ ...state, ground });
@@ -89,15 +87,12 @@ class Confirm extends Command.Service<Confirm>()('@rasm/tui/Dialog/Confirm', { a
         view: (h, focused) => {
             const { theme } = h.reads;
             const { ground, body, accept, reject } = h.props;
-            return h.box.style(theme.stack('column', 'item')).children(
-                h.text.style({ ...theme.text('foreground', { ground }), wrapMode: 'word', maxWidth: Theme.measure }).children(body),
-                actions(
-                    h,
-                    theme,
-                    ground,
-                    ANSWERS.map((value) => ({ label: value ? accept : reject, message: Confirm.#Message.Answered({ value }), selected: value === focused, focused: true })),
-                ),
-            );
+            return h.box
+                .style(theme.stack('column', 'item'))
+                .children(
+                    h.text.style({ ...theme.text('foreground', { ground }), wrapMode: 'word', maxWidth: Theme.measure }).children(body),
+                    actions({ h, theme, ground, rows: ANSWERS.map((value) => ({ label: value ? accept : reject, message: Confirm.#Message.Answered({ value }), selected: value === focused, focused: true })) }),
+                );
         },
     });
 
@@ -150,7 +145,7 @@ class Prompt extends Command.Service<Prompt>()('@rasm/tui/Dialog/Prompt', { args
                     ),
                     Predicate.isTagged(field, 'Invalid') && field.errors.map((error) => h.text.key(error).style(theme.text('danger', { ground })).children(error)),
                 ),
-                actions(h, theme, ground, [{ label: submit, message: Prompt.#Message.Submitted(), selected: true, focused: false }]),
+                actions({ h, theme, ground, rows: [{ label: submit, message: Prompt.#Message.Submitted(), selected: true, focused: false }] }),
             );
         },
     });

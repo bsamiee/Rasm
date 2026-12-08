@@ -1,6 +1,6 @@
 import { OpenTui, OpenTuiSubscription } from '@effect/ui-opentui';
 import { type BaseRenderable, type BoxRenderable, isRenderable, type Renderable } from '@opentui/core';
-import { ColorScheme } from '@rasm/color/scheme';
+import type { ColorScheme } from '@rasm/color/scheme';
 import { Array, Context, Deferred, Effect, Function, Layer, Match, Number, Option, Queue, Record, Ref, Schema, Stream } from 'effect';
 import { Atom, AtomRegistry } from 'effect/reactivity';
 import { Command, Component, Mount, UiAtom, UiSchema, type View } from 'effect/ui';
