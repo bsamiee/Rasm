@@ -7,6 +7,9 @@
     "include": ["**/*.ts"],
     "references": [
         {
+            "path": "../../graphics/typography"
+        },
+        {
             "path": "../../graphics/vector"
         },
         {

@@ -85,7 +85,7 @@ catalog:
 
     # --- [MARKUP]
 
-    '@xmldom/xmldom': 0.9.12 # Namespace-preserving XMP document updates
+    '@xmldom/xmldom': 0.9.12 # XML DOM parser for mupdf structured text in Node and browsers
     isomorphic-dompurify: 4.10.0
     parse5: 8.1.1 # HTML parser reading host-stated markup, InDesign tool hints among it, as plain text
 

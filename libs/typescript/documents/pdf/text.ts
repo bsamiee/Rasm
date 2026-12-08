@@ -1,8 +1,10 @@
+import { BidiInfo } from '@rasm/typography/text/bidi';
+import { Direction } from '@rasm/typography/text/direction';
+import { Span as TextSpan } from '@rasm/typography/text/span';
 import { Box } from '@rasm/vector/box';
 import { Point } from '@rasm/vector/point';
 import { DOMParser, type Element, onWarningStopParsing } from '@xmldom/xmldom';
 import { Array, Effect, Equivalence, Number, Option, Order, Predicate, Record, Schema, SchemaGetter, SchemaTransformation, Stream, String, Struct } from 'effect';
-import { Bidi } from 'icu';
 import { Buffer, DocumentWriter, Matrix, type PDFDocument } from 'mupdf';
 import { Document } from '#/document';
 import { PdfError } from '#/errors';
@@ -16,8 +18,6 @@ const STEXT = {
 } as const;
 const MARK = /\p{M}/u;
 const SPACE = /\s+/u;
-const BIDI = new Bidi();
-const UTF8 = new TextEncoder();
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -48,8 +48,6 @@ class Color extends Schema.Opaque<Color>()(Schema.Struct({ red: Unit, green: Uni
 }
 
 class Character extends Schema.Opaque<Character>()(Schema.Struct({ text: Schema.String, quad: Quad, origin: Point, flags: Schema.Array(Schema.Literals(Struct.keys(STEXT.character))) })) {}
-
-const Direction = Schema.Literals(['LTR', 'RTL']);
 
 const Writing = Schema.Literals(['Horizontal', 'Vertical']);
 
@@ -100,7 +98,7 @@ class StextLine extends Schema.Opaque<StextLine>()(
             Schema.Union([
                 Schema.Struct({ name: Schema.String, ...FontFields }),
                 Schema.Struct({
-                    name: Schema.String.check(Schema.isPattern(/^(?:[\dA-F]{2})*$/u)).pipe(Schema.decodeTo(Schema.String, SchemaTransformation.transform({ decode: (hex) => new TextDecoder().decode(Uint8Array.fromHex(hex)), encode: (name) => UTF8.encode(name).toHex().toUpperCase() }))),
+                    name: Schema.String.check(Schema.isPattern(/^(?:[\dA-F]{2})*$/u)).pipe(Schema.decodeTo(Schema.String, SchemaTransformation.transform({ decode: (hex) => new TextDecoder().decode(Uint8Array.fromHex(hex)), encode: (name) => new TextEncoder().encode(name).toHex().toUpperCase() }))),
                     ...FontFields,
                 }).pipe(Schema.encodeKeys({ name: 'hexname' })),
             ]),
@@ -127,7 +125,7 @@ class Line extends Schema.Class<Line, { readonly brand: unique symbol }>('Line')
     joined: Schema.Boolean,
     spans: Schema.Array(Span),
 }) {
-    static readonly fromStext = ({ bbox, wmode, dir, flags, children }: StextLine, base: number | null): Line => {
+    static readonly fromStext = ({ bbox, wmode, dir, flags, children }: StextLine, direction: Option.Option<Direction>): Line => {
         const stream = Array.flatMap(children, ({ name, size, children: characters }) => Array.map(characters, (character) => ({ ...character, font: { name, size } })));
         const content = stream.some(({ bidi }) => bidi === STEXT.visual)
             ? Array.flatMap(
@@ -135,23 +133,25 @@ class Line extends Schema.Class<Line, { readonly brand: unique symbol }>('Line')
                   (run) => (Array.headNonEmpty(run).bidi === 0 ? run : Array.reverse(run)),
               )
             : stream;
-        const visual = Array.sortWith(
-            Array.groupWith(content, (next) => MARK.test(next.c)),
-            (cluster) => Quad.along(Array.headNonEmpty(cluster).quad, dir),
-            Order.Number,
+        const clusters = Array.map(
+            Array.sortWith(
+                Array.groupWith(content, (next) => MARK.test(next.c)),
+                (cluster) => Quad.along(Array.headNonEmpty(cluster).quad, dir),
+                Order.Number,
+            ),
+            (cluster) => ({ cluster, text: cluster.map(Struct.get('c')).join('') }),
         );
-        const texts = Array.map(visual, (cluster) => cluster.map(Struct.get('c')).join(''));
-        const info = BIDI.forText(texts.join(''), base);
-        const [, levels] = Array.mapAccum(texts, 0, (byte, text) => [byte + UTF8.encode(text).length, info.levelAt(byte)] as const);
-        const order = BIDI.reorderVisual(levels);
-        const logical = Array.flatMap(visual, (_, at) => Array.map(Array.getUnsafe(visual, order.get(at)), (character) => ({ ...character, direction: Bidi.levelIsRtl(Array.getUnsafe(levels, order.get(at))) ? ('RTL' as const) : ('LTR' as const) })));
-        const runs = Array.groupWith(logical, Equivalence.Struct({ direction: Equivalence.String, color: Equivalence.Number, alpha: Equivalence.Number, font: Equivalence.Struct({ name: Equivalence.String, size: Equivalence.Number }) }));
+        const text = clusters.map(Struct.get('text')).join('');
+        const levels = BidiInfo.of(text, direction).line(TextSpan.of(text));
+        const [, placed] = Array.mapAccum(clusters, 0, (start, cluster) => [start + cluster.text.length, { ...cluster, level: Array.getUnsafe(levels, start) }] as const);
+        const logical = BidiInfo.reorder(placed).flatMap(({ cluster, level }) => cluster.map((character) => ({ ...character, direction: Direction.ofLevel(level) })));
+        const runs = Array.isReadonlyArrayNonEmpty(logical) ? Array.groupWith(logical, Equivalence.Struct({ direction: Equivalence.String, color: Equivalence.Number, alpha: Equivalence.Number, font: Equivalence.Struct({ name: Equivalence.String, size: Equivalence.Number }) })) : [];
         return Line.make({
             bounds: bbox,
             writing: wmode,
             baseline: dir,
             joined: (flags & STEXT.joined) !== 0,
-            spans: Array.map(runs, (run) => {
+            spans: runs.map((run) => {
                 const { direction, font, color, alpha, quad } = Array.headNonEmpty(run);
                 return Span.make({
                     direction,
@@ -279,24 +279,27 @@ const node = (element: Element): Readonly<Record<string, unknown>> => ({
     children: Array.map(Array.fromIterable(element.children), node),
 });
 
-const blocks = (nodes: readonly unknown[], structure: typeof Structure.Type, base: number | null): readonly (typeof Block.Type)[] =>
-    nodes.flatMap((encoded) =>
-        Array.ensure(
-            StextNode.match(Schema.decodeUnknownSync(StextNode)(encoded), {
-                page: ({ children }) => blocks(children, structure, base),
-                struct: ({ idx, bbox, raw, std, children }) => blocks(children, [...structure, { index: idx, bounds: bbox, role: Option.all({ raw: Option.fromUndefinedOr(raw), standard: Option.fromUndefinedOr(std) }) }], base),
-                block: ({ bbox, justify, children }) => Block.cases.Text.make({ bounds: bbox, justification: justify, lines: children.map((line) => Line.fromStext(line, base)), structure }),
-                image: ({ bbox }) => Block.cases.Image.make({ bounds: bbox, structure }),
-                vector: ({ bbox, stroke, rectangle, continues, mark, s, u, argb }) => Block.cases.Vector.make({ bounds: bbox, stroked: stroke, rectangle, continues, highlight: mark, strikeout: s, underline: u, color: Color.of({ rgb: argb & 0xff_ff_ff, alpha: argb >>> 24 }), structure }),
+const blocks = (nodes: readonly unknown[], structure: typeof Structure.Type, direction: Option.Option<Direction>): Effect.Effect<readonly (typeof Block.Type)[], Schema.SchemaError> =>
+    Effect.forEach(nodes, (encoded) =>
+        Effect.flatMap(
+            Schema.decodeUnknownEffect(StextNode)(encoded),
+            StextNode.match({
+                page: ({ children }) => blocks(children, structure, direction),
+                struct: ({ idx, bbox, raw, std, children }) => blocks(children, [...structure, { index: idx, bounds: bbox, role: Option.all({ raw: Option.fromUndefinedOr(raw), standard: Option.fromUndefinedOr(std) }) }], direction),
+                block: ({ bbox, justify, children }) => Effect.succeed([Block.cases.Text.make({ bounds: bbox, justification: justify, lines: children.map((line) => Line.fromStext(line, direction)), structure })]),
+                image: ({ bbox }) => Effect.succeed([Block.cases.Image.make({ bounds: bbox, structure })]),
+                vector: ({ bbox, stroke, rectangle, continues, mark, s, u, argb }) => Effect.succeed([Block.cases.Vector.make({ bounds: bbox, stroked: stroke, rectangle, continues, highlight: mark, strikeout: s, underline: u, color: Color.of({ rgb: argb & 0xff_ff_ff, alpha: argb >>> 24 }), structure })]),
                 grid: ({ xpos, xuncertainty, ypos, yuncertainty }) =>
-                    Block.cases.Grid.make({
-                        columns: Array.zipWith(xpos, xuncertainty, (position, uncertainty) => ({ position, uncertainty })),
-                        rows: Array.zipWith(ypos, yuncertainty, (position, uncertainty) => ({ position, uncertainty })),
-                        structure,
-                    }),
+                    Effect.succeed([
+                        Block.cases.Grid.make({
+                            columns: Array.zipWith(xpos, xuncertainty, (position, uncertainty) => ({ position, uncertainty })),
+                            rows: Array.zipWith(ypos, yuncertainty, (position, uncertainty) => ({ position, uncertainty })),
+                            structure,
+                        }),
+                    ]),
             }),
         ),
-    );
+    ).pipe(Effect.map(Array.flatten));
 
 const extract = Effect.fn('Text.extract')(function* (document: PDFDocument, index: number, { direction, clipRect, ...flags }: Options = {}) {
     const subject = `page ${index + 1} structured text`;
@@ -313,14 +316,14 @@ const extract = Effect.fn('Text.extract')(function* (document: PDFDocument, inde
         },
         catch: PdfError.of({ _tag: 'Engine', engine: 'mupdf' }, subject),
     });
-    const base = Option.fromUndefinedOr(direction).pipe(
-        Option.map((given) => ({ LTR: Bidi.levelLtr(), RTL: Bidi.levelRtl() })[given]),
-        Option.getOrNull,
-    );
-    return yield* Effect.try({
-        try: () => Layout.make({ blocks: blocks(Array.map(Array.fromIterable(new DOMParser({ onError: onWarningStopParsing }).parseFromString(xml, 'text/xml').getElementsByTagName('page')), node), [], base) }),
+    const pages = yield* Effect.try({
+        try: () => Array.map(Array.fromIterable(new DOMParser({ onError: onWarningStopParsing }).parseFromString(xml, 'text/xml').getElementsByTagName('page')), node),
         catch: PdfError.of({ _tag: 'Malformed' }, subject),
     });
+    return yield* blocks(pages, [], Option.fromUndefinedOr(direction)).pipe(
+        Effect.map((decoded) => Layout.make({ blocks: decoded })),
+        Effect.mapError(PdfError.of({ _tag: 'Malformed' }, subject)),
+    );
 }, Effect.scoped);
 
 const search = (document: PDFDocument, query: string | RegExp, { pages, ...options }: Options & Matching & { readonly pages?: readonly number[] } = {}) =>
