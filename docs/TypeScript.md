@@ -16,6 +16,7 @@ pnpm workspace layout, compiler configuration, Vitest suites, and package publis
 
 Workspace rules and root configuration:
 - Packages join through folders matching `pnpm-workspace.yaml` `packages` globs and import siblings through `node_modules` links and `exports`
+- `libs/typescript/web/` holds browser and web-server capabilities naming no vendor (forms, maps, charts, routing), one concept per folder named `@rasm/web-<concept>`
 - Manifests specify versions only through `catalog:` and `workspace:` and hold no task scripts or `project.json`
 - Root `devDependencies` hold shared tools, workspace Nx plugins, and `types` packages root config files load
 - Root `package.json` omits `packageManager`, `workspaces`, and `pnpm` fields because mise pins pnpm and `pnpm-workspace.yaml` owns settings
