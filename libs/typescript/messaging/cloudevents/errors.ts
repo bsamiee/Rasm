@@ -1,5 +1,6 @@
-import { ByteSize, Effect, ErrorReporter, type LogLevel, Option, Record, Schema, String } from 'effect';
-import { HttpServerRespondable, type HttpServerResponse, HttpStatus, ProblemDetails } from 'effect/http';
+import { Problem } from '@rasm/http/problem';
+import { ByteSize, Effect, ErrorReporter, type LogLevel, Option, type Record, Schema, String } from 'effect';
+import { HttpServerRespondable, type HttpServerResponse, type HttpStatus } from 'effect/http';
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -9,7 +10,7 @@ class CloudEventError
             Malformed: {},
             UnsupportedMediaType: { received: Schema.OptionFromOptionalKey(Schema.String), expected: Schema.Array(Schema.String) },
             UnknownEventType: {},
-            PayloadTooLarge: { size: Schema.ByteSize, limit: Schema.ByteSize },
+            PayloadTooLarge: { size: Schema.OptionFromOptionalKey(Schema.ByteSize), limit: Schema.ByteSize },
         }),
         subject: Schema.String,
         cause: Schema.optionalKey(Schema.Defect()),
@@ -19,15 +20,12 @@ class CloudEventError
 {
     // --- [SPEC]
 
-    static readonly #byReason = Record.map(
-        {
-            Malformed: { status: 'BadRequest', severity: 'Info' },
-            UnsupportedMediaType: { status: 'UnsupportedMediaType', severity: 'Info' },
-            UnknownEventType: { status: 'BadRequest', severity: 'Info' },
-            PayloadTooLarge: { status: 'PayloadTooLarge', severity: 'Warn' },
-        } as const satisfies Record<CloudEventError['reason']['_tag'], { readonly status: HttpStatus.Literal; readonly severity: LogLevel.Severity }>,
-        ({ status, severity }) => ({ status: HttpStatus.fromLiteral(status), title: String.noCase(status, { transform: String.capitalize }), severity }),
-    );
+    static readonly #byReason = {
+        Malformed: { status: 'BadRequest', severity: 'Info' },
+        UnsupportedMediaType: { status: 'UnsupportedMediaType', severity: 'Info' },
+        UnknownEventType: { status: 'BadRequest', severity: 'Info' },
+        PayloadTooLarge: { status: 'PayloadTooLarge', severity: 'Warn' },
+    } as const satisfies Record<CloudEventError['reason']['_tag'], { readonly status: HttpStatus.Literal; readonly severity: LogLevel.Severity }>;
 
     // --- [CONSTRUCTORS]
 
@@ -43,7 +41,7 @@ class CloudEventError
                     reason,
                     {
                         UnsupportedMediaType: ({ received, expected }) => [...Option.toArray(received).map((actual) => `received ${actual}`), `expected ${expected.join(', ')}`],
-                        PayloadTooLarge: ({ size, limit }) => [ByteSize.format(size), `limit ${ByteSize.format(limit)}`],
+                        PayloadTooLarge: ({ size, limit }) => [...Option.toArray(size).map((bytes) => ByteSize.format(bytes)), `limit ${ByteSize.format(limit)}`],
                     },
                     () => [],
                 ),
@@ -67,8 +65,7 @@ class CloudEventError
     // --- [HTTP]
 
     [HttpServerRespondable.symbol](): Effect.Effect<HttpServerResponse.HttpServerResponse> {
-        const { status, title } = CloudEventError.#byReason[this.reason._tag];
-        return Effect.succeed(ProblemDetails.toResponse({ type: ProblemDetails.blankType, status, title, detail: this.message }));
+        return Effect.succeed(Problem.blank(CloudEventError.#byReason[this.reason._tag].status, { detail: this.message }));
     }
 }
 

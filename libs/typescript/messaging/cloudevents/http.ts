@@ -41,7 +41,7 @@ const readBody = <E>(message: HttpIncomingMessage.HttpIncomingMessage<E>, maxBod
     Option.match(Option.fromUndefinedOr(maxBodySize), {
         onNone: () => Effect.map(message.arrayBuffer, (buffer) => new Uint8Array(buffer)),
         onSome: Effect.fnUntraced(function* (limit: ByteSize.ByteSize) {
-            const refuse = (size: ByteSize.ByteSize) => Effect.when(CloudEventError.of({ _tag: 'PayloadTooLarge', size, limit }, 'body')(), Effect.succeed(ByteSize.isGreaterThan(size, limit)));
+            const refuse = (size: ByteSize.ByteSize) => Effect.when(CloudEventError.of({ _tag: 'PayloadTooLarge', size: Option.some(size), limit }, 'body')(), Effect.succeed(ByteSize.isGreaterThan(size, limit)));
             yield* refuse(
                 Headers.get(message.headers, 'content-length').pipe(
                     Option.flatMap(ByteSize.fromString),
@@ -51,7 +51,7 @@ const readBody = <E>(message: HttpIncomingMessage.HttpIncomingMessage<E>, maxBod
             const bytes = new Uint8Array(
                 yield* message.arrayBuffer.pipe(
                     Effect.provideService(HttpIncomingMessage.MaxBodySize, limit),
-                    Effect.catchIf((error) => HttpServerError.isHttpServerError(error) && error.reason._tag === 'RequestParseError' && error.reason.reason === 'BodyTooLarge', CloudEventError.of({ _tag: 'PayloadTooLarge', size: ByteSize.sum(limit, ByteSize.bytes(1)), limit }, 'body')),
+                    Effect.catchIf((error) => HttpServerError.isHttpServerError(error) && error.reason._tag === 'RequestParseError' && error.reason.reason === 'BodyTooLarge', CloudEventError.of({ _tag: 'PayloadTooLarge', size: Option.none(), limit }, 'body')),
                 ),
             );
             yield* refuse(ByteSize.bytes(bytes.byteLength));
