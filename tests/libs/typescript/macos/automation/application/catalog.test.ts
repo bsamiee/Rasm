@@ -3,7 +3,7 @@ import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog';
 import { Installation } from '@rasm/macos-automation/application/installation';
 import { Effect, HashSet, Option, Record, Struct } from 'effect';
 
-const form = (name: string, product: string, identifier: string, folder: string) => ({
+const form = ({ name, product, identifier, folder }: { readonly name: string; readonly product: string; readonly identifier: string; readonly folder: string }) => ({
     ...Installation.make({
         url: new URL(`file:///Applications/${encodeURIComponent(folder)}/${encodeURIComponent(name)}.app/`),
         identifier,
@@ -24,13 +24,13 @@ const NAMED = {
     'com.adobe.illustrator': 'Adobe Illustrator 2027',
     'Adobe Illustrator 2027 (Beta)': 'Adobe Illustrator 2027 (Beta)',
 } as const;
-const RELEASE_ILLUSTRATOR = form('Adobe Illustrator 2027', 'ILST', 'com.adobe.illustrator', 'Adobe Illustrator 2027');
+const RELEASE_ILLUSTRATOR = form({ name: 'Adobe Illustrator 2027', product: 'ILST', identifier: 'com.adobe.illustrator', folder: 'Adobe Illustrator 2027' });
 const CATALOG = [
-    form('Adobe Acrobat', 'com.adobe.Acrobat.Pro', 'com.adobe.Acrobat.Pro', 'Adobe Acrobat DC'),
-    form('Acrobat Distiller', 'com.adobe.distiller', 'com.adobe.distiller', 'Adobe Acrobat DC'),
-    form('Adobe Illustrator 2027 (Beta)', 'ILST', 'com.adobe.illustratorBeta', 'Adobe Illustrator (Beta)'),
+    form({ name: 'Adobe Acrobat', product: 'com.adobe.Acrobat.Pro', identifier: 'com.adobe.Acrobat.Pro', folder: 'Adobe Acrobat DC' }),
+    form({ name: 'Acrobat Distiller', product: 'com.adobe.distiller', identifier: 'com.adobe.distiller', folder: 'Adobe Acrobat DC' }),
+    form({ name: 'Adobe Illustrator 2027 (Beta)', product: 'ILST', identifier: 'com.adobe.illustratorBeta', folder: 'Adobe Illustrator (Beta)' }),
     RELEASE_ILLUSTRATOR,
-    form('Adobe Photoshop (Beta)', 'PHSP', 'com.adobe.Photoshop', 'Adobe Photoshop (Beta)'),
+    form({ name: 'Adobe Photoshop (Beta)', product: 'PHSP', identifier: 'com.adobe.Photoshop', folder: 'Adobe Photoshop (Beta)' }),
 ];
 const LOOKUPS = Record.map(NAMED, (_, query) => ApplicationCatalog.lookup({ rows: CATALOG, query, further: Effect.succeed([]) }));
 
@@ -53,7 +53,7 @@ it.effect(
 it.effect(
     'prefers an attached bundle on its form name or identifier while keeping bare product names on the first listed form',
     Effect.fnUntraced(function* () {
-        const archived = form('Adobe Acrobat', 'com.adobe.Acrobat.Pro', 'com.adobe.Acrobat.Pro', 'Archive');
+        const archived = form({ name: 'Adobe Acrobat', product: 'com.adobe.Acrobat.Pro', identifier: 'com.adobe.Acrobat.Pro', folder: 'Archive' });
         const rows = [...CATALOG, archived];
         const attached = HashSet.make(archived.url.href, RELEASE_ILLUSTRATOR.url.href);
         const [byForm, byProduct, byCode, fromFurther] = yield* Effect.all([
