@@ -11,7 +11,7 @@ const UxpVersionActions: versionActions['Class'] = versionActions({
     manifests: [Manifest.file],
     decode: ({ text, file }) => Manifest.decode(file)(text),
 })({
-    readVersion: ({ manifest }) => Effect.succeed(SemVer.format(manifest.version)),
+    readVersion: ({ manifest }) => manifest.version.pipe(SemVer.format, Effect.succeed),
     readRegistry: () => Effect.succeed({ currentVersion: null, logText: 'Adobe Developer Distribution has no read API' }),
     writeVersion: Effect.fnUntraced(function* ({ text, file }, next, { decode }) {
         const normalized = yield* versionActions.requireStableSemver(next, file);
