@@ -325,13 +325,10 @@ const prepare = (item: Item, paragraph: ParagraphStyle, { within, reach }: { rea
     const glyphs = new Map(trims ? ShapedText.of(font, { ...item.run, item: Option.some(window), kerns: [] }, style).glyphs.map(({ cluster, glyph }) => [cluster, glyph] as const) : []);
     const units = Span.graphemes(text, window).map((unit) => ({
         unit,
-        kind: CharacterClass.of(
-            text.codePointAt(unit.start) ?? 0,
-            Option.fromUndefinedOr(glyphs.get(unit.start)).pipe(
-                Option.flatMap((glyph) => Option.fromUndefinedOr(font.font.glyphExtents(glyph)).pipe(Option.map(({ xBearing, width }) => ({ advance: font.font.glyphHAdvance(glyph), left: xBearing, right: xBearing + width })))),
-                Option.getOrUndefined,
-            ),
-        ),
+        kind: CharacterClass.of(unit.slice(text), {
+            language: style.language,
+            ink: Option.fromUndefinedOr(glyphs.get(unit.start)).pipe(Option.flatMap((glyph) => Option.fromUndefinedOr(font.font.glyphExtents(glyph)).pipe(Option.map(({ xBearing, width }) => ({ advance: font.font.glyphHAdvance(glyph), left: xBearing, right: xBearing + width }))))),
+        }),
     }));
     const trimmed = units.flatMap(({ unit, kind }, at) =>
         Option.fromUndefinedOr(COLLAPSE[kind]).pipe(
