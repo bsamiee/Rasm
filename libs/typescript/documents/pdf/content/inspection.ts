@@ -238,7 +238,7 @@ const facts = (page: PDFPage) => {
         label: page.getLabel(),
         annotations: page.getAnnotations().map((annotation) => ({
             type: annotation.getType(),
-            bounds: Document.box(annotation.getBounds()),
+            bounds: Document.box.get(annotation.getBounds()),
             contents: Option.liftPredicate(annotation.getContents(), String.isNonEmpty),
             author: Option.liftPredicate(annotation.getAuthor(), String.isNonEmpty),
         })),
@@ -273,7 +273,7 @@ const inventory = Effect.fn('Inspection.inventory')(function* (document: PDFDocu
                         onNone: () => Option.some(clip),
                         onSome: (finite) =>
                             Option.liftPredicate(finite, mupdf.Rect.isValid).pipe(
-                                Option.flatMap((valid) => clip.intersect(Document.box(valid))),
+                                Option.flatMap((valid) => clip.intersect(Document.box.get(valid))),
                                 Option.filter((visible) => !visible.isEmpty),
                             ),
                     }),

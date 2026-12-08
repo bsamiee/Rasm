@@ -140,7 +140,7 @@ const write = Effect.fn('TextLayer.write')(function* (document: PDFDocument, ind
     const found = (yield* Text.extract({ document, index })).words().flatMap(({ characters }) => characters.map(({ quad }) => quad.bounds()));
     const tree = tag ? yield* Structure.read(document) : Option.none();
     const held = Option.match(tree, { onNone: () => [], onSome: marks }).filter((mark) => mark.page === index && Option.isNone(mark.stream));
-    const { minX, minY } = Document.box(page.getBounds(box));
+    const { minX, minY } = Document.box.get(page.getBounds(box));
     const scale = Length.to({ _tag: 'Absolute', value: 1 / resolution, unit: 'in' }, 'pt');
     const [a, b, c, d, e, f] = mupdf.Matrix.invert(page.getTransform());
     const place = ({ words }: typeof Recognition.Line.Type): readonly Placed[] =>

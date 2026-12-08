@@ -69,7 +69,7 @@ const add = Effect.fn('Marks.add')(function* (document: PDFDocument, { bleed, ..
             const object = page.getObject();
             const [a, b, c, d, e, f] = page.getTransform();
             const user = yield* Effect.fromOption(Transform.make({ a, b, c, d, e, f }).inverse()).pipe(Effect.mapError(() => PdfError.of({ _tag: 'Malformed' }, subject)()));
-            const read = (box: PageBox) => user.applyBox(Document.box(page.getBounds(box)));
+            const read = (box: PageBox) => user.applyBox(Document.box.get(page.getBounds(box)));
             const media = read('MediaBox');
             const derived = yield* Effect.fromOption(Option.fromUndefinedOr(bleed)).pipe(
                 Effect.mapError(() => PdfError.of({ _tag: 'Missing' }, `${subject} TrimBox`)()),
@@ -87,8 +87,8 @@ const add = Effect.fn('Marks.add')(function* (document: PDFDocument, { bleed, ..
                     const contents = object.get('Contents');
                     const origin = [1, 0, 0, 1, media.minX, media.minY].map((operand) => document.newReal(operand).toString()).join(' ');
                     Option.toArray(derived).forEach((written) => {
-                        Record.toEntries(Struct.pick(written, ['TrimBox', 'BleedBox'])).forEach(([box, { minX, minY, maxX, maxY }]) => {
-                            object.put(box, [minX, minY, maxX, maxY]);
+                        Record.toEntries(Struct.pick(written, ['TrimBox', 'BleedBox'])).forEach(([box, bounds]) => {
+                            object.put(box, Document.box.set(bounds));
                         });
                     });
                     object.put('Contents', [document.addStream('q\n', {}), ...(contents.isArray() ? entries(contents).map(([, stream]) => stream) : [contents]).filter((stream) => stream.isStream()), document.addStream(`\nQ\nq ${origin} cm\n${operators}\nQ\n`, {})]);

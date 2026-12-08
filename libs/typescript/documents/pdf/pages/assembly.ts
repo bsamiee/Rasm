@@ -183,7 +183,7 @@ const Assembly = {
         yield* edit(document, pages, (page) => {
             const inverse = engine.Matrix.invert(page.getTransform());
             Record.toEntries<string, Box>(boundaries).forEach(([box, rectangle]) => {
-                page.getObject().put(box, engine.Rect.transform([rectangle.minX, rectangle.minY, rectangle.maxX, rectangle.maxY], inverse));
+                page.getObject().put(box, engine.Rect.transform(Document.box.set(rectangle), inverse));
             });
         });
     }),

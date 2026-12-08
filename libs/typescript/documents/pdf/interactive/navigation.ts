@@ -242,14 +242,14 @@ const Navigation = {
     links: Effect.fn('Navigation.links')(function* (document: PDFDocument, index: number) {
         const page = yield* Document.page(document, index);
         return yield* Effect.try({
-            try: () => page.getLinks().map((link) => Link.make({ bounds: Document.box(link.getBounds()), target: destination(document, link.getURI()) })),
+            try: () => page.getLinks().map((link) => Link.make({ bounds: Document.box.get(link.getBounds()), target: destination(document, link.getURI()) })),
             catch: PdfError.of(ENGINE, `page ${index + 1} links`),
         });
     }, Effect.scoped),
     link: Effect.fn('Navigation.link')(function* (document: PDFDocument, index: number, { bounds, target }: { readonly bounds: Box; readonly target: typeof Target.Type }) {
         yield* reach(document, pages(target));
         const page = yield* Document.page(document, index);
-        yield* Effect.try({ try: () => page.createLink([bounds.minX, bounds.minY, bounds.maxX, bounds.maxY], uri(document, target)), catch: PdfError.of(ENGINE, `page ${index + 1} link`) });
+        yield* Effect.try({ try: () => page.createLink(Document.box.set(bounds), uri(document, target)), catch: PdfError.of(ENGINE, `page ${index + 1} link`) });
     }, Effect.scoped),
 } as const;
 

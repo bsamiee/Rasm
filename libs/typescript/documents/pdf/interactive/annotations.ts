@@ -2,7 +2,7 @@ import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Quad } from '@rasm/vector/primitives/quad';
 import { Array, DateTime, Effect, Number, Option, pipe, Predicate, Record, Schema, String, Struct } from 'effect';
-import type { AnnotColor, ColorSpace, PDFAnnotation, PDFAnnotationBorderEffect, PDFAnnotationBorderStyle, PDFAnnotationIntent, PDFAnnotationLineEndingStyle, PDFAnnotationType, PDFDocument, PDFObject, PDFPage, Quad as Corners, Rect } from 'mupdf';
+import type { AnnotColor, ColorSpace, PDFAnnotation, PDFAnnotationBorderEffect, PDFAnnotationBorderStyle, PDFAnnotationIntent, PDFAnnotationLineEndingStyle, PDFAnnotationType, PDFDocument, PDFObject, PDFPage, Quad as Corners } from 'mupdf';
 import { Document } from '#/document';
 import { PdfError } from '#/errors';
 
@@ -94,8 +94,6 @@ class Stamping extends Schema.Opaque<Stamping>()(Schema.Struct({ content: Conten
 
 // --- [CODECS] --------------------------------------------------------------------------
 
-const rect = ({ minX, minY, maxX, maxY }: Box): Rect => [minX, minY, maxX, maxY];
-
 const corners = ({ upperLeft, upperRight, lowerLeft, lowerRight }: Quad): Corners => [...Point.toTuple(upperLeft), ...Point.toTuple(upperRight), ...Point.toTuple(lowerLeft), ...Point.toTuple(lowerRight)];
 
 const text = (value: string | null): Option.Option<string> => Option.filter(Option.fromNullOr(value), String.isNonEmpty);
@@ -107,7 +105,7 @@ const dated = (annotation: PDFAnnotation, key: 'CreationDate' | 'M', date: () =>
 const field = <S extends Schema.Top>(schema: S, access: Access<S['Type']>) => ({ schema, ...access });
 
 const FIELDS = {
-    rect: field(Box, { read: (annotation) => Option.some(Document.box(annotation.getRect())), write: (annotation, value) => annotation.setRect(rect(value)) }),
+    rect: field(Box, { read: (annotation) => Option.some(Document.box.get(annotation.getRect())), write: (annotation, value) => annotation.setRect(Document.box.set(value)) }),
     line: field(Schema.Tuple([Point, Point]), {
         read: (annotation) => pipe(annotation.getLine().map(Point.fromTuple), Option.liftPredicate(Predicate.isTupleOf(2))),
         write: (annotation, [start, end]) => annotation.setLine(Point.toTuple(start), Point.toTuple(end)),
@@ -137,8 +135,8 @@ const FIELDS = {
     interior: field(Color, { read: (annotation) => color(annotation.getInteriorColor()), write: (annotation, value) => annotation.setInteriorColor([...value]) }),
     opacity: field(Unit, { read: (annotation) => Option.some(annotation.getOpacity()), write: (annotation, value) => annotation.setOpacity(value) }),
     popup: field(Box, {
-        read: (annotation) => (annotation.getObject().get('Popup').isNull() ? Option.none() : Option.some(Document.box(annotation.getPopup()))),
-        write: (annotation, value) => annotation.setPopup(rect(value)),
+        read: (annotation) => (annotation.getObject().get('Popup').isNull() ? Option.none() : Option.some(Document.box.get(annotation.getPopup()))),
+        write: (annotation, value) => annotation.setPopup(Document.box.set(value)),
     }),
     open: field(Schema.Boolean, { read: (annotation) => Option.some(annotation.getIsOpen()), write: (annotation, value) => annotation.setIsOpen(value) }),
     icon: field(Schema.NonEmptyString, { read: (annotation) => text(annotation.getIcon()), write: (annotation, value) => annotation.setIcon(value) }),
@@ -353,7 +351,7 @@ const redact = Effect.fn('Annotations.redact')(function* (
     yield* Effect.try({
         try: () => {
             const target = page.createAnnotation('Redact');
-            target.setRect(rect(Array.reduce(Array.tailNonEmpty(areas), Array.headNonEmpty(areas), (held, area) => held.union(area))));
+            target.setRect(Document.box.set(Array.reduce(Array.tailNonEmpty(areas), Array.headNonEmpty(areas), (held, area) => held.union(area))));
             target.setQuadPoints(areas.map((area) => corners(Quad.fromBox(area))));
             target.applyRedaction(blackBoxes === undefined ? undefined : Number.Number(blackBoxes), images === undefined ? undefined : IMAGES[images](engine.PDFPage), lineArt === undefined ? undefined : LINE_ART[lineArt](engine.PDFPage), glyphs === undefined ? undefined : TEXT[glyphs](engine.PDFPage));
         },
@@ -385,7 +383,7 @@ const stamp = Effect.fn('Annotations.stamp')(function* (document: PDFDocument, p
             yield* Effect.try({
                 try: () => {
                     glyphs.showString(face, [size, 0, 0, -size, 0, 0], shown);
-                    const { center } = Document.box(glyphs.getBounds(null, engine.Matrix.identity));
+                    const { center } = Document.box.get(glyphs.getBounds(null, engine.Matrix.identity));
                     device.fillText(glyphs, engine.Matrix.translate(placement.width / 2 - center.x, placement.height / 2 - center.y), SPACES[paint.length](engine.ColorSpace), [...paint], opacity);
                 },
                 catch: drawing,

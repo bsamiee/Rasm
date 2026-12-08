@@ -469,7 +469,7 @@ const written = Effect.fnUntraced(function* (format: Format | 'stext', sources: 
     const buffer = yield* Document.acquire(() => new mupdf.Buffer(), subject);
     const writer = yield* Effect.acquireRelease(
         Effect.try({
-            try: () => new mupdf.DocumentWriter(buffer, format, { ...Record.mapKeys(flags, String.kebabCase), ...Record.getSomes({ 'clip-rect': Option.map(Option.fromUndefinedOr(clipRect), ({ minX, minY, maxX, maxY }) => [minX, minY, maxX, maxY].join(':')) }) }),
+            try: () => new mupdf.DocumentWriter(buffer, format, { ...Record.mapKeys(flags, String.kebabCase), ...Record.getSomes({ 'clip-rect': Option.map(Option.fromUndefinedOr(clipRect), (clip) => Document.box.set(clip).join(':')) }) }),
             catch: PdfError.of({ _tag: 'Unsupported', engine: 'mupdf' }, subject),
         }),
         (opened) => Effect.sync(() => opened.destroy()),
