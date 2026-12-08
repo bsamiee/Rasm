@@ -1,17 +1,17 @@
 import { Effect, Option, Record, Schema, SchemaGetter } from 'effect';
-import type { PDFDocument, PDFObject } from 'mupdf';
 import { Standard } from '#/conformance/standard';
 import { Document } from '#/document';
 import { PdfError } from '#/errors';
+import { Metadata } from '#/interchange/metadata';
 import { Ghostscript } from '#/prepress/ghostscript';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const OUTPUT = 'distilled.pdf';
 const LEVELS = ['1b', '2b', '3b', 'x1a', 'x3', 'x4'] as const satisfies readonly (typeof Standard.Type)[];
-const FAMILIES: Partial<Record<Effect.Success<ReturnType<typeof Standard.facts>>['family'], { readonly device: string; readonly subtype: string; readonly info: (document: PDFDocument, properties: Readonly<Record<string, string>>) => Readonly<Record<string, PDFObject>> }>> = {
-    A: { device: 'PDFA', subtype: 'GTS_PDFA1', info: () => ({}) },
-    X: { device: 'PDFX', subtype: 'GTS_PDFX', info: (document, properties) => ({ ...Record.map(properties, (text) => document.newString(text)), Trapped: document.newName('False') }) },
+const FAMILIES: Partial<Record<(typeof Standard.facts)[typeof Standard.Type]['family'], { readonly device: string; readonly subtype: string; readonly info: typeof Metadata.Info.Type }>> = {
+    A: { device: 'PDFA', subtype: 'GTS_PDFA1', info: {} },
+    X: { device: 'PDFX', subtype: 'GTS_PDFX', info: { Trapped: 'False' } },
 };
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -88,15 +88,14 @@ const distill = Effect.fn('Distiller.distill')(function* (bytes: Uint8Array, par
     );
     yield* Effect.when(PdfError.of({ _tag: 'Unsupported', engine: 'ghostscript' }, 'tagged document')(), Effect.succeed(tagged));
     const target = yield* Option.fromUndefinedOr(intent).pipe(
-        Option.map((wanted) =>
-            Effect.flatMap(Standard.facts(wanted.standard), ({ family, part }) =>
-                Option.fromUndefinedOr(FAMILIES[family]).pipe(
-                    Effect.fromOption,
-                    Effect.orDie,
-                    Effect.map((row) => ({ wanted, part, ...row })),
-                ),
-            ),
-        ),
+        Option.map((wanted) => {
+            const { family, part } = Standard.facts[wanted.standard];
+            return Option.fromUndefinedOr(FAMILIES[family]).pipe(
+                Option.map((row) => ({ wanted, part, ...row })),
+                Effect.fromOption,
+                Effect.orDie,
+            );
+        }),
         Effect.transposeOption,
     );
     const { files } = yield* Ghostscript.run({
@@ -110,7 +109,6 @@ const distill = Effect.fn('Distiller.distill')(function* (bytes: Uint8Array, par
         onNone: () => Effect.succeed(written),
         onSome: Effect.fnUntraced(function* ({ wanted: { standard, DestOutputProfile: profile, ...condition }, subtype, info }) {
             const document = yield* Document.open(written);
-            const { properties } = yield* Schema.encodeEffect(Standard.Claim)(standard).pipe(Effect.orDie);
             const space = yield* Document.acquire(() => new mupdf.ColorSpace(profile, subtype), 'output intent profile', { _tag: 'Malformed' });
             yield* Effect.try({
                 try: () => {
@@ -119,17 +117,10 @@ const distill = Effect.fn('Distiller.distill')(function* (bytes: Uint8Array, par
                         declared.put(key, document.newString(text));
                     });
                     document.getTrailer().get('Root').put('OutputIntents', [declared]);
-                    const dictionary = Option.getOrElse(
-                        Option.liftPredicate(document.getTrailer().get('Info'), (held) => !held.isNull()),
-                        () => document.addObject({}),
-                    );
-                    document.getTrailer().put('Info', dictionary);
-                    Record.toEntries(info(document, properties)).forEach(([key, value]) => {
-                        dictionary.put(key, value);
-                    });
                 },
                 catch: PdfError.of({ _tag: 'Engine', engine: 'mupdf' }, 'output intent'),
             });
+            yield* Metadata.write(document, { info, claims: [standard] });
             return yield* Document.save(document);
         }),
     });

@@ -29,16 +29,20 @@ class Office extends Context.Service<Office, { readonly convert: (file: Source, 
     static readonly #gotenberg = (http: HttpClient.HttpClient, service: URL) =>
         Effect.fn('Office.convert')(
             function* (file: Source, { tagged, conformance }: Options = {}) {
-                const formats = yield* Option.fromUndefinedOr(conformance).pipe(Option.map(Office.#formats), Effect.transposeOption);
-                const response = yield* http.execute(HttpClientRequest.post(service).pipe(HttpClientRequest.appendUrl('/forms/libreoffice/convert'), HttpClientRequest.bodyFormDataRecord({ files: new File([file.bytes], file.name), nativeTaggedPdf: tagged, ...Option.getOrUndefined(formats) })));
+                const response = yield* http.execute(
+                    HttpClientRequest.post(service).pipe(
+                        HttpClientRequest.appendUrl('/forms/libreoffice/convert'),
+                        HttpClientRequest.bodyFormDataRecord({ files: new File([file.bytes], file.name), nativeTaggedPdf: tagged, ...Option.fromUndefinedOr(conformance).pipe(Option.map(Office.#formats), Option.getOrUndefined) }),
+                    ),
+                );
                 return new Uint8Array(yield* response.arrayBuffer);
             },
             (effect, { name }) => Effect.mapError(effect, (error) => PdfError.of(Office.#reason(error), name)(error)),
         );
 
     static readonly #formats = Conformance.match({
-        Archive: ({ standard }) => Effect.all({ nativePdfa: Standard.designation(standard) }),
-        Accessible: ({ archive }) => Effect.all({ nativePdfua: Standard.designation('ua1'), ...Record.getSomes({ nativePdfa: Option.map(archive, Standard.designation) }) }),
+        Archive: ({ standard }) => ({ nativePdfa: Standard.designation(standard) }),
+        Accessible: ({ archive }) => ({ nativePdfua: Standard.designation('ua1'), ...Record.getSomes({ nativePdfa: Option.map(archive, Standard.designation) }) }),
     });
 
     static readonly #reason = (error: HttpClientError.HttpClientError): PdfError['reason'] =>

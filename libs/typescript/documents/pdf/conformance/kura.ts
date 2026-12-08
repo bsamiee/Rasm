@@ -58,7 +58,7 @@ class Kura extends Context.Service<Kura, Engine<Options>>()('@rasm/pdf/conforman
     static readonly make = <O extends Options>(run: (input: Uint8Array, level: Option.Option<typeof Standard.Type | 'none'>, options: Partial<O> & { readonly check?: true }) => Effect.Effect<unknown, PdfError, Scope.Scope>): Engine<O> => {
         const settle = <S extends typeof Checked | typeof Converted>(accepted: S) =>
             Effect.fnUntraced(function* (bytes: Uint8Array, target: Option.Option<typeof Standard.Type>, options: Partial<O> & { readonly check?: true }) {
-                const subject = yield* Option.match(target, { onNone: () => Effect.succeed('document'), onSome: Standard.designation });
+                const subject = Option.match(target, { onNone: () => 'document', onSome: Standard.designation });
                 const raw = yield* run(
                     bytes,
                     Option.orElse(target, () => (options.profile === undefined ? Option.some('none' as const) : Option.none())),

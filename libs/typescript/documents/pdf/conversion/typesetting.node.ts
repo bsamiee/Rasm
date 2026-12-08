@@ -21,8 +21,8 @@ const pdf = Effect.fn('Typesetting.pdf')(function* (
     const requested = yield* Option.fromUndefinedOr(options.standard).pipe(
         Option.map(
             Effect.fnUntraced(function* (standard) {
-                const designation = yield* Standard.designation(standard);
-                const { family, part, conformance } = yield* Standard.facts(standard);
+                const designation = Standard.designation(standard);
+                const { family, part, conformance } = Standard.facts[standard];
                 const pdfStandard = yield* Option.match(spelling(typst.PdfStandard)(`${String.toLowerCase(family)}-${part}${Option.getOrElse(conformance, () => '')}`), {
                     onNone: () => PdfError.of({ _tag: 'Unsupported', engine: 'typst' }, designation)(),
                     onSome: Effect.succeed,
