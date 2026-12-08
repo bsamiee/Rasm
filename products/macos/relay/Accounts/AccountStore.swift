@@ -80,16 +80,18 @@ final class AccountStore {
         locations = FileLocations(environment: environment)
         claude = ClaudeClient(locations: locations, environment: environment)
         codex = CodexClient(locations: locations, environment: environment)
-        antigravity = AntigravitySession(environment: environment)
+        antigravity = AntigravitySession(locations: locations, environment: environment)
         observations = AntigravityObservation(locations: locations)
     }
 
-    var isReadingAntigravity: Bool { antigravityRead != nil }
     var signingIn: Provider? { authentication.flatMap { pending in pending.phase.is(\.refused) ? nil : pending.provider } }
-    var canAddAccount: Bool {
-        storageState == .available && !isStopping && signingIn == nil && !isReadingAntigravity
-            && !accounts.contains { model in model.account.provider == .antigravity && model.running?.kind == .remove }
+    var isManagingAntigravity: Bool {
+        antigravityRead != nil || signingIn == .antigravity
+            || accounts.contains { model in
+                model.account.provider == .antigravity && [.activate, .remove].contains(model.running?.kind)
+            }
     }
+    var canAddAccount: Bool { storageState == .available && !isStopping && signingIn == nil && !isManagingAntigravity }
 
     func canActivate(_ model: AccountModel) -> Bool {
         model.canActivate && (model.account.provider != .antigravity || canAddAccount)
@@ -345,6 +347,7 @@ final class AccountStore {
     func setMenuBarExtraVisible(_ visible: Bool) {
         guard visible != isMenuBarExtraVisible else { return }
         isMenuBarExtraVisible = visible
+        refreshWake?.yield()
         guard visible else { return }
         lastMenuBarExtraOpen = .now
         logger.debug("menu bar extra opened")
@@ -353,7 +356,6 @@ final class AccountStore {
             await readActiveAccounts()
             refresh(accounts)
         }
-        refreshWake?.yield()
     }
 
     func moveAccounts(from offsets: IndexSet, to destination: Int) {
@@ -432,7 +434,7 @@ final class AccountStore {
         guard let model = model(id), canActivate(model) else { return }
         let account = model.account
         guard let client = client(for: account.provider) else {
-            authenticate(id, provider: account.provider)
+            activateAntigravity(model)
             return
         }
         perform(.activate, on: model) { [self] in
@@ -488,13 +490,13 @@ final class AccountStore {
     func remove(_ id: UUID) {
         guard let model = model(id) else { return }
         let account = model.account
+        guard account.provider != .antigravity || !isManagingAntigravity else { return }
         run(model, .remove) { [self] stores in
             do throws(AccountFailure) {
                 if let client = client(for: account.provider) {
                     do throws(AccountFailure) { try await client.signOut(account, isActive: model.isActive) } catch let error where error.signIn != nil {}
                     try await client.deletePrivateStore(id: id)
                 } else {
-                    guard !isReadingAntigravity, signingIn != .antigravity else { return }
                     try await observations.forget(account.identity)
                 }
                 accounts.removeAll { other in other.account.id == id }
@@ -613,35 +615,54 @@ final class AccountStore {
     }
 
     private func readAntigravityAccount() {
-        guard canAddAccount else { return }
+        guard storageState == .available, !isStopping, !isManagingAntigravity else { return }
+        antigravityRead = Task(name: "Read current Antigravity account") { [self] in
+            defer { antigravityRead = nil }
+            await refreshActiveAntigravity()
+        }
+    }
+
+    private func refreshActiveAntigravity() async {
         let previous = activeAntigravity
         let startedAt = Date.now
         lastAntigravityCheck = .now
         antigravityNotice = nil
-        antigravityRead = Task(name: "Read current Antigravity account") { [self] in
-            defer { antigravityRead = nil }
+        do throws(AccountFailure) {
+            let reading = try await antigravity.reading()
+            guard !Task.isCancelled else { return }
+            let model = await confirmAntigravity(reading.identity)
+            accept(reading, for: model)
+        } catch  where !error.isCancellation && !Task.isCancelled {
+            antigravityNotice = error.localizedDescription
+            let tracked = accounts.filter { model in model.account.provider == .antigravity }
+            let affected = previous ?? (error.signIn != nil && tracked.count == 1 ? tracked.first : nil)
+            if error.signIn != nil { previous?.isActive = false }
+            guard let affected else {
+                logger.error("Antigravity account read failed", error: error)
+                return
+            }
+            if let existing = affected.usage.usage, existing.observedAt >= startedAt { return }
+            let passive = try? observations.reading(for: affected.account.identity)
+            if let passive {
+                accept(passive, for: affected)
+                let age = Date.now.timeIntervalSince(passive.usage.observedAt)
+                if passive.usage.observedAt >= startedAt || error.signIn == nil && Duration.seconds(age) < AccountModel.usageReadSpacing.active { return }
+            }
+            affected.usage = affected.usage.usage.map(UsageState.stale) ?? .unavailable
+            record(error, of: .refresh, for: affected)
+        } catch {}
+    }
+
+    private func activateAntigravity(_ model: AccountModel) {
+        perform(.activate, on: model) { [self] in
+            antigravityNotice = nil
             do throws(AccountFailure) {
-                let reading = try await antigravity.reading()
-                guard !Task.isCancelled else { return }
-                await confirmAntigravity(reading, signIn: nil)
-            } catch  where !error.isCancellation && !Task.isCancelled {
-                antigravityNotice = error.localizedDescription
-                let tracked = accounts.filter { model in model.account.provider == .antigravity }
-                let affected = previous ?? (error.signIn != nil && tracked.count == 1 ? tracked.first : nil)
-                if error.signIn != nil { previous?.isActive = false }
-                guard let affected else {
-                    logger.error("Antigravity account read failed", error: error)
-                    return
-                }
-                if let existing = affected.usage.usage, existing.observedAt >= startedAt { return }
-                let passive = try? observations.reading(for: affected.account.identity)
-                if let passive {
-                    accept(passive, for: affected)
-                    let age = Date.now.timeIntervalSince(passive.usage.observedAt)
-                    if passive.usage.observedAt >= startedAt || error.signIn == nil && Duration.seconds(age) < AccountModel.usageReadSpacing.active { return }
-                }
-                affected.usage = affected.usage.usage.map(UsageState.stale) ?? .unavailable
-                record(error, of: .refresh, for: affected)
+                try await antigravity.activate(model.account, outgoing: outgoingAntigravity)
+                _ = await confirmAntigravity(model.account.identity)
+                await refreshActiveAntigravity()
+            } catch  where !error.isCancellation {
+                record(error, of: .activate, for: model)
+                if error.reason.is(\.activeAccountChanged) { await refreshActiveAntigravity() } else { antigravityNotice = error.localizedDescription }
             } catch {}
         }
     }
@@ -649,45 +670,54 @@ final class AccountStore {
     private func signInAntigravity(_ id: UUID, expected: AccountIdentity?) async {
         antigravityNotice = nil
         do throws(AccountFailure) {
-            let reading = try await antigravity.signIn()
-            guard !Task.isCancelled else {
-                authentication = nil
-                readAntigravityAccount()
+            let login = try await antigravity.signIn()
+            guard !Task.isCancelled else { throw AccountFailure(.antigravity, .cancelled) }
+            if let expected, !expected.isSameAccount(as: login.identity) {
+                authentication?.phase = .refused(.differentAccount(email: expected.email, signedInAs: login.identity.email))
                 return
             }
-            if let expected, !expected.isSameAccount(as: reading.identity) {
-                await confirmAntigravity(reading, signIn: nil)
-                authentication?.phase = .refused(.differentAccount(email: expected.email, signedInAs: reading.identity.email))
-            } else {
-                await confirmAntigravity(reading, signIn: id)
-                authentication = nil
-            }
+            let tracked = antigravityAccount(login.identity)
+            let account = tracked?.account ?? Account(id: id, provider: .antigravity, identity: login.identity)
+            try await antigravity.save(login, for: account.id)
+            mark(tracked ?? registerAntigravity(account), signIn: nil)
+            try await antigravity.activate(login, outgoing: outgoingAntigravity)
+            _ = await confirmAntigravity(login.identity)
+            await trackAntigravity(login.identity)
+            authentication = nil
+            readAntigravityAccount()
         } catch  where !error.isCancellation && !Task.isCancelled {
             authentication?.phase = .refused(.failure(error))
             logger.error("Antigravity sign-in failed", error: error)
-            readAntigravityAccount()
+            if error.reason.is(\.activeAccountChanged) { readAntigravityAccount() }
         } catch {
             authentication = nil
-            readAntigravityAccount()
         }
     }
 
-    private func confirmAntigravity(_ reading: AntigravityReading, signIn id: UUID?) async {
-        lastAntigravityCheck = .now
-        let tracked = antigravityAccount(reading.identity)
-        let model = tracked ?? AccountModel(account: Account(id: id ?? UUID(), provider: .antigravity, identity: reading.identity), usage: .unavailable)
-        if tracked == nil {
-            accounts.append(model)
-            logger.notice("registered account from active store", metadata: model.account.metadata())
-        }
+    private func outgoingAntigravity(_ identity: AccountIdentity) async -> UUID { await confirmAntigravity(identity).account.id }
+
+    private func confirmAntigravity(_ identity: AccountIdentity) async -> AccountModel {
+        let tracked = antigravityAccount(identity)
+        let model = tracked ?? registerAntigravity(Account(id: UUID(), provider: .antigravity, identity: identity))
         for other in accounts where other.account.provider == .antigravity { other.isActive = other === model }
-        accept(reading, for: model)
-        saves.continuation.yield()
-        guard tracked == nil || id != nil else { return }
-        do throws(AccountFailure) { try await observations.track(reading.identity) } catch {
+        mark(model, signIn: nil)
+        if tracked == nil { await trackAntigravity(identity) }
+        return model
+    }
+
+    private func trackAntigravity(_ identity: AccountIdentity) async {
+        do throws(AccountFailure) { try await observations.track(identity) } catch {
             antigravityNotice = error.localizedDescription
             logger.error("Antigravity status line setup failed", error: error)
         }
+    }
+
+    private func registerAntigravity(_ account: Account) -> AccountModel {
+        let model = AccountModel(account: account, usage: .unavailable)
+        accounts.append(model)
+        logger.notice("registered Antigravity account", metadata: account.metadata())
+        saves.continuation.yield()
+        return model
     }
 
     private func antigravityAccount(_ identity: AccountIdentity) -> AccountModel? {

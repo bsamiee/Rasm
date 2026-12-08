@@ -29,6 +29,36 @@ private nonisolated struct AntigravityStatusSettings: Encodable {
     let title = Title()
 }
 
+nonisolated struct AntigravityLogin: Sendable {
+    private struct Fields: Decodable {
+        struct Token: Decodable {
+            let refreshToken: String?
+
+            enum CodingKeys: String, CodingKey { case refreshToken = "refresh_token" }
+        }
+
+        let email: String?
+        let token: Token?
+
+        enum CodingKeys: String, CodingKey {
+            case email = "id_token_email"
+            case token
+        }
+    }
+
+    static let filename = "antigravity-oauth-token"
+    static let keyringPrefix = "go-keyring-base64:"
+    let document: Data
+    let identity: AccountIdentity
+
+    init?(_ document: Data) throws(AccountFailure) {
+        let fields = try JSONDecoder().decode(Fields.self, from: document, subject: Self.filename)
+        guard fields.token?.refreshToken?.isEmpty == false else { return nil }
+        identity = try AccountIdentity(accountID: fields.email?.lowercased(), organizationID: nil, email: fields.email, plan: nil)
+        self.document = document
+    }
+}
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
 nonisolated struct AntigravitySession: Sendable {
@@ -37,10 +67,13 @@ nonisolated struct AntigravitySession: Sendable {
     private static let readLimit: Duration = .seconds(15)
     private static let planGrace: Duration = .seconds(1)
     private static let signInLimit: Duration = .seconds(300)
+    private static let activeLogin = KeychainItem(service: "gemini", account: "antigravity")
 
+    private let locations: FileLocations
     private let environment: [Subprocess.Environment.Key: String]
 
-    init(environment: [Subprocess.Environment.Key: String]) {
+    init(locations: FileLocations, environment: [Subprocess.Environment.Key: String]) {
+        self.locations = locations
         self.environment = environment
     }
 
@@ -146,7 +179,6 @@ nonisolated struct AntigravitySession: Sendable {
 
     private enum ACPMethod: String, Sendable {
         case initialize
-        case logout
         case authenticate
         case listSessions = "session/list"
     }
@@ -186,9 +218,14 @@ nonisolated struct AntigravitySession: Sendable {
 
     private typealias ACPConnection = RPCConnection<ACPMethod, AccountFailure>
 
-    private func acp<Value: Sendable>(in directory: URL, timeout: Duration, _ body: (ACPConnection) async -> Value) async throws(AccountFailure) -> Value {
+    private func acp<Value: Sendable>(in directory: URL, timeout: Duration, isolated: Bool = false, _ body: (ACPConnection) async -> Value) async throws(AccountFailure) -> Value {
+        let invocation = invocation(
+            isolated ? ["acp", "--gemini-dir", directory.path(percentEncoded: false)] : ["acp"],
+            in: directory,
+            updating: isolated ? ["AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1"] : [:],
+        )
         do {
-            return try await Subprocess.run(invocation(["acp"], in: directory), input: .inputWriter, output: .sequence, error: .discarded) { execution in
+            return try await Subprocess.run(invocation, input: .inputWriter, output: .sequence, error: .discarded) { execution in
                 let input = execution.standardInputWriter
                 let value = await ACPConnection.run(
                     reading: execution.standardOutput.strings(separatedBy: .unicodeScalarSequence(["\n"])).map { line in Data(line.utf8) },
@@ -233,21 +270,65 @@ nonisolated struct AntigravitySession: Sendable {
         }
     }
 
-    // --- [SIGN_IN]
+    // --- [CREDENTIALS]
 
-    func signIn() async throws(AccountFailure) -> AntigravityReading {
+    func signIn() async throws(AccountFailure) -> AntigravityLogin {
         try await inTemporaryDirectory { (directory: URL) async throws(AccountFailure) in
-            try await acp(in: directory, timeout: Self.signInLimit) { connection in
+            try await acp(in: directory, timeout: Self.signInLimit, isolated: true) { connection in
                 await Result { () async throws(AccountFailure) in
                     try await connection.request(.initialize, params: ACPInitializeParams())
-                    try await connection.request(.logout)
                     try await connection.request(.authenticate, params: ACPAuthenticateParams())
                 }
             }
             .get()
+            let file = directory.appending(path: "antigravity-cli").appending(path: AntigravityLogin.filename)
+            guard let document = try file.contents(), let login = try AntigravityLogin(document) else { throw AccountFailure(.antigravity, .signInRequired(.missing)) }
+            return login
         }
-        return try await reading()
     }
+
+    func activate(_ account: Account, outgoing: @MainActor @Sendable (AccountIdentity) async -> UUID) async throws(AccountFailure) {
+        let held = try await Self.activeLogin.read()
+        if try Self.login(in: held)?.identity.isSameAccount(as: account.identity) == true { return }
+        guard let document = try privateLogin(account.id).contents(), let login = try AntigravityLogin(document) else {
+            throw AccountFailure(.antigravity, .signInRequired(.missing))
+        }
+        guard account.identity.isSameAccount(as: login.identity) else { throw AccountFailure(.antigravity, .signInRequired(.otherAccount)) }
+        try await activate(login, over: held, outgoing: outgoing)
+    }
+
+    func activate(_ login: AntigravityLogin, outgoing: @MainActor @Sendable (AccountIdentity) async -> UUID) async throws(AccountFailure) {
+        try await activate(login, over: Self.activeLogin.read(), outgoing: outgoing)
+    }
+
+    func save(_ login: AntigravityLogin, for id: UUID) async throws(AccountFailure) {
+        try await login.document.write(to: privateLogin(id))
+    }
+
+    private func activate(_ login: AntigravityLogin, over held: Data?, outgoing: @MainActor @Sendable (AccountIdentity) async -> UUID) async throws(AccountFailure) {
+        if let active = try Self.login(in: held), !active.identity.isSameAccount(as: login.identity) {
+            try await save(active, for: outgoing(active.identity))
+        }
+        guard try await Self.activeLogin.read() == held else { throw AccountFailure(.antigravity, .activeAccountChanged) }
+        guard !Task.isCancelled else { throw AccountFailure(.antigravity, .cancelled) }
+        try await withTaskCancellationShield { () async throws(AccountFailure) in
+            let password = Data((AntigravityLogin.keyringPrefix + login.document.base64EncodedString()).utf8)
+            try await Self.activeLogin.write(password)
+            guard try await Self.activeLogin.read() == password else { throw AccountFailure(.antigravity, .activeAccountChanged) }
+        }
+    }
+
+    private static func login(in held: Data?) throws(AccountFailure) -> AntigravityLogin? {
+        guard let held else { return nil }
+        let encoded = String(decoding: held, as: UTF8.self)
+        let prefix = AntigravityLogin.keyringPrefix
+        guard encoded.hasPrefix(prefix), let document = Data(base64Encoded: String(encoded.dropFirst(prefix.count))) else {
+            throw AccountFailure(subject: AntigravityLogin.filename, reason: .unreadable(CocoaError(.fileReadCorruptFile)))
+        }
+        return try AntigravityLogin(document)
+    }
+
+    private func privateLogin(_ id: UUID) -> URL { locations.accountDirectory(id).appending(path: AntigravityLogin.filename) }
 
     // --- [PROCESSES]
 

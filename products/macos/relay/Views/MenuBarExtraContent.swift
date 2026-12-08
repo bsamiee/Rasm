@@ -13,7 +13,7 @@ struct AccountRemovalAlert: ViewModifier {
 
     static func canRemove(_ model: AccountModel?, store: AccountStore) -> Bool {
         guard let model, !model.isBusy else { return false }
-        return model.account.provider != .antigravity || (!store.isReadingAntigravity && store.signingIn != .antigravity)
+        return model.account.provider != .antigravity || !store.isManagingAntigravity
     }
 
     func body(content: Content) -> some View {
@@ -339,11 +339,10 @@ private struct AccountCard: View {
     private var providerGlyph: some View {
         let requiresSignIn = model.signIn != nil || expiredSignIn != nil
         let (help, action): (LocalizedStringKey, (@MainActor () -> Void)?) =
-            switch (requiresSignIn, model.isActive, model.account.provider) {
-                case (true, _, _): ("Sign in", store.canSignIn(model) ? signIn : nil)
-                case (false, true, _): ("Active account", {})
-                case (false, false, .antigravity): ("Switch account with Google sign-in", store.canActivate(model) ? activate : nil)
-                case (false, false, .claude), (false, false, .openAI): ("Switch account", store.canActivate(model) ? activate : nil)
+            switch (requiresSignIn, model.isActive) {
+                case (true, _): ("Sign in", store.canSignIn(model) ? signIn : nil)
+                case (false, true): ("Active account", {})
+                case (false, false): ("Switch account", store.canActivate(model) ? activate : nil)
             }
         return Button {
             action?()

@@ -3,8 +3,6 @@ import CryptoKit
 import Encoding
 import Files
 import Foundation
-import Processes
-import Security
 import Subprocess
 import System
 
@@ -167,69 +165,37 @@ nonisolated struct ClaudeCredentialStore: Sendable {
 
     private static let itemSuffixes: [String] = ["", "-overflow-a", "-overflow-b"]
 
+    private func item(_ service: String) -> KeychainItem { KeychainItem(service: service, account: username) }
+
     func readItem() async throws(AccountFailure) -> JSONDocument<ClaudeCredentialItem>? {
-        let password = if let held = try await password(of: service) { held } else { try credentialFile.contents() }
+        let password = if let held = try await item(service).read() { held } else { try credentialFile.contents() }
         return try password.map { data throws(AccountFailure) in try JSONDecoder().decode(JSONDocument<ClaudeCredentialItem>.self, from: data, subject: "Claude credential") }
     }
 
     func writeOAuth(_ oauth: JSONDocument<ClaudeOAuthToken.Attributes>, over item: JSONDocument<ClaudeCredentialItem>?) async throws(AccountFailure) {
         let known = ClaudeCredentialItem(claudeAiOauth: oauth, keychainOverflow: nil)
-        try await setPassword(JSONEncoder().encode(JSONDocument(fields: item?.fields ?? [:], known: known), subject: "Claude credential"), of: service)
+        try await self.item(service).write(JSONEncoder().encode(JSONDocument(fields: item?.fields ?? [:], known: known), subject: "Claude credential"))
         try credentialFile.remove()
     }
 
     func deleteItem() async throws(AccountFailure) {
-        for suffix in Self.itemSuffixes { _ = try await security(["delete-generic-password", "-a", username, "-s", service + suffix]) }
+        for suffix in Self.itemSuffixes { try await item(service + suffix).delete() }
         try credentialFile.remove()
     }
 
     func moveItems(to destination: Self) async throws(AccountFailure) -> Bool {
         var moved = false
         for suffix in Self.itemSuffixes {
-            let (source, target) = (service + suffix, destination.service + suffix)
-            guard let held = try await password(of: source) else { continue }
-            if try await destination.password(of: target) == nil {
-                try await destination.setPassword(held, of: target)
-                guard try await destination.password(of: target) == held else { throw AccountFailure(subject: target, reason: .missing) }
+            let (source, target) = (item(service + suffix), destination.item(destination.service + suffix))
+            guard let held = try await source.read() else { continue }
+            if try await target.read() == nil {
+                try await target.write(held)
+                guard try await target.read() == held else { throw AccountFailure(subject: target.service, reason: .missing) }
                 moved = true
             }
-            _ = try await security(["delete-generic-password", "-a", username, "-s", source])
+            try await source.delete()
         }
         return moved
-    }
-
-    private func password(of service: String) async throws(AccountFailure) -> Data? {
-        try await security(["find-generic-password", "-a", username, "-s", service, "-w"]).map { (printed: String) -> Data in
-            let text = printed.hasSuffix("\n") ? printed.dropLast() : printed[...]
-            return Hex.decode(text, as: Data.self) ?? Data(text.utf8)
-        }
-    }
-
-    private func setPassword(_ password: Data, of service: String) async throws(AccountFailure) {
-        let arguments = ["add-generic-password", "-U", "-a", username, "-s", service, "-X", Hex.encode(password)]
-        let line = arguments.map { argument in "\"" + argument.replacing("\\", with: "\\\\").replacing("\"", with: "\\\"") + "\"" }.joined(separator: " ") + "\n"
-        _ = if line.utf8.count <= 4032 { try await security(["-i"], input: .string(line)) } else { try await security(Arguments(arguments)) }
-    }
-
-    private func security(_ arguments: Arguments, input: some InputProtocol = .none) async throws(AccountFailure) -> String? {
-        func code(_ status: OSStatus) -> Int32 { status & 0x00FF_FFFF }
-        let invocation = Configuration(
-            executable: .path("/usr/bin/security"),
-            arguments: arguments,
-            environment: .custom([:]),
-            workingDirectory: FilePath(URL.homeDirectory.path(percentEncoded: false)),
-            platformOptions: .session(shutDownWithin: .seconds(2)),
-        )
-        do throws(ProcessFailure) {
-            return try await invocation.run(input: input, output: .string(limit: 1 << 20), error: .string(limit: 1 << 20), within: .seconds(15)) { _ in }.standardOutput
-        } catch {
-            return switch error.reason {
-                case .exit(.exited(code(errSecItemNotFound)), _): nil
-                case .exit(.exited(code(errSecInteractionNotAllowed)), _): throw AccountFailure(subject: "Keychain", reason: .interactionNotAllowed)
-                case .cancelled: throw AccountFailure(subject: "Keychain", reason: .cancelled)
-                default: throw AccountFailure(subject: "Keychain", reason: .process(ProcessFailure(subject: invocation.executable.description, reason: error.reason)))
-            }
-        }
     }
 
     // --- [LOCKS]

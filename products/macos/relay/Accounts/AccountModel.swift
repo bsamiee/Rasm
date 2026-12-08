@@ -42,7 +42,7 @@ final class AccountModel: Codable {
     var isBusy: Bool { running != nil }
     var isConnected: Bool { signIn == nil }
     var acceptsOperation: Bool { running.map { running in running.kind == .refresh } ?? true }
-    var canActivate: Bool { isConnected && acceptsOperation && (!isActive || account.provider == .antigravity) }
+    var canActivate: Bool { isConnected && acceptsOperation && !isActive }
 
     var usageReadAfter: Date? {
         usage.usage.map { usage in

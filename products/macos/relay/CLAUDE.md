@@ -1,6 +1,6 @@
 # [RELAY]
 
-Relay shows Claude, OpenAI, and Antigravity subscription usage in the menu bar. Claude and OpenAI switch local credentials. Antigravity switches through Google sign-in.
+Relay shows Claude, OpenAI, and Antigravity subscription usage and switches accounts in the menu bar.
 
 ## [01]-[STATE]
 
@@ -72,16 +72,19 @@ Antigravity supplies the email, plan and quota together through the CLI status l
 - Readings of a CLI login Relay does not track register its account, as active stores do for Claude and OpenAI
 - First menu open checks the CLI login, and later opens use recent live readings
 - Later opens recheck once a reading is due or the last login check is 30 minutes old, at most every 3 minutes
-- Sign-in sends ACP `logout` then `authenticate` with `oauth-personal`, and `agy` opens Google sign-in and replies once its callback arrives
+- Sign-in starts `agy acp` with an empty `--gemini-dir` and `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`
+- ACP `authenticate` with `oauth-personal` opens Google sign-in and lets `agy` receive its callback
 - `agy acp --login` waits for a pasted code from a terminal without a browser, so Relay never runs it
-- Failed and canceled sign-ins leave the CLI signed out, and Relay reads its login again
-- Native CLI identifies the active account
+- Sign-in checks the account before replacing the shared login, so a canceled or wrong-account sign-in leaves it alone
+- Relay saves the new credential before activating it, so changes from outside Relay cannot discard it
+- Switches save the outgoing credential under its Relay account before updating the native `gemini` / `antigravity` Keychain item
+- Relay leaves running sessions alone; `agy --conversation <id>` reopens a saved local conversation after a switch
 - Interactive sessions report their own email and quota through the capture helper and can keep reporting after an account switch
 - Changed quota reaches Relay at once, and repeats of the displayed quota advance its observation time at most once a minute per account
 - When a native read times out or yields no usable quota, Relay asks the CLI to list sessions in its temporary directory
 - ACP's authentication-required response identifies a missing login, and the CLI renews credentials
 - Each model group's five-hour and weekly gauges show the percentage used. An epoch reset timestamp means no reset is scheduled
-- Remove Account stops tracking that email in Relay. Google owns the shared sign-in
+- Remove Account deletes Relay's saved credential, if present, and leaves the native sign-in alone
 
 ## [05]-[PROCESSES]
 
