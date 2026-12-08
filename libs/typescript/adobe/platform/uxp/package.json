@@ -66,6 +66,7 @@
         "@rasm/search": "workspace:*",
         "@rasm/telemetry": "workspace:*",
         "@rasm/vite": "workspace:*",
+        "colorjs.io": "catalog:",
         "core-js": "catalog:",
         "image-size": "catalog:",
         "jsonc-parser": "catalog:",

@@ -1,6 +1,7 @@
 import type { Color } from '@rasm/color/color';
 import { Box } from '@rasm/vector/box';
 import { Transform } from '@rasm/vector/transform';
+import { spaces } from 'colorjs.io/fn';
 import { Array, Cache, Context, Duration, Effect, Exit, Function, Layer, Number, Option, Record, Schema, Stream, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import { fontdb, resvg, tiny_skia, usvg } from 'resvg-napi';
@@ -173,7 +174,7 @@ const renderPixmap = Effect.fnUntraced(function* (source: Master | Icon, options
     const height = Math.max(1, Math.round(vp.size.height));
     const pixmap = yield* Effect.acquireDisposable(Effect.try({ try: () => new tiny_skia.Pixmap(width, height), catch: IconographyError.of({ _tag: 'Render', tool: 'resvg' }, subject) }));
     vp.background.pipe(
-        Option.map((bg) => ({ srgb: bg.toGamut({ space: 'srgb' }), alpha: Math.round((bg.alpha ?? 1) * 255) })),
+        Option.map((bg) => ({ srgb: bg.toGamut({ space: spaces.sRGB }), alpha: Math.round((bg.alpha ?? 1) * 255) })),
         Option.filter(({ alpha }) => alpha > 0),
         Option.match({
             onNone: Function.constVoid,
@@ -223,7 +224,7 @@ const rewriteSvg = (svg: string, subject: string, { viewport, css }: { readonly 
                 ),
             }).pipe(
                 Option.map(({ box, background }): Xml.Element => {
-                    const srgb = background.toGamut({ space: 'srgb' });
+                    const srgb = background.toGamut({ space: spaces.sRGB });
                     return { name: `${prefix}rect`, attributes: { x: String(box.x), y: String(box.y), width: String(box.width), height: String(box.height), style: `fill:${srgb.withAlpha(1).toHex({ collapse: false })};fill-opacity:${srgb.alpha ?? 1};stroke:none` }, children: [] };
                 }),
                 Option.toArray,

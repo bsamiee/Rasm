@@ -2,6 +2,7 @@ import type { OpenTui } from '@effect/ui-opentui';
 import { ansi256IndexToRgb, BorderChars, TextAttributes, type ThemeMode } from '@opentui/core';
 import { Color } from '@rasm/color/color';
 import { ColorScheme } from '@rasm/color/scheme';
+import { spaces } from 'colorjs.io/fn';
 import { Array, Function, Option, Record, Schema, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -56,7 +57,7 @@ class TuiTokens extends Schema.Class<TuiTokens, { readonly brand: unique symbol 
     });
 
     static readonly of = ({ scheme = ColorScheme.default, appearance, colorDepth = 24 }: { readonly scheme?: ColorScheme | undefined; readonly appearance: ThemeMode; readonly colorDepth?: Exclude<(typeof TuiTokens.ColorDepth)['Type'], 1> | undefined }): TuiTokens => {
-        const palette = Option.map(Option.fromUndefinedOr(PALETTES.get(colorDepth)), Array.map(Function.flow(ansi256IndexToRgb, ([red, green, blue]) => Color.of('srgb', [red / 255, green / 255, blue / 255]))));
+        const palette = Option.map(Option.fromUndefinedOr(PALETTES.get(colorDepth)), Array.map(Function.flow(ansi256IndexToRgb, ([red, green, blue]) => Color.of(spaces.sRGB, [red / 255, green / 255, blue / 255]))));
         const roles = scheme[appearance];
         const fit = (role: keyof typeof CONTRAST, background: Color) => {
             const level = Option.getOrElse(ColorScheme.level(role), () => ({}));

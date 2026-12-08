@@ -1,3 +1,4 @@
+import { spaces } from 'colorjs.io/fn';
 import { Array, Function, Number, Option, Order, Record, Schema, String, Struct } from 'effect';
 import { Color } from '#/color';
 import { Palette } from '#/palette';
@@ -6,11 +7,11 @@ import { Scale } from '#/scale';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const SEEDS = {
-    neutral: Color.of('oklch', [0.55, 0.008, 260]),
-    accent: Color.of('oklch', [0.6, 0.18, 32]),
-    success: Color.of('oklch', [0.6, 0.16, 148]),
-    warning: Color.of('oklch', [0.7, 0.16, 80]),
-    danger: Color.of('oklch', [0.58, 0.2, 25]),
+    neutral: Color.of(spaces.OKLCH, [0.55, 0.008, 260]),
+    accent: Color.of(spaces.OKLCH, [0.6, 0.18, 32]),
+    success: Color.of(spaces.OKLCH, [0.6, 0.16, 148]),
+    warning: Color.of(spaces.OKLCH, [0.7, 0.16, 80]),
+    danger: Color.of(spaces.OKLCH, [0.58, 0.2, 25]),
 } as const;
 
 const LADDER = { lightness: { minimum: 0.15, maximum: 0.99 }, steps: 36 } as const;
@@ -70,7 +71,7 @@ class Roles extends Schema.Opaque<Roles>()(
         const unit = (maximum - minimum) / LADDER.steps;
         const [canvas, toward] = prefer === 'darker' ? [maximum, -unit] : [minimum, unit];
         const toned = (seed: Color, steps: number) => seed.withLightness(canvas + steps * toward, gamut);
-        const shade = (steps: number) => Color.of('oklch', [0, 0, null], 1 - (Color.of('oklch', [canvas - steps * unit, 0, null]).to('srgb').coords[0] ?? 0) / (Color.of('oklch', [canvas, 0, null]).to('srgb').coords[0] ?? 1)).rounded();
+        const shade = (steps: number) => Color.of(spaces.OKLCH, [0, 0, null], 1 - (Color.of(spaces.OKLCH, [canvas - steps * unit, 0, null]).to(spaces.sRGB).coords[0] ?? 0) / (Color.of(spaces.OKLCH, [canvas, 0, null]).to(spaces.sRGB).coords[0] ?? 1)).rounded();
         const ladder = { ...NEUTRALS, ...Record.map(STATES, (steps) => NEUTRALS.panel + steps) };
         const surfaces = {
             ...Record.map(ladder, (steps) => toned(seeds.neutral, steps)),
@@ -91,12 +92,12 @@ class Roles extends Schema.Opaque<Roles>()(
         const disabled = solve('disabled', surfaces.canvas);
         const foreground = solve('foreground', toned(seeds.neutral, LADDER.steps - NEUTRALS.surface));
         const accent = solve('accent', seeds.accent);
-        const shifted = (color: Color, steps: number) => color.withLightness((color.to('oklch').coords[0] ?? canvas) + steps * toward, gamut);
+        const shifted = (color: Color, steps: number) => color.withLightness((color.to(spaces.OKLCH).coords[0] ?? canvas) + steps * toward, gamut);
         const inks = { accent, accentHover: solve('accentHover', shifted(accent, STATES.hover)), accentPressed: solve('accentPressed', shifted(accent, STATES.pressed)) };
         const danger = solve('danger', seeds.danger);
-        const [lightness, chroma, hue] = seeds.accent.to('oklch').coords;
-        const hued = (level: number | null, turn: number) => Color.of('oklch', [level, chroma, ((hue ?? 0) + turn) % 360]);
-        const arm = (end: Color) => Scale.gradient([strong(end), disabled], CHART.diverging + 1, { space: 'oklab', gamut });
+        const [lightness, chroma, hue] = seeds.accent.to(spaces.OKLCH).coords;
+        const hued = (level: number | null, turn: number) => Color.of(spaces.OKLCH, [level, chroma, ((hue ?? 0) + turn) % 360]);
+        const arm = (end: Color) => Scale.gradient([strong(end), disabled], CHART.diverging + 1, { space: spaces.OKLab, gamut });
         return Roles.make({
             ...surfaces,
             foreground,
@@ -148,7 +149,7 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
 
     static readonly level = (role: keyof Roles) => Option.map(Record.get<string, (typeof CONTRAST)[keyof typeof CONTRAST]>(CONTRAST, role), ({ level }) => Color.levels[level]);
 
-    static readonly derive = (seeds?: { readonly [Role in keyof Seeds]?: Seeds[Role] | undefined }, gamut: Color['space'] = 'srgb'): ColorScheme => {
+    static readonly derive = (seeds?: { readonly [Role in keyof Seeds]?: Seeds[Role] | undefined }, gamut: Color['space'] = spaces.sRGB): ColorScheme => {
         const resolved = Record.map(SEEDS, (fallback, role) => seeds?.[role] ?? fallback);
         return ColorScheme.make({ seeds: resolved, ...Record.map(MODES, (prefer) => Roles.derive(resolved, gamut, prefer)) });
     };
@@ -168,8 +169,8 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
     }
 
     toCss({ layer }: { readonly layer?: string } = {}): string {
-        const { coords } = Color.describe('oklch');
-        const declarations = (scheme: ColorScheme) => Record.collect(MODES, (mode) => tokens(scheme[mode]).map(({ name, color }) => ({ property: `--color-${name}-${mode}`, value: color.to('oklch').toCss({ coords: Record.values(coords).map(({ type }) => (type === 'angle' ? '<angle>' : '<number>')) }) }))).flat();
+        const { coords } = spaces.OKLCH;
+        const declarations = (scheme: ColorScheme) => Record.collect(MODES, (mode) => tokens(scheme[mode]).map(({ name, color }) => ({ property: `--color-${name}-${mode}`, value: color.to(spaces.OKLCH).toCss({ coords: Record.values(coords).map(({ type }) => (type === 'angle' ? '<angle>' : '<number>')) }) }))).flat();
         const base = declarations(this);
         const wide = Array.zip(declarations(displayP3(this)), base).flatMap(([{ property, value }, narrow]) => (value === narrow.value ? [] : [`${property}: ${value};`]));
         const rules = [
@@ -204,7 +205,7 @@ const tokens = (tones: Roles) =>
 
 const standard = Function.memoize((seeds: typeof SEEDS) => ColorScheme.derive(seeds));
 
-const displayP3 = Function.memoize((scheme: ColorScheme) => ColorScheme.derive(scheme.seeds, 'p3'));
+const displayP3 = Function.memoize((scheme: ColorScheme) => ColorScheme.derive(scheme.seeds, spaces.P3));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

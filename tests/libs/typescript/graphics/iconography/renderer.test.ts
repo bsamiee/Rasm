@@ -5,6 +5,7 @@ import { Master } from '@rasm/iconography/master';
 import { Renderer } from '@rasm/iconography/node/renderer';
 import { Theme } from '@rasm/iconography/theme';
 import { Box } from '@rasm/vector/box';
+import { spaces } from 'colorjs.io/fn';
 import { Effect, Layer, Option, Schema } from 'effect';
 import { Digest } from 'effect/crypto';
 import { decode } from 'fast-png';
@@ -33,11 +34,11 @@ describe('Theme & Frame', () => {
                 color: 'rgba(0, 0, 0, 0.5)',
                 parts: { accent: { fill: '#339af0' } },
             });
-            const dark = yield* Schema.decodeEffect(Theme)({ color: Color.of('srgb', [1, 1, 1]) });
+            const dark = yield* Schema.decodeEffect(Theme)({ color: Color.of(spaces.sRGB, [1, 1, 1]) });
             assert.strictEqual(light.toCss(), 'svg { color: rgba(0, 0, 0, 0.5) }\n.accent { fill: rgb(51, 154, 240) }');
             assert.strictEqual(Theme.adaptiveCss({ light, dark }), 'svg { color: rgba(0, 0, 0, 0.5) }\n.accent { fill: rgb(51, 154, 240) }\n@media (prefers-color-scheme: dark) {\nsvg { color: rgb(255, 255, 255) }\n}');
             const expectedWcag = (1 + 0.05) / (((0.5 + 0.055) / 1.055) ** 2.4 + 0.05);
-            assert.strictEqual(Math.abs(light.contrast(Color.of('srgb', [1, 1, 1])) - expectedWcag) < 0.02, true);
+            assert.strictEqual(Math.abs(light.contrast(Color.of(spaces.sRGB, [1, 1, 1])) - expectedWcag) < 0.02, true);
             const invalid = yield* Effect.exit(Schema.decodeEffect(Theme)({ color: 'not-a-color' }));
             assert.strictEqual(invalid._tag, 'Failure');
 
@@ -73,7 +74,7 @@ layer(Layer.merge(Renderer.layer, Digest.layerWebCrypto), { excludeTestServices:
             assert.deepStrictEqual(Option.getOrUndefined(outlineBox), Box.make({ x: 5, y: 5, width: 14, height: 14 }));
 
             const [alphaTheme, blackTheme, lightTheme, darkTheme] = yield* Effect.all([
-                Schema.decodeEffect(Theme)({ color: Color.of('srgb', [0, 0, 0], 0.6), parts: { accent: { fill: '#339af0' } } }),
+                Schema.decodeEffect(Theme)({ color: Color.of(spaces.sRGB, [0, 0, 0], 0.6), parts: { accent: { fill: '#339af0' } } }),
                 Schema.decodeEffect(Theme)({ color: '#000000' }),
                 Schema.decodeEffect(Theme)({ color: '#112233' }),
                 Schema.decodeEffect(Theme)({ color: '#eef0ff' }),
@@ -84,8 +85,8 @@ layer(Layer.merge(Renderer.layer, Digest.layerWebCrypto), { excludeTestServices:
             assert.deepStrictEqual(leftPixel.slice(0, 3), [0, 0, 0]);
             assert.strictEqual(Math.abs((leftPixel[3] ?? 0) - 153) <= 1, true);
 
-            const white = Color.of('srgb', [1, 1, 1]);
-            const transparent = Color.of('srgb', [1, 1, 1], 0);
+            const white = Color.of(spaces.sRGB, [1, 1, 1]);
+            const transparent = Color.of(spaces.sRGB, [1, 1, 1], 0);
             const padded = readPng(yield* renderer.png(outline, { theme: blackTheme, frame: Frame.cases.OpticalPad.make({ width: 32, padding: 4, background: white }) }));
             assert.deepStrictEqual([padded.width, padded.height, ...padded.at(0, 0)], [32, 32, 0xff, 0xff, 0xff, 0xff]);
 

@@ -48,7 +48,8 @@
     "dependencies": {
         "@rasm/color": "workspace:*",
         "@rasm/search": "workspace:*",
-        "@rasm/telemetry": "workspace:*"
+        "@rasm/telemetry": "workspace:*",
+        "colorjs.io": "catalog:"
     },
     "devDependencies": {
         "@effect/ui-devtools": "catalog:",

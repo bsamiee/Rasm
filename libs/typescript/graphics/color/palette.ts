@@ -1,4 +1,5 @@
 import { Endian, type FixedSizeCodec, type ReadonlyUint8Array, addCodecSizePrefix, fixCodecSize, getArrayCodec, getBytesCodec, getConstantCodec, getF32Codec, getHiddenPrefixCodec, getI16Codec, getStructCodec, getTupleCodec, getU16Codec, getU32Codec, getUtf8Codec, transformCodec } from '@solana/codecs';
+import { spaces } from 'colorjs.io/fn';
 import { Array, Bytes, Effect, Formatter, Match, Number, Option, Predicate, Record, Result, Schema, SchemaGetter, String, Struct } from 'effect';
 import { Color } from '#/color';
 import { ColorError } from '#/errors';
@@ -67,7 +68,7 @@ const ACO = {
     scaled: (value: number, maximum: number) => Math.round(Number.clamp(value * maximum, { minimum: 0, maximum })),
 } as const;
 
-const DTCG = Record.fromIterableWith(['srgb', 'srgb-linear', 'hsl', 'hwb', 'lab', 'lch', 'oklab', 'oklch', 'p3', 'a98rgb', 'prophoto', 'rec2020', 'xyz-d65', 'xyz-d50'] as const, (space) => [Color.describe(space).cssId, space] as const);
+const DTCG = Record.fromIterableWith([spaces.sRGB, spaces.sRGB_Linear, spaces.HSL, spaces.HWB, spaces.Lab, spaces.LCH, spaces.OKLab, spaces.OKLCH, spaces.P3, spaces.A98RGB, spaces.ProPhoto, spaces.REC_2020, spaces.XYZ_D65, spaces.XYZ_D50], (space) => [space.cssId, space] as const);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -236,8 +237,8 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
         const entries = swatches.map(({ value }) =>
             Value.match(value, {
                 Color: ({ color }) => {
-                    const [first, second, third] = (color.space === 'lab' ? color : color.to('srgb')).coords;
-                    return color.space === 'lab'
+                    const [first, second, third] = (color.space === spaces.Lab ? color : color.to(spaces.sRGB)).coords;
+                    return color.space === spaces.Lab
                         ? { space: 7, channels: [ACO.scaled((first ?? 0) / 100, 10_000), ACO.unsigned((second ?? 0) * 100), ACO.unsigned((third ?? 0) * 100), 0] as const }
                         : { space: 0, channels: [ACO.scaled(first ?? 0, 65_535), ACO.scaled(second ?? 0, 65_535), ACO.scaled(third ?? 0, 65_535), 0] as const };
                 },
@@ -256,16 +257,16 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
             Record.fromIterableWith(swatches, ({ name, value, kind }) => {
                 const { color, device } = Value.match(value, {
                     Color: (entry) => ({ color: entry.color, device: {} }),
-                    Cmyk: (entry) => ({ color: Color.of('srgb', [(1 - entry.c) * (1 - entry.k), (1 - entry.m) * (1 - entry.k), (1 - entry.y) * (1 - entry.k)]), device: { device: entry } }),
-                    Gray: (entry) => ({ color: Color.of('srgb', [entry.gray, entry.gray, entry.gray]), device: { device: entry } }),
+                    Cmyk: (entry) => ({ color: Color.of(spaces.sRGB, [(1 - entry.c) * (1 - entry.k), (1 - entry.m) * (1 - entry.k), (1 - entry.y) * (1 - entry.k)]), device: { device: entry } }),
+                    Gray: (entry) => ({ color: Color.of(spaces.sRGB, [entry.gray, entry.gray, entry.gray]), device: { device: entry } }),
                 });
-                const exported = Record.has(DTCG, Color.describe(color.space).cssId) ? color : color.to('srgb');
+                const exported = Record.has(DTCG, color.space.cssId) ? color : color.to(spaces.sRGB);
                 const extension = { ...(kind === Kind.literals[2] ? {} : { kind }), ...device };
                 return [
                     name,
                     {
                         $type: 'color',
-                        $value: { colorSpace: Color.describe(exported.space).cssId, components: exported.coords.map((coord) => coord ?? 'none'), ...(exported.alpha === null || exported.alpha === 1 ? {} : { alpha: exported.alpha }), hex: exported.toHex({ collapse: false, alpha: false }) },
+                        $value: { colorSpace: exported.space.cssId, components: exported.coords.map((coord) => coord ?? 'none'), ...(exported.alpha === null || exported.alpha === 1 ? {} : { alpha: exported.alpha }), hex: exported.toHex({ collapse: false, alpha: false }) },
                         ...(extensionKey === undefined || Struct.keys(extension).length === 0 ? {} : { $extensions: { [extensionKey]: extension } }),
                     },
                 ] as const;
@@ -281,17 +282,17 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
 // --- [FORMATS] -------------------------------------------------------------------------
 
 const ASE_MODELS = Record.fromEntries([
-    ['RGB ', { count: 3, value: ([r = 0, g = 0, b = 0]: readonly number[]): Swatch['value'] => ({ _tag: 'Color', color: Color.of('srgb', [r, g, b]) }) }],
-    ['LAB ', { count: 3, value: ([l = 0, a = 0, b = 0]: readonly number[]): Swatch['value'] => ({ _tag: 'Color', color: Color.of('lab', [l * 100, a, b]) }) }],
+    ['RGB ', { count: 3, value: ([r = 0, g = 0, b = 0]: readonly number[]): Swatch['value'] => ({ _tag: 'Color', color: Color.of(spaces.sRGB, [r, g, b]) }) }],
+    ['LAB ', { count: 3, value: ([l = 0, a = 0, b = 0]: readonly number[]): Swatch['value'] => ({ _tag: 'Color', color: Color.of(spaces.Lab, [l * 100, a, b]) }) }],
     ['CMYK', { count: 4, value: ([c = 0, m = 0, y = 0, k = 0]: readonly number[]): Swatch['value'] => ({ _tag: 'Cmyk', c: Color.clampUnit(c), m: Color.clampUnit(m), y: Color.clampUnit(y), k: Color.clampUnit(k) }) }],
     ['GRAY', { count: 1, value: ([gray = 0]: readonly number[]): Swatch['value'] => ({ _tag: 'Gray', gray: Color.clampUnit(gray) }) }],
 ] as const);
 
 const ACO_SPACES = new Map<number, (channels: readonly [number, number, number, number]) => Swatch['value']>([
-    [0, ([r, g, b]) => ({ _tag: 'Color', color: Color.of('srgb', [r / 65_535, g / 65_535, b / 65_535]) })],
-    [1, ([h, s, v]) => ({ _tag: 'Color', color: Color.of('hsv', [(h / 65_535) * 360, (s / 65_535) * 100, (v / 65_535) * 100]) })],
+    [0, ([r, g, b]) => ({ _tag: 'Color', color: Color.of(spaces.sRGB, [r / 65_535, g / 65_535, b / 65_535]) })],
+    [1, ([h, s, v]) => ({ _tag: 'Color', color: Color.of(spaces.HSV, [(h / 65_535) * 360, (s / 65_535) * 100, (v / 65_535) * 100]) })],
     [2, ([c, m, y, k]) => ({ _tag: 'Cmyk', c: Color.clampUnit(1 - c / 65_535), m: Color.clampUnit(1 - m / 65_535), y: Color.clampUnit(1 - y / 65_535), k: Color.clampUnit(1 - k / 65_535) })],
-    [7, ([l, a, b]) => ({ _tag: 'Color', color: Color.of('lab', [l / 100, ACO.signed(a) / 100, ACO.signed(b) / 100]) })],
+    [7, ([l, a, b]) => ({ _tag: 'Color', color: Color.of(spaces.Lab, [l / 100, ACO.signed(a) / 100, ACO.signed(b) / 100]) })],
     [8, ([gray]) => ({ _tag: 'Gray', gray: Color.clampUnit(gray / 10_000) })],
 ]);
 
@@ -299,7 +300,7 @@ const ACO_SPACES = new Map<number, (channels: readonly [number, number, number, 
 
 const colorEntry = ({ name, value, kind }: Swatch) => {
     const { model, channels } = Value.match(value, {
-        Color: ({ color }) => (color.space === 'lab' ? { model: 'LAB ', channels: [(color.coords[0] ?? 0) / 100, color.coords[1] ?? 0, color.coords[2] ?? 0] } : { model: 'RGB ', channels: color.to('srgb').coords.map((channel) => channel ?? 0) }),
+        Color: ({ color }) => (color.space === spaces.Lab ? { model: 'LAB ', channels: [(color.coords[0] ?? 0) / 100, color.coords[1] ?? 0, color.coords[2] ?? 0] } : { model: 'RGB ', channels: color.to(spaces.sRGB).coords.map((channel) => channel ?? 0) }),
         Cmyk: ({ c, m, y, k }) => ({ model: 'CMYK', channels: [c, m, y, k] }),
         Gray: ({ gray }) => ({ model: 'GRAY', channels: [gray] }),
     });

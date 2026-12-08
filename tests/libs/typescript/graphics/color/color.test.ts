@@ -6,6 +6,7 @@ import { IccTransform } from '@rasm/color/icc/transform';
 import { Palette } from '@rasm/color/palette';
 import { ColorScheme } from '@rasm/color/scheme';
 import conformance from 'color-space/conformance.json' with { type: 'json' };
+import { spaces } from 'colorjs.io/fn';
 import { Array, Effect, Option, Order, Result, Schema } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -38,7 +39,7 @@ describe('@rasm/color', () => {
         'parses CSS Color 4 strings and Color.FromInput, matches color-space conformance vectors, preserves immutability on gamut mapping, and computes P3 cusps and Okhsl',
         Effect.fnUntraced(function* () {
             const missingHue = yield* Effect.fromResult(Color.parse('oklch(65% 0.15 none)'));
-            assert.strictEqual(missingHue.space, 'oklch');
+            assert.strictEqual(missingHue.space, spaces.OKLCH);
             assert.isNull(missingHue.coords[2]);
             assert.closeTo(missingHue.coords[0] ?? Number.NaN, 0.65, 1e-6, 'oklch L');
             assert.closeTo(missingHue.coords[1] ?? Number.NaN, 0.15, 1e-6, 'oklch C');
@@ -49,48 +50,48 @@ describe('@rasm/color', () => {
             assert.isTrue(Result.isFailure(Schema.decodeResult(Color.FromInput)('not-a-color')));
 
             const rgbToLab = findRow('rgb', 'lab', [118, 84, 205]);
-            const labFromHex = (yield* Effect.fromResult(Color.parse('#7654cd'))).to('lab');
+            const labFromHex = (yield* Effect.fromResult(Color.parse('#7654cd'))).to(spaces.Lab);
             assert.closeTo(labFromHex.coords[0] ?? Number.NaN, rgbToLab.out[0] ?? Number.NaN, 0.05, 'srgb->lab L');
             assert.closeTo(labFromHex.coords[1] ?? Number.NaN, rgbToLab.out[1] ?? Number.NaN, 0.05, 'srgb->lab a');
             assert.closeTo(labFromHex.coords[2] ?? Number.NaN, rgbToLab.out[2] ?? Number.NaN, 0.05, 'srgb->lab b');
 
             const rgbToP3 = findRow('rgb', 'p3', [255, 0, 0]);
-            const p3FromRed = Color.of('srgb', [1, 0, 0]).to('p3');
-            assert.closeTo(p3FromRed.coords[0] ?? Number.NaN, rgbToP3.out[0] ?? Number.NaN, 1e-4, 'srgb->p3 R');
-            assert.closeTo(p3FromRed.coords[1] ?? Number.NaN, rgbToP3.out[1] ?? Number.NaN, 1e-4, 'srgb->p3 G');
-            assert.closeTo(p3FromRed.coords[2] ?? Number.NaN, rgbToP3.out[2] ?? Number.NaN, 1e-4, 'srgb->p3 B');
+            const p3FromRed = Color.of(spaces.sRGB, [1, 0, 0]).to(spaces.P3);
+            Array.zip(p3FromRed.coords, rgbToP3.out).forEach(([actual, expected], channel) => {
+                assert.closeTo(actual ?? Number.NaN, expected, 1e-4, `srgb->p3 channel ${channel}`);
+            });
 
             const p3ToOklch = findRow('p3', 'oklch', [1, 1, 0]);
-            const oklchFromP3Yellow = (yield* Effect.fromResult(Color.parse('color(display-p3 1 1 0)'))).to('oklch');
+            const oklchFromP3Yellow = (yield* Effect.fromResult(Color.parse('color(display-p3 1 1 0)'))).to(spaces.OKLCH);
             assert.closeTo(oklchFromP3Yellow.coords[0] ?? Number.NaN, p3ToOklch.out[0] ?? Number.NaN, 1e-3, 'p3->oklch L');
             assert.closeTo(oklchFromP3Yellow.coords[1] ?? Number.NaN, p3ToOklch.out[1] ?? Number.NaN, 1e-3, 'p3->oklch C');
             assert.closeTo(oklchFromP3Yellow.coords[2] ?? Number.NaN, p3ToOklch.out[2] ?? Number.NaN, 0.1, 'p3->oklch h');
 
             const oklchToP3 = findRow('oklch', 'p3', [0.65, 0.15, 270]);
-            const p3FromOklch = fromCssInput.to('p3');
+            const p3FromOklch = fromCssInput.to(spaces.P3);
             assert.closeTo(p3FromOklch.coords[0] ?? Number.NaN, oklchToP3.out[0] ?? Number.NaN, 1e-3, 'oklch->p3 R');
             assert.closeTo(p3FromOklch.coords[1] ?? Number.NaN, oklchToP3.out[1] ?? Number.NaN, 1e-3, 'oklch->p3 G');
             assert.closeTo(p3FromOklch.coords[2] ?? Number.NaN, oklchToP3.out[2] ?? Number.NaN, 1e-3, 'oklch->p3 B');
 
-            const p3Red = Color.of('p3', [1, 0, 0]);
+            const p3Red = Color.of(spaces.P3, [1, 0, 0]);
             const rec2020Green = yield* Effect.fromResult(Color.parse('color(rec2020 0 1 0)'));
-            assert.isFalse(p3Red.inGamut('srgb'));
-            assert.isFalse(rec2020Green.inGamut('srgb'));
+            assert.isFalse(p3Red.inGamut(spaces.sRGB));
+            assert.isFalse(rec2020Green.inGamut(spaces.sRGB));
 
-            const mappedP3 = p3Red.toGamut({ space: 'srgb', method: 'css' });
-            const mappedRec2020 = rec2020Green.toGamut({ space: 'srgb', method: 'raytrace' });
-            assert.isTrue(mappedP3.inGamut('srgb'));
-            assert.isTrue(mappedRec2020.inGamut('srgb'));
+            const mappedP3 = p3Red.toGamut({ space: spaces.sRGB, method: 'css' });
+            const mappedRec2020 = rec2020Green.toGamut({ space: spaces.sRGB, method: 'raytrace' });
+            assert.isTrue(mappedP3.inGamut(spaces.sRGB));
+            assert.isTrue(mappedRec2020.inGamut(spaces.sRGB));
             assert.deepStrictEqual(p3Red.coords, [1, 0, 0]);
             assert.deepStrictEqual(rec2020Green.coords, [0, 1, 0]);
 
-            assert.isFalse(Color.cusp(29, 'p3').inGamut('srgb'));
-            assert.isTrue(Color.cusp(29, 'srgb').inGamut('srgb', 1e-4));
-            assert.isFalse(Color.of('oklch', [0.65, 0.4, 29]).toGamut({ space: 'p3', method: 'lightness' }).inGamut('srgb'));
+            assert.isFalse(Color.gamuts.P3.cusp(29).inGamut(spaces.sRGB));
+            assert.isTrue(Color.gamuts.sRGB.cusp(29).inGamut(spaces.sRGB, 1e-4));
+            assert.isFalse(Color.of(spaces.OKLCH, [0.65, 0.4, 29]).toGamut({ space: spaces.P3, method: spaces.OKLCH_sRGB.method }).inGamut(spaces.sRGB));
 
-            const okhslP3 = p3Red.to('okhsl-p3');
+            const okhslP3 = p3Red.to(Color.gamuts.P3.okhsl);
             assert.closeTo(okhslP3.coords[1] ?? Number.NaN, 1, 1e-3, 'P3 primary Okhsl S');
-            const roundTripped = okhslP3.to('p3');
+            const roundTripped = okhslP3.to(spaces.P3);
             assert.closeTo(roundTripped.coords[0] ?? Number.NaN, 1, 2e-3, 'Okhsl P3 roundtrip R');
             assert.closeTo(roundTripped.coords[1] ?? Number.NaN, 0, 2e-3, 'Okhsl P3 roundtrip G');
             assert.closeTo(roundTripped.coords[2] ?? Number.NaN, 0, 2e-3, 'Okhsl P3 roundtrip B');
@@ -101,8 +102,8 @@ describe('@rasm/color', () => {
         'computes alpha-composited WCAG and APCA contrast, solves target contrast in gamut, and simulates linear-RGB Brettel 1997 tritanopia',
         Effect.fnUntraced(function* () {
             const semiBlack = yield* Effect.fromResult(Color.parse('rgba(0, 0, 0, 0.5)'));
-            const white = Color.of('srgb', [1, 1, 1]);
-            const black = Color.of('srgb', [0, 0, 0]);
+            const white = Color.of(spaces.sRGB, [1, 1, 1]);
+            const black = Color.of(spaces.sRGB, [0, 0, 0]);
 
             const wcagHalf = semiBlack.contrast(white);
             assert.closeTo(wcagHalf, 3.9767, 0.05, 'rgba(0,0,0,0.5) over #ffffff WCAG');
@@ -112,13 +113,13 @@ describe('@rasm/color', () => {
             assert.isAbove(apcaDarkOnLight, 50);
             assert.isBelow(apcaLightOnDark, -100);
 
-            const seed = Color.of('srgb', [0.45, 0.58, 0.92]);
+            const seed = Color.of(spaces.sRGB, [0.45, 0.58, 0.92]);
             const solved = seed.withContrast([white], { level: { WCAG21: 7 } });
             assert.isAtLeast(solved.contrast(white), 7);
-            assert.isTrue(solved.inGamut('srgb'));
+            assert.isTrue(solved.inGamut(spaces.sRGB));
 
-            const sample = Color.of('srgb', [0.2, 0.7, 0.95]);
-            const linearCoords = sample.to('srgb-linear').coords;
+            const sample = Color.of(spaces.sRGB, [0.2, 0.7, 0.95]);
+            const linearCoords = sample.to(spaces.sRGB_Linear).coords;
             const linR = linearCoords[0] ?? 0;
             const linG = linearCoords[1] ?? 0;
             const linB = linearCoords[2] ?? 0;
@@ -136,13 +137,13 @@ describe('@rasm/color', () => {
                           [-0.37923, 1.13825, 0.24098],
                       ];
             const expectedLinear = matrix.map((row) => clamp01((row[0] ?? 0) * linR + (row[1] ?? 0) * linG + (row[2] ?? 0) * linB));
-            const simulatedLinear = sample.simulate('tritanopia').to('srgb-linear').coords;
+            const simulatedLinear = sample.simulate('tritanopia').to(spaces.sRGB_Linear).coords;
             assert.closeTo(simulatedLinear[0] ?? Number.NaN, expectedLinear[0] ?? Number.NaN, 1e-4, 'Brettel tritanopia linear R');
             assert.closeTo(simulatedLinear[1] ?? Number.NaN, expectedLinear[1] ?? Number.NaN, 1e-4, 'Brettel tritanopia linear G');
             assert.closeTo(simulatedLinear[2] ?? Number.NaN, expectedLinear[2] ?? Number.NaN, 1e-4, 'Brettel tritanopia linear B');
 
             const gammaMachado = [1.255528 * 0.2 - 0.076749 * 0.7 - 0.178779 * 0.95, -0.078411 * 0.2 + 0.930809 * 0.7 + 0.147602 * 0.95, 0.004733 * 0.2 + 0.691367 * 0.7 + 0.3039 * 0.95];
-            const simulatedSrgb = sample.simulate('tritanopia').to('srgb').coords;
+            const simulatedSrgb = sample.simulate('tritanopia').to(spaces.sRGB).coords;
             const maxDiff = Math.max(Math.abs((simulatedSrgb[0] ?? 0) - (gammaMachado[0] ?? 0)), Math.abs((simulatedSrgb[1] ?? 0) - (gammaMachado[1] ?? 0)), Math.abs((simulatedSrgb[2] ?? 0) - (gammaMachado[2] ?? 0)));
             assert.isAbove(maxDiff, 0.05);
 
@@ -162,7 +163,7 @@ describe('@rasm/color', () => {
                 groups: [
                     Palette.Group.make({
                         name: 'Brand — فارسی 🎨',
-                        swatches: [Palette.Swatch.make({ name: 'Primary 红', value: { _tag: 'Color', color: Color.of('srgb', [0.85, 0.25, 0.15]) }, kind: 'global' }), Palette.Swatch.make({ name: 'Warm 太陽', value: { _tag: 'Color', color: Color.of('lab', [62.5, 34.25, -21.5]) }, kind: 'spot' })],
+                        swatches: [Palette.Swatch.make({ name: 'Primary 红', value: { _tag: 'Color', color: Color.of(spaces.sRGB, [0.85, 0.25, 0.15]) }, kind: 'global' }), Palette.Swatch.make({ name: 'Warm 太陽', value: { _tag: 'Color', color: Color.of(spaces.Lab, [62.5, 34.25, -21.5]) }, kind: 'spot' })],
                     }),
                     Palette.Group.make({
                         name: 'Print',
@@ -192,7 +193,7 @@ describe('@rasm/color', () => {
             assert.strictEqual(warmSwatch.kind, 'spot');
             assert.strictEqual(warmSwatch.value._tag, 'Color');
             if (warmSwatch.value._tag === 'Color') {
-                assert.strictEqual(warmSwatch.value.color.space, 'lab');
+                assert.strictEqual(warmSwatch.value.color.space, spaces.Lab);
                 assert.closeTo(warmSwatch.value.color.coords[0] ?? Number.NaN, 62.5, 1e-4, 'ASE roundtrip Lab L');
                 assert.closeTo(warmSwatch.value.color.coords[1] ?? Number.NaN, 34.25, 1e-4, 'ASE roundtrip Lab a');
                 assert.closeTo(warmSwatch.value.color.coords[2] ?? Number.NaN, -21.5, 1e-4, 'ASE roundtrip Lab b');
@@ -237,7 +238,7 @@ describe('@rasm/color', () => {
             assert.strictEqual(dtcgStandardWarm.name, 'Warm 太陽');
             assert.strictEqual(dtcgStandardWarm.value._tag, 'Color');
             if (dtcgStandardWarm.value._tag === 'Color') {
-                assert.strictEqual(dtcgStandardWarm.value.color.space, 'lab');
+                assert.strictEqual(dtcgStandardWarm.value.color.space, spaces.Lab);
                 assert.closeTo(dtcgStandardWarm.value.color.coords[0] ?? Number.NaN, 62.5, 1e-6, 'DTCG Lab L');
             }
 
@@ -309,7 +310,7 @@ describe('@rasm/color', () => {
                 [yellow, 0.5],
                 [blue, 0.5],
             ]);
-            const mixedOklch = mixed.to('oklch');
+            const mixedOklch = mixed.to(spaces.OKLCH);
             assert.isAtLeast(mixedOklch.coords[2] ?? 0, 120);
             assert.isAtMost(mixedOklch.coords[2] ?? 360, 160);
             assert.isAbove(mixedOklch.coords[1] ?? 0, 0.05);
@@ -338,9 +339,9 @@ describe('@rasm/color', () => {
             const schemePalette = scheme.toPalette('Default');
             assert.strictEqual(schemePalette.groups.length, 2);
 
-            const samplePalette = [Color.of('srgb', [0, 0, 0]), Color.of('srgb', [0.5, 0.5, 0.5]), Color.of('srgb', [0.85, 0.25, 0.15]), Color.of('srgb', [0.15, 0.65, 0.9]), Color.of('srgb', [1, 1, 1])] as const;
+            const samplePalette = [Color.of(spaces.sRGB, [0, 0, 0]), Color.of(spaces.sRGB, [0.5, 0.5, 0.5]), Color.of(spaces.sRGB, [0.85, 0.25, 0.15]), Color.of(spaces.sRGB, [0.15, 0.65, 0.9]), Color.of(spaces.sRGB, [1, 1, 1])] as const;
 
-            const composited = Color.of('srgb', [0, 0, 0], 0.5).compositeOver(Color.of('srgb', [1, 1, 1]));
+            const composited = Color.of(spaces.sRGB, [0, 0, 0], 0.5).compositeOver(Color.of(spaces.sRGB, [1, 1, 1]));
             assert.strictEqual(composited.alpha, 1);
             assert.closeTo(composited.coords[0] ?? Number.NaN, 0.5, 1e-6, 'compositeOver sRGB R');
 
@@ -351,7 +352,7 @@ describe('@rasm/color', () => {
             const darkFgMatch = Array.headNonEmpty(scheme.dark.foreground.nearest(samplePalette, { background: darkPanelMatch.color, level: { WCAG21: 4.5 } }));
             assert.isAtLeast(darkFgMatch.color.contrast(darkPanelMatch.color), 4.5);
 
-            const midGray = Color.of('srgb', [0.5, 0.5, 0.5]);
+            const midGray = Color.of(spaces.sRGB, [0.5, 0.5, 0.5]);
             const impossible = Array.headNonEmpty(midGray.nearest(samplePalette, { background: midGray, level: { WCAG21: 10 } }));
             assert.isAbove(impossible.color.contrast(midGray), 3.5);
             yield* Effect.void;

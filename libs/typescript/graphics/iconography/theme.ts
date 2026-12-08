@@ -1,4 +1,5 @@
 import { Color } from '@rasm/color/color';
+import { spaces } from 'colorjs.io/fn';
 import { Array, Effect, Order, Predicate, Record, Result, Schema, String, Struct } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -36,7 +37,7 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const formatSrgb = (color: Color): string => color.to('srgb').toCss({ format: color.alpha !== null && color.alpha < 1 ? 'rgba_number' : 'rgb_number', inGamut: true });
+const formatSrgb = (color: Color): string => color.to(spaces.sRGB).toCss({ format: color.alpha !== null && color.alpha < 1 ? 'rgba_number' : 'rgb_number', inGamut: true });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

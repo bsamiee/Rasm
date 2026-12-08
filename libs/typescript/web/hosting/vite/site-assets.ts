@@ -116,7 +116,7 @@ const resolveThemeColors = Effect.fnUntraced(function* (config: ResolvedConfig, 
     const path = resolve(config.root, stylesheet);
     const failed = HostingError.of({ _tag: 'Failed' }, stylesheet);
     const fs = yield* FileSystem.FileSystem;
-    const [code, [{ Features, transform, transformStyleAttribute }, { Color }]] = yield* Effect.all([fs.readFileString(path).pipe(Effect.mapError(failed)), Effect.tryPromise({ try: () => Promise.all([import('lightningcss'), import('@rasm/color/color')]), catch: failed })], {
+    const [code, [{ Features, transform, transformStyleAttribute }, { Color }, { spaces }]] = yield* Effect.all([fs.readFileString(path).pipe(Effect.mapError(failed)), Effect.tryPromise({ try: () => Promise.all([import('lightningcss'), import('@rasm/color/color'), import('colorjs.io/fn')]), catch: failed })], {
         concurrency: 'unbounded',
     });
     const preprocessed = yield* Effect.tryPromise({ try: () => preprocessCSS(code, path, config), catch: failed });
@@ -155,7 +155,7 @@ const resolveThemeColors = Effect.fnUntraced(function* (config: ResolvedConfig, 
         return Effect.all(Record.map({ fill, background }, (property) => Effect.try({ try: () => Result.getOrThrow(Color.parse(expand(`var(${property})`, 16))), catch: HostingError.of({ _tag: 'Failed' }, `${stylesheet} ${scheme} ${property}`) })));
     };
     const colors = yield* Effect.all({ light: resolveScheme('light'), dark: resolveScheme('dark') });
-    return { colors, hex: Record.map(colors, (pair) => Record.map(pair, (color) => color.toHex({ collapse: false }))), deps: preprocessed.deps?.values().map(normalizePath).toArray() ?? [] };
+    return { colors, hex: Record.map(colors, (pair) => Record.map(pair, (color) => color.toHex({ collapse: false }))), dominant: (colors.light.background.to(spaces.OKLCH).coords[0] ?? 0) < 0.5 ? 'dark' : 'light', deps: preprocessed.deps?.values().map(normalizePath).toArray() ?? [] };
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -176,7 +176,7 @@ const siteAssets = (options: SiteAssetsOptions): Plugin => {
             const config = yield* Effect.fromNullishOr(state.config);
             const failed = HostingError.of({ _tag: 'Failed' }, icon);
             const base = resolveBase(config.base);
-            const [{ colors, hex, deps }, [{ Icon }, { Renderer }, { Theme }, { instructions }, { generateManifestIconsEntry }, { minimal2023Preset }]] = yield* Effect.all(
+            const [{ colors, hex, dominant, deps }, [{ Icon }, { Renderer }, { Theme }, { instructions }, { generateManifestIconsEntry }, { minimal2023Preset }]] = yield* Effect.all(
                 [
                     resolveThemeColors(config, options),
                     Effect.tryPromise({
@@ -227,7 +227,6 @@ const siteAssets = (options: SiteAssetsOptions): Plugin => {
                     Effect.map((json) => ({ url: `${base}${WEB_MANIFEST}`, name: WEB_MANIFEST, mimeType: 'application/manifest+json', source: Buffer.from(json) })),
                 ),
             );
-            const dominant = (colors.light.background.to('oklch').coords[0] ?? 0) < 0.5 ? 'dark' : 'light';
             const metas =
                 hex.light.background === hex.dark.background
                     ? [

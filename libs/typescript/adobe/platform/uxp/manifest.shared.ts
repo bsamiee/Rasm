@@ -1,4 +1,5 @@
 import { Color } from '@rasm/color/color';
+import { spaces } from 'colorjs.io/fn';
 import { Array, Result, Schema, SemVer, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -107,7 +108,7 @@ class UxpManifest extends Schema.Class<UxpManifest, { readonly brand: unique sym
 
     static readonly fill = (app: UxpManifest['host']['app'], theme: typeof Theme.Type): Color => {
         const channel = themes[theme] === 'light' ? 0 : 1;
-        return Color.of('srgb', [channel, channel, channel], hosts[app].opacity);
+        return Color.of(spaces.sRGB, [channel, channel, channel], hosts[app].opacity);
     };
 }
 

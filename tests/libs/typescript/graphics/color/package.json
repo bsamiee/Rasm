@@ -8,6 +8,7 @@
         "@rasm/color": "workspace:*",
         "@types/node": "catalog:",
         "color-space": "catalog:",
+        "colorjs.io": "catalog:",
         "effect": "catalog:",
         "vitest": "catalog:"
     }
