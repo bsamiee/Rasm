@@ -4,7 +4,7 @@ import { WebApp } from '#/app';
 import { Worker } from '#/cloudflare/worker';
 import { HostingError } from '#/errors';
 import { Renderer } from '#/html/renderer';
-import { mount } from '#/http/mount';
+import { mount } from '#/mount';
 
 // --- [MODELS] --------------------------------------------------------------------------
 

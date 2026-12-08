@@ -5,6 +5,7 @@
     "type": "module",
     "devDependencies": {
         "@effect/vitest": "catalog:",
+        "@rasm/http": "workspace:*",
         "@rasm/testing": "workspace:*",
         "@rasm/web-hosting": "workspace:*",
         "@types/node": "catalog:",

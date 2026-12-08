@@ -1,8 +1,8 @@
 import { Engine } from '@rasm/database/engine';
+import { ResponsePolicy } from '@rasm/http/policy/response';
 import { ObjectStorage } from '@rasm/object-storage/storage';
 import { Identity } from '@rasm/web-hosting/auth/identity';
 import { Renderer } from '@rasm/web-hosting/html/renderer';
-import { Security } from '@rasm/web-hosting/http/security';
 import { Array, Effect, Match, Schema, SchemaGetter } from 'effect';
 import { HttpEffect, HttpRouter } from 'effect/http';
 import { HttpApiBuilder, HttpApiSchema } from 'effect/http-api';
@@ -30,7 +30,7 @@ const SITE_CSP = {
     'img-src': ["'self'", 'data:', 'blob:'],
     'media-src': ["'self'", 'blob:'],
     'worker-src': ["'self'", 'blob:'],
-} as const satisfies Parameters<typeof Security.csp.serialize>[0];
+} as const satisfies NonNullable<ResponsePolicy['contentSecurity']>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -112,17 +112,17 @@ const documentGroup = HttpApiBuilder.group(Api, 'documents', (handlers) =>
         publish: ({ payload, headers }) => writeDocument({ body: payload, publish: true, revision: headers['if-match'] }),
     }),
 );
-const resolvePageCsp = (session: Effect.Success<typeof Identity.session>) => {
+const resolvePagePolicy = (session: Effect.Success<typeof Identity.session>) => {
     if (!import.meta.env.PROD) {
         return Effect.undefined;
     }
     if (session === 'allowed') {
         return Effect.map(
             ObjectStorage.use(({ endpoint }) => endpoint),
-            ({ origin }) => Security.csp.merge(SITE_CSP, { 'connect-src': [origin] }),
+            ({ origin }) => ResponsePolicy.make({ contentSecurity: ResponsePolicy.mergeContentSecurity(SITE_CSP, { 'connect-src': [origin] }) }),
         );
     }
-    return Effect.succeed(SITE_CSP);
+    return Effect.succeed(ResponsePolicy.make({ contentSecurity: SITE_CSP }));
 };
 const page = HttpRouter.add(
     'GET',
@@ -130,11 +130,11 @@ const page = HttpRouter.add(
     Effect.fn('page')(
         function* () {
             const [{ data: published }, session] = yield* Effect.all([readDocument('published'), Identity.session], { concurrency: 'unbounded' });
-            const csp = yield* resolvePageCsp(session);
-            return yield* Renderer.render(Site, { published, session }, { includeProps: true, ...(csp === undefined ? {} : { csp }) }).pipe(Effect.provide(AtomRegistry.layer));
+            const responses = yield* resolvePagePolicy(session);
+            return yield* Renderer.render(Site, { published, session }, { includeProps: true, ...(responses === undefined ? {} : { responses }) }).pipe(Effect.provide(AtomRegistry.layer));
         },
         Effect.catchTag('StorageError', unavailable),
-        HttpEffect.withPreResponseHandler((_, response) => Effect.succeed(Security.noStore(response))),
+        HttpEffect.withPreResponseHandler((_, response) => Effect.succeed(ResponsePolicy.noStore(response))),
     ),
 );
 

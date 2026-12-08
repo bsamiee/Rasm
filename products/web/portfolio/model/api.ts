@@ -9,7 +9,7 @@ import { PortfolioData, StoredPortfolio } from '#/model/portfolio';
 
 class Recovery extends Schema.Opaque<Recovery, { readonly brand: unique symbol }>()(Schema.Struct({ id: AssetId, name: Schema.NonEmptyString, status: Schema.Literals(['incomplete', 'cleanup', 'removing']) })) {}
 const Revision = Schema.TemplateLiteralParser(['"', Schema.Natural, '"']).pipe(Schema.decodeTo(Schema.Natural, SchemaTransformation.transform({ decode: ([, revision]) => revision, encode: (revision) => ['"', revision, '"'] as const })));
-const draftEtag = { 'draft-etag': Revision };
+const draftEtag = { 'draft-etag': Revision.annotate({ description: 'Draft revision as a strong entity tag, sent in place of ETag because Cloudflare rewrites a strong ETag on a response it recompresses as weak, and If-Match compares strongly, so a weak tag never matches' }) };
 class Bootstrap extends Schema.Opaque<Bootstrap>()(Schema.Struct({ published: PortfolioData, session: Session })) {}
 const Upload = Schema.Struct({ attempt: Schema.String, objects: Schema.Array(Schema.Struct({ key: Schema.String, width: Schema.optionalKey(Schema.Int) })) });
 const Refusal = Schema.TaggedUnion({ Unknown: { key: Schema.String }, Size: { key: Schema.String }, Missing: { keys: Schema.NonEmptyArray(Schema.String) } });

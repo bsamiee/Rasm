@@ -28,6 +28,9 @@
             "path": "../../../libs/typescript/web/media"
         },
         {
+            "path": "../../../libs/typescript/network/http"
+        },
+        {
             "path": "../../../libs/typescript/data/format"
         },
         {

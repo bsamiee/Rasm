@@ -17,6 +17,7 @@
         "@effect/sql-sqlite-node": "catalog:",
         "@rasm/database": "workspace:*",
         "@rasm/format": "workspace:*",
+        "@rasm/http": "workspace:*",
         "@rasm/media": "workspace:*",
         "@rasm/object-storage": "workspace:*",
         "@rasm/pdf": "workspace:*",

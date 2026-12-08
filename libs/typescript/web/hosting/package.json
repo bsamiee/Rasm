@@ -27,8 +27,7 @@
         "./errors": "./errors.ts",
         "./html/hydrate": "./html/hydrate.ts",
         "./html/renderer": "./html/renderer.ts",
-        "./http/mount": "./http/mount.ts",
-        "./http/security": "./http/security.ts",
+        "./mount": "./mount.ts",
         "./node/container": "./node/container.ts",
         "./server": {
             "workerd": "./cloudflare/serve.ts",
@@ -52,8 +51,7 @@
             "./errors": "./dist/errors.js",
             "./html/hydrate": "./dist/html/hydrate.js",
             "./html/renderer": "./dist/html/renderer.js",
-            "./http/mount": "./dist/http/mount.js",
-            "./http/security": "./dist/http/security.js",
+            "./mount": "./dist/mount.js",
             "./node/container": "./dist/node/container.js",
             "./server": {
                 "workerd": "./dist/cloudflare/serve.js",

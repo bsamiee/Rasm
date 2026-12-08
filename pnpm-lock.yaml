@@ -3115,6 +3115,9 @@ importers:
       '@rasm/format':
         specifier: workspace:*
         version: link:../../../libs/typescript/data/format
+      '@rasm/http':
+        specifier: workspace:*
+        version: link:../../../libs/typescript/network/http
       '@rasm/media':
         specifier: workspace:*
         version: link:../../../libs/typescript/web/media
@@ -4004,6 +4007,9 @@ importers:
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1(patch_hash=a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2))(vitest@5.2.0-beta.1)
+      '@rasm/http':
+        specifier: workspace:*
+        version: link:../../../../../libs/typescript/network/http
       '@rasm/testing':
         specifier: workspace:*
         version: link:../../../../support/typescript

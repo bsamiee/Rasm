@@ -1,16 +1,15 @@
 import type { Engine } from '@rasm/database/engine';
+import { ResponsePolicy } from '@rasm/http/policy/response';
 import type { ObjectStorage } from '@rasm/object-storage/storage';
 import { Array, Config, Context, type Duration, Effect, Layer, Option, Record, Ref, Schema, type Scope, Struct } from 'effect';
 import { Aead, Cipher, Digest, Kdf, KeyAgreement, KeyWrap, Mac, SecureRandom, Signature } from 'effect/crypto';
 import { type HttpClient, HttpMiddleware, HttpRouter, type HttpServer, HttpServerRequest, HttpServerResponse, HttpStatus } from 'effect/http';
-import { OtlpProxy, PrometheusMetrics } from 'effect/observability';
 import type { KeyValueStore } from 'effect/persistence';
 import type { SqlClient, SqlError } from 'effect/sql';
 import { WebApp } from '#/app';
 import { Identity } from '#/auth/identity';
 import { HostingError } from '#/errors';
 import type { Renderer } from '#/html/renderer';
-import { Security } from '#/http/security';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -23,10 +22,7 @@ interface Typed extends Struct.Lambda {
 type Shared = Renderer | HttpClient.HttpClient | Layer.Success<typeof webCrypto> | Identity | Layer.Success<typeof Identity.requireSignedInLayer | typeof Identity.requireAllowedLayer>;
 type Options<ReadinessErr = never> = {
     readonly development?: boolean;
-    readonly security?: Parameters<typeof Security.headers>[0] | false;
-    readonly cors?: Parameters<typeof HttpRouter.cors>[0];
-    readonly otlpProxy?: NonNullable<Parameters<typeof OtlpProxy.layerFromConfig>[0]>;
-    readonly prometheus?: NonNullable<Parameters<typeof PrometheusMetrics.layerHttp>[0]>;
+    readonly responses?: ResponsePolicy;
     readonly readiness?: Effect.Effect<void, ReadinessErr>;
     readonly renderer?: Parameters<typeof Renderer.fromFetcher>[1];
     readonly assetsRoot?: string;
@@ -52,7 +48,7 @@ const webCrypto = Layer.mergeAll(Digest.layerWebCrypto, Mac.layerWebCrypto, Sign
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class BackgroundTasks extends Context.Service<BackgroundTasks, { readonly waitUntil: <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) => Effect.Effect<void> }>()('@rasm/web-hosting/http/mount/BackgroundTasks') {}
+class BackgroundTasks extends Context.Service<BackgroundTasks, { readonly waitUntil: <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) => Effect.Effect<void> }>()('@rasm/web-hosting/mount/BackgroundTasks') {}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -83,22 +79,13 @@ const mount = Object.assign(
             const noContent = HttpServerResponse.empty({ status: HttpStatus.fromLiteral('NoContent') });
             const serviceUnavailable = HttpServerResponse.empty({ status: HttpStatus.fromLiteral('ServiceUnavailable') });
             const probe = (options.readiness ?? Effect.void).pipe(Effect.tapError(Effect.logWarning), Effect.match({ onFailure: () => serviceUnavailable, onSuccess: () => noContent }));
-            const disabledPaths = new Set([
-                WebApp.probes.liveness,
-                WebApp.probes.readiness,
-                ...Array.fromNullishOr(options.prometheus).map(({ path = '/metrics' }) => path),
-                ...Array.fromNullishOr(options.otlpProxy).flatMap(({ signals = ['traces', 'logs', 'metrics'], prefix = '' }) => signals.map((signal) => HttpRouter.prefixPath(`/v1/${signal}`, prefix))),
-            ]);
+            const probes: ReadonlySet<string> = new Set(Record.values(WebApp.probes));
             const hosted = Layer.mergeAll(
-                Identity.routes,
                 HttpRouter.addAll([HttpRouter.route('GET', WebApp.probes.liveness, noContent), HttpRouter.route('GET', WebApp.probes.readiness, Ref.get(draining).pipe(Effect.flatMap((closing) => (closing ? Effect.succeed(serviceUnavailable) : probe))))]).pipe(Layer.provide(HttpRouter.disableLogger)),
-                options.security === false ? Layer.empty : HttpRouter.middleware(Security.headers(options.security), { global: true }),
-                ...Array.fromNullishOr(options.cors).map((cors) => HttpRouter.cors(cors)),
-                ...Array.fromNullishOr(options.otlpProxy).map((proxy) => OtlpProxy.layerFromConfig(proxy)),
-                ...Array.fromNullishOr(options.prometheus).map((metrics) => PrometheusMetrics.layerHttp(metrics)),
+                HttpRouter.middleware((options.responses ?? ResponsePolicy.make({})).middleware(), { global: true }),
                 Layer.effect(
                     HttpMiddleware.TracerDisabledWhen,
-                    HttpMiddleware.TracerDisabledWhen.useSync((existing) => (request: HttpServerRequest.HttpServerRequest) => existing(request) || Option.exists(HttpServerRequest.toURL(request), ({ pathname }) => disabledPaths.has(pathname))),
+                    HttpMiddleware.TracerDisabledWhen.useSync((existing) => (request: HttpServerRequest.HttpServerRequest) => existing(request) || Option.exists(HttpServerRequest.toURL(request), ({ pathname }) => probes.has(pathname))),
                 ),
             );
             return {
@@ -134,7 +121,7 @@ const mount = Object.assign(
                             ),
                         );
                         const provided = authServices.pipe(Layer.provideMerge(Layer.merge(services, webCrypto)));
-                        return hosted.pipe(Layer.merge(routes(bound)), HttpRouter.provideRequest(provided), Layer.provide(provided), Layer.provide(router));
+                        return hosted.pipe(Layer.merge(Array.isReadonlyArrayNonEmpty(app.access.allowedEmails) ? Identity.routes : Layer.empty), Layer.merge(routes(bound)), HttpRouter.provideRequest(provided), Layer.provide(provided), Layer.provide(router));
                     }),
                 ),
             };

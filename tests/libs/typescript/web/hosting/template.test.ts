@@ -1,7 +1,7 @@
 import { assert, it } from '@effect/vitest';
+import { ResponsePolicy } from '@rasm/http/policy/response';
 import { assertValidHtml } from '@rasm/testing/html-validate';
 import { Renderer } from '@rasm/web-hosting/html/renderer';
-import { Security } from '@rasm/web-hosting/http/security';
 import { Array, Effect, Option, pipe, Record, Schema, String } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { HttpEffect, HttpServerResponse } from 'effect/http';
@@ -92,8 +92,7 @@ it.effect(
     Effect.fnUntraced(function* () {
         const adversarial = { title: `Sheet ${NONCE_PLACEHOLDER}`, sheet: `User text ${NONCE_PLACEHOLDER}` };
         const { headers, html } = yield* renderPage(adversarial, {
-            csp: Security.csp.merge({ 'script-src': ["'self'"], 'style-src': ["'self'"], 'style-src-attr': ["'unsafe-inline'"], 'connect-src': ["'self'"] }, { 'connect-src': ['https://bucket.example'] }),
-            styleNonce: true,
+            responses: ResponsePolicy.make({ contentSecurity: ResponsePolicy.mergeContentSecurity({ 'script-src': ["'self'"], 'style-src': ["'self'"], 'style-src-attr': ["'unsafe-inline'"], 'connect-src': ["'self'"] }, { 'connect-src': ['https://bucket.example'] }), nonceStyles: true }),
         });
         const policy = yield* Effect.fromNullishOr(headers.get('content-security-policy'));
         const nonce = yield* String.match(/'nonce-(?<nonce>[^']+)'/u)(policy).pipe(Option.flatMap(Array.get(1)), Effect.fromOption);

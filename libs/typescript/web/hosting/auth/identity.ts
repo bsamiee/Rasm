@@ -1,13 +1,16 @@
+import { HttpSecurityError } from '@rasm/http/errors';
+import { Egress } from '@rasm/http/policy/egress';
+import { OriginPolicy } from '@rasm/http/policy/origin';
+import { ResponsePolicy } from '@rasm/http/policy/response';
 import { Array, type Cause, Config, Context, Duration, Effect, Function, Layer, Match, Number, Option, Record, Schema, SchemaGetter, SchemaTransformation, String, Struct } from 'effect';
 import { Signature } from 'effect/crypto';
-import { FetchHttpClient, Headers, HttpClient, HttpEffect, HttpRouter, HttpServerRequest, HttpServerResponse, HttpStatus } from 'effect/http';
+import { Headers, HttpClient, HttpEffect, HttpRouter, HttpServerRequest, HttpServerResponse, HttpStatus } from 'effect/http';
 import { HttpApiError } from 'effect/http-api';
 import { Jwks, type JoseError, Jwt } from 'effect/jose';
 import { Head } from 'effect/ui';
 import { Html, HtmlHead, HtmlServer } from 'effect/ui/html';
 import { Session } from '#/auth/session';
 import { HostingError } from '#/errors';
-import { Security } from '#/http/security';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -21,6 +24,7 @@ const variables = { provider: 'ACCESS', allowed: 'ALLOWED' } as const;
 const LOCAL_ORIGIN = 'https://local.invalid';
 const SCHEME_PREFIX = /^[a-z][a-z\d+.-]*:/iu;
 const UNSAFE_PATH_CHAR = /[\\\p{Cc}]/u;
+const origins = OriginPolicy.make({});
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -61,7 +65,7 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
         const htmlResponse = (status?: number) =>
             HtmlServer.renderToHtml(SignInPage, { addresses }).pipe(
                 Effect.map((rendered) =>
-                    Security.noStore(
+                    ResponsePolicy.noStore(
                         HttpServerResponse.text(HtmlServer.document('<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><!--app-html--></body></html>', rendered), {
                             contentType: 'text/html; charset=utf-8',
                             status,
@@ -70,7 +74,7 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
                 ),
             );
         const signInPost = Effect.gen(function* () {
-            yield* Security.crossOriginProtection();
+            yield* origins.crossOrigin();
             const { email } = yield* HttpServerRequest.schemaBodyUrlParams(SignInForm);
             const encoded = yield* Effect.orDie(Schema.encodeEffect(UserJson)({ id: email, email: Option.some(email), name: Option.none() }));
             return HttpServerResponse.setCookieUnsafe(yield* redirectBack, DEVELOPMENT_COOKIE, encoded, { path: '/', httpOnly: true, sameSite: 'lax' });
@@ -91,7 +95,7 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
                                           Session.paths.signOut,
                                           guardSignOut.pipe(
                                               Effect.andThen(redirectBack),
-                                              Effect.map((response) => Security.clearSiteData(HttpServerResponse.expireCookieUnsafe(response, DEVELOPMENT_COOKIE, { path: '/' }))),
+                                              Effect.map((response) => ResponsePolicy.clearSiteData(HttpServerResponse.expireCookieUnsafe(response, DEVELOPMENT_COOKIE, { path: '/' }))),
                                           ),
                                       ),
                                   ),
@@ -103,7 +107,7 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
                 Provider.match(provider, {
                     CloudflareAccess: Effect.fnUntraced(function* ({ teamDomain, audience }) {
                         const [client, signature] = yield* Effect.all([HttpClient.HttpClient, Signature.Signature]);
-                        const jwks = yield* Jwks.makeRemote({ url: new URL(CLOUDFLARE.certs, teamDomain).href }).pipe(Effect.provideService(HttpClient.HttpClient, HttpClient.transformResponse(client, Effect.provideService(FetchHttpClient.RequestInit, { redirect: 'manual' }))));
+                        const jwks = yield* Jwks.makeRemote({ url: new URL(CLOUDFLARE.certs, teamDomain).href }).pipe(Effect.provideService(HttpClient.HttpClient, Egress.make({ hosts: [teamDomain.hostname] }).client(client)));
                         const verified = Effect.gen(function* () {
                             const { headers, cookies } = yield* HttpServerRequest.HttpServerRequest;
                             const token = yield* Option.firstSomeOf([Headers.get(headers, CLOUDFLARE.header), Record.get(cookies, CLOUDFLARE.cookie)]).pipe(Option.filter(Function.flow(String.length, Number.isLessThanOrEqualTo(CLOUDFLARE.maxTokenLength))), Effect.fromOption);
@@ -122,7 +126,10 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
                     Effect.map(({ read: provided, logout, redactedHeaders }) => ({
                         read: resolveUser(provided),
                         routes: Layer.mergeAll(
-                            HttpRouter.addAll([HttpRouter.route('GET', Session.paths.signIn, redirectBack), ...(['GET', 'POST'] as const).map((method) => HttpRouter.route(method, Session.paths.signOut, Effect.as(guardSignOut, Security.clearSiteData(Security.noStore(HttpServerResponse.redirect(logout))))))]),
+                            HttpRouter.addAll([
+                                HttpRouter.route('GET', Session.paths.signIn, redirectBack),
+                                ...(['GET', 'POST'] as const).map((method) => HttpRouter.route(method, Session.paths.signOut, Effect.as(guardSignOut, ResponsePolicy.clearSiteData(ResponsePolicy.noStore(HttpServerResponse.redirect(logout)))))),
+                            ]),
                             Layer.effect(
                                 Headers.CurrentRedactedNames,
                                 Headers.CurrentRedactedNames.useSync((existing) => Array.dedupe([...existing, ...redactedHeaders])),
@@ -170,11 +177,15 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
 
     static readonly #middleware = <E extends HttpApiError.Unauthorized | HttpApiError.Forbidden | HttpApiError.ServiceUnavailable>(requirement: Effect.Effect<User, E, Identity | HttpServerRequest.HttpServerRequest>) =>
         Identity.useSync((identity) => {
-            const resolve = Security.crossOriginProtection().pipe(Effect.andThen(requirement), Effect.provideService(Identity, identity));
+            const resolve = origins.crossOrigin().pipe(
+                Effect.catchTag('HttpSecurityError', () => HttpApiError.Forbidden.make()),
+                Effect.andThen(requirement),
+                Effect.provideService(Identity, identity),
+            );
             return <A, E2, R>(effect: Effect.Effect<A, E2, R>) =>
                 effect.pipe(
                     Effect.provideServiceEffect(Session.CurrentUser, resolve),
-                    HttpEffect.withPreResponseHandler((_, response) => Effect.succeed(Security.noStore(response))),
+                    HttpEffect.withPreResponseHandler((_, response) => Effect.succeed(ResponsePolicy.noStore(response))),
                 );
         });
     static readonly requireSignedInLayer = Layer.effect(Session.RequireSignedIn, Identity.#middleware(Identity.requireSignedIn));
@@ -194,11 +205,11 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
 
 const isAllowed = (allowed: ReadonlySet<string>, user: User): boolean => Option.exists(user.email, (value) => allowed.has(String.toLowerCase(value)));
 const nonEmpty = (value: string | undefined): Option.Option<string> => Option.filter(Option.fromUndefinedOr(value), String.isNonEmpty);
-const guardSignOut = Effect.flatMap(HttpServerRequest.HttpServerRequest, ({ method, headers }) =>
+const guardSignOut = Effect.flatMap(HttpServerRequest.HttpServerRequest, ({ method, headers, originalUrl }) =>
     Match.value({ method, site: headers['sec-fetch-site'] }).pipe(
         Match.whenOr({ method: 'GET', site: undefined }, { method: 'GET', site: 'same-origin' }, { method: 'GET', site: 'none' }, () => Effect.void),
-        Match.whenOr({ method: 'GET' }, { method: 'HEAD' }, () => HttpApiError.Forbidden.make()),
-        Match.orElse(() => Security.crossOriginProtection()),
+        Match.whenOr({ method: 'GET' }, { method: 'HEAD' }, ({ site }) => Effect.fail(HttpSecurityError.of({ _tag: 'Origin', origin: `sec-fetch-site ${site}` }, originalUrl))),
+        Match.orElse(() => origins.crossOrigin()),
     ),
 );
 const redirectBack = HttpServerRequest.schemaSearchParams(Session.ReturnTo).pipe(
@@ -210,7 +221,7 @@ const redirectBack = HttpServerRequest.schemaSearchParams(Session.ReturnTo).pipe
             Option.filter(({ origin, pathname }) => origin === LOCAL_ORIGIN && !pathname.startsWith('//')),
             Option.match({ onNone: () => '/', onSome: ({ pathname, search, hash }) => `${pathname}${search}${hash}` }),
             HttpServerResponse.redirect,
-            Security.noStore,
+            ResponsePolicy.noStore,
         ),
     ),
 );

@@ -8,7 +8,7 @@ import { HttpMiddleware, HttpRouter, HttpServerResponse, HttpStaticServer, HttpS
 import { NetAddress } from 'effect/net';
 import { WebApp } from '#/app';
 import { Renderer } from '#/html/renderer';
-import { mount } from '#/http/mount';
+import { mount } from '#/mount';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
