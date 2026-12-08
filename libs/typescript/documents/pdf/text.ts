@@ -33,10 +33,10 @@ const Bounds = Schema.TemplateLiteralParser([Schema.Finite, ' ', Schema.Finite, 
 
 class Quad extends Schema.Opaque<Quad>()(Schema.Struct({ upperLeft: Point, upperRight: Point, lowerLeft: Point, lowerRight: Point })) {
     static readonly bounds = (quad: Quad): Box => {
-        const corners = Record.values(quad);
-        const xs = corners.map(Struct.get('x'));
-        const ys = corners.map(Struct.get('y'));
-        return Box.fromBounds({ minX: Math.min(...xs), minY: Math.min(...ys), maxX: Math.max(...xs), maxY: Math.max(...ys) });
+        const corners = [quad.upperLeft, quad.upperRight, quad.lowerLeft, quad.lowerRight] as const;
+        const xs = Array.map(corners, Struct.get('x'));
+        const ys = Array.map(corners, Struct.get('y'));
+        return Box.fromBounds({ minX: Array.min(xs, Number.Order), minY: Array.min(ys, Number.Order), maxX: Array.max(xs, Number.Order), maxY: Array.max(ys, Number.Order) });
     };
     static readonly along = ({ upperLeft, lowerRight }: Quad, baseline: Point): number => ((upperLeft.x + lowerRight.x) * baseline.x + (upperLeft.y + lowerRight.y) * baseline.y) / 2;
 }
@@ -60,7 +60,7 @@ const HexNumber = Schema.String.check(Schema.isPattern(/^#?[\da-f]+$/u)).pipe(Sc
 const Positions = Schema.String.pipe(
     Schema.decodeTo(Schema.Array(Schema.FiniteFromString), {
         decode: SchemaGetter.transform((text: string) => text.split(' ').filter(String.isNonEmpty)),
-        encode: SchemaGetter.transform((values: ReadonlyArray<string>) => values.join(' ')),
+        encode: SchemaGetter.transform((values: readonly string[]) => values.join(' ')),
     }),
 );
 
@@ -90,21 +90,23 @@ const FontFields = {
     ),
 };
 
-const StextLine = Schema.Struct({
-    bbox: Bounds,
-    wmode: Schema.Literals(['0', '1']).transform(Writing.literals),
-    dir: Schema.TemplateLiteralParser([Schema.Finite, ' ', Schema.Finite]).pipe(Schema.decodeTo(Point, SchemaTransformation.transform({ decode: ([x, , y]) => Point.of(x, y), encode: ({ x, y }) => [x, ' ', y] as const }))),
-    flags: Schema.FiniteFromString,
-    children: Schema.NonEmptyArray(
-        Schema.Union([
-            Schema.Struct({ name: Schema.String, ...FontFields }),
-            Schema.Struct({
-                name: Schema.String.check(Schema.isPattern(/^(?:[\dA-F]{2})*$/u)).pipe(Schema.decodeTo(Schema.String, SchemaTransformation.transform({ decode: (hex) => new TextDecoder().decode(Uint8Array.fromHex(hex)), encode: (name) => UTF8.encode(name).toHex().toUpperCase() }))),
-                ...FontFields,
-            }).pipe(Schema.encodeKeys({ name: 'hexname' })),
-        ]),
-    ),
-});
+class StextLine extends Schema.Opaque<StextLine>()(
+    Schema.Struct({
+        bbox: Bounds,
+        wmode: Schema.Literals(['0', '1']).transform(Writing.literals),
+        dir: Schema.TemplateLiteralParser([Schema.Finite, ' ', Schema.Finite]).pipe(Schema.decodeTo(Point, SchemaTransformation.transform({ decode: ([x, , y]) => Point.of(x, y), encode: ({ x, y }) => [x, ' ', y] as const }))),
+        flags: Schema.FiniteFromString,
+        children: Schema.NonEmptyArray(
+            Schema.Union([
+                Schema.Struct({ name: Schema.String, ...FontFields }),
+                Schema.Struct({
+                    name: Schema.String.check(Schema.isPattern(/^(?:[\dA-F]{2})*$/u)).pipe(Schema.decodeTo(Schema.String, SchemaTransformation.transform({ decode: (hex) => new TextDecoder().decode(Uint8Array.fromHex(hex)), encode: (name) => UTF8.encode(name).toHex().toUpperCase() }))),
+                    ...FontFields,
+                }).pipe(Schema.encodeKeys({ name: 'hexname' })),
+            ]),
+        ),
+    }),
+) {}
 
 class Span extends Schema.Class<Span, { readonly brand: unique symbol }>('Span')({
     direction: Direction,
@@ -125,7 +127,7 @@ class Line extends Schema.Class<Line, { readonly brand: unique symbol }>('Line')
     joined: Schema.Boolean,
     spans: Schema.Array(Span),
 }) {
-    static readonly fromStext = ({ bbox, wmode, dir, flags, children }: typeof StextLine.Type, base: number | null): Line => {
+    static readonly fromStext = ({ bbox, wmode, dir, flags, children }: StextLine, base: number | null): Line => {
         const stream = Array.flatMap(children, ({ name, size, children: characters }) => Array.map(characters, (character) => ({ ...character, font: { name, size } })));
         const content = stream.some(({ bidi }) => bidi === STEXT.visual)
             ? Array.flatMap(
@@ -165,7 +167,7 @@ class Line extends Schema.Class<Line, { readonly brand: unique symbol }>('Line')
     text(): string {
         return this.spans.map((span) => span.text()).join('');
     }
-    flow(): ReadonlyArray<Character> {
+    flow(): readonly Character[] {
         return Array.dropRight(this.spans.flatMap(Struct.get('characters')), this.joined ? 1 : 0);
     }
 }
@@ -202,7 +204,7 @@ class Layout extends Schema.Class<Layout, { readonly brand: unique symbol }>('La
             .map(({ lines }) => `${lines.map((line) => `${line.flow().map(Struct.get('text')).join('')}${line.joined ? '' : '\n'}`).join('')}\n`)
             .join('');
     }
-    search(query: string | RegExp, { ignoreCase = false, ignoreDiacritics = false }: Matching = {}): ReadonlyArray<Array.NonEmptyReadonlyArray<Quad>> {
+    search(query: string | RegExp, { ignoreCase = false, ignoreDiacritics = false }: Matching = {}): readonly Array.NonEmptyReadonlyArray<Quad>[] {
         const marks = new RegExp(MARK, 'gu');
         const fold = (text: string) => (ignoreDiacritics ? text.normalize('NFD').replaceAll(marks, '') : text);
         const { source, flags } = Predicate.isRegExp(query) ? query : { source: fold(query).trim().split(SPACE).map(RegExp.escape).join(SPACE.source), flags: 'u' };
@@ -220,7 +222,7 @@ class Layout extends Schema.Class<Layout, { readonly brand: unique symbol }>('La
             );
             return Array.fromIterable(units.map(Struct.get('text')).join('').matchAll(pattern))
                 .map((match) => Array.getSomes(units.filter(({ start, end }) => start < match.index + match[0].length && end > match.index).map(Struct.get('place'))))
-                .filter(Array.isReadonlyArrayNonEmpty)
+                .filter((places) => Array.isArrayNonEmpty(places))
                 .map((places) =>
                     Array.map(
                         Array.groupWith(places, (next, head) => next.line === head.line),
@@ -277,7 +279,7 @@ const node = (element: Element): Readonly<Record<string, unknown>> => ({
     children: Array.map(Array.fromIterable(element.children), node),
 });
 
-const blocks = (nodes: ReadonlyArray<unknown>, structure: typeof Structure.Type, base: number | null): ReadonlyArray<typeof Block.Type> =>
+const blocks = (nodes: readonly unknown[], structure: typeof Structure.Type, base: number | null): readonly (typeof Block.Type)[] =>
     nodes.flatMap((encoded) =>
         Array.ensure(
             StextNode.match(Schema.decodeUnknownSync(StextNode)(encoded), {
@@ -321,7 +323,7 @@ const extract = Effect.fn('Text.extract')(function* (document: PDFDocument, inde
     });
 }, Effect.scoped);
 
-const search = (document: PDFDocument, query: string | RegExp, { pages, ...options }: Options & Matching & { readonly pages?: ReadonlyArray<number> } = {}) =>
+const search = (document: PDFDocument, query: string | RegExp, { pages, ...options }: Options & Matching & { readonly pages?: readonly number[] } = {}) =>
     Stream.fromIterable(pages ?? Document.indices(document)).pipe(
         Stream.mapEffect((index) => Effect.map(extract(document, index, Struct.omit(options, Struct.keys(Matching.fields))), (layout) => layout.search(query, Struct.pick(options, Struct.keys(Matching.fields))).map((quads) => ({ page: index, quads })))),
         Stream.flattenIterable,
