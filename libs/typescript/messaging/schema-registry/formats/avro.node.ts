@@ -1,7 +1,7 @@
+import { Buffer } from 'node:buffer';
 import { AVRO_TYPE, AvroDeserializer, type AvroSerdeConfig, AvroSerializer } from '@confluentinc/schemaregistry';
 import avro, { type ForSchemaOptions } from 'avsc';
-import { Effect, Option, Schema, SchemaGetter, SchemaIssue } from 'effect';
-import { toBuffers } from '#/formats/buffers.node';
+import { Effect, identity, Match, Option, Predicate, Record, Schema, SchemaGetter, SchemaIssue } from 'effect';
 import { ConfluentSerde } from '#/formats/serde';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -9,6 +9,17 @@ import { ConfluentSerde } from '#/formats/serde';
 type AvroSchemaInput = Parameters<typeof avro.Type.forSchema>[0];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const toBuffers = (value: unknown): unknown =>
+    Match.value(value).pipe(
+        Match.when(Predicate.isUint8Array, (bytes) => Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)),
+        Match.when(Array.isArray, (items) => items.map(toBuffers)),
+        Match.when(
+            (record: unknown): record is Record.ReadonlyRecord<string, unknown> => Predicate.isObject(record) && Object.getPrototypeOf(record) === Object.prototype,
+            (record) => Record.map(record, toBuffers),
+        ),
+        Match.orElse(identity),
+    );
 
 const toSchemaInfo = (input: AvroSchemaInput, options: ConfluentSerde = {}) => ConfluentSerde.toSchemaInfo(AVRO_TYPE)(input, options);
 

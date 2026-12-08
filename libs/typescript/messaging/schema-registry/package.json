@@ -23,7 +23,7 @@
         "./client": "./client.ts",
         "./formats/json": "./formats/json.ts",
         "./formats/protobuf": "./formats/protobuf.ts",
-        "./formats/avro": "./formats/avro.ts",
+        "./formats/avro.node": "./formats/avro.node.ts",
         "./rules": "./rules.ts",
         "./package.json": "./package.json"
     },
@@ -37,7 +37,7 @@
             "./client": "./dist/client.js",
             "./formats/json": "./dist/formats/json.js",
             "./formats/protobuf": "./dist/formats/protobuf.js",
-            "./formats/avro": "./dist/formats/avro.js",
+            "./formats/avro.node": "./dist/formats/avro.node.js",
             "./rules": "./dist/rules.js",
             "./package.json": "./package.json"
         },

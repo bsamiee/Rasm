@@ -1,6 +1,6 @@
 import { type Client, SchemaRegistryClient } from '@confluentinc/schemaregistry';
 import { Config, Context, Duration, Effect, Layer, Schema, SchemaGetter } from 'effect';
-import { FetchHttpClient, HttpBody, HttpClient, HttpClientRequest, HttpServerResponse } from 'effect/http';
+import { HttpBody, HttpClient, HttpClientRequest, HttpServerResponse } from 'effect/http';
 import { SchemaRegistryError } from '#/errors';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -77,7 +77,7 @@ class SchemaRegistry extends Context.Service<SchemaRegistry>()('@rasm/schema-reg
 }) {
     static readonly layer = (config: RegistryConfig) => Layer.effect(SchemaRegistry, SchemaRegistry.make(config));
     static readonly layerConfig = (config: Config.Wrap<RegistryConfig>) => Layer.effect(SchemaRegistry, Config.unwrap(config).pipe(Effect.flatMap(SchemaRegistry.make)));
-    static readonly layerMock = Layer.provide(SchemaRegistry.layer({ baseURLs: ['mock://'] }), FetchHttpClient.layer);
+    static readonly layerMock = SchemaRegistry.layer({ baseURLs: ['mock://'] });
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------
