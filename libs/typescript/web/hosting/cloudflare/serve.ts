@@ -35,7 +35,7 @@ const serve = Function.flow(
                                 decode(RuntimeBinding.bucket, variable),
                                 Effect.promise(() => import('@rasm/object-storage/storage')).pipe(
                                     Effect.flatMap(({ ObjectStorage }) => ObjectStorage.awsEnvConfig),
-                                    Effect.when(Effect.map(Config.option(Config.NonEmptyString('AWS_ENDPOINT_URL_S3')), Option.isSome)),
+                                    Effect.when(Config.NonEmptyString('AWS_ENDPOINT_URL_S3').pipe(Config.option, Config.map(Option.isSome))),
                                     Effect.map(Option.getOrUndefined),
                                 ),
                                 Effect.promise(() => import('@rasm/object-storage/r2')),
