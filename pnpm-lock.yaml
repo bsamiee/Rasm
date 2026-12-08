@@ -688,6 +688,7 @@ patchedDependencies:
   colorjs.io@0.7.1: af0a87fd03751c1baa6de18f630f0dcb23cfed884fe01dd2bff58b5f1ad5c8f9
   culori@4.0.2: 74ea287b757e8cd37431bba7d48476bda390097e764aea23570fc0a7970f62c4
   effect@4.2.1: a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2
+  jscolorengine@1.7.3: 7b6c66397e6d20e4906079626a1445c96326b7e54e5a3931adc4838e6764d9fc
   spectral.js@3.0.0: 01bfc3fa333f7e3016588bd3847bcffb96725d36597cf3ec72db84da657844ea
 
 importers:
@@ -1590,7 +1591,7 @@ importers:
         version: 4.0.2(patch_hash=74ea287b757e8cd37431bba7d48476bda390097e764aea23570fc0a7970f62c4)
       jscolorengine:
         specifier: 'catalog:'
-        version: 1.7.3
+        version: 1.7.3(patch_hash=7b6c66397e6d20e4906079626a1445c96326b7e54e5a3931adc4838e6764d9fc)
       spectral.js:
         specifier: 'catalog:'
         version: 3.0.0(patch_hash=01bfc3fa333f7e3016588bd3847bcffb96725d36597cf3ec72db84da657844ea)
@@ -17271,7 +17272,7 @@ snapshots:
     dependencies:
       argparse: 3.0.4
 
-  jscolorengine@1.7.3: {}
+  jscolorengine@1.7.3(patch_hash=7b6c66397e6d20e4906079626a1445c96326b7e54e5a3931adc4838e6764d9fc): {}
 
   jsesc@3.1.0: {}
 

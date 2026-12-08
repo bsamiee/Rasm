@@ -7,7 +7,7 @@ import { Palette } from '@rasm/color/palette';
 import { ColorScheme } from '@rasm/color/scheme';
 import conformance from 'color-space/conformance.json' with { type: 'json' };
 import { spaces } from 'colorjs.io/fn';
-import { Array, Effect, Option, Order, Result, Schema } from 'effect';
+import { Array, Effect, Order, Result, Schema } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -262,27 +262,25 @@ describe('@rasm/color', () => {
     it.effect(
         'synthesizes, decodes, and extracts ICC v2.4 Display P3 profiles, runs device/buffer/soft-proof transforms, and mixes pigments via Kubelka-Munk',
         Effect.fnUntraced(function* () {
-            const synthesized = yield* Effect.fromResult(IccProfile.synthesize('p3', { description: 'Display P3' }));
-            assert.isTrue(Option.isSome(synthesized.bytes));
-            const bytes = Option.getOrThrow(synthesized.bytes);
+            const synthesized = yield* Effect.fromResult(IccProfile.synthesize(spaces.P3, { description: 'Display P3' }));
+            const { bytes } = yield* Schema.decodeUnknownEffect(IccProfile.fields.source.cases.Bytes)(synthesized.source);
             const headerView = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
             assert.strictEqual(headerView.getUint32(8, false), 0x02_40_00_00);
             assert.strictEqual(headerView.getUint32(36, false), 0x61_63_73_70);
 
             const decoded = yield* Effect.fromResult(IccProfile.decode(bytes));
-            assert.strictEqual(decoded.name, 'Display P3');
-            assert.strictEqual(decoded.versionMajor, 2);
-            assert.strictEqual(decoded.colorSpace, 'RGB');
-            assert.strictEqual(decoded.pcs, 'XYZ');
-            assert.strictEqual(decoded.channels, 3);
+            assert.strictEqual(decoded.description, 'Display P3');
+            assert.strictEqual(decoded.version.major, 2);
+            assert.deepStrictEqual(decoded.header, { profileClass: 'mntr', dataSpace: 'RGB', pcs: 'XYZ' });
 
             const paddedContainer = new Uint8Array(16 + bytes.byteLength);
             paddedContainer.set(bytes, 16);
             const extracted = yield* Effect.fromResult(IccProfile.extract(paddedContainer));
-            assert.strictEqual(extracted.name, 'Display P3');
+            assert.strictEqual(extracted.description, 'Display P3');
 
             const srgb = yield* Effect.fromResult(IccProfile.builtin('*sRGB'));
             const p3ToSrgb = yield* Effect.fromResult(IccTransform.create([extracted, srgb], { intent: 'relative', BPC: true, buildLut: true }));
+            assert.strictEqual(p3ToSrgb.inputChannels, 3);
 
             const srgbRedInP3 = [0.91748756, 0.20028681, 0.13856059];
             const converted = yield* Effect.fromResult(p3ToSrgb.convertColor(srgbRedInP3));

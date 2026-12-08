@@ -1,127 +1,141 @@
-import colorSpace, { type SpaceName } from 'color-space';
+import colorSpace from 'color-space';
 import { type IccOptions, profile } from 'color-space/icc';
-import { Function, Option, Predicate, Result, Schema } from 'effect';
+import { ColorSpace, RGBColorSpace, spaces } from 'colorjs.io/fn';
+import { Array, Function, Option, Order, Predicate, Record, Result, Schema, Struct, pipe } from 'effect';
 import jsColorEngine from 'jscolorengine';
+import { embeddedContainerType, extractEmbeddedProfile, findProfileInBytes } from 'jscolorengine/src/embeddedProfile.js';
+import { Color } from '#/color';
 import { ColorError } from '#/errors';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const LEVELS = [0, 0.5, 1] as const;
+
+const LATTICE = Array.flatMap(LEVELS, (red) => Array.flatMap(LEVELS, (green) => Array.map(LEVELS, (blue) => [red, green, blue] as const)));
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+const Space = Schema.Literals(['XYZ', 'LAB', 'LUV', 'YCBR', 'YXY', 'RGB', 'GRAY', 'HSV', 'HLS', 'CMYK', 'CMY', '2CLR', '3CLR', '4CLR', '5CLR', '6CLR', '7CLR', '8CLR', '9CLR', 'ACLR', 'BCLR', 'CCLR', 'DCLR', 'ECLR', 'FCLR']);
+
+const Source = Schema.TaggedUnion({ Builtin: { name: Schema.String }, Bytes: { bytes: Schema.Uint8Array } });
+
 class IccProfile extends Schema.Class<IccProfile, { readonly brand: unique symbol }>('IccProfile')({
-    name: Schema.String,
+    source: Source,
     description: Schema.String,
-    version: Schema.String,
-    versionMajor: Schema.Int,
-    profileClass: Schema.String,
-    colorSpace: Schema.String,
-    pcs: Schema.String,
-    inputChannels: Schema.Int,
-    channels: Schema.Int,
-    sizeBytes: Schema.Int,
-    fingerprint: Schema.String,
-    virtualName: Schema.OptionFromUndefinedOr(Schema.String),
-    bytes: Schema.OptionFromUndefinedOr(Schema.Uint8Array),
+    version: Schema.SemVerFromString,
+    header: Schema.Union([Schema.Struct({ profileClass: Schema.Literal('link'), dataSpace: Space, pcs: Space }), Schema.Struct({ profileClass: Schema.Literals(['scnr', 'mntr', 'prtr', 'spac', 'abst', 'nmcl']), dataSpace: Space, pcs: Space.pick(['XYZ', 'LAB']) })]),
+    fingerprint: Schema.OptionFromUndefinedOr(Schema.String),
+    space: Schema.OptionFromUndefinedOr(Color.fields.space),
 }) {
     // --- [CONSTRUCTORS]
 
-    static readonly decode = (bytes: Uint8Array, subject = 'icc-profile') =>
-        Result.map(
-            load(subject, (engine) => engine.loadBinary(bytes, null, false)),
-            (engine) => described(engine, Option.some(bytes)),
+    static readonly decode = (bytes: Uint8Array) => described(Source.cases.Bytes.make({ bytes: bytes.slice() }));
+
+    static readonly extract = (container: Uint8Array) =>
+        Option.fromNullOr(extractEmbeddedProfile(container)).pipe(
+            Option.orElse(() => Option.liftPredicate(container, (bytes) => embeddedContainerType(bytes) === false).pipe(Option.flatMapNullishOr(findProfileInBytes))),
+            Option.match({ onNone: () => Result.fail(ColorError.of({ _tag: 'Profile' }, 'container')()), onSome: IccProfile.decode }),
         );
 
-    static readonly extract = (container: Uint8Array, subject = 'embedded-icc') => {
-        const captured: Uint8Array[] = [];
-        return Result.flatMap(
-            load(subject, (engine) => {
-                Option.liftPredicate(Reflect.get(jsColorEngine.Profile.prototype, 'decodeFile'), Predicate.isFunction).pipe(
-                    Option.match({
-                        onNone: Function.constVoid,
-                        onSome: (decodeFile) => {
-                            Reflect.set(engine, 'decodeFile', (binary: Uint8Array) => {
-                                captured.push(binary);
-                                return Reflect.apply(decodeFile, engine, [binary]) === true;
-                            });
-                        },
-                    }),
-                );
-                engine.loadBinary(container, null, true);
+    static readonly builtin = (name: jsColorEngine.VirtualProfileName) => described(Source.cases.Builtin.make({ name }));
+
+    static readonly synthesize = (space: ColorSpace | Parameters<typeof profile>[0], options?: Omit<IccOptions, 'xyz'>) =>
+        Result.flatMap(
+            Result.try({
+                try: () => {
+                    const { device, xyz } =
+                        space instanceof ColorSpace
+                            ? {
+                                  device: {
+                                      name: space.id,
+                                      range: Record.values(space.coords).map(({ range, refRange }) => range ?? refRange ?? ([Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY] as const)),
+                                      xyz: (...coords: [number, number, number]) =>
+                                          Color.of(space, coords)
+                                              .to(spaces.XYZ_D65)
+                                              .coords.map((value) => (value ?? Number.NaN) * 100),
+                                  },
+                                  xyz: {
+                                      ...colorSpace.xyz,
+                                      [space.id]: (x: number, y: number, z: number) =>
+                                          Color.of(spaces.XYZ_D65, [x / 100, y / 100, z / 100])
+                                              .to(space)
+                                              .coords.map((coord) => coord ?? Number.NaN),
+                                  },
+                              }
+                            : { device: space, xyz: colorSpace.xyz };
+                    return profile(device, { description: space.name, ...options, xyz });
+                },
+                catch: ColorError.of({ _tag: 'Profile' }, space.name),
             }),
-            (engine) =>
-                Option.fromUndefinedOr(captured.at(-1)).pipe(
-                    Option.filter((bytes) => engine.sizeBytes > 0 && bytes.byteLength >= engine.sizeBytes),
-                    Result.fromOption(() => ColorError.of({ _tag: 'Profile' }, subject)()),
-                    Result.map((bytes) => described(engine, Option.some(bytes.subarray(0, engine.sizeBytes)))),
-                ),
+            IccProfile.decode,
         );
-    };
-
-    static readonly builtin = (name: jsColorEngine.VirtualProfileName) =>
-        Result.map(
-            load(name, (engine) => engine.loadVirtualProfile(name)),
-            (engine) => described(engine, Option.none()),
-        );
-
-    static readonly synthesize = (name: SpaceName, options?: IccOptions) => Result.flatMap(Result.try({ try: () => profile(colorSpace[name], options), catch: ColorError.of({ _tag: 'Profile' }, name) }), (bytes) => IccProfile.decode(bytes, options?.description ?? name));
 
     // --- [OPERATIONS]
 
     engine() {
-        return Option.match(Option.fromUndefinedOr(ENGINES.get(this)), {
-            onSome: Result.succeed,
-            onNone: () =>
-                Result.map(
-                    load(this.name, (engine) => Option.match(this.bytes, { onSome: (bytes) => engine.loadBinary(bytes, null, false), onNone: () => Option.map(this.virtualName, (name) => engine.loadVirtualProfile(name)) })),
-                    (engine) => {
-                        ENGINES.set(this, engine);
-                        return engine;
-                    },
-                ),
-        });
+        return load(this.source);
     }
 }
 
+const Facts = Schema.Struct(Struct.pick(IccProfile.fields, ['header', 'version']));
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const ENGINES = new WeakMap<IccProfile, jsColorEngine.Profile>();
+const load = Function.memoize((source: IccProfile['source']) =>
+    Result.try({
+        try: () => new jsColorEngine.Profile(Source.match(source, { Builtin: ({ name }) => name, Bytes: ({ bytes }) => bytes })),
+        catch: ColorError.of({ _tag: 'Profile' }, source._tag),
+    }).pipe(
+        Result.filterOrFail(
+            ({ loaded }) => loaded,
+            ({ lastError }) => ColorError.of({ _tag: 'Profile' }, source._tag)(lastError),
+        ),
+    ),
+);
 
-const load = (subject: string, setup: (engine: jsColorEngine.Profile) => unknown) =>
-    Result.flatMap(
-        Result.try({
-            try: () => {
-                const engine = new jsColorEngine.Profile();
-                setup(engine);
-                return engine;
-            },
-            catch: ColorError.of({ _tag: 'Profile' }, subject),
-        }),
-        (engine) =>
-            Result.liftPredicate(
-                engine,
-                ({ loaded, loadError, lastError }) => loaded && !loadError && lastError.err === 0,
-                ({ lastError }) => ColorError.of({ _tag: 'Profile' }, subject)(lastError),
+const described = (source: IccProfile['source']) =>
+    Result.gen(function* () {
+        const engine = yield* load(source);
+        const { header, version } = yield* Schema.decodeUnknownResult(Facts)({
+            header: { profileClass: engine.header.pClass, dataSpace: engine.colorSpace, pcs: engine.pcs },
+            version: Predicate.isString(engine.header.version) ? engine.header.version : `${engine.version}.0.0`,
+        }).pipe(Result.mapError(ColorError.of({ _tag: 'Profile' }, engine.name)));
+        const measured = yield* Result.transposeMapOption(
+            Option.liftPredicate(header, ({ profileClass, dataSpace }) => profileClass !== 'link' && dataSpace === 'RGB'),
+            () =>
+                Result.try({
+                    try: () => {
+                        const probe = new jsColorEngine.Transform({ dataFormat: 'objectFloat', roundOutput: false });
+                        probe.create(engine, '*LabD50', jsColorEngine.eIntent.relative);
+                        return Array.map(LATTICE, (rgb) => [rgb, probe.transform<jsColorEngine.LabColor>(jsColorEngine.color.RGBf(...rgb))] as const);
+                    },
+                    catch: ColorError.of({ _tag: 'Profile' }, engine.name),
+                }),
+        );
+        return IccProfile.make({
+            source,
+            description: engine.name,
+            version,
+            header,
+            fingerprint: Option.liftPredicate(engine.profileFingerprint, Predicate.isString),
+            space: Option.flatMap(measured, (samples) =>
+                pipe(
+                    Record.values(spaces).filter((space) => space instanceof RGBColorSpace),
+                    Array.map((space) => ({
+                        space,
+                        error: Array.max(
+                            Array.map(samples, ([rgb, { L, a, b }]) => Color.of(space, rgb).deltaE(Color.of(spaces.Lab, [L, a, b]))),
+                            Order.Number,
+                        ),
+                    })),
+                    Array.sortWith(({ error }) => error, Order.Number),
+                    Array.head,
+                    Option.filter(({ error }) => error < 1),
+                    Option.map(({ space }) => space),
+                ),
             ),
-    );
-
-const described = (engine: jsColorEngine.Profile, bytes: Option.Option<Uint8Array>): IccProfile => {
-    const versionMajor = Number.isInteger(engine.version) ? engine.version : 2;
-    const made = IccProfile.make({
-        name: engine.name,
-        description: engine.description,
-        version: Predicate.isString(engine.header.version) ? engine.header.version : `${versionMajor}.0.0`,
-        versionMajor,
-        profileClass: (engine.header.pClass ?? '').trim(),
-        colorSpace: engine.colorSpace.trim(),
-        pcs: Predicate.isString(engine.pcs) ? engine.pcs.trim() : '',
-        inputChannels: Option.getOrElse(Schema.decodeUnknownOption(Schema.Int)(Reflect.get(engine, 'deviceLinkInputChannels')), () => engine.outputChannels),
-        channels: engine.outputChannels,
-        sizeBytes: engine.sizeBytes,
-        fingerprint: Predicate.isString(engine.profileFingerprint) ? engine.profileFingerprint : '',
-        virtualName: Option.liftPredicate(engine.virtualName, Predicate.isString),
-        bytes: Option.map(bytes, (value) => new Uint8Array(value)),
+        });
     });
-    ENGINES.set(made, engine);
-    return made;
-};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

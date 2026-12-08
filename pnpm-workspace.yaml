@@ -28,6 +28,7 @@ patchedDependencies:
     colorjs.io@0.7.1: .config/patches/colorjs.io@0.7.1.patch # `ColorSpace` `hueId` and `hueIndex` getters, until the package's `ColorSpace.d.ts` declares the getters its source defines
     culori@4.0.2: .config/patches/culori@4.0.2.patch # Natural spline through three values, W3C hard-light and overlay, and CVD severity interpolated between adjacent Machado matrices, until a release ships the solver subtracting both end values from its one interior row, upstream commit 435a1fc2c, and upstream pull request 274
     effect@4.2.1: .config/patches/effect@4.2.1.patch # Single-pass NDJSON framing with pre-concatenation overflow check and blocked `./chat/internal/*` export
+    jscolorengine@1.7.3: .config/patches/jscolorengine@1.7.3.patch # TypeScript declarations for `src/embeddedProfile.js`, the container reader `Profile.loadBinary` runs, until the package declares the module beside `main.d.ts`
     spectral.js@3.0.0: .config/patches/spectral.js@3.0.0.patch # TypeScript declarations and `Color#inGamut` epsilon object forwarding for Kubelka-Munk pigment mixing
 
 # --- [CATALOG] --------------------------------------------------------------------------

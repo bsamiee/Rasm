@@ -1,0 +1,42 @@
+diff --git a/src/embeddedProfile.d.ts b/src/embeddedProfile.d.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..fdc1be2ddb27ef86c50980a11139d7e63ef165b9
+--- /dev/null
++++ b/src/embeddedProfile.d.ts
+@@ -0,0 +1,36 @@
++/**
++ * Type definitions for the embedded-profile reader `Profile.loadBinary`
++ * runs when `searchForProfile` is true. Each function reads untrusted bytes
++ * and returns null or false in place of throwing.
++ */
++
++declare namespace embeddedProfile {
++
++    /**
++     * The profile a JPEG, PNG or TIFF file holds, reassembled from APP2
++     * segments, read from tag 34675, or inflated from the iCCP chunk.
++     * @returns null if the container is not recognised or carries no
++     *   complete profile
++     */
++    function extractEmbeddedProfile(bytes: Uint8Array): Uint8Array | null;
++
++    /**
++     * Tells "not an image read here" from "an image with no profile".
++     * @returns the container the bytes start like, or false
++     */
++    function embeddedContainerType(bytes: Uint8Array): 'JPEG' | 'PNG' | 'TIFF' | false;
++
++    /**
++     * For bytes that are not one of the containers above: the profile itself,
++     * or one held whole and uncompressed inside them (a PSD or a WebP).
++     */
++    function findProfileInBytes(bytes: Uint8Array): Uint8Array | null;
++
++    /**
++     * Decompress the zlib stream from `start` to one past `end`.
++     * @returns null if the stream is damaged, truncated or over `maxOutput`
++     */
++    function inflateZlib(bytes: Uint8Array, start: number, end: number, maxOutput: number): Uint8Array | null;
++}
++
++export = embeddedProfile;
