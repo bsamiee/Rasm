@@ -2,15 +2,13 @@ import { Icon } from '@rasm/web-ui/display/icon';
 import { Viewport } from '@rasm/web-ui/interaction/viewport';
 import { Messages } from '@rasm/web-ui/messages';
 import { Dialog } from '@rasm/web-ui/overlay/dialog';
-import { Array, Match, Number, Record, Schema } from 'effect';
-import { UiSchema } from 'effect/ui';
-import { Html, HtmlKeyboard } from 'effect/ui/html';
+import { Array, Number, Record, Schema } from 'effect';
+import { Component, UiSchema } from 'effect/ui';
+import { Html, HtmlCommand, HtmlKeyboard } from 'effect/ui/html';
 import { ArrowUpRight, ChevronLeft, ChevronRight, Maximize, Minus, Plus } from 'lucide';
 import { Picture } from '#/view/picture';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
-
-const undetermined = new Intl.Locale('und');
 
 const zoom = Viewport.Options.make({ step: Math.exp(0.3), wheel: 0.01, bounds: { minimum: 1, maximum: 4 }, keys: true });
 
@@ -30,13 +28,15 @@ const messages = Messages.make(
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Transition = Schema.Literals(['lightbox-open', 'lightbox-close', 'lightbox-next', 'lightbox-previous']);
-
 const changes = { Closed: {}, Moved: { index: Schema.Int } };
 
 const Events = UiSchema.TaggedEnum(changes);
 
-const Message = UiSchema.TaggedEnum({ ...changes, Transitioned: { transition: Transition } });
+const Message = UiSchema.TaggedEnum({ ...changes, Hidden: {} });
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+const Stage = Html.ref('MediaLightboxStage', 'div');
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -49,24 +49,18 @@ const Lightbox = Html.component({
     reads: { locale: { provider: Messages.Locale, optional: true } },
 }).make({
     init: () => null,
-    onPropsChange: (props, previous) =>
-        Match.value({ toggled: props.open !== previous.open, open: props.open, step: Math.sign(props.index - previous.index) }).pipe(
-            Match.when({ toggled: true, open: true }, () => Message.Transitioned({ transition: 'lightbox-open' })),
-            Match.when({ toggled: true }, () => Message.Transitioned({ transition: 'lightbox-close' })),
-            Match.when({ open: true, step: 1 }, () => Message.Transitioned({ transition: 'lightbox-next' })),
-            Match.when({ open: true, step: -1 }, () => Message.Transitioned({ transition: 'lightbox-previous' })),
-            Match.orElse(() => undefined),
-        ),
     update: {
-        Closed: ($) => $.set($.model).emit(Events.Closed()),
-        Moved: ($, { index }) => $.set($.model).emit(Events.Moved({ index })),
-        Transitioned: ($, { transition }) => $.set($.model).viewTransition([transition]),
+        Closed: ($, event) => $.emit(event),
+        Moved: ($, event) =>
+            $.emit(event)
+                .viewTransition([event.index > $.props.index ? 'lightbox-next' : 'lightbox-previous'])
+                .run(HtmlCommand.focus(Stage, () => Component.noop)),
+        Hidden: ($) => $.viewTransition(),
     },
     view: (h) => {
         const { items, index, open, label } = h.props;
-        const locale = h.reads.locale ?? undetermined;
-        const text = messages(locale);
-        const { position } = Messages.builtin(locale);
+        const text = messages(h.reads.locale);
+        const { position } = Messages.builtin(h.reads.locale);
         const target = (by: number) => Number.clamp(index + by, { minimum: 0, maximum: items.length - 1 });
         const current = Array.getUnsafe(items, target(0));
         const step = (by: 1 | -1, name: string, icon: typeof ChevronLeft) =>
@@ -78,27 +72,25 @@ const Lightbox = Html.component({
         return Dialog(h, {
             key: 'dialog',
             props: { open, title: label },
-            onEmit: { RequestedClose: () => Message.Closed(), Settled: () => undefined },
+            onEmit: { RequestedClose: () => Message.Closed(), Settled: ({ open: shown }) => (shown ? undefined : Message.Hidden()) },
             slots: {
                 body: Viewport(h, {
                     key: `viewport-${index}`,
                     props: zoom,
-                    view: (viewport) =>
-                        h.div
+                    view: (viewport) => {
+                        const keys = HtmlKeyboard.shortcuts(
+                            [...(viewport.scale > zoom.bounds.minimum ? [] : Record.collect(arrows[h.reads.locale?.getTextInfo().direction ?? 'ltr'], (key, by) => ({ key, at: target(by) }))), { key: 'Home', at: 0 }, { key: 'End', at: items.length - 1 }]
+                                .filter(({ at }) => at !== index)
+                                .map(({ key, at }) => ({ key, message: Message.Moved({ index: at }) })),
+                        );
+                        return h.div
                             .attrs({ 'data-media-lightbox': '' })
-                            .on(
-                                'keydown',
-                                HtmlKeyboard.shortcuts(
-                                    [...(viewport.scale > zoom.bounds.minimum ? [] : Record.collect(arrows[locale.getTextInfo().direction ?? 'ltr'], (key, by) => ({ key, at: target(by) }))), { key: 'Home', at: 0 }, { key: 'End', at: items.length - 1 }]
-                                        .filter(({ at }) => at !== index)
-                                        .map(({ key, at }) => ({ key, message: Message.Moved({ index: at }) })),
-                                ),
-                                { preventDefault: true },
-                            )
+                            .on('keydown', keys, { preventDefault: true })
                             .children(
                                 viewport
-                                    .frame(h.div.attrs({ 'data-media-lightbox-stage': '' }))
+                                    .frame(h.div.ref(Stage).attrs({ 'data-media-lightbox-stage': '' }))
                                     .style({ viewTransitionName: `media-lightbox-${h.id('stage')}`, viewTransitionClass: 'media-lightbox' })
+                                    .on('keydown', keys, { preventDefault: true })
                                     .children(viewport.surface(h.div).children(Picture(h, { key: `picture-${index}`, props: { ...current, sizes: `${zoom.bounds.maximum * 100}vw`, priority: 'visible' } }))),
                                 h.div.attrs({ 'data-media-lightbox-controls': '' }).children(
                                     items.length > 1 ? [step(-1, text.previous, ChevronLeft), h.span.attr('role', 'status').children(position({ position: index + 1, count: items.length })), step(1, text.next, ChevronRight)] : undefined,
@@ -118,7 +110,8 @@ const Lightbox = Html.component({
                                     ),
                                     h.a.attrs({ href: current.src, rel: 'noreferrer', target: '_blank' }).children(text.original, Icon(h, { key: 'original', props: { icon: ArrowUpRight } })),
                                 ),
-                            ),
+                            );
+                    },
                 }),
             },
         });

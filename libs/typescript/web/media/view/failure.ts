@@ -4,8 +4,6 @@ import type { MediaAsset } from '#/asset';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const undetermined = new Intl.Locale('und');
-
 const messages = Messages.make(
     'en',
     {
@@ -39,7 +37,7 @@ const messages = Messages.make(
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const Failure = <Msg>(h: Html.H<Msg>, { kind, href, extent, locale, retry }: { readonly kind: (typeof MediaAsset.Type)['kind']; readonly href: string; readonly extent: { readonly width: number; readonly height: number } | undefined; readonly locale: Intl.Locale | undefined; readonly retry: Msg }) => {
-    const text = messages(locale ?? undetermined);
+    const text = messages(locale);
     return h.div
         .attrs({ role: 'status', 'data-media-failure': kind })
         .style({ aspectRatio: extent === undefined ? undefined : `${extent.width} / ${extent.height}` })

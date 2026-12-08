@@ -9,8 +9,6 @@ import { Picture } from '#/view/picture';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const undetermined = new Intl.Locale('und');
-
 const messages = Messages.make('en', { motion: 'Background motion' }, { fa: { motion: 'حرکت پس‌زمینه' }, ar: { motion: 'حركة الخلفية' } });
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -244,7 +242,7 @@ const VideoPlayer = Object.assign(
                               h.button
                                   .attrs({ type: 'button', 'aria-pressed': model.motion ? 'true' : 'false', 'data-video-motion': '' })
                                   .on('click', Message.ToggledMotion())
-                                  .children(messages(h.reads.locale ?? undetermined).motion),
+                                  .children(messages(h.reads.locale).motion),
                           ),
                   });
         },

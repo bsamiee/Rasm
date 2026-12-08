@@ -5,10 +5,6 @@ import { UiSchema } from 'effect/ui';
 import { Html, HtmlKeyboard } from 'effect/ui/html';
 import { Picture } from '#/view/picture';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const undetermined = new Intl.Locale('und');
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Events = UiSchema.TaggedEnum({ Opened: { index: Schema.Int } });
@@ -24,10 +20,10 @@ const Gallery = Html.component({
     reads: { locale: { provider: Messages.Locale, optional: true } },
 }).make({
     init: () => null,
-    update: ($, event) => $.emit(event),
+    update: ($, event) => $.emit(event).viewTransition(),
     view: (h) => {
         const { items, label, row, index } = h.props;
-        const { position } = Messages.builtin(h.reads.locale ?? undetermined);
+        const { position } = Messages.builtin(h.reads.locale);
         return SpatialNavigation(h, {
             key: 'navigation',
             props: { focused: index },

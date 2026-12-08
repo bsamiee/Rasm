@@ -35,7 +35,7 @@ class Still extends Schema.Opaque<Still>()(
 
 const Model = Schema.Struct({ attempt: Schema.Int, status: Schema.Literals(['pending', 'loaded', 'failed']) });
 
-const Message = UiSchema.TaggedEnum({ Loaded: {}, FailedLoad: {}, ClickedRetry: {} });
+const Message = UiSchema.TaggedEnum({ Loaded: {}, FailedLoad: {}, Reloaded: {} });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -83,17 +83,17 @@ const Picture = Object.assign(
         reads: { locale: { provider: Messages.Locale, optional: true } },
     }).make({
         init: () => ({ attempt: 0, status: 'pending' as const }),
+        onPropsChange: (props, previous) => (props.src === previous.src ? undefined : Message.Reloaded()),
         update: {
             Loaded: ($) => $.evolve({ status: 'loaded' }),
             FailedLoad: ($) => $.evolve({ status: 'failed' }),
-            ClickedRetry: ($) => $.evolve({ attempt: (attempt) => attempt + 1, status: 'pending' }),
+            Reloaded: ($) => $.evolve({ attempt: (attempt) => attempt + 1, status: 'pending' }),
         },
         head: ({ props: { sizes, priority, ...still } }) =>
             loads[priority].preload
-                ? sourced(still).preloads.map(({ media, mime, srcset }) => {
-                      const attributes: HtmlHead.LinkAttributes & { readonly fetchpriority: 'high' } = { rel: 'preload', as: 'image', href: still.src, type: mime, media, imagesrcset: srcset, imagesizes: srcset === undefined ? undefined : sizes, fetchpriority: 'high' };
-                      return HtmlHead.link({ ...attributes, key: `${mime} ${media ?? 'all'} ${still.src}` });
-                  })
+                ? sourced(still).preloads.map(({ media, mime, srcset }) =>
+                      HtmlHead.link({ rel: 'preload', as: 'image', href: still.src, type: mime, media, imagesrcset: srcset, imagesizes: srcset === undefined ? undefined : sizes, fetchpriority: loads[priority].fetchpriority, key: `${mime} ${media ?? 'all'} ${still.src}` }),
+                  )
                 : [],
         view: (h, { attempt, status }) => {
             const { image, src, alt, focus, sizes, priority } = h.props;
@@ -101,7 +101,7 @@ const Picture = Object.assign(
             const pending = status === 'pending';
             const sized = lazy ? `auto, ${sizes}` : sizes;
             return status === 'failed'
-                ? Failure(h, { kind: 'image', href: src, extent: image, locale: h.reads.locale, retry: Message.ClickedRetry() })
+                ? Failure(h, { kind: 'image', href: src, extent: image, locale: h.reads.locale, retry: Message.Reloaded() })
                 : h.picture
                       .key(`${attempt}`)
                       .attrs({ 'data-media-picture': '', 'data-status': status })
