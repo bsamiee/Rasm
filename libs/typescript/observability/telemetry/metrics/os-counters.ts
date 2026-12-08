@@ -36,7 +36,7 @@ class OsCounters extends Context.Service<
               >
             | undefined;
     }
->()('@rasm/telemetry/os-counters/OsCounters') {
+>()('@rasm/telemetry/metrics/os-counters/OsCounters') {
     static readonly linux = Layer.effect(
         OsCounters,
         FileSystem.FileSystem.useSync((files) => ({

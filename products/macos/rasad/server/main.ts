@@ -8,7 +8,7 @@ import { KernelStatistics } from '@rasm/darwin/statistics';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { Cli } from '@rasm/mcp/cli';
-import { NodeTelemetry } from '@rasm/telemetry/node';
+import { NodeTelemetry } from '@rasm/telemetry/sdk/node';
 import { Duration, Effect, Layer, Option } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import manifest from '#/package.json' with { type: 'json' };

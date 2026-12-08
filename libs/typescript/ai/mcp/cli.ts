@@ -9,7 +9,7 @@ import { layerConfig } from '@effect/platform-node/NodeDns';
 import { layerNodeHttpOptions } from '@effect/platform-node/NodeHttpClient';
 import { layerHttpServices, make } from '@effect/platform-node/NodeHttpServer';
 import { Unmatched } from '@rasm/search/errors';
-import { NodeTelemetry } from '@rasm/telemetry/node';
+import { NodeTelemetry } from '@rasm/telemetry/sdk/node';
 import { Array, Cause, Config, ConfigProvider, Console, Context, Deferred, Duration, Effect, FileSystem, Function, Layer, Match, Option, type PlatformError, Record, Schema, Stream, String, Struct } from 'effect';
 import { McpClient, type McpProtocol, McpSchema, type McpServer } from 'effect/ai';
 import { Argument, CliError, CliOutput, Command, Flag, GlobalFlag } from 'effect/cli';

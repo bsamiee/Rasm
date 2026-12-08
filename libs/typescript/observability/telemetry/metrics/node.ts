@@ -48,7 +48,7 @@ import {
     SYSTEM_PAGING_FAULT_TYPE_VALUE_MINOR,
 } from '@opentelemetry/semantic-conventions/incubating';
 import { Array, ByteSize, Cause, Clock, Context, Duration, Effect, FileSystem, Layer, Metric, MutableRef, Option, type PlatformError, Record, Struct, Tuple } from 'effect';
-import { OsCounters } from '#/os-counters';
+import { OsCounters } from '#/metrics/os-counters';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

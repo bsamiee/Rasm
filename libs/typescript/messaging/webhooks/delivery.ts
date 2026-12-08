@@ -1,5 +1,5 @@
 import { ATTR_MESSAGING_OPERATION_NAME, ATTR_MESSAGING_SYSTEM_NAME } from '@opentelemetry/semantic-conventions/incubating';
-import { OperationMetrics } from '@rasm/telemetry/operation-metrics';
+import { OperationMetrics } from '@rasm/telemetry/metrics/operation';
 import { Data, Effect, type Metric } from 'effect';
 
 // --- [SERVICES] ------------------------------------------------------------------------

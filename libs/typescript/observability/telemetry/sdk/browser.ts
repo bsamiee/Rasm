@@ -4,8 +4,8 @@ import type { LogsConfig, RootConfig, TracesConfig } from '@opentelemetry/browse
 import type { LocationDocumentProviderConfig } from '@opentelemetry/browser-sdk/document';
 import type { SessionIdGenerator, SessionStore } from '@opentelemetry/browser-sdk/session';
 import { Array, Cause, Context, Duration, Effect, Function, Layer, Logger, Match, Metric, MutableRef, Option, Predicate, Record, Semaphore, String, Struct } from 'effect';
-import { LogRecord } from '#/log-record';
-import { OtelRuntime } from '#/otel-runtime';
+import { LogRecord } from '#/logs/record';
+import { OtelRuntime } from '#/sdk/globals';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -27,7 +27,7 @@ class BrowserTelemetry extends Context.Service<
         readonly flush: Effect.Effect<void>;
         readonly sessionId: Effect.Effect<Option.Option<string>>;
     }
->()('@rasm/telemetry/browser/BrowserTelemetry') {
+>()('@rasm/telemetry/sdk/browser/BrowserTelemetry') {
     static readonly layer = (
         options: Pick<RootConfig, 'setGlobals' | 'logLevel' | 'batchProcessorConfig'> &
             Partial<Parameters<typeof LogRecord.layer>[1]> & {

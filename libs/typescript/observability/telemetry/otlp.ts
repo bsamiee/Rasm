@@ -1,6 +1,6 @@
 import { Array, Cause, Config, Effect, Formatter, Function, Layer, Logger, Metric, Option, Schema, Struct } from 'effect';
 import { Otlp, OtlpSerialization } from 'effect/observability';
-import { LogRecord } from '#/log-record';
+import { LogRecord } from '#/logs/record';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

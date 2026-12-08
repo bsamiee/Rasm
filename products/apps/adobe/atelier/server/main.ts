@@ -16,7 +16,7 @@ import { Upstream } from '@rasm/mcp/upstream';
 import { Specifier } from '@rasm/object-model/specifier';
 import { Peer } from '@rasm/rpc/peer';
 import { Unmatched } from '@rasm/search/errors';
-import { NodeTelemetry } from '@rasm/telemetry/node';
+import { NodeTelemetry } from '@rasm/telemetry/sdk/node';
 import { UxpPeer } from '@rasm/uxp/peer';
 import { Array, Duration, Effect, Function, Layer, Option, Predicate, Schema } from 'effect';
 import { Digest, SecureRandom } from 'effect/crypto';

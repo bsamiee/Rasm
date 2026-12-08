@@ -1,5 +1,5 @@
 import { ATTR_ERROR_TYPE, ATTR_RPC_METHOD, ATTR_RPC_STATUS_CODE, ATTR_RPC_SYSTEM_NAME, METRIC_RPC_CLIENT_CALL_DURATION, METRIC_RPC_SERVER_CALL_DURATION } from '@opentelemetry/semantic-conventions';
-import { OperationMetrics } from '@rasm/telemetry/operation-metrics';
+import { OperationMetrics } from '@rasm/telemetry/metrics/operation';
 import { Cause, Exit, Layer, Match, Record, Result, Schema } from 'effect';
 import { RpcMiddleware } from 'effect/rpc';
 import { RpcError } from '#/errors';

@@ -18,12 +18,12 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./browser": "./browser.ts",
-        "./node": "./node.ts",
-        "./operation-metrics": "./operation-metrics.ts",
-        "./os-counters": "./os-counters.ts",
+        "./logs/system": "./logs/system.ts",
+        "./metrics/operation": "./metrics/operation.ts",
+        "./metrics/os-counters": "./metrics/os-counters.ts",
         "./otlp": "./otlp.ts",
-        "./system-log": "./system-log.ts",
+        "./sdk/browser": "./sdk/browser.ts",
+        "./sdk/node": "./sdk/node.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -31,12 +31,12 @@
             "#/*": "./dist/*.js"
         },
         "exports": {
-            "./browser": "./dist/browser.js",
-            "./node": "./dist/node.js",
-            "./operation-metrics": "./dist/operation-metrics.js",
-            "./os-counters": "./dist/os-counters.js",
+            "./logs/system": "./dist/logs/system.js",
+            "./metrics/operation": "./dist/metrics/operation.js",
+            "./metrics/os-counters": "./dist/metrics/os-counters.js",
             "./otlp": "./dist/otlp.js",
-            "./system-log": "./dist/system-log.js",
+            "./sdk/browser": "./dist/sdk/browser.js",
+            "./sdk/node": "./dist/sdk/node.js",
             "./package.json": "./package.json"
         },
         "access": "public"

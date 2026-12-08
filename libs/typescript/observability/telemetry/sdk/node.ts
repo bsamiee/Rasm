@@ -12,11 +12,11 @@ import { ATTR_PROCESS_PID } from '@opentelemetry/semantic-conventions/incubating
 import { Array, Cause, Config, ConfigProvider, Context, Duration, Effect, Equal, Exit, Formatter, Function, Layer, Logger, LogLevel, MutableRef, Option, Predicate, Record, References, Result, Runtime, Schema, SchemaTransformation, Struct } from 'effect';
 import { HttpTraceContext } from 'effect/http';
 import { UserDirectories } from 'effect/persistence';
-import { LogRecord } from '#/log-record';
-import { NodeMetrics } from '#/node-metrics';
-import { OtelRuntime } from '#/otel-runtime';
-import { RotatingFile } from '#/rotating-file';
-import { SystemLog } from '#/system-log';
+import { LogRecord } from '#/logs/record';
+import { RotatingFile } from '#/logs/rotating-file';
+import { SystemLog } from '#/logs/system';
+import { NodeMetrics } from '#/metrics/node';
+import { OtelRuntime } from '#/sdk/globals';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
