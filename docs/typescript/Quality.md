@@ -99,6 +99,7 @@ Vite `8.4.1` and Rolldown `1.4.0` bundling rules:
 
 SSR markup validation and browser accessibility audits replace JSX lint rules:
 - `assertValidHtml` of `@rasm/testing/html-validate` checks `HtmlServer.renderToHtml` and `HtmlServer.document` output against `html-validate:recommended`
+- `assertValidHtml` flags IE `if` and `endif` comments and ids outside CSS identifier form, as effect/ui markers end in `]` and ids open with `_`
 - `Accessibility.assert` of `@rasm/testing/axe` runs `axe-core` over the WCAG 2.2 AA tags `Accessibility.tags` lists (`wcag2a` through `wcag22aa`)
 - Playwright end-to-end suites run `@axe-core/playwright` over `Accessibility.tags` after awaiting rendered landmarks
 
