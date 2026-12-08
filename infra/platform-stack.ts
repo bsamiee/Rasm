@@ -228,6 +228,12 @@ class Machine extends Data.Class<{
             );
             return output({ server: serving.urn.apply(() => `${published.address}:${ports.external}`), within: `http://storage:${ports.internal}`, origin: `https://${address}`, region: 'us-east-1', user, key } satisfies Record<keyof typeof Storage.fields, Input<string>>);
         });
+    static readonly #office = (machine: Machine) => {
+        const [name, port] = ['office', 3000] as const;
+        const { address, named, labels } = machine.routed(name, port);
+        const serving = machine.contained(name, { tests: ['CMD', 'curl', '--fail', '--silent', `http://127.0.0.1:${port}/health`], image: machine.pulled(images.gotenberg), labels }, { dependsOn: [Machine.#proxy(machine), ...named] });
+        return serving.urn.apply(() => `https://${address}`);
+    };
     static readonly #hosted = (machine: Machine, { owner }: Data.TaggedEnum.Args<Role, 'Apps'>, rows: Secrets<'installed'>) => {
         const storage = Machine.#stored(machine, rows);
         const { guard, forwarded } = Machine;
@@ -260,7 +266,7 @@ class Machine extends Data.Class<{
             },
             { dependsOn: [Machine.#proxy(machine), ...named] },
         );
-        return { network: output(machine.network), storage };
+        return { network: output(machine.network), storage, office: Machine.#office(machine) };
     };
 
     static readonly bucketed = (name: string, storage: Output<Storage>, buckets: Effect.Success<ReturnType<typeof planContainer>>['buckets']) => {
