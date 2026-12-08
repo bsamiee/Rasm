@@ -170,6 +170,18 @@ let sharedLibraries: [Target] = [
         path: "libs/swift/macos/DocumentRecognition",
     )
 ]
+let userInterface: [Target] = [
+    .target(
+        name: "Interface",
+        dependencies: [
+            "Files", "Host", "Windowing", .product(name: "Algorithms", package: "swift-algorithms"), .product(name: "HeapModule", package: "swift-collections"),
+            .product(name: "OrderedCollections", package: "swift-collections"),
+        ],
+        path: "libs/swift/ui/Interface",
+        resources: [.process("Graphics/Refraction.metal"), .process("Localizable.xcstrings")],
+    ),
+    .target(name: "Windowing", dependencies: ["Host"], path: "libs/swift/ui/Windowing"),
+]
 let applications: [Target] = [
     .target(
         name: "Atelier",
@@ -180,7 +192,7 @@ let applications: [Target] = [
     .target(
         name: "Relay",
         dependencies: [
-            "Applications", "Concurrency", "Encoding", "Files", "Processes", "RPC", "Telemetry", .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
+            "Applications", "Concurrency", "Encoding", "Files", "Interface", "Processes", "RPC", "Telemetry", .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
             .product(name: "CasePaths", package: "swift-case-paths"), .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "Logging", package: "swift-log"),
             .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"), .product(name: "Sparkle", package: "Sparkle"),
             .product(name: "Subprocess", package: "swift-subprocess"), .product(name: "Tracing", package: "swift-distributed-tracing"),
@@ -198,6 +210,11 @@ let applications: [Target] = [
     ),
 ]
 let tests: [Target] = [
+    .testTarget(
+        name: "InterfaceTests",
+        dependencies: ["Interface", .product(name: "OrderedCollections", package: "swift-collections")],
+        path: "tests/libs/swift/ui/Interface",
+    ),
     .testTarget(
         name: "EncodingTests",
         dependencies: [
@@ -269,8 +286,9 @@ let tests: [Target] = [
 
 let package = Package(
     name: "Rasm",
+    defaultLocalization: "en",
     platforms: [.macOS(.v27)],
-    products: applications.map { module in .library(name: module.name, targets: [module.name]) }
+    products: (userInterface + applications).map { module in .library(name: module.name, targets: [module.name]) }
         + sharedLibraries.map { module in .library(name: module.name, type: .dynamic, targets: [module.name]) },
     dependencies: [
 
@@ -307,7 +325,7 @@ let package = Package(
         .package(url: "https://github.com/pointfreeco/swift-issue-reporting", from: "2.1.2"),
         .package(url: "https://github.com/x-sheep/swift-property-based", from: "2.1.0"),
     ],
-    targets: modules + sharedLibraries + applications + tests,
+    targets: modules + sharedLibraries + userInterface + applications + tests,
 )
 
 for target: Target in package.targets where target.type != .system {

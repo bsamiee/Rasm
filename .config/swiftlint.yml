@@ -123,7 +123,7 @@ deployment_target:
 discouraged_direct_init:
     types: [Bundle, DateFormatter, ISO8601DateFormatter, NSError]
 legacy_objc_type:
-    allowed_types: [NSNumber, NSString]
+    allowed_types: [NSNumber, NSString, NSURL]
 modifier_order:
     preferred_modifier_order: [acl, setterACL, override, isolation, dynamic, mutators, lazy, final, required, convenience, typeMethods, owned]
 nesting:

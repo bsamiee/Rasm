@@ -13,6 +13,13 @@
     {
       "target": {
         "containerPath": "container:..",
+        "identifier": "InterfaceTests",
+        "name": "InterfaceTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:..",
         "identifier": "EncodingTests",
         "name": "EncodingTests"
       }
