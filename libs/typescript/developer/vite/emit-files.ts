@@ -1,16 +1,17 @@
 import { join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
-import { Effect, Exit, FileSystem, PathFilter, Scope } from 'effect';
-import { HttpStaticServer } from 'effect/http';
+import { Effect, Exit, FileSystem, Option, PathFilter, Scope } from 'effect';
+import { HttpServerRequest, HttpServerResponse, HttpStaticServer } from 'effect/http';
 import type { Plugin, Rolldown } from 'vite';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const select = (include: Iterable<string | PathFilter.Rule>) => PathFilter.select([...include, PathFilter.exclude('**', { directoryOnly: true, subtree: 'self' })]);
 const emitFiles = Object.assign(
     Effect.fnUntraced(function* (context: Pick<Rolldown.PluginContext, 'emitFile'>, { root, include, dest = '' }: { readonly root: string; readonly include: Iterable<string | PathFilter.Rule>; readonly dest?: string | undefined }) {
         const fs = yield* FileSystem.FileSystem;
-        const files = yield* fs.glob(PathFilter.select([...include, PathFilter.exclude('**', { directoryOnly: true, subtree: 'self' })]), { root });
+        const files = yield* fs.glob(select(include), { root });
         const assets = yield* Effect.forEach(files, (file) => fs.readFile(join(root, file)).pipe(Effect.map((source) => ({ type: 'asset', fileName: posix.join(dest, file), originalFileName: join(root, file), source }) satisfies Rolldown.EmittedAsset)), { concurrency: 'unbounded' });
         assets.forEach((asset) => {
             context.emitFile(asset);
@@ -27,16 +28,26 @@ const emitFiles = Object.assign(
                 configureServer: ({ config: { base }, middlewares, httpServer }) =>
                     Effect.gen(function* () {
                         const { layerHttpServices, makeHandler } = yield* Effect.promise(() => import('@effect/platform-node/NodeHttpServer'));
-                        const [scope, services] = yield* Effect.all([Scope.make(), Effect.context<never>()]);
+                        const [scope, services, fs] = yield* Effect.all([Scope.make(), Effect.context<never>(), FileSystem.FileSystem]);
                         httpServer?.once('close', () => {
                             Effect.runForkWith(services)(Scope.close(scope, Exit.void));
                         });
+                        const files = new Set(yield* fs.glob(select(include), { root: folder }));
                         const handler = yield* HttpStaticServer.make({ root: folder, index: undefined, cacheControl: 'no-cache', mimeTypes }).pipe(
+                            Effect.map((app) =>
+                                Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) =>
+                                    HttpServerRequest.toURL(request).pipe(
+                                        Option.flatMap(({ pathname }) => Option.liftThrowable(decodeURIComponent)(pathname)),
+                                        Option.filter((path) => files.has(posix.relative('/', path))),
+                                        Option.match({ onNone: () => Effect.succeed(HttpServerResponse.empty({ status: 404 })), onSome: () => app }),
+                                    ),
+                                ),
+                            ),
                             Effect.flatMap((app) => makeHandler(app, { scope })),
                             Effect.provide(layerHttpServices),
                         );
                         middlewares.use(posix.join(base, dest), handler);
-                    }).pipe(Effect.runPromise),
+                    }).pipe(Effect.provide(layer), Effect.runPromise),
                 generateBundle() {
                     return emitFiles(this, { root: folder, include, dest }).pipe(Effect.asVoid, Effect.provide(layer), Effect.runPromise);
                 },
