@@ -31,6 +31,9 @@ How a coordinator keeps parallel agents from colliding:
 - Folders are assigned disjointly. An agent runs `git status --short -- <file>` before editing outside its folders, and leaves any file another agent holds dirty.
 - A graph-breaking agent is a critical interruption: the coordinator names the file and the error, and the agent restores or finishes in its next step.
 - A change one agent needs in another agent's folder goes into its report or a message, never into a direct edit.
+- Agents gate on `hk check` alone and never run `nx` targets, so no agent spends machine time on trial runs over a tree others are editing
+- A finished agent commits, then ends its turn with one `nx request: <project>:<target> ...` line naming every target its work needs
+- The coordinator runs pending requests in one batch, attributes each finding to the agent whose files hold it, and returns every finding at once for one fix pass
 
 ## [04]-[READING_FAILURES]
 
