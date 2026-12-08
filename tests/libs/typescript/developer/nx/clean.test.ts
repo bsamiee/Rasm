@@ -32,7 +32,8 @@ const lib = {
 
 describe('clean executor', () => {
     it('removes each declared output of every project target and keeps each file the workspace tracks', async ({ workspace }) => {
-        const graph = await workspace.write(lib).graph({});
+        workspace.write(lib).committed();
+        const graph = await workspace.graph({});
 
         await clean({}, workspace.context({ graph, project: 'lib', target: 'clean' }));
 
@@ -152,7 +153,8 @@ describe('clean executor', () => {
 
     it('removes each match of a workspace pattern, and keeps a same-named folder outside the pattern and each file the workspace tracks under a match', async ({ workspace }) => {
         const scattered = { 'lib/pkg/__pycache__/a.pyc': '', 'lib/pkg/deep/__pycache__/b.pyc': '', 'other/__pycache__/c.pyc': '', 'lib/kept/__pycache__/d.pyc': '', 'lib/kept/__pycache__/tracked.py': 'source' };
-        const graph = await workspace.write({ '.gitignore': '*.pyc\n', 'lib/project.json': Formatter.formatJson({ name: 'lib' }), ...scattered }).graph({});
+        workspace.write({ '.gitignore': '*.pyc\n', 'lib/project.json': Formatter.formatJson({ name: 'lib' }), ...scattered }).committed();
+        const graph = await workspace.graph({});
 
         await clean({ patterns: ['lib/**/__pycache__'] }, workspace.context({ graph, project: 'lib', target: 'clean' }));
 

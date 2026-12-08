@@ -1,8 +1,8 @@
 import { homedir } from 'node:os';
 import { posix } from 'node:path';
 import { escapeGlob } from '@nx/devkit';
-import { globWithWorkspaceContext } from '@nx/devkit/internal';
-import { Array, Cause, Config, Console, Effect, FileSystem, Option, Order, Path, PathFilter, Record, Schema } from 'effect';
+import { run } from '@rasm/process/run';
+import { Array, Config, Console, Effect, FileSystem, Glob, Option, Order, Path, PathFilter, Record, Schema, String } from 'effect';
 import { expandOutputs } from 'nx/src/native';
 import { getOutputs } from 'nx/src/tasks-runner/utils';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
@@ -59,14 +59,16 @@ const clean = executor(
                 const declared = Array.dedupe([undefined, ...Record.keys(config.configurations ?? {})].flatMap((configuration) => getOutputs(projectGraph.nodes, { project: project.name, target, ...(configuration !== undefined && { configuration }) }, {})));
                 return { positive: declared.filter((output) => !output.startsWith('!')), negated: declared.filter((output) => output.startsWith('!')) };
             });
-        const globs = [...Array.dedupe(targetOutputs.flatMap(({ positive }) => positive)), ...activePatterns].flatMap((glob) => [glob, posix.join(glob, '**')]);
-        const tracked =
-            globs.length === 0
-                ? []
-                : yield* Effect.tryPromise({
-                      try: () => globWithWorkspaceContext(root, globs),
-                      catch: (cause) => new Cause.UnknownError(cause, `Failed to query tracked workspace files under ${root}`),
-                  });
+        const covering = [...Array.dedupe(targetOutputs.flatMap(({ positive }) => positive)), ...activePatterns].map((glob) => Glob.make(`${glob}{,/**}`, { dot: true }));
+        const indexed = yield* Effect.when(
+            run(['git', 'rev-parse', '--is-inside-work-tree'], { cwd: root }).pipe(
+                Effect.as(true),
+                Effect.catchTag('ExitError', () => Effect.succeed(false)),
+                Effect.flatMap((inside) => (inside ? run(['git', 'ls-files', '-z'], { cwd: root }).pipe(Effect.map(({ stdout }) => stdout.split('\0'))) : Effect.succeed(Array.empty<string>()))),
+            ),
+            Effect.succeed(Array.isReadonlyArrayNonEmpty(covering)),
+        );
+        const tracked = Option.getOrElse(indexed, Array.empty).filter((at) => String.isNonEmpty(at) && covering.some((glob) => Glob.match(glob, at)));
         yield* Effect.forEach(tracked, (at) => Console.log(`kept: ${at}, tracked`), { discard: true });
         const held = new Set(tracked.flatMap((at) => [at, ...parentDirs(at)]));
         const matched = Array.dedupe([...targetOutputs.flatMap(({ positive, negated }) => positive.flatMap((output) => expandOutputs(root, [output, ...negated]))), ...activePatterns.flatMap((pattern) => expandOutputs(root, [pattern]))]);
