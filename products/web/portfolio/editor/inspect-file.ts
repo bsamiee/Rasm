@@ -1,9 +1,11 @@
-import { MediaAsset } from '@rasm/media/asset';
-import { MediaError } from '@rasm/media/errors';
+import { MediaAsset } from '@rasm/web-media/asset';
+import { MediaError } from '@rasm/web-media/errors';
+import { probe } from '@rasm/web-media/probe';
+import { Rendition } from '@rasm/web-media/rendition';
 import { writeMetadata } from '@uswriting/exiftool';
-import { Array, Effect, Predicate, Schema, Semaphore, String, Struct } from 'effect';
+import { Array, Effect, Function, Schema, Semaphore, Struct } from 'effect';
 import { HttpClient, HttpClientResponse } from 'effect/http';
-import { Asset, ImageAsset, Rendition } from '#/model/asset';
+import { Asset, ImageAsset, PdfAsset } from '#/model/asset';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -11,13 +13,13 @@ const exiftool = Semaphore.makeUnsafe(1);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const scaling = MediaAsset.Scaling.make({ minimumWidth: 256, ratio: 2 });
+const ladder = Rendition.Ladder.make({ minimumWidth: 256, ratio: 2 });
 const rewritable = Schema.Literals([...ImageAsset.fields.mime.literals, 'video/mp4']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const inspectFile = Effect.fn('inspectFile')(function* (file: File, id: string) {
-    const { mime } = Rendition.fields;
+    const { mime } = ImageAsset.fields.renditions.schema.value.fields;
     const services = yield* Effect.context<HttpClient.HttpClient>();
     const stripped = Schema.is(rewritable)(file.type)
         ? yield* Effect.tryPromise({
@@ -33,20 +35,22 @@ const inspectFile = Effect.fn('inspectFile')(function* (file: File, id: string) 
               exiftool.withPermits(1),
           )
         : file;
-    const inspection = yield* MediaAsset(stripped, { scaling, concurrency: 8, type: Schema.is(mime)(file.type) ? file.type : Array.lastNonEmpty(mime.literals) });
-    const { _tag, renditions, ...measured } = Predicate.isTagged(inspection, 'Image') ? inspection : { ...inspection, renditions: [] };
+    const { asset, encoded } = yield* Schema.is(PdfAsset.fields.mime)(file.type)
+        ? Effect.tryPromise({ try: () => import('@rasm/pdf/pdfjs/viewer'), catch: MediaError.of({ _tag: 'Unavailable' }, file.name) }).pipe(
+              Effect.flatMap(({ Pdf }) => Pdf.pages(stripped, { concurrency: 8 })),
+              Effect.map((pages) => ({ asset: { kind: 'pdf', mime: file.type, pages }, encoded: [] })),
+          )
+        : probe(stripped, { ladder, concurrency: 8, type: Schema.is(mime)(file.type) ? file.type : Array.lastNonEmpty(mime.literals) }).pipe(Effect.map((probed) => ({ ...probed, asset: MediaAsset.matchOrElse(probed.asset, { image: (image) => Struct.omit(image, ['renditions']) }, Function.identity) })));
     return {
         original: stripped,
         asset: yield* Schema.decodeUnknownEffect(Asset)({
-            ...measured,
-            kind: String.uncapitalize(_tag),
+            ...asset,
             id,
             name: file.name,
             size: stripped.size,
-            mime: file.type,
-            ...(Array.isReadonlyArrayNonEmpty(renditions) && { renditions: renditions.map((rendition) => ({ width: rendition.width, size: rendition.file.size, mime: rendition.file.type })) }),
+            ...(Array.isReadonlyArrayNonEmpty(encoded) && { renditions: encoded.map(({ rendition, blob }) => ({ width: rendition.width, size: blob.size, mime: rendition.mime })) }),
         }),
-        renditions: Array.map(renditions, Struct.get('file')),
+        renditions: encoded.map(({ blob }) => blob),
     };
 });
 

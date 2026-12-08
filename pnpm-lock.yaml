@@ -2170,10 +2170,6 @@ importers:
         version: 8.4.1(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2)
 
   libs/typescript/web/media:
-    dependencies:
-      '@rasm/pdf':
-        specifier: workspace:*
-        version: link:../../documents/pdf
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
@@ -2574,12 +2570,12 @@ importers:
       '@material-symbols/svg-400':
         specifier: 'catalog:'
         version: 0.50.0
-      '@rasm/media':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/web/media
       '@rasm/search':
         specifier: workspace:*
         version: link:../../../../libs/typescript/data/search
+      '@rasm/web-media':
+        specifier: workspace:*
+        version: link:../../../../libs/typescript/web/media
       '@rasm/web-ui':
         specifier: workspace:*
         version: link:../../../../libs/typescript/web/ui
@@ -3140,9 +3136,6 @@ importers:
       '@rasm/http':
         specifier: workspace:*
         version: link:../../../libs/typescript/network/http
-      '@rasm/media':
-        specifier: workspace:*
-        version: link:../../../libs/typescript/web/media
       '@rasm/object-storage':
         specifier: workspace:*
         version: link:../../../libs/typescript/data/object-storage
@@ -3155,6 +3148,9 @@ importers:
       '@rasm/web-hosting':
         specifier: workspace:*
         version: link:../../../libs/typescript/web/hosting
+      '@rasm/web-media':
+        specifier: workspace:*
+        version: link:../../../libs/typescript/web/media
       '@rasm/web-ui':
         specifier: workspace:*
         version: link:../../../libs/typescript/web/ui

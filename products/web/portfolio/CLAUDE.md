@@ -6,7 +6,7 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 
 [ORDER]: Each feature takes the first available form: web platform API, owning `effect/ui` or `@rasm/*` member, then app code:
 - `Intl` formats numbers and lists, CSS counters number list items, and Navigation API holds page location
-- Components build on `effect/ui`, `effect/ui/html`, `effect/ui/kit`, `@rasm/web-ui`, and `@rasm/media` in pure `.ts` modules
+- Components build on `effect/ui`, `effect/ui/html`, `effect/ui/kit`, `@rasm/web-ui`, and `@rasm/web-media` in pure `.ts` modules
 - Editor, viewers, upload inspection, and PDF code load as lazy chunks at first need
 - `site/site.cases.ts` registers `Case.make` scenes served at `/__workbench/` via `DevToolsVite.plugin` and verified via `effect/ui/testing`
 
@@ -80,7 +80,7 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 
 [FIGURES]: `MediaFigure` renders placements from resolved assets, selecting loading, chrome, and expansion by presentation:
 - `Match.discriminatorsExhaustive` over placement `kind` selects each renderer
-- Labels derive in `media/labels.ts`, image source sets via `MediaAsset.srcSet`, and asset URLs via `assetUrl` in `model/api.ts`
+- Labels derive in `media/labels.ts`, image source sets via `Rendition.srcset` (`@rasm/web-media/rendition`), and asset URLs via `assetUrl` in `model/api.ts`
 - Presentation, priority, and the `active` prop decide media loading, fetch priority, and video playback
 - Image renditions fill `srcSet` while expanded views load the original; renditions share source authorization, publication, and removal
 - Load failures render an original file link and retry action when a repeat can succeed
@@ -106,7 +106,7 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 - ALWAYS state consequences code cannot enforce (whole PDF public, captions burned in, keep tab open during uploads)
 
 [UPLOADS]: `uploadObject` (`@rasm/object-storage/upload`) owns direct uploads to presigned bucket URLs over Effect `HttpClient` and `effect/encoding` `Xml`, streaming `ByteSize` progress beside the multipart upload id:
-- Preprocessing measures each file and renders image renditions through `MediaAsset`, decoding an `Asset` before beginning upload
+- Preprocessing measures each file and renders image renditions through `probe` (`@rasm/web-media/probe`) and reads PDF sheets through `Pdf.pages`, decoding an `Asset` before beginning upload
 - Files up to one `ObjectStorage.multipart` part run `PutObject`, larger ones multipart uploads that abort on failure unless `abortOnError` is false
 - `HttpClient.retryTransient` retries each request through transient failures and `Retry-After` delays
 - `resume` continues a multipart upload by its id from the parts `ListParts` returns, uploading the parts it lacks

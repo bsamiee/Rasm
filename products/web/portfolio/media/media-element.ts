@@ -1,4 +1,4 @@
-import { MediaAsset } from '@rasm/media/asset';
+import { Rendition } from '@rasm/web-media/rendition';
 import { Effect, Match, Schema, Stream, Struct } from 'effect';
 import { Component, Mount, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
@@ -82,7 +82,7 @@ const MediaElement = Object.assign(
                                         loading: 'lazy',
                                         sizes: 'auto, 100vw',
                                         src: assetUrl(poster.id),
-                                        srcset: MediaAsset.srcSet(poster, (rendition) => assetUrl(poster.id, rendition)),
+                                        srcset: Rendition.srcset(poster, (rendition) => assetUrl(poster.id, rendition)),
                                         width: `${width}`,
                                     })
                                   : h.video
@@ -114,7 +114,7 @@ const MediaElement = Object.assign(
                                       loading: expanded || eager ? 'eager' : 'lazy',
                                       sizes: eager ? '100vw' : 'auto, 100vw',
                                       src: url,
-                                      srcset: expanded ? undefined : MediaAsset.srcSet(image.asset, (rendition) => assetUrl(image.asset.id, rendition)),
+                                      srcset: expanded ? undefined : Rendition.srcset(image.asset, (rendition) => assetUrl(image.asset.id, rendition)),
                                       width: `${image.asset.width}`,
                                   })
                                   .on('error', MediaElementMessage.FailedLoad()),

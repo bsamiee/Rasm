@@ -1,7 +1,7 @@
 {
-    "name": "@rasm/media",
+    "name": "@rasm/web-media",
     "version": "0.1.0",
-    "description": "Headless browser media SDK: algebraic asset probing and renditions",
+    "description": "Image, video, audio, and 3D model assets for the browser: probing, renditions, placeholders, and metadata",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -20,6 +20,10 @@
     "exports": {
         "./asset": "./asset.ts",
         "./errors": "./errors.ts",
+        "./metadata": "./metadata.ts",
+        "./placeholder": "./placeholder.ts",
+        "./probe": "./probe.ts",
+        "./rendition": "./rendition.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -29,12 +33,13 @@
         "exports": {
             "./asset": "./dist/asset.js",
             "./errors": "./dist/errors.js",
+            "./metadata": "./dist/metadata.js",
+            "./placeholder": "./dist/placeholder.js",
+            "./probe": "./dist/probe.js",
+            "./rendition": "./dist/rendition.js",
             "./package.json": "./package.json"
         },
         "access": "public"
-    },
-    "dependencies": {
-        "@rasm/pdf": "workspace:*"
     },
     "devDependencies": {
         "@types/node": "catalog:",

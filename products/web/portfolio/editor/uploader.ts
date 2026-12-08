@@ -1,6 +1,6 @@
-import { MediaError } from '@rasm/media/errors';
 import { uploadObject } from '@rasm/object-storage/upload';
 import { PdfError } from '@rasm/pdf/errors';
+import { MediaError } from '@rasm/web-media/errors';
 import { Array, ByteSize, Effect, Layer, Match, Schema, Stream, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { FetchHttpClient } from 'effect/http';

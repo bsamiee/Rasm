@@ -1,4 +1,4 @@
-import { MediaAsset } from '@rasm/media/asset';
+import { Rendition } from '@rasm/web-media/rendition';
 import { Array, Clock, type Data, Effect, Function, Match, Option, Record, SynchronizedRef } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { delMany, entries, keys, set } from 'idb-keyval';
@@ -61,8 +61,8 @@ const capture = Effect.fnUntraced(function* ({ status, windowId }: chrome.tabs.T
     if (url === undefined) {
         return;
     }
-    const image = yield* MediaAsset.rendition(copy, { width: 512, type: 'image/webp', quality: 0.8, subject: url });
-    yield* Effect.promise(() => set(url, image));
+    const { blob } = yield* Rendition.encode(copy, { width: 512, type: 'image/webp', quality: 0.8, subject: url });
+    yield* Effect.promise(() => set(url, blob));
     const stored = yield* Effect.promise(() => keys<string>());
     yield* Effect.promise(() => delMany([...new Set(stored).difference(new Set(tabs.map((tab) => tab.url)))]));
 });
@@ -87,7 +87,7 @@ const release = (key: string) =>
             }
             const { host, by } = ended.value;
             yield* current.pipe(
-                Effect.flatMap((focused) => (focused?.id === host ? go(host, by) : Effect.void)),
+                Effect.flatMap((focused) => Effect.when(go(host, by), Effect.succeed(focused?.id === host))),
                 Effect.ignoreCause({ log: 'Warn' }),
             );
             yield* close(host, key);
@@ -125,7 +125,16 @@ const press = (by: number, held: boolean, tab: chrome.tabs.Tab | undefined) =>
             return Match.value({ stepped, moved: focused?.id !== host }).pipe(
                 Match.when({ stepped: true }, () => [close(host, opened.key), pending] as const),
                 Match.when({ moved: true }, () => [Effect.andThen(close(host, opened.key), go(focused?.id ?? browser.tabs.TAB_ID_NONE, by)), pending] as const),
-                Match.orElse(() => [Option.match(pending, { onNone: () => Effect.void, onSome: (one) => close(one.host, one.key) }), Option.some(opened)] as const),
+                Match.orElse(
+                    () =>
+                        [
+                            pending.pipe(
+                                Option.map((one) => close(one.host, one.key)),
+                                Effect.transposeOption,
+                            ),
+                            Option.some(opened),
+                        ] as const,
+                ),
             );
         }),
     ).pipe(Effect.flatten);
@@ -133,7 +142,11 @@ const press = (by: number, held: boolean, tab: chrome.tabs.Tab | undefined) =>
 const ready = (key: string, tabId: number) =>
     SynchronizedRef.modifyEffect(opening, (pending) => {
         const asked = Option.filter(pending, (one) => one.key === key);
-        return asked.pipe(Option.match({ onNone: () => Effect.void, onSome: (opened) => Effect.ignoreCause(Effect.promise(() => browser.runtime.sendMessage<Message>(opened))) }), Effect.as([asked, Option.filter(pending, (one) => one.key !== key)] as const));
+        return asked.pipe(
+            Option.map((opened) => Effect.ignoreCause(Effect.promise(() => browser.runtime.sendMessage<Message>(opened)))),
+            Effect.transposeOption,
+            Effect.as([asked, Option.filter(pending, (one) => one.key !== key)] as const),
+        );
     }).pipe(
         Effect.flatMap(
             Option.match({
