@@ -1,0 +1,60 @@
+/* --- [OVERLAY] ---------------------------------------------------------------------- */
+
+@layer components {
+    [data-overlay-anchor] {
+        display: contents;
+    }
+
+    [data-overlay-backdrop] {
+        position: fixed;
+        inset: 0;
+        background: var(--color-scrim);
+    }
+
+    [data-overlay-viewport] {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        padding: var(--space-s);
+
+        > [data-overlay-popup] {
+            max-inline-size: min(100%, var(--measure));
+            max-block-size: 100%;
+        }
+    }
+
+    [data-overlay-popup] {
+        display: grid;
+        gap: var(--space-2xs);
+        max-inline-size: var(--measure);
+        padding: var(--space-s);
+        overflow: auto;
+        overscroll-behavior: contain;
+        color: var(--color-foreground);
+        background: var(--color-elevated);
+        border: 1px solid var(--color-control-border);
+        border-radius: var(--radius);
+        box-shadow: var(--shadow-3);
+    }
+
+    [data-overlay-actions] {
+        display: flex;
+        gap: var(--space-2xs);
+        justify-content: flex-end;
+        margin-block-start: var(--space-s);
+    }
+
+    [data-overlay-close] {
+        justify-self: end;
+    }
+
+    [data-overlay-tooltip] {
+        padding-block: var(--space-3xs);
+        padding-inline: var(--space-2xs);
+        color: var(--color-inverse);
+        background: var(--color-foreground);
+        border-radius: max(0px, var(--radius) - var(--space-3xs));
+        box-shadow: var(--shadow-1);
+    }
+}

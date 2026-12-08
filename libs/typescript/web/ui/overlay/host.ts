@@ -1,8 +1,10 @@
 import { Array, Context, Deferred, Effect, flow, Layer, Number, Option, Predicate, Ref, Schema } from 'effect';
 import { Atom, AtomRegistry } from 'effect/reactivity';
-import { Command, type Component, UiAtom, UiSchema, Validation, type View } from 'effect/ui';
+import { Command, type Component, Mount, UiAtom, UiSchema, Validation, type View } from 'effect/ui';
 import { BrowserHost, Html } from 'effect/ui/html';
-import { AlertDialog, Button, Dialog, Drawer, DrawerSwipeDirection, Popover, PopoverProps, ToastProvider, Toaster, ToasterRelay } from 'effect/ui/kit';
+import { AlertDialog, Button, Dialog, Drawer, DrawerSwipeDirection, Popover as KitPopover, PopoverProps, ToastProvider, Toaster, ToasterRelay } from 'effect/ui/kit';
+import { Messages } from '#/messages';
+import { Popover } from '#/overlay/popover';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -20,8 +22,12 @@ type Entry = Pick<Spec<unknown, unknown, unknown>, 'kind'> & {
     readonly id: number;
     readonly open: boolean;
     readonly done: Deferred.Deferred<Option.Option<unknown>>;
-    readonly draw: (h: Html.H<(typeof Outcome)['Type']>) => View.Child<(typeof Outcome)['Type'], Requirements>;
+    readonly draw: (h: Html.H<(typeof Signal)['Type']>) => View.Child<(typeof Signal)['Type'], Requirements>;
 };
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const undetermined = new Intl.Locale('und');
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -34,7 +40,11 @@ const Kind = Schema.TaggedUnion({
     Popover: { anchor: PopoverProps.fields.anchor.schema, side: PopoverProps.fields.side.schema, align: PopoverProps.fields.align.schema },
 });
 
-const Outcome = UiSchema.TaggedEnum({ Answered: { id: Schema.Int, value: Schema.Unknown }, Dismissed: { id: Schema.Int }, Closed: { id: Schema.Int } });
+const outcomes = { Answered: { id: Schema.Int, value: Schema.Unknown }, Dismissed: { id: Schema.Int }, Closed: { id: Schema.Int } };
+
+const Outcome = UiSchema.TaggedEnum(outcomes);
+
+const Signal = UiSchema.TaggedEnum({ ...outcomes, Measured: { sideOffset: Schema.Option(Schema.Finite) } });
 
 const Alert = { body: Schema.optionalKey(Schema.String), accept: Schema.String, reject: Schema.String, destructive: Schema.optionalKey(Schema.Boolean) };
 
@@ -187,26 +197,40 @@ class Overlay extends Context.Service<
 
     static readonly Host = Html.component({
         name: 'Overlay',
-        model: Schema.Null,
-        message: Outcome,
-        reads: { layers: Overlay.shared },
+        model: Schema.Option(Schema.Finite),
+        message: Signal,
+        reads: { layers: Overlay.shared, locale: { provider: Messages.Locale, optional: true } },
     }).make({
-        init: () => null,
-        update: ($, outcome) => $.run(Settle.make({ outcome })),
-        view: (h) =>
-            ToastProvider(h, {
+        init: () => Option.none(),
+        update: ($, signal) => Signal.matchOrElse(signal, { Measured: ({ sideOffset }) => sideOffset }, (outcome) => $.run(Settle.make({ outcome }))),
+        view: (h, sideOffset) => {
+            const { close } = Messages.builtin(h.reads.locale ?? undetermined);
+            return ToastProvider(h, {
                 view: (toasts) =>
-                    h.div.attr('data-overlay', '').children(
-                        ToasterRelay(h, {}),
-                        toasts
-                            .viewport(h.div)
-                            .children(toasts.toasts.map((toast) => toasts.root({ element: h.div.key(toast.id), toast }).children(toasts.content({ element: h.div, toast }).children(toasts.title({ element: h.p, toast }).children(toast.title), toasts.description({ element: h.p, toast }).children(toast.description))))),
-                        h.reads.layers.map((entry) => Overlay.#surface(h, entry)),
-                    ),
-            }),
+                    h.div
+                        .attr('data-overlay', '')
+                        .onMount(Popover.SideOffset().pipe(Mount.map((measured) => Signal.Measured({ sideOffset: measured }))))
+                        .children(
+                            ToasterRelay(h, {}),
+                            toasts
+                                .viewport(h.div)
+                                .children(
+                                    toasts.toasts.map((toast) =>
+                                        toasts
+                                            .root({ element: h.div.key(toast.id), toast })
+                                            .children(
+                                                toasts.content({ element: h.div, toast }).children(toasts.title({ element: h.p, toast }).children(toast.title), toasts.description({ element: h.p, toast }).children(toast.description)),
+                                                toasts.close({ element: h.button.attr('data-overlay-close', ''), toast }).children(close),
+                                            ),
+                                    ),
+                                ),
+                            h.reads.layers.map((entry) => Overlay.#surface(h, entry, Option.getOrUndefined(sideOffset))),
+                        ),
+            });
+        },
     });
 
-    static readonly #surface = (h: Html.H<(typeof Outcome)['Type']>, { id, open, kind, draw }: Entry) => {
+    static readonly #surface = (h: Html.H<(typeof Signal)['Type']>, { id, open, kind, draw }: Entry, sideOffset: number | undefined) => {
         const key = String(id);
         const close = { RequestedClose: () => Outcome.Dismissed({ id }), RequestedOpen: () => undefined, Settled: ({ open: shown }: { readonly open: boolean }) => (shown ? undefined : Outcome.Closed({ id })) };
         const framed = (parts: { readonly title: Component.Headless.Parts<typeof Dialog>['title']; readonly description: Component.Headless.Parts<typeof Dialog>['description'] }, { title, description }: { readonly title: string; readonly description?: string | undefined }) => [
@@ -233,9 +257,9 @@ class Overlay extends Context.Service<
                         h.div.children(drawer.portal(h.div)?.children(drawer.backdrop(h.div.attr('data-overlay-backdrop', '')), drawer.viewport(h.div.attr('data-overlay-viewport', '')).children(drawer.popup(h.div.attr('data-overlay-popup', '')).children(drawer.content(h.div).children(framed(drawer, labels)))))),
                 }),
             Popover: ({ anchor, side, align }) =>
-                Popover(h, {
+                KitPopover(h, {
                     key,
-                    props: { open, anchor, side, align },
+                    props: { open, anchor, side, align, sideOffset },
                     onEmit: close,
                     view: (popover) => h.div.children(popover.portal(h.div)?.children(popover.positioner(h.div).children(popover.popup(h.div.attr('data-overlay-popup', '')).children(draw(h))))),
                 }),
