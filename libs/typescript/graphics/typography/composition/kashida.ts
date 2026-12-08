@@ -174,7 +174,7 @@ const Kashida = {
             onNone: Array.empty,
             onSome: ([elongation, unit]) => {
                 const stretched = Predicate.isTagged(elongation, 'Stretched');
-                const capacity = Option.match(solve(elongation, { places: eligible(state, elongation, { unit, stretched, rank: Option.some(rank) }).length, advance: unit.advance }, Option.some(globalThis.Number.POSITIVE_INFINITY)), { onNone: Function.constant(0), onSome: Struct.get('width') });
+                const capacity = Option.match(solve(elongation, { places: eligible(state, elongation, { unit, stretched: false, rank: Option.some(rank) }).length, advance: unit.advance }, Option.some(globalThis.Number.POSITIVE_INFINITY)), { onNone: Function.constant(0), onSome: Struct.get('width') });
                 return [
                     {
                         mechanism: 'kashida' as const,
@@ -188,7 +188,9 @@ const Kashida = {
                                     return Array.findFirst(held.state.shaped.glyphs, (each) => each.cluster === cluster && held.state.face.layout.covers(Layout.justificationAlternates, each.glyph)).pipe(
                                         Option.filter(() => left > 0 && !Option.exists(elongation.limit, (cap) => held.applied.size >= cap)),
                                         Option.map((target) =>
-                                            Array.getSomes(held.state.face.layout.variants(Layout.justificationAlternates, target.glyph).map((_, index) => held.state.applyFeature(new Feature(Layout.justificationAlternates, index + 1, cluster, cluster + 1), left))).map(({ next, gain }) => next.gain('kashida', gain)),
+                                            Array.getSomes(Array.makeBy(Math.max(1, held.state.face.layout.variants(Layout.justificationAlternates, target.glyph).length), (index) => held.state.applyFeature(new Feature(Layout.justificationAlternates, index + 1, cluster, cluster + 1), left))).map(({ next, gain }) =>
+                                                next.gain('kashida', gain),
+                                            ),
                                         ),
                                         Option.filter(Array.isArrayNonEmpty),
                                         Option.match({ onNone: () => held, onSome: (probes) => ({ state: Array.max(probes, BY_ADDED_WIDTH), applied: new Set([...held.applied, cluster]) }) }),
@@ -196,10 +198,18 @@ const Kashida = {
                                 },
                                 { state: current, applied: new Set<number>() },
                             );
+                            const alternates = alternated.run.features.filter(({ tag, value, end }) => tag === Layout.justificationAlternates && value > 0 && end !== Feature.GLOBAL_END).map(Struct.get('start'));
+                            const taken = alternated.words.words.filter(({ span }) => alternates.some((at) => span.contains(at)));
+                            const extending = eligible(alternated, elongation, { unit, stretched: false, rank: Option.some(rank) }).filter((cluster) => alternates.includes(cluster) || !taken.some(({ span }) => span.contains(cluster)));
+                            const fresh = extending.filter((cluster) => !applied.has(cluster));
                             return elongate(
                                 alternated,
-                                { ...elongation, limit: Option.map(elongation.limit, (cap) => cap - applied.size) },
-                                { unit, clusters: eligible(alternated, elongation, { unit, stretched: false, rank: Option.some(rank) }).filter((cluster) => !applied.has(cluster)), room: Option.some(Math.max(0, amount - added(alternated))) },
+                                { ...elongation, limit: Option.none() },
+                                {
+                                    unit,
+                                    clusters: [...Option.match(elongation.limit, { onNone: () => fresh, onSome: (cap) => fresh.slice(0, cap - applied.size) }), ...extending.filter((cluster) => applied.has(cluster))],
+                                    room: Option.some(Math.max(0, amount - added(alternated))),
+                                },
                             );
                         },
                     },
