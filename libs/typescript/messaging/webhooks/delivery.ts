@@ -9,7 +9,6 @@ import { Host } from 'effect/net';
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Delivery extends Data.Class<{
-    readonly operation: 'receive' | 'send';
     readonly span: string;
     readonly metrics: OperationMetrics<Metric.Counter<number>>;
 }> {
@@ -54,16 +53,8 @@ class Delivery extends Data.Class<{
 
     // --- [CONSTRUCTORS]
 
-    static readonly make = ({ operation, span, count, duration }: Pick<Delivery, 'operation' | 'span'> & Record<'count' | 'duration', NonNullable<Parameters<typeof OperationMetrics.make>[0]['count']>>) =>
-        new Delivery({
-            operation,
-            span,
-            metrics: OperationMetrics.make({
-                duration: { ...duration, boundaries: [0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10] },
-                count,
-                attributes: { [ATTR_MESSAGING_SYSTEM_NAME]: 'webhook', [ATTR_MESSAGING_OPERATION_NAME]: operation },
-            }),
-        });
+    static readonly make = ({ operation, span, count, duration }: Pick<Delivery, 'span'> & Pick<Parameters<typeof OperationMetrics.make>[0], 'duration'> & { readonly operation: 'receive' | 'send'; readonly count: NonNullable<Parameters<typeof OperationMetrics.make>[0]['count']> }) =>
+        new Delivery({ span, metrics: OperationMetrics.make({ duration, count, attributes: { [ATTR_MESSAGING_SYSTEM_NAME]: 'webhook', [ATTR_MESSAGING_OPERATION_NAME]: operation } }) });
 
     // --- [OPERATIONS]
 

@@ -1,5 +1,6 @@
 import { ATTR_ERROR_TYPE, ERROR_TYPE_VALUE_OTHER } from '@opentelemetry/semantic-conventions';
-import { Array, Cause, Clock, Data, Duration, Effect, Exit, Metric, Option, Predicate, Result, Stream, String, Struct } from 'effect';
+import { METRIC_MESSAGING_CLIENT_OPERATION_DURATION, METRIC_MESSAGING_PROCESS_DURATION } from '@opentelemetry/semantic-conventions/incubating';
+import { Array, Cause, Clock, Data, Duration, Effect, Exit, Match, Metric, Option, Predicate, Result, Stream, String, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -9,11 +10,16 @@ interface MetricDescriptor {
 }
 
 interface OperationMetricsOptions {
-    readonly duration: MetricDescriptor & { readonly boundaries: readonly number[] };
+    readonly duration: (MetricDescriptor & { readonly name: keyof typeof advisedBoundaries; readonly boundaries?: undefined }) | (MetricDescriptor & { readonly boundaries: readonly number[] });
     readonly count?: MetricDescriptor | undefined;
     readonly attributes?: Metric.Metric.AttributeSet | undefined;
     readonly exitAttributes?: ((exit: Exit.Exit<unknown, unknown>) => Metric.Metric.AttributeSet) | undefined;
 }
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const messagingDuration = [0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10];
+const advisedBoundaries = { [METRIC_MESSAGING_CLIENT_OPERATION_DURATION]: messagingDuration, [METRIC_MESSAGING_PROCESS_DURATION]: messagingDuration };
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -44,7 +50,16 @@ class OperationMetrics<Count extends Metric.Counter<number> | undefined = undefi
     static make(options: OperationMetricsOptions): OperationMetrics<Metric.Counter<number> | undefined>;
     static make({ duration, count, attributes = {}, exitAttributes = OperationMetrics.failureAttributes }: OperationMetricsOptions): OperationMetrics<Metric.Counter<number> | undefined> {
         return new OperationMetrics({
-            duration: Metric.mapInput(Metric.histogram(duration.name, { description: duration.description, boundaries: duration.boundaries }), Duration.toSeconds),
+            duration: Metric.mapInput(
+                Metric.histogram(duration.name, {
+                    description: duration.description,
+                    boundaries: Match.value(duration).pipe(
+                        Match.when({ boundaries: Match.defined }, ({ boundaries }) => boundaries),
+                        Match.orElse(({ name }) => advisedBoundaries[name]),
+                    ),
+                }),
+                Duration.toSeconds,
+            ),
             count: Option.fromUndefinedOr(count).pipe(
                 Option.map((counter) => Metric.counter(counter.name, { description: counter.description, incremental: true })),
                 Option.getOrUndefined,
