@@ -10,7 +10,7 @@ import type { Fields } from '#/scripting/fields.shared';
 
 class Settings extends Schema.Class<Settings, { readonly brand: unique symbol }>('Settings')({
     paragraph: Schema.Struct(Struct.pick(ParagraphStyle.fields, ['direction', 'alignment', 'spacing', 'kashida', 'space'])),
-    character: Schema.Struct(Struct.pick(CharacterStyle.fields, ['size', 'direction', 'numberingSystem', 'features', 'marks', 'leading'])),
+    character: Schema.Struct(Struct.pick(CharacterStyle.fields, ['size', 'smallCapScale', 'direction', 'numberingSystem', 'features', 'marks', 'leading'])),
 }) {}
 const ParagraphAttributes = {
     nestedGrepStyles: Schema.Array(Schema.Struct({ grepExpression: Schema.String, appliedCharacterStyle: Specifier.Reference } satisfies Fields<indesign.NestedGrepStyle>)),

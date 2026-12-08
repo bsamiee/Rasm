@@ -192,10 +192,13 @@ class TextSettings extends Schema.Class<TextSettings, { readonly brand: unique s
             }),
         ),
     }),
+    preferences: Schema.Struct({
+        smallCapScale: Schema.Struct({ smallCap: percent }).pipe(Schema.decodeTo(Schema.toType(CharacterStyle.fields.smallCapScale), { decode: SchemaGetter.transform(Struct.get('smallCap')), encode: SchemaGetter.transform((smallCap) => ({ smallCap })) })),
+    }),
 }) {
     static readonly kashidaWidths = kashidaWidths;
     static readonly thousandths = thousandths;
-    static readonly read: (target: Placed) => Effect.Effect<Settings, HostError | Cause.IllegalArgumentError> = (target) =>
+    static readonly read: (target: Placed) => Effect.Effect<Settings, HostError | Cause.IllegalArgumentError, InDesign> = (target) =>
         placement(target).pipe(
             Effect.flatMap((placed) => readSettings(target, placed)),
             Effect.map(({ settings }) => settings),
@@ -203,21 +206,24 @@ class TextSettings extends Schema.Class<TextSettings, { readonly brand: unique s
     static readonly write: (target: Text | TextDefault, change: Change) => Effect.Effect<readonly string[], Cause.IllegalArgumentError | HostError | Schema.SchemaError | Unmatched, InDesign> = Effect.fnUntraced(function* (target: Text | TextDefault, change: Change) {
         const { paragraph = {}, character = {} } = change;
         const placed = yield* placement(target);
-        const { held, settings } = yield* readSettings(target, placed);
+        const { held, settings, holders } = yield* readSettings(target, placed);
         const merged = yield* Effect.all({ paragraph: ParagraphStyle.merge(ParagraphStyle.make(settings.paragraph), paragraph), character: CharacterStyle.merge(CharacterStyle.make(settings.character), character) });
         const { meanings, schema } = sections({ ...placed, paragraphDirection: Option.getOrElse(merged.paragraph.direction, () => placed.paragraphDirection) });
-        const encoded = yield* Schema.encodeEffect(Schema.Struct({ paragraph: schema.fields.paragraph.mapFields(Struct.map(Schema.optionalKey)), character: schema.fields.character.mapFields(Struct.map(Schema.optionalKey)) }))({
+        const { preferences, ...text } = yield* Schema.encodeEffect(
+            Schema.Struct({ paragraph: schema.fields.paragraph.mapFields(Struct.map(Schema.optionalKey)), character: schema.fields.character.mapFields(Struct.map(Schema.optionalKey)), preferences: schema.fields.preferences.mapFields(Struct.map(Schema.optionalKey)) }),
+        )({
             paragraph: Struct.pick(merged.paragraph, [...Struct.keys(paragraph), ...('direction' in paragraph ? (['alignment'] as const) : [])]),
             character: Struct.pick({ ...merged.character, features: { ...Record.map(Record.fromEntries(held.character.features.opentypeFeatures ?? []), () => 0), ...merged.character.features } }, Struct.keys(character)),
+            preferences: Struct.pick(merged.character, Struct.keys(character)),
         });
         const current = flatten(held);
-        return yield* yield* Properties.write(
-            target,
-            Record.map(flatten(encoded), (member, name) => {
+        const members = (groups: Parameters<typeof flatten>[0]) =>
+            Record.map(flatten(groups), (member, name) => {
                 const kept = current[name];
                 return Predicate.isString(member) && Predicate.isString(kept) && Option.exists(Record.get(meanings, name), (table) => Equal.equals(Record.get(table, member), Record.get(table, kept))) ? kept : member;
-            }),
-        );
+            });
+        const writes = yield* Effect.all([Properties.write(target, members(text)), Properties.write(holders.preferences, members({ preferences }))]);
+        return Array.flatten(yield* Effect.all(writes));
     });
     static readonly change = (target: Text | TextDefault, change: Change) =>
         Effect.andThen(
@@ -290,9 +296,11 @@ const placement = (target: Placed) =>
         }),
     );
 const readSettings = Effect.fnUntraced(function* (target: Placed, placed: Placement) {
-    const { schema } = sections(placed);
-    const held = yield* Properties.read(Schema.toEncoded(schema), `settings of ${target.toSpecifier()}`, () => Record.map(schema.fields, ({ fields }: { readonly fields: Record.ReadonlyRecord<string, Schema.Top> }) => Record.map(fields, (row) => Properties.picked(row, target))));
-    return { held, settings: Settings.make(yield* Effect.orDie(Schema.decodeEffect(schema)(held))) };
+    const [{ schema }, { app }] = [sections(placed), yield* InDesign];
+    const holders = { paragraph: target, character: target, preferences: Option.getOrElse(InDesign.owner(target), () => app).textPreferences };
+    const held = yield* Properties.read(Schema.toEncoded(schema), `settings of ${target.toSpecifier()}`, () => Record.map(schema.fields, ({ fields }: { readonly fields: Record.ReadonlyRecord<string, Schema.Top> }, group) => Record.map(fields, (row) => Properties.picked(row, holders[group]))));
+    const { preferences, ...settings } = yield* Effect.orDie(Schema.decodeEffect(schema)(held));
+    return { held, holders, settings: Settings.make({ ...settings, character: { ...settings.character, ...preferences } }) };
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
