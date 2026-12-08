@@ -60,15 +60,18 @@ const hosted = (answer: boolean) => {
     const sequences = [new Sequence('Assembly', 'a1', 2), new Sequence('Final', 'b2', 5)] as const;
     const exportSequenceFrame = vi.fn<(...args: readonly unknown[]) => Promise<boolean>>(() => Promise.resolve(answer));
     const module = { Project: { getActiveProject: () => Promise.resolve(new Project(sequences)) }, Exporter: { exportSequenceFrame }, EventManager: {}, Constants: {} };
-    const required = (id: string): unknown => (id === 'premierepro' ? module : undefined);
     return {
         sequences,
         exportSequenceFrame,
-        run: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.sync(() => vi.stubGlobal('require', required)).pipe(Effect.andThen(Effect.provide(effect, Layer.merge(Premiere.layer, Path.layer))), Effect.scoped),
+        run: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.sync(() => vi.stubGlobal('require', (id: string): unknown => (id === 'premierepro' ? module : undefined))).pipe(Effect.andThen(Effect.provide(effect, Layer.merge(Premiere.layer, Path.layer))), Effect.scoped),
     };
 };
 const requested = Schema.decodeEffect(Specifier.FromString);
 
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const Fixture = { FRAME, hosted, requested, WRITTEN };
+
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { FRAME, hosted, requested, WRITTEN };
+export { Fixture };

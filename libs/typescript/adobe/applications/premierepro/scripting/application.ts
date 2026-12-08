@@ -13,28 +13,25 @@ const Guided = Schema.Struct({ guid: Schema.Unknown });
 
 class Premiere extends Context.Service<Premiere, premierepro>()('@rasm/premierepro/scripting/application/Premiere') {
     static readonly layer = Layer.effect(Premiere)(UxpHost.require('premierepro', Module));
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const snapshot = Effect.gen(function* () {
-    const { Project: projects } = yield* Premiere;
-    const project = Option.fromNullishOr(yield* Effect.tryPromise({ try: () => projects.getActiveProject(), catch: HostError.refused('active project') }));
-    const sequences = yield* Option.match(project, {
-        onNone: () => Effect.succeed(Array.empty<Sequence>()),
-        onSome: (open) => Effect.tryPromise({ try: () => open.getSequences(), catch: HostError.refused(`sequences of project ${open.name}`) }),
+    static readonly snapshot = Effect.gen(function* () {
+        const { Project: projects } = yield* Premiere;
+        const project = Option.fromNullishOr(yield* Effect.tryPromise({ try: () => projects.getActiveProject(), catch: HostError.refused('active project') }));
+        const sequences = yield* Option.match(project, {
+            onNone: () => Effect.succeed(Array.empty<Sequence>()),
+            onSome: (open) => Effect.tryPromise({ try: () => open.getSequences(), catch: HostError.refused(`sequences of project ${open.name}`) }),
+        });
+        const containment = new Containment(
+            { project: Option.getOrUndefined(project) },
+            {
+                project: Containment.kind({ property: (root: { readonly project: Project | undefined }) => root.project }),
+                sequence: Containment.kind({ items: () => sequences, key: Guided, owner: () => Option.getOrUndefined(project) }),
+            },
+        );
+        return { containment, sequences };
     });
-    const containment = new Containment(
-        { project: Option.getOrUndefined(project) },
-        {
-            project: Containment.kind({ property: (root: { readonly project: Project | undefined }) => root.project }),
-            sequence: Containment.kind({ items: () => sequences, key: Guided, owner: () => Option.getOrUndefined(project) }),
-        },
-    );
-    return { containment, sequences };
-});
-const execute = (code: string) => Effect.flatMap(snapshot, ({ containment }) => UxpHost.execute(containment, code));
+    static readonly execute = (code: string) => Effect.flatMap(Premiere.snapshot, ({ containment }) => UxpHost.execute(containment, code));
+}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { execute, Premiere, snapshot };
+export { Premiere };
