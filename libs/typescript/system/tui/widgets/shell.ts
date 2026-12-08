@@ -72,6 +72,7 @@ const component = OpenTui.component({ name: 'AppShell', props: Props, model: Sch
         return h.box.style({ flexDirection: 'column', ...Option.getOrUndefined(viewport) }).children(
             h.box
                 .style(bar)
+                .onMount(Overlay.reserve({ side: 'top' }))
                 .children(
                     h.box
                         .style({ ...theme.stack('row', 'inset'), overflow: 'hidden' })
@@ -95,7 +96,10 @@ const component = OpenTui.component({ name: 'AppShell', props: Props, model: Sch
                         .children(h.slots[pane]),
                 ),
             ),
-            h.box.style(bar).children(h.box.style({ flexShrink: 0 }).children(h.slots.status), KeyHints(h, { props: { ground: ground.bars } })),
+            h.box
+                .style(bar)
+                .onMount(Overlay.reserve({ side: 'bottom' }))
+                .children(h.box.style({ flexShrink: 0 }).children(h.slots.status), KeyHints(h, { props: { ground: ground.bars } })),
             palette !== undefined && CommandPalette(h, { props: palette, onEmit: { Executed: ({ id }) => Event.Executed({ id }), Dismissed: () => undefined } }),
         );
     },
