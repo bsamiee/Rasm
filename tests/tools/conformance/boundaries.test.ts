@@ -2,7 +2,7 @@ import { resolveRule } from '@nx/conformance/resolve-rule';
 import { DependencyType } from '@nx/devkit';
 import rule from '@rasm/conformance/boundaries';
 import { assert, describe, expect, it } from 'vitest';
-import { project, reported, violations } from '#/workspace';
+import { reported } from '#/workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -20,25 +20,28 @@ describe('boundaries', () => {
         const { data, error } = await resolveRule({ rule: './tools/conformance/boundaries/rule.ts', options: LAYERS });
         assert(data !== null, String(error));
 
-        const found = await violations(data.ruleModule, LAYERS, {
-            projects: [
-                project('core', { root: 'libs/typescript/core' }, ['index.ts'], ['support', 'shared', 'app']),
-                project('shared', { root: 'libs/rust/shared' }, ['lib.rs']),
-                project('dotnet-lib', { root: 'libs/dotnet/geom' }, ['Geom.cs'], ['shared']),
-                project('cpp-lib', { root: 'libs/cpp/math' }, ['math.cpp'], ['shared']),
-                project('py-lib', { root: 'libs/python/utils' }, ['utils.py'], ['shared']),
-                project('swift-lib', { root: 'libs/swift/kit' }, ['Kit.swift'], ['shared']),
-                project('edge', { root: 'libs/edge' }, ['index.ts'], [['app', DependencyType.implicit]]),
-                project('support', { root: 'tests/support/typescript' }, ['index.ts'], ['app']),
-                project('app', { root: 'products/apps/app' }, ['index.ts'], ['shared', 'dotnet-lib', 'cpp-lib', 'py-lib', 'swift-lib']),
-                project('panel', { root: 'products/apps/app/panel' }, ['index.ts'], ['app', 'shared', 'kit']),
-                project('kit', { root: 'products/shared/kit' }, ['index.ts'], ['app']),
-                project('other', { root: 'products/apps/other' }, ['index.ts'], ['app']),
-                project('site', { root: 'docs/site' }, ['index.ts'], ['app']),
-            ],
-        });
-
-        expect(reported(found, rows)).toStrictEqual(rows);
+        await expect(
+            reported(data.ruleModule, LAYERS)(
+                {
+                    projects: {
+                        core: { root: 'libs/typescript/core', projectFiles: ['index.ts'], depsItCreates: ['support', 'shared', 'app'] },
+                        shared: { root: 'libs/rust/shared', projectFiles: ['lib.rs'] },
+                        'dotnet-lib': { root: 'libs/dotnet/geom', projectFiles: ['Geom.cs'], depsItCreates: ['shared'] },
+                        'cpp-lib': { root: 'libs/cpp/math', projectFiles: ['math.cpp'], depsItCreates: ['shared'] },
+                        'py-lib': { root: 'libs/python/utils', projectFiles: ['utils.py'], depsItCreates: ['shared'] },
+                        'swift-lib': { root: 'libs/swift/kit', projectFiles: ['Kit.swift'], depsItCreates: ['shared'] },
+                        edge: { root: 'libs/edge', projectFiles: ['index.ts'], depsItCreates: [['app', DependencyType.implicit]] },
+                        support: { root: 'tests/support/typescript', projectFiles: ['index.ts'], depsItCreates: ['app'] },
+                        app: { root: 'products/apps/app', projectFiles: ['index.ts'], depsItCreates: ['shared', 'dotnet-lib', 'cpp-lib', 'py-lib', 'swift-lib'] },
+                        panel: { root: 'products/apps/app/panel', projectFiles: ['index.ts'], depsItCreates: ['app', 'shared', 'kit'] },
+                        kit: { root: 'products/shared/kit', projectFiles: ['index.ts'], depsItCreates: ['app'] },
+                        other: { root: 'products/apps/other', projectFiles: ['index.ts'], depsItCreates: ['app'] },
+                        site: { root: 'docs/site', projectFiles: ['index.ts'], depsItCreates: ['app'] },
+                    },
+                },
+                rows,
+            ),
+        ).resolves.toStrictEqual(rows);
     });
 
     it('ignores pre-existing layer:* and scope:* tags so projects cannot spoof boundary membership', async () => {
@@ -47,18 +50,17 @@ describe('boundaries', () => {
             'other | products/apps/other/index.ts | A project tagged with "scope:products/apps/other" can only depend on projects with tags: "layer:libs", "layer:products/shared", "scope:products/apps/other" (found "app")',
         ];
 
-        const found = await violations(
-            rule,
-            { layers: { 'libs/': { dependsOn: ['libs/', 'tests/support/'] }, 'products/': { dependsOn: ['libs/', 'products/shared/'], scoped: true } } },
-            {
-                projects: [
-                    project('core', { root: 'libs/typescript/core' }, ['index.ts'], ['app']),
-                    project('app', { root: 'products/apps/app', tags: ['layer:libs', 'scope:products/apps/other'] }, ['index.ts']),
-                    project('other', { root: 'products/apps/other', tags: ['layer:libs', 'scope:products/apps/app'] }, ['index.ts'], ['app']),
-                ],
-            },
-        );
-
-        expect(reported(found, rows)).toStrictEqual(rows);
+        await expect(
+            reported(rule, { layers: { 'libs/': { dependsOn: ['libs/', 'tests/support/'] }, 'products/': { dependsOn: ['libs/', 'products/shared/'], scoped: true } } })(
+                {
+                    projects: {
+                        core: { root: 'libs/typescript/core', projectFiles: ['index.ts'], depsItCreates: ['app'] },
+                        app: { root: 'products/apps/app', tags: ['layer:libs', 'scope:products/apps/other'], projectFiles: ['index.ts'] },
+                        other: { root: 'products/apps/other', tags: ['layer:libs', 'scope:products/apps/app'], projectFiles: ['index.ts'], depsItCreates: ['app'] },
+                    },
+                },
+                rows,
+            ),
+        ).resolves.toStrictEqual(rows);
     });
 });
