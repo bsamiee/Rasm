@@ -439,6 +439,9 @@ version = "2.4.0"
 backend = "cargo:icu4x-datagen"
 specifiers = ["latest"]
 
+[tools."cargo:icu4x-datagen".options]
+features = "unstable"
+
 [[tools."cargo:svg_to_ico"]]
 version = "1.3.1"
 backend = "cargo:svg_to_ico"

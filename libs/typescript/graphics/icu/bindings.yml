@@ -72,3 +72,47 @@ fix: |-
     next(): number;
 
     [Symbol.iterator](): Generator<number, void, undefined>
+---
+id: line-rules
+language: Rust
+rule:
+    pattern: icu_segmenter::LineSegmenter::new_for_non_complex_scripts($OPTIONS)
+fix: icu_segmenter::LineSegmenter::new_17_for_non_complex_scripts($OPTIONS)
+---
+id: line-models
+language: Rust
+rule:
+    pattern: icu_segmenter::LineSegmenter::$NEW($OPTIONS)
+constraints:
+    NEW: { regex: '^new_(auto|lstm|dictionary)$' }
+transform:
+    MODEL: { replace: { source: $NEW, replace: '^new_auto$', by: new_lstm } }
+    LOAD: { replace: { source: $MODEL, replace: '^new', by: load } }
+fix: |-
+    {
+        let mut segmenter = icu_segmenter::LineSegmenter::new_17_for_non_complex_scripts($OPTIONS);
+        segmenter.$LOAD();
+        segmenter
+    }
+---
+id: line-rules-provider
+language: Rust
+rule:
+    pattern: icu_segmenter::LineSegmenter::try_new_for_non_complex_scripts_with_buffer_provider($PROVIDER, $OPTIONS)
+fix: icu_segmenter::LineSegmenter::try_new_17_for_non_complex_script_unstable(&icu_provider::buf::AsDeserializingBufferProvider::as_deserializing($PROVIDER), $OPTIONS)
+---
+id: line-models-provider
+language: Rust
+rule:
+    pattern: icu_segmenter::LineSegmenter::$NEW($PROVIDER, $OPTIONS)
+constraints:
+    NEW: { regex: '^try_new_(auto|lstm|dictionary)_with_buffer_provider$' }
+transform:
+    MODEL: { replace: { source: $NEW, replace: '^try_new_auto_', by: try_new_lstm_ } }
+    LOAD: { replace: { source: $MODEL, replace: '^try_new', by: load } }
+fix: |-
+    {
+        let provider = $PROVIDER;
+        icu_segmenter::LineSegmenter::try_new_17_for_non_complex_script_unstable(&icu_provider::buf::AsDeserializingBufferProvider::as_deserializing(provider), $OPTIONS)
+            .and_then(|mut segmenter| segmenter.$LOAD(provider).map(|()| segmenter))
+    }
