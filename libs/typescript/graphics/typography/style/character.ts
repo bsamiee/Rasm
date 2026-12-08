@@ -6,6 +6,7 @@ import { Direction } from '#/text/direction';
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
+const NonNegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 const Language = Schema.String.check(Schema.makeFilter((tag: string) => Result.isSuccess(Result.try(() => Intl.getCanonicalLocales(tag))), { expected: 'a BCP 47 language tag' })).pipe(
     Schema.decodeTo(Schema.String, SchemaTransformation.transform({ decode: (tag) => Intl.getCanonicalLocales(tag)[0] ?? tag, encode: (tag) => tag })),
 );
@@ -20,10 +21,64 @@ const Marks = Schema.Struct({
     y: Schema.Finite.annotate({ description: 'Em away from base, down for marks below base' }).pipe(Schema.withConstructorDefault(Effect.succeed(0))),
 });
 const Kerning = Schema.Literals(['metrics', 'optical', 'none']).annotate({ description: 'metrics applies the face kerning, optical fits pairs by their outlines' });
+const Weight = Schema.Finite.check(Schema.isBetween({ minimum: 1, maximum: 1000 })).annotate({ description: 'CSS font-weight, 400 normal and 700 bold' });
+const Width = NonNegative.annotate({ description: 'CSS font-width in percent of the normal face width' });
+const Slope = Schema.TaggedUnion({
+    Normal: {},
+    Italic: {
+        slant: Schema.OptionFromOptionalKey(Schema.Literals(['clockwise', 'counterclockwise']).annotate({ description: 'Slant sign of the italic face, CSS left clockwise and right counterclockwise, either sign when absent' })).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
+    },
+    Oblique: {
+        angle: Schema.Finite.check(Schema.isBetween({ minimum: -90, maximum: 90 }))
+            .annotate({ description: 'Degrees of slant, positive clockwise' })
+            .pipe(Schema.withConstructorDefault(Effect.succeed(14))),
+    },
+}).annotate({ description: 'CSS font-style: Italic selects italic faces, then oblique faces of its slant, Oblique selects faces nearest its angle' });
+const Allowance = Schema.Literals(['auto', 'none']);
+const Synthesis = Schema.Struct({
+    ...Struct.Record(['weight', 'smallCaps', 'position'], Allowance.pipe(Schema.withConstructorDefault(Effect.succeed('auto')))),
+    style: Schema.Literals([...Allowance.literals, 'oblique-only'])
+        .annotate({ description: 'oblique-only synthesizes an oblique face for an oblique style alone, never in place of italic' })
+        .pipe(Schema.withConstructorDefault(Effect.succeed('auto'))),
+}).annotate({ description: 'CSS font-synthesis: whether matching may synthesize bold, slanted, small-cap, and sub- or superscript forms the family lacks' });
+const SizeAdjust = Schema.Struct({
+    metric: Schema.Literals(['ex-height', 'cap-height', 'ch-width', 'ic-width', 'ic-height'])
+        .annotate({ description: 'Metric the adjusted size sets to value times size' })
+        .pipe(Schema.withConstructorDefault(Effect.succeed('ex-height'))),
+    value: Schema.TaggedUnion({ FromFont: {}, Number: { ratio: NonNegative } }).annotate({ description: 'FromFont takes the metric ratio of the first available face' }),
+}).annotate({ description: 'CSS font-size-adjust' });
+const Emoji = Schema.Literals(['normal', 'text', 'emoji', 'unicode']).annotate({ description: 'CSS font-variant-emoji: text and emoji request that presentation, unicode follows each character default' });
+const OpticalSizing = Schema.Literals(['auto', 'none']).annotate({ description: 'CSS font-optical-sizing: auto sets the opsz axis from size' });
+const Transform = Schema.Struct({
+    case: Schema.Literals(['none', 'uppercase', 'lowercase', 'capitalize', 'math-auto'])
+        .annotate({ description: 'math-auto sets a text of one character in mathematical italic' })
+        .pipe(Schema.withConstructorDefault(Effect.succeed('none'))),
+    ...Struct.Record(['fullWidth', 'fullSizeKana'], Schema.Boolean.pipe(Schema.withConstructorDefault(Effect.succeed(false)))),
+})
+    .check(Schema.makeFilter((transform) => transform.case !== 'math-auto' || !(transform.fullWidth || transform.fullSizeKana), { expected: 'math-auto apart from full-width and full-size-kana' }))
+    .annotate({ description: 'CSS text-transform' });
+const Orientation = Schema.Literals(['mixed', 'upright', 'sideways']).annotate({ description: 'CSS text-orientation of glyphs in vertical lines' });
+const Combine = Schema.TaggedUnion({
+    None: {},
+    All: {},
+    Digits: {
+        count: Schema.Int.check(Schema.isBetween({ minimum: 2, maximum: 4 }))
+            .annotate({ description: 'Most consecutive ASCII digits set upright in one em' })
+            .pipe(Schema.withConstructorDefault(Effect.succeed(2))),
+    },
+}).annotate({ description: 'CSS text-combine-upright in vertical lines' });
 
 class Partial extends Schema.Opaque<Partial>()(
     Schema.Struct({
         size: Positive,
+        weight: Weight,
+        width: Width,
+        slope: Slope,
+        synthesis: Synthesis.mapFields(Struct.map(Schema.optionalKey)),
+        sizeAdjust: Schema.OptionFromNullOr(SizeAdjust),
+        emoji: Emoji,
+        variations: Schema.Record(Tag, Schema.NullOr(Schema.Finite)),
+        opticalSizing: OpticalSizing,
         leading: Leading,
         features: Schema.Record(Tag, Schema.NullOr(Schema.Natural)),
         numberingSystem: Schema.OptionFromNullOr(Digits.System),
@@ -32,12 +87,25 @@ class Partial extends Schema.Opaque<Partial>()(
         language: Schema.OptionFromNullOr(Language),
         direction: Schema.OptionFromNullOr(Direction.annotate({ description: 'Direction overriding the bidi class of each character, none when null' })),
         kerning: Kerning,
+        transform: Transform.mapFields(Struct.map(Schema.optionalKey)),
+        orientation: Orientation,
+        combine: Combine,
     })
         .mapFields(Struct.map(Schema.optionalKey))
-        .annotate({ description: 'Absent keys, mark fields, and feature tags stay unchanged, null unsets' }),
+        .annotate({ description: 'Absent keys, section fields, feature tags, and variation axes stay unchanged, null unsets' }),
 ) {}
 class CharacterStyle extends Schema.Class<CharacterStyle, { readonly brand: unique symbol }>('CharacterStyle')({
     size: Positive.annotate({ description: 'Output units per em, 1 sets in em' }).pipe(Schema.withConstructorDefault(Effect.succeed(1))),
+    weight: Weight.pipe(Schema.withConstructorDefault(Effect.succeed(400))),
+    width: Width.pipe(Schema.withConstructorDefault(Effect.succeed(100))),
+    slope: Slope.pipe(Schema.withConstructorDefault(Effect.succeed(Slope.cases.Normal.make({})))),
+    synthesis: Synthesis.pipe(Schema.withConstructorDefault(Effect.succeed(Synthesis.make({})))),
+    sizeAdjust: Schema.OptionFromOptionalKey(SizeAdjust).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
+    emoji: Emoji.pipe(Schema.withConstructorDefault(Effect.succeed('normal'))),
+    variations: Schema.Record(Tag, Schema.Finite)
+        .annotate({ description: 'CSS font-variation-settings, axis values applied over the ones weight, width, slope, and optical sizing set' })
+        .pipe(Schema.withConstructorDefault(Effect.succeed({}))),
+    opticalSizing: OpticalSizing.pipe(Schema.withConstructorDefault(Effect.succeed('auto'))),
     leading: Leading.pipe(Schema.withConstructorDefault(Effect.succeed(Leading.cases.Normal.make({})))),
     features: Schema.Record(Tag, Schema.Natural).pipe(Schema.withConstructorDefault(Effect.succeed({}))),
     numberingSystem: Schema.OptionFromOptionalKey(Digits.System).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
@@ -46,14 +114,20 @@ class CharacterStyle extends Schema.Class<CharacterStyle, { readonly brand: uniq
     language: Schema.OptionFromOptionalKey(Language).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
     direction: Schema.OptionFromOptionalKey(Direction).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
     kerning: Kerning.pipe(Schema.withConstructorDefault(Effect.succeed('metrics'))),
+    transform: Transform.pipe(Schema.withConstructorDefault(Effect.succeed(Transform.make({})))),
+    orientation: Orientation.pipe(Schema.withConstructorDefault(Effect.succeed('mixed'))),
+    combine: Combine.pipe(Schema.withConstructorDefault(Effect.succeed(Combine.cases.None.make({})))),
 }) {
     static readonly Partial = Partial;
     static readonly merge = (style: CharacterStyle, change: Partial) =>
         CharacterStyle.makeEffect({
             ...style,
             ...Struct.evolve(change, {
+                synthesis: (synthesis) => ({ ...style.synthesis, ...synthesis }),
+                variations: (variations) => Record.filter({ ...style.variations, ...variations }, Predicate.isNotNull),
                 marks: (marks) => ({ ...style.marks, ...marks }),
                 features: (features) => Record.filter({ ...style.features, ...features }, Predicate.isNotNull),
+                transform: (transform) => ({ ...style.transform, ...transform }),
             }),
         }).pipe(Effect.mapError((issue) => new Schema.SchemaError(issue)));
 
