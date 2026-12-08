@@ -119,7 +119,7 @@ Domain quantities, scheduling syntax, path matching, code generation, and type-l
 
 Workspace configuration for `effect@4.2.1` stability and patches:
 - `tsconfig.base.json` sets `allowedUnstableApis` and `allowedExperimentalApis` to `["effect", "@effect"]`, permitting experimental 4.2 APIs
-- `.config/patches/effect@4.2.1.patch` patches `RpcSerialization.makeNdjson` so chunked decoding scans each chunk once without rescanning lines
+- `.config/patches/effect@4.2.1.patch` patches `RpcSerialization.makeNdjson` so chunked decoding scans each chunk once without rescanning lines, and declares the `fetchpriority` field `HtmlHead.LinkAttributes` lacks
 - `effect/chat/internal/*` (`chat/internal/retries.d.ts`) is forbidden by Oxlint; use `Chat.withoutRetries` from `effect/chat`
 - Per-family guides under `docs/typescript/effect/` cover `ui`, `ui-kit`, `chat`, `http`, `rpc`, `sql`, `ai`, `reactivity`, and `durable`
 - More `docs/typescript/effect/` guides cover `persistence`, `processes`, `data-formats`, `security-network`, `observability`, `platforms-testing`

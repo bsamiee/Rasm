@@ -52,3 +52,27 @@ index 1111111..2222222 100644
      "./cli/internal/*": null,
      "./cluster/internal/*": null,
      "./crypto/internal/*": null,
+diff --git a/dist/ui/html/HtmlHead.d.ts b/dist/ui/html/HtmlHead.d.ts
+index ab53de5..3bd6472 100644
+--- a/dist/ui/html/HtmlHead.d.ts
++++ b/dist/ui/html/HtmlHead.d.ts
+@@ -45,6 +45,7 @@ export interface LinkAttributes {
+     readonly crossorigin?: string | undefined;
+     readonly imagesrcset?: string | undefined;
+     readonly imagesizes?: string | undefined;
++    readonly fetchpriority?: "high" | "low" | "auto" | undefined;
+ }
+ /**
+  * A `<link>` tag.
+diff --git a/src/ui/html/HtmlHead.ts b/src/ui/html/HtmlHead.ts
+index bc19264..d90e595 100644
+--- a/src/ui/html/HtmlHead.ts
++++ b/src/ui/html/HtmlHead.ts
+@@ -118,6 +118,7 @@ export interface LinkAttributes {
+   readonly crossorigin?: string | undefined
+   readonly imagesrcset?: string | undefined
+   readonly imagesizes?: string | undefined
++  readonly fetchpriority?: "high" | "low" | "auto" | undefined
+ }
+ 
+ /**
