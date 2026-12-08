@@ -1,21 +1,12 @@
 import { Array, Number } from 'effect';
+import type { Component } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
 import { MediaFigure } from '#/media/media-figure';
 import { type Composition, Placement } from '#/model/placement';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const CompositionGrid = <Msg>(
-    h: Html.H<Msg>,
-    options: {
-        readonly composition: Composition;
-        readonly active: boolean;
-        readonly presentation: 'expandable' | 'full' | 'preview' | 'thumbnail';
-        readonly renderMedia: boolean;
-    },
-) => {
-    const { composition, active, presentation, renderMedia } = options;
-    const [first, second] = composition.items;
+const CompositionGrid = <Msg>(h: Html.H<Msg>, { composition, active, presentation, renderMedia }: Pick<Component.Props<typeof MediaFigure>, 'active' | 'presentation' | 'renderMedia'> & { readonly composition: Composition }) => {
     const ratios = Array.map(composition.items, Placement.ratio);
     return h.div
         .class('composition')
@@ -25,16 +16,12 @@ const CompositionGrid = <Msg>(
                 .class('composition-items')
                 .style({ '--ratio-max': `${Array.max(ratios, Number.Order)}`, '--ratio-sum': `${Number.sumAll(ratios)}` })
                 .children(
-                    MediaFigure(h, {
-                        key: `${presentation}-${composition.id}-0-${first.asset.id}`,
-                        props: { active, placement: first, presentation, priority: false, renderMedia },
-                    }),
-                    second === undefined
-                        ? undefined
-                        : MediaFigure(h, {
-                              key: `${presentation}-${composition.id}-1-${second.asset.id}`,
-                              props: { active, placement: second, presentation, priority: false, renderMedia },
-                          }),
+                    composition.items.map((placement, index) =>
+                        MediaFigure(h, {
+                            key: `${presentation}-${composition.id}-${index}-${placement.asset.id}`,
+                            props: { active, placement, presentation, priority: false, renderMedia },
+                        }),
+                    ),
                 ),
         );
 };

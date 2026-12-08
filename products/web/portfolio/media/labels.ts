@@ -1,7 +1,7 @@
 import { Format } from '@rasm/format/format';
 import { Array, Function, Option, Predicate, Result, String } from 'effect';
 import type { Sheet } from '#/model/asset';
-import type { Composition } from '#/model/placement';
+import type { Composition, Placement } from '#/model/placement';
 import type { Entry } from '#/model/portfolio';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -18,9 +18,9 @@ const literalOptions = <const T extends string>(literals: readonly T[]) => liter
 const joinDetails = (parts: readonly (string | undefined)[]) => parts.filter(Predicate.isNotUndefined).join(' · ');
 const sheetLabel = ({ number, label }: Pick<Sheet, 'number' | 'label'>, total: number) => joinDetails([`Sheet ${number} of ${total}`, label]);
 const entryTitle = ({ title }: Entry) => title ?? 'Untitled entry';
-const placementTitle = (placement: Composition['items'][number]) => joinDetails([placement.caption ?? placement.asset.name, placement.kind === 'pdf' ? sheetLabel(placement.page, placement.asset.pages.length) : undefined]);
-const placementAlt = (placement: Composition['items'][number]) => placement.alt ?? placementTitle(placement);
-const descriptionLabel = ({ kind }: Composition['items'][number]) => (kind === 'video' ? 'Description or transcript' : 'Detailed description');
+const placementTitle = (placement: typeof Placement.Type) => joinDetails([placement.caption ?? placement.asset.name, placement.kind === 'pdf' ? sheetLabel(placement.page, placement.asset.pages.length) : undefined]);
+const placementAlt = (placement: typeof Placement.Type) => placement.alt ?? placementTitle(placement);
+const descriptionLabel = ({ kind }: typeof Placement.Type) => (kind === 'video' ? 'Description or transcript' : 'Detailed description');
 const compositionLabel = ({ items }: Composition) => format.list(items.map(placementTitle));
 const compositionCaption = ({ items }: Composition) => Option.liftPredicate(format.list(Array.filterMap(items, ({ caption }) => Result.fromNullishOr(caption, Function.constVoid))), String.isNonEmpty);
 

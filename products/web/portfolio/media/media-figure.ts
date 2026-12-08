@@ -9,18 +9,13 @@ import { MediaElement } from '#/media/media-element';
 import { MediaStatus } from '#/media/status';
 import { assetUrl } from '#/model/api';
 import { Placement } from '#/model/placement';
-import { SiteState } from '#/site/state';
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const TRANSITION_NAME = 'active-media';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const FigurePresentation = Schema.Literals(['expandable', 'full', 'preview', 'thumbnail']);
 const TransitionPhase = Schema.Literals(['closed', 'arming-open', 'open', 'closing']);
 
-const PanzoomProps = Schema.Struct({ href: Schema.String, reducedMotion: Schema.Boolean });
+const PanzoomProps = Schema.Struct({ href: Schema.String });
 const MediaFigureProps = Schema.Struct({
     placement: Schema.toType(Placement),
     active: Schema.Boolean,
@@ -46,24 +41,21 @@ const MediaFigureMessage = UiSchema.TaggedEnum({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const transition = (owned: boolean) => (owned ? { viewTransitionName: 'active-media' } : {});
+
 const LazyPanzoom = Component.lazy('Panzoom', () =>
-    import('@rasm/web-ui/interaction/viewport').then(({ MediaViewport }) =>
+    import('@rasm/web-ui/interaction/viewport').then(({ Viewport }) =>
         Html.component({
             name: 'Panzoom',
             props: PanzoomProps,
-            model: MediaViewport.State,
-            message: MediaViewport.Action,
+            model: Viewport.State,
+            message: Viewport.Action,
             slots: ['content'] as const,
         }).make({
-            init: () => MediaViewport.initial,
-            update: {
-                Pan: ($, action) => $.set(MediaViewport.reduce($.model, action)),
-                Scale: ($, action) => $.set(MediaViewport.reduce($.model, action)),
-                Reset: ($, action) => $.set(MediaViewport.reduce($.model, action)),
-            },
-            view: (h, model) => {
-                const factor = Math.exp(0.3);
-                return h.div.class('viewer-panzoom').children(
+            init: () => Viewport.initial,
+            update: ($, action) => Viewport.reduce($.model, action),
+            view: (h, model) =>
+                h.div.class('viewer-panzoom').children(
                     h.div.class('viewer-controls').children(
                         Toolbar(h, {
                             key: 'panzoom-toolbar',
@@ -73,25 +65,19 @@ const LazyPanzoom = Component.lazy('Panzoom', () =>
                                     .root(h.div)
                                     .attr('aria-label', 'Zoom')
                                     .children(
-                                        Button(h, { element: tb.button({ element: h.button.key('zoom-out'), value: 'zoom-out' }), onPress: MediaViewport.Action.Scale({ factor: 1 / factor }) })
+                                        Button(h, { element: tb.button({ element: h.button.key('zoom-out'), value: 'zoom-out' }), onPress: Viewport.Action.Scale({ factor: 1 / Viewport.step }) })
                                             .attr('aria-label', 'Zoom out')
                                             .children(Icon(h, Minus, { size: 16 })),
-                                        Button(h, { element: tb.button({ element: h.button.key('fit'), value: 'fit' }), onPress: MediaViewport.Action.Reset() }).children('Fit'),
-                                        Button(h, { element: tb.button({ element: h.button.key('zoom-in'), value: 'zoom-in' }), onPress: MediaViewport.Action.Scale({ factor }) })
+                                        Button(h, { element: tb.button({ element: h.button.key('fit'), value: 'fit' }), onPress: Viewport.Action.Reset() }).children('Fit'),
+                                        Button(h, { element: tb.button({ element: h.button.key('zoom-in'), value: 'zoom-in' }), onPress: Viewport.Action.Scale({ factor: Viewport.step }) })
                                             .attr('aria-label', 'Zoom in')
                                             .children(Icon(h, Plus, { size: 16 })),
                                     ),
                         }),
                         h.a.attrs({ href: h.props.href, rel: 'noreferrer', target: '_blank' }).children('Original', Icon(h, ArrowUpRight, { size: 16 })),
                     ),
-                    h.div.class('viewer-stage').children(
-                        h.div
-                            .style(MediaViewport.style(model, { reducedMotion: h.props.reducedMotion }))
-                            .onMount(MediaViewport.Mount({}))
-                            .children(h.slots.content),
-                    ),
-                );
-            },
+                    h.div.class('viewer-stage').children(h.div.class('viewer-surface').attr('tabindex', '0').style(Viewport.style(model)).onMount(Viewport.Mount({})).children(h.slots.content)),
+                ),
         }),
     ),
 );
@@ -103,7 +89,6 @@ const MediaFigure = Html.component({
     props: MediaFigureProps,
     model: MediaFigureModel,
     message: MediaFigureMessage,
-    reads: { site: { provider: SiteState.key, optional: true } },
 }).make({
     init: () => ({ phase: 'closed' as const, nearby: false, visible: false }),
     update: {
@@ -121,7 +106,6 @@ const MediaFigure = Html.component({
     },
     view: (h, model) => {
         const { placement, active, presentation, priority, renderMedia } = h.props;
-        const reducedMotion = h.reads.site?.reducedMotion ?? false;
         const viewer = presentation === 'expandable' && placement.kind !== 'video' ? placement : undefined;
         const ratio = Placement.ratio(placement);
         const eager = priority || presentation === 'expandable';
@@ -144,7 +128,7 @@ const MediaFigure = Html.component({
             .children(
                 h.div
                     .class('media-frame')
-                    .style(thumbnailOwnsTransition ? { viewTransitionName: TRANSITION_NAME } : {})
+                    .style(transition(thumbnailOwnsTransition))
                     .onMount(HtmlMount.OnScreen({}).pipe(Mount.map((visible) => MediaFigureMessage.ChangedVisible({ visible }))))
                     .children(
                         showMedia
@@ -201,7 +185,7 @@ const MediaFigure = Html.component({
                                                             viewer.kind === 'pdf'
                                                                 ? h.div
                                                                       .class('viewer-media-host')
-                                                                      .style(isOpen ? { viewTransitionName: TRANSITION_NAME } : {})
+                                                                      .style(transition(isOpen))
                                                                       .children(
                                                                           MediaElement(h, {
                                                                               key: `expanded-${viewer.asset.id}-${viewer.page.number}`,
@@ -210,14 +194,11 @@ const MediaFigure = Html.component({
                                                                       )
                                                                 : LazyPanzoom(h, {
                                                                       key: `panzoom-${viewer.asset.id}`,
-                                                                      props: {
-                                                                          href: assetUrl(viewer.asset.id),
-                                                                          reducedMotion,
-                                                                      },
+                                                                      props: { href: assetUrl(viewer.asset.id) },
                                                                       slots: {
                                                                           content: h.div
                                                                               .class('viewer-media-frame')
-                                                                              .style(isOpen ? { viewTransitionName: TRANSITION_NAME } : {})
+                                                                              .style(transition(isOpen))
                                                                               .children(
                                                                                   MediaElement(h, {
                                                                                       key: `expanded-${viewer.asset.id}`,
@@ -230,7 +211,7 @@ const MediaFigure = Html.component({
                                                                               ? MediaStatus.failure(h, { asset: viewer.asset, message: 'Viewer failed to load' })
                                                                               : h.div
                                                                                     .class('viewer-stage', 'viewer-stage-fallback')
-                                                                                    .style(isOpen ? { viewTransitionName: TRANSITION_NAME } : {})
+                                                                                    .style(transition(isOpen))
                                                                                     .children(
                                                                                         MediaElement(h, {
                                                                                             key: `fallback-${viewer.asset.id}`,
