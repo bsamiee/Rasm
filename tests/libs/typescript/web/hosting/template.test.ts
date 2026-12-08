@@ -50,14 +50,6 @@ const renderPage = Effect.fn('renderPage')(
     Effect.provide([Renderer.fromFetcher({ fetch: HttpEffect.toWebHandler(Effect.succeed(HttpServerResponse.html(SHELL))) }), SecureRandom.layerWebCrypto]),
 );
 
-const parseCsp = (policy: string) =>
-    pipe(
-        String.split(policy, ';'),
-        Array.map((directive) => String.split(String.trim(directive), /\s+/u)),
-        Array.map(([name, ...sources]) => [name, new Set(sources)] as const),
-        Record.fromEntries,
-    );
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.effect(
@@ -105,7 +97,12 @@ it.effect(
         });
         const policy = yield* Effect.fromNullishOr(headers.get('content-security-policy'));
         const nonce = yield* String.match(/'nonce-(?<nonce>[^']+)'/u)(policy).pipe(Option.flatMap(Array.get(1)), Effect.fromOption);
-        const directives = parseCsp(policy);
+        const directives = pipe(
+            String.split(policy, ';'),
+            Array.map((directive) => String.split(String.trim(directive), /\s+/u)),
+            Array.map(([name, ...sources]) => [name, new Set(sources)] as const),
+            Record.fromEntries,
+        );
         const moduleScriptHasNonce = new RegExp(`<script type="module" src="/assets/main-4f2a\\.js" nonce="${RegExp.escape(nonce)}">`, 'u').test(html);
         const headStyleHasNonce = new RegExp(`<style[^>]*nonce="${RegExp.escape(nonce)}"[^>]*>`, 'u').test(html);
         const stateScriptHasNonce = new RegExp(`<script type="application/json" id="state" nonce="${RegExp.escape(nonce)}">`, 'u').test(html);
