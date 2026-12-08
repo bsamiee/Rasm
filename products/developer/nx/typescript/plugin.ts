@@ -228,7 +228,8 @@ const plugin = createPlugin({
                         const ignored = sources.filter((at) => !tracked.has(at));
                         const owned = Array.dedupe([posix.join(posix.dirname(reached.config), MANIFEST), ...sources]);
                         return {
-                            included: [
+                            sources: [
+                                ...owned,
                                 ...[...own.map(Struct.get('file')), ...reached.local.union(reached.external).difference(opened)].map(relativize),
                                 ...raws
                                     .flatMap(({ from, files, include = files === undefined ? ['**/*'] : [] }) => include.map((pattern) => posix.join(from, pattern)))
@@ -243,7 +244,6 @@ const plugin = createPlugin({
                             outputs: Array.dedupe(placed.flatMap(Struct.get('emitted'))),
                             informed: Array.dedupe(placed.flatMap(Struct.get('informed'))),
                             cleared: Array.dedupe(placed.flatMap(Struct.get('cleared'))),
-                            sources: owned,
                             inputs: [...Array.difference(owned, Array.fromNullishOr(getRootTsConfigFileName())).map((at) => (ignored.includes(at) ? { fileset: paths.fileset(at), includeIgnored: true } : paths.fileset(at))), upstreamManifest, { dependentTasksOutputFiles: '**/*.{d.ts,d.cts,d.mts}', transitive: true }],
                             installed: [
                                 ...evaluate.findPackages({
@@ -340,49 +340,46 @@ const plugin = createPlugin({
         const catalogInputs = (getCatalogManager(workspaceRoot)?.getCatalogDefinitionFilePaths() ?? []).map((file) => (file === MANIFEST ? { json: paths.fileset(file), fields: ['catalog', 'catalogs', 'workspaces'] } : paths.fileset(file)));
         const compilerDeps = [context.options.compiler, ...context.options.patches];
         const manifestRoots = new Set(manifestFiles.map(posix.dirname));
-        const oxlint = Option.map(oxlintManifest, (manifest) => {
+        const linter = Option.map(oxlintManifest, (manifest) => {
             const backends = ['tsrs', 'oxlint-tsgolint'].filter((name) => paths.findManifest(name, base) !== undefined);
             const help = { command: `${context.exec()} oxlint --help`, example: { args: ['--type-check'] } };
-            return {
-                installed: [manifest],
-                forProject: (folder: string) =>
-                    Option.map(
-                        Option.liftPredicate(folder, (at) => at !== '.' || unowned.length > 0),
-                        (root) => {
-                            const above = paths.ancestors(posix.join(root, TSCONFIG));
-                            const held = context.options.oxlintConfig === undefined ? governing.filter(({ config }) => above.includes(posix.dirname(config)) || paths.ancestors(config).includes(root)) : governing;
-                            const closest =
-                                context.options.oxlintConfig === undefined
-                                    ? Array.match(
-                                          held.filter(({ config }) => above.includes(posix.dirname(config))),
-                                          {
-                                              onEmpty: () => undefined,
-                                              onNonEmpty: (candidates) =>
-                                                  Array.max(
-                                                      candidates,
-                                                      Order.mapInput(Order.Number, ({ config }) => config.length),
-                                                  ),
-                                          },
-                                      )
-                                    : held[0];
-                            const nestedProjectRoots = root === '.' ? [] : members.filter((at) => paths.ancestors(at).includes(root));
-                            const configFiles = Array.dedupe(held.flatMap(Struct.get('files')));
-                            return {
-                                options: {
-                                    ...(context.options.oxlintConfig !== undefined && { config: context.options.oxlintConfig }),
-                                    ...(closest?.denyWarnings === true && { denyWarnings: true }),
-                                    ...(closest?.maxWarnings !== undefined && { maxWarnings: closest.maxWarnings }),
-                                    ...(nestedProjectRoots.length > 0 && { nestedProjectRoots }),
-                                    ...(root === '.' && { lintFilePatterns: unowned }),
-                                },
-                                inputs: [...[...(root === '.' ? unowned : []), ...configFiles].map((at) => paths.fileset(at)), ...(root === '.' ? [] : [posix.join('{projectRoot}', SCRIPTS)]), { externalDependencies: Array.dedupe(['oxlint', ...backends, ...held.flatMap(Struct.get('named'))]) }],
-                                configFiles,
-                                installed: [manifest, ...Array.dedupe(held.flatMap(Struct.get('installed')))],
-                                help,
-                            };
-                        },
-                    ),
-            };
+            return (folder: string) =>
+                Option.map(
+                    Option.liftPredicate(folder, (at) => at !== '.' || unowned.length > 0),
+                    (root) => {
+                        const above = paths.ancestors(posix.join(root, TSCONFIG));
+                        const held = context.options.oxlintConfig === undefined ? governing.filter(({ config }) => above.includes(posix.dirname(config)) || paths.ancestors(config).includes(root)) : governing;
+                        const closest =
+                            context.options.oxlintConfig === undefined
+                                ? Array.match(
+                                      held.filter(({ config }) => above.includes(posix.dirname(config))),
+                                      {
+                                          onEmpty: () => undefined,
+                                          onNonEmpty: (candidates) =>
+                                              Array.max(
+                                                  candidates,
+                                                  Order.mapInput(Order.Number, ({ config }) => config.length),
+                                              ),
+                                      },
+                                  )
+                                : held[0];
+                        const nestedProjectRoots = root === '.' ? [] : members.filter((at) => paths.ancestors(at).includes(root));
+                        const configFiles = Array.dedupe(held.flatMap(Struct.get('files')));
+                        return {
+                            options: {
+                                ...(context.options.oxlintConfig !== undefined && { config: context.options.oxlintConfig }),
+                                ...(closest?.denyWarnings === true && { denyWarnings: true }),
+                                ...(closest?.maxWarnings !== undefined && { maxWarnings: closest.maxWarnings }),
+                                ...(nestedProjectRoots.length > 0 && { nestedProjectRoots }),
+                                ...(root === '.' && { lintFilePatterns: unowned }),
+                            },
+                            inputs: [...[...(root === '.' ? unowned : []), ...configFiles].map((at) => paths.fileset(at)), ...(root === '.' ? [] : [posix.join('{projectRoot}', SCRIPTS)]), { externalDependencies: Array.dedupe(['oxlint', ...backends, ...held.flatMap(Struct.get('named'))]) }],
+                            configFiles,
+                            installed: [manifest, ...Array.dedupe(held.flatMap(Struct.get('installed')))],
+                            help,
+                        };
+                    },
+                );
         });
         const packInputs = ['default', upstreamManifest, ...('version' in namedInputs ? ['^version'] : []), ...catalogInputs, { dependentTasksOutputFiles: '**/*' }];
         const synced = paths.findManifest('@nx/js', base) === undefined ? {} : { syncGenerators: ['@nx/js:typescript-sync'] };
@@ -397,7 +394,7 @@ const plugin = createPlugin({
                         const active = program.commands.length > 0;
                         const emitting = program.outputs.length > 0;
                         const publint = root !== '.' && manifestRoots.has(root) && isPublishable(manifestOf(root)) ? paths.findManifest('publint', join(workspaceRoot, root, MANIFEST)) : undefined;
-                        const linted = Option.filter(oxlint, () => root !== '.' && active).pipe(Option.flatMap((linter) => linter.forProject(root)));
+                        const linted = Option.filter(linter, () => root !== '.' && active).pipe(Option.flatMap((forProject) => forProject(root)));
                         const depends = typedDependsOn(context);
                         const targets = [
                             ...(emitting
@@ -457,13 +454,7 @@ const plugin = createPlugin({
                         ];
                         return {
                             ...(Array.isReadonlyArrayNonEmpty(targets) && { projects: { [root]: { ...(!manifestRoots.has(root) && { metadata: { technologies: ['typescript'] } }), targets } } }),
-                            sources: Array.dedupe([
-                                ...program.sources,
-                                ...program.included,
-                                posix.join(escapeGlob(root), `**/{${MANIFEST},${TSCONFIG},project.json}`),
-                                ...Option.toArray(linted).flatMap(Struct.get('configFiles')),
-                                ...(context.options.oxlintConfig === undefined && Option.isSome(linted) ? [OXLINT_GLOB] : []),
-                            ]),
+                            sources: Array.dedupe([...program.sources, posix.join(escapeGlob(root), `**/{${MANIFEST},${TSCONFIG},project.json}`), ...Option.toArray(linted).flatMap(Struct.get('configFiles')), ...(context.options.oxlintConfig === undefined && Option.isSome(linted) ? [OXLINT_GLOB] : [])]),
                             installed: Array.dedupe([...program.installed, ...Option.toArray(linted).flatMap(Struct.get('installed')), ...Array.fromNullishOr(publint)]),
                         };
                     }),
@@ -520,7 +511,7 @@ const plugin = createPlugin({
                         const foreign = manifestFiles.map((at) => manifestOf(posix.dirname(at))).flatMap(({ os = [], name }) => (name !== undefined && (os.includes(`!${platform}`) || (!os.includes(platform) && os.some((system) => !system.startsWith('!')))) ? [`!${name}`] : []));
                         const rootProgram = yield* Option.fromUndefinedOr(programs[TSCONFIG]).pipe(Option.map(Effect.fromResult), Effect.transposeOption);
                         const noEmit = Option.filter(rootProgram, ({ commands, outputs }) => commands.length > 0 && outputs.length === 0);
-                        const rootOxlint = Option.flatMap(oxlint, (linter) => linter.forProject('.'));
+                        const rootOxlint = Option.flatMap(linter, (forProject) => forProject('.'));
                         const row = {
                             pnpm: { lock: [['dedupe']], pending: [], prune: ['store', 'prune'], unscripted: undefined },
                             npm: { lock: [['install'], ['dedupe']], pending: [['rebuild']], prune: ['cache', 'verify'], unscripted: undefined },
@@ -620,12 +611,12 @@ const plugin = createPlugin({
                                 ...JSCPD_FILES,
                                 `*/**/${MANIFEST}`,
                                 ...Array.fromNullishOr(context.options.knipConfig),
-                                ...Option.toArray(rootProgram).flatMap((program) => [...program.sources, ...program.included]),
+                                ...Option.toArray(rootProgram).flatMap(Struct.get('sources')),
                                 ...Option.toArray(rootOxlint).flatMap(Struct.get('configFiles')),
-                                ...(context.options.oxlintConfig === undefined ? oxlint.pipe(Option.as(OXLINT_GLOB), Option.toArray) : [context.options.oxlintConfig]),
-                                ...(Option.isSome(oxlint) ? [`**/${TSCONFIG}`, SCRIPTS, ...[...tsRoots].filter((at) => at !== '.').map((at) => `!${posix.join(escapeGlob(at), '**')}`)] : []),
+                                ...(context.options.oxlintConfig === undefined ? oxlintManifest.pipe(Option.as(OXLINT_GLOB), Option.toArray) : [context.options.oxlintConfig]),
+                                ...(Option.isSome(oxlintManifest) ? [`**/${TSCONFIG}`, SCRIPTS, ...[...tsRoots].filter((at) => at !== '.').map((at) => `!${posix.join(escapeGlob(at), '**')}`)] : []),
                             ]),
-                            installed: Array.dedupe([...Option.toArray(jscpd).flatMap(Struct.get('installed')), ...Option.toArray(knip).flatMap(Struct.get('installed')), ...Option.toArray(rootProgram).flatMap(Struct.get('installed')), ...Option.toArray(oxlint).flatMap(Struct.get('installed'))]),
+                            installed: Array.dedupe([...Option.toArray(jscpd).flatMap(Struct.get('installed')), ...Option.toArray(knip).flatMap(Struct.get('installed')), ...Option.toArray(rootProgram).flatMap(Struct.get('installed')), ...Option.toArray(oxlintManifest)]),
                         };
                     }),
                 ),
