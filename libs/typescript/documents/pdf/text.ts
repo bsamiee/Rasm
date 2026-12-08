@@ -23,6 +23,7 @@ const STEXT = {
     visual: 3,
 } as const;
 const MARK = /\p{M}/u;
+const MARKS = new RegExp(MARK, 'gu');
 const SPACE = /\s+/u;
 const AXIS = { rows: ({ minY, maxY }: Box) => ({ start: minY, end: maxY }), columns: ({ minX, maxX }: Box) => ({ start: minX, end: maxX }) } as const;
 const COLUMNS = { LTR: (parts) => parts, RTL: (parts) => Array.reverse(parts) } as const satisfies Record<Direction, <A>(parts: readonly A[]) => readonly A[]>;
@@ -233,7 +234,14 @@ class Grid extends Schema.Opaque<Grid>()(Schema.TaggedStruct('grid', { xpos: Pos
 
 const StextTree = Schema.Union([StextNode, Grid]);
 
-class Matching extends Schema.Opaque<Matching>()(Schema.Struct({ ignoreCase: Schema.optionalKey(Schema.Boolean), ignoreDiacritics: Schema.optionalKey(Schema.Boolean) })) {}
+class Matching extends Schema.Opaque<Matching>()(Schema.Struct({ ignoreCase: Schema.optionalKey(Schema.Boolean), ignoreDiacritics: Schema.optionalKey(Schema.Boolean) })) {
+    static readonly fold =
+        ({ ignoreCase = false, ignoreDiacritics = false }: Matching) =>
+        (text: string): string => {
+            const bare = ignoreDiacritics ? text.normalize('NFD').replaceAll(MARKS, '') : text;
+            return ignoreCase ? bare.toLowerCase() : bare;
+        };
+}
 
 class Layout extends Schema.Class<Layout, { readonly brand: unique symbol }>('Layout')({ blocks: Schema.Array(Block) }) {
     static readonly Block = Block;
@@ -247,11 +255,10 @@ class Layout extends Schema.Class<Layout, { readonly brand: unique symbol }>('La
     words(): readonly Word[] {
         return this.blocks.flatMap(passages).flatMap((lines) => lines.flatMap((line) => line.words()));
     }
-    search(query: string | RegExp, { ignoreCase = false, ignoreDiacritics = false }: Matching = {}): readonly Array.NonEmptyReadonlyArray<Quad>[] {
-        const marks = new RegExp(MARK, 'gu');
-        const fold = (text: string) => (ignoreDiacritics ? text.normalize('NFD').replaceAll(marks, '') : text);
+    search(query: string | RegExp, matching: Matching = {}): readonly Array.NonEmptyReadonlyArray<Quad>[] {
+        const fold = Matching.fold(matching);
         const { source, flags } = Predicate.isRegExp(query) ? query : { source: fold(query).trim().split(SPACE).map(RegExp.escape).join(SPACE.source), flags: 'u' };
-        const pattern = new RegExp(source, Array.dedupe([...flags, 'g', ...(ignoreCase ? ['i'] : [])]).join(''));
+        const pattern = new RegExp(source, Array.dedupe([...flags, 'g', ...(matching.ignoreCase === true ? ['i'] : [])]).join(''));
         return this.blocks.flatMap(passages).flatMap((lines) => {
             const [, units] = Array.mapAccum(
                 lines.flatMap((line) =>
@@ -516,7 +523,7 @@ const write = Effect.fn('Text.write')(function* (document: PDFDocument, format: 
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Text = { Options, Layout, extract, pages, search, write } as const;
+const Text = { Options, Matching, Word, Layout, extract, pages, search, write } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

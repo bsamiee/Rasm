@@ -29,6 +29,7 @@
         "./role": "./role.ts",
         "./text": "./text.ts",
         "./conversion": "./conversion.ts",
+        "./comparison": "./comparison.ts",
         "./optional-content": "./optional-content.ts",
         "./forms": "./forms.ts",
         "./assembly": "./assembly.ts",
@@ -64,6 +65,7 @@
             "./role": "./dist/role.js",
             "./text": "./dist/text.js",
             "./conversion": "./dist/conversion.js",
+            "./comparison": "./dist/comparison.js",
             "./optional-content": "./dist/optional-content.js",
             "./forms": "./dist/forms.js",
             "./assembly": "./dist/assembly.js",
@@ -99,6 +101,7 @@
         "page-validation-wasm": "catalog:",
         "papersizes-guide": "catalog:",
         "pdfnative": "catalog:",
+        "pixelmatch": "catalog:",
         "printing-services": "catalog:",
         "whatwg-mimetype": "catalog:"
     },

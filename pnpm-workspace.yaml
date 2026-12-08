@@ -392,6 +392,7 @@ catalog:
     image-size: 2.3.0 # Image width and height read from encoded bytes
     sharp: 0.35.6
     mediabunny: 1.66.5 # Media container tracks, codecs, extents, and durations parsed in plain TypeScript, so workers read them where no media element exists
+    pixelmatch: 8.0.0 # Pixel difference of two equal-size RGBA images by OKLab HyAB distance, skipping anti-aliased pixels and drawing a diff mask
     thumbhash: 0.1.1 # Image placeholders holding alpha and aspect ratio in about 25 bytes, decoded to a PNG data URL in plain JavaScript
 
     # --- [TYPOGRAPHY]
