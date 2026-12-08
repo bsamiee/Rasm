@@ -316,7 +316,7 @@ class Paragraph extends Data.Class<{
                     }),
                 ),
             );
-            const alignment = ALIGNMENTS[style.lineAlignment({ last: Option.exists(penaltyOf(Array.getUnsafe(atoms, at).item), (penalty) => penalty <= -INF_PENALTY), single: this.words.within(content).length <= 1 })];
+            const alignment = ALIGNMENTS[style.lineAlignment({ last: Option.exists(penaltyOf(Array.getUnsafe(atoms, at).item), (penalty) => penalty <= -INF_PENALTY), single: this.words.within(content).length <= 1, direction: bidi.base() })];
             const justified = Array.match(pieces.filter(Item.$is('Text')), {
                 onEmpty: () => ({ runs: Array.empty<ReturnType<typeof Justification.justify>['runs'][number]>(), addedWidths: Struct.Record(Justification.Mechanism.literals, 0) }),
                 onNonEmpty: (texts) =>

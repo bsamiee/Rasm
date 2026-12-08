@@ -10,16 +10,20 @@ const TEX = { ...defaultBuildOptions, ...defaultBreakOptions };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+const initial =
+    <S extends Schema.Top & Schema.WithoutConstructorDefault>(value: Effect.Effect<S['Type']>) =>
+    (schema: S) =>
+        schema.pipe(Schema.withDecodingDefaultTypeKey<S>(value), Schema.withConstructorDefault<Schema.withDecodingDefaultTypeKey<S>>(value));
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
 const Rank = Schema.Natural.annotate({ description: 'Lower ranks take slack first, equal ranks share it by capacity' });
 const NonNegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 const Fraction = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
-const LineAlignment = Schema.Literals(['start', 'center', 'end', 'justified']);
+const LineAlignment = Schema.Literals(['start', 'center', 'end', 'left', 'right', 'justified']).annotate({ description: 'CSS text-align side, left and right physical' });
 const Alignment = Schema.TaggedUnion({
-    Aligned: { side: LineAlignment.pick(['start', 'center', 'end']) },
+    Aligned: { side: LineAlignment.pick(['start', 'center', 'end', 'left', 'right']) },
     Justified: {
-        last: LineAlignment.annotate({ description: 'Last line alignment, justified fills the measure' }).pipe(Schema.withConstructorDefault(Effect.succeed('start'))),
-        single: LineAlignment.annotate({ description: 'Alignment of a justified line holding one word' }).pipe(Schema.withConstructorDefault(Effect.succeed('justified'))),
+        last: LineAlignment.annotate({ description: 'CSS text-align-last, justified fills the measure' }).pipe(initial(Effect.succeed('start'))),
+        single: LineAlignment.annotate({ description: 'InDesign single word justification of a justified line holding one word' }).pipe(initial(Effect.succeed('justified'))),
     },
 });
 const Spacing = Schema.Struct(
@@ -28,11 +32,13 @@ const Spacing = Schema.Struct(
             .check(Schema.makeFilter(({ min, desired, max }) => Number.between(desired, { minimum: min, maximum: max }), { expected: 'min <= desired <= max' }))
             .pipe(Schema.withConstructorDefault(Effect.succeed(Struct.Record(['min', 'desired', 'max'], value)))),
     ),
-).annotate({ description: 'Word and letter ratios of the space advance, letter added between letters, glyph ratio of glyph width' });
+)
+    .check(Schema.makeFilter(({ glyph }) => glyph.min > 0, { expected: 'glyph.min > 0' }))
+    .annotate({ description: 'Word and letter ratios of the space advance, letter added between letters, glyph ratio of glyph width' });
 const Priority = Schema.Struct(Record.map({ word: 0, alternates: 1, ligatures: 2, letter: 9, glyph: 10 }, (rank) => Rank.pipe(Schema.withConstructorDefault(Effect.succeed(rank)))));
 const Groups = Schema.Struct({
     groups: Schema.Array(Schema.String.annotate({ description: 'ICU joining group (Beh, FarsiYeh)' })),
-    except: Schema.Boolean.annotate({ description: 'Every joining group outside listed groups' }).pipe(Schema.withConstructorDefault(Effect.succeed(false))),
+    except: Schema.Boolean.annotate({ description: 'Every joining group outside listed groups' }).pipe(initial(Effect.succeed(false))),
 });
 const among = (...groups: readonly string[]) => Option.some(Groups.make({ groups }));
 const Next = Schema.TaggedUnion({ End: {}, Letter: { groups: Schema.OptionFromOptionalKey(Groups).pipe(Schema.withConstructorDefault(Effect.succeedNone)) } }).annotate({
@@ -42,18 +48,18 @@ const Place = Schema.Struct({
     rank: Rank,
     stage: Schema.Literals(['text', 'line'])
         .annotate({ description: 'text elongates before line breaking, line fits slack after line breaking' })
-        .pipe(Schema.withConstructorDefault(Effect.succeed('line'))),
+        .pipe(initial(Effect.succeed('line'))),
     ...Struct.Record(['before', 'after'], Schema.OptionFromOptionalKey(Groups.annotate({ description: 'Letter beside the place, any when absent' })).pipe(Schema.withConstructorDefault(Effect.succeedNone))),
     next: Schema.OptionFromOptionalKey(Next).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
 });
 const Elongated = {
     lower: Count.annotate({ description: 'Fewest extender advances per place, target at text stage' }),
     upper: Count.annotate({ description: 'Most extender advances per place' }),
-    fractional: Schema.Boolean.annotate({ description: 'Extenders narrow to the exact length, whole extender advances when false' }).pipe(Schema.withConstructorDefault(Effect.succeed(false))),
+    fractional: Schema.Boolean.annotate({ description: 'Extenders narrow to the exact length, whole extender advances when false' }).pipe(initial(Effect.succeed(false))),
     places: Schema.Array(Place)
         .annotate({ description: 'Each word elongates at its lowest-rank matching letter pair, Uniscribe naskh priorities when absent' })
         .pipe(
-            Schema.withConstructorDefault(
+            initial(
                 Effect.sync(() => {
                     const notYeh = Option.some(Groups.make({ groups: ['Yeh', 'FarsiYeh'], except: true }));
                     const end = Option.some(Next.cases.End.make({}));
@@ -95,7 +101,7 @@ const Margins = Schema.TaggedUnion({
     Optical: {
         hanging: Schema.Literals(['none', 'line-end-only', 'first-line-and-line-ends', 'all-line-edges'])
             .annotate({ description: 'Line edges where marginal punctuation hangs whole' })
-            .pipe(Schema.withConstructorDefault(Effect.succeed('none'))),
+            .pipe(initial(Effect.succeed('none'))),
     },
 }).annotate({ description: 'Optical protrudes glyphs at line edges by their optical bounds' });
 const Breaking = Schema.TaggedUnion({
@@ -114,11 +120,11 @@ const Breaking = Schema.TaggedUnion({
                 lastLineFit: Fraction.annotate({ description: 'Share of the paragraph mean adjustment the last line takes, 0 sets it at natural width' }),
                 lastLineMinWidth: Fraction.annotate({ description: 'Shortest last line in measures, 1 sets the paragraph as a rectangle' }),
             },
-            (schema, parameter) => schema.pipe(Schema.withConstructorDefault(Effect.succeed(TEX[parameter]))),
+            (schema, parameter) => schema.pipe(initial(Effect.succeed(TEX[parameter]))),
         ),
         emergencyStretch: Schema.Union([NonNegative, Schema.Literal('auto')])
             .annotate({ description: 'Output units of stretch the final pass adds per line, auto twelve dominant space advances' })
-            .pipe(Schema.withConstructorDefault(Effect.succeed(TEX.emergencyStretch))),
+            .pipe(initial(Effect.succeed(TEX.emergencyStretch))),
     },
 }).annotate({ description: 'FirstFit sets each line in turn, TotalFit chooses breaks over the paragraph by TeX demerits' });
 const Hyphens = Schema.Literals(['none', 'manual', 'auto']).annotate({ description: 'CSS hyphens: manual breaks at soft hyphens alone, auto adds language patterns' });
@@ -134,7 +140,7 @@ const WhiteSpace = Schema.Struct({
         .pipe(Schema.withConstructorDefault(Effect.succeed('wrap'))),
 });
 const TabSize = Schema.TaggedUnion({
-    Spaces: { count: NonNegative.annotate({ description: 'Space advances' }).pipe(Schema.withConstructorDefault(Effect.succeed(8))) },
+    Spaces: { count: NonNegative.annotate({ description: 'Space advances' }).pipe(initial(Effect.succeed(8))) },
     Length: { length: NonNegative.annotate({ description: 'Output units' }) },
 }).annotate({ description: 'CSS tab-size, interval of the default stops past the last set stop' });
 const TabAlignment = Schema.TaggedUnion({
@@ -145,7 +151,7 @@ const TabAlignment = Schema.TaggedUnion({
 }).annotate({ description: 'Character aligns its first occurrence after the tab on the stop, as a decimal tab' });
 const Stop = Schema.Struct({
     position: NonNegative.annotate({ description: 'Output units from the inline start' }),
-    alignment: TabAlignment.pipe(Schema.withConstructorDefault(Effect.succeed(TabAlignment.cases.Start.make({})))),
+    alignment: TabAlignment.pipe(initial(Effect.succeed(TabAlignment.cases.Start.make({})))),
     leader: Schema.OptionFromOptionalKey(Schema.NonEmptyString.annotate({ description: 'Text repeated across the tab space' })).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
 });
 const Tabs = Schema.Struct({
@@ -161,7 +167,7 @@ const InitialLetter = Schema.Struct({
 const KeptLines = Schema.TaggedUnion({
     Free: {},
     Together: {},
-    Ends: Struct.Record(['start', 'end'], Count.pipe(Schema.withConstructorDefault(Effect.succeed(2)))),
+    Ends: Struct.Record(['start', 'end'], Count.pipe(initial(Effect.succeed(2)))),
 }).annotate({ description: 'Ends keeps the first start lines (orphans) and the last end lines (widows) of a paragraph together at a frame break' });
 const Keep = Schema.Struct({
     next: Schema.Natural.annotate({ description: 'Lines of the next paragraph kept in the frame of the last line' }).pipe(Schema.withConstructorDefault(Effect.succeed(0))),
@@ -237,14 +243,18 @@ class ParagraphStyle extends Schema.Class<ParagraphStyle, { readonly brand: uniq
             }),
         }).pipe(Effect.mapError((issue) => new Schema.SchemaError(issue)));
 
-    lineAlignment(line: { readonly last: boolean; readonly single: boolean }) {
-        return Alignment.match(this.alignment, {
-            Aligned: Struct.get('side'),
-            Justified: ({ last, single }) => {
-                const aligned = line.last ? last : 'justified';
-                return aligned === 'justified' && line.single ? single : aligned;
-            },
-        });
+    lineAlignment(line: { readonly last: boolean; readonly single: boolean; readonly direction: Direction }) {
+        const [left, right] = Direction.toVisual(line.direction, 'start' as const, 'end' as const);
+        const sides = { start: 'start', center: 'center', end: 'end', left, right, justified: 'justified' } as const;
+        return sides[
+            Alignment.match(this.alignment, {
+                Aligned: Struct.get('side'),
+                Justified: ({ last, single }) => {
+                    const aligned = line.last ? last : 'justified';
+                    return aligned === 'justified' && line.single ? single : aligned;
+                },
+            })
+        ];
     }
 }
 
