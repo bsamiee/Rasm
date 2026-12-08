@@ -1,8 +1,8 @@
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { Capture } from '@rasm/macos-automation/capture';
 import { AutomationClient } from '@rasm/macos-automation/client';
-import { Element } from '@rasm/macos-automation/element';
-import { ApplicationFailure } from '@rasm/macos-automation/failure';
+import { ApplicationFailure } from '@rasm/macos-automation/errors';
+import { Element } from '@rasm/macos-automation/interface/element';
 import { Server } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/tool-call';
 import { Array, Cause, Config, Context, Effect, HashMap, Match, Option, Predicate, Record, Result, Schema, Struct, SubscriptionRef, Tuple } from 'effect';

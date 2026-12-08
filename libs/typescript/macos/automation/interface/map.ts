@@ -8,8 +8,8 @@ import { SqlClient } from 'effect/sql';
 import { Action } from '#/action';
 import { Instance } from '#/application/instance';
 import { AutomationClient } from '#/client';
-import { Element } from '#/element';
 import { InterfaceDescription } from '#/interface/description';
+import { Element } from '#/interface/element';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

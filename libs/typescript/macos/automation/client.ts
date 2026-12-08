@@ -4,12 +4,12 @@ import { Array, Cause, Context, Deferred, type Duration, Effect, Fiber, Filter, 
 import { Rpc, RpcClient, type RpcClientError, RpcGroup, RpcSerialization } from 'effect/rpc';
 import { Socket } from 'effect/socket';
 import { Action } from '#/action';
+import { Event } from '#/application/event';
 import { Installation } from '#/application/installation';
 import { Instance } from '#/application/instance';
 import { Capture } from '#/capture';
-import { Element } from '#/element';
-import { Event } from '#/event';
-import { ApplicationFailure } from '#/failure';
+import { ApplicationFailure } from '#/errors';
+import { Element } from '#/interface/element';
 
 // --- [MODELS] --------------------------------------------------------------------------
 

@@ -2,8 +2,8 @@ import { Duration, Predicate, Schema, SchemaTransformation, Struct } from 'effec
 import { Instance } from '#/application/instance';
 import { Capture } from '#/capture';
 import { Default } from '#/default';
-import { Element } from '#/element';
-import { ApplicationFailure } from '#/failure';
+import { ApplicationFailure } from '#/errors';
+import { Element } from '#/interface/element';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

@@ -92,7 +92,7 @@ TypeScript holds the protocol and the tools:
 
 Key files in `libs/typescript/macos/automation`:
 - `client.ts` lists every request the Swift server answers and keeps the pushed state
-- `event.ts`, `element.ts`, `action.ts`, `capture.ts`, `failure.ts`, `application/{installation,instance}.ts` declare Swift wire shapes
+- `action.ts`, `capture.ts`, `errors.ts`, `application/{event,installation,instance}.ts`, and `interface/element.ts` declare Swift wire shapes
 - `application/catalog.ts` lists the installed applications a server offers and resolves a name to one
 - `interface/description.ts` defines the plug-in interface description contract, builds and merges toolbar sources, and composes the tree
 - `interface/map.ts` remembers each application's menus and dialogs between runs

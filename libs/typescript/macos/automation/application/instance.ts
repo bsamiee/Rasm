@@ -1,7 +1,7 @@
 import { Array, Filter, Function, Option, Record, Schema, Struct } from 'effect';
 import { Default } from '#/default';
-import { Element } from '#/element';
-import { ApplicationFailure } from '#/failure';
+import { ApplicationFailure } from '#/errors';
+import { Element } from '#/interface/element';
 
 // --- [MODELS] --------------------------------------------------------------------------
 

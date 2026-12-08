@@ -1,14 +1,14 @@
 import { Host } from '@rasm/darwin/host';
 import { Action } from '@rasm/macos-automation/action';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog';
+import { Event } from '@rasm/macos-automation/application/event';
 import { Installation } from '@rasm/macos-automation/application/installation';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { Capture } from '@rasm/macos-automation/capture';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { Default } from '@rasm/macos-automation/default';
-import { Element } from '@rasm/macos-automation/element';
-import { Event } from '@rasm/macos-automation/event';
-import { ApplicationFailure } from '@rasm/macos-automation/failure';
+import { ApplicationFailure } from '@rasm/macos-automation/errors';
+import { Element } from '@rasm/macos-automation/interface/element';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map';
 import { HandlesApi } from '@rasm/mcp/handles';
 import { Server } from '@rasm/mcp/server';

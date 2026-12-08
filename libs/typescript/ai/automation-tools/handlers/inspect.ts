@@ -1,6 +1,6 @@
+import type { Event } from '@rasm/macos-automation/application/event';
 import { AutomationClient } from '@rasm/macos-automation/client';
-import { Element } from '@rasm/macos-automation/element';
-import type { Event } from '@rasm/macos-automation/event';
+import { Element } from '@rasm/macos-automation/interface/element';
 import { Server } from '@rasm/mcp/server';
 import { Array, Cause, Effect, Fiber, Match, Option, Record, Result, Stream, UndefinedOr } from 'effect';
 import type { Tool } from 'effect/ai';

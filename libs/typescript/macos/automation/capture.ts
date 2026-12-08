@@ -1,8 +1,8 @@
 import { Duration, Effect, Schema, SchemaTransformation } from 'effect';
+import { Event } from '#/application/event';
 import { Instance } from '#/application/instance';
-import { Element } from '#/element';
-import { Event } from '#/event';
-import { ApplicationFailure } from '#/failure';
+import { ApplicationFailure } from '#/errors';
+import { Element } from '#/interface/element';
 
 // --- [MODELS] --------------------------------------------------------------------------
 

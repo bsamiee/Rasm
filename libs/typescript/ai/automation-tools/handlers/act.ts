@@ -1,10 +1,10 @@
 import { Action } from '@rasm/macos-automation/action';
+import type { Event } from '@rasm/macos-automation/application/event';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import type { Capture } from '@rasm/macos-automation/capture';
 import { AutomationClient } from '@rasm/macos-automation/client';
-import { Element } from '@rasm/macos-automation/element';
-import type { Event } from '@rasm/macos-automation/event';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
+import { Element } from '@rasm/macos-automation/interface/element';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map';
 import { Server } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/tool-call';

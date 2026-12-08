@@ -1,5 +1,5 @@
 import { Effect, Schema, Struct } from 'effect';
-import { ApplicationFailure } from '#/failure';
+import { ApplicationFailure } from '#/errors';
 
 // --- [MODELS] --------------------------------------------------------------------------
 

@@ -1,4 +1,4 @@
-import { Element } from '@rasm/macos-automation/element';
+import { Element } from '@rasm/macos-automation/interface/element';
 import { Array, Option, Record, Schema, SchemaGetter } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------

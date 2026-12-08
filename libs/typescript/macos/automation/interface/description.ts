@@ -2,8 +2,8 @@ import { Unmatched } from '@rasm/search/errors';
 import { Array, Cause, Effect, Equal, Exit, Filter, Formatter, Function, HashMap, HashSet, Match, Optic, Option, Predicate, Record, Result, Schema, SchemaTransformation, Stream, Struct, Tuple } from 'effect';
 import { Rpc, RpcGroup } from 'effect/rpc';
 import { Action } from '#/action';
-import { Element } from '#/element';
-import { ApplicationFailure } from '#/failure';
+import { ApplicationFailure } from '#/errors';
+import { Element } from '#/interface/element';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
