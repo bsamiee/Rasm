@@ -1,6 +1,6 @@
 import { CauseError } from '@rasm/rpc/cause-error';
 import { Quad } from '@rasm/vector/primitives/quad';
-import { Array, Cause, Context, Data, Duration, Effect, Equal, Hash, Layer, Match, Number, Option, Pool, Predicate, RcMap, RcRef, Schema, type Scope, Stream, Struct } from 'effect';
+import { Array, Cause, Context, Data, Duration, Effect, Equal, Hash, Layer, Match, Number, Option, Pool, Predicate, RcMap, RcRef, Schema, Scope, Stream, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { Rpc, RpcClient, type RpcClientError, RpcGroup, RpcServer, RpcWorker } from 'effect/rpc';
 import { Transferable, type WorkerError } from 'effect/workers';
@@ -95,21 +95,25 @@ class PdfWorker extends Context.Service<PdfWorker, { readonly open: (source: Uin
             Effect.gen(function* () {
                 const acquire = RpcClient.make(Rpcs).pipe(Effect.provideServiceEffect(RpcClient.Protocol, RpcClient.makeProtocolWorker({ size: 1, concurrency: Number.Number.POSITIVE_INFINITY })));
                 const pool = yield* 'timeToLive' in sizing ? Pool.makeWithTTL({ ...sizing, acquire }) : Pool.make({ ...sizing, acquire });
+                const scope = yield* Effect.scope;
                 return {
-                    open: Effect.fn('PdfWorker.open')(function* (source: Uint8Array | Blob | string, password?: string) {
-                        const client = yield* Pool.get(pool);
-                        const { id, pages } = yield* Effect.acquireRelease(client.Open({ source, password }), ({ id: opened }) => Effect.ignore(client.Close({ id: opened })));
-                        return {
-                            pages,
-                            render: (index, options) => client.Render({ id, index, options }),
-                            encode: (index, options, format) => client.Encode({ id, index, options, format }),
-                            extract: (index, options) => client.Extract({ id, index, options }),
-                            inspect: (index) => client.Inspect({ id, index }),
-                            search: (query, options) => client.Search({ id, query, options }),
-                            recognize: (options) => client.Recognize({ id, options }),
-                            save: (options) => client.Save({ id, options }),
-                        } satisfies Handle;
-                    }),
+                    open: Effect.fn('PdfWorker.open')(
+                        function* (source: Uint8Array | Blob | string, password?: string) {
+                            const client = yield* Pool.get(pool);
+                            const { id, pages } = yield* Effect.acquireRelease(client.Open({ source, password }), ({ id: opened }) => Effect.ignore(client.Close({ id: opened })));
+                            return {
+                                pages,
+                                render: (index, options) => client.Render({ id, index, options }),
+                                encode: (index, options, format) => client.Encode({ id, index, options, format }),
+                                extract: (index, options) => client.Extract({ id, index, options }),
+                                inspect: (index) => client.Inspect({ id, index }),
+                                search: (query, options) => client.Search({ id, query, options }),
+                                recognize: (options) => client.Recognize({ id, options }),
+                                save: (options) => client.Save({ id, options }),
+                            } satisfies Handle;
+                        },
+                        (handle) => Effect.flatMap(Effect.acquireRelease(Scope.fork(scope), Scope.close), (held) => Scope.provide(handle, held)),
+                    ),
                 };
             }),
         ).pipe(Layer.provide(RpcWorker.layerInitialMessage(Settings, Effect.succeed(settings))));
