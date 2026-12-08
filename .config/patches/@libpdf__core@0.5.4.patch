@@ -1,8 +1,77 @@
 diff --git a/dist/index.d.mts b/dist/index.d.mts
-index 738851117ca9dd5b7a230763678fff111c19a1a8..48d5afec0be7880842362435b6be269712f8910b 100644
+index 738851117ca9dd5b7a230763678fff111c19a1a8..e2a2b13868404f200e5570673078096d35b4feda 100644
 --- a/dist/index.d.mts
 +++ b/dist/index.d.mts
-@@ -7846,6 +7846,20 @@ interface SignOptions {
+@@ -1681,6 +1681,68 @@ declare class Operator {
+   byteLength(): number;
+ }
+ //#endregion
++//#region src/content/parsing/content-stream-parser.d.ts
++/**
++ * A content stream operand as the tokenizer reads it.
++ */
++type ContentToken = {
++  type: "number";
++  value: number;
++} | {
++  type: "name";
++  value: string;
++} | {
++  type: "string";
++  value: Uint8Array;
++  hex: boolean;
++} | {
++  type: "bool";
++  value: boolean;
++} | {
++  type: "null";
++} | {
++  type: "array";
++  items: ContentToken[];
++} | {
++  type: "dict";
++  entries: Map<string, ContentToken>;
++};
++/**
++ * An operator with the operands preceding it, or an inline image from `BI` through `EI`.
++ */
++type ContentOperation = {
++  operator: string;
++  operands: ContentToken[];
++} | {
++  operator: "BI";
++  params: Map<string, ContentToken>;
++  data: Uint8Array;
++};
++/**
++ * Parser for PDF content streams, bundling each operator with its preceding operands.
++ *
++ * While the iterator runs, `tokenizer.position` is the byte offset just past the
++ * operation it yielded last.
++ */
++declare class ContentStreamParser implements Iterable<ContentOperation> {
++  readonly tokenizer: {
++    readonly position: number;
++  };
++  readonly warnings: string[];
++  constructor(bytes: Uint8Array);
++  /**
++   * Parse all operations from the content stream.
++   */
++  parse(): {
++    operations: ContentOperation[];
++    warnings: string[];
++  };
++  /**
++   * Iterate operations lazily.
++   */
++  [Symbol.iterator](): Iterator<ContentOperation>;
++}
++//#endregion
+ //#region src/fonts/font-descriptor.d.ts
+ interface FontDescriptorData {
+   fontName: string;
+@@ -7846,6 +7908,20 @@ interface SignOptions {
     * @default 12288 (12KB)
     */
    estimatedSize?: number;
@@ -23,10 +92,52 @@ index 738851117ca9dd5b7a230763678fff111c19a1a8..48d5afec0be7880842362435b6be2697
  }
  /**
   * Options for adding an archival document timestamp to a PDF.
+@@ -12111,5 +12187,5 @@ declare function isWidgetAnnotation(dict: PdfDict, registry?: ObjectRegistry): b
+  */
+ declare function isPopupAnnotation(dict: PdfDict, registry?: ObjectRegistry): boolean;
+ //#endregion
+-export { AnnotationFlags, type AnnotationSubtype, type ArchivalDataOptions, type ArchivalDataResult, type AuthenticationResult, type AxialCoords, type AxialShadingOptions, type BBox, type BlendMode, type BorderStyle, type BorderStyleType, type ButtonField, type CMYK, type CaretAnnotationOptions, type CaretSymbol, CertificateChainError, type CheckboxField, type CheckboxOptions, type CheckboxSymbol, type CircleAnnotationOptions, type Color, ColorSpace, type ColorStop, type CopyPagesOptions, CryptoKeySigner, type Degrees, type DestinationType, type DigestAlgorithm, type DocumentMetadata, type DrawCircleOptions, type DrawEllipseOptions, type DrawFieldOptions, type DrawImageOptions, type DrawLineOptions, type DrawPageOptions, type DrawRectangleOptions, type DrawSvgPathOptions, type DrawTextOptions, type DropdownField, type DropdownOptions, type EmbedFontOptions, type EmbeddedFont, type EncryptionAlgorithmOption, type ExtGStateOptions, type ExtractPagesOptions, type FieldOptions, type FieldType, type FieldValue, type FileAttachmentIcon, type FlattenAllOptions, type FlattenAllResult, type FlattenAnnotationsOptions, type FlattenLayersResult, type FlattenOptions, type FontInput, type FormField, type FormProperties, type FormXObjectOptions, type FreeTextAnnotationOptions, type FreeTextJustification, GoogleKmsSigner, type Grayscale, type HighlightMode, HttpTimestampAuthority, type HttpTimestampAuthorityOptions, type ImagePatternOptions, type InkAnnotationOptions, type KeyType, KmsSignerError, type LayerInfo, type LayoutResult, type LineAnnotationOptions, type LineCap, type LineEndingStyle, type LineJoin, type LinearGradientOptions, type LinkAction, type LinkAnnotationOptions, type LinkDestination, type ListBoxField, type ListboxOptions, type LoadOptions, Matrix, type MergeOptions, P12Signer, type PAdESLevel, PDF, PDFAnnotation, PDFCaretAnnotation, PDFCircleAnnotation, PDFEmbeddedPage, type PDFExtGState, PDFFileAttachmentAnnotation, PDFForm, type PDFFormXObject, PDFFreeTextAnnotation, PDFHighlightAnnotation, PDFImage, PDFInkAnnotation, PDFLineAnnotation, PDFLinkAnnotation, PDFMarkupAnnotation, PDFPage, type PDFPattern, PDFPolygonAnnotation, PDFPolylineAnnotation, PDFPopupAnnotation, type PDFShading, type PDFShadingPattern, PDFSquareAnnotation, PDFSquigglyAnnotation, PDFStampAnnotation, PDFStrikeOutAnnotation, PDFTextAnnotation, PDFTextMarkupAnnotation, type PDFTilingPattern, PDFUnderlineAnnotation, PDFUnknownAnnotation, PathBuilder, type PathOptions, type PatternMatrix, PdfArray, PdfBool, PdfDict, PdfName, PdfNull, PdfNumber, type PdfObject, PdfRef, PdfStream, PdfString, type PemBlock, PermissionDeniedError, type PermissionOptions, type Permissions, PlaceholderError, type Point, type PolygonAnnotationOptions, type PolylineAnnotationOptions, type PopupOptions, type PositionedWord, type ProtectionOptions, type RGB, type RadialCoords, type RadialShadingOptions, type RadioField, type RadioGroupOptions, type RadioSymbol, type Rect, type Rectangle, type RemoveAnnotationsOptions, type RemoveProtectionOptions, RevocationError, type RevocationProvider, type Rotation, type RotationOrigin, type RotationOriginName, STANDARD_STAMPS, type SaveOptions, SecurityError, type SecurityInfo, type SetTitleOptions, type ShadingPatternOptions, type SignOptions, type SignResult, type SignWarning, type SignatureAlgorithm, SignatureError, type SignatureField, type SignatureFieldOptions, type Signer, SignerError, type SquareAnnotationOptions, type StampAnnotationOptions, type StampName, Standard14Font, type Standard14FontName, StandardFonts, type SubFilter, type TextAlignment, type TextAnnotationIcon, type TextAnnotationOptions, type TextAnnotationState, type TextAnnotationStateModel, type TextField, type TextFieldOptions, type TextLine, type TextMarkupAnnotationOptions, type TilingPatternOptions, type TimestampAuthority, TimestampError, type TimestampOptions, type TimestampResult, type TrappedStatus, type ValidationDataOptions, type ValidationDataResult, black, blue, cmyk, createAnnotation, degrees, grayscale, green, isPopupAnnotation, isWidgetAnnotation, layoutJustifiedLine, layoutText, lineCapToNumber, lineJoinToNumber, measureText, operators_d_exports as ops, parsePem, rectToQuadPoints, rectsToQuadPoints, red, rgb, version, white };
++export { AnnotationFlags, type AnnotationSubtype, type ContentOperation, ContentStreamParser, type ContentToken, type Op, type ArchivalDataOptions, type ArchivalDataResult, type AuthenticationResult, type AxialCoords, type AxialShadingOptions, type BBox, type BlendMode, type BorderStyle, type BorderStyleType, type ButtonField, type CMYK, type CaretAnnotationOptions, type CaretSymbol, CertificateChainError, type CheckboxField, type CheckboxOptions, type CheckboxSymbol, type CircleAnnotationOptions, type Color, ColorSpace, type ColorStop, type CopyPagesOptions, CryptoKeySigner, type Degrees, type DestinationType, type DigestAlgorithm, type DocumentMetadata, type DrawCircleOptions, type DrawEllipseOptions, type DrawFieldOptions, type DrawImageOptions, type DrawLineOptions, type DrawPageOptions, type DrawRectangleOptions, type DrawSvgPathOptions, type DrawTextOptions, type DropdownField, type DropdownOptions, type EmbedFontOptions, type EmbeddedFont, type EncryptionAlgorithmOption, type ExtGStateOptions, type ExtractPagesOptions, type FieldOptions, type FieldType, type FieldValue, type FileAttachmentIcon, type FlattenAllOptions, type FlattenAllResult, type FlattenAnnotationsOptions, type FlattenLayersResult, type FlattenOptions, type FontInput, type FormField, type FormProperties, type FormXObjectOptions, type FreeTextAnnotationOptions, type FreeTextJustification, GoogleKmsSigner, type Grayscale, type HighlightMode, HttpTimestampAuthority, type HttpTimestampAuthorityOptions, type ImagePatternOptions, type InkAnnotationOptions, type KeyType, KmsSignerError, type LayerInfo, type LayoutResult, type LineAnnotationOptions, type LineCap, type LineEndingStyle, type LineJoin, type LinearGradientOptions, type LinkAction, type LinkAnnotationOptions, type LinkDestination, type ListBoxField, type ListboxOptions, type LoadOptions, Matrix, type MergeOptions, P12Signer, type PAdESLevel, PDF, PDFAnnotation, PDFCaretAnnotation, PDFCircleAnnotation, PDFEmbeddedPage, type PDFExtGState, PDFFileAttachmentAnnotation, PDFForm, type PDFFormXObject, PDFFreeTextAnnotation, PDFHighlightAnnotation, PDFImage, PDFInkAnnotation, PDFLineAnnotation, PDFLinkAnnotation, PDFMarkupAnnotation, PDFPage, type PDFPattern, PDFPolygonAnnotation, PDFPolylineAnnotation, PDFPopupAnnotation, type PDFShading, type PDFShadingPattern, PDFSquareAnnotation, PDFSquigglyAnnotation, PDFStampAnnotation, PDFStrikeOutAnnotation, PDFTextAnnotation, PDFTextMarkupAnnotation, type PDFTilingPattern, PDFUnderlineAnnotation, PDFUnknownAnnotation, PathBuilder, type PathOptions, type PatternMatrix, PdfArray, PdfBool, PdfDict, PdfName, PdfNull, PdfNumber, type PdfObject, PdfRef, PdfStream, PdfString, type PemBlock, PermissionDeniedError, type PermissionOptions, type Permissions, PlaceholderError, type Point, type PolygonAnnotationOptions, type PolylineAnnotationOptions, type PopupOptions, type PositionedWord, type ProtectionOptions, type RGB, type RadialCoords, type RadialShadingOptions, type RadioField, type RadioGroupOptions, type RadioSymbol, type Rect, type Rectangle, type RemoveAnnotationsOptions, type RemoveProtectionOptions, RevocationError, type RevocationProvider, type Rotation, type RotationOrigin, type RotationOriginName, STANDARD_STAMPS, type SaveOptions, SecurityError, type SecurityInfo, type SetTitleOptions, type ShadingPatternOptions, type SignOptions, type SignResult, type SignWarning, type SignatureAlgorithm, SignatureError, type SignatureField, type SignatureFieldOptions, type Signer, SignerError, type SquareAnnotationOptions, type StampAnnotationOptions, type StampName, Standard14Font, type Standard14FontName, StandardFonts, type SubFilter, type TextAlignment, type TextAnnotationIcon, type TextAnnotationOptions, type TextAnnotationState, type TextAnnotationStateModel, type TextField, type TextFieldOptions, type TextLine, type TextMarkupAnnotationOptions, type TilingPatternOptions, type TimestampAuthority, TimestampError, type TimestampOptions, type TimestampResult, type TrappedStatus, type ValidationDataOptions, type ValidationDataResult, black, blue, cmyk, createAnnotation, degrees, grayscale, green, isPopupAnnotation, isWidgetAnnotation, layoutJustifiedLine, layoutText, lineCapToNumber, lineJoinToNumber, measureText, operators_d_exports as ops, parsePem, rectToQuadPoints, rectsToQuadPoints, red, rgb, version, white };
+ //# sourceMappingURL=index.d.mts.map
+\ No newline at end of file
 diff --git a/dist/index.mjs b/dist/index.mjs
-index 6e86c4afd1e326812f18ba49662e3c91faf717e1..f4190a684582e55e1f9311432dd1eb1addd0353b 100644
+index 6e86c4afd1e326812f18ba49662e3c91faf717e1..8311121c2e92765dd8f0f4119726acc4ebe684ae 100644
 --- a/dist/index.mjs
 +++ b/dist/index.mjs
+@@ -3804,14 +3804,14 @@ const paintShading = (name) => Operator.of(Op.PaintShading, normalizeName(name))
+ *
+ * @param tag - Content tag name (e.g., "Artifact", "Figure")
+ */
+-const designateMarkedContentPoint = (tag) => Operator.of(Op.DesignateMarkedContentPoint, tag);
++const designateMarkedContentPoint = (tag) => Operator.of(Op.DesignateMarkedContentPoint, normalizeName(tag));
+ /**
+ * Designate a marked content point with properties.
+ *
+ * @param tag - Content tag name
+ * @param props - Property dictionary or property list name
+ */
+-const designateMarkedContentPointProps = (tag, props) => Operator.of(Op.DesignateMarkedContentPointProps, tag, props);
++const designateMarkedContentPointProps = (tag, props) => Operator.of(Op.DesignateMarkedContentPointProps, normalizeName(tag), typeof props === "string" ? normalizeName(props) : props);
+ /**
+ * Begin a marked content sequence.
+ *
+@@ -3820,14 +3820,14 @@ const designateMarkedContentPointProps = (tag, props) => Operator.of(Op.Designat
+ *
+ * @param tag - Content tag name (e.g., "P" for paragraph, "Span")
+ */
+-const beginMarkedContent = (tag) => Operator.of(Op.BeginMarkedContent, tag);
++const beginMarkedContent = (tag) => Operator.of(Op.BeginMarkedContent, normalizeName(tag));
+ /**
+ * Begin a marked content sequence with properties.
+ *
+ * @param tag - Content tag name
+ * @param props - Property dictionary or property list name
+ */
+-const beginMarkedContentProps = (tag, props) => Operator.of(Op.BeginMarkedContentProps, tag, props);
++const beginMarkedContentProps = (tag, props) => Operator.of(Op.BeginMarkedContentProps, normalizeName(tag), typeof props === "string" ? normalizeName(props) : props);
+ /** End the current marked content sequence. */
+ const endMarkedContent = () => Operator.of(Op.EndMarkedContent);
+ //#endregion
 @@ -42369,7 +42369,20 @@ var PDFSignature = class {
  		if (resolved.reason) signatureDict.set("Reason", PdfString.fromString(escapePdfString(resolved.reason)));
  		if (resolved.location) signatureDict.set("Location", PdfString.fromString(escapePdfString(resolved.location)));
@@ -58,3 +169,12 @@ index 6e86c4afd1e326812f18ba49662e3c91faf717e1..f4190a684582e55e1f9311432dd1eb1a
  		};
  	}
  	/**
+@@ -46228,6 +46242,6 @@ var Standard14Font = class Standard14Font {
+ 	}
+ };
+ //#endregion
+-export { AnnotationFlags, CertificateChainError, ColorSpace, CryptoKeySigner, GoogleKmsSigner, HttpTimestampAuthority, KmsSignerError, Matrix, P12Signer, PDF, PDFAnnotation, PDFCaretAnnotation, PDFCircleAnnotation, PDFEmbeddedPage, PDFFileAttachmentAnnotation, PDFForm, PDFFreeTextAnnotation, PDFHighlightAnnotation, PDFImage, PDFInkAnnotation, PDFLineAnnotation, PDFLinkAnnotation, PDFMarkupAnnotation, PDFPage, PDFPolygonAnnotation, PDFPolylineAnnotation, PDFPopupAnnotation, PDFSquareAnnotation, PDFSquigglyAnnotation, PDFStampAnnotation, PDFStrikeOutAnnotation, PDFTextAnnotation, PDFTextMarkupAnnotation, PDFUnderlineAnnotation, PDFUnknownAnnotation, PathBuilder, PdfArray, PdfBool, PdfDict, PdfName, PdfNull, PdfNumber, PdfRef, PdfStream, PdfString, PermissionDeniedError, PlaceholderError, RevocationError, STANDARD_STAMPS, SecurityError, SignatureError, SignerError, Standard14Font, StandardFonts, TimestampError, black, blue, cmyk, createAnnotation, degrees, grayscale, green, isPopupAnnotation, isWidgetAnnotation, layoutJustifiedLine, layoutText, lineCapToNumber, lineJoinToNumber, measureText, operators_exports as ops, parsePem, rectToQuadPoints, rectsToQuadPoints, red, rgb, version, white };
++export { AnnotationFlags, CertificateChainError, ContentStreamParser, ColorSpace, CryptoKeySigner, GoogleKmsSigner, HttpTimestampAuthority, KmsSignerError, Matrix, P12Signer, PDF, PDFAnnotation, PDFCaretAnnotation, PDFCircleAnnotation, PDFEmbeddedPage, PDFFileAttachmentAnnotation, PDFForm, PDFFreeTextAnnotation, PDFHighlightAnnotation, PDFImage, PDFInkAnnotation, PDFLineAnnotation, PDFLinkAnnotation, PDFMarkupAnnotation, PDFPage, PDFPolygonAnnotation, PDFPolylineAnnotation, PDFPopupAnnotation, PDFSquareAnnotation, PDFSquigglyAnnotation, PDFStampAnnotation, PDFStrikeOutAnnotation, PDFTextAnnotation, PDFTextMarkupAnnotation, PDFUnderlineAnnotation, PDFUnknownAnnotation, PathBuilder, PdfArray, PdfBool, PdfDict, PdfName, PdfNull, PdfNumber, PdfRef, PdfStream, PdfString, PermissionDeniedError, PlaceholderError, RevocationError, STANDARD_STAMPS, SecurityError, SignatureError, SignerError, Standard14Font, StandardFonts, TimestampError, black, blue, cmyk, createAnnotation, degrees, grayscale, green, isPopupAnnotation, isWidgetAnnotation, layoutJustifiedLine, layoutText, lineCapToNumber, lineJoinToNumber, measureText, operators_exports as ops, parsePem, rectToQuadPoints, rectsToQuadPoints, red, rgb, version, white };
+ 
+ //# sourceMappingURL=index.mjs.map
+\ No newline at end of file
