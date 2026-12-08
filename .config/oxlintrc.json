@@ -117,7 +117,7 @@
                     { "name": "jsonc-parser", "importNames": ["parse", "parseTree"], "message": "Parse JSONC through `Jsonc.parse` from `effect/encoding`" },
                     { "name": "jsonpointer", "message": "Evaluate JSON Pointers through `JsonPointer` from `effect`" },
                     { "name": "jszip", "message": "Build and read ZIP archives through `Zip` from `effect/encoding`" },
-                    { "name": "lucide-react", "message": "Render Lucide icons through `lucide` and `Icon` from `@rasm/web-ui/icon`" },
+                    { "name": "lucide-react", "message": "Render Lucide icons through `lucide` and `Icon` from `@rasm/web-ui/display/icon`" },
                     { "name": "luxon", "message": "Represent and format dates through `DateTime` from `effect`" },
                     { "name": "micromatch", "message": "Match globs through `Glob` from `effect`" },
                     { "name": "minimatch", "message": "Match globs through `Glob` from `effect`" },
