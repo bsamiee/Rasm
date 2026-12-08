@@ -25,41 +25,6 @@ class ContainerUpgrade extends Schema.Opaque<ContainerUpgrade>()(
     }),
 ) {}
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const fetchRemoteTags = (cwd: string) =>
-    Effect.fnUntraced(function* (url: string) {
-        const fs = yield* FileSystem.FileSystem;
-        const bare = yield* fs.makeTempDirectoryScoped();
-        yield* run(['git', 'init', '--quiet', '--bare', bare], { cwd });
-        yield* run(['git', '-C', bare, 'fetch', '--quiet', '--depth=1', '--filter=tree:0', '--no-tags', url, 'refs/tags/*:refs/tags/*'], { cwd });
-        const { stdout: listed } = yield* run(['git', '-C', bare, 'for-each-ref', '--format=%(refname:strip=2)%09%(creatordate:iso-strict)', 'refs/tags'], { cwd });
-        return Array.filterMap(listed.matchAll(/^(?<tag>v?(?<version>\S+))\t(?<published>\S+)$/gmu), ({ groups }) => Schema.decodeUnknownResult(Tag)(groups));
-    }, Effect.scoped);
-
-const applyContainer = Effect.fnUntraced(function* (cwd: string, { lock, cloned, seed, resolve: resolveCmd }: ContainerUpgrade) {
-    const fs = yield* FileSystem.FileSystem;
-    const existingSeed = yield* Option.match(Option.fromUndefinedOr(seed), {
-        onNone: () => Effect.succeedNone,
-        onSome: (seedPath) => Effect.map(fs.exists(join(cwd, seedPath)), (present) => (present ? Option.some(seedPath) : Option.none())),
-    });
-    const removals = [join(cwd, cloned, 'workspace-state.json'), join(cwd, cloned, 'checkouts'), ...(Option.isSome(existingSeed) ? [] : [join(cwd, lock)])];
-    yield* Effect.forEach(removals, (at) => fs.remove(at, { recursive: true, force: true }), { concurrency: 'unbounded', discard: true });
-    yield* Option.match(existingSeed, {
-        onNone: () => Effect.void,
-        onSome: (seedPath) => {
-            const lockPath = join(cwd, lock);
-            return fs.makeDirectory(dirname(lockPath), { recursive: true }).pipe(Effect.andThen(fs.remove(lockPath, { force: true })), Effect.andThen(fs.symlink(relative(dirname(lock), seedPath), lockPath)));
-        },
-    });
-    yield* runCommand(resolveCmd, { cwd, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' });
-});
-
-const upgradeContainer = (cwd: string, dryRun: boolean) => (container: ContainerUpgrade) =>
-    dryRun
-        ? Console.log(`would clean: ${container.cloned}`).pipe(Effect.andThen(container.seed === undefined ? Effect.void : Console.log(`would link: ${container.lock} -> ${relative(dirname(container.lock), container.seed)}`)), Effect.andThen(Console.log(`would run: ${CommandLine.display(container.resolve)}`)))
-        : applyContainer(cwd, container);
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const upgradeSwift = executor(
@@ -77,15 +42,24 @@ const upgradeSwift = executor(
     }).annotate({
         description: 'Moves each remote requirement of Package.swift with a range up to the next major to the highest semver tag of its repository, updates Package.resolved via swift package update, and resolves Xcode container package dependencies',
     }),
-    function* ({ packages, requirements, containers, dryRun }, { root: cwd }) {
+    function* ({ packages, requirements, containers, dryRun }, { root }) {
         const fs = yield* FileSystem.FileSystem;
         const uniqueRequirements = Array.dedupeWith(requirements, (left, right) => left.package === right.package && left.url === right.url && SemVer.equals(left.from, right.from));
-        const tagCache = yield* Cache.make({ capacity: Number.POSITIVE_INFINITY, lookup: fetchRemoteTags(cwd) });
+        const tagCache = yield* Cache.make({
+            capacity: Number.POSITIVE_INFINITY,
+            lookup: Effect.fnUntraced(function* (url: string) {
+                const bare = yield* fs.makeTempDirectoryScoped();
+                yield* run(['git', 'init', '--quiet', '--bare', bare], { cwd: root });
+                yield* run(['git', '-C', bare, 'fetch', '--quiet', '--depth=1', '--filter=tree:0', '--no-tags', url, 'refs/tags/*:refs/tags/*'], { cwd: root });
+                const { stdout } = yield* run(['git', '-C', bare, 'for-each-ref', '--format=%(refname:strip=2)%09%(creatordate:iso-strict)', 'refs/tags'], { cwd: root });
+                return Array.filterMap(stdout.matchAll(/^(?<tag>v?(?<version>\S+))\t(?<published>\S+)$/gmu), ({ groups }) => Schema.decodeUnknownResult(Tag)(groups));
+            }, Effect.scoped),
+        });
         const moves = yield* Effect.filterMapEffect(
             uniqueRequirements,
-            Effect.fnUntraced(function* ({ package: root, url, from }) {
+            Effect.fnUntraced(function* ({ package: folder, url, from }) {
                 const tags = yield* Cache.get(tagCache, url);
-                const [file, stated] = [join(cwd, root, 'Package.swift'), SemVer.format(from)];
+                const [file, stated] = [join(root, folder, 'Package.swift'), SemVer.format(from)];
                 return Option.match(newest(from, tags), {
                     onNone: () => Result.failVoid,
                     onSome: (head) => Result.succeed({ ...head, file, url, from: stated, to: SemVer.format(head.version), bound: new RegExp(`(?<="${RegExp.escape(url)}"[^)]*?")${RegExp.escape(stated)}(?=")`, 'u') }),
@@ -109,8 +83,21 @@ const upgradeSwift = executor(
                 ),
             { discard: true },
         );
-        yield* Effect.forEach(packages, (root) => runCommand(['swift', 'package', '--package-path', root, 'update', ...(dryRun ? ['--dry-run'] : [])], { cwd, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }), { discard: true });
-        yield* Effect.forEach(containers, upgradeContainer(cwd, dryRun), { discard: true });
+        yield* Effect.forEach(packages, (folder) => runCommand(['swift', 'package', '--package-path', folder, 'update', ...(dryRun ? ['--dry-run'] : [])], { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }), { discard: true });
+        yield* Effect.forEach(
+            containers,
+            Effect.fnUntraced(function* ({ lock, cloned, seed, resolve }) {
+                const lockPath = join(root, lock);
+                const seeded = yield* Effect.filter(Array.fromNullishOr(seed), (held) => fs.exists(join(root, held)));
+                yield* dryRun
+                    ? Console.log(`would clean: ${cloned}`).pipe(Effect.andThen(Effect.forEach(Array.fromNullishOr(seed), (held) => Console.log(`would link: ${lock} -> ${relative(dirname(lock), held)}`), { discard: true })), Effect.andThen(Console.log(`would run: ${CommandLine.display(resolve)}`)))
+                    : Effect.forEach([join(root, cloned, 'workspace-state.json'), join(root, cloned, 'checkouts'), lockPath], (at) => fs.remove(at, { recursive: true, force: true }), { concurrency: 'unbounded', discard: true }).pipe(
+                          Effect.andThen(Effect.forEach(seeded, (held) => fs.makeDirectory(dirname(lockPath), { recursive: true }).pipe(Effect.andThen(fs.symlink(relative(dirname(lock), held), lockPath))), { discard: true })),
+                          Effect.andThen(runCommand(resolve, { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' })),
+                      );
+            }),
+            { discard: true },
+        );
     },
 );
 

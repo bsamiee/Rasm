@@ -3,7 +3,7 @@ import { versionActions } from '@rasm/nx/version-actions';
 import { run } from '@rasm/process/run';
 import { Array, Cause, Effect, Formatter, Function, Option, Predicate, Schema, SemVer, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
-import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
+import { HttpClient, HttpClientResponse } from 'effect/http';
 import { analyzer } from '#/analyzer';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -30,61 +30,6 @@ const runWithInput = (argv: Array.NonEmptyReadonlyArray<string>, input: string) 
 
 const invokeVersion = (text: string, args: readonly string[]) => Effect.flatMap(analyzer(), (core) => runWithInput([core, 'version', ...args], text)).pipe(Effect.flatMap(Schema.decodeEffect(ProjectVersion)));
 
-const extractItemVersion = (item: Xml.Element): Option.Option<string> => {
-    const children = item.children.filter((child): child is Xml.Element => !Predicate.isString(child));
-    const fromElement = (names: ReadonlySet<string>) =>
-        Array.findFirst(children, ({ name }) => names.has(name)).pipe(
-            Option.map((element) => element.children.filter(Predicate.isString).join('').trim()),
-            Option.filter(String.isNonEmpty),
-        );
-    const fromEnclosure = (attribute: string) =>
-        Array.findFirst(children, ({ name }) => name === 'enclosure').pipe(
-            Option.flatMap(({ attributes }) => Option.fromUndefinedOr(attributes[attribute])),
-            Option.map(String.trim),
-            Option.filter(String.isNonEmpty),
-        );
-    return Array.head(Array.getSomes([fromElement(VERSION_ELEMENTS), fromEnclosure('sparkle:shortVersionString'), fromElement(BUILD_ELEMENTS), fromEnclosure('sparkle:version')]));
-};
-
-const newestAppcastVersion = (xml: string) =>
-    Stream.make(xml).pipe(
-        Stream.pipeThroughChannel(Xml.decodeString()),
-        Stream.pipeThroughChannel(Xml.elements(['rss', 'channel', 'item'])),
-        Stream.runCollect,
-        Effect.map((items) => {
-            const versions = Array.getSomes(items.map(extractItemVersion));
-            const parsed = Array.getSomes(versions.map((raw) => Option.getSuccess(SemVer.parse(raw))));
-            return Array.isReadonlyArrayNonEmpty(parsed) ? Array.max(parsed, SemVer.Order).pipe(SemVer.format, Option.some) : Array.head(versions);
-        }),
-    );
-
-const readAppcastVersion = Effect.fnUntraced(function* (url: string) {
-    const xml = yield* HttpClient.get(url).pipe(
-        Effect.flatMap(
-            HttpClientResponse.matchStatus({
-                404: () => Effect.succeedNone,
-                orElse: Function.flow(
-                    HttpClientResponse.filterStatusOk,
-                    Effect.flatMap((response) => response.text),
-                    Effect.asSome,
-                ),
-            }),
-        ),
-        Effect.provide(FetchHttpClient.layer),
-    );
-    return yield* Option.match(xml, {
-        onNone: () => Effect.succeed(null),
-        onSome: (body) =>
-            Effect.map(
-                newestAppcastVersion(body),
-                Option.match({
-                    onNone: () => null,
-                    onSome: (currentVersion) => ({ currentVersion, logText: `Sparkle appcast at ${url}` }),
-                }),
-            ),
-    });
-});
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const SwiftVersionActions = versionActions({
@@ -109,10 +54,49 @@ const SwiftVersionActions = versionActions({
             Option.map(Struct.get('feed')),
             Option.orElse(() => Option.fromUndefinedOr(options.feed)),
         );
-        return yield* Option.match(feed, {
-            onNone: () => Effect.succeed(null),
-            onSome: readAppcastVersion,
+        const xml = yield* feed.pipe(
+            Option.map((url) =>
+                HttpClient.get(url).pipe(
+                    Effect.flatMap(
+                        HttpClientResponse.matchStatus({
+                            404: () => Effect.succeedNone,
+                            orElse: Function.flow(
+                                HttpClientResponse.filterStatusOk,
+                                Effect.flatMap((response) => response.text),
+                                Effect.asSome,
+                            ),
+                        }),
+                    ),
+                ),
+            ),
+            Effect.transposeOption,
+        );
+        const items = yield* xml.pipe(
+            Option.flatten,
+            Option.map((body) => Stream.make(body).pipe(Stream.pipeThroughChannel(Xml.decodeString()), Stream.pipeThroughChannel(Xml.elements(['rss', 'channel', 'item'])), Stream.runCollect)),
+            Effect.transposeOption,
+        );
+        const versions = Option.getOrElse(items, Array.empty).flatMap((item) => {
+            const children = item.children.filter((child): child is Xml.Element => !Predicate.isString(child));
+            const fromElement = (names: ReadonlySet<string>) =>
+                Array.findFirst(children, ({ name }) => names.has(name)).pipe(
+                    Option.map((element) => element.children.filter(Predicate.isString).join('').trim()),
+                    Option.filter(String.isNonEmpty),
+                );
+            const fromEnclosure = (attribute: string) =>
+                Array.findFirst(children, ({ name }) => name === 'enclosure').pipe(
+                    Option.flatMap(({ attributes }) => Option.fromUndefinedOr(attributes[attribute])),
+                    Option.map(String.trim),
+                    Option.filter(String.isNonEmpty),
+                );
+            return Array.take(Array.getSomes([fromElement(VERSION_ELEMENTS), fromEnclosure('sparkle:shortVersionString'), fromElement(BUILD_ELEMENTS), fromEnclosure('sparkle:version')]), 1);
         });
+        const parsed = Array.getSomes(versions.map((raw) => Option.getSuccess(SemVer.parse(raw))));
+        const currentVersion = Array.isReadonlyArrayNonEmpty(parsed) ? Array.max(parsed, SemVer.Order).pipe(SemVer.format, Option.some) : Array.head(versions);
+        return Option.all({ feed, currentVersion }).pipe(
+            Option.map((found) => ({ currentVersion: found.currentVersion, logText: `Sparkle appcast at ${found.feed}` })),
+            Option.getOrNull,
+        );
     }),
     updateVersion: Effect.fnUntraced(function* ({ tree, manifestsToUpdate }, newVersion) {
         const edits = yield* Effect.forEach(

@@ -7,10 +7,13 @@
     "exclude": ["analyzer/**", "dist"],
     "references": [
         {
+            "path": "../../../../libs/typescript/system/process"
+        },
+        {
             "path": "../../../../libs/typescript/developer/nx"
         },
         {
-            "path": "../../../../libs/typescript/system/process"
+            "path": "../../../../libs/typescript/macos/darwin"
         }
     ]
 }

@@ -50,6 +50,7 @@
         ]
     },
     "dependencies": {
+        "@rasm/darwin": "workspace:*",
         "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",
         "effect": "catalog:",

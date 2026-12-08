@@ -3,7 +3,7 @@
         "install": {
             "implementation": "./dist/executors/install/executor#installSwift",
             "schema": "./executors/install/schema.json",
-            "description": "Installs SwiftPM executables into ~/.local/bin and Xcode applications into INSTALL_PATH atomically, approving screen capture in replayd's ScreenCaptureApprovals.plist, copying archived dSYMs, relaunching SMAppService LaunchAgents bundles, and reporting stale running processes"
+            "description": "Installs SwiftPM executables into ~/.local/bin and Xcode applications into INSTALL_PATH atomically, approving screen capture in replayd's ScreenCaptureApprovals.plist, copying archived dSYMs, relaunching SMAppService LaunchAgents bundles, proving each LaunchAgents job runs its installed program, and reporting stale running processes"
         },
         "pack": {
             "implementation": "./dist/executors/pack/executor#packSwift",
