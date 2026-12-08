@@ -35,7 +35,7 @@ type Probe = { readonly coordinate: number; readonly state: Justification };
 const SPACE_SEPARATOR = /^\p{Zs}$/u;
 const TOGGLES = [0, 1] as const;
 const F2DOT14 = 2 ** 14;
-const WIDTHS = ['halt', 'hwid', 'palt', 'pwid', 'qwid', 'twid', 'valt', 'vhal', 'vpal'];
+const WIDTHS = new Set(['halt', 'hwid', 'palt', 'pwid', 'qwid', 'twid', 'valt', 'vhal', 'vpal']);
 const COLLAPSE: Partial<Record<Class, { readonly beside: number; readonly after: ReadonlySet<Class> }>> = {
     opening: { beside: -1, after: new Set(['opening', 'middle-dot', 'ideographic-space', 'closing', 'narrow-opening']) },
     closing: { beside: 1, after: new Set(['closing', 'middle-dot', 'ideographic-space', 'narrow-closing']) },
@@ -319,7 +319,7 @@ const prepare = (item: Item, paragraph: ParagraphStyle, { within, reach }: { rea
     const span = spanOf(item.run);
     const window = Span.make({ start: Math.max(within.start, span.start - 1), end: Math.min(reach, span.end + String.fromCodePoint(text.codePointAt(span.end) ?? 0).length) });
     const held = (tag: string) => face.layout.features.some((feature) => feature.tag === tag);
-    const trims = held('halt') && !WIDTHS.some((tag) => Option.exists(Record.get(style.features, tag), Number.isGreaterThan(0)));
+    const trims = held('halt') && Record.every(style.resolveFeatures(false), (value, tag) => value === 0 || !WIDTHS.has(tag));
     const contextual = trims && held('chws');
     const glyphs = new Map(trims ? ShapedText.of(font, { ...item.run, item: Option.some(window), kerns: [] }, style).glyphs.map(({ cluster, glyph }) => [cluster, glyph] as const) : []);
     const units = Span.graphemes(text, window).map((unit) => ({
