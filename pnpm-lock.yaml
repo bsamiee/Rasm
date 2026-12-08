@@ -1944,6 +1944,9 @@ importers:
         specifier: 'catalog:'
         version: 0.1.0(patch_hash=cfcce5dcec714765b7d4e56bc8b634e7e45035dd459fb4c1292509a4e0513025)
     devDependencies:
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.2.1(effect@4.2.1(patch_hash=7a74683d4db75ac78bcbe7d8e04f7409ceb4bdc1091c08835fae7b60b05ad399))(redis@6.3.1(@opentelemetry/api@1.10.0))
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=7a74683d4db75ac78bcbe7d8e04f7409ceb4bdc1091c08835fae7b60b05ad399)

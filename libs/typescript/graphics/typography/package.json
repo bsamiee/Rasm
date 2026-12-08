@@ -106,6 +106,7 @@
         "woff-lib": "catalog:"
     },
     "devDependencies": {
+        "@effect/platform-node": "catalog:",
         "effect": "catalog:",
         "parse5": "catalog:"
     },
@@ -122,7 +123,7 @@
         ],
         "targets": {
             "codegen": {
-                "command": "set -eu\ncache=\"$NX_WORKSPACE_ROOT/.cache\"\nmkdir -p \"$cache\"\nscratch=$(mktemp \"$cache/operator-dictionary.XXXXXXXX\")\ntrap 'rm -f \"$scratch\"' EXIT\nnode codegen.ts > \"$scratch\"\nmv \"$scratch\" composition/operator-dictionary.ts",
+                "command": "node codegen.ts",
                 "options": {
                     "cwd": "{projectRoot}"
                 },
@@ -134,16 +135,18 @@
                     },
                     {
                         "externalDependencies": [
+                            "@effect/platform-node",
                             "effect",
                             "parse5"
                         ]
                     }
                 ],
                 "outputs": [
-                    "{projectRoot}/composition/operator-dictionary.ts"
+                    "{projectRoot}/composition/operator-dictionary.ts",
+                    "{projectRoot}/text/italic-mappings.ts"
                 ],
                 "metadata": {
-                    "description": "Reads MathML Core's operator dictionary, its Default category and the inline stretch-axis operators from the w3c/mathml-core tables at the pinned revision, and writes them as the OperatorDictionary module Formula reads"
+                    "description": "Reads MathML Core's operator dictionary, its Default category, the inline stretch-axis operators and the math-auto italic mappings from the w3c/mathml-core tables at the pinned revision, and writes the OperatorDictionary module Formula reads and the ItalicMappings module TextTransform reads"
                 }
             }
         }

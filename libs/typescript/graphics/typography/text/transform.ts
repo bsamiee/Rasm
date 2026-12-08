@@ -1,6 +1,7 @@
 import { Array, Data, Equal, Function, Number, Option, Record, Struct } from 'effect';
 import { CaseMapper, CodePointMapData8, type CodePointRangeIterator, CodePointSetData, EastAsianWidth, GeneralCategory, HangulSyllableType, LeadingAdjustment, Locale, TrailingCase } from 'icu';
 import type { CharacterStyle } from '#/style/character';
+import { ItalicMappings } from '#/text/italic-mappings';
 import { Span } from '#/text/span';
 import { Words } from '#/text/words';
 
@@ -20,12 +21,10 @@ const WIDTHS = {
     Fullwidth: (variant: string, decomposition: string) => [decomposition, variant] as const,
     Halfwidth: (variant: string, decomposition: string) => [variant, decomposition] as const,
 } as const satisfies Partial<Record<keyof typeof EastAsianWidth, (variant: string, decomposition: string) => readonly [string, string]>>;
-const MAPPINGS = Record.map(
-    {
-        kana: 'ぁあぃいぅうぇえぉおゕかゖけ𛄲こっつゃやゅゆょよゎわ𛅐ゐ𛅑ゑ𛅒をァアィイゥウェエォオヵカㇰクヶケ𛅕コㇱシㇲスッツㇳトㇴヌㇵハㇶヒㇷフㇸヘㇹホㇺムャヤュユョヨㇻラㇼリㇽルㇾレㇿロヮワ𛅤ヰ𛅥ヱ𛅦ヲ𛅧ンｧｱｨｲｩｳｪｴｫｵｯﾂｬﾔｭﾕｮﾖ',
-        italic: 'A𝐴B𝐵C𝐶D𝐷E𝐸F𝐹G𝐺H𝐻I𝐼J𝐽K𝐾L𝐿M𝑀N𝑁O𝑂P𝑃Q𝑄R𝑅S𝑆T𝑇U𝑈V𝑉W𝑊X𝑋Y𝑌Z𝑍a𝑎b𝑏c𝑐d𝑑e𝑒f𝑓g𝑔hℎi𝑖j𝑗k𝑘l𝑙m𝑚n𝑛o𝑜p𝑝q𝑞r𝑟s𝑠t𝑡u𝑢v𝑣w𝑤x𝑥y𝑦z𝑧ı𝚤ȷ𝚥Α𝛢Β𝛣Γ𝛤Δ𝛥Ε𝛦Ζ𝛧Η𝛨Θ𝛩Ι𝛪Κ𝛫Λ𝛬Μ𝛭Ν𝛮Ξ𝛯Ο𝛰Π𝛱Ρ𝛲ϴ𝛳Σ𝛴Τ𝛵Υ𝛶Φ𝛷Χ𝛸Ψ𝛹Ω𝛺∇𝛻α𝛼β𝛽γ𝛾δ𝛿ε𝜀ζ𝜁η𝜂θ𝜃ι𝜄κ𝜅λ𝜆μ𝜇ν𝜈ξ𝜉ο𝜊π𝜋ρ𝜌ς𝜍σ𝜎τ𝜏υ𝜐φ𝜑χ𝜒ψ𝜓ω𝜔∂𝜕ϵ𝜖ϑ𝜗ϰ𝜘ϕ𝜙ϱ𝜚ϖ𝜛',
-    },
-    (pairs) => new Map(Array.chunksOf(Array.fromIterable(pairs), 2).map((pair) => [Array.headNonEmpty(pair), Array.lastNonEmpty(pair)] as const)),
+const KANA = new Map(
+    Array.chunksOf(Array.fromIterable('ぁあぃいぅうぇえぉおゕかゖけ𛄲こっつゃやゅゆょよゎわ𛅐ゐ𛅑ゑ𛅒をァアィイゥウェエォオヵカㇰクヶケ𛅕コㇱシㇲスッツㇳトㇴヌㇵハㇶヒㇷフㇸヘㇹホㇺムャヤュユョヨㇻラㇼリㇽルㇾレㇿロヮワ𛅤ヰ𛅥ヱ𛅦ヲ𛅧ンｧｱｨｲｩｳｪｴｫｵｯﾂｬﾔｭﾕｮﾖ'), 2).map(
+        (pair) => [Array.headNonEmpty(pair), Array.lastNonEmpty(pair)] as const,
+    ),
 );
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -164,11 +163,11 @@ const CASES = {
                     }),
             ),
     },
-    'math-auto': { merges: false, words: false, pieces: ({ text, span }) => [{ source: span, text: MAPPINGS.italic.get(span.slice(text)) ?? span.slice(text) }] },
+    'math-auto': { merges: false, words: false, pieces: ({ text, span }) => [{ source: span, text: ItalicMappings.get(span.slice(text)) ?? span.slice(text) }] },
 } as const satisfies Record<CharacterStyle['transform']['case'], { readonly merges: boolean; readonly words: boolean; pieces(unit: Unit): readonly Piece[] }>;
 const POINTS = {
     fullWidth: () => widths(EAST_ASIAN_WIDTHS),
-    fullSizeKana: () => MAPPINGS.kana,
+    fullSizeKana: () => KANA,
 } as const satisfies Record<Exclude<keyof CharacterStyle['transform'], 'case'>, () => ReadonlyMap<string, string>>;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
