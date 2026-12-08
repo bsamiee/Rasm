@@ -52,7 +52,7 @@ const Joining = {
             .map((codePoint) => String.fromCodePoint(codePoint))
             .filter((letter) => ScriptRun.of(letter).some(({ spacing }) => spacing === 'cursive')),
     ),
-    extender: (script: ScriptRun['code']): Option.Option<number> => Option.flatMap(Option.fromNullishOr(Script.tryFromStr(script)), (decoded) => Array.head(codePoints(JoiningType.JoinCausing).filter((codePoint) => EXTENDER.contains(codePoint) && EXTENSIONS.hasScript(codePoint, decoded.toIntegerValue())))),
+    extender: (script: ScriptRun['code']): Option.Option<number> => Option.flatMap(Option.fromNullishOr(Script.tryFromStr(script)), (decoded) => Array.findFirst(codePoints(JoiningType.JoinCausing), (codePoint) => EXTENDER.contains(codePoint) && EXTENSIONS.hasScript(codePoint, decoded.toIntegerValue()))),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
