@@ -274,27 +274,22 @@ const readInventory = Effect.fnUntraced(function* (page: PDFPage, hairline = 0.2
     ];
     const states = resources.flatMap((dictionary) => readEntries(dictionary.get('ExtGState')).map(([, state]) => state));
     const marks: Mark[] = [];
+    const paint = (bounds: Rect, space: ColorSpace | null, alpha: number) => {
+        marks.push(Mark.Paint({ ...readPaint(bounds, space, alpha), width: Option.none() }));
+    };
     const stroke = yield* acquire(() => new StrokeState({ lineCap: 'Butt', lineJoin: 'Miter', lineWidth: 0, miterLimit: 10 }), mupdf('PdfDocument.inventory'));
     const device = yield* Effect.acquireRelease(
         Effect.try({
             try: () =>
                 new Device({
-                    fillPath: (path, _evenOdd, ctm, space, _color, alpha) => {
-                        marks.push(Mark.Paint({ ...readPaint(path.getBounds(stroke, ctm), space, alpha), width: Option.none() }));
-                    },
+                    fillPath: (path, _evenOdd, ctm, space, _color, alpha) => paint(path.getBounds(stroke, ctm), space, alpha),
                     strokePath: (path, state, ctm, space, _color, alpha) => {
                         const scale = Math.sqrt(Math.abs(ctm[0] * ctm[3] - ctm[1] * ctm[2]));
                         marks.push(Mark.Paint({ ...readPaint(path.getBounds(state, ctm), space, alpha), width: Option.liftPredicate(state.getLineWidth() * scale, (width) => Number.Number.isFinite(width) && (state.getLineWidth() === 0 || scale > 0)) }));
                     },
-                    fillText: (text, ctm, space, _color, alpha) => {
-                        marks.push(Mark.Paint({ ...readPaint(text.getBounds(stroke, ctm), space, alpha), width: Option.none() }));
-                    },
-                    strokeText: (text, state, ctm, space, _color, alpha) => {
-                        marks.push(Mark.Paint({ ...readPaint(text.getBounds(state, ctm), space, alpha), width: Option.none() }));
-                    },
-                    fillShade: (shade, _ctm, alpha) => {
-                        marks.push(Mark.Paint({ ...readPaint(shade.getBounds(), null, alpha), width: Option.none() }));
-                    },
+                    fillText: (text, ctm, space, _color, alpha) => paint(text.getBounds(stroke, ctm), space, alpha),
+                    strokeText: (text, state, ctm, space, _color, alpha) => paint(text.getBounds(state, ctm), space, alpha),
+                    fillShade: (shade, _ctm, alpha) => paint(shade.getBounds(), null, alpha),
                     fillImage: (source, ctm, alpha) => {
                         marks.push(Mark.Image({ ...readPaint(Rect.transform([0, 0, 1, 1], ctm), source.getColorSpace(), alpha), ...readImage(source, ctm) }));
                     },
