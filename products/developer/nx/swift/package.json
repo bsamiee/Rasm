@@ -17,6 +17,9 @@
         "generators.json",
         "generators/*/schema.json"
     ],
+    "os": [
+        "darwin"
+    ],
     "type": "module",
     "sideEffects": false,
     "imports": {

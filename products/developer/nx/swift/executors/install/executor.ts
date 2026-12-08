@@ -1,13 +1,11 @@
 import { homedir, userInfo } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { env } from 'node:process';
-import { CoreFoundation } from '@rasm/darwin/frameworks/core-foundation';
-import { Processes } from '@rasm/darwin/processes';
 import { executor } from '@rasm/nx/executor';
 import { install } from '@rasm/nx/install';
 import { paths } from '@rasm/nx/paths';
 import { run } from '@rasm/process/run';
-import { Array, Cause, Console, Effect, FileSystem, Option, Predicate, Schema, Struct } from 'effect';
+import { Array, Cause, Console, Context, Effect, FileSystem, Layer, Option, Predicate, Schema, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
 import { runCommand } from '#/command';
 
@@ -58,7 +56,9 @@ const installSwift = executor(
             ? Effect.forEach([...runs.map((argv) => `would run: ${CommandLine.display([...argv, ...words])}`), ...products.map(({ run: build, product }) => `would build and install ${product}: ${CommandLine.display([...build, ...words])}`)], (line) => Console.log(line), { discard: true })
             : Effect.when(
                   Effect.gen(function* () {
-                      const [fs, coreFoundation, processes] = yield* Effect.all([FileSystem.FileSystem, CoreFoundation, Processes]);
+                      const [{ CoreFoundation }, { Processes }] = yield* Effect.promise(() => Promise.all([import('@rasm/darwin/frameworks/core-foundation'), import('@rasm/darwin/processes')]));
+                      const darwin = yield* Layer.build(Layer.mergeAll(CoreFoundation.layer, Processes.layer));
+                      const [fs, coreFoundation, processes] = [yield* FileSystem.FileSystem, Context.get(darwin, CoreFoundation), Context.get(darwin, Processes)];
                       const stage = yield* fs.makeTempDirectoryScoped();
                       const listed = yield* Effect.forEach(
                           runs,
@@ -126,7 +126,7 @@ const installSwift = executor(
                       );
                       const replaced = pairs.filter(([, to]) => running.has(join(to, 'Contents', 'MacOS'))).map(([, to]) => basename(to, '.app'));
                       yield* Effect.when(Console.log(`stale until relaunch: ${replaced.join(', ')}`), Effect.succeed(Array.isReadonlyArrayNonEmpty(replaced)));
-                  }).pipe(Effect.provide([CoreFoundation.layer, Processes.layer])),
+                  }),
                   Effect.succeed(Array.isReadonlyArrayNonEmpty(runs)),
               ).pipe(
                   Effect.andThen(
