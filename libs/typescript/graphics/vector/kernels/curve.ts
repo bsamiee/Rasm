@@ -1,19 +1,20 @@
 import { Match, String } from 'effect';
-import paper from 'paper';
+import { boolean } from 'paper/boolean';
+import { CompoundPath, type Item, PaperScope, Path as PaperPath, use } from 'paper/core';
+import { offset } from 'paper/offset';
 import type { Path } from '#/path';
 import { Point } from '#/point';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const scope = new paper.PaperScope();
-scope.setup(new scope.Size(1, 1));
+const { project } = new PaperScope().setup([1, 1]);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const point = ({ x, y }: paper.Point): Point => Point.of(x, y);
+const point = ({ x, y }: Pick<Point, 'x' | 'y'>): Point => Point.of(x, y);
 
-const item = (contours: Path['contours'], fillRule?: typeof Path.FillRule.Type): paper.CompoundPath => {
-    const compound = new scope.CompoundPath({ insert: false, fillRule });
+const item = (contours: Path['contours'], fillRule?: typeof Path.FillRule.Type): CompoundPath => {
+    const compound = new CompoundPath({ project, insert: false, ...(fillRule === undefined ? {} : { fillRule }) });
     contours.forEach(({ start, segments, closed }) => {
         compound.moveTo(start);
         segments.forEach((segment) => {
@@ -38,9 +39,9 @@ const item = (contours: Path['contours'], fillRule?: typeof Path.FillRule.Type):
 
 const corner = (join?: typeof Path.Join.Type) => (join === undefined ? {} : { join: String.toLowerCase(join._tag), ...Match.valueTags(join, { Miter: ({ limit }) => ({ miterLimit: limit }), Round: () => ({}), Bevel: () => ({}) }) });
 
-const paths = (node: paper.Item): readonly paper.Path[] => (node instanceof scope.Path ? [node] : node.children.flatMap(paths));
+const paths = (node: Item): readonly PaperPath[] => (node instanceof PaperPath ? [node] : (node.children ?? []).flatMap(paths));
 
-const contours = (node: paper.Item): Path['contours'] =>
+const contours = (node: Item): Path['contours'] =>
     paths(node)
         .filter(({ segments }) => segments.length > 0)
         .map(({ firstSegment, curves, closed }) => ({
@@ -50,6 +51,8 @@ const contours = (node: paper.Item): Path['contours'] =>
         }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+use(boolean, offset);
 
 const CurveKernel = { item, contours, corner } as const;
 

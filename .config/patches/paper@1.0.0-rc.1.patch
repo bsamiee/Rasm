@@ -1,0 +1,16 @@
+diff --git a/dist/esm/env.js b/dist/esm/env.js
+index fa3a26703d71989ef3fb7e7ff4d093e1646eaccd..98d23fc18e666971698e5c1ad711035c6944802f 100644
+--- a/dist/esm/env.js
++++ b/dist/esm/env.js
+@@ -23,8 +23,9 @@ let display = true;
+ export function setEnvironment(environment, hasDisplay = true) {
+     document = environment?.document ?? null;
+     // A DOM whose canvas has no 2D context, as jsdom without the canvas module in
+-    // jest, can't draw either, so treat it like a worker as well (#1805):
+-    window = document?.createElement('canvas').getContext('2d')
++    // jest, or a 2D context without the drawing state stack, as UXP's, can't draw
++    // either, so treat it like a worker as well (#1805):
++    window = document?.createElement('canvas').getContext('2d')?.save
+         ? environment
+         : null;
+     display = hasDisplay;
