@@ -406,7 +406,16 @@
             }
         },
         {
-            "files": ["**/products/apps/chrome/**/*.ts", "**/libs/typescript/web/media/**/*.ts", "**/libs/typescript/documents/pdf/pdfjs/viewer.ts", "**/libs/typescript/web/ui/**/*.ts", "**/products/web/*/site/**/*.ts", "**/products/web/*/media/**/*.ts", "**/products/web/*/editor/**/*.ts", "**/products/web/*/model/**/*.ts"], // Browser modules ship to Chrome or web bundles, where `node:` built-ins never resolve
+            "files": [
+                "**/products/apps/chrome/**/*.ts",
+                "**/libs/typescript/web/media/**/*.ts",
+                "**/libs/typescript/documents/pdf/pdfjs/viewer.ts",
+                "**/libs/typescript/web/ui/**/*.ts",
+                "**/products/web/*/site/**/*.ts",
+                "**/products/web/*/media/**/*.ts",
+                "**/products/web/*/editor/**/*.ts",
+                "**/products/web/*/model/**/*.ts"
+            ], // Browser modules ship to Chrome or web bundles, where `node:` built-ins never resolve
             "excludeFiles": ["**/*.config.ts", "**/vite*.ts", "**/testing/**", "**/tests/**"],
             "rules": {
                 "import/no-nodejs-modules": "error"
