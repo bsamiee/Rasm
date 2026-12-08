@@ -1,46 +1,57 @@
-import { Array, Effect, Number, Order, pipe, Schema, Struct } from 'effect';
+import { Box } from '@rasm/vector/primitives/box';
+import { Array, Effect, Number, Option, Order, Schema, Struct } from 'effect';
 import { Line } from '#/composition/line';
 import { Paragraph } from '#/composition/paragraph';
 import { ParagraphStyle } from '#/style/paragraph';
+import { Direction } from '#/text/direction';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const SIDES = { start: 0, center: 0.5, end: 1 } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Length = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 class Verse extends Schema.Class<Verse, { readonly brand: unique symbol }>('Verse')({
-    width: Schema.Finite,
-    hemistichs: Schema.NonEmptyArray(Schema.Struct({ line: Line, row: Schema.Int, indents: Schema.Struct(Struct.Record(['start', 'end'], Schema.Finite)) })),
+    width: Box.Extent,
+    hemistichs: Schema.NonEmptyArray(Schema.Struct({ line: Line, row: Schema.Natural, indents: Schema.Struct(Struct.Record(['start', 'end'], Schema.Finite)) })),
 }) {
     static readonly Setting = Schema.TaggedUnion({
-        Columns: { gap: Length },
-        Staggered: { indent: Length, sides: Schema.NonEmptyArray(Schema.Literals(['start', 'center', 'end'])).pipe(Schema.withConstructorDefault(Effect.succeed(['start', 'end'] as const))) },
+        Columns: { gap: Box.Extent },
+        Staggered: { indent: Box.Extent, sides: Schema.NonEmptyArray(Schema.Literals(Struct.keys(SIDES))).pipe(Schema.withConstructorDefault(Effect.succeed(['start', 'end'] as const))) },
     });
-    static readonly of = (hemistichs: Array.NonEmptyReadonlyArray<Paragraph>, measure: number, setting: typeof Verse.Setting.Type) => {
+    static readonly of = (hemistichs: Array.NonEmptyReadonlyArray<Paragraph>, measure: number, settings: Array.NonEmptyReadonlyArray<typeof Verse.Setting.Type>) => {
         const widest = Array.max(
             Array.map(hemistichs, (hemistich) => hemistich.measure(Infinity).width),
             Order.Number,
         );
-        const alignment = ParagraphStyle.fields.alignment.schema.cases.Justified.make({ last: 'justified' });
-        return pipe(
-            setting,
+        const layouts = Array.map(
+            settings,
             Verse.Setting.match({
-                Columns: ({ gap }) => {
-                    const width = Number.clamp(widest, { minimum: 0, maximum: Math.max(0, (measure - gap) / 2) });
-                    const margin = (measure - 2 * width - gap) / 2;
-                    return { width, at: (index: number) => ({ row: Math.floor(index / 2), indents: index % 2 === 0 ? { start: margin, end: measure - margin - width } : { start: margin + width + gap, end: margin } }) };
-                },
+                Columns: ({ gap }) => ({ across: 2, gap, sides: Array.of('center' as const), bound: (measure - gap) / 2 }),
                 Staggered: ({ indent, sides }) => {
-                    const width = Number.clamp(widest, { minimum: 0, maximum: Math.max(0, measure - (sides.every((side) => side === 'center') ? 0 : indent)) });
-                    const [far, mid] = [measure - width - indent, (measure - width) / 2];
-                    const indents = { start: { start: indent, end: far }, center: { start: mid, end: mid }, end: { start: far, end: indent } };
-                    return { width, at: (index: number) => ({ row: index, indents: indents[Array.getUnsafe(sides, index % sides.length)] }) };
+                    const fractions = Array.sort(Array.dedupe(Array.map(sides, (side) => SIDES[side])), Order.Number);
+                    return { across: 1, gap: 0, sides, bound: Array.reduce(Array.window(fractions, 2), measure, (bound, [low, high]) => Math.min(bound, measure - indent / (high - low))) };
                 },
             }),
-            ({ width, at }) =>
-                Verse.make({
-                    width,
-                    hemistichs: Array.map(hemistichs, (hemistich, index) => ({ line: Array.headNonEmpty(new Paragraph({ ...hemistich, style: ParagraphStyle.make({ ...hemistich.style, alignment }) }).lines([hemistich.source.length], width)), ...at(index) })),
-                }),
         );
+        const { across, gap, sides, bound } = Option.getOrElse(
+            Array.findFirst(layouts, (layout) => widest <= layout.bound),
+            () => Array.lastNonEmpty(layouts),
+        );
+        const width = Number.clamp(bound, { minimum: 0, maximum: widest });
+        const direction = Array.headNonEmpty(hemistichs).bidi.base();
+        const alignment = ParagraphStyle.fields.alignment.schema.cases.Justified.make({ last: 'justified' });
+        return Verse.make({
+            width,
+            hemistichs: Array.map(hemistichs, (hemistich, index) => {
+                const row = Math.floor(index / across);
+                const held = Math.min(across, hemistichs.length - across * row);
+                const inset = SIDES[Array.getUnsafe(sides, row % sides.length)] * (measure - held * width - (held - 1) * gap) + (index % across) * (width + gap);
+                const [start, end] = Direction.toVisual(hemistich.bidi.base(), ...Direction.toVisual(direction, inset, measure - inset - width));
+                const restyled = new Paragraph({ ...hemistich, style: ParagraphStyle.make({ ...hemistich.style, alignment, indent: { first: 0, start, end } }) });
+                return { line: Array.headNonEmpty(restyled.lines([hemistich.source.length], measure)), row, indents: { start, end } };
+            }),
+        });
     };
 }
 
