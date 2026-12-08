@@ -1,8 +1,7 @@
 import { ATTR_MESSAGING_OPERATION_NAME, ATTR_MESSAGING_SYSTEM_NAME } from '@opentelemetry/semantic-conventions/incubating';
 import { OperationMetrics } from '@rasm/telemetry/operation-metrics';
-import { Cause, Data, DateTime, Duration, Effect, Formatter, type Metric, Option, Predicate, Result, Schema, String } from 'effect';
+import { Cause, Data, DateTime, Duration, Effect, Formatter, type Metric, Option, Predicate, Result, String } from 'effect';
 import { Host } from 'effect/net';
-import { PersistedQueue } from 'effect/persistence';
 import { WebhookError } from '#/errors';
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -60,34 +59,6 @@ class Delivery extends Data.Class<{
 
     measure<A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> {
         return this.metrics.measure(effect).pipe(Effect.withSpan(this.span, { attributes: this.metrics.attributes }, { captureStackTrace: false }));
-    }
-
-    startWorkers<Fields extends Schema.Struct.Fields, E, R, EDL = never, RDL = never>({
-        fields,
-        handle,
-        concurrency = 1,
-        maxAttempts = 10,
-        onDeadLetter,
-        ...options
-    }: Omit<Parameters<typeof PersistedQueue.make>[0], 'schema'> & {
-        readonly fields: Fields;
-        readonly handle: (item: Schema.Struct.Type<Fields> & { readonly id: string }, attempts: number) => Effect.Effect<unknown, E, R>;
-        readonly concurrency?: number | undefined;
-        readonly onDeadLetter?: ((item: Schema.Struct.Type<Fields> & { readonly id: string }, cause: Cause.Cause<E>, attempts: number) => Effect.Effect<unknown, EDL, RDL>) | undefined;
-    }) {
-        return Effect.gen({ self: this }, function* () {
-            yield* Effect.all([Delivery.validatePositiveInteger('concurrency', concurrency), Delivery.validatePositiveInteger('maxAttempts', maxAttempts)]);
-            const queue = yield* PersistedQueue.make({ ...options, maxAttempts, schema: Schema.Struct(fields) });
-            yield* queue
-                .take((value, { id, attempts }) => {
-                    const item = { ...value, id };
-                    return onDeadLetter === undefined || attempts < maxAttempts
-                        ? handle(item, attempts)
-                        : Effect.onErrorIf(handle(item, attempts), Predicate.not(Cause.hasInterruptsOnly), (cause) => Effect.ignoreCause(onDeadLetter(item, cause, attempts), { log: 'Warn', message: `${options.name}: dead-letter handler failed` }));
-                })
-                .pipe(Effect.ignoreCause({ log: 'Warn', message: `${options.name}: webhook ${this.operation} worker failed` }), Effect.forever, Effect.forkScoped, Effect.replicateEffect(concurrency, { discard: true }));
-            return queue;
-        });
     }
 }
 

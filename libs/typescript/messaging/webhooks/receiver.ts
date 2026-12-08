@@ -1,37 +1,24 @@
 import { METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES, METRIC_MESSAGING_PROCESS_DURATION } from '@opentelemetry/semantic-conventions/incubating';
-import { Array, type Cause, Data, DateTime, Duration, Effect, Function, type Layer, Number, Option, Order, Predicate, Schema, type Scope, String, TxHashSet, type Types } from 'effect';
+import { Array, type Cause, DateTime, Effect, Function, type Layer, Number, Option, Order, Predicate, type Schema, type Scope, String, type Types } from 'effect';
 import { type CryptoError, Digest } from 'effect/crypto';
 import { Headers, HttpEffect, type HttpMiddleware, HttpRouter, type HttpServerError, HttpServerRequest, HttpServerResponse } from 'effect/http';
-import { type PersistedQueue, Persistence } from 'effect/persistence';
 import { Delivery } from '#/delivery';
 import type { Endpoint } from '#/endpoint';
 import { WebhookError } from '#/errors';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type DeduplicationError<D> = [D] extends [undefined] ? never : Persistence.PersistenceError;
-type DeduplicationServices<D> = [D] extends [undefined] ? never : Persistence.BackingPersistence | Scope.Scope;
-type QueueServices<Payload extends Schema.Top, RH, RDL, Q> = [Q] extends [undefined] ? never : PersistedQueue.PersistedQueueFactory | Scope.Scope | Payload['EncodingServices'] | Payload['DecodingServices'] | RH | RDL;
-type MountRoute<Payload extends Schema.Top, EH, RH, EResolve, RResolve, D, Q> = HttpRouter.Route<
-    ([Q] extends [undefined] ? EH : PersistedQueue.PersistedQueueError) | EResolve | DeduplicationError<D> | CryptoError.CryptoError | HttpServerError.HttpServerError | Schema.SchemaError | WebhookError,
-    Exclude<([Q] extends [undefined] ? RH : Payload['EncodingServices']) | RResolve | Payload['DecodingServices'], HttpRouter.Provided>
->;
+type MountRoute<Payload extends Schema.Top, EH, RH, EResolve, RResolve> = HttpRouter.Route<EH | EResolve | CryptoError.CryptoError | HttpServerError.HttpServerError | Schema.SchemaError | WebhookError, Exclude<RH | RResolve | Payload['DecodingServices'], HttpRouter.Provided>>;
 type VerifyingProtocol<KeyInput, Key, ELoad, RLoad> = Endpoint['protocol'] & {
     loadKey(input: KeyInput): Effect.Effect<Key, ELoad, RLoad>;
     verifyMessage(keys: Array.NonEmptyReadonlyArray<Types.NoInfer<Key>>, input: Parameters<Endpoint['protocol']['verifyMessage']>[1]): ReturnType<Endpoint['protocol']['verifyMessage']>;
     readonly challengeResponse?: ((keys: Array.NonEmptyReadonlyArray<Types.NoInfer<Key>>, headers: Headers.Headers) => Effect.Effect<Option.Option<Headers.Headers>, CryptoError.CryptoError>) | undefined;
 };
-type QueueOptions<A, E, EDL, RDL> = Omit<Parameters<typeof PersistedQueue.make>[0], 'schema'> & {
-    readonly concurrency?: number | undefined;
-    readonly onDeadLetter?: ((delivery: VerifiedDelivery<A>, cause: Cause.Cause<Types.NoInfer<E>>, attempts: number) => Effect.Effect<unknown, EDL, RDL>) | undefined;
-};
-type MountOptions<Payload extends Schema.Top, EH, RH, EDL, RDL, D extends DeduplicationOptions | undefined, A extends AbuseProtectionOptions | undefined, Q extends QueueOptions<Payload['Type'], EH, EDL, RDL> | undefined> = ReceiverOptions<D, A> &
+type MountOptions<Payload extends Schema.Top, EH, RH, A extends AbuseProtectionOptions | undefined> = ReceiverOptions<A> &
     NonNullable<Parameters<Receiver['route']>[2]> & {
         readonly path: HttpRouter.PathInput;
-        readonly handle: (delivery: VerifiedDelivery<Payload['Type']>, attempts: number) => Effect.Effect<unknown, EH, RH>;
-        readonly queue?: Q;
+        readonly handle: (delivery: VerifiedDelivery<Payload['Type']>) => Effect.Effect<unknown, EH, RH>;
     };
-type DeduplicationOptions = Parameters<typeof Deduplication.make>[0];
 type Secrets<KeyInput, ESec, RSec> =
     | { readonly secrets: Array.NonEmptyReadonlyArray<Types.NoInfer<KeyInput>> | Effect.Effect<Array.NonEmptyReadonlyArray<Types.NoInfer<KeyInput>>, ESec, RSec>; readonly resolveSecrets?: undefined }
     | { readonly secrets?: undefined; readonly resolveSecrets: (headers: Headers.Headers) => Effect.Effect<Array.NonEmptyReadonlyArray<Types.NoInfer<KeyInput>>, ESec, RSec> };
@@ -44,55 +31,21 @@ interface AbuseProtectionOptions {
     readonly allowedRate?: '*' | number | undefined;
     readonly requireOriginHeader?: boolean | undefined;
 }
-interface ReceiverOptions<D extends DeduplicationOptions | undefined = DeduplicationOptions | undefined, A extends AbuseProtectionOptions | undefined = AbuseProtectionOptions | undefined> {
+interface ReceiverOptions<A extends AbuseProtectionOptions | undefined = AbuseProtectionOptions | undefined> {
     readonly requireContentType?: boolean | undefined;
-    readonly deduplicate?: D;
     readonly abuseProtection?: A;
 }
-interface ReceiverConfig<EResolve, RResolve, EDeduplication> {
+interface ReceiverConfig<EResolve, RResolve> {
     readonly verifySignature: (input: Parameters<Endpoint['protocol']['verifyMessage']>[1]) => Effect.Effect<Effect.Success<ReturnType<Endpoint['protocol']['verifyMessage']>>, EResolve | CryptoError.CryptoError | WebhookError, RResolve>;
     readonly respondChallenge: (headers: Headers.Headers) => Effect.Effect<Option.Option<Headers.Headers>, EResolve | CryptoError.CryptoError, RResolve>;
     readonly digest: Digest.Digest['Service'];
     readonly requireContentType: boolean;
-    readonly runOnce: <A, E, R>(id: string, work: Effect.Effect<A, E, R>) => Effect.Effect<Option.Option<A>, E | EDeduplication, R>;
     readonly abuseProtection: { readonly allowedOrigins: '*' | ReadonlySet<string>; readonly allowedRate: '*' | number | undefined; readonly requireOriginHeader: boolean } | undefined;
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Deduplication extends Data.Class<{ readonly store: Persistence.BackingPersistenceStore; readonly inFlight: TxHashSet.TxHashSet<string>; readonly expires: Duration.Duration | undefined }> {
-    static readonly make = Effect.fnUntraced(function* ({ storeId, ttl }: { readonly storeId: string; readonly ttl?: Duration.Input | undefined }) {
-        return new Deduplication({
-            expires: (yield* Delivery.validateNonNegativeDuration('deduplicate.ttl', ttl, Duration.hours(24))).pipe(Option.liftPredicate(Duration.isFinite), Option.getOrUndefined),
-            store: yield* (yield* Persistence.BackingPersistence).make(storeId),
-            inFlight: yield* TxHashSet.empty<string>(),
-        });
-    });
-
-    runOnce<A, E, R>(id: string, work: Effect.Effect<A, E, R>): Effect.Effect<Option.Option<A>, E | Persistence.PersistenceError, R> {
-        return Effect.acquireRelease(
-            this.inFlight.pipe(
-                TxHashSet.has(id),
-                Effect.flatMap((active) => this.inFlight.pipe(TxHashSet.add(id), Effect.when(Effect.succeed(!active)))),
-                Effect.map(Option.isSome),
-                Effect.tx,
-            ),
-            (claimed) => this.inFlight.pipe(TxHashSet.remove(id), Effect.when(Effect.succeed(claimed))),
-        ).pipe(
-            Effect.flatMap((claimed) =>
-                work.pipe(
-                    Effect.tap(() => this.store.set(id, { seen: true }, this.expires)),
-                    Effect.when(this.store.get(id).pipe(Effect.map(Predicate.isUndefined))),
-                    Effect.when(Effect.succeed(claimed)),
-                ),
-            ),
-            Effect.map(Option.flatten),
-            Effect.scoped,
-        );
-    }
-}
-
-class Receiver<S extends Schema.Top = Schema.Top, EResolve = never, RResolve = never, EDeduplication = never> {
+class Receiver<S extends Schema.Top = Schema.Top, EResolve = never, RResolve = never> {
     // --- [METRICS]
 
     static readonly delivery = Delivery.make({
@@ -104,20 +57,20 @@ class Receiver<S extends Schema.Top = Schema.Top, EResolve = never, RResolve = n
 
     // --- [CONSTRUCTORS]
 
-    static make<KeyInput, Key, ELoad, RLoad, Payload extends Schema.Top, ESec = never, RSec = never, D extends DeduplicationOptions | undefined = undefined, A extends AbuseProtectionOptions | undefined = undefined>(
-        options: ReceiverOptions<D, A> & {
+    static make<KeyInput, Key, ELoad, RLoad, Payload extends Schema.Top, ESec = never, RSec = never, A extends AbuseProtectionOptions | undefined = undefined>(
+        options: ReceiverOptions<A> & {
             readonly endpoint: Endpoint<VerifyingProtocol<KeyInput, Key, ELoad, RLoad>, Payload>;
             readonly secrets: Array.NonEmptyReadonlyArray<Types.NoInfer<KeyInput>> | Effect.Effect<Array.NonEmptyReadonlyArray<Types.NoInfer<KeyInput>>, ESec, RSec>;
             readonly resolveSecrets?: undefined;
         },
-    ): Effect.Effect<Receiver<Payload, never, never, DeduplicationError<D>>, Types.NoInfer<ESec> | ELoad | ([D | A] extends [undefined] ? never : Cause.IllegalArgumentError), Types.NoInfer<RSec> | RLoad | Digest.Digest | DeduplicationServices<D>>;
-    static make<KeyInput, Key, ELoad, RLoad, Payload extends Schema.Top, ESec, RSec, D extends DeduplicationOptions | undefined = undefined, A extends AbuseProtectionOptions | undefined = undefined>(
-        options: ReceiverOptions<D, A> & { readonly endpoint: Endpoint<VerifyingProtocol<KeyInput, Key, ELoad, RLoad>, Payload>; readonly secrets?: undefined; readonly resolveSecrets: (headers: Headers.Headers) => Effect.Effect<Array.NonEmptyReadonlyArray<Types.NoInfer<KeyInput>>, ESec, RSec> },
-    ): Effect.Effect<Receiver<Payload, ESec | ELoad, RSec | RLoad, DeduplicationError<D>>, [D | A] extends [undefined] ? never : Cause.IllegalArgumentError, Digest.Digest | DeduplicationServices<D>>;
+    ): Effect.Effect<Receiver<Payload>, Types.NoInfer<ESec> | ELoad | ([A] extends [undefined] ? never : Cause.IllegalArgumentError), Types.NoInfer<RSec> | RLoad | Digest.Digest>;
+    static make<KeyInput, Key, ELoad, RLoad, Payload extends Schema.Top, ESec, RSec, A extends AbuseProtectionOptions | undefined = undefined>(
+        options: ReceiverOptions<A> & { readonly endpoint: Endpoint<VerifyingProtocol<KeyInput, Key, ELoad, RLoad>, Payload>; readonly secrets?: undefined; readonly resolveSecrets: (headers: Headers.Headers) => Effect.Effect<Array.NonEmptyReadonlyArray<Types.NoInfer<KeyInput>>, ESec, RSec> },
+    ): Effect.Effect<Receiver<Payload, ESec | ELoad, RSec | RLoad>, [A] extends [undefined] ? never : Cause.IllegalArgumentError, Digest.Digest>;
     static make<KeyInput, Key, ELoad, RLoad, Payload extends Schema.Top, ESec, RSec>(
         options: ReceiverOptions & { readonly endpoint: Endpoint<VerifyingProtocol<KeyInput, Key, ELoad, RLoad>, Payload> } & Secrets<KeyInput, ESec, RSec>,
-    ): Effect.Effect<Receiver<Payload, ESec | ELoad, RSec | RLoad, Persistence.PersistenceError>, ESec | ELoad | Cause.IllegalArgumentError, RSec | RLoad | Digest.Digest | Persistence.BackingPersistence | Scope.Scope>;
-    static make<KeyInput, Key, ELoad, RLoad, Payload extends Schema.Top, ESec, RSec>({ endpoint, deduplicate, abuseProtection, requireContentType = true, ...options }: ReceiverOptions & { readonly endpoint: Endpoint<VerifyingProtocol<KeyInput, Key, ELoad, RLoad>, Payload> } & Secrets<KeyInput, ESec, RSec>) {
+    ): Effect.Effect<Receiver<Payload, ESec | ELoad, RSec | RLoad>, ESec | ELoad | Cause.IllegalArgumentError, RSec | RLoad | Digest.Digest>;
+    static make<KeyInput, Key, ELoad, RLoad, Payload extends Schema.Top, ESec, RSec>({ endpoint, abuseProtection, requireContentType = true, ...options }: ReceiverOptions & { readonly endpoint: Endpoint<VerifyingProtocol<KeyInput, Key, ELoad, RLoad>, Payload> } & Secrets<KeyInput, ESec, RSec>) {
         return Effect.gen(function* () {
             const checkedAbuseProtection = yield* Option.fromUndefinedOr(abuseProtection).pipe(
                 Option.map(
@@ -135,64 +88,42 @@ class Receiver<S extends Schema.Top = Schema.Top, EResolve = never, RResolve = n
             const load = (secret: KeyInput) => protocol.loadKey(secret);
             const resolveKeys: (headers: Headers.Headers) => Effect.Effect<Array.NonEmptyReadonlyArray<Key>, ESec | ELoad, RSec | RLoad> =
                 options.secrets === undefined ? (headers) => Effect.flatMap(options.resolveSecrets(headers), Effect.forEach(load)) : Function.constant(Effect.succeed(yield* Effect.forEach(Effect.isEffect(options.secrets) ? yield* options.secrets : options.secrets, load)));
-            const deduplication = yield* Option.fromUndefinedOr(deduplicate).pipe(Option.map(Deduplication.make), Effect.transposeOption);
-            return new Receiver<Payload, ESec | ELoad, RSec | RLoad, Persistence.PersistenceError>(endpoint, {
+            return new Receiver<Payload, ESec | ELoad, RSec | RLoad>(endpoint, {
                 verifySignature: (input) => Effect.flatMap(resolveKeys(input.headers), (keys) => protocol.verifyMessage(keys, input)),
                 respondChallenge: (headers) => Option.fromUndefinedOr(protocol.challengeResponse).pipe(Option.match({ onNone: () => Effect.succeedNone, onSome: (challenge) => Effect.flatMap(resolveKeys(headers), (keys) => challenge(keys, headers)) })),
                 digest: yield* Digest.Digest,
                 requireContentType,
-                runOnce: (id, work) => Option.match(deduplication, { onNone: () => Effect.asSome(work), onSome: (store) => store.runOnce(id, work) }),
                 abuseProtection: Option.getOrUndefined(checkedAbuseProtection),
             });
         });
     }
 
     readonly endpoint: Endpoint<Endpoint['protocol'], S>;
-    readonly #config: ReceiverConfig<EResolve, RResolve, EDeduplication>;
+    readonly #config: ReceiverConfig<EResolve, RResolve>;
 
-    private constructor(endpoint: Endpoint<Endpoint['protocol'], S>, config: ReceiverConfig<EResolve, RResolve, EDeduplication>) {
+    private constructor(endpoint: Endpoint<Endpoint['protocol'], S>, config: ReceiverConfig<EResolve, RResolve>) {
         this.endpoint = endpoint;
         this.#config = config;
     }
 
     // --- [ROUTING]
 
-    static mount<
-        KeyInput,
-        Key,
-        ELoad,
-        RLoad,
-        Payload extends Schema.Top,
-        EH,
-        RH,
-        ESec = never,
-        RSec = never,
-        EDL = never,
-        RDL = never,
-        D extends DeduplicationOptions | undefined = undefined,
-        A extends AbuseProtectionOptions | undefined = undefined,
-        Q extends QueueOptions<Payload['Type'], EH, EDL, RDL> | undefined = undefined,
-    >(
+    static mount<KeyInput, Key, ELoad, RLoad, Payload extends Schema.Top, EH, RH, ESec = never, RSec = never, A extends AbuseProtectionOptions | undefined = undefined>(
         endpoint: Endpoint<VerifyingProtocol<KeyInput, Key, ELoad, RLoad>, Payload>,
-        options: MountOptions<Payload, EH, RH, EDL, RDL, D, A, Q> & {
+        options: MountOptions<Payload, EH, RH, A> & {
             readonly secrets: Array.NonEmptyReadonlyArray<Types.NoInfer<KeyInput>> | Effect.Effect<Array.NonEmptyReadonlyArray<Types.NoInfer<KeyInput>>, ESec, RSec>;
             readonly resolveSecrets?: undefined;
         },
-    ): Effect.Effect<MountRoute<Payload, EH, RH, never, never, D, Q>, ESec | ELoad | ([D | A | Q] extends [undefined] ? never : Cause.IllegalArgumentError), RSec | RLoad | Digest.Digest | DeduplicationServices<D> | QueueServices<Payload, RH, RDL, Q>>;
-    static mount<KeyInput, Key, ELoad, RLoad, Payload extends Schema.Top, EH, RH, ESec, RSec, EDL = never, RDL = never, D extends DeduplicationOptions | undefined = undefined, A extends AbuseProtectionOptions | undefined = undefined, Q extends QueueOptions<Payload['Type'], EH, EDL, RDL> | undefined = undefined>(
+    ): Effect.Effect<MountRoute<Payload, EH, RH, never, never>, ESec | ELoad | ([A] extends [undefined] ? never : Cause.IllegalArgumentError), RSec | RLoad | Digest.Digest>;
+    static mount<KeyInput, Key, ELoad, RLoad, Payload extends Schema.Top, EH, RH, ESec, RSec, A extends AbuseProtectionOptions | undefined = undefined>(
         endpoint: Endpoint<VerifyingProtocol<KeyInput, Key, ELoad, RLoad>, Payload>,
-        options: MountOptions<Payload, EH, RH, EDL, RDL, D, A, Q> & { readonly secrets?: undefined; readonly resolveSecrets: (headers: Headers.Headers) => Effect.Effect<Array.NonEmptyReadonlyArray<Types.NoInfer<KeyInput>>, ESec, RSec> },
-    ): Effect.Effect<MountRoute<Payload, EH, RH, ESec | ELoad, RSec | RLoad, D, Q>, [D | A | Q] extends [undefined] ? never : Cause.IllegalArgumentError, Digest.Digest | DeduplicationServices<D> | QueueServices<Payload, RH, RDL, Q>>;
-    static mount<KeyInput, Key, ELoad, RLoad, Payload extends Schema.Top, EH, RH, ESec = never, RSec = never, EDL = never, RDL = never>(
+        options: MountOptions<Payload, EH, RH, A> & { readonly secrets?: undefined; readonly resolveSecrets: (headers: Headers.Headers) => Effect.Effect<Array.NonEmptyReadonlyArray<Types.NoInfer<KeyInput>>, ESec, RSec> },
+    ): Effect.Effect<MountRoute<Payload, EH, RH, ESec | ELoad, RSec | RLoad>, [A] extends [undefined] ? never : Cause.IllegalArgumentError, Digest.Digest>;
+    static mount<KeyInput, Key, ELoad, RLoad, Payload extends Schema.Top, EH, RH, ESec = never, RSec = never>(
         endpoint: Endpoint<VerifyingProtocol<KeyInput, Key, ELoad, RLoad>, Payload>,
-        { path, handle, queue, uninterruptible, redactedParams, ...options }: MountOptions<Payload, EH, RH, EDL, RDL, DeduplicationOptions | undefined, AbuseProtectionOptions | undefined, QueueOptions<Payload['Type'], EH, EDL, RDL> | undefined> & Secrets<KeyInput, ESec, RSec>,
+        { path, handle, uninterruptible, redactedParams, ...options }: MountOptions<Payload, EH, RH, AbuseProtectionOptions | undefined> & Secrets<KeyInput, ESec, RSec>,
     ) {
-        return Effect.gen(function* () {
-            const receiver = yield* Receiver.make({ ...options, endpoint });
-            const handler: (delivery: VerifiedDelivery<Payload['Type']>) => Effect.Effect<unknown, EH | PersistedQueue.PersistedQueueError | Schema.SchemaError, RH | Payload['DecodingServices'] | Payload['EncodingServices']> =
-                queue === undefined ? (delivery) => handle(delivery, 1) : yield* receiver.queue(queue, handle);
-            return receiver.route(path, handler, { uninterruptible, redactedParams });
-        });
+        return Effect.map(Receiver.make({ ...options, endpoint }), (receiver) => receiver.route(path, handle, { uninterruptible, redactedParams }));
     }
 
     static router<const Mounts extends readonly unknown[]>(
@@ -224,10 +155,10 @@ class Receiver<S extends Schema.Top = Schema.Top, EResolve = never, RResolve = n
 
     receive<A, E, R>(
         accept: (delivery: VerifiedDelivery<S['Type']>) => Effect.Effect<A, E, R>,
-    ): Effect.Effect<HttpServerResponse.HttpServerResponse, E | EDeduplication | EResolve | CryptoError.CryptoError | HttpServerError.HttpServerError | Schema.SchemaError | WebhookError, R | RResolve | S['DecodingServices'] | HttpServerRequest.HttpServerRequest> {
+    ): Effect.Effect<HttpServerResponse.HttpServerResponse, E | EResolve | CryptoError.CryptoError | HttpServerError.HttpServerError | Schema.SchemaError | WebhookError, R | RResolve | S['DecodingServices'] | HttpServerRequest.HttpServerRequest> {
         return Effect.gen({ self: this }, function* () {
             const incoming = yield* HttpServerRequest.HttpServerRequest;
-            const { abuseProtection, respondChallenge, requireContentType, runOnce } = this.#config;
+            const { abuseProtection, respondChallenge, requireContentType } = this.#config;
             const preflight = abuseProtection !== undefined && incoming.method === 'OPTIONS';
             const origin = Headers.get(incoming.headers, 'webhook-request-origin');
             const allowedOrigin = Option.flatMap(origin, Delivery.parseOriginDomain).pipe(
@@ -278,19 +209,10 @@ class Receiver<S extends Schema.Top = Schema.Top, EResolve = never, RResolve = n
             });
             const response = yield* Option.match(this.endpoint.handshakeOf(delivery.event), {
                 onSome: Effect.succeed,
-                onNone: () => runOnce(delivery.id, Effect.map(accept({ id: delivery.id, event: delivery.event }), Option.liftPredicate(HttpServerResponse.isHttpServerResponse))).pipe(Effect.map(Function.flow(Option.flatten, Option.getOrElse(HttpServerResponse.empty)))),
+                onNone: () => Effect.map(accept({ id: delivery.id, event: delivery.event }), (accepted) => (HttpServerResponse.isHttpServerResponse(accepted) ? accepted : HttpServerResponse.empty())),
             });
             return delivery.queryAuth && Number.between({ minimum: 200, maximum: 299 })(response.status) ? HttpServerResponse.setHeader(response, 'cache-control', 'private') : response;
         }).pipe(Effect.catchIf(HttpServerResponse.isHttpServerResponse, Effect.succeed));
-    }
-
-    queue<E, R, EDL = never, RDL = never>(options: QueueOptions<S['Type'], E, EDL, RDL>, handle: (delivery: VerifiedDelivery<S['Type']>, attempts: number) => Effect.Effect<unknown, E, R>) {
-        return Effect.map(
-            Receiver.delivery.startWorkers({ ...options, fields: { event: Schema.revealCodec<S['Type'], S['Encoded'], S['DecodingServices'], S['EncodingServices']>(this.endpoint.payload) }, handle }),
-            (persisted) =>
-                ({ id, event }: VerifiedDelivery<S['Type']>, offer?: Omit<NonNullable<Parameters<PersistedQueue.PersistedQueue<never>['offer']>[1]>, 'id'>) =>
-                    persisted.offer({ event }, { ...offer, id }),
-        );
     }
 
     route<A, E, R>(path: HttpRouter.PathInput, accept: (delivery: VerifiedDelivery<S['Type']>) => Effect.Effect<A, E, R>, options?: Parameters<typeof HttpRouter.route>[3]) {

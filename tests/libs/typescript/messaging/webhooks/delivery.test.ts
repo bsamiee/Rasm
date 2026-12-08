@@ -19,7 +19,7 @@ import { CloudEvent, HTTP } from 'cloudevents';
 import { Array, Cause, DateTime, Effect, Exit, Fiber, Function, Layer, Metric, Number, Option, Queue, Record, Redacted, Ref, Result, Schedule, Schema, type Scope, Struct } from 'effect';
 import { Signature } from 'effect/crypto';
 import { FetchHttpClient, Headers, HttpClient, HttpClientError, HttpClientRequest, type HttpClientResponse, HttpEffect, HttpRouter, HttpServerRequest, HttpServerResponse, ProblemDetails } from 'effect/http';
-import { CircuitBreaker, PersistedQueue, Persistence, RateLimiter } from 'effect/persistence';
+import { CircuitBreaker, RateLimiter } from 'effect/persistence';
 import { TestClock } from 'effect/testing';
 import { Fixture } from '#/fixtures';
 
@@ -68,8 +68,6 @@ const tenantSecrets: Readonly<Record<string, readonly [Redacted.Redacted<string>
     t1: [Redacted.make(Fixture.vectors.standard.secret)],
     t2: [Redacted.make(Fixture.vectors.standard.foreign)],
 };
-
-const queues = Effect.provide(Layer.mergeAll(layer, Layer.provide(PersistedQueue.layer, PersistedQueue.layerStoreMemory), Persistence.layerBackingMemory));
 
 const post = (headers: Headers.Headers, body: Uint8Array, contentType = 'application/json') =>
     HttpClientRequest.post(url, { headers }).pipe(
@@ -197,7 +195,7 @@ it.effect(
 );
 
 it.live(
-    'supports dynamic resolveSecrets, BackingPersistence TTL deduplication, Receiver.router, and OTel metrics',
+    'supports dynamic resolveSecrets, Receiver.router, and OTel metrics',
     Effect.fnUntraced(function* () {
         const metricsLayer = Layer.succeed(Metric.MetricRegistry, new Map());
         const endpoint = Endpoint.make({ protocol: Scheme.standard, payload: Counted, tolerance: Fixture.tolerance });
@@ -215,13 +213,12 @@ it.live(
                             Option.flatMap((tenant) => Record.get(tenantSecrets, tenant)),
                             Effect.fromOption,
                         ),
-                    deduplicate: { storeId: 'test-dedup', ttl: '1 hour' },
                     handle: ({ id, event }) => (event.count < 0 ? Effect.fail('boom') : Ref.update(seen, Array.append(`${id}:${event.count}`))),
                 }),
             ],
             { prefix: '/webhooks' },
         );
-        const served = HttpRouter.toWebHandler(routerLayer.pipe(Layer.provideMerge(Layer.mergeAll(layer, Persistence.layerBackingMemory, metricsLayer))));
+        const served = HttpRouter.toWebHandler(routerLayer.pipe(Layer.provideMerge(Layer.mergeAll(layer, metricsLayer))));
         yield* Effect.addFinalizer(() => Effect.promise(served.dispose));
         const client = FetchHttpClient.layer.pipe(Layer.provide(Layer.succeed(FetchHttpClient.Fetch, (input, init) => served.handler(new Request(input, init)))));
         const statuses = yield* Effect.forEach(
@@ -238,38 +235,10 @@ it.live(
             Sender.delivery.metrics.count.pipe(Metric.withAttributes({ 'messaging.system.name': 'webhook', 'messaging.operation.name': 'send' }), Metric.value),
             Sender.delivery.metrics.count.pipe(Metric.withAttributes({ 'messaging.system.name': 'webhook', 'messaging.operation.name': 'send', 'error.type': 'HttpClientError' }), Metric.value),
         ]).pipe(Effect.provide(metricsLayer));
-        const negativeTtl = yield* Effect.flip(Receiver.make({ endpoint, secrets: [Redacted.make(Fixture.vectors.standard.secret)], deduplicate: { storeId: 'neg-dedup', ttl: '-1 seconds' } })).pipe(Effect.provide(Persistence.layerBackingMemory));
-        assert.strictEqual(negativeTtl._tag, 'IllegalArgumentError');
         assert.deepStrictEqual(statuses, [204, 204, 500, 204]);
-        assert.deepStrictEqual(yield* Ref.get(seen), ['msg_1:10', 'msg_2:20']);
+        assert.deepStrictEqual(yield* Ref.get(seen), ['msg_1:10', 'msg_1:10', 'msg_2:20']);
         assert.deepStrictEqual([consumed.count, sentOk.count, sentFailed.count], [4, 3, 1]);
     }, Effect.provide(layer)),
-);
-
-it.effect(
-    'processes queued inbox & outbox deliveries with concurrency, deduplication, dead-letter callbacks, and defect isolation',
-    Effect.fnUntraced(function* () {
-        const endpoint = Endpoint.make({ protocol: Scheme.standard, payload: Counted, tolerance: Fixture.tolerance });
-        const [sender, receiver, processed, deadLetters] = yield* Effect.all([
-            Sender.make({ endpoint, secrets: [Redacted.make(Fixture.vectors.standard.secret)], destination: Destination.permissive }),
-            Receiver.make({ endpoint, secrets: [Redacted.make(Fixture.vectors.standard.secret)] }),
-            Ref.make(Array.empty<string>()),
-            Ref.make(Array.empty<string>()),
-        ]);
-        const accept = yield* receiver.queue({ name: 'inbox', concurrency: 2, maxAttempts: 2, retrySchedule: Schedule.spaced('1 minute'), onDeadLetter: ({ id }, _cause, attempts) => Ref.update(deadLetters, Array.append(`in:${id}:${attempts}`)) }, ({ id, event }, attempts) =>
-            event.count === 0 ? Effect.die(id) : Ref.update(processed, Array.append(`${id}:${event.count}:${attempts}`)),
-        );
-        const app = Effect.gen(function* () {
-            const { headers } = yield* HttpServerRequest.HttpServerRequest;
-            return Option.contains(Headers.get(headers, 'webhook-id'), 'msg_refused') ? HttpServerResponse.empty({ status: 503 }) : yield* receiver.receive(accept);
-        });
-        const client = yield* app.pipe(transport, Layer.build);
-        const enqueue = yield* sender.outbox({ name: 'outbox', concurrency: 2, maxAttempts: 2, retrySchedule: Schedule.spaced('1 minute'), onDeadLetter: ({ id }, _cause, attempts) => Ref.update(deadLetters, Array.append(`out:${id}:${attempts}`)) }).pipe(Effect.provide(client));
-        yield* Effect.all([enqueue({ url, id: 'msg_ok', event: { count: 1 } }), enqueue({ url, id: 'msg_ok', event: { count: 2 } }), enqueue({ url, id: 'msg_die', event: { count: 0 } }), enqueue({ url, id: 'msg_refused', event: { count: 3 } })]);
-        yield* Effect.repeat(TestClock.adjust('1 minute'), { times: 4 });
-        assert.deepStrictEqual(yield* Ref.get(processed), ['msg_ok:1:1']);
-        assert.deepStrictEqual((yield* Ref.get(deadLetters)).toSorted(), ['in:msg_die:2', 'out:msg_refused:2']);
-    }, queues),
 );
 
 it.effect(

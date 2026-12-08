@@ -1,7 +1,7 @@
 {
     "name": "@rasm/webhooks",
     "version": "0.1.0",
-    "description": "Signed webhooks over Effect HTTP with Standard Webhooks, RFC 9421, SSRF protection, durable queues, and fan-out",
+    "description": "Signed webhooks over Effect HTTP with Standard Webhooks, RFC 9421, SSRF protection, and fan-out",
     "license": "MIT",
     "repository": {
         "type": "git",

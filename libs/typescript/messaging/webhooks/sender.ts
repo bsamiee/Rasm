@@ -1,9 +1,9 @@
 import { METRIC_MESSAGING_CLIENT_OPERATION_DURATION, METRIC_MESSAGING_CLIENT_SENT_MESSAGES } from '@opentelemetry/semantic-conventions/incubating';
-import { type Array, Cause, Context, DateTime, Duration, Effect, Function, Option, type Record, type Result, Schedule, Schema, String, Struct, type Types } from 'effect';
+import { type Array, Cause, Context, DateTime, Duration, Effect, Function, Option, type Record, type Result, Schedule, type Schema, String, Struct, type Types } from 'effect';
 import { type CryptoError, SecureRandom } from 'effect/crypto';
 import { Base64 } from 'effect/encoding';
 import { FetchHttpClient, Headers, HttpBody, HttpClient, HttpClientError, HttpClientRequest, type HttpClientResponse } from 'effect/http';
-import type { CircuitBreaker, PersistedQueue } from 'effect/persistence';
+import type { CircuitBreaker } from 'effect/persistence';
 import { Delivery } from '#/delivery';
 import { Destination } from '#/destination';
 import type { Endpoint } from '#/endpoint';
@@ -234,31 +234,6 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
             const signed = yield* this.#signRequest(yield* this.endpoint.generateId(), this.#post(target.href, new TextEncoder().encode('{}'), { 'webhook-challenge': challenge }));
             const response = yield* (yield* manualRedirectClient).pipe(HttpClient.timeout(timeout), HttpClient.filterStatusOk).execute(signed);
             yield* verifyChallenge(challenge, Headers.get(response.headers, 'webhook-challenge-response').pipe(Option.getOrElse(Function.constant(''))));
-        });
-    }
-
-    outbox<B = never, ES = never, RS = never, EDL = never, RDL = never>(
-        options: Omit<Parameters<typeof PersistedQueue.make>[0], 'schema'> &
-            DeliverOverrides<B, ES, RS> & {
-                readonly concurrency?: number | undefined;
-                readonly onDeadLetter?: ((entry: { readonly url: string; readonly id: string; readonly event: S['Type'] }, cause: Cause.Cause<DeliverError<ESign, ERetry, ES, EBreaker>>, attempts: number) => Effect.Effect<unknown, EDL, RDL>) | undefined;
-            },
-    ) {
-        return Effect.gen({ self: this }, function* () {
-            const { retry, timeout, destination = this.#config.destination, ...workerOptions } = options;
-            const sender = new Sender<S, KeyInput, ELoad, RLoad, ESign, ERetry | ES, RRetry | RS, EBreaker>(this.endpoint, {
-                ...this.#config,
-                retry: retry ?? this.#config.retry,
-                timeout: yield* Delivery.validateNonNegativeDuration('timeout', timeout, this.#config.timeout),
-                destination,
-            });
-            const queue = yield* Sender.delivery.startWorkers({
-                ...workerOptions,
-                fields: { url: Schema.String, event: Schema.revealCodec<S['Type'], S['Encoded'], S['DecodingServices'], S['EncodingServices']>(this.endpoint.payload) },
-                handle: ({ url, id, event }) => sender.deliver(url, { id, event }),
-            });
-            return (entry: DeliveryInput<S['Type']> & { readonly url: string | URL }, offer?: Omit<NonNullable<Parameters<PersistedQueue.PersistedQueue<never>['offer']>[1]>, 'id'>) =>
-                Effect.flatMap(entry.id === undefined ? this.endpoint.generateId() : Effect.succeed(entry.id), (id) => queue.offer({ url: entry.url.toString(), event: entry.event }, { ...offer, id }));
         });
     }
 
