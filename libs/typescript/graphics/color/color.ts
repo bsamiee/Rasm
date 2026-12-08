@@ -157,12 +157,13 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         return Color.of(spaces.sRGB, [composite.r, composite.g, composite.b], composite.alpha ?? 1);
     };
 
-    mix(other: Color, { ratio = 0.5, space = spaces.OKLab, hue = 'shorter', premultiplied = true }: Pick<RangeOptions, 'hue' | 'premultiplied'> & { readonly space?: ColorSpace; readonly ratio?: number } = {}): Color {
+    mix(other: Color, { ratio = 0.5, space = spaces.OKLab, hue = 'shorter', premultiplied = true, progression = Function.identity }: Pick<RangeOptions, 'hue' | 'premultiplied' | 'progression'> & { readonly space?: ColorSpace; readonly ratio?: number } = {}): Color {
         const from = carried(this, space);
         const into = carried(other, space);
         const start = filled(from, into);
         const end = filled(into, from);
-        const alpha = interpolate(start.alpha, end.alpha, ratio);
+        const at = progression(ratio);
+        const alpha = interpolate(start.alpha, end.alpha, at);
         const departure = start.coords[space.hueIndex] ?? null;
         const arrival = end.coords[space.hueIndex] ?? null;
         const [first, last] = departure === null || arrival === null ? [departure, arrival] : adjust(hue, [departure, arrival]);
@@ -170,7 +171,7 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         return sanitized(
             space,
             start.coords.map((coord, index) => {
-                const value = index === space.hueIndex ? interpolate(first, last, ratio) : interpolate(lift(coord, start.alpha), lift(end.coords[index] ?? null, end.alpha), ratio);
+                const value = index === space.hueIndex ? interpolate(first, last, at) : interpolate(lift(coord, start.alpha), lift(end.coords[index] ?? null, end.alpha), at);
                 return index === space.hueIndex || value === null || alpha === null || alpha === 0 || !premultiplied ? value : value / alpha;
             }),
             alpha,
