@@ -88,9 +88,9 @@ describe('@rasm/color', () => {
             assert.isTrue(Color.cusp(29, 'srgb').inGamut('srgb', 1e-4));
             assert.isFalse(Color.of('oklch', [0.65, 0.4, 29]).toGamut({ space: 'p3', method: 'lightness' }).inGamut('srgb'));
 
-            const okhslP3 = p3Red.toModel('okhsl', 'p3');
-            assert.closeTo(okhslP3[1], 1, 1e-3, 'P3 primary Okhsl S');
-            const roundTripped = Color.fromModel(okhslP3, 'okhsl', 'p3').to('p3');
+            const okhslP3 = p3Red.to('okhsl-p3');
+            assert.closeTo(okhslP3.coords[1] ?? Number.NaN, 1, 1e-3, 'P3 primary Okhsl S');
+            const roundTripped = okhslP3.to('p3');
             assert.closeTo(roundTripped.coords[0] ?? Number.NaN, 1, 2e-3, 'Okhsl P3 roundtrip R');
             assert.closeTo(roundTripped.coords[1] ?? Number.NaN, 0, 2e-3, 'Okhsl P3 roundtrip G');
             assert.closeTo(roundTripped.coords[2] ?? Number.NaN, 0, 2e-3, 'Okhsl P3 roundtrip B');
@@ -113,7 +113,7 @@ describe('@rasm/color', () => {
             assert.isBelow(apcaLightOnDark, -100);
 
             const seed = Color.of('srgb', [0.45, 0.58, 0.92]);
-            const solved = seed.withContrast(white, { target: 7, space: 'srgb' });
+            const solved = seed.withContrast([white], { level: { WCAG21: 7 } });
             assert.isAtLeast(solved.contrast(white), 7);
             assert.isTrue(solved.inGamut('srgb'));
 
@@ -320,7 +320,7 @@ describe('@rasm/color', () => {
         'derives contrast-verified ColorScheme CSS/palettes/tokens and supports backdrop compositing, contrast enforcement, and contrast-constrained palette matching',
         Effect.fnUntraced(function* () {
             const scheme = ColorScheme.default;
-            assert.isTrue(scheme.verify());
+            assert.deepStrictEqual(scheme.verify(), []);
 
             const canvasToken = scheme.token('canvas');
             assert.strictEqual(canvasToken.role, 'canvas');
@@ -328,13 +328,11 @@ describe('@rasm/color', () => {
             assert.strictEqual(canvasToken.lightHex, scheme.light.canvas.toHex({ collapse: false }));
             assert.strictEqual(canvasToken.darkHex, scheme.dark.canvas.toHex({ collapse: false }));
 
-            const vars = scheme.toCssVariables();
-            assert.include(vars['--color-canvas'] ?? '', 'light-dark(');
-            assert.include(vars['--color-accent'] ?? '', 'deg');
-
             const layered = scheme.toCss({ layer: 'tokens' });
-            assert.isTrue(layered.startsWith('@layer tokens {'));
-            assert.include(layered, '--color-foreground:');
+            assert.include(layered, '@property --color-canvas-light {');
+            assert.include(layered, '@layer tokens {');
+            assert.include(layered, '--color-foreground: light-dark(var(--color-foreground-light), var(--color-foreground-dark));');
+            assert.include(layered, '@media (color-gamut: p3) {');
             assert.include(layered, 'color-scheme: light dark;');
 
             const schemePalette = scheme.toPalette('Default');
@@ -346,15 +344,15 @@ describe('@rasm/color', () => {
             assert.strictEqual(composited.alpha, 1);
             assert.closeTo(composited.coords[0] ?? Number.NaN, 0.5, 1e-6, 'compositeOver sRGB R');
 
-            const ensuredFg = scheme.light.foreground.withContrast(scheme.light.panel, { target: 4.5, space: 'srgb' });
+            const ensuredFg = scheme.light.foreground.withContrast([scheme.light.panel], { level: { WCAG21: 4.5 } });
             assert.isAtLeast(ensuredFg.contrast(scheme.light.panel), 4.5);
 
             const darkPanelMatch = Array.headNonEmpty(scheme.dark.panel.nearest(samplePalette));
-            const darkFgMatch = Array.headNonEmpty(scheme.dark.foreground.nearest(samplePalette, { background: darkPanelMatch.color, minContrast: 4.5 }));
+            const darkFgMatch = Array.headNonEmpty(scheme.dark.foreground.nearest(samplePalette, { background: darkPanelMatch.color, level: { WCAG21: 4.5 } }));
             assert.isAtLeast(darkFgMatch.color.contrast(darkPanelMatch.color), 4.5);
 
             const midGray = Color.of('srgb', [0.5, 0.5, 0.5]);
-            const impossible = Array.headNonEmpty(midGray.nearest(samplePalette, { background: midGray, minContrast: 10 }));
+            const impossible = Array.headNonEmpty(midGray.nearest(samplePalette, { background: midGray, level: { WCAG21: 10 } }));
             assert.isAbove(impossible.color.contrast(midGray), 3.5);
             yield* Effect.void;
         }),

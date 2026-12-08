@@ -1,4 +1,3 @@
-import { samples } from 'culori/fn';
 import { Array, Number, Option, Schema } from 'effect';
 import { Color } from '#/color';
 
@@ -18,21 +17,21 @@ class Scale extends Schema.Class<Scale, { readonly brand: unique symbol }>('Scal
             lightness = { minimum: 0.14, maximum: 0.98 },
         }: { readonly steps?: Array.NonEmptyReadonlyArray<number>; readonly gamut?: Color['space']; readonly space?: Color['space']; readonly lightness?: { readonly minimum: number; readonly maximum: number } } = {},
     ): Scale => {
-        const [, chroma, hue] = seed.to('oklch').coords;
         const [lowest, highest] = [Array.min(steps, Number.Order), Array.max(steps, Number.Order)];
         return Scale.make({
-            stops: Array.map(steps, (step) => ({
-                step,
-                color: Color.of('oklch', [lightness.maximum - Option.getOrElse(Number.divide(step - lowest, highest - lowest), () => 0.5) * (lightness.maximum - lightness.minimum), chroma ?? 0, hue], seed.alpha)
-                    .toGamut({ space: gamut, method: 'lightness' })
-                    .to(space),
-            })),
+            stops: Array.map(steps, (step) => ({ step, color: seed.withLightness(lightness.maximum - Option.getOrElse(Number.divide(step - lowest, highest - lowest), () => 0.5) * (lightness.maximum - lightness.minimum), gamut).to(space) })),
         });
     };
 
     // --- [OPERATIONS]
 
-    static readonly gradient = (stops: Array.NonEmptyReadonlyArray<Color>, count: number, options?: Parameters<typeof Color.interpolate>[1]): readonly Color[] => samples(Math.floor(count)).map(Color.interpolate(stops, options));
+    static readonly gradient = (stops: Array.NonEmptyReadonlyArray<Color>, count: number, { gamut = 'srgb', ...options }: NonNullable<Parameters<typeof Color.interpolate>[1]> & { readonly gamut?: Color['space'] } = {}): Array.NonEmptyReadonlyArray<Color> => {
+        const at = Color.interpolate(stops, options);
+        return Array.makeBy(Math.floor(count), (index) => {
+            const color = at(Number.divide(index, Math.floor(count) - 1).pipe(Option.getOrElse(() => 0.5)));
+            return color.withLightness(color.to('oklch').coords[0] ?? 0, gamut);
+        });
+    };
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

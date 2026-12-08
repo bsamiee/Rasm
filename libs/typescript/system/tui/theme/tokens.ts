@@ -7,24 +7,24 @@ import { Array, Function, Option, Record, Schema, Struct } from 'effect';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const CONTRAST = {
-    canvas: { against: 'panel', minimum: 0 },
-    panel: { against: 'panel', minimum: 0 },
-    elevated: { against: 'panel', minimum: 0 },
-    overlay: { against: 'panel', minimum: 0 },
-    selected: { against: 'panel', minimum: 0 },
-    foreground: { against: 'panel', minimum: 4.5 },
-    secondary: { against: 'panel', minimum: 4.5 },
-    muted: { against: 'panel', minimum: 4.5 },
-    inverse: { against: 'foreground', minimum: 4.5 },
-    accent: { against: 'panel', minimum: 4.5 },
-    success: { against: 'panel', minimum: 4.5 },
-    warning: { against: 'panel', minimum: 4.5 },
-    danger: { against: 'panel', minimum: 4.5 },
-    borderSubtle: { against: 'panel', minimum: 0 },
-    border: { against: 'panel', minimum: 0 },
-    borderFocused: { against: 'panel', minimum: 3 },
-    borderAccent: { against: 'panel', minimum: 3 },
-    borderDanger: { against: 'panel', minimum: 3 },
+    canvas: 'panel',
+    panel: 'panel',
+    elevated: 'panel',
+    overlay: 'panel',
+    selected: 'panel',
+    foreground: 'panel',
+    secondary: 'panel',
+    muted: 'panel',
+    inverse: 'foreground',
+    accent: 'panel',
+    success: 'panel',
+    warning: 'panel',
+    danger: 'panel',
+    borderSubtle: 'panel',
+    border: 'panel',
+    focusRing: 'panel',
+    borderAccent: 'panel',
+    borderDanger: 'panel',
 } as const;
 
 const PALETTES = new Map<number, Array.NonEmptyReadonlyArray<number>>([
@@ -57,17 +57,19 @@ class TuiTokens extends Schema.Class<TuiTokens, { readonly brand: unique symbol 
 
     static readonly of = ({ scheme = ColorScheme.default, appearance, colorDepth = 24 }: { readonly scheme?: ColorScheme | undefined; readonly appearance: ThemeMode; readonly colorDepth?: Exclude<(typeof TuiTokens.ColorDepth)['Type'], 1> | undefined }): TuiTokens => {
         const palette = Option.map(Option.fromUndefinedOr(PALETTES.get(colorDepth)), Array.map(Function.flow(ansi256IndexToRgb, ([red, green, blue]) => Color.of('srgb', [red / 255, green / 255, blue / 255]))));
-        const fit = (color: Color, background: Color, minContrast: number) =>
-            Option.match(palette, {
-                onNone: () => color.withContrast(background, { target: minContrast }),
-                onSome: (candidates) => Array.headNonEmpty(color.nearest(candidates, { background, minContrast })).color,
-            });
         const roles = scheme[appearance];
-        const panel = fit(roles.panel, roles.panel, CONTRAST.panel.minimum);
-        const backdrops = { panel, foreground: fit(roles.foreground, panel, CONTRAST.foreground.minimum) };
+        const fit = (role: keyof typeof CONTRAST, background: Color) => {
+            const level = Option.getOrElse(ColorScheme.level(role), () => ({}));
+            return Option.match(palette, {
+                onNone: () => roles[role].withContrast([background], { level }),
+                onSome: (candidates) => Array.headNonEmpty(roles[role].nearest(candidates, { background, level })).color,
+            });
+        };
+        const panel = fit('panel', roles.panel);
+        const backdrops = { panel, foreground: fit('foreground', panel) };
         return TuiTokens.make({
             appearance,
-            colors: Record.map(CONTRAST, ({ against, minimum }, role) => fit(roles[role], backdrops[against], minimum).toHex({ collapse: false })),
+            colors: Record.map(CONTRAST, (against, role) => fit(role, backdrops[against]).toHex({ collapse: false })),
             attributes: {},
             chrome: { style: 'rounded', focusedStyle: 'heavy', focusIndicator: '▸', selectionIndicator: '›', activeIndicator: '●' },
         });
@@ -89,9 +91,9 @@ class TuiTokens extends Schema.Class<TuiTokens, { readonly brand: unique symbol 
         return { fg: this.colors[role], attributes: attributes | (this.attributes[role] ?? TextAttributes.NONE) };
     }
 
-    panelStyle({ focused = false, surface = 'panel', border = focused ? 'borderFocused' : 'border' }: { readonly focused?: boolean | undefined; readonly surface?: keyof TuiTokens['colors'] | undefined; readonly border?: keyof TuiTokens['colors'] | false | undefined } = {}): OpenTui.TagStyleMap['box'] {
+    panelStyle({ focused = false, surface = 'panel', border = focused ? 'focusRing' : 'border' }: { readonly focused?: boolean | undefined; readonly surface?: keyof TuiTokens['colors'] | undefined; readonly border?: keyof TuiTokens['colors'] | false | undefined } = {}): OpenTui.TagStyleMap['box'] {
         const emphasis = focused ? { borderStyle: this.chrome.focusedStyle, titleColor: this.colors.accent } : { borderStyle: this.chrome.style, titleColor: this.colors.secondary };
-        return { backgroundColor: this.colors[surface], ...(border === false ? { border: false } : { border: true, borderColor: this.colors[border], focusedBorderColor: this.colors.borderFocused, ...emphasis }) };
+        return { backgroundColor: this.colors[surface], ...(border === false ? { border: false } : { border: true, borderColor: this.colors[border], focusedBorderColor: this.colors.focusRing, ...emphasis }) };
     }
 
     rowStyle({ selected, focused }: { readonly selected: boolean; readonly focused: boolean }): { readonly box: OpenTui.TagStyleMap['box']; readonly text: OpenTui.TagStyleMap['text']; readonly marker: string } {

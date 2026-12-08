@@ -3,15 +3,6 @@ import { Color } from '#/color';
 import { Palette } from '#/palette';
 import { Scale } from '#/scale';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-interface Targets {
-    readonly algorithm?: keyof typeof TARGETS;
-    readonly text?: number;
-    readonly muted?: number;
-    readonly ui?: number;
-}
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const SEEDS = {
@@ -22,75 +13,126 @@ const SEEDS = {
     danger: Color.of('oklch', [0.58, 0.2, 25]),
 } as const;
 
-const SCALES = {
-    neutral: { steps: [50, 70, 100, 200, 300, 400, 450, 500, 700, 750, 800, 850, 875, 900, 925, 950], lightness: { minimum: 0.15, maximum: 0.99 } },
-    accent: { steps: [300, 500, 700], lightness: { minimum: 0.42, maximum: 0.72 } },
-    success: { steps: [300, 500, 700], lightness: { minimum: 0.42, maximum: 0.72 } },
-    warning: { steps: [300, 500, 700], lightness: { minimum: 0.45, maximum: 0.76 } },
-    danger: { steps: [300, 500, 700], lightness: { minimum: 0.42, maximum: 0.72 } },
-} as const;
+const LADDER = { lightness: { minimum: 0.15, maximum: 0.99 }, steps: 36 } as const;
 
-const TARGETS = {
-    WCAG21: { text: 4.5, muted: 4.5, ui: 3, foreground: 7, secondary: 5.5 },
-    APCA: { text: 60, muted: 45, ui: 30, foreground: 75, secondary: 65 },
-} as const;
+const MODES = { light: 'darker', dark: 'lighter' } as const;
 
-const MODES = {
-    light: {
-        surfaces: { canvas: 50, surface: 70, panel: 100, overlay: 50 },
-        elevated: Option.none<number>(),
-        tints: { selected: 0.12, dangerSurface: 0.1, highlight: 0.08 },
-        text: { foreground: 925, secondary: 750, muted: 500 },
-        tone: 700,
-        borders: { borderSubtle: 200, border: 300, controlBorder: 450 },
-        scrim: { lightness: 0.18, alpha: 0.5 },
-        shadow: 0.12,
-        prefer: 'darker',
-        inverse: 'lighter',
-    },
-    dark: {
-        surfaces: { canvas: 950, surface: 925, panel: 900, overlay: 875 },
-        elevated: Option.some(850),
-        tints: { selected: 0.2, dangerSurface: 0.16, highlight: 0.12 },
-        text: { foreground: 70, secondary: 200, muted: 400 },
-        tone: 300,
-        borders: { borderSubtle: 800, border: 750, controlBorder: 700 },
-        scrim: { lightness: 0.08, alpha: 0.68 },
-        shadow: 0.4,
-        prefer: 'lighter',
-        inverse: 'darker',
-    },
-} as const;
+const NEUTRALS = { canvas: 0, surface: 1, panel: 2, borderSubtle: 6, border: 9 } as const;
 
-const MUTED = ['canvas', 'surface', 'panel', 'elevated', 'overlay'] as const;
+const STATES = { hover: 1, pressed: 2 } as const;
 
-const PRIMARY = [...MUTED, 'selected'] as const;
+const ELEVATION = { overlay: 3, elevated: 4 } as const;
+
+const TINTS = { highlight: { seed: 'accent', tier: 'surface' }, selected: { seed: 'accent', tier: 'hover' }, dangerSurface: { seed: 'danger', tier: 'hover' } } as const;
+
+const CHART = { categorical: 8, sequential: 5, diverging: 2 } as const;
+
+const PLAIN = ['canvas', 'surface', 'panel', 'elevated', 'overlay'] as const;
+
+const INTERACTIVE = [...PLAIN, 'hover', 'pressed', 'selected', 'highlight'] as const;
 
 const CONTRAST = {
-    foreground: { level: 'text', backdrops: [...PRIMARY, 'dangerSurface', 'highlight'] },
-    secondary: { level: 'text', backdrops: PRIMARY },
-    muted: { level: 'muted', backdrops: MUTED },
+    foreground: { level: 'body', backdrops: [...INTERACTIVE, 'dangerSurface'] },
+    secondary: { level: 'text', backdrops: INTERACTIVE },
+    muted: { level: 'text', backdrops: PLAIN },
+    disabled: { level: 'ui', backdrops: PLAIN },
     inverse: { level: 'text', backdrops: ['foreground'] },
-    accent: { level: 'text', backdrops: PRIMARY },
-    accentForeground: { level: 'text', backdrops: ['accent'] },
-    success: { level: 'text', backdrops: PRIMARY },
-    warning: { level: 'text', backdrops: PRIMARY },
-    danger: { level: 'text', backdrops: [...PRIMARY, 'dangerSurface'] },
-    controlBorder: { level: 'ui', backdrops: ['canvas', 'surface'] },
-    borderFocused: { level: 'ui', backdrops: ['canvas', 'surface', 'panel', 'elevated'] },
+    accent: { level: 'text', backdrops: INTERACTIVE },
+    accentHover: { level: 'text', backdrops: INTERACTIVE },
+    accentPressed: { level: 'text', backdrops: INTERACTIVE },
+    accentForeground: { level: 'text', backdrops: ['accent', 'accentHover', 'accentPressed'] },
+    success: { level: 'text', backdrops: INTERACTIVE },
+    warning: { level: 'text', backdrops: INTERACTIVE },
+    danger: { level: 'text', backdrops: [...INTERACTIVE, 'dangerSurface'] },
+    controlBorder: { level: 'ui', backdrops: ['canvas', 'surface', 'panel'] },
+    focusRing: { level: 'ui', backdrops: INTERACTIVE },
     borderAccent: { level: 'ui', backdrops: ['canvas', 'surface', 'panel'] },
     borderDanger: { level: 'ui', backdrops: ['canvas', 'surface', 'dangerSurface'] },
-} as const;
-
-const ROLES = [...PRIMARY, 'dangerSurface', 'highlight', 'foreground', 'secondary', 'muted', 'inverse', 'accent', 'accentForeground', 'success', 'warning', 'danger', 'borderSubtle', 'border', 'controlBorder', 'borderFocused', 'borderAccent', 'borderDanger', 'scrim', 'shadow'] as const;
+    categorical: { level: 'ui', backdrops: PLAIN },
+    sequential: { level: 'ui', backdrops: PLAIN },
+    diverging: { level: 'ui', backdrops: PLAIN },
+} as const satisfies Record<string, { readonly level: keyof typeof Color.levels; readonly backdrops: Array.NonEmptyReadonlyArray<string> }>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 class Seeds extends Schema.Opaque<Seeds>()(Schema.Struct(Struct.Record(Struct.keys(SEEDS), Color.FromInput))) {}
 
-class Roles extends Schema.Opaque<Roles>()(Schema.Struct(Struct.Record(ROLES, Color))) {}
+class Roles extends Schema.Opaque<Roles>()(
+    Schema.Struct({
+        ...Struct.Record([...Struct.keys(NEUTRALS), ...Struct.keys(STATES), ...Struct.keys(ELEVATION), ...Struct.keys(TINTS), ...Struct.keys(Struct.omit(CONTRAST, Struct.keys(CHART))), 'scrim'], Color),
+        ...Struct.Record([...Struct.keys(CHART), 'shadow'], Schema.NonEmptyArray(Color)),
+    }),
+) {
+    // --- [CONSTRUCTORS]
+
+    static readonly derive = (seeds: Seeds, gamut: Color['space'], prefer: (typeof MODES)[keyof typeof MODES]): Roles => {
+        const { minimum, maximum } = LADDER.lightness;
+        const unit = (maximum - minimum) / LADDER.steps;
+        const [canvas, toward] = prefer === 'darker' ? [maximum, -unit] : [minimum, unit];
+        const toned = (seed: Color, steps: number) => seed.withLightness(canvas + steps * toward, gamut);
+        const shade = (steps: number) => Color.of('oklch', [0, 0, null], 1 - (Color.of('oklch', [canvas - steps * unit, 0, null]).to('srgb').coords[0] ?? 0) / (Color.of('oklch', [canvas, 0, null]).to('srgb').coords[0] ?? 1)).rounded();
+        const ladder = { ...NEUTRALS, ...Record.map(STATES, (steps) => NEUTRALS.panel + steps) };
+        const surfaces = {
+            ...Record.map(ladder, (steps) => toned(seeds.neutral, steps)),
+            ...Record.map(ELEVATION, (steps) => seeds.neutral.withLightness(canvas + steps * unit, gamut)),
+            ...Record.map(TINTS, ({ seed, tier }) => toned(seeds[seed], ladder[tier])),
+        };
+        const solve = (role: Exclude<keyof typeof CONTRAST, 'inverse' | 'accentForeground'>, start: Color) =>
+            start.withContrast(
+                Array.map(CONTRAST[role].backdrops, (key) => surfaces[key]),
+                { level: Color.levels[CONTRAST[role].level], gamut, prefer },
+            );
+        const strong = (seed: Color) =>
+            seed.withContrast(
+                Array.map(CONTRAST.sequential.backdrops, (key) => surfaces[key]),
+                { level: Color.levels.body, gamut, prefer },
+            );
+        const muted = solve('muted', surfaces.canvas);
+        const disabled = solve('disabled', surfaces.canvas);
+        const foreground = solve('foreground', toned(seeds.neutral, LADDER.steps - NEUTRALS.surface));
+        const accent = solve('accent', seeds.accent);
+        const shifted = (color: Color, steps: number) => color.withLightness((color.to('oklch').coords[0] ?? canvas) + steps * toward, gamut);
+        const inks = { accent, accentHover: solve('accentHover', shifted(accent, STATES.hover)), accentPressed: solve('accentPressed', shifted(accent, STATES.pressed)) };
+        const danger = solve('danger', seeds.danger);
+        const [lightness, chroma, hue] = seeds.accent.to('oklch').coords;
+        const hued = (level: number | null, turn: number) => Color.of('oklch', [level, chroma, ((hue ?? 0) + turn) % 360]);
+        const arm = (end: Color) => Scale.gradient([strong(end), disabled], CHART.diverging + 1, { space: 'oklab', gamut });
+        return Roles.make({
+            ...surfaces,
+            foreground,
+            secondary: solve('secondary', foreground.mix(muted)),
+            muted,
+            disabled,
+            inverse: surfaces.canvas.withContrast(
+                Array.map(CONTRAST.inverse.backdrops, (key) => ({ foreground })[key]),
+                { level: Color.levels[CONTRAST.inverse.level], gamut, prefer: prefer === 'darker' ? 'lighter' : 'darker' },
+            ),
+            ...inks,
+            accentForeground: Array.max(
+                [surfaces.canvas, foreground],
+                Order.mapInput(Number.Order, (color) => color.margin(Record.values(inks), Color.levels[CONTRAST.accentForeground.level])),
+            ).withContrast(
+                Array.map(CONTRAST.accentForeground.backdrops, (key) => inks[key]),
+                { level: Color.levels[CONTRAST.accentForeground.level], gamut },
+            ),
+            success: solve('success', seeds.success),
+            warning: solve('warning', seeds.warning),
+            danger,
+            controlBorder: solve('controlBorder', surfaces.border),
+            focusRing: solve('focusRing', accent),
+            borderAccent: solve('borderAccent', accent),
+            borderDanger: solve('borderDanger', danger),
+            scrim: shade(ELEVATION.overlay),
+            shadow: Array.makeBy(ELEVATION.elevated, (index) => shade(index + 1)),
+            categorical: Array.makeBy(CHART.categorical, (index) => solve('categorical', hued(lightness, index * 360 * (2 - (1 + Math.sqrt(5)) / 2)))),
+            sequential: Scale.gradient([solve('sequential', hued(canvas, 0)), strong(accent)], CHART.sequential, { gamut }),
+            diverging: Array.appendAll(arm(hued(lightness, 180)), Array.tailNonEmpty(Array.reverse(arm(accent)))),
+        });
+    };
+}
 
 class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique symbol }>('ColorScheme')({
+    seeds: Seeds,
     light: Roles,
     dark: Roles,
 }) {
@@ -101,58 +143,19 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
     // --- [CONSTRUCTORS]
 
     static get default(): ColorScheme {
-        return derived(SEEDS);
+        return standard(SEEDS);
     }
 
-    static readonly derive = (seeds?: { readonly [Role in keyof Seeds]?: Seeds[Role] | undefined }, { gamut = 'srgb', algorithm = 'WCAG21', ...overrides }: Targets & { readonly gamut?: Color['space'] } = {}): ColorScheme => {
-        const minimum = { ...TARGETS[algorithm], ...overrides };
+    static readonly level = (role: keyof Roles) => Option.map(Record.get<string, (typeof CONTRAST)[keyof typeof CONTRAST]>(CONTRAST, role), ({ level }) => Color.levels[level]);
+
+    static readonly derive = (seeds?: { readonly [Role in keyof Seeds]?: Seeds[Role] | undefined }, gamut: Color['space'] = 'srgb'): ColorScheme => {
         const resolved = Record.map(SEEDS, (fallback, role) => seeds?.[role] ?? fallback);
-        const scales = Record.map(SCALES, ({ steps, lightness }, role) => new Map(Scale.tonal(resolved[role], { steps, lightness, gamut }).stops.map(({ step, color }) => [step, color])));
-        const mapped = (color: Color) => color.toGamut({ space: gamut });
-        const tone = (role: keyof Seeds, step: number) => scales[role].get(step) ?? mapped(resolved[role]);
-        const [, chroma, hue] = resolved.neutral.to('oklch').coords;
-        return ColorScheme.make(
-            Record.map(MODES, (mode) => {
-                const tinted = (role: 'accent' | 'danger', alpha: number, base: Color) => mapped(tone(role, 500).withAlpha(alpha).compositeOver(base));
-                const surfaces = { ...Record.map(mode.surfaces, (step) => tone('neutral', step)), elevated: Option.match(mode.elevated, { onNone: () => mapped(Color.of('oklch', [1, 0, null])), onSome: (step) => tone('neutral', step) }) };
-                const backdrop = { ...surfaces, selected: tinted('accent', mode.tints.selected, surfaces.surface), dangerSurface: tinted('danger', mode.tints.dangerSurface, surfaces.surface), highlight: tinted('accent', mode.tints.highlight, surfaces.panel) };
-                const solve = (role: Exclude<keyof typeof CONTRAST, 'inverse' | 'accentForeground'>, seed: Color, target = minimum[CONTRAST[role].level]) =>
-                    CONTRAST[role].backdrops.reduce((current: Color, key) => current.withContrast(backdrop[key], { target, algorithm, space: gamut, prefer: mode.prefer }), mapped(seed));
-                const foreground = solve('foreground', tone('neutral', mode.text.foreground), Math.max(minimum.text, minimum.foreground));
-                const accent = solve('accent', tone('accent', mode.tone));
-                const danger = solve('danger', tone('danger', mode.tone));
-                return Roles.make({
-                    ...backdrop,
-                    foreground,
-                    secondary: solve('secondary', tone('neutral', mode.text.secondary), Math.max(minimum.text, minimum.secondary)),
-                    muted: solve('muted', tone('neutral', mode.text.muted)),
-                    inverse: mapped(backdrop.canvas).withContrast(foreground, { target: minimum.text, algorithm, space: gamut, prefer: mode.inverse }),
-                    accent,
-                    accentForeground: mapped(
-                        Array.max(
-                            [backdrop.canvas, foreground],
-                            Order.mapInput(Number.Order, (color) => Math.abs(color.contrast(accent, algorithm))),
-                        ),
-                    ).withContrast(accent, { target: minimum.text, algorithm, space: gamut }),
-                    success: solve('success', tone('success', mode.tone)),
-                    warning: solve('warning', tone('warning', mode.tone)),
-                    danger,
-                    borderSubtle: tone('neutral', mode.borders.borderSubtle),
-                    border: tone('neutral', mode.borders.border),
-                    controlBorder: solve('controlBorder', tone('neutral', mode.borders.controlBorder)),
-                    borderFocused: solve('borderFocused', accent),
-                    borderAccent: solve('borderAccent', accent),
-                    borderDanger: solve('borderDanger', danger),
-                    scrim: mapped(Color.of('oklch', [mode.scrim.lightness, Math.min(chroma ?? 0, 0.01), hue], mode.scrim.alpha)),
-                    shadow: mapped(Color.of('oklch', [0, 0, null], mode.shadow)),
-                });
-            }),
-        );
+        return ColorScheme.make({ seeds: resolved, ...Record.map(MODES, (prefer) => Roles.derive(resolved, gamut, prefer)) });
     };
 
     // --- [OPERATIONS]
 
-    token(role: keyof Roles) {
+    token(role: Exclude<keyof Roles, keyof typeof CHART | 'shadow'>) {
         const [lightHex, darkHex] = [this.light[role].toHex({ collapse: false }), this.dark[role].toHex({ collapse: false })];
         return { role, light: this.light[role], dark: this.dark[role], lightHex, darkHex, adaptive: lightHex !== darkHex } as const;
     }
@@ -160,32 +163,48 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
     toPalette(name?: string): Palette {
         return Palette.make({
             ...(name === undefined ? {} : { name }),
-            groups: Struct.keys(ColorScheme.fields).map((mode) => ({ name: mode, swatches: ROLES.map((role) => ({ name: role, value: { _tag: 'Color', color: this[mode][role] }, kind: 'global' }) as const) })),
+            groups: Record.collect(MODES, (mode) => ({ name: mode, swatches: tokens(this[mode]).map(({ name: swatch, color }) => ({ name: swatch, value: { _tag: 'Color', color }, kind: 'global' }) as const) })),
         });
     }
 
-    toCssVariables({ prefix = 'color', space = 'oklch', roles = ROLES }: { readonly prefix?: string; readonly space?: Color['space']; readonly roles?: readonly (keyof Roles)[] } = {}): Record.ReadonlyRecord<string, string> {
-        const { isPolar, coords } = Color.describe(space);
-        const stem = prefix.replace(/^-+/u, '');
-        const format = (color: Color) => color.toGamut({ space }).toCss({ precision: 4, inGamut: true, ...(isPolar ? { coords: Record.values(coords).map(({ type }) => (type === 'angle' ? '<angle>' : '<number>')) } : {}) });
-        return Record.fromIterableWith(roles, (role) => [String.isEmpty(stem) ? `--${String.kebabCase(role)}` : `--${stem}-${String.kebabCase(role)}`, `light-dark(${format(this.light[role])}, ${format(this.dark[role])})`] as const);
+    toCss({ layer }: { readonly layer?: string } = {}): string {
+        const { coords } = Color.describe('oklch');
+        const declarations = (scheme: ColorScheme) => Record.collect(MODES, (mode) => tokens(scheme[mode]).map(({ name, color }) => ({ property: `--color-${name}-${mode}`, value: color.to('oklch').toCss({ coords: Record.values(coords).map(({ type }) => (type === 'angle' ? '<angle>' : '<number>')) }) }))).flat();
+        const base = declarations(this);
+        const wide = Array.zip(declarations(displayP3(this)), base).flatMap(([{ property, value }, narrow]) => (value === narrow.value ? [] : [`${property}: ${value};`]));
+        const rules = [
+            ...block(':root', [...tokens(this.light).map(({ name }) => `--color-${name}: light-dark(${Record.collect(MODES, (mode) => `var(--color-${name}-${mode})`).join(', ')});`), '', 'color-scheme: light dark;']),
+            ...(Array.isArrayNonEmpty(wide) ? ['', ...block('@media (color-gamut: p3)', block(':root', wide))] : []),
+        ];
+        return [...base.flatMap(({ property, value }) => [...block(`@property ${property}`, ["syntax: '<color>';", 'inherits: true;', `initial-value: ${value};`]), '']), ...(layer === undefined ? rules : block(`@layer ${layer}`, rules))].join('\n');
     }
 
-    toCss({ selector = ':root', layer, ...options }: Parameters<ColorScheme['toCssVariables']>[0] & { readonly selector?: string; readonly layer?: string } = {}): string {
-        const indent = layer === undefined ? '' : '    ';
-        const block = [`${indent}${selector} {`, ...Record.collect(this.toCssVariables(options), (name, value) => `${indent}    ${name}: ${value};`), '', `${indent}    color-scheme: light dark;`, `${indent}}`];
-        return (layer === undefined ? block : [`@layer ${layer} {`, ...block, '}']).join('\n');
-    }
-
-    verify({ algorithm = 'WCAG21', ...overrides }: Targets = {}): boolean {
-        const minimum = { ...TARGETS[algorithm], ...overrides };
-        return [this.light, this.dark].every((roles) => Struct.keys(CONTRAST).every((role) => CONTRAST[role].backdrops.every((key: keyof Roles) => Math.abs(roles[role].contrast(roles[key], algorithm)) >= minimum[CONTRAST[role].level])));
+    verify() {
+        return Record.collect(MODES, (mode) => tokens(this[mode]).map((token) => ({ ...token, mode, tones: this[mode] })))
+            .flat()
+            .flatMap(({ mode, tones, role, name, color }) =>
+                Option.match(Record.get<string, (typeof CONTRAST)[keyof typeof CONTRAST]>(CONTRAST, role), {
+                    onNone: Array.empty,
+                    onSome: ({ level, backdrops }) => Array.cartesianWith(backdrops, Record.toEntries(Color.levels[level]), (backdrop, [algorithm, minimum]) => ({ mode, role: name, backdrop, algorithm, contrast: Math.abs(color.contrast(tones[backdrop], algorithm)), minimum })),
+                }),
+            )
+            .filter(({ contrast, minimum }) => contrast < minimum);
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const derived = Function.memoize((seeds: Partial<Seeds>) => ColorScheme.derive(seeds));
+const block = (head: string, lines: readonly string[]) => [`${head} {`, ...lines.map((line) => (String.isEmpty(line) ? line : `    ${line}`)), '}'];
+
+const tokens = (tones: Roles) =>
+    Struct.keys(tones).flatMap((role) => {
+        const value = tones[role];
+        return Schema.is(Color)(value) ? [{ role, name: String.kebabCase(role), color: value }] : value.map((color, index) => ({ role, name: `${String.kebabCase(role)}-${index + 1}`, color }));
+    });
+
+const standard = Function.memoize((seeds: typeof SEEDS) => ColorScheme.derive(seeds));
+
+const displayP3 = Function.memoize((scheme: ColorScheme) => ColorScheme.derive(scheme.seeds, 'p3'));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
