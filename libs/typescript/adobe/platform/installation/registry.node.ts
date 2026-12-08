@@ -12,13 +12,6 @@ class ProductRegistry extends Context.Service<ProductRegistry, string>()('@rasm/
                 .map(([a, b]) => Order.Number(a, b))
                 .find((ordering) => ordering !== 0) ?? 0,
     );
-    static readonly #forms = Order.flip(
-        Order.Struct({
-            channel: Order.mapInput(Order.Boolean, Option.contains('beta')),
-            version: Option.makeOrder(ProductRegistry.VersionOrder),
-            build: Option.makeOrder(ProductRegistry.VersionOrder),
-        }),
-    );
     static readonly fromInstallations = Effect.fnUntraced(function* (offered: readonly Installation[]) {
         const [files, path, registry] = yield* Effect.all([FileSystem.FileSystem, Path.Path, ProductRegistry]);
         const rows = yield* findProducts().pipe(Effect.provide(SqliteNode.layer({ filename: registry, readonly: true })), Effect.when(files.exists(registry)));
@@ -38,7 +31,15 @@ class ProductRegistry extends Context.Service<ProductRegistry, string>()('@rasm/
         );
         return pipe(
             listed,
-            Array.sort(ProductRegistry.#forms),
+            Array.sort(
+                Order.flip(
+                    Order.Struct({
+                        channel: Order.mapInput(Order.Boolean, Option.contains('beta')),
+                        version: Option.makeOrder(ProductRegistry.VersionOrder),
+                        build: Option.makeOrder(ProductRegistry.VersionOrder),
+                    }),
+                ),
+            ),
             Array.groupBy(Struct.get('product')),
             Record.values,
             Array.sortWith((forms) => Array.headNonEmpty(forms).name, Order.String),

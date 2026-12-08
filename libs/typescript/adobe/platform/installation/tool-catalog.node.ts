@@ -1,10 +1,6 @@
 import type { Installation } from '@rasm/macos-automation/application/installation';
 import { Array, Effect, FileSystem, Option, Path, PathFilter, Schema, String } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const CURATED_CONTENT = PathFilter.select('**/com.adobe.unifiedpanel/locale/en/*/curatedContent.json', { dot: true });
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Catalog = Schema.fromJsonString(
@@ -30,8 +26,7 @@ const readToolCatalog = Effect.fnUntraced(function* (product: Pick<Installation,
     }
     const [path, files] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);
     const root = path.join(yield* path.fromFileUrl(product.url), 'Contents', 'Required', 'UXP');
-    const listed = yield* files.glob(CURATED_CONTENT, { root });
-    const decoded = yield* Effect.forEach(listed, (file) => files.readFileString(path.join(root, file)).pipe(Effect.flatMap(Schema.decodeEffect(Catalog))), { concurrency: 'unbounded' });
+    const decoded = yield* Effect.forEach(yield* files.glob(PathFilter.select('**/com.adobe.unifiedpanel/locale/en/*/curatedContent.json', { dot: true }), { root }), (file) => files.readFileString(path.join(root, file)).pipe(Effect.flatMap(Schema.decodeEffect(Catalog))), { concurrency: 'unbounded' });
     return decoded
         .values()
         .filter(({ meta: { host } }) => schemes.has(String.toLowerCase(`adobe+${host}`)))
