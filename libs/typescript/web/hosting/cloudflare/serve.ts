@@ -1,5 +1,5 @@
 import { env } from 'cloudflare:workers';
-import { Config, Effect, Function, Layer, Option, Predicate, Redacted, Schema, Struct } from 'effect';
+import { type Array, Config, Effect, Function, Layer, Option, Predicate, Redacted, Schema, Struct, UndefinedOr } from 'effect';
 import { FetchHttpClient, HttpMiddleware, HttpRouter } from 'effect/http';
 import { WebApp } from '#/app';
 import { WorkersKv } from '#/cloudflare/kv';
@@ -56,7 +56,18 @@ const serve = Function.flow(
                         Effect.provideServiceEffect(
                             effect,
                             Mount,
-                            Effect.map(Worker, (execution) => ({ waitUntil: (task) => Effect.provideService(Worker.waitUntil(task), Worker, execution) })),
+                            Effect.map(Worker, (execution) => ({
+                                waitUntil: (task) => Effect.provideService(Worker.waitUntil(task), Worker, execution),
+                                ...UndefinedOr.map(execution.cache, (cache) => ({
+                                    purge: (tags: Array.NonEmptyReadonlyArray<string>) =>
+                                        Effect.tryPromise({ try: () => cache.purge({ tags: [...tags] }), catch: HostingError.of({ _tag: 'Unavailable' }, 'cache.purge') }).pipe(
+                                            Effect.filterOrFail(
+                                                ({ success }) => success,
+                                                ({ errors }) => HostingError.of({ _tag: 'Failed' }, 'cache.purge')(errors),
+                                            ),
+                                        ),
+                                })),
+                            })),
                         ),
                     { global: true },
                 ),

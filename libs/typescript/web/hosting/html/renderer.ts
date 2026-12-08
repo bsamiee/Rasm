@@ -1,5 +1,6 @@
+import { CacheControl } from '@rasm/http/message/cache-control';
 import { ResponsePolicy } from '@rasm/http/policy/response';
-import { Cache, Context, Duration, Effect, Exit, FileSystem, Function, Layer, Option, Path, String } from 'effect';
+import { Array, Cache, Context, Duration, Effect, Exit, FileSystem, Function, Layer, Option, Path, Record, Schema, String } from 'effect';
 import { type Cookies, Headers, HttpServerResponse, HttpStatus } from 'effect/http';
 import type { Component, View } from 'effect/ui';
 import { type BrowserHost, HtmlServer } from 'effect/ui/html';
@@ -13,15 +14,21 @@ interface RendererConfig {
     readonly budget?: Duration.Input | undefined;
     readonly noncePlaceholder?: string | undefined;
     readonly responses?: ResponsePolicy | undefined;
+    readonly cacheControl?: CacheControl | undefined;
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Renderer extends Context.Service<Renderer>()('@rasm/web-hosting/html/renderer', {
-    make: Effect.fnUntraced(function* ({ readTemplate, cache = true, budget = Duration.millis(500), noncePlaceholder, responses = ResponsePolicy.make({}) }: RendererConfig) {
+    make: Effect.fnUntraced(function* ({ readTemplate, cache = true, budget = Duration.millis(500), noncePlaceholder, responses = ResponsePolicy.make({}), cacheControl }: RendererConfig) {
         return {
             shell: cache ? yield* Cache.makeWith(readTemplate, { capacity: 32, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) }).pipe(Effect.map((cached) => (path: string) => Cache.get(cached, path))) : readTemplate,
             defaults: { budget, noncePlaceholder, responses },
+            cacheControl: yield* Option.fromUndefinedOr(cacheControl).pipe(
+                Option.map((policy) => Schema.encodeEffect(CacheControl)(policy)),
+                Effect.transposeOption,
+                Effect.orDie,
+            ),
         };
     }),
 }) {
@@ -70,9 +77,10 @@ class Renderer extends Context.Service<Renderer>()('@rasm/web-hosting/html/rende
             readonly key?: string | undefined;
             readonly static?: boolean | undefined;
             readonly includeProps?: boolean | undefined;
+            readonly tags?: readonly string[] | undefined;
         } = {},
     ) {
-        const { shell, defaults } = yield* Renderer;
+        const { shell, defaults, cacheControl } = yield* Renderer;
         const { headers, nonces } = yield* (options.responses ?? defaults.responses).issue();
         const template = yield* shell(options.template ?? '/');
         const rendered = yield* HtmlServer.renderToHtml(component, props, { budget: options.budget ?? defaults.budget, key: options.key, static: options.static, includeProps: options.includeProps, nonce: Option.getOrUndefined(nonces.style) });
@@ -83,7 +91,12 @@ class Renderer extends Context.Service<Renderer>()('@rasm/web-hosting/html/rende
                 HtmlServer.document(Option.isNone(nonces.script) && placeholder !== undefined && placeholder !== '' ? template.replaceAll(new RegExp(`\\s+nonce=(["'])${RegExp.escape(placeholder)}\\1`, 'giu'), '') : template, rendered, { nonce: Option.getOrUndefined(nonces.script), noncePlaceholder: placeholder }),
             catch: HostingError.of({ _tag: 'Failed' }, component.definition.name),
         });
-        return HttpServerResponse.text(html, { status: options.status ?? HttpStatus.fromLiteral('OK'), headers: { ...headers, ...Headers.fromInput(options.headers) }, cookies: options.cookies, contentType: 'text/html; charset=utf-8' });
+        return HttpServerResponse.text(html, {
+            status: options.status ?? HttpStatus.fromLiteral('OK'),
+            headers: { ...headers, ...Record.getSomes({ 'Cache-Control': cacheControl, 'Cache-Tag': Option.map(Option.liftPredicate(options.tags ?? [], Array.isReadonlyArrayNonEmpty), Array.join(',')) }), ...Headers.fromInput(options.headers) },
+            cookies: options.cookies,
+            contentType: 'text/html; charset=utf-8',
+        });
     });
 }
 

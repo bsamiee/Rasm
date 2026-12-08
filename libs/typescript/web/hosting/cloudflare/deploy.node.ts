@@ -22,7 +22,7 @@ import {
     ZeroTrustAccessPolicy,
 } from '@pulumi/cloudflare';
 import { type CustomResourceOptions, invokeOutputOptionsFromResourceOptions, jsonStringify, mergeOptions, output, secret } from '@pulumi/pulumi';
-import { Array, Config, Duration, Effect, Equal, flow, identity, Match, Number, Option, Path, pipe, Predicate, Record, Redacted, Result, Schema, String, Struct, UndefinedOr } from 'effect';
+import { Array, Config, Duration, Effect, Equal, FileSystem, flow, identity, Match, Number, Option, Path, pipe, Predicate, Record, Redacted, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 import { WebApp } from '#/app';
 import { Identity } from '#/auth/identity';
 import { Session } from '#/auth/session';
@@ -76,7 +76,7 @@ const indexNamedUnique = <B extends { readonly name?: string | undefined }>(kind
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environment, root, options }: { readonly app: WebApp; readonly environment: keyof typeof WebApp.environments; readonly root: string; readonly options?: CustomResourceOptions }) {
-    const path = yield* Path.Path;
+    const [path, fs] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);
     const context = yield* Effect.context<never>();
     const accountId = yield* Config.NonEmptyString('CLOUDFLARE_ACCOUNT_ID');
     const resourceName = app.resourceName(environment);
@@ -221,6 +221,7 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environ
             Effect.fnUntraced(function* ({ config, bundleDir, assetsDir, workersDev, script }, directory) {
                 const workerName = qualify(config.name);
                 const stagedAssets = assetsDir === undefined ? undefined : yield* stageAssetTree(assetsDir, path.join(root, '.cloudflare', 'staged', environment, directory));
+                const headers = yield* Effect.filter(Array.fromNullishOr(UndefinedOr.map(assetsDir, (assets) => path.join(assets, WebApp.workerAssets.headers))), (file) => fs.exists(file));
                 const triggers = config.triggers ?? [];
                 const exported = config.exports ?? {};
                 const env = config.env ?? {};
@@ -338,7 +339,14 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environ
                         placement: config.placement,
                         cacheOptions: config.cache,
                         mainModule: config.manifest?.mainModule,
-                        modules: UndefinedOr.map(bundleDir, (bundle) => Record.collect(config.manifest?.modules ?? {}, (module, { type }) => ({ name: module, contentType: MODULE_CONTENT_TYPES[type], contentFile: path.join(bundle, module) }))),
+                        modules: pipe(
+                            [
+                                ...(UndefinedOr.map(bundleDir, (bundle) => Record.collect(config.manifest?.modules ?? {}, (module, { type }) => ({ name: module, contentType: MODULE_CONTENT_TYPES[type], contentFile: path.join(bundle, module) }))) ?? []),
+                                ...headers.map((contentFile) => ({ name: WebApp.workerAssets.headers, contentType: MODULE_CONTENT_TYPES.text, contentFile })),
+                            ],
+                            Option.liftPredicate(Array.isArrayNonEmpty),
+                            Option.getOrUndefined,
+                        ),
                         assets: UndefinedOr.map(stagedAssets, (assets) => ({ directory: assets, config: config.assets })),
                         bindings: [...resolved, ...Record.collect(managed, (variable, binding) => ({ ...binding, name: variable }))],
                         exports: pipe(

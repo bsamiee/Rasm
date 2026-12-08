@@ -1,3 +1,5 @@
+import { CacheControl } from '@rasm/http/message/cache-control';
+import { ResponsePolicy } from '@rasm/http/policy/response';
 import { Data, Duration, flow, Record, Result, Schema, String, Struct } from 'effect';
 import { HostingError } from '#/errors';
 
@@ -12,6 +14,7 @@ type Binding = Data.TaggedEnum<{
     Text: { readonly value: string };
     Json: { readonly value: Schema.MutableJson };
 }>;
+type Declared = { readonly cache?: Partial<WebApp['cache']>; readonly responses?: WebApp['responses'] };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -28,6 +31,8 @@ class WebApp<const E extends Record.ReadonlyRecord<string, Binding> = Record.Rea
     readonly name: string;
     readonly env: E;
     readonly access: A;
+    readonly cache: Record.ReadonlyRecord<'document' | 'hashedAsset' | 'publicAsset' | 'api', CacheControl>;
+    readonly responses: ResponsePolicy | false;
 }> {
     // --- [DESCRIPTORS]
 
@@ -49,7 +54,7 @@ class WebApp<const E extends Record.ReadonlyRecord<string, Binding> = Record.Rea
         }).pipe(Schema.Array, Schema.optionalKey),
     });
     static readonly bundle = { environment: 'node', entry: 'index', assets: 'assets', chunks: 'chunks' } as const;
-    static readonly workerAssets = { binding: 'ASSETS', variable: 'APP_ASSETS_BINDING' } as const;
+    static readonly workerAssets = { binding: 'ASSETS', variable: 'APP_ASSETS_BINDING', headers: '_headers' } as const;
     static readonly probes = { liveness: '/livez', readiness: '/readyz' } as const;
     static readonly environmentVariable = 'APP_ENVIRONMENT' as const;
 
@@ -59,18 +64,25 @@ class WebApp<const E extends Record.ReadonlyRecord<string, Binding> = Record.Rea
     static readonly #decodeAccess = Schema.decodeResult(Schema.UndefinedOr(Access), { errors: 'all' });
     static readonly #reservedVariables: ReadonlySet<string> = new Set([WebApp.environmentVariable, WebApp.workerAssets.variable]);
 
-    private constructor(props: Pick<WebApp<E, A>, 'name' | 'env' | 'access'>) {
+    private constructor(props: Pick<WebApp<E, A>, 'name' | 'env' | 'access' | 'cache' | 'responses'>) {
         super(props);
     }
 
-    static make<const B extends Record.ReadonlyRecord<string, Binding>>(props: Pick<WebApp<B>, 'name' | 'env'>): WebApp<B, undefined>;
-    static make<const B extends Record.ReadonlyRecord<string, Binding>, const C extends Access>(props: Pick<WebApp<B, C>, 'name' | 'env' | 'access'>): WebApp<B, C>;
-    static make<const B extends Record.ReadonlyRecord<string, Binding>>({ name, env, access }: Pick<WebApp<B>, 'name' | 'env'> & { readonly access?: Access }): WebApp<B> {
-        const app = new WebApp({ name, env, access });
+    static make<const B extends Record.ReadonlyRecord<string, Binding>>(props: Pick<WebApp<B>, 'name' | 'env'> & Declared): WebApp<B, undefined>;
+    static make<const B extends Record.ReadonlyRecord<string, Binding>, const C extends Access>(props: Pick<WebApp<B, C>, 'name' | 'env' | 'access'> & Declared): WebApp<B, C>;
+    static make<const B extends Record.ReadonlyRecord<string, Binding>>({ name, env, access, cache, responses = ResponsePolicy.make({}) }: Pick<WebApp<B>, 'name' | 'env'> & Declared & { readonly access?: Access }): WebApp<B> {
+        const app = new WebApp({
+            name,
+            env,
+            access,
+            responses,
+            cache: { document: { private: true, 'no-cache': true }, hashedAsset: { public: true, 'max-age': Duration.days(365), immutable: true }, publicAsset: { public: true, 'max-age': Duration.zero, 'must-revalidate': true }, api: CacheControl.noStore, ...cache },
+        });
         const fits = (...variables: readonly string[]) => Struct.keys(WebApp.environments).every((environment) => app.resourceName(environment, ...variables).length <= 63);
         return Result.all([
             APP_NAME.test(name) && fits() ? Result.void : Result.fail(HostingError.of({ _tag: 'Invalid' }, 'name')()),
             WebApp.#decodeAccess(access).pipe(Result.mapError(HostingError.of({ _tag: 'Invalid' }, 'access'))),
+            ...Record.collect(app.cache, (routeClass, policy) => Schema.encodeResult(CacheControl)(policy).pipe(Result.mapError(HostingError.of({ _tag: 'Invalid' }, `cache.${routeClass}`)))),
             ...Record.collect(env, (variable, binding) =>
                 Result.all([ENV_VARIABLE.test(variable) && !WebApp.#reservedVariables.has(variable) && fits(variable) ? Result.void : Result.failVoid, WebApp.Binding.$is('Bucket')(binding) ? WebApp.#decodeBucket(binding) : Result.void]).pipe(Result.mapError(HostingError.of({ _tag: 'Invalid' }, `env.${variable}`))),
             ),

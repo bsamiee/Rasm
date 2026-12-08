@@ -1,5 +1,6 @@
 import { cp, realpath, rm } from 'node:fs/promises';
 import { Effect, Function, Option, Path, String } from 'effect';
+import { WebApp } from '#/app';
 import { HostingError } from '#/errors';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -18,7 +19,7 @@ const stageAssetTree = Effect.fnUntraced(function* (sourceDir: string, destinati
     );
     yield* Effect.tryPromise({ try: () => rm(destinationDir, { recursive: true, force: true }), catch: failed });
     yield* Effect.tryPromise({
-        try: () => cp(sourceDir, destinationDir, { recursive: true, force: true, filter: (source) => String.toLowerCase(path.extname(source)) !== '.map' }),
+        try: () => cp(sourceDir, destinationDir, { recursive: true, force: true, filter: (source) => String.toLowerCase(path.extname(source)) !== '.map' && path.basename(source) !== WebApp.workerAssets.headers }),
         catch: failed,
     });
     return destinationDir;

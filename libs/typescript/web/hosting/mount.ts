@@ -1,10 +1,10 @@
 import type { Engine } from '@rasm/database/dialects/engine';
-import { ResponsePolicy } from '@rasm/http/policy/response';
+import { CacheControl } from '@rasm/http/message/cache-control';
 import { Problem } from '@rasm/http/problem';
 import type { ObjectStorage } from '@rasm/object-storage/storage';
-import { Cause, Config, Context, type Duration, Effect, ErrorReporter, Filter, Layer, Option, Predicate, Record, Ref, Schema, type Scope, Struct } from 'effect';
+import { type Array, Cause, Config, Context, type Duration, Effect, ErrorReporter, Filter, Layer, Option, Predicate, Record, Ref, Schema, type Scope, Struct } from 'effect';
 import { Aead, Cipher, Digest, Kdf, KeyAgreement, KeyWrap, Mac, SecureRandom, Signature } from 'effect/crypto';
-import { FindMyWay, type HttpClient, HttpMiddleware, HttpRouter, type HttpServer, HttpServerResponse, HttpStatus } from 'effect/http';
+import { FindMyWay, Headers, type HttpClient, HttpEffect, HttpMiddleware, HttpRouter, type HttpServer, HttpServerResponse, HttpStatus } from 'effect/http';
 import type { KeyValueStore } from 'effect/persistence';
 import type { SqlClient, SqlError } from 'effect/sql';
 import { WebApp } from '#/app';
@@ -21,7 +21,6 @@ interface Typed extends Struct.Lambda {
 }
 type Shared = Renderer | HttpClient.HttpClient | Layer.Success<typeof webCrypto>;
 type Options<ReadinessErr = never> = {
-    readonly responses?: ResponsePolicy | false;
     readonly readiness?: Effect.Effect<void, ReadinessErr>;
     readonly renderer?: Parameters<typeof Renderer.fromFetcher>[1];
     readonly assetsRoot?: string;
@@ -67,7 +66,13 @@ const recording = (router: HttpRouter.HttpRouter, routes: FindMyWay.Router<true>
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-class Mount extends Context.Service<Mount, { readonly waitUntil: <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) => Effect.Effect<void> }>()('@rasm/web-hosting/mount') {
+class Mount extends Context.Service<
+    Mount,
+    {
+        readonly waitUntil: <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) => Effect.Effect<void>;
+        readonly purge?: (tags: Array.NonEmptyReadonlyArray<string>) => Effect.Effect<void, HostingError>;
+    }
+>()('@rasm/web-hosting/mount') {
     // --- [MOUNTING]
 
     static readonly make =
@@ -99,7 +104,12 @@ class Mount extends Context.Service<Mount, { readonly waitUntil: <A, E>(effect: 
             const hosted = Layer.mergeAll(
                 Mount.untraced(HttpRouter.addAll([HttpRouter.route('GET', WebApp.probes.liveness, noContent), HttpRouter.route('GET', WebApp.probes.readiness, Ref.get(draining).pipe(Effect.flatMap((closing) => (closing ? Effect.succeed(serviceUnavailable) : probe))))]).pipe(Layer.provide(HttpRouter.disableLogger))),
                 Mount.#problems,
-                options.responses === false ? Layer.empty : HttpRouter.middleware((options.responses ?? ResponsePolicy.make({})).middleware(), { global: true }),
+                app.responses === false ? Layer.empty : HttpRouter.middleware(app.responses.middleware(), { global: true }),
+                Schema.encodeEffect(CacheControl)(app.cache.api).pipe(
+                    Effect.orDie,
+                    Effect.map((header) => HttpRouter.middleware(HttpMiddleware.make(HttpEffect.withPreResponseHandler((_, response) => Effect.succeed(Headers.has(response.headers, 'Cache-Control') ? response : HttpServerResponse.setHeader(response, 'Cache-Control', header)))), { global: true })),
+                    Layer.unwrap,
+                ),
             );
             return {
                 app,
@@ -107,7 +117,7 @@ class Mount extends Context.Service<Mount, { readonly waitUntil: <A, E>(effect: 
                 draining: Ref.set(draining, true),
                 served: Layer.unwrap(
                     Effect.gen(function* () {
-                        const { runtime, services, router } = yield* bindings({ app, options });
+                        const { runtime, services, router } = yield* bindings({ app, options: { ...options, renderer: { cacheControl: app.cache.document, ...(app.responses && { responses: app.responses }), ...options.renderer } } });
                         const bound = yield* Effect.all(
                             Record.map(app.env, (binding, variable) =>
                                 WebApp.Binding.$match(binding, {

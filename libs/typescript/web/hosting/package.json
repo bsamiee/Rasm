@@ -36,6 +36,7 @@
             "workerd": "./cloudflare/serve.ts",
             "default": "./node/serve.ts"
         },
+        "./vite/asset-headers": "./vite/asset-headers.ts",
         "./vite/node": "./vite/node.ts",
         "./vite/site-assets": "./vite/site-assets.ts",
         "./package.json": "./package.json"
@@ -63,6 +64,7 @@
                 "workerd": "./dist/cloudflare/serve.js",
                 "default": "./dist/node/serve.js"
             },
+            "./vite/asset-headers": "./dist/vite/asset-headers.js",
             "./vite/node": "./dist/vite/node.js",
             "./vite/site-assets": "./dist/vite/site-assets.js",
             "./package.json": "./package.json"

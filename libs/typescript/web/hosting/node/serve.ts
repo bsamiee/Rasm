@@ -2,8 +2,9 @@ import { createServer } from 'node:http';
 import process from 'node:process';
 import { layerNodeHttpOptions } from '@effect/platform-node/NodeHttpClient';
 import { layerConfig } from '@effect/platform-node/NodeHttpServer';
+import { CacheControl } from '@rasm/http/message/cache-control';
 import { NodeTelemetry } from '@rasm/telemetry/sdk/node';
-import { Config, ConfigProvider, Duration, Effect, FiberSet, FileSystem, Function, Layer, Path } from 'effect';
+import { Config, ConfigProvider, Duration, Effect, FiberSet, FileSystem, Function, Layer, Path, Record, Schema } from 'effect';
 import { HttpMiddleware, HttpRouter, HttpServerResponse, HttpStaticServer, HttpStatus } from 'effect/http';
 import { NetAddress } from 'effect/net';
 import { WebApp } from '#/app';
@@ -13,9 +14,9 @@ import { Mount } from '#/mount';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const serve = Function.flow(
-    Mount.make(({ options }) =>
+    Mount.make(({ app, options }) =>
         Effect.gen(function* () {
-            const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+            const [fs, path, cacheControl] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Effect.all(Record.map(app.cache, (policy) => Schema.encodeEffect(CacheControl)(policy))).pipe(Effect.orDie)]);
             const root = path.resolve(options.assetsRoot ?? path.join(process.argv[1] === undefined ? process.cwd() : path.dirname(process.argv[1]), WebApp.bundle.assets));
             return {
                 runtime: {
@@ -31,8 +32,8 @@ const serve = Function.flow(
                 router: Layer.mergeAll(
                     HttpRouter.middleware<{ provides: Mount }>()(Mount.pipe(Effect.map((tasks) => (effect) => Effect.provideService(effect, Mount, tasks))), { global: true }),
                     HttpRouter.add('GET', '/index.html', HttpServerResponse.redirect('/', { status: HttpStatus.fromLiteral('PermanentRedirect') })),
-                    HttpStaticServer.layer({ root, index: undefined, cacheControl: 'public, max-age=0, must-revalidate' }),
-                    ...[WebApp.bundle.assets, WebApp.bundle.chunks].map((folder) => HttpStaticServer.layer({ root: path.join(root, folder), prefix: `/${folder}`, index: undefined, cacheControl: `public, max-age=${Duration.toSeconds(Duration.days(365))}, immutable` })),
+                    HttpStaticServer.layer({ root, index: undefined, cacheControl: cacheControl.publicAsset }),
+                    ...[WebApp.bundle.assets, WebApp.bundle.chunks].map((folder) => HttpStaticServer.layer({ root: path.join(root, folder), prefix: `/${folder}`, index: undefined, cacheControl: cacheControl.hashedAsset })),
                 ),
             };
         }),

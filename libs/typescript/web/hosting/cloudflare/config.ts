@@ -1,5 +1,6 @@
+import { CacheControl } from '@rasm/http/message/cache-control';
 import { type BindingDevOptions, bindings, type HyperdriveBindingOptions, type WorkerConfig } from 'cf/config';
-import { Array, Option, Predicate, Record, Result } from 'effect';
+import { Array, Option, Predicate, Record, Result, Struct } from 'effect';
 import { CorePaths } from 'miniflare';
 import { WebApp } from '#/app';
 import { HostingError } from '#/errors';
@@ -43,6 +44,7 @@ const cloudflareConfig = <
             onNone: () =>
                 Result.succeed({
                     worker: {
+                        ...(Record.some(Struct.pick(app.cache, ['document', 'api']), CacheControl.isShared) && { cache: { enabled: true } }),
                         ...worker,
                         name,
                         ...(worker.compatibilityFlags === undefined && added.length === 0 ? {} : { compatibilityFlags: Array.dedupe([...flags, ...added]) }),
