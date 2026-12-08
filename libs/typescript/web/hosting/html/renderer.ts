@@ -27,14 +27,8 @@ class Renderer extends Context.Service<Renderer>()('@rasm/web-hosting/html/rende
                     () => HostingError.of({ _tag: 'Invalid' }, path)(),
                 ),
             );
-        const cached = cache
-            ? yield* Cache.makeWith(load, {
-                  capacity: 32,
-                  timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
-              })
-            : undefined;
         return {
-            shell: cached === undefined ? load : (path: string) => Cache.get(cached, path),
+            shell: cache ? yield* Cache.makeWith(load, { capacity: 32, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) }).pipe(Effect.map((cached) => (path: string) => Cache.get(cached, path))) : load,
             defaults: { budget, noncePlaceholder, security },
         };
     }),
