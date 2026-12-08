@@ -1,4 +1,4 @@
-import { Array, type Cause, Data, Duration, Effect, Equal, Filter, Formatter, Function, HashMap, HashSet, Option, Predicate, Record, type RequestResolver, Result, Schema, Stream, Struct, UndefinedOr } from 'effect';
+import { Array, type Cause, Context, Data, Duration, Effect, Equal, Filter, Formatter, Function, HashMap, HashSet, Option, Predicate, Record, RequestResolver, Result, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import { Reactivity } from 'effect/reactivity';
 import { SqlClient, type SqlConnection, type SqlError, SqlResolver, SqlSchema } from 'effect/sql';
 import { Column } from '#/column';
@@ -355,7 +355,7 @@ const compileQueries = <F extends Fields>(table: Table<F, TableCapabilities>, de
                     Effect.flatMap(load(true)),
                     Effect.map(Array.map(Struct.get('raw'))),
                 ),
-        }),
+        }).pipe((byId) => RequestResolver.grouped(byId, (entry) => [Context.get(entry.context, SqlClient.SqlClient), byId.batchKey(entry)])),
         search: Option.map(table.search, (searchable) =>
             SqlSchema.findAll({
                 Request: Search,
