@@ -1,9 +1,8 @@
-import type { HttpSecurityError } from '@rasm/http/errors';
-import { type Array, ByteSize, Cause, Data, type DateTime, Duration, Effect, Option, Result, Schema, type SchemaAST, SchemaGetter, SchemaIssue, String } from 'effect';
+import { HttpSecurityError } from '@rasm/http/errors';
+import { type Array, ByteSize, type Cause, Data, DateTime, Duration, Effect, Option, Result, Schema, type SchemaAST, SchemaGetter, SchemaIssue, String } from 'effect';
 import { type CryptoError, SecureRandom } from 'effect/crypto';
 import type { Headers, HttpClientRequest, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { MIMEType } from 'whatwg-mimetype';
-import { Delivery } from '#/delivery';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -40,7 +39,7 @@ const decoder = new TextDecoder('utf-8', { fatal: true });
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Settings = Schema.Struct({
-    tolerance: Delivery.NonNegativeDuration,
+    tolerance: Schema.Duration.check(Schema.makeIsGreaterThanOrEqualTo({ order: Duration.Order })(Duration.zero)),
     contentType: Schema.String.check(Schema.makeFilter((value) => MIMEType.parse(value) !== null, { expected: 'an RFC 9110 media type' })),
 });
 
@@ -63,8 +62,20 @@ class Endpoint<out P extends Protocol = Protocol, S extends Schema.Top = Schema.
                         idPrefix,
                     }),
             ),
-            Result.mapError(({ message }) => new Cause.IllegalArgumentError(message)),
             Result.getOrThrow,
+        );
+
+    // --- [FRESHNESS]
+
+    static readonly rejectStale = (tolerance: Duration.Duration, subject: string) => (timestamp: Option.Option<DateTime.Utc>) =>
+        Effect.flatMap(DateTime.now, (now) =>
+            timestamp.pipe(
+                Option.map(DateTime.distance(now)),
+                Option.map(Duration.abs),
+                Option.filter(Duration.isGreaterThan(tolerance)),
+                Option.map((skew) => HttpSecurityError.of({ _tag: 'Stale', skew }, subject)),
+                Effect.transposeOption,
+            ),
         );
 
     // --- [OPERATIONS]

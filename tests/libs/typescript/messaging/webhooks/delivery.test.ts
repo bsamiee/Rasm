@@ -431,7 +431,7 @@ it.effect(
         const countingClient = yield* calls.pipe(Ref.update(Number.increment), Effect.as(HttpServerResponse.empty()), transport, Layer.build);
         const githubSender = yield* Sender.make({ endpoint: Fixture.makeEndpoint(Scheme.github), secrets: [Redacted.make('gh-secret')], egress: Egress.permissive });
         const [unsupportedScheme, emptyChallenge] = yield* Effect.provide(Effect.all([Effect.flip(githubSender.verifyEndpoint(url)), Effect.flip(sender.verifyEndpoint(url, { challenge: '' }))]), countingClient);
-        assert.deepStrictEqual([unsupportedScheme._tag, emptyChallenge._tag, yield* Ref.get(calls)], ['IllegalArgumentError', 'IllegalArgumentError', 0]);
+        assert.deepStrictEqual([unsupportedScheme._tag, emptyChallenge._tag, yield* Ref.get(calls)], ['IllegalArgumentError', 'SchemaError', 0]);
     }, Effect.provide(layer)),
 );
 

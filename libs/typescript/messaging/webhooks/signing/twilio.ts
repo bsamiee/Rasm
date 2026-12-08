@@ -4,7 +4,6 @@ import { Digest, Mac } from 'effect/crypto';
 import { Base64, Hex } from 'effect/encoding';
 import { Headers, HttpClientRequest, HttpServerRequest } from 'effect/http';
 import { MIMEType } from 'whatwg-mimetype';
-import { Delivery } from '#/delivery';
 import { Scheme } from '#/signing/scheme';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -44,7 +43,7 @@ class TwilioSignature extends Data.Class<{ readonly algorithm: Mac.Algorithm }> 
                     HttpClientRequest.toUrl,
                     Effect.fromOption(() => new Cause.IllegalArgumentError(`url: ${request.url} is no absolute URL to sign`)),
                 ),
-                Delivery.bodyOf(request),
+                Scheme.bodyOf(request),
             ]);
             const { data, digest } = yield* Effect.fromResult(prepareMessage({ method: request.method, url, headers: request.headers, body }));
             yield* verifyBodyDigest(keys[0], body, digest);

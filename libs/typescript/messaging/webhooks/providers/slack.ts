@@ -1,6 +1,5 @@
 import { Function, Schema, Struct, Tuple } from 'effect';
 import { HttpServerResponse } from 'effect/http';
-import { Delivery } from '#/delivery';
 import { Endpoint } from '#/endpoint';
 import { Scheme } from '#/signing/scheme';
 
@@ -15,7 +14,7 @@ const Payload = Schema.Union([
         type: Schema.Literal('event_callback'),
         api_app_id: Schema.String,
         event_id: Schema.NonEmptyString,
-        event_time: Delivery.EpochSeconds,
+        event_time: Scheme.EpochSeconds,
         event: Schema.StructWithRest(Schema.Struct({ type: Schema.NonEmptyString }), [Schema.JsonObject]),
         event_context: Schema.optionalKey(Schema.String),
         is_ext_shared_channel: Schema.optionalKey(Schema.Boolean),
@@ -25,7 +24,7 @@ const Payload = Schema.Union([
     Schema.Struct({
         type: Schema.Literal('app_rate_limited'),
         ...Struct.Record(['team_id', 'api_app_id'], Schema.String),
-        minute_rate_limited: Delivery.EpochSeconds,
+        minute_rate_limited: Scheme.EpochSeconds,
     }),
 ])
     .mapMembers(Tuple.map(Schema.fieldsAssign({ token: Schema.String })))

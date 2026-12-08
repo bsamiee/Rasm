@@ -1,9 +1,9 @@
 import { HttpSecurityError } from '@rasm/http/errors';
-import { Array, Bytes, Cause, Data, DateTime, type Duration, Effect, Function, Match, Option, Predicate, Record, Redacted, Result, Schema, String, Struct } from 'effect';
+import { Array, Bytes, Cause, Data, DateTime, type Duration, Effect, Function, Match, Option, Predicate, Record, Redacted, Result, Schema, SchemaTransformation, String, Struct } from 'effect';
 import { CryptoError, Digest, Mac, SecureRandom, Signature } from 'effect/crypto';
 import { Base64, type EncodingError, Hex } from 'effect/encoding';
 import { Headers, HttpClientRequest, HttpServerRequest } from 'effect/http';
-import { Delivery } from '#/delivery';
+import { Endpoint } from '#/endpoint';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -217,6 +217,8 @@ class Scheme<out ESecret = EncodingError.EncodingError, out R = Mac.Mac | Signat
 
     // --- [WIRE]
 
+    static readonly EpochSeconds = Schema.Natural.pipe(Schema.decodeTo(Schema.DateTimeUtcFromMillis, SchemaTransformation.transform({ decode: (seconds) => seconds * 1000, encode: (millis) => Math.floor(millis / 1000) })));
+
     readonly #grammar = Scheme.#grammarOf(this.format);
     readonly #signedId = Option.fromUndefinedOr(this.id).pipe(Option.filter(Scheme.Id.$is('Signed')));
     readonly #entryStamp = Option.fromUndefinedOr(this.timestamp).pipe(Option.filter(Scheme.Timestamp.$is('Entry')), Option.map(Struct.get('name')));
@@ -276,9 +278,16 @@ class Scheme<out ESecret = EncodingError.EncodingError, out R = Mac.Mac | Signat
 
     // --- [PROTOCOL]
 
+    static readonly bodyOf = (request: HttpClientRequest.HttpClientRequest) =>
+        Match.value(request.body).pipe(
+            Match.tag('Uint8Array', ({ body }) => Effect.succeed(body)),
+            Match.tag('Empty', () => Effect.succeed(new Uint8Array())),
+            Match.orElse(({ _tag }) => Effect.fail(new Cause.IllegalArgumentError(`body: ${_tag} body holds no bytes to sign`))),
+        );
+
     sign(keys: Array.NonEmptyReadonlyArray<Data.TaggedEnum.Value<Key, 'Signing'>>, request: HttpClientRequest.HttpClientRequest, { nonce }: { readonly nonce: string }) {
         return Effect.gen({ self: this }, function* () {
-            const [now, body] = yield* Effect.all([DateTime.now, Delivery.bodyOf(request)]);
+            const [now, body] = yield* Effect.all([DateTime.now, Scheme.bodyOf(request)]);
             const content = this.signingInput(nonce, now, body);
             const signatures = yield* Effect.forEach(keys, ({ label, sign }) => Effect.map(sign(content), (bytes) => ({ label, bytes })));
             return HttpClientRequest.setHeaders(request, this.formatHeaders(nonce, now, signatures));
@@ -287,11 +296,11 @@ class Scheme<out ESecret = EncodingError.EncodingError, out R = Mac.Mac | Signat
 
     verify(keys: Array.NonEmptyReadonlyArray<Key>, request: HttpServerRequest.HttpServerRequest, tolerance: Duration.Duration) {
         return Effect.gen({ self: this }, function* () {
-            const [now, body] = yield* Effect.all([DateTime.now, request.arrayBuffer]);
+            const body = yield* request.arrayBuffer;
             const parsed = yield* Effect.fromResult(this.parse(request.headers, new Uint8Array(body), Option.getOrUndefined(HttpServerRequest.toURL(request))));
             const candidates = Array.cartesian(keys, parsed.signatures).filter(([key, { label }]) => label === key.label);
             yield* Effect.findFirst(candidates, ([key, { bytes }]) => key.verify(bytes, parsed.content)).pipe(Effect.flatMap(Effect.fromOption(() => HttpSecurityError.of({ _tag: 'Mismatch' }, this.signatureHeader))));
-            yield* parsed.timestamp.pipe(Delivery.rejectStale(now, tolerance, this.signatureHeader));
+            yield* parsed.timestamp.pipe(Endpoint.rejectStale(tolerance, this.signatureHeader));
             return { parameters: { nonce: Option.getOrUndefined(parsed.id) }, queryAuth: parsed.queryAuth };
         });
     }
@@ -365,7 +374,7 @@ class PrehashedEd25519Key extends Data.Class<{ readonly endpointId: string }> {
 
 const unsupportedChallenge = (signatureHeader: string) => new Cause.IllegalArgumentError(`${signatureHeader}: scheme does not define an endpoint verification challenge`);
 
-const decodeEpochSeconds = Schema.decodeResult(Schema.String.check(Schema.isPattern(/^\d+$/u)).pipe(Schema.decodeTo(Schema.FiniteFromString), Schema.decodeTo(Delivery.EpochSeconds)));
+const decodeEpochSeconds = Schema.decodeResult(Schema.String.check(Schema.isPattern(/^\d+$/u)).pipe(Schema.decodeTo(Schema.FiniteFromString), Schema.decodeTo(Scheme.EpochSeconds)));
 
 const decodeStandardKey = (text: string) => {
     const [kind, prefix] = Option.getOrElse(

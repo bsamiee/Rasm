@@ -2,11 +2,11 @@ import { METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES, METRIC_MESSAGING_PROCESS_DUR
 import { HttpBinding } from '@rasm/cloudevents/binding/http';
 import type { HttpSecurityError } from '@rasm/http/errors';
 import { Egress } from '@rasm/http/policy/egress';
-import { Array, type Cause, DateTime, type Duration, Effect, Function, type Layer, Number, Option, Order, Predicate, Result, Schema, type Scope, String, type Types } from 'effect';
+import { Array, type Duration, Effect, Function, type Layer, Number, Option, Order, Predicate, Result, Schema, type Scope, String, type Types } from 'effect';
 import { type CryptoError, Digest } from 'effect/crypto';
 import { Headers, HttpEffect, type HttpMiddleware, HttpRouter, type HttpServerError, HttpServerRequest, HttpServerResponse, Url } from 'effect/http';
 import { Delivery } from '#/delivery';
-import type { Endpoint } from '#/endpoint';
+import { Endpoint } from '#/endpoint';
 import { WebhookError } from '#/errors';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -72,16 +72,16 @@ class Receiver<S extends Schema.Top = Schema.Top, E = never, R = never> {
             readonly secrets: Array.NonEmptyReadonlyArray<Types.NoInfer<KeyInput>> | Effect.Effect<Array.NonEmptyReadonlyArray<Types.NoInfer<KeyInput>>, ESec, RSec>;
             readonly resolveSecrets?: undefined;
         },
-    ): Effect.Effect<Receiver<Payload, EVerify>, Types.NoInfer<ESec> | ELoad | ([A] extends [undefined] ? never : Cause.IllegalArgumentError), Types.NoInfer<RSec> | RLoad | Digest.Digest>;
+    ): Effect.Effect<Receiver<Payload, EVerify>, Types.NoInfer<ESec> | ELoad | ([A] extends [undefined] ? never : Schema.SchemaError), Types.NoInfer<RSec> | RLoad | Digest.Digest>;
     static make<KeyInput, Key, ELoad, RLoad, EVerify, Payload extends Schema.Top, ESec, RSec, A extends AbuseProtectionOptions | undefined = undefined>(
         options: ReceiverOptions<A> & { readonly endpoint: Endpoint<VerifyingProtocol<KeyInput, Key, ELoad, RLoad, EVerify>, Payload>; readonly secrets?: undefined; readonly resolveSecrets: (headers: Headers.Headers) => Effect.Effect<Array.NonEmptyReadonlyArray<Types.NoInfer<KeyInput>>, ESec, RSec> },
-    ): Effect.Effect<Receiver<Payload, ESec | ELoad | EVerify, RSec | RLoad>, [A] extends [undefined] ? never : Cause.IllegalArgumentError, Digest.Digest>;
+    ): Effect.Effect<Receiver<Payload, ESec | ELoad | EVerify, RSec | RLoad>, [A] extends [undefined] ? never : Schema.SchemaError, Digest.Digest>;
     static make<KeyInput, Key, ELoad, RLoad, EVerify, Payload extends Schema.Top, ESec, RSec>(
         options: ReceiverOptions & { readonly endpoint: Endpoint<VerifyingProtocol<KeyInput, Key, ELoad, RLoad, EVerify>, Payload> } & Secrets<KeyInput, ESec, RSec>,
-    ): Effect.Effect<Receiver<Payload, ESec | ELoad | EVerify, RSec | RLoad>, ESec | ELoad | Cause.IllegalArgumentError, RSec | RLoad | Digest.Digest>;
+    ): Effect.Effect<Receiver<Payload, ESec | ELoad | EVerify, RSec | RLoad>, ESec | ELoad | Schema.SchemaError, RSec | RLoad | Digest.Digest>;
     static make<KeyInput, Key, ELoad, RLoad, EVerify, Payload extends Schema.Top, ESec, RSec>({ endpoint, abuseProtection, requireContentType = true, ...options }: ReceiverOptions & { readonly endpoint: Endpoint<VerifyingProtocol<KeyInput, Key, ELoad, RLoad, EVerify>, Payload> } & Secrets<KeyInput, ESec, RSec>) {
         return Effect.gen(function* () {
-            const checkedAbuseProtection = yield* Option.fromUndefinedOr(abuseProtection).pipe(Option.map(Delivery.decodeOptions(AbuseProtection)), Effect.transposeOption);
+            const checkedAbuseProtection = yield* Option.fromUndefinedOr(abuseProtection).pipe(Option.map(Schema.decodeEffect(AbuseProtection)), Effect.transposeOption);
             const { protocol } = endpoint;
             const load = (secret: KeyInput) => protocol.loadKey(secret);
             const resolveKeys: (headers: Headers.Headers) => Effect.Effect<Array.NonEmptyReadonlyArray<Key>, ESec | ELoad, RSec | RLoad> =
@@ -112,11 +112,11 @@ class Receiver<S extends Schema.Top = Schema.Top, E = never, R = never> {
             readonly secrets: Array.NonEmptyReadonlyArray<Types.NoInfer<KeyInput>> | Effect.Effect<Array.NonEmptyReadonlyArray<Types.NoInfer<KeyInput>>, ESec, RSec>;
             readonly resolveSecrets?: undefined;
         },
-    ): Effect.Effect<MountRoute<Payload, EH, RH, EVerify, never>, ESec | ELoad | ([A] extends [undefined] ? never : Cause.IllegalArgumentError), RSec | RLoad | Digest.Digest>;
+    ): Effect.Effect<MountRoute<Payload, EH, RH, EVerify, never>, ESec | ELoad | ([A] extends [undefined] ? never : Schema.SchemaError), RSec | RLoad | Digest.Digest>;
     static mount<KeyInput, Key, ELoad, RLoad, EVerify, Payload extends Schema.Top, EH, RH, ESec, RSec, A extends AbuseProtectionOptions | undefined = undefined>(
         endpoint: Endpoint<VerifyingProtocol<KeyInput, Key, ELoad, RLoad, EVerify>, Payload>,
         options: MountOptions<Payload, EH, RH, A> & { readonly secrets?: undefined; readonly resolveSecrets: (headers: Headers.Headers) => Effect.Effect<Array.NonEmptyReadonlyArray<Types.NoInfer<KeyInput>>, ESec, RSec> },
-    ): Effect.Effect<MountRoute<Payload, EH, RH, ESec | ELoad | EVerify, RSec | RLoad>, [A] extends [undefined] ? never : Cause.IllegalArgumentError, Digest.Digest>;
+    ): Effect.Effect<MountRoute<Payload, EH, RH, ESec | ELoad | EVerify, RSec | RLoad>, [A] extends [undefined] ? never : Schema.SchemaError, Digest.Digest>;
     static mount<KeyInput, Key, ELoad, RLoad, EVerify, Payload extends Schema.Top, EH, RH, ESec = never, RSec = never>(
         endpoint: Endpoint<VerifyingProtocol<KeyInput, Key, ELoad, RLoad, EVerify>, Payload>,
         { path, handle, uninterruptible, redactedParams, ...options }: MountOptions<Payload, EH, RH, AbuseProtectionOptions | undefined> & Secrets<KeyInput, ESec, RSec>,
@@ -144,7 +144,7 @@ class Receiver<S extends Schema.Top = Schema.Top, E = never, R = never> {
                 const body = new Uint8Array(yield* Effect.provideService(request.arrayBuffer, HttpServerRequest.MaxBodySize, this.endpoint.maxBodySize));
                 const verified = yield* this.#config.verifySignature(request);
                 const event = yield* this.endpoint.decode(body);
-                yield* this.endpoint.timestampOf(event).pipe(Delivery.rejectStale(yield* DateTime.now, this.endpoint.tolerance, 'event'));
+                yield* this.endpoint.timestampOf(event).pipe(Endpoint.rejectStale(this.endpoint.tolerance, 'event'));
                 const id = yield* Option.fromUndefinedOr(verified.parameters.nonce).pipe(
                     Option.filter(String.isNonEmpty),
                     Option.orElse(() => this.endpoint.deliveryIdOf(event)),
