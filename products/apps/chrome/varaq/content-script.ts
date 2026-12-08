@@ -1,12 +1,39 @@
 import { Overlay } from '@rasm/web-ui/overlay';
-import type { Data } from 'effect';
 import type { Message } from '#/message';
 import stylesheet from '#/overlay.css?inline';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const mount = (key: string, closing: AbortController, frame: HTMLIFrameElement) => {
+const open = (key: string, held: boolean): Promise<void> | undefined => {
+    const top = globalThis.top === globalThis.self;
+    if (!document.hasFocus() || (top && browser.runtime.onMessage.hasListeners())) {
+        return undefined;
+    }
+    const closing = new AbortController();
+    const released = (event: KeyboardEvent): void => {
+        if (event.key === 'Alt') {
+            event.preventDefault();
+        }
+        if (!(event.altKey || event.ctrlKey || event.metaKey)) {
+            removeEventListener('keyup', released, true);
+            browser.runtime.sendMessage<Message>({ _tag: 'Released', key }).catch(reportError);
+        }
+    };
+    const closed = (message: Message): void => {
+        if (message._tag === 'Close' && message.key === key) {
+            closing.abort();
+        }
+    };
+    if (held) {
+        addEventListener('keyup', released, { capture: true, signal: closing.signal });
+    }
+    browser.runtime.onMessage.addListener(closed);
+    closing.signal.addEventListener('abort', () => browser.runtime.onMessage.removeListener(closed));
+    if (!top) {
+        return undefined;
+    }
     const panel = Overlay.open({ tag: 'varaq-switcher', surface: 'div', mode: 'closed', css: stylesheet, host: Overlay.webExtension });
+    const frame = document.createElement('iframe');
     const loaded = Promise.withResolvers<void>();
     const end = (): void => {
         closing.abort();
@@ -17,8 +44,26 @@ const mount = (key: string, closing: AbortController, frame: HTMLIFrameElement) 
             end();
         }
     });
+    const shown = (message: Message): void => {
+        if (message._tag !== 'Show' || message.key !== key) {
+            return;
+        }
+        if (!document.hasFocus()) {
+            end();
+            return;
+        }
+        panel.style.setProperty('--page-zoom', `${message.zoom}`);
+        panel.style.setProperty('--seed', message.seed);
+        panel.style.setProperty('--count', `${message.count}`);
+        if (panel.inert) {
+            panel.inert = false;
+            frame.focus();
+        }
+    };
     Object.assign(frame, { src: browser.runtime.getURL(`switcher/switcher.html#${key}`), title: browser.i18n.getMessage('switcher'), allow: 'keyboard-map', onload: () => loaded.resolve() } satisfies Partial<HTMLIFrameElement>);
+    browser.runtime.onMessage.addListener(shown);
     closing.signal.addEventListener('abort', () => {
+        browser.runtime.onMessage.removeListener(shown);
         observer.disconnect();
         panel.hidePopover();
         loaded.resolve();
@@ -26,55 +71,7 @@ const mount = (key: string, closing: AbortController, frame: HTMLIFrameElement) 
     panel.inert = true;
     panel.replaceChildren(frame);
     [document, document.documentElement].forEach((parent) => observer.observe(parent, { childList: true }));
-    return {
-        loaded: loaded.promise,
-        show: ({ zoom, seed, count }: Data.TaggedEnum.Value<Message, 'Show'>): void => {
-            if (!document.hasFocus()) {
-                end();
-                return;
-            }
-            panel.style.setProperty('--page-zoom', `${zoom}`);
-            panel.style.setProperty('--seed', seed);
-            panel.style.setProperty('--count', `${count}`);
-            if (panel.inert) {
-                panel.inert = false;
-                frame.focus();
-            }
-        },
-    };
-};
-
-const open = (key: string, held: boolean): Promise<void> | undefined => {
-    const top = globalThis.top === globalThis.self;
-    if (!document.hasFocus() || (top && browser.runtime.onMessage.hasListeners())) {
-        return undefined;
-    }
-    const closing = new AbortController();
-    const frame = top ? document.createElement('iframe') : undefined;
-    const panel = frame instanceof HTMLIFrameElement ? mount(key, closing, frame) : undefined;
-    const released = (event: KeyboardEvent): void => {
-        if (event.key === 'Alt') {
-            event.preventDefault();
-        }
-        if (!(event.altKey || event.ctrlKey || event.metaKey)) {
-            removeEventListener('keyup', released, true);
-            browser.runtime.sendMessage<Message>({ _tag: 'Released', key }).catch(reportError);
-        }
-    };
-    const received = (message: Message): void => {
-        if (message._tag === 'Close' && message.key === key) {
-            closing.abort();
-        }
-        if (message._tag === 'Show' && message.key === key) {
-            panel?.show(message);
-        }
-    };
-    if (held) {
-        addEventListener('keyup', released, { capture: true, signal: closing.signal });
-    }
-    browser.runtime.onMessage.addListener(received);
-    closing.signal.addEventListener('abort', () => browser.runtime.onMessage.removeListener(received));
-    return panel?.loaded;
+    return loaded.promise;
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

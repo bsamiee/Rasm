@@ -1,4 +1,4 @@
-import { Cause, type Data, Effect, Match, Predicate, Queue } from 'effect';
+import { Cause, Effect, Match, Option, Predicate, Queue, Record } from 'effect';
 import { Colors } from '#/colors';
 import { localize } from '#/locale';
 import type { Message } from '#/message';
@@ -41,18 +41,12 @@ const hostname = ({ url = '' }: chrome.tabs.Tab): string => URL.parse(url)?.host
 const favicon = ({ url = '' }: chrome.tabs.Tab): string => Object.assign(new URL(browser.runtime.getURL('_favicon/')), { search: new URLSearchParams({ pageUrl: url, size: '64' }).toString() }).href;
 
 const write = (root: ParentNode, written: Readonly<Record<string, object>>): void => {
-    Object.entries(written).forEach(([selector, properties]) => {
+    Record.toEntries(written).forEach(([selector, properties]) => {
         root.querySelectorAll(selector).forEach((element) => {
             Object.assign(element, properties);
         });
     });
 };
-
-const draw = (images: ReadonlyMap<string, Blob>): void =>
-    tabOf.forEach(({ url = '' }, card) => {
-        const image = images.get(url);
-        write(card, image === undefined ? {} : { '.shot': { src: URL.createObjectURL(image) } });
-    });
 
 // --- [STRIP]
 
@@ -105,10 +99,7 @@ const pin = (event: KeyboardEvent | MouseEvent): void => {
 
 const dismiss: Act = Cause.done(undefined);
 
-const choose: Act = Effect.suspend(() => {
-    const picked = tab();
-    return picked === undefined ? Effect.void : Cause.done(picked);
-});
+const choose: Act = Effect.suspend(() => Effect.transposeOption(Option.map(Option.fromUndefinedOr(tab()), (picked) => Cause.done(picked))));
 
 const toward = (by: number) => step(document.documentElement.matches(':dir(rtl)') ? -by : by);
 
@@ -129,121 +120,13 @@ const bindings: Readonly<Record<string, (event: KeyboardEvent) => Act | undefine
 
 // --- [EVENTS]
 
-const mapped = (keyboard: unknown): keyboard is { readonly getLayoutMap: () => Promise<ReadonlyMap<string, string>> } => Predicate.hasProperty(keyboard, 'getLayoutMap') && Predicate.isFunction(keyboard.getLayoutMap);
-
 const keyboardLayout = Effect.succeed<unknown>(Reflect.get(navigator, 'keyboard')).pipe(
-    Effect.filterOrFail(mapped),
+    Effect.filterOrFail((keyboard): keyboard is { readonly getLayoutMap: () => Promise<ReadonlyMap<string, string>> } => Predicate.hasProperty(keyboard, 'getLayoutMap') && Predicate.isFunction(keyboard.getLayoutMap)),
     Effect.flatMap((keyboard) => Effect.promise(() => keyboard.getLayoutMap())),
     Effect.catchCause(() => Effect.succeed(new Map<string, string>())),
 );
 
 const cardOf = ({ target }: Event): Element | null => (target instanceof Element ? target.closest('#cards > .card') : null);
-
-const listen = (layout: ReadonlyMap<string, string>): void => {
-    Object.assign(globalThis, {
-        onfocus: () => query.focus(),
-        onblur: () => Queue.offerUnsafe(acts, dismiss),
-    } satisfies Partial<Window>);
-    Object.assign(document, {
-        onkeydown: (event) => {
-            pin(event);
-            const act = event.isComposing ? undefined : bindings[event.key]?.(event);
-            const letter = layout.get(event.code) ?? '';
-            if (act !== undefined) {
-                event.preventDefault();
-                Queue.offerUnsafe(acts, act);
-            } else if (query.readOnly && /^[\p{L}\p{Nd}]$/u.test(letter)) {
-                event.preventDefault();
-                Object.assign(query, { readOnly: false, value: letter });
-                Queue.offerUnsafe(acts, filter);
-            }
-        },
-        onkeyup: (event) => {
-            if (query.readOnly && !holds(event)) {
-                event.preventDefault();
-                Queue.offerUnsafe(acts, choose);
-            }
-        },
-        onpointerdown: pin,
-        onpointermove: (event) => {
-            const card = cardOf(event);
-            if (event.movementX !== 0 || event.movementY !== 0) {
-                pin(event);
-                if (card !== null) {
-                    Queue.offerUnsafe(
-                        acts,
-                        Effect.sync(() => select(card)),
-                    );
-                }
-            }
-        },
-        onclick: (event) => {
-            const card = cardOf(event);
-            if (card !== null || event.target === document.documentElement) {
-                Queue.offerUnsafe(acts, Cause.done(card === null ? undefined : tabOf.get(card)));
-            }
-        },
-        oninput: () => {
-            Queue.offerUnsafe(acts, filter);
-        },
-    } satisfies Partial<Document>);
-};
-
-// --- [SESSION]
-
-const serve = Effect.fnUntraced(
-    function* ({ host, by, held }: Data.TaggedEnum.Value<Message, 'Opened'>) {
-        browser.runtime.onMessage.addListener((message: Message, _sender, respond: (stepped: boolean) => void) => {
-            if (Predicate.isTagged(message, 'Step') && Queue.offerUnsafe(acts, step(message.by))) {
-                respond(true);
-            }
-        });
-        const [tabs, [zoom, { accent, seed }, groups], layout] = yield* Effect.all([Tabs.recent(host), Effect.promise(() => Promise.all([browser.tabs.getZoom(host), browser.storage.sync.get<typeof Colors>(Colors), browser.tabGroups.query({})])), keyboardLayout], { concurrency: 'unbounded' });
-        const show = (factor: number) =>
-            Queue.offerUnsafe(
-                acts,
-                Effect.promise(() => browser.tabs.sendMessage<Message>(host, { _tag: 'Show', key: KEY, zoom: factor, seed, count: tabs.length }, { frameId: 0 })),
-            );
-        tabs.forEach((one) => {
-            const group = groups.find(({ id }) => id === one.groupId);
-            const card = document.importNode(template.content, true);
-            write(card, {
-                '.title': { textContent: one.title },
-                '.icon': { src: favicon(one) },
-                '.group': group === undefined ? { hidden: true } : { textContent: group.title, style: `--color: ${group.color}` },
-                '.pin': { hidden: !one.pinned },
-                '.audio': { hidden: one.audible !== true },
-                '.asleep': { hidden: !(one.discarded || one.frozen) },
-            });
-            [...card.children].forEach((child) => {
-                tabOf.set(child, one);
-            });
-        });
-        cards.append(...tabOf.keys());
-        select(cards.firstElementChild);
-        count();
-        yield* step(by);
-        query.readOnly = held;
-        Object.assign(document.documentElement, { style: `--accent: ${accent}; --seed: ${seed}` });
-        listen(layout);
-        browser.tabs.onZoomChange.addListener(({ tabId, newZoomFactor }) => {
-            if (tabId === host) {
-                show(newZoomFactor);
-            }
-        });
-        show(zoom);
-        const { value: chosen } = yield* Queue.take(acts).pipe(
-            Effect.flatMap((act) => Effect.catchDefect(act, Effect.logWarning)),
-            Effect.forever,
-            Effect.flip,
-            Effect.ensuring(Queue.shutdown(acts)),
-        );
-        if (chosen !== undefined) {
-            yield* Tabs.activate(chosen);
-        }
-    },
-    (served, { host }) => Effect.ensuring(served, Effect.ignoreCause(Effect.promise(() => browser.tabs.sendMessage<Message>(host, { _tag: 'Close', key: KEY })))),
-);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -251,13 +134,117 @@ if (globalThis.origin === location.origin) {
     localize();
     browser.runtime.onMessage.addListener((message: Message) => {
         Match.value(message).pipe(
-            Match.when({ _tag: 'Opened', key: KEY }, (opened) => {
-                Effect.runFork(Effect.ignoreCause(serve(opened), { log: 'Warn' }));
-            }),
+            Match.when({ _tag: 'Opened', key: KEY }, ({ host, by, held }) =>
+                Effect.gen(function* () {
+                    browser.runtime.onMessage.addListener((asked: Message, _sender, respond: (stepped: boolean) => void) => {
+                        if (Predicate.isTagged(asked, 'Step') && Queue.offerUnsafe(acts, step(asked.by))) {
+                            respond(true);
+                        }
+                    });
+                    const [tabs, [zoom, { accent, seed }, groups], layout] = yield* Effect.all([Tabs.recent(host), Effect.promise(() => Promise.all([browser.tabs.getZoom(host), browser.storage.sync.get<typeof Colors>(Colors), browser.tabGroups.query({})])), keyboardLayout], { concurrency: 'unbounded' });
+                    const show = (factor: number) =>
+                        Queue.offerUnsafe(
+                            acts,
+                            Effect.promise(() => browser.tabs.sendMessage<Message>(host, { _tag: 'Show', key: KEY, zoom: factor, seed, count: tabs.length }, { frameId: 0 })),
+                        );
+                    tabs.flatMap((one) => {
+                        const group = groups.find(({ id }) => id === one.groupId);
+                        const card = document.importNode(template.content, true);
+                        write(card, {
+                            '.title': { textContent: one.title },
+                            '.icon': { src: favicon(one) },
+                            '.group': group === undefined ? { hidden: true } : { textContent: group.title, style: `--color: ${group.color}` },
+                            '.pin': { hidden: !one.pinned },
+                            '.audio': { hidden: one.audible !== true },
+                            '.asleep': { hidden: !(one.discarded || one.frozen) },
+                        });
+                        return [...card.children].map((child) => [child, one] as const);
+                    }).forEach(([child, one]) => {
+                        tabOf.set(child, one);
+                    });
+                    cards.append(...tabOf.keys());
+                    select(cards.firstElementChild);
+                    count();
+                    yield* step(by);
+                    query.readOnly = held;
+                    Object.assign(document.documentElement, { style: `--accent: ${accent}; --seed: ${seed}` });
+                    Object.assign(globalThis, {
+                        onfocus: () => query.focus(),
+                        onblur: () => Queue.offerUnsafe(acts, dismiss),
+                    } satisfies Partial<Window>);
+                    Object.assign(document, {
+                        onkeydown: (event) => {
+                            pin(event);
+                            const letter = Option.filter(Option.fromUndefinedOr(layout.get(event.code)), (typed) => query.readOnly && /^[\p{L}\p{Nd}]$/u.test(typed));
+                            const act = event.isComposing
+                                ? undefined
+                                : (bindings[event.key]?.(event) ??
+                                  Option.getOrUndefined(
+                                      Option.map(letter, (value) => {
+                                          Object.assign(query, { readOnly: false, value });
+                                          return filter;
+                                      }),
+                                  ));
+                            if (act !== undefined) {
+                                event.preventDefault();
+                                Queue.offerUnsafe(acts, act);
+                            }
+                        },
+                        onkeyup: (event) => {
+                            if (query.readOnly && !holds(event)) {
+                                event.preventDefault();
+                                Queue.offerUnsafe(acts, choose);
+                            }
+                        },
+                        onpointerdown: pin,
+                        onpointermove: (event) => {
+                            const card = cardOf(event);
+                            if (event.movementX !== 0 || event.movementY !== 0) {
+                                pin(event);
+                                if (card !== null) {
+                                    Queue.offerUnsafe(
+                                        acts,
+                                        Effect.sync(() => select(card)),
+                                    );
+                                }
+                            }
+                        },
+                        onclick: (event) => {
+                            const card = cardOf(event);
+                            if (card !== null || event.target === document.documentElement) {
+                                Queue.offerUnsafe(acts, Cause.done(card === null ? undefined : tabOf.get(card)));
+                            }
+                        },
+                        oninput: () => {
+                            Queue.offerUnsafe(acts, filter);
+                        },
+                    } satisfies Partial<Document>);
+                    browser.tabs.onZoomChange.addListener(({ tabId, newZoomFactor }) => {
+                        if (tabId === host) {
+                            show(newZoomFactor);
+                        }
+                    });
+                    show(zoom);
+                    const { value } = yield* Queue.take(acts).pipe(
+                        Effect.flatMap((act) => Effect.catchDefect(act, Effect.logWarning)),
+                        Effect.forever,
+                        Effect.flip,
+                        Effect.ensuring(Queue.shutdown(acts)),
+                    );
+                    if (value !== undefined) {
+                        yield* Tabs.activate(value);
+                    }
+                }).pipe(Effect.ensuring(Effect.ignoreCause(Effect.promise(() => browser.tabs.sendMessage<Message>(host, { _tag: 'Close', key: KEY })))), Effect.ignoreCause({ log: 'Warn' }), Effect.runFork),
+            ),
             Match.when({ _tag: 'Thumbnails', key: KEY }, ({ images }) =>
                 Queue.offerUnsafe(
                     acts,
-                    Effect.sync(() => draw(images)),
+                    Effect.sync(() =>
+                        tabOf.forEach(({ url = '' }, card) => {
+                            const image = images.get(url);
+                            write(card, image === undefined ? {} : { '.shot': { src: URL.createObjectURL(image) } });
+                        }),
+                    ),
                 ),
             ),
             Match.when({ _tag: 'Released', key: KEY }, () => Queue.offerUnsafe(acts, choose)),
