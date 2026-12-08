@@ -13,7 +13,6 @@ const ILLUSTRATOR = { url: pathToFileURL(`${FIXTURES}Applications/Adobe Illustra
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const declared = readIllustratorShortcuts(ILLUSTRATOR).pipe(Effect.provideService(PreferencesFolder, `${FIXTURES}Preferences`), Effect.provide(layer));
-const stated = (tool: string) => Effect.map(declared, ({ rows }) => rows.find(([key]) => key === tool)?.[1]);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -25,8 +24,8 @@ describe(readIllustratorShortcuts, () => {
         { tool: 'Adobe Toggle Drawing Mode', expected: { shortcut: { key: 'd', modifiers: ['shift'] } } },
         { tool: 'Adobe Direct Object Select Tool', expected: {} },
     ] as const)('states $tool from the preset its preferences name', ({ tool, expected }) =>
-        Effect.map(stated(tool), (held) => {
-            assert.deepStrictEqual(held, expected);
+        Effect.map(declared, ({ rows }) => {
+            assert.deepStrictEqual(new Map(rows).get(tool), expected);
         }),
     );
 

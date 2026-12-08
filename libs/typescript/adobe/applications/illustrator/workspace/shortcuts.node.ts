@@ -1,6 +1,7 @@
 import { Element } from '@rasm/macos-automation/element';
 import { Array, Effect, FileSystem, Match, Option, Path, Record, Schema, SchemaGetter, SchemaIssue } from 'effect';
-import { Dictionary, readPreferences } from '#/preferences/preferences.node';
+import { Dictionary } from '#/preferences/dictionary.node';
+import { readPreferences } from '#/preferences/preferences.node';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
