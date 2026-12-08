@@ -2,10 +2,6 @@ import { Schema } from 'effect';
 import { Html } from 'effect/ui/html';
 import { Messages } from '#/messages';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const undetermined = new Intl.Locale('und');
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const SkipLink = Html.component({
@@ -17,7 +13,7 @@ const SkipLink = Html.component({
 }).make({
     init: () => null,
     update: ($) => $.model,
-    view: (h) => h.a.attrs({ href: `#${encodeURIComponent(h.props.target)}`, 'data-skip-link': '' }).children(Messages.builtin(h.reads.locale ?? undetermined).skip),
+    view: (h) => h.a.attrs({ href: `#${encodeURIComponent(h.props.target)}`, 'data-skip-link': '' }).children(Messages.builtin(h.reads.locale).skip),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

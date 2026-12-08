@@ -25,10 +25,6 @@ type Entry = Pick<Spec<unknown, unknown, unknown>, 'kind'> & {
     readonly draw: (h: Html.H<(typeof Signal)['Type']>) => View.Child<(typeof Signal)['Type'], Requirements>;
 };
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const undetermined = new Intl.Locale('und');
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Labelled = { title: Schema.String, description: Schema.optionalKey(Schema.String) };
@@ -216,7 +212,7 @@ class Overlay extends Context.Service<
         init: () => Option.none(),
         update: ($, signal) => Signal.matchOrElse(signal, { Measured: ({ sideOffset }) => sideOffset }, (outcome) => $.run(Settle.make({ outcome }))),
         view: (h, sideOffset) => {
-            const { close } = Messages.builtin(h.reads.locale ?? undetermined);
+            const { close } = Messages.builtin(h.reads.locale);
             return ToastProvider(h, {
                 view: (toasts) =>
                     h.div

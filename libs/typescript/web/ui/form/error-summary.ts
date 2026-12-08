@@ -9,8 +9,6 @@ import { Messages } from '#/messages';
 
 const formatter = SchemaIssue.makeFormatterStandardSchemaV1();
 
-const undetermined = new Intl.Locale('und');
-
 const Root = Html.ref('ErrorSummary', 'div');
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -46,7 +44,7 @@ const ErrorSummary = Object.assign(
         },
         onPropsChange: ({ issue }) => (Option.isSome(issue) ? ErrorSummaryMessage.Shown() : undefined),
         view: (h) => {
-            const messages = Messages.builtin(h.reads.locale ?? undetermined);
+            const messages = Messages.builtin(h.reads.locale);
             return h.div
                 .ref(Root)
                 .attrs({ 'data-error-summary': '', role: 'alert', tabindex: '-1', hidden: Option.isNone(h.props.issue) ? '' : undefined })

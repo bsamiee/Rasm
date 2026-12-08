@@ -3,10 +3,6 @@ import { Html } from 'effect/ui/html';
 import { AvatarProps, Avatar as KitAvatar } from 'effect/ui/kit';
 import { Messages } from '#/messages';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const undetermined = new Intl.Locale('und');
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Avatar = Html.component({
@@ -20,7 +16,7 @@ const Avatar = Html.component({
     update: ($) => $.model,
     view: (h) => {
         const { name } = h.props;
-        const locale = h.reads.locale ?? undetermined;
+        const { locale } = h.reads;
         const graphemes = new Intl.Segmenter(locale, { granularity: 'grapheme' });
         const leads = Iterator.from(new Intl.Segmenter(locale, { granularity: 'word' }).segment(name))
             .filter(({ isWordLike }) => isWordLike === true)

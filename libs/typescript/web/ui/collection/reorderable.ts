@@ -6,8 +6,6 @@ import { Messages } from '#/messages';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const undetermined = new Intl.Locale('und');
-
 const Position = Schema.NumberFromString.check(Schema.isInt());
 
 const roles = {
@@ -72,8 +70,7 @@ const of = <A, I>({ item, key, label }: { readonly item: Schema.Codec<A, I>; rea
             Picked: ($) => $.evolve({ moved: Option.none() }),
         },
         parts: (p, model) => {
-            const locale = p.reads.locale ?? undetermined;
-            const messages = Messages.builtin(locale);
+            const messages = Messages.builtin(p.reads.locale);
             const { items, orientation = 'vertical' } = p.props;
             const role = roles[p.props.role];
             const marked = new Set(model.selected);
@@ -110,7 +107,7 @@ const of = <A, I>({ item, key, label }: { readonly item: Schema.Codec<A, I>; rea
                             const at = Option.getOrElse(start, () => 0) + steps[toward];
                             const unchanged = unavailable || sameOrder(place(items, marked, at).map(key), items.map(key));
                             return builder
-                                .attrs({ type: 'button', 'aria-label': messages[arrows[orientation][locale.getTextInfo().direction ?? 'ltr'][toward]], 'aria-disabled': unchanged ? 'true' : undefined, 'data-disabled': unchanged ? '' : undefined })
+                                .attrs({ type: 'button', 'aria-label': messages[arrows[orientation][p.reads.locale?.getTextInfo().direction ?? 'ltr'][toward]], 'aria-disabled': unchanged ? 'true' : undefined, 'data-disabled': unchanged ? '' : undefined })
                                 .on('click', () => (unchanged ? undefined : Message.Moved({ at })));
                         }),
                         moveTo: p.part('select', (builder) =>

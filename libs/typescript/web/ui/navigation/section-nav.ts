@@ -4,10 +4,6 @@ import { Html } from 'effect/ui/html';
 import { NavigationLinks, NavigationLinksProps } from 'effect/ui/kit';
 import { Messages } from '#/messages';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const undetermined = new Intl.Locale('und');
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Pixels = Schema.TemplateLiteralParser([Schema.Finite, 'px']);
@@ -94,7 +90,7 @@ const SectionNav = Html.component({
             view: (links) =>
                 links
                     .root(h.nav)
-                    .attrs({ 'aria-label': Messages.builtin(h.reads.locale ?? undetermined).sections, 'data-section-nav': '' })
+                    .attrs({ 'aria-label': Messages.builtin(h.reads.locale).sections, 'data-section-nav': '' })
                     .onMount(Spy({ ids: Array.map(sections, Struct.get('id')), requested }))
                     .children(
                         links

@@ -7,8 +7,6 @@ import { Messages } from '#/messages';
 
 const slide = 'data-carousel-slide';
 
-const undetermined = new Intl.Locale('und');
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Message = UiSchema.TaggedEnum({ Settled: { index: Schema.Int }, Requested: { index: Schema.Int } });
@@ -77,7 +75,7 @@ const Carousel = Html.component({
     },
     parts: (p, model) => {
         const { count, selected } = p.props;
-        const messages = Messages.builtin(p.reads.locale ?? undetermined);
+        const messages = Messages.builtin(p.reads.locale);
         const step = (label: string, by: 1 | -1) =>
             p.part('button', (b) =>
                 b.attrs({ type: 'button', 'aria-label': label, 'aria-controls': p.id('viewport') }).on('click', () => {

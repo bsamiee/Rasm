@@ -4,10 +4,6 @@ import { Html } from 'effect/ui/html';
 import { DialogDismissReason, DialogProps, Dialog as KitDialog } from 'effect/ui/kit';
 import { Messages } from '#/messages';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const undetermined = new Intl.Locale('und');
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Events = UiSchema.TaggedEnum({ RequestedClose: { reason: DialogDismissReason }, Settled: { open: Schema.Boolean } });
@@ -45,7 +41,7 @@ const Dialog = Html.component({
                                 .children(
                                     dialog
                                         .popup(h.div.attr('data-overlay-popup', ''))
-                                        .children(dialog.title(h.h2).children(title), description === undefined ? undefined : dialog.description(h.p).children(description), h.slots.body, dialog.close(h.button.attr('data-overlay-close', '')).children(Messages.builtin(h.reads.locale ?? undetermined).close)),
+                                        .children(dialog.title(h.h2).children(title), description === undefined ? undefined : dialog.description(h.p).children(description), h.slots.body, dialog.close(h.button.attr('data-overlay-close', '')).children(Messages.builtin(h.reads.locale).close)),
                                 ),
                         ),
                 ),

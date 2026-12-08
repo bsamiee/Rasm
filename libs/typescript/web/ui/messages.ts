@@ -37,11 +37,11 @@ const Locale = Schema.instanceOf(Intl.Locale, {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-function make<const Table extends Record.ReadonlyRecord<string, Message>>(source: string, row: Table, translations: Record.ReadonlyRecord<string, Shape<NoInfer<Table>>>): (locale: Intl.Locale) => Messages<Table>;
-function make(source: string, row: Record.ReadonlyRecord<string, Message>, translations: Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, Message>>): (locale: Intl.Locale) => Record.ReadonlyRecord<string, string | ((values: Record.ReadonlyRecord<string, Value>) => string) | ((count: number) => string)> {
+function make<const Table extends Record.ReadonlyRecord<string, Message>>(source: string, row: Table, translations: Record.ReadonlyRecord<string, Shape<NoInfer<Table>>>): (locale?: Intl.Locale) => Messages<Table>;
+function make(source: string, row: Record.ReadonlyRecord<string, Message>, translations: Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, Message>>): (locale?: Intl.Locale) => Record.ReadonlyRecord<string, string | ((values: Record.ReadonlyRecord<string, Value>) => string) | ((count: number) => string)> {
     const fallback = { locale: new Intl.Locale(source), row };
     const rows = Record.mapKeys(translations, (tag) => new Intl.Locale(tag).baseName);
-    return Function.memoize((locale: Intl.Locale) => {
+    const resolve = Function.memoize((locale: Intl.Locale) => {
         const matched = pipe(
             [locale.baseName, locale.maximize().baseName],
             Array.flatMap((tag) => {
@@ -73,6 +73,7 @@ function make(source: string, row: Record.ReadonlyRecord<string, Message>, trans
             ),
         );
     });
+    return (locale = fallback.locale) => resolve(locale);
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
