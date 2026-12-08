@@ -51,7 +51,7 @@ const eligible = (justification: Justification, { places }: Pick<Elongation, 'pl
         shaped,
         () =>
             new Map(
-                ShapedText.of(face, { ...run, flags: Array.union(run.flags, ['PRODUCE_SAFE_TO_INSERT_TATWEEL' as const]) }, settings)
+                ShapedText.of(face, { ...run, flags: Array.union(run.flags, ['PRODUCE_SAFE_TO_INSERT_TATWEEL' as const]) }, settings.character())
                     .glyphs.filter(({ flags }) => flags.includes('SAFE_TO_INSERT_TATWEEL'))
                     .map(({ cluster }) => [cluster, true] as const),
             ),
@@ -79,8 +79,8 @@ const eligible = (justification: Justification, { places }: Pick<Elongation, 'pl
                 !(
                     alternated.has(place.cluster) ||
                     safe.getOrInsertComputed(place.cluster, () => {
-                        const base = ShapedText.of(face, { ...run, item: Option.some(place.word) }, settings).glyphs.map(Struct.omit(['flags']));
-                        const inserted = ShapedText.of(face, { ...lengthen(run, [place.cluster], 1).run, item: Option.some(Span.make({ start: place.word.start, end: place.word.end + 1 })) }, settings)
+                        const base = ShapedText.of(face, { ...run, item: Option.some(place.word) }, settings.character()).glyphs.map(Struct.omit(['flags']));
+                        const inserted = ShapedText.of(face, { ...lengthen(run, [place.cluster], 1).run, item: Option.some(Span.make({ start: place.word.start, end: place.word.end + 1 })) }, settings.character())
                             .glyphs.filter((glyph) => glyph.cluster !== place.cluster)
                             .map((glyph) => ({ ...Struct.omit(glyph, ['flags']), cluster: glyph.cluster > place.cluster ? glyph.cluster - 1 : glyph.cluster }));
                         return Equal.equals(base, inserted);
@@ -132,7 +132,7 @@ const elongate = (justification: Justification, elongation: Elongation, { cluste
     );
     return Option.all([nuqtaWidth(justification.face), tatweelAdvance(justification.face)]).pipe(
         Option.filter(() => Option.isNone(room) || Option.isSome(scaledRoom)),
-        Option.flatMap(([dot, extender]) => solve(elongation, { places: clusters.length, dot, extender }, elongation.fractional ? scaledRoom : Option.map(scaledRoom, (em) => em + globalThis.Number.EPSILON * (2 * justification.shaped.advance + Math.max(0, em))))),
+        Option.flatMap(([dot, extender]) => solve(elongation, { places: clusters.length, dot, extender }, elongation.fractional ? scaledRoom : Option.map(scaledRoom, (em) => em + globalThis.Number.EPSILON * (2 * justification.shaped.advance() + Math.max(0, em))))),
         Option.map(({ count, tatweels, scale }) => {
             const chosen = Array.sort(Array.take(clusters, count), Order.Number);
             const { shifted, run } = lengthen(justification.run, chosen, tatweels);
@@ -140,9 +140,9 @@ const elongate = (justification: Justification, elongation: Elongation, { cluste
                 run,
                 new Map([...justification.scales.entries().map(([cluster, ratio]) => [shifted(cluster, Number.isLessThanOrEqualTo), ratio] as const), ...Array.cartesian(chosen, Array.makeBy(tatweels, Function.identity)).map(([cluster, index]) => [shifted(cluster, Number.isLessThan) + index, scale] as const)]),
             );
-            return { elongated, gain: elongated.shaped.advance - justification.shaped.advance };
+            return { elongated, gain: elongated.shaped.advance() - justification.shaped.advance() };
         }),
-        Option.filter(({ elongated, gain }) => gain > 0 && !Option.exists(scaledRoom, (limit) => gain > limit + globalThis.Number.EPSILON * (justification.shaped.advance + elongated.shaped.advance))),
+        Option.filter(({ elongated, gain }) => gain > 0 && !Option.exists(scaledRoom, (limit) => gain > limit + globalThis.Number.EPSILON * (justification.shaped.advance() + elongated.shaped.advance()))),
         Option.match({ onNone: () => justification, onSome: ({ elongated, gain }) => elongated.gain('kashida', gain) }),
     );
 };

@@ -192,7 +192,7 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
     }
     shape(index: number, span: Span, level: number) {
         const run = Array.getUnsafe(this.runs, index);
-        return ShapedText.of(run.face, ShapedText.Run.make({ text: run.span.slice(this.text), item: Option.some(Span.make({ start: span.start - run.span.start, end: span.end - run.span.start })), direction: Option.some(Direction.ofLevel(level)) }), run.settings);
+        return ShapedText.of(run.face, ShapedText.Run.make({ text: run.span.slice(this.text), item: Option.some(Span.make({ start: span.start - run.span.start, end: span.end - run.span.start })), direction: Option.some(Direction.ofLevel(level)) }), run.settings.character());
     }
 }
 

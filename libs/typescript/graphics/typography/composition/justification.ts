@@ -133,7 +133,7 @@ class Justification extends Data.Class<
                           ] as const);
                 });
                 const added = { ...justification.added, word: measured.word - justification.base.word, letter: measured.letter, glyph: measured.glyph - justification.base.glyph };
-                return { shaped: ShapedText.make({ text: shaped.text, glyphs, missing: shaped.missing }), ratios: { word: divideOr(measured.word, justification.base.word, spacing.word.desired), letter: divideOr(slot, base.space, spacing.letter.desired), glyph: widening }, added };
+                return { shaped: ShapedText.make({ text: shaped.text, span: shaped.span, glyphs, missing: shaped.missing }), ratios: { word: divideOr(measured.word, justification.base.word, spacing.word.desired), letter: divideOr(slot, base.space, spacing.letter.desired), glyph: widening }, added };
             },
         );
         return {
@@ -143,15 +143,18 @@ class Justification extends Data.Class<
     };
 
     reshape(run: Item['run'], scales: ReadonlyMap<number, number> = this.scales, font: Font = this.face.font): Justification {
-        const raw = ShapedText.of({ font, em: this.face.em }, run, this.settings);
-        const shaped = scales.size === 0 ? raw : ShapedText.make({ text: raw.text, glyphs: raw.glyphs.map((glyph) => Option.match(Option.fromUndefinedOr(scales.get(glyph.cluster)), { onNone: () => glyph, onSome: (scale) => ({ ...rescaled(glyph, scale), xAdvance: glyph.xAdvance * scale }) })), missing: raw.missing });
+        const raw = ShapedText.of({ font, em: this.face.em }, run, this.settings.character());
+        const shaped =
+            scales.size === 0
+                ? raw
+                : ShapedText.make({ text: raw.text, span: raw.span, glyphs: raw.glyphs.map((glyph) => Option.match(Option.fromUndefinedOr(scales.get(glyph.cluster)), { onNone: () => glyph, onSome: (scale) => ({ ...rescaled(glyph, scale), xAdvance: glyph.xAdvance * scale }) })), missing: raw.missing });
         return new Justification({ ...this, run, scales, shaped, base: bases({ face: this.face, scriptFamily: this.scriptFamily, run }, shaped) });
     }
     applyFeature(feature: Feature, limit: number) {
         const next = this.reshape({ ...this.run, features: [...this.run.features, feature] });
         const [before, after] = [widthOf(this), widthOf(next)];
         const lineGain = after - before;
-        return Option.liftPredicate({ next, gain: next.shaped.advance - this.shaped.advance, lineGain }, () => lineGain > 0 && lineGain <= limit + globalThis.Number.EPSILON * (Math.abs(before) + Math.abs(after)));
+        return Option.liftPredicate({ next, gain: next.shaped.advance() - this.shaped.advance(), lineGain }, () => lineGain > 0 && lineGain <= limit + globalThis.Number.EPSILON * (Math.abs(before) + Math.abs(after)));
     }
     adjustSpacing(axis: keyof TextStyle['spacing'], amount: number) {
         return new Justification({ ...this, amounts: { ...this.amounts, [axis]: this.amounts[axis] + amount } });
@@ -194,7 +197,7 @@ const bases = ({ face, scriptFamily, run }: Pick<Item, 'face' | 'scriptFamily' |
 const widths = ({ base, settings: { spacing }, amounts }: Justification) => ({ word: base.word * spacing.word.desired + amounts.word, letter: base.slots.size * base.space * spacing.letter.desired + amounts.letter, glyph: base.glyph * spacing.glyph.desired + amounts.glyph });
 const widthOf = (justification: Justification) => {
     const { word, letter, glyph } = widths(justification);
-    return justification.shaped.advance + word - justification.base.word + letter + glyph - justification.base.glyph;
+    return justification.shaped.advance() + word - justification.base.word + letter + glyph - justification.base.glyph;
 };
 const lineWidth = (line: Array.NonEmptyReadonlyArray<Justification>) => Math.sumPrecise(line.map(widthOf));
 const prepare = (item: Item): Justification => {
@@ -208,7 +211,7 @@ const prepare = (item: Item): Justification => {
             ...item.run.features,
         ],
     };
-    const shaped = ShapedText.of(item.face, run, item.settings);
+    const shaped = ShapedText.of(item.face, run, item.settings.character());
     const justification = new Justification({ ...item, run, shaped, base: bases({ ...item, run }, shaped), scales: new Map(), added: Struct.Record(Mechanism.literals, 0), amounts: { word: 0, letter: 0, glyph: 0 } });
     return item.scriptFamily.pipe(scriptJustification, Option.match({ onNone: () => justification, onSome: (rule) => rule.prepare(justification) }));
 };

@@ -28,15 +28,15 @@ class Line extends Schema.Class<Line, { readonly brand: unique symbol }>('Line')
         const { text, direction, items } = itemize(runs);
         const alignment = Array.headNonEmpty(runs).settings.resolveLineAlignment({ last, single: Span.words(text).length <= 1 });
         const justified = Justification.justify(Array.map(items, Struct.get('item')), width, alignment === 'justified');
-        const slack = width - Math.sumPrecise(justified.runs.map(({ shaped }) => shaped.advance));
+        const slack = width - Math.sumPrecise(justified.runs.map(({ shaped }) => shaped.advance()));
         return Line.make({ runs: Array.zipWith(justified.runs, items, (run, { level }) => ({ ...run, level })), direction, offset: slack * Direction.toLeftFraction(direction, ALIGNMENT_OFFSET[alignment]), slack, addedWidths: justified.addedWidths });
     };
 
     get advance() {
-        return Math.sumPrecise(this.runs.map(({ shaped }) => shaped.advance));
+        return Math.sumPrecise(this.runs.map(({ shaped }) => shaped.advance()));
     }
     get extents() {
-        const [, boxes] = Array.mapAccum(BidiInfo.reorder(this.runs), this.offset, (left, { shaped }) => [left + shaped.advance, Option.map(shaped.extents, (box) => ({ ...box, minX: box.minX + left, maxX: box.maxX + left }))] as const);
+        const [, boxes] = Array.mapAccum(BidiInfo.reorder(this.runs), this.offset, (left, { shaped }) => [left + shaped.advance(), Option.map(shaped.extents(), (box) => ({ ...box, minX: box.minX + left, maxX: box.maxX + left }))] as const);
         return ShapedText.enclose(Array.getSomes(boxes));
     }
 }
@@ -45,7 +45,7 @@ class Line extends Schema.Class<Line, { readonly brand: unique symbol }>('Line')
 
 const itemize = (runs: Array.NonEmptyReadonlyArray<Styled>) => {
     const [, placed] = Array.mapAccum(runs, 0, (at, { face, run, settings }) => {
-        const formatted = ShapedText.formatDigits(run, settings);
+        const formatted = ShapedText.formatDigits(run, settings.character());
         const span = Option.getOrElse(formatted.item, () => Span.of(formatted.text));
         const line = Span.make({ start: at, end: at + span.length });
         const resolved = Option.isSome(settings.numberingSystem) ? TextStyle.make({ ...settings, numberingSystem: Option.none() }) : settings;

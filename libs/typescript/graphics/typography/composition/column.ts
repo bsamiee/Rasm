@@ -10,8 +10,8 @@ class Column extends Schema.Class<Column, { readonly brand: unique symbol }>('Co
             const [last, placed] = Array.mapAccum(
                 lines,
                 Option.map(above, (edge) => ({ ...edge, space: edge.space + settings.leading.before })),
-                (previous, { extents }) => {
-                    const [ascent, descent] = Option.match(extents, { onNone: () => [0, 0] as const, onSome: ({ maxY, minY }) => [maxY, -minY] as const });
+                (previous, line) => {
+                    const [ascent, descent] = Option.match(line.extents(), { onNone: () => [0, 0] as const, onSome: ({ maxY, minY }) => [maxY, -minY] as const });
                     const baseline = Option.match(previous, { onNone: () => ascent, onSome: (edge) => edge.baseline + edge.space + settings.computeLineHeight(1, { descent: edge.descent, ascent }) });
                     return [Option.some({ baseline, descent, space: 0 }), baseline] as const;
                 },

@@ -91,8 +91,11 @@ class TextStyle extends Schema.Class<TextStyle, { readonly brand: unique symbol 
             }),
         }).pipe(Effect.mapError((issue) => new Schema.SchemaError(issue)));
 
+    character() {
+        return CharacterStyle.make({ features: this.features, marks: this.marks, numberingSystem: this.numberingSystem });
+    }
     formatDigits(text: string) {
-        return CharacterStyle.make({ numberingSystem: this.numberingSystem }).formatDigits(text);
+        return this.character().formatDigits(text);
     }
     resolveLineAlignment(line: { readonly last: boolean; readonly single: boolean }) {
         return Alignment.match(this.alignment, {
