@@ -1,5 +1,5 @@
 import type { ColorSpace } from 'colorjs.io/fn';
-import { Array, Formatter, Option, Result, Schema } from 'effect';
+import { Array, Data, Formatter, Match, Option, Result, Schema } from 'effect';
 import jsColorEngine from 'jscolorengine';
 import { Color } from '#/color';
 import { ColorError } from '#/errors';
@@ -9,6 +9,14 @@ import type { IccProfile } from '#/icc/profile';
 
 type Build = (dataFormat: keyof typeof PATHS) => Result.Result<jsColorEngine.Transform, ColorError>;
 type Spaces = { readonly input: Option.Option<ColorSpace>; readonly output: Option.Option<ColorSpace> };
+
+type Alpha = Data.TaggedEnum<{
+    None: object;
+    Added: object;
+    Straight: object;
+    Premultiplied: object;
+    Flattened: Pick<jsColorEngine.FlattenOptions, 'background' | 'premultiplied'>;
+}>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -47,6 +55,8 @@ class IccTransform implements Disposable {
     }
 
     // --- [CONSTRUCTORS]
+
+    static readonly Alpha = Data.taggedEnum<Alpha>();
 
     static readonly #of = (build: Build, spaces: Spaces, buildLut?: boolean) =>
         Result.flatMap(build('device'), (device) => {
@@ -100,9 +110,32 @@ class IccTransform implements Disposable {
         );
     }
 
-    convertBuffer(pixels: Uint8Array | Uint8ClampedArray | Uint16Array, { inputHasAlpha, outputHasAlpha, preserveAlpha }: { readonly inputHasAlpha?: boolean; readonly outputHasAlpha?: boolean; readonly preserveAlpha?: boolean } = {}) {
-        return Result.flatMap(this.#luts.getOrInsertComputed(pixels instanceof Uint16Array ? 'int16' : 'int8', this.#build), (lut) =>
-            Result.try({ try: () => lut.array<Uint8ClampedArray | Uint16Array>(pixels, inputHasAlpha, outputHasAlpha, preserveAlpha), catch: ColorError.of({ _tag: 'Transform' }, 'convertBuffer') }),
+    convertBuffer(pixels: Uint8Array | Uint8ClampedArray | Uint16Array, alpha: Alpha = IccTransform.Alpha.None()) {
+        const count = pixels.length / 4;
+        return Result.liftPredicate(
+            alpha,
+            (mode) =>
+                Match.value(mode).pipe(
+                    Match.tag('Premultiplied', () => this.inputChannels === 3 && this.outputChannels === 3),
+                    Match.tag('Flattened', () => this.inputChannels === 3),
+                    Match.orElse(() => true),
+                ),
+            () => ColorError.of({ _tag: 'Range', expected: 3, received: this.inputChannels === 3 ? this.outputChannels : this.inputChannels }, 'convertBuffer')(),
+        ).pipe(
+            Result.flatMap(() => this.#luts.getOrInsertComputed(pixels instanceof Uint16Array ? 'int16' : 'int8', this.#build)),
+            Result.flatMap((lut) =>
+                Result.try({
+                    try: () =>
+                        IccTransform.Alpha.$match(alpha, {
+                            None: () => lut.array<Uint8ClampedArray | Uint16Array>(pixels),
+                            Added: () => lut.array<Uint8ClampedArray | Uint16Array>(pixels, undefined, true),
+                            Straight: () => lut.array<Uint8ClampedArray | Uint16Array>(pixels, true, true),
+                            Premultiplied: () => jsColorEngine.alpha.premultiply(lut.array<Uint8ClampedArray | Uint16Array>(jsColorEngine.alpha.unpremultiply(pixels, count), true, true), count),
+                            Flattened: (flattening) => lut.array<Uint8ClampedArray | Uint16Array>(jsColorEngine.alpha.flatten(pixels, count, flattening)),
+                        }),
+                    catch: ColorError.of({ _tag: 'Transform' }, 'convertBuffer'),
+                }),
+            ),
         );
     }
 

@@ -289,7 +289,7 @@ describe('@rasm/color', () => {
             assert.closeTo(converted[2] ?? Number.NaN, 0, 0.01, 'ICC P3->sRGB B');
 
             const rgbaInput = new Uint8Array([234, 51, 35, 180]);
-            const rgbaOutput = yield* Effect.fromResult(p3ToSrgb.convertBuffer(rgbaInput, { inputHasAlpha: true, outputHasAlpha: true, preserveAlpha: true }));
+            const rgbaOutput = yield* Effect.fromResult(p3ToSrgb.convertBuffer(rgbaInput, IccTransform.Alpha.Straight()));
             assert.strictEqual(rgbaOutput.length, 4);
             assert.isAtLeast(rgbaOutput[0] ?? 0, 250);
             assert.isAtMost(rgbaOutput[1] ?? 255, 8);
