@@ -2,7 +2,7 @@ import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { createRequire, isBuiltin } from 'node:module';
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import { env } from 'node:process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
     AggregateCreateNodesError,
     type CreateDependencies,
@@ -169,7 +169,7 @@ const resolveImports = (files: readonly string[], follow: (at: string) => boolea
         .map(([specifier, file]) =>
             isBuiltin(specifier) || (!/^(?:[.#/]|file:)/u.test(specifier) && !Option.exists(Option.fromUndefinedOr(paths.findManifest(specifier, file)), (manifest) => follow(manifest) || follow(UndefinedOr.liftThrowable((at: string) => realpathSync(at))(manifest) ?? manifest)))
                 ? Result.fail(undefined)
-                : Result.try({ try: () => createRequire(file).resolve(specifier), catch: () => paths.findManifest(specifier, file) }),
+                : Result.try({ try: () => createRequire(file).resolve(specifier), catch: () => paths.findManifest(specifier.startsWith('#') ? pathToFileURL(file) : specifier, file) }),
         );
     const [modules, unresolved] = Array.partition(resolutions, (entry) => entry);
     const next = Array.dedupe(modules).filter((at) => isAbsolute(at) && follow(at) && !seen.has(at));
