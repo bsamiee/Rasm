@@ -132,7 +132,7 @@ const plugin = createPlugin({
                                         ],
                                     },
                                 },
-                                sources: [escapeGlob(file), ...[Listing.file, 'package.json', 'project.json'].map((name) => escapeGlob(posix.join(root, name))), ...Array.fromNullishOr(packageName).map(() => '**/package.json')],
+                                sources: [escapeGlob(file), escapeGlob(posix.join(root, Listing.file)), ...Array.fromNullishOr(packageName).map(() => '**/package.json')],
                             };
                         },
                     }),

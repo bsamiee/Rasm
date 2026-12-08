@@ -128,7 +128,7 @@ const plugin = createPlugin({
                                   ...(cache !== undefined && { clean: { cachePatterns: [Glob.escape(cache)], metadata: { description: `Under configuration cache, removes Vite cacheDir ${cache}` } } }),
                               },
                           },
-                          sources: Array.dedupe([...resolved.loaded, ...configInput.tsconfigs, ...Option.toArray(contained(resolved.page)), posix.join(root, 'package.json'), posix.join(root, 'project.json'), ...Option.toArray(ownerRelative)]).map(escapeGlob),
+                          sources: Array.dedupe([...resolved.loaded, ...configInput.tsconfigs, ...Option.toArray(contained(resolved.page)), ...Option.toArray(ownerRelative)]).map(escapeGlob),
                           installed: Array.dedupe([...installed, ...resolved.env.files, ...(owner !== undefined && Option.isNone(ownerRelative) ? [owner] : [])]),
                           environment: ['NODE_ENV', ...resolved.env.prefixes.map((prefix) => `${prefix}*`)],
                       };

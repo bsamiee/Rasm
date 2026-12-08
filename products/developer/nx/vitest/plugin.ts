@@ -225,10 +225,9 @@ const plugin = createPlugin({
                                   sources: Array.dedupe([
                                       ...baseSources,
                                       ...evaluatedSuites.flatMap(Struct.get('tsconfigs')).map(escapeGlob),
-                                      'pnpm-workspace.yaml',
-                                      'lerna.json',
+                                      ...paths.WORKSPACE_MANIFESTS,
                                       ...(suite.listed ? buildPackageJsonPatterns(workspaceRoot, (at) => readJsonFile<PackageJson>(join(workspaceRoot, at))).positive : []),
-                                      ...['.', folder, ...projects.flatMap(Struct.get('folders'))].flatMap((at) => [escapeGlob(posix.join(at, 'package.json')), escapeGlob(posix.join(at, 'project.json'))]),
+                                      ...[...paths.ancestors(file), ...projects.flatMap(Struct.get('folders'))].flatMap((at) => [escapeGlob(posix.join(at, 'package.json')), escapeGlob(posix.join(at, 'project.json'))]),
                                   ]),
                                   listings: Array.dedupe(prepared.flatMap(({ benches }) => benches.flatMap(Struct.get('positive')))),
                                   environment: ['NODE_ENV'],
