@@ -53,7 +53,7 @@ class Ruby extends Data.Class<{ readonly bases: Array.NonEmptyReadonlyArray<Para
         const direction = Array.headNonEmpty(bases).bidi.base();
         const count = Math.max(bases.length, ...levels.map(({ annotations }) => annotations.length));
         const order = Array.makeBy(count, Function.identity);
-        const [visual] = Direction.toVisual(direction, order, Array.reverse(order));
+        const visual = Direction.reorder(direction, order);
         const based = Array.makeBy(count, (column) => Option.map(Array.get(bases, column), laid));
         const interlinear = levels
             .filter((level) => level.position !== 'inter-character')
