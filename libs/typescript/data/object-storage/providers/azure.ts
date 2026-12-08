@@ -1,6 +1,7 @@
 import { Buffer } from 'node:buffer';
 import { Readable } from 'node:stream';
 import { BlobSASPermissions, BlobServiceClient, type ContainerClient, isRestError, StorageOAuthScopes, type StoragePipelineOptions, StorageSharedKeyCredential } from '@azure/storage-blob';
+import { toReadable } from '@effect/platform-node/NodeStream';
 import { ByteSize, Config, DateTime, Duration, Effect, Layer, Option, Predicate, type Record, Redacted, Stream, Struct, UndefinedOr } from 'effect';
 import { type AzureBlobDownloadResponse, azureStore } from 'partial-content/azure';
 import { StorageError } from '#/errors';
@@ -47,6 +48,11 @@ const blobInfo = (
 });
 const makeBackend = Effect.fnUntraced(function* (config: AzureConfig) {
     const containerClient = 'containerClient' in config ? config.containerClient : yield* Effect.try({ try: () => BlobServiceClient.fromConnectionString(Redacted.value(config.connectionString), config.options).getContainerClient(config.container), catch: fail('endpoint') });
+    const head = (key: string) =>
+        Effect.tryPromise({ try: (abortSignal: AbortSignal) => containerClient.getBlobClient(key).getProperties({ abortSignal }), catch: fail('head', key) }).pipe(
+            Effect.map((properties) => Option.some(blobInfo(key, properties))),
+            Effect.catchReason('StorageError', 'NotFound', () => Effect.succeedNone),
+        );
     return yield* ObjectStorage.make({
         objects: azureStore({
             containerClient: {
@@ -72,11 +78,7 @@ const makeBackend = Effect.fnUntraced(function* (config: AzureConfig) {
             },
             reservedPrefix: '',
         }),
-        head: (key) =>
-            Effect.tryPromise({ try: (abortSignal: AbortSignal) => containerClient.getBlobClient(key).getProperties({ abortSignal }), catch: fail('head', key) }).pipe(
-                Effect.map((properties) => Option.some(blobInfo(key, properties))),
-                Effect.catchReason('StorageError', 'NotFound', () => Effect.succeedNone),
-            ),
+        head,
         get: (key, { range, ifMatch }) =>
             Effect.tryPromise({
                 try: (abortSignal) =>
@@ -99,10 +101,11 @@ const makeBackend = Effect.fnUntraced(function* (config: AzureConfig) {
                     }),
                 })),
             ),
-        put: (key, bytes, options) =>
-            Effect.tryPromise({
+        put: Effect.fnUntraced(function* (key, stream, options) {
+            const readable = yield* toReadable(stream).pipe(Effect.acquireDisposable);
+            yield* Effect.tryPromise({
                 try: (abortSignal) =>
-                    containerClient.getBlockBlobClient(key).uploadData(bytes, {
+                    containerClient.getBlockBlobClient(key).uploadStream(readable, undefined, undefined, {
                         blobHTTPHeaders: {
                             ...UndefinedOr.map(options.contentType, (blobContentType) => ({ blobContentType })),
                             ...UndefinedOr.map(options.contentEncoding, (blobContentEncoding) => ({ blobContentEncoding })),
@@ -113,7 +116,9 @@ const makeBackend = Effect.fnUntraced(function* (config: AzureConfig) {
                         abortSignal,
                     }),
                 catch: fail('put', key),
-            }).pipe(Effect.map((uploaded) => blobInfo(key, { ...options, ...uploaded, contentLength: bytes.byteLength }))),
+            });
+            return yield* head(key).pipe(Effect.flatMap(Effect.fromOption(StorageError.of({ _tag: 'Unavailable' }, 'put', key))));
+        }, Effect.scoped),
         delete: (key) => Effect.tryPromise({ try: (abortSignal) => containerClient.getBlobClient(key).deleteIfExists({ abortSignal }), catch: fail('delete', key) }),
         copy: Effect.fnUntraced(function* (sourceKey, destinationKey, options) {
             const source = containerClient.getBlobClient(sourceKey);

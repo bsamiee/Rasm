@@ -22,7 +22,8 @@ const Memory = {
                         const { info, range } = yield* ObjectStorage.resolveRead(entry.info, options);
                         return { info, stream: Stream.sync(() => Option.match(range, { onNone: () => new Uint8Array(entry.body), onSome: ({ start, end }) => entry.body.slice(start, end + 1) })) };
                     }),
-                    put: Effect.fnUntraced(function* (key, bytes, options) {
+                    put: Effect.fnUntraced(function* (key, stream, options) {
+                        const bytes = yield* Stream.mkUint8Array(stream);
                         const [hash, lastModified] = yield* Effect.all([digester.digest(Digest.sha256, bytes), DateTime.now]);
                         yield* Effect.when(StorageError.of({ _tag: 'PreconditionFailed' }, 'put', key)(), Effect.succeed(ObjectStorage.preconditionFails(Option.map(Record.get(objects, key), Struct.get('info')), options)));
                         const digest = Base64.encode(hash);

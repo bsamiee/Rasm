@@ -51,7 +51,7 @@ const makeBackend = Effect.fnUntraced(function* ({ root }: DirectoryConfig) {
             Effect.map(({ contentLength, etag, lastModified }) => Option.some({ key, size: ByteSize.bytes(contentLength), contentType: Option.getOrUndefined(Mime.getType(key)), etag, lastModified: Option.fromUndefinedOr(lastModified).pipe(Option.flatMap(DateTime.make), Option.getOrUndefined) })),
             Effect.catchReason('StorageError', 'NotFound', () => Effect.succeedNone),
         );
-    const store = Effect.fnUntraced(function* (target: string, { ifNoneMatch }: { readonly ifNoneMatch?: '*' | undefined }, fill: (temporary: string) => Effect.Effect<void, PlatformError.PlatformError>) {
+    const store = Effect.fnUntraced(function* (target: string, { ifNoneMatch }: { readonly ifNoneMatch?: '*' | undefined }, fill: (temporary: string) => Effect.Effect<void, PlatformError.PlatformError | StorageError>) {
         const folder = path.dirname(target);
         yield* fs.makeDirectory(folder, { recursive: true }).pipe(Effect.catchReason('PlatformError', 'AlreadyExists', () => Effect.void));
         const temporary = yield* fs.makeTempFileScoped({ directory: folder, prefix: TEMPORARY });
@@ -82,10 +82,10 @@ const makeBackend = Effect.fnUntraced(function* ({ root }: DirectoryConfig) {
             const { info, range } = yield* ObjectStorage.resolveRead(found, options);
             return { info, stream: fs.stream(target, { offset: range.pipe(Option.map(Struct.get('start')), Option.getOrUndefined), bytesToRead: range.pipe(Option.as(info.size), Option.getOrUndefined) }).pipe(Stream.mapError(fail('get', key))) };
         }),
-        put: Effect.fnUntraced(function* (key, bytes, options) {
+        put: Effect.fnUntraced(function* (key, stream, options) {
             const target = yield* resolveKey(key, 'put');
             yield* Effect.when(StorageError.of({ _tag: 'PreconditionFailed' }, 'put', key)(), describe(key, 'put').pipe(Effect.map((current) => ObjectStorage.preconditionFails(current, options))));
-            yield* store(target, options, (temporary) => fs.writeFile(temporary, bytes)).pipe(Effect.mapError(fail('put', key)));
+            yield* store(target, options, (temporary) => Stream.run(stream, fs.sink(temporary))).pipe(Effect.catchTag('PlatformError', fail('put', key)));
             return yield* describe(key, 'put').pipe(Effect.flatMap(Effect.fromOption(StorageError.of({ _tag: 'Unavailable' }, 'put', key))));
         }),
         delete: Effect.fnUntraced(function* (key) {
@@ -101,7 +101,7 @@ const makeBackend = Effect.fnUntraced(function* ({ root }: DirectoryConfig) {
         copy: Effect.fnUntraced(function* (sourceKey, destinationKey, options) {
             const [source, destination] = yield* Effect.all([resolveKey(sourceKey, 'copy'), resolveKey(destinationKey, 'copy')]);
             yield* describe(sourceKey, 'copy').pipe(Effect.flatMap(Effect.fromOption(StorageError.of({ _tag: 'NotFound' }, 'copy', sourceKey))));
-            yield* store(destination, options, (temporary) => fs.copyFile(source, temporary)).pipe(Effect.mapError(fail('copy', destinationKey)));
+            yield* store(destination, options, (temporary) => fs.copyFile(source, temporary)).pipe(Effect.catchTag('PlatformError', fail('copy', destinationKey)));
         }),
         list: (options) =>
             walk([]).pipe(

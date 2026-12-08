@@ -9,14 +9,14 @@ import {
     HeadObjectCommand,
     type HeadObjectOutput,
     paginateListObjectsV2,
-    PutObjectCommand,
     S3Client,
     type S3ClientResolvedConfig,
     S3ServiceException,
     type ServiceInputTypes,
     type ServiceOutputTypes,
 } from '@aws-sdk/client-s3';
-import { Array, ByteSize, Config, DateTime, Effect, Layer, Option, Predicate, Redacted, Stream, Struct, UndefinedOr } from 'effect';
+import { Upload } from '@aws-sdk/lib-storage';
+import { Array, ByteSize, Config, Context, DateTime, Effect, Function, Layer, Option, Predicate, Redacted, Stream, Struct, UndefinedOr } from 'effect';
 import { isSha256Base64 } from 'partial-content';
 import { s3Store } from 'partial-content/s3';
 import { StorageError } from '#/errors';
@@ -91,14 +91,15 @@ const makeBackend = Effect.fnUntraced(function* ({ bucket, forcePathStyle = true
     );
     const send = <Input extends ServiceInputTypes, Output extends ServiceOutputTypes>(operation: StorageError['operation'], command: $Command<Input, Output, S3ClientResolvedConfig, ServiceInputTypes, ServiceOutputTypes>, key?: string) =>
         Effect.tryPromise({ try: (abortSignal) => client.send(command, { abortSignal }), catch: fail(operation, key) });
+    const head = (key: string) =>
+        send('head', new HeadObjectCommand({ Bucket: bucket, Key: key, ChecksumMode: 'ENABLED' }), key).pipe(
+            Effect.map((result) => Option.some(objectInfo(key, result))),
+            Effect.catchReason('StorageError', 'NotFound', () => Effect.succeedNone),
+        );
     return yield* ObjectStorage.make({
         objects: s3Store({ client, bucket, reservedPrefix: '' }),
         ...ObjectStorage.sigV4(bucket, config),
-        head: (key) =>
-            send('head', new HeadObjectCommand({ Bucket: bucket, Key: key, ChecksumMode: 'ENABLED' }), key).pipe(
-                Effect.map((result) => Option.some(objectInfo(key, result))),
-                Effect.catchReason('StorageError', 'NotFound', () => Effect.succeedNone),
-            ),
+        head,
         get: Effect.fnUntraced(function* (key, { range, ifMatch }) {
             const result = yield* send('get', new GetObjectCommand({ Bucket: bucket, Key: key, ChecksumMode: 'ENABLED', Range: UndefinedOr.map(range, ({ start, end }) => `bytes=${start}-${end ?? ''}`), IfMatch: ifMatch }), key);
             yield* Effect.when(StorageError.of({ _tag: 'Unavailable' }, 'get', key)(), Effect.succeed(result.Body === undefined && (result.ContentLength ?? 0) > 0));
@@ -110,10 +111,27 @@ const makeBackend = Effect.fnUntraced(function* ({ bucket, forcePathStyle = true
                 }),
             };
         }),
-        put: (key, bytes, options) =>
-            send('put', new PutObjectCommand({ Bucket: bucket, Key: key, Body: bytes, ContentType: options.contentType, ContentEncoding: options.contentEncoding, CacheControl: options.cacheControl, IfNoneMatch: options.ifNoneMatch, IfMatch: options.ifMatch, Metadata: options.metadata }), key).pipe(
-                Effect.map(({ ETag, ChecksumSHA256 }) => objectInfo(key, { ContentLength: bytes.byteLength, ContentType: options.contentType, ETag, ContentEncoding: options.contentEncoding, ChecksumSHA256, Metadata: options.metadata })),
-            ),
+        put: (key, stream, options) =>
+            Effect.tryPromise({
+                try: (signal) =>
+                    new Upload({
+                        client,
+                        params: {
+                            Bucket: bucket,
+                            Key: key,
+                            Body: Stream.toReadableStreamWith(stream, Context.empty(), { signal }),
+                            ContentLength: UndefinedOr.map(options.size, ByteSize.toNumberUnsafe),
+                            ContentType: options.contentType,
+                            ContentEncoding: options.contentEncoding,
+                            CacheControl: options.cacheControl,
+                            IfNoneMatch: options.ifNoneMatch,
+                            IfMatch: options.ifMatch,
+                            Metadata: options.metadata,
+                        },
+                        abortController: { signal, abort: Function.constVoid },
+                    }).done(),
+                catch: fail('put', key),
+            }).pipe(Effect.andThen(head(key)), Effect.flatMap(Effect.fromOption(StorageError.of({ _tag: 'Unavailable' }, 'put', key)))),
         delete: (key) => send('delete', new DeleteObjectCommand({ Bucket: bucket, Key: key }), key),
         deleteMany: (keys) =>
             Effect.forEach(

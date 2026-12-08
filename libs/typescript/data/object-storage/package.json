@@ -51,15 +51,19 @@
     },
     "devDependencies": {
         "@aws-sdk/client-s3": "catalog:",
+        "@aws-sdk/lib-storage": "catalog:",
         "@azure/storage-blob": "catalog:",
         "@cloudflare/workers-types": "catalog:",
+        "@effect/platform-node": "catalog:",
         "@google-cloud/storage": "catalog:",
         "@types/node": "catalog:",
         "effect": "catalog:"
     },
     "peerDependencies": {
         "@aws-sdk/client-s3": "catalog:peers",
+        "@aws-sdk/lib-storage": "catalog:peers",
         "@azure/storage-blob": "catalog:peers",
+        "@effect/platform-node": "catalog:peers",
         "@google-cloud/storage": "catalog:peers",
         "effect": "catalog:peers"
     },
@@ -67,7 +71,13 @@
         "@aws-sdk/client-s3": {
             "optional": true
         },
+        "@aws-sdk/lib-storage": {
+            "optional": true
+        },
         "@azure/storage-blob": {
+            "optional": true
+        },
+        "@effect/platform-node": {
             "optional": true
         },
         "@google-cloud/storage": {

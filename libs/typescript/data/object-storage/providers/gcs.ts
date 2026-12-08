@@ -1,3 +1,4 @@
+import { fromWritable } from '@effect/platform-node/NodeSink';
 import { type FileMetadata, GaxiosError, Storage, type StorageOptions } from '@google-cloud/storage';
 import { ByteSize, Config, DateTime, Effect, Layer, Option, Predicate, Record, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import { gcsStore } from 'partial-content/gcs';
@@ -70,7 +71,7 @@ const makeBackend = Effect.fnUntraced(function* (config: GcsConfig) {
                 }),
             };
         }),
-        put: Effect.fnUntraced(function* (key, bytes, options) {
+        put: Effect.fnUntraced(function* (key, stream, options) {
             const file = bucket.file(key);
             const current = yield* Effect.tryPromise({ try: () => file.getMetadata(), catch: fail('put', key) }).pipe(
                 Effect.when(Effect.succeed(options.ifMatch !== undefined)),
@@ -78,22 +79,25 @@ const makeBackend = Effect.fnUntraced(function* (config: GcsConfig) {
                 Effect.catchReason('StorageError', 'NotFound', () => Effect.succeedNone),
             );
             yield* Effect.when(StorageError.of({ _tag: 'PreconditionFailed' }, 'put', key)(), Effect.succeed(ObjectStorage.preconditionFails(current, options)));
-            yield* Effect.tryPromise({
-                try: () =>
-                    file.save(bytes, {
-                        preconditionOpts: Option.match(current, {
-                            onNone: () => ({ ...UndefinedOr.map(options.ifNoneMatch, () => ({ ifGenerationMatch: 0 })) }),
-                            onSome: (held) => Struct.renameKeys(Struct.pick(held, ['generation', 'metageneration']), { generation: 'ifGenerationMatch', metageneration: 'ifMetagenerationMatch' }),
+            yield* Stream.run(
+                stream,
+                fromWritable({
+                    evaluate: () =>
+                        file.createWriteStream({
+                            preconditionOpts: Option.match(current, {
+                                onNone: () => ({ ...UndefinedOr.map(options.ifNoneMatch, () => ({ ifGenerationMatch: 0 })) }),
+                                onSome: (held) => Struct.renameKeys(Struct.pick(held, ['generation', 'metageneration']), { generation: 'ifGenerationMatch', metageneration: 'ifMetagenerationMatch' }),
+                            }),
+                            metadata: {
+                                ...UndefinedOr.map(options.contentType, (contentType) => ({ contentType })),
+                                ...UndefinedOr.map(options.contentEncoding, (contentEncoding) => ({ contentEncoding })),
+                                ...UndefinedOr.map(options.cacheControl, (cacheControl) => ({ cacheControl })),
+                                ...UndefinedOr.map(options.metadata, (metadata) => ({ metadata: { ...metadata } })),
+                            },
                         }),
-                        metadata: {
-                            ...UndefinedOr.map(options.contentType, (contentType) => ({ contentType })),
-                            ...UndefinedOr.map(options.contentEncoding, (contentEncoding) => ({ contentEncoding })),
-                            ...UndefinedOr.map(options.cacheControl, (cacheControl) => ({ cacheControl })),
-                            ...UndefinedOr.map(options.metadata, (metadata) => ({ metadata: { ...metadata } })),
-                        },
-                    }),
-                catch: fail('put', key),
-            });
+                    onError: fail('put', key),
+                }),
+            );
             return fileInfo(key, file.metadata);
         }),
         delete: (key) => Effect.tryPromise({ try: () => bucket.file(key).delete({ ignoreNotFound: true }), catch: fail('delete', key) }),

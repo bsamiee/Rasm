@@ -1,6 +1,5 @@
-import { Array, Duration, ErrorReporter, type LogLevel, Option, Record, Schema, String } from 'effect';
+import { Array, ErrorReporter, type LogLevel, Option, Record, Result, Schema, String } from 'effect';
 import { Headers } from 'effect/http';
-import { parseRetryAfterSeconds } from 'partial-content';
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -13,7 +12,7 @@ class StorageError extends Schema.TaggedError<StorageError, { readonly brand: un
         ExpiryOutOfRange: {},
         Unsupported: {},
         AccessDenied: {},
-        Throttled: { retryAfter: Schema.OptionFromOptionalKey(Schema.Duration) },
+        Throttled: { retryAfter: Schema.OptionFromOptionalKey(Schema.RetryAfter) },
         Unavailable: {},
     }),
     operation: Schema.Literals(['head', 'get', 'put', 'delete', 'copy', 'list', 'sign', 'abort', 'endpoint']),
@@ -45,21 +44,12 @@ class StorageError extends Schema.TaggedError<StorageError, { readonly brand: un
         const reasons: Record.ReadonlyRecord<string, StorageError['reason']['_tag']> = { 401: 'AccessDenied', 403: 'AccessDenied', 404: 'NotFound', 412: 'PreconditionFailed', 416: 'RangeNotSatisfiable', 429: 'Throttled', 503: 'Throttled', ...codes };
         return (operation: StorageError['operation'], key?: string) =>
             (cause: unknown): StorageError => {
+                if (Schema.is(StorageError)(cause)) {
+                    return cause;
+                }
                 const { status, code, headers } = read(cause);
                 const tag = Option.firstSomeOf([code, status].map((value) => Option.flatMapNullishOr(Option.fromUndefinedOr(value), (found) => reasons[found]))).pipe(Option.getOrElse(() => 'Unavailable' as const));
-                return StorageError.of(
-                    tag === 'Throttled'
-                        ? {
-                              _tag: tag,
-                              retryAfter: Headers.get(Headers.fromInput(headers), 'retry-after').pipe(
-                                  Option.flatMapNullishOr((value) => parseRetryAfterSeconds(value, { allowHttpDate: true })),
-                                  Option.map(Duration.seconds),
-                              ),
-                          }
-                        : { _tag: tag },
-                    operation,
-                    key,
-                )(cause);
+                return StorageError.of(tag === 'Throttled' ? { _tag: tag, retryAfter: Headers.get(Headers.fromInput(headers), 'retry-after').pipe(Option.flatMap((value) => Result.getSuccess(Headers.parseRetryAfter(value)))) } : { _tag: tag }, operation, key)(cause);
             };
     };
 
@@ -76,7 +66,7 @@ class StorageError extends Schema.TaggedError<StorageError, { readonly brand: un
         AccessDenied: 'Error',
         Unavailable: 'Error',
     } as const satisfies Record<StorageError['reason']['_tag'], LogLevel.Severity>;
-    static readonly #retryAfter = (reason: StorageError['reason']) => StorageError.fields.reason.matchOrElse(reason, { Throttled: ({ retryAfter }) => Option.map(retryAfter, Duration.format) }, Option.none);
+    static readonly #retryAfter = (reason: StorageError['reason']) => StorageError.fields.reason.matchOrElse(reason, { Throttled: ({ retryAfter }) => Option.map(retryAfter, Headers.formatRetryAfter) }, Option.none);
 
     override get [ErrorReporter.ignore]() {
         return StorageError.fields.reason.isAnyOf(['NotFound', 'PreconditionFailed'])(this.reason);
