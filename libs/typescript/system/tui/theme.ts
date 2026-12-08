@@ -1,9 +1,9 @@
 import type { OpenTui } from '@effect/ui-opentui';
-import { type CliRenderer, CliRenderEvents, createTextAttributes, DEFAULT_BACKGROUND_RGB, RGBA, rgbToHex, SyntaxStyle, type TerminalColors, type ThemeMode, type ThemeTokenStyle } from '@opentui/core';
+import { type CliRenderer, CliRenderEvents, createTextAttributes, DEFAULT_BACKGROUND_RGB, measureEditText, RGBA, rgbToHex, SyntaxStyle, type TerminalColors, type ThemeMode, type ThemeTokenStyle, type WidthMethod } from '@opentui/core';
 import { Color } from '@rasm/color/color';
 import { ColorScheme } from '@rasm/color/scheme';
 import { Terminal } from '@rasm/color/terminal';
-import { Array, Data, Effect, Function, Layer, Match, Number, Option, Queue, Record, Result, Schema, type Scope, ScopedRef, Stream } from 'effect';
+import { Array, Data, Effect, Function, Layer, Match, Number, Option, Predicate, Queue, Record, Result, Schema, type Scope, ScopedRef, Stream } from 'effect';
 import { TerminalCapabilities } from 'effect/cli';
 import { Atom, AtomRegistry } from 'effect/reactivity';
 import { UiAtom } from 'effect/ui';
@@ -21,6 +21,8 @@ type Settings = Pick<NonNullable<Parameters<typeof ColorScheme.derive>[0]>, 'see
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const CELL = { width: 6, height: 13 } as const;
+
+const TITLE = { flank: 2 } as const;
 
 const SYNTAX = {
     body: ['default', 'variable', 'constant', 'module', 'label'],
@@ -42,7 +44,7 @@ const SYNTAX = {
 
 const Step = Schema.Literals(['inset', 'item', 'group']);
 
-class Theme extends Data.Class<{ readonly scheme: ColorScheme; readonly mode: ThemeMode; readonly terminal: Option.Option<Terminal>; readonly aspect: number; readonly syntax: Option.Option<SyntaxStyle> }> {
+class Theme extends Data.Class<{ readonly scheme: ColorScheme; readonly mode: ThemeMode; readonly terminal: Option.Option<Terminal>; readonly aspect: number; readonly syntax: Option.Option<SyntaxStyle>; readonly widthMethod: Option.Option<WidthMethod> }> {
     // --- [SCHEMAS]
 
     static readonly Step = Step;
@@ -56,7 +58,7 @@ class Theme extends Data.Class<{ readonly scheme: ColorScheme; readonly mode: Th
     static readonly of = ({ terminal, colors, aspect = CELL.height / CELL.width, mode, seeds, ...scheme }: Settings & { readonly terminal: Option.Option<Terminal>; readonly colors?: Pick<TerminalColors, 'defaultForeground' | 'defaultBackground'> | undefined; readonly aspect?: number | undefined }): Theme => {
         const background = Option.getOrElse(Theme.#reported(colors?.defaultBackground), () => Result.getOrThrow(Color.parse(rgbToHex(RGBA.fromInts(...DEFAULT_BACKGROUND_RGB)))));
         const resolved = mode ?? ColorScheme.mode(background, Option.getOrUndefined(Theme.#reported(colors?.defaultForeground)));
-        return new Theme({ scheme: ColorScheme.derive({ ...scheme, seeds: { ...{ dark: { dark: background }, light: { light: background } }[resolved], ...seeds } }), mode: resolved, terminal, aspect, syntax: Option.none() });
+        return new Theme({ scheme: ColorScheme.derive({ ...scheme, seeds: { ...{ dark: { dark: background }, light: { light: background } }[resolved], ...seeds } }), mode: resolved, terminal, aspect, syntax: Option.none(), widthMethod: Option.none() });
     };
 
     static readonly detect = Effect.fnUntraced(function* (renderer: CliRenderer, settings: Settings = {}) {
@@ -92,7 +94,7 @@ class Theme extends Data.Class<{ readonly scheme: ColorScheme; readonly mode: Th
                 const registry = yield* AtomRegistry.AtomRegistry;
                 const bound = Effect.flatMap(source, (theme) =>
                     Effect.acquireRelease(
-                        Effect.sync(() => new Theme({ ...theme, syntax: Option.some(SyntaxStyle.fromTheme(theme.#tokens(), renderer.nativeScene)) })),
+                        Effect.sync(() => new Theme({ ...theme, syntax: Option.some(SyntaxStyle.fromTheme(theme.#tokens(), renderer.nativeScene)), widthMethod: Option.some(renderer.widthMethod) })),
                         ({ syntax }) => Effect.sync(() => Option.match(syntax, { onNone: Function.constVoid, onSome: (style) => style.destroy() })),
                     ),
                 );
@@ -167,7 +169,7 @@ class Theme extends Data.Class<{ readonly scheme: ColorScheme; readonly mode: Th
     }
 
     #distinct(role: Role, reference: Role, ground: Ground): boolean {
-        return !this.color(role, ground).equals(this.color(reference, ground));
+        return Option.isSome(this.terminal) && !this.color(role, ground).equals(this.color(reference, ground));
     }
 
     // --- [TOKENS]
@@ -198,15 +200,36 @@ class Theme extends Data.Class<{ readonly scheme: ColorScheme; readonly mode: Th
         return { fg: this.color(role, ground), attributes: createTextAttributes(emphasis) };
     }
 
-    frame({ ground = Array.headNonEmpty(ColorScheme.Ground.literals), focused = false, border = 'border' }: { readonly ground?: Ground | undefined; readonly focused?: boolean | undefined; readonly border?: Role | undefined } = {}): OpenTui.TagStyleMap['box'] {
+    frame({
+        ground = Array.headNonEmpty(ColorScheme.Ground.literals),
+        focused = false,
+        border = 'border',
+        title,
+        bottomTitle,
+    }: { readonly ground?: Ground | undefined; readonly focused?: boolean | undefined; readonly border?: Role | undefined; readonly title?: string | undefined; readonly bottomTitle?: string | undefined } = {}): OpenTui.TagStyleMap['box'] {
         const cue = focused ? 'borderFocused' : border;
+        const rest = focused ? border : 'border';
+        const captions = [title, bottomTitle].filter(Predicate.isNotUndefined);
         return {
             backgroundColor: this.color(ground, ground),
             border: true,
             borderColor: this.color(cue, ground),
             focusedBorderColor: this.color('borderFocused', ground),
             titleColor: this.color(focused ? 'foreground' : 'secondary', ground),
-            ...(focused && !this.#distinct('borderFocused', border, ground) ? { borderStyle: 'heavy' } : {}),
+            ...(title === undefined ? {} : { title }),
+            ...(bottomTitle === undefined ? {} : { bottomTitle }),
+            ...Option.all({ widthMethod: this.widthMethod, held: Option.liftPredicate(captions, Array.isArrayNonEmpty) }).pipe(
+                Option.match({
+                    onNone: () => ({}),
+                    onSome: ({ widthMethod, held }) => ({
+                        minWidth: Array.max(
+                            Array.map(held, (caption) => measureEditText(caption, { widthMethod }) + 2 * TITLE.flank),
+                            Number.Order,
+                        ),
+                    }),
+                }),
+            ),
+            ...(cue !== rest && !this.#distinct(cue, rest, ground) ? { borderStyle: 'heavy' } : {}),
         };
     }
 

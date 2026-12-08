@@ -91,9 +91,16 @@ const component = OpenTui.component({ name: 'AppShell', props: Props, model: Sch
                 Pane.literals.map((pane) =>
                     h.box
                         .key(pane)
-                        .style({ ...theme.frame({ ground: ground.panes, focused: pane === focused }), ...theme.inset('inset'), flexDirection: 'column', flexBasis: 0, flexGrow: Array.contains(Side.literals, pane) ? 1 : placed.length, visible: Array.contains(placed, pane) })
-                        .title(titles?.[pane])
-                        .on('mousedown', Event.Focused({ pane }))
+                        .style({
+                            ...theme.frame({ ground: ground.panes, focused: pane === focused, title: titles?.[pane] }),
+                            ...theme.inset('inset'),
+                            flexDirection: 'column',
+                            flexBasis: 0,
+                            flexGrow: Array.contains(Side.literals, pane) ? 1 : placed.length,
+                            visible: Array.contains(placed, pane),
+                            focusable: pane !== focused,
+                        })
+                        .on('focus', Event.Focused({ pane }))
                         .children(h.slots[pane]),
                 ),
             ),

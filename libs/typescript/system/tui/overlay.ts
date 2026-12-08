@@ -14,7 +14,7 @@ type Requirements = KeyMap | AtomRegistry.AtomRegistry | Settle;
 type Spec<A, P, E> = {
     readonly kind: (typeof Kind)['Type'];
     readonly placement: (typeof Placement)['Type'];
-    readonly frame?: { readonly title?: string | undefined; readonly border?: Parameters<Theme['color']>[0] | undefined } | undefined;
+    readonly frame?: Pick<NonNullable<Parameters<Theme['frame']>[0]>, 'title' | 'border'> | undefined;
     readonly result: Schema.Codec<A, unknown>;
     readonly content: Component.Mountable<P, E, Requirements>;
     readonly props: (layer: { readonly ground: (typeof ColorScheme.Ground)['Type'] }) => P;
@@ -266,8 +266,11 @@ class Overlay extends Context.Service<
                         layers.map((entry, index) => {
                             const ground = Theme.elevation(index + 1);
                             const frame = h.box
-                                .style({ ...theme.frame({ ground, focused: Kind.guards.Modal(entry.kind), border: entry.frame?.border }), ...theme.bounds(bounds), ...theme.inset('inset'), flexDirection: 'column' })
-                                .title(entry.frame?.title)
+                                .style({
+                                    ...Option.fromUndefinedOr(entry.frame).pipe(Option.match({ onNone: () => ({}), onSome: (spec) => ({ ...theme.frame({ ...spec, ground, focused: Kind.guards.Modal(entry.kind) }), ...theme.inset('inset') }) })),
+                                    ...theme.bounds(bounds),
+                                    flexDirection: 'column',
+                                })
                                 .children(entry.draw(h, ground));
                             const placed = h.box
                                 .key(String(entry.id))
