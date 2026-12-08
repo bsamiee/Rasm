@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { checks } from '@rasm/vite/checks';
 import { readySignal } from '@rasm/vite/ready-signal';
-import { Record, Schema } from 'effect';
+import { Formatter, Record } from 'effect';
 import { build, createLogger, createServer, type Plugin, type Rolldown } from 'vite';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -17,10 +17,6 @@ const LOCAL_ENTRY = join(import.meta.dirname, '__checks-entry__.js');
 const LOCAL_PEER = join(import.meta.dirname, '__checks-peer__.js');
 const VENDOR_ENTRY = join(import.meta.dirname, 'node_modules', '__vendor__', 'entry.js');
 const VENDOR_PEER = join(import.meta.dirname, 'node_modules', '__vendor__', 'peer.js');
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const json = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -96,13 +92,13 @@ describe('rolldown warnings the checks refuse', () => {
 
     it('refuses circular dependencies among local modules while silencing cycles inside node_modules', async () => {
         const local = {
-            [LOCAL_ENTRY]: `import { peer } from ${json(LOCAL_PEER)};\nexport const head = 1;\nconsole.log(peer);\n`,
-            [LOCAL_PEER]: `import { head } from ${json(LOCAL_ENTRY)};\nexport const peer = head + 1;\n`,
+            [LOCAL_ENTRY]: `import { peer } from ${Formatter.formatJson(LOCAL_PEER)};\nexport const head = 1;\nconsole.log(peer);\n`,
+            [LOCAL_PEER]: `import { head } from ${Formatter.formatJson(LOCAL_ENTRY)};\nexport const peer = head + 1;\n`,
         };
         const vendor = built({
             modules: {
-                [VENDOR_ENTRY]: `import { peer } from ${json(VENDOR_PEER)};\nexport const head = 1;\nconsole.log(peer);\n`,
-                [VENDOR_PEER]: `import { head } from ${json(VENDOR_ENTRY)};\nexport const peer = head + 1;\n`,
+                [VENDOR_ENTRY]: `import { peer } from ${Formatter.formatJson(VENDOR_PEER)};\nexport const head = 1;\nconsole.log(peer);\n`,
+                [VENDOR_PEER]: `import { head } from ${Formatter.formatJson(VENDOR_ENTRY)};\nexport const peer = head + 1;\n`,
             },
             options: { output: { format: 'es' } },
             plugins: [checks()],
@@ -126,7 +122,7 @@ describe('rolldown warnings the checks refuse', () => {
     it('resolves package subpath imports with query strings ahead of wildcard #/* patterns', async () => {
         using folder = mkdtempDisposableSync(join(tmpdir(), 'rasm-vite-checks-'));
         await Promise.all([
-            writeFile(join(folder.path, 'package.json'), json({ type: 'module', imports: { '#/*': './*.ts', '#/*.css': './*.css' } })),
+            writeFile(join(folder.path, 'package.json'), Formatter.formatJson({ type: 'module', imports: { '#/*': './*.ts', '#/*.css': './*.css' } })),
             writeFile(join(folder.path, 'style.css'), '.mark { color: red; }\n'),
             writeFile(join(folder.path, 'entry.ts'), "import css from '#/style.css?inline';\nconsole.log(css);\n"),
         ]);

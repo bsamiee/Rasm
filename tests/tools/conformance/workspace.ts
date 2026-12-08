@@ -2,11 +2,7 @@ import type { ConformanceRule } from '@nx/conformance';
 import { convertToReadOnly, convertToWritable, createReadOnlyTree, createStubbedProjectGraphAndFileMapCache, type ProjectNodesWithFiles } from '@nx/conformance/testing';
 import type { ProjectConfiguration, ProjectGraphExternalNode } from '@nx/devkit';
 import { flushChanges, resetWorkspaceContext } from '@nx/devkit/internal';
-import { Array, Effect, Order, Predicate, pipe, Record, Schema } from 'effect';
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const FileContent = Schema.Union([Schema.String, Schema.fromJsonString(Schema.Unknown)]);
+import { Array, Effect, Formatter, Order, Predicate, pipe, Record } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -35,7 +31,7 @@ const reported =
             );
             const writable = convertToWritable(tree);
             Record.toEntries(files).forEach(([file, content]) => {
-                writable.write(file, Schema.encodeSync(FileContent)(content));
+                writable.write(file, Predicate.isString(content) ? content : Formatter.formatJson(content));
             });
             const { projectGraph, fileMapCache } = yield* Effect.promise(() =>
                 createStubbedProjectGraphAndFileMapCache(
