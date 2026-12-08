@@ -3,16 +3,16 @@ import { Cli } from '@rasm/mcp/cli';
 import { Server } from '@rasm/mcp/server';
 import { Context, Effect, Layer, Option } from 'effect';
 import { Toolkit } from 'effect/ai';
-import { Act } from '#/act';
-import { Diagnostics } from '#/diagnostics';
-import { ExecuteScript } from '#/execute-script';
-import { Inspect } from '#/inspect';
-import { InterfaceIndex } from '#/interface-index';
-import { Applications } from '#/lifecycle';
-import { Notices } from '#/notices';
-import { Target } from '#/target';
-import { Tools } from '#/tools';
-import { View } from '#/view';
+import { Tools } from '#/definitions';
+import { InterfaceIndex } from '#/handle/interface-index';
+import { Notices } from '#/handle/notices';
+import { Target } from '#/handle/target';
+import { Act } from '#/handlers/act';
+import { Applications } from '#/handlers/applications';
+import { Diagnostics } from '#/handlers/diagnostics';
+import { ExecuteScript } from '#/handlers/execute-script';
+import { Inspect } from '#/handlers/inspect';
+import { View } from '#/handlers/view';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

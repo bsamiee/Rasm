@@ -10,10 +10,10 @@ import { Server } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/tool-call';
 import { Array, Cause, Data, Effect, Equal, Function, HashSet, Match, Option, Predicate, Ref, Result, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import type { Tool } from 'effect/ai';
-import { InterfaceIndex } from '#/interface-index';
-import { Target } from '#/target';
-import { Tools } from '#/tools';
-import { View } from '#/view';
+import { Tools } from '#/definitions';
+import { InterfaceIndex } from '#/handle/interface-index';
+import { Target } from '#/handle/target';
+import { View } from '#/handlers/view';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

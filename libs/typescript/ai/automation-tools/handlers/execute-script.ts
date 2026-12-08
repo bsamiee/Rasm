@@ -3,15 +3,15 @@ import { ToolCall } from '@rasm/mcp/tool-call';
 import { Unmatched } from '@rasm/search/errors';
 import { Context, Effect, Option, Struct } from 'effect';
 import type { Tool } from 'effect/ai';
-import { Target } from '#/target';
-import type { Tools } from '#/tools';
+import type { Tools } from '#/definitions';
+import { Target } from '#/handle/target';
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 const Script = Context.Reference<{
     readonly description: string;
     readonly run: (aim: Effect.Success<typeof Target.current>, code: string) => Effect.Effect<Tool.Success<typeof Tools.execute_script>, Error, AutomationClient>;
-}>('@rasm/automation-tools/execute-script/Script', {
+}>('@rasm/automation-tools/handlers/execute-script/Script', {
     defaultValue: () => ({
         description: 'code is the direct parameter of the script command in the target dictionary',
         run: Effect.fnUntraced(function* ({ row, live }, code) {

@@ -81,10 +81,10 @@ class State extends Data.Class<{
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-const Key = Context.Reference<State>('@rasm/automation-tools/target/Target', {
+const Key = Context.Reference<State>('@rasm/automation-tools/handle/target/Target', {
     defaultValue: () => new State({ held: Option.none(), named: Option.none(), attached: HashSet.empty(), seen: HashMap.empty(), holds: [], opened: HashSet.empty() }),
 });
-class Watches extends Context.Service<Watches, (instance: Instance['instance']) => Effect.Effect<typeof Instance.Watched.Type, Unwatched>>()('@rasm/automation-tools/target/Watches') {}
+class Watches extends Context.Service<Watches, (instance: Instance['instance']) => Effect.Effect<typeof Instance.Watched.Type, Unwatched>>()('@rasm/automation-tools/handle/target/Watches') {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -7,9 +7,9 @@ import { Server } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/tool-call';
 import { Array, Cause, Context, Duration, Effect, Equivalence, HashSet, Option, Predicate, Record, Result, Stream, Struct, SubscriptionRef, UndefinedOr } from 'effect';
 import type { Tool } from 'effect/ai';
-import { InterfaceIndex } from '#/interface-index';
-import { Target } from '#/target';
-import type { Tools } from '#/tools';
+import type { Tools } from '#/definitions';
+import { InterfaceIndex } from '#/handle/interface-index';
+import { Target } from '#/handle/target';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -21,7 +21,7 @@ const NAMES = new Intl.ListFormat('en');
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-const Opens = Context.Reference<{ readonly latest: number }>('@rasm/automation-tools/lifecycle/Opens', { defaultValue: () => ({ latest: 0 }) });
+const Opens = Context.Reference<{ readonly latest: number }>('@rasm/automation-tools/handlers/applications/Opens', { defaultValue: () => ({ latest: 0 }) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

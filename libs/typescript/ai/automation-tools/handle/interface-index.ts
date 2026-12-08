@@ -9,7 +9,7 @@ import { Unmatched } from '@rasm/search/errors';
 import { Query } from '@rasm/search/query';
 import { Array, Cause, Context, DateTime, Effect, Function, HashMap, HashSet, Match, Option, Order, Predicate, pipe, Record, Result, Schema, String, Struct } from 'effect';
 import type { Rpc, RpcGroup } from 'effect/rpc';
-import type { Target } from '#/target';
+import type { Target } from '#/handle/target';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -36,7 +36,7 @@ const APPLICATION = Element.ReadScope.cases.application.make({});
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-const Last = Context.Reference<Option.Option<InterfaceIndex>>('@rasm/automation-tools/interface-index/Last', { defaultValue: Option.none });
+const Last = Context.Reference<Option.Option<InterfaceIndex>>('@rasm/automation-tools/handle/interface-index/Last', { defaultValue: Option.none });
 const Source = Context.Reference<
     (row: Current['row']) => Effect.Effect<
         Option.Option<{
@@ -44,7 +44,7 @@ const Source = Context.Reference<
         }>,
         Error
     >
->('@rasm/automation-tools/interface-index/Source', { defaultValue: () => () => Effect.succeedNone });
+>('@rasm/automation-tools/handle/interface-index/Source', { defaultValue: () => () => Effect.succeedNone });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

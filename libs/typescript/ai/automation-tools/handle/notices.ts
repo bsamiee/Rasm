@@ -4,8 +4,8 @@ import { Element } from '@rasm/macos-automation/element';
 import { Event } from '@rasm/macos-automation/event';
 import { Server } from '@rasm/mcp/server';
 import { Array, Context, DateTime, Effect, HashMap, HashSet, Layer, Option, Schema, Stream, Struct, UndefinedOr } from 'effect';
-import { InterfaceIndex } from '#/interface-index';
-import { Target } from '#/target';
+import { InterfaceIndex } from '#/handle/interface-index';
+import { Target } from '#/handle/target';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

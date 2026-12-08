@@ -109,10 +109,10 @@ Key files in `libs/typescript/ai/mcp`:
 - `config.ts` (`McpConfig`) reads `.mcp.json` server entries and resolves configured server URLs
 
 Key files in `libs/typescript/ai/automation-tools`:
-- `lifecycle.ts`, `view.ts`, `inspect.ts`, `act.ts`, `execute-script.ts`, `diagnostics.ts` hold one tool each
-- `target.ts` holds each handle's target and attached applications, and one watch per attached running instance
-- `notices.ts` turns application events into notices for each handle
-- `interface-index.ts` holds each handle's last interface read, resolves reference numbers and label paths, and searches the interface map
+- `definitions.ts` defines each tool, and `handlers/` holds one handler file per tool, named for it
+- `handle/target.ts` holds each handle's target and attached applications, and one watch per attached running instance
+- `handle/notices.ts` turns application events into notices for each handle
+- `handle/interface-index.ts` holds each handle's last interface read, resolves reference numbers and label paths, and searches the interface map
 - `toolkit.ts` bundles the tools and product hooks (`script`, `render`, `logs`, `source`); `view` exposes an object only with `render`
 
 ## [05]-[PRODUCTS]
@@ -158,7 +158,7 @@ Target and attachment decide what an agent hears:
 - `act` and `inspect` use active observation on any instance they reach
 - Other attached instances use passive observation mode: their session registers only window, sheet, and drawer creation, so it stays cheap while idle
 - Passive sessions read a window when the window server reports it, which is how they see a new dialog
-- `Watches` in `target.ts` runs one watch per attached running instance, switches observation modes as handles change, and releases it when unattached
+- `Watches` in `handle/target.ts` holds one watch per attached running instance, switches its mode as handles change, and releases it when unattached
 - Failed watches reach every handle attaching the instance as a notice
 
 What each kind of application reports:
@@ -176,7 +176,7 @@ Dialogs in an attached application other than the target name `applications open
 Events travel four steps:
 1. `ApplicationSession` turns Accessibility, window server, process, and report folder changes into an `InstanceEvent`
 2. Swift pushes the event, and `client.ts` publishes it as `changes`
-3. `notices.ts` decides for each handle whether the event becomes a notice, and whether it interrupts a running agent
+3. `handle/notices.ts` decides for each handle whether the event becomes a notice, and whether it interrupts a running agent
 4. `server.ts` stores the notice on the handle, for the next result and for risman
 
 ## [09]-[RISMAN]
@@ -201,7 +201,7 @@ Each kind of change has one place:
 - Behavior both products need -> `libs/`, never a product folder
 - Reads, inputs, and captures -> `libs/swift/macos/Automation`
 - Tool behavior or text -> `libs/typescript/ai/automation-tools`
-- Which events become notices -> `notices.ts`, and when notices reach an agent -> `libs/typescript/ai/mcp/server.ts`
+- Which events become notices -> `handle/notices.ts`, and when notices reach an agent -> `libs/typescript/ai/mcp/server.ts`
 - New request field -> Swift request in `AutomationRequest.swift`, TypeScript request in `client.ts`, and the tool, in one commit
 - Adobe-only behavior -> `products/apps/adobe/atelier/server`
 - Delivery into Claude Code -> `plugins/claude/risman`

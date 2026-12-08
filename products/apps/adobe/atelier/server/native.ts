@@ -1,4 +1,4 @@
-import { Target } from '@rasm/automation-tools/target';
+import { Target } from '@rasm/automation-tools/handle/target';
 import { readPreferences } from '@rasm/illustrator/preferences/file.node';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog';
 import { Instance } from '@rasm/macos-automation/application/instance';

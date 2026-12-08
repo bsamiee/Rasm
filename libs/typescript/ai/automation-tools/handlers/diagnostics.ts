@@ -4,12 +4,12 @@ import { Cli } from '@rasm/mcp/cli';
 import { Server } from '@rasm/mcp/server';
 import { Array, Context, Effect, Option, Schema, Struct, SubscriptionRef, UndefinedOr } from 'effect';
 import type { Tool } from 'effect/ai';
-import { Target } from '#/target';
-import { Tools } from '#/tools';
+import { Tools } from '#/definitions';
+import { Target } from '#/handle/target';
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-const Logs = Context.Reference<(row: Effect.Success<typeof Target.current>['row']) => Effect.Effect<(typeof AutomationClient.Diagnostics.payloadSchema.Type)['folders'], Error>>('@rasm/automation-tools/diagnostics/Logs', { defaultValue: () => () => Effect.succeed([]) });
+const Logs = Context.Reference<(row: Effect.Success<typeof Target.current>['row']) => Effect.Effect<(typeof AutomationClient.Diagnostics.payloadSchema.Type)['folders'], Error>>('@rasm/automation-tools/handlers/diagnostics/Logs', { defaultValue: () => () => Effect.succeed([]) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

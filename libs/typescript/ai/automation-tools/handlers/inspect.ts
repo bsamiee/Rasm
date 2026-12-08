@@ -4,9 +4,9 @@ import type { Event } from '@rasm/macos-automation/event';
 import { Server } from '@rasm/mcp/server';
 import { Array, Cause, Effect, Fiber, Match, Option, Record, Result, Stream, UndefinedOr } from 'effect';
 import type { Tool } from 'effect/ai';
-import { InterfaceIndex } from '#/interface-index';
-import { Target } from '#/target';
-import { Tools } from '#/tools';
+import { Tools } from '#/definitions';
+import { InterfaceIndex } from '#/handle/interface-index';
+import { Target } from '#/handle/target';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

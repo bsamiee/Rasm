@@ -8,9 +8,9 @@ import { ToolCall } from '@rasm/mcp/tool-call';
 import { Array, Cause, Config, Context, Effect, HashMap, Match, Option, Predicate, Record, Result, Schema, Struct, SubscriptionRef, Tuple } from 'effect';
 import { McpSchema, type Tool } from 'effect/ai';
 import { Flag, GlobalFlag } from 'effect/cli';
-import { InterfaceIndex } from '#/interface-index';
-import { Target } from '#/target';
-import type { Tools } from '#/tools';
+import type { Tools } from '#/definitions';
+import { InterfaceIndex } from '#/handle/interface-index';
+import { Target } from '#/handle/target';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -29,10 +29,10 @@ const Side = GlobalFlag.Setting('longest-side')({
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-const FrameStore = Context.Reference<HashMap.HashMap<number, Pick<typeof Capture.Frame.Type, 'frame' | 'windows' | 'width' | 'height'> & Pick<Instance, 'instance'> & { readonly bounds: HashMap.HashMap<number, typeof Element.Frame.Type>; readonly moved: boolean }>>('@rasm/automation-tools/view/FrameStore', {
+const FrameStore = Context.Reference<HashMap.HashMap<number, Pick<typeof Capture.Frame.Type, 'frame' | 'windows' | 'width' | 'height'> & Pick<Instance, 'instance'> & { readonly bounds: HashMap.HashMap<number, typeof Element.Frame.Type>; readonly moved: boolean }>>('@rasm/automation-tools/handlers/view/FrameStore', {
     defaultValue: HashMap.empty,
 });
-const Render = Context.Reference<(row: Effect.Success<typeof Target.current>['row'], id: string) => Effect.Effect<{ readonly image: Uint8Array; readonly title: string }, Error>>('@rasm/automation-tools/view/Render', {
+const Render = Context.Reference<(row: Effect.Success<typeof Target.current>['row'], id: string) => Effect.Effect<{ readonly image: Uint8Array; readonly title: string }, Error>>('@rasm/automation-tools/handlers/view/Render', {
     defaultValue: () => (row, id) => new Cause.NoSuchElementError(`object ${id}: no renderer in ${row.name}`),
 });
 

@@ -22,7 +22,7 @@
     },
     "exports": {
         "./toolkit": "./toolkit.ts",
-        "./target": "./target.ts",
+        "./handle/target": "./handle/target.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -31,7 +31,7 @@
         },
         "exports": {
             "./toolkit": "./dist/toolkit.js",
-            "./target": "./dist/target.js",
+            "./handle/target": "./dist/handle/target.js",
             "./package.json": "./package.json"
         },
         "access": "public"

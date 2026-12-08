@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { PreferencesFolder } from '@rasm/adobe-installation/preferences';
 import { ProductRegistry } from '@rasm/adobe-installation/registry';
 import { readToolCatalog } from '@rasm/adobe-installation/tool-catalog';
-import { Target } from '@rasm/automation-tools/target';
+import { Target } from '@rasm/automation-tools/handle/target';
 import { readIllustratorShortcuts } from '@rasm/illustrator/workspace/shortcuts.node';
 import { readInDesignShortcuts } from '@rasm/indesign/workspace/shortcuts.node';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog';
