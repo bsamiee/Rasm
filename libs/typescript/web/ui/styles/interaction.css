@@ -1,0 +1,45 @@
+/* --- [INTERACTION] ------------------------------------------------------------------ */
+
+@layer components {
+    [data-viewport] {
+        display: grid;
+        place-items: center;
+        overflow: clip;
+        touch-action: pan-x pan-y;
+
+        &[data-pannable] {
+            touch-action: none;
+            cursor: grab;
+
+            &:active {
+                cursor: grabbing;
+            }
+        }
+    }
+
+    [data-carousel-viewport] {
+        display: flex;
+        align-items: start;
+        overflow-inline: auto;
+        overflow-block: hidden;
+        overscroll-behavior-inline: contain;
+        overscroll-behavior-block: auto;
+        scroll-snap-type: inline mandatory;
+        scrollbar-width: none;
+
+        @media (prefers-reduced-motion: no-preference) {
+            scroll-behavior: smooth;
+        }
+    }
+
+    [data-carousel-slide] {
+        flex: 0 0 100%;
+        min-inline-size: 0;
+        scroll-snap-align: start;
+        scroll-snap-stop: always;
+
+        &[inert] {
+            contain: size;
+        }
+    }
+}

@@ -1,90 +1,168 @@
 import { Gesture } from '@use-gesture/vanilla';
-import { Boolean, Effect, Function, Number, Option, Queue, Record, Schema, Stream } from 'effect';
+import { Effect, Number, Queue, Record, Schema, Stream } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
-import { holdsModifier } from '#/interaction/modifier';
+import { Html, HtmlKeyboard } from 'effect/ui/html';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Action = typeof Action.Type;
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const axes = { x: 'width', y: 'height' } as const;
+
+const arrows = {
+    ArrowLeft: { axis: 'x', sign: 1 },
+    ArrowRight: { axis: 'x', sign: -1 },
+    ArrowUp: { axis: 'y', sign: 1 },
+    ArrowDown: { axis: 'y', sign: -1 },
+} as const satisfies Record.ReadonlyRecord<string, { readonly axis: keyof typeof axes; readonly sign: 1 | -1 }>;
+
 // --- [MODELS] --------------------------------------------------------------------------
 
-class State extends Schema.Opaque<State>()(Schema.Struct({ scale: Schema.Finite, x: Schema.Finite, y: Schema.Finite })) {}
-class Bounds extends Schema.Opaque<Bounds>()(Schema.Struct({ minScale: Schema.Finite, maxScale: Schema.Finite })) {}
-const Action = UiSchema.TaggedEnum({ Pan: { dx: Schema.Finite, dy: Schema.Finite }, Scale: { factor: Schema.Finite }, Reset: {} });
-const initial = State.make({ scale: 1, x: 0, y: 0 });
-const defaultBounds = Bounds.make({ minScale: 1, maxScale: 4 });
-const step = Math.exp(0.3);
+class Size extends Schema.Opaque<Size>()(Schema.Struct({ width: Schema.Finite, height: Schema.Finite })) {}
+class Point extends Schema.Opaque<Point>()(Schema.Struct({ x: Schema.Finite, y: Schema.Finite })) {}
+class State extends Schema.Opaque<State>()(Schema.Struct({ scale: Schema.Finite, x: Schema.Finite, y: Schema.Finite, frame: Size, content: Size })) {}
+
+class Options extends Schema.Opaque<Options>()(
+    Schema.Struct({
+        step: Schema.Finite.check(Schema.isGreaterThan(1)),
+        wheel: Schema.Finite.check(Schema.isGreaterThan(0)),
+        bounds: Schema.Struct({ minimum: Schema.Finite.check(Schema.isGreaterThan(0)), maximum: Schema.Finite }),
+        keys: Schema.Boolean,
+    }),
+) {}
+
+const Action = UiSchema.TaggedEnum({
+    Pan: { delta: Point },
+    Scale: { factor: Schema.Finite, origin: Point },
+    Reset: {},
+    Measured: { box: Schema.Literals(['frame', 'content']), size: Size },
+});
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const offerWhen = <A>(queue: Queue.Enqueue<A>, condition: boolean, make: () => A) => Boolean.match(condition, { onFalse: Function.constVoid, onTrue: () => Queue.offerUnsafe(queue, make()) });
+const room = (state: State) => Record.map(axes, (dimension) => Math.max(0, state.scale * state.content[dimension] - state.frame[dimension]) / 2);
 
-const reduce = (state: State, action: Action, bounds: Bounds = defaultBounds): State =>
-    Action.match(action, {
-        Pan: ({ dx, dy }) => State.make({ scale: state.scale, x: state.x + dx, y: state.y + dy }),
-        Scale: ({ factor }) => State.make({ ...state, scale: Number.clamp(state.scale * factor, { minimum: bounds.minScale, maximum: bounds.maxScale }) }),
-        Reset: () => initial,
-    });
+const settle = (state: State) => {
+    const limits = room(state);
+    return State.make({ ...state, ...Record.map(axes, (_, axis) => Number.clamp(state[axis], { minimum: -limits[axis], maximum: limits[axis] })) });
+};
 
-const style = (state: State) => ({ touchAction: 'none', transform: `translate3d(${state.x}px, ${state.y}px, 0) scale(${state.scale})` });
-
-const gestures = (node: HTMLElement) =>
-    Stream.callback<Action>((queue) =>
-        Effect.gen(function* () {
-            const signal = yield* Effect.abortSignal;
-            node.addEventListener(
-                'keydown',
-                (event) => {
-                    const shift = 1 - 1 / step;
-                    const actions: Record.ReadonlyRecord<string, Action> = {
-                        '+': Action.Scale({ factor: step }),
-                        '=': Action.Scale({ factor: step }),
-                        '-': Action.Scale({ factor: 1 / step }),
-                        '0': Action.Reset(),
-                        ArrowLeft: Action.Pan({ dx: node.clientWidth * shift, dy: 0 }),
-                        ArrowRight: Action.Pan({ dx: -node.clientWidth * shift, dy: 0 }),
-                        ArrowUp: Action.Pan({ dx: 0, dy: node.clientHeight * shift }),
-                        ArrowDown: Action.Pan({ dx: 0, dy: -node.clientHeight * shift }),
-                    };
-                    Record.get(actions, event.key).pipe(
-                        Option.filter(() => !holdsModifier(event)),
-                        Option.match({
-                            onNone: Function.constVoid,
-                            onSome: (action) => {
-                                event.preventDefault();
-                                Queue.offerUnsafe(queue, action);
-                            },
-                        }),
-                    );
-                },
-                { signal },
-            );
-            return yield* Effect.acquireRelease(
-                Effect.sync(
-                    () =>
-                        new Gesture(
-                            node,
-                            {
-                                onDrag: ({ delta: [dx, dy], pinching }) => offerWhen(queue, pinching !== true && (dx !== 0 || dy !== 0), () => Action.Pan({ dx, dy })),
-                                onPinch: ({ first, offset: [scale], memo }) => {
-                                    const previous = Number.isNumber(memo) ? memo : scale;
-                                    offerWhen(queue, !first && previous > 0 && scale > 0, () => Action.Scale({ factor: scale / previous }));
-                                    return scale;
-                                },
-                                onWheel: ({ delta: [, dy], ctrlKey }) => offerWhen(queue, !ctrlKey && dy !== 0, () => Action.Scale({ factor: Math.exp(-dy * 0.002) })),
-                            },
-                            { drag: { pointer: { touch: true } }, pinch: { pointer: { touch: true }, preventDefault: true }, wheel: { preventDefault: true }, eventOptions: { passive: false } },
-                        ),
-                ),
-                (gesture) => Effect.sync(() => gesture.destroy()),
-            );
-        }),
+const sizes = (node: HTMLElement) =>
+    Stream.callback<Size>((queue) =>
+        Effect.acquireRelease(
+            Effect.sync(() => {
+                const observer = new ResizeObserver(() => {
+                    Queue.offerUnsafe(queue, Size.make({ width: node.offsetWidth, height: node.offsetHeight }));
+                });
+                observer.observe(node);
+                return observer;
+            }),
+            (observer) => Effect.sync(() => observer.disconnect()),
+        ),
     );
+
+const gestures = (node: HTMLElement, { wheel }: Pick<Options, 'wheel'>) =>
+    Stream.callback<Action>((queue) =>
+        Effect.acquireRelease(
+            Effect.sync(() => {
+                const local = (x: number, y: number) => {
+                    const { left, top } = node.getBoundingClientRect();
+                    return Point.make({ x: x - left, y: y - top });
+                };
+                return new Gesture(
+                    node,
+                    {
+                        onDrag: ({ delta: [x, y], pinching }) => {
+                            if (pinching !== true && (x !== 0 || y !== 0)) {
+                                Queue.offerUnsafe(queue, Action.Pan({ delta: Point.make({ x, y }) }));
+                            }
+                        },
+                        onPinch: ({ first, offset: [scale], memo, origin: [x, y] }) => {
+                            const previous = Number.isNumber(memo) ? memo : scale;
+                            if (!first && previous > 0 && scale > 0) {
+                                Queue.offerUnsafe(queue, Action.Scale({ factor: scale / previous, origin: local(x, y) }));
+                            }
+                            return scale;
+                        },
+                        onWheel: ({ event, ctrlKey, delta: [, dy] }) => {
+                            if (ctrlKey && dy !== 0) {
+                                event.preventDefault();
+                                Queue.offerUnsafe(queue, Action.Scale({ factor: Math.exp(-dy * wheel), origin: local(event.clientX, event.clientY) }));
+                            }
+                        },
+                    },
+                    { drag: { pointer: { touch: true } }, pinch: { pointer: { touch: true }, pinchOnWheel: false, preventDefault: true }, eventOptions: { passive: false } },
+                );
+            }),
+            (gesture) => Effect.sync(() => gesture.destroy()),
+        ),
+    );
+
+const Frame = Mount.makeStream('ViewportFrame', { args: { wheel: Options.fields.wheel } }, (node: HTMLElement, _, changes) => Stream.merge(changes.pipe(Stream.switchMap((args) => gestures(node, args))), sizes(node).pipe(Stream.map((size) => Action.Measured({ box: 'frame', size })))));
+
+const Surface = Mount.makeStream('ViewportSurface', {}, (node: HTMLElement) => sizes(node).pipe(Stream.map((size) => Action.Measured({ box: 'content', size }))));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Viewport = { State, Bounds, Action, initial, defaultBounds, step, reduce, style, gestures, Mount: Mount.makeStream('Viewport', {}, gestures) } as const;
+const Viewport = Object.assign(
+    Html.component({ name: 'Viewport', props: Options, model: State, message: Action }).make({
+        init: ($) => State.make({ scale: Number.clamp(1, $.props.bounds), x: 0, y: 0, frame: Size.make({ width: 0, height: 0 }), content: Size.make({ width: 0, height: 0 }) }),
+        update: ({ model, props: { bounds } }, action) =>
+            Action.match(action, {
+                Pan: ({ delta }) => settle(State.make({ ...model, ...Record.map(axes, (_, axis) => model[axis] + delta[axis]) })),
+                Scale: ({ factor, origin }) => {
+                    const scale = Number.clamp(model.scale * factor, bounds);
+                    return settle(
+                        State.make({
+                            ...model,
+                            scale,
+                            ...Record.map(axes, (dimension, axis) => {
+                                const focal = origin[axis] - model.frame[dimension] / 2;
+                                return focal - (scale / model.scale) * (focal - model[axis]);
+                            }),
+                        }),
+                    );
+                },
+                Reset: () => settle(State.make({ ...model, scale: Number.clamp(1, bounds), x: 0, y: 0 })),
+                Measured: ({ box, size }) => settle(State.make({ ...model, [box]: size })),
+            }),
+        parts: (p, model) => {
+            const { step, wheel, keys } = p.props;
+            const limits = room(model);
+            const origin = Point.make(Record.map(axes, (dimension) => model.frame[dimension] / 2));
+            const zoom = (factor: number) => Action.Scale({ factor, origin });
+            const shortcuts = [
+                ...Record.collect({ '+': step, '=': step, '-': 1 / step }, (key, factor) => ({ key, message: zoom(factor) })),
+                { key: '0', message: Action.Reset() },
+                ...Record.collect(
+                    Record.filter(arrows, ({ axis }) => limits[axis] > 0),
+                    (key, { axis, sign }) => ({ key, message: Action.Pan({ delta: Point.make(Record.map(axes, (dimension, other) => (other === axis ? sign * model.frame[dimension] * (1 - 1 / step) : 0))) }) }),
+                ),
+            ];
+            const frame = p.part('div', (b) => {
+                const own = b.attrs({ id: p.id('frame'), tabindex: keys ? '0' : undefined, 'data-viewport': '', 'data-pannable': Record.some(limits, (limit) => limit > 0) ? '' : undefined }).onMount(Frame({ wheel }));
+                return keys ? own.on('keydown', HtmlKeyboard.shortcuts(shortcuts), { preventDefault: true }) : own;
+            });
+            const control = (message: Action) => p.part('button', (b) => b.attrs({ type: 'button', 'aria-controls': p.id('frame') }).on('click', message));
+            return {
+                scale: model.scale,
+                frame,
+                surface: p.part('div', (b) =>
+                    b
+                        .attr('data-viewport-surface', '')
+                        .style({ transform: `translate3d(${model.x}px, ${model.y}px, 0) scale(${model.scale})` })
+                        .onMount(Surface()),
+                ),
+                zoomIn: control(zoom(step)),
+                zoomOut: control(zoom(1 / step)),
+                reset: control(Action.Reset()),
+            };
+        },
+    }),
+    { Options, Action, gestures },
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

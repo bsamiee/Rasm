@@ -1,8 +1,8 @@
 import { Icon } from '@rasm/web-ui/icon';
 import { SpatialNavigation } from '@rasm/web-ui/interaction/spatial-navigation';
 import { Option, Schema } from 'effect';
-import { Mount, UiSchema } from 'effect/ui';
-import { Html } from 'effect/ui/html';
+import { UiSchema } from 'effect/ui';
+import { Html, HtmlKeyboard } from 'effect/ui/html';
 import { Dialog } from 'effect/ui/kit';
 import { X } from 'lucide';
 import { CompositionGrid } from '#/media/composition-grid';
@@ -19,15 +19,9 @@ const OverviewProps = Schema.Struct({
     selected: Schema.Int,
 });
 
-const OverviewModel = Schema.Struct({
-    focused: Schema.Int,
-});
-
 const OverviewMessage = UiSchema.TaggedEnum({
     RequestedClose: {},
-    MovedFocus: { index: Schema.Int },
     PickedSlide: { slide: Schema.Int },
-    SyncedOpen: { selected: Schema.Int },
 });
 
 const OverviewEvents = UiSchema.TaggedEnum({
@@ -40,19 +34,16 @@ const OverviewEvents = UiSchema.TaggedEnum({
 const Overview = Html.component({
     name: 'Overview',
     props: OverviewProps,
-    model: OverviewModel,
+    model: Schema.Null,
     message: OverviewMessage,
     events: OverviewEvents,
 }).make({
-    init: ($) => ({ focused: $.props.selected }),
-    onPropsChange: (props, prev) => (props.open && !prev.open ? OverviewMessage.SyncedOpen({ selected: props.selected }) : undefined),
+    init: () => null,
     update: {
         RequestedClose: ($) => $.set($.model).emit(OverviewEvents.RequestedClose()),
-        MovedFocus: ($, { index }) => $.set({ focused: index }),
-        PickedSlide: ($, { slide }) => $.set({ focused: slide }).emit(OverviewEvents.Selected({ slide })),
-        SyncedOpen: ($, { selected }) => $.set({ focused: selected }),
+        PickedSlide: ($, { slide }) => $.set($.model).emit(OverviewEvents.Selected({ slide })),
     },
-    view: (h, model) => {
+    view: (h) => {
         const { props } = h;
         return h.div.class('overview-host').children(
             Dialog(h, {
@@ -70,38 +61,47 @@ const Overview = Html.component({
                             dialog.viewport(h.div.class('modal-viewport')).children(
                                 dialog.popup(h.div.class('overview')).children(
                                     h.header(h.div(dialog.title(h.h2.class('eyebrow')).children('Contact sheet'), h.p(props.title)), dialog.close(h.button.class('icon-button').attr('aria-label', 'Close overview')).children(Icon(h, X, { size: 20, strokeWidth: 1.5 }))),
-                                    h.div
-                                        .class('overview-list')
-                                        .attrs({ role: 'listbox', 'aria-label': `Compositions in ${props.title}` })
-                                        .onMount(SpatialNavigation().pipe(Mount.map((index) => OverviewMessage.MovedFocus({ index }))))
-                                        .children(
-                                            props.compositions.map((composition, slide) => {
-                                                const ordinal = `Composition ${Labels.format.numeral(slide + 1, props.compositions.length)}`;
-                                                const caption = Labels.compositionCaption(composition);
-                                                const tile = h.div
-                                                    .key(composition.id)
-                                                    .class('overview-tile')
-                                                    .attrs({
-                                                        role: 'option',
-                                                        tabindex: slide === model.focused ? '0' : '-1',
-                                                        'aria-selected': `${slide === props.selected}`,
-                                                        'aria-label': Option.getOrElse(caption, () => ordinal),
-                                                        'data-selected': slide === props.selected ? '' : undefined,
-                                                    })
-                                                    .on('click', OverviewMessage.PickedSlide({ slide }))
-                                                    .on('keydown', ({ key, alt, ctrl, meta, shift, composing }) => (!(alt || ctrl || meta || shift || composing) && (key === 'Enter' || key === ' ') ? OverviewMessage.PickedSlide({ slide }) : undefined), { preventDefault: true });
-                                                return (slide === props.selected ? dialog.initialFocus(tile) : tile).children(
-                                                    CompositionGrid(h, { active: false, composition, presentation: 'thumbnail', renderMedia: true }),
-                                                    h.div.class('overview-label').children(
-                                                        h.span.class('eyebrow').children(ordinal),
-                                                        Option.match(caption, {
-                                                            onNone: () => undefined,
-                                                            onSome: (text) => h.span(text),
-                                                        }),
-                                                    ),
-                                                );
-                                            }),
-                                        ),
+                                    SpatialNavigation(h, {
+                                        key: 'overview-navigation',
+                                        props: { focused: props.selected },
+                                        view: (navigation) =>
+                                            navigation
+                                                .grid(h.div.class('overview-list'))
+                                                .attrs({ role: 'listbox', 'aria-label': `Compositions in ${props.title}` })
+                                                .children(
+                                                    props.compositions.map((composition, slide) => {
+                                                        const ordinal = `Composition ${Labels.format.numeral(slide + 1, props.compositions.length)}`;
+                                                        const caption = Labels.compositionCaption(composition);
+                                                        const tile = navigation
+                                                            .item(h.div.key(composition.id).class('overview-tile'), slide)
+                                                            .attrs({
+                                                                role: 'option',
+                                                                'aria-selected': `${slide === props.selected}`,
+                                                                'aria-label': Option.getOrElse(caption, () => ordinal),
+                                                                'data-selected': slide === props.selected ? '' : undefined,
+                                                            })
+                                                            .on('click', OverviewMessage.PickedSlide({ slide }))
+                                                            .on(
+                                                                'keydown',
+                                                                HtmlKeyboard.shortcuts([
+                                                                    { key: 'Enter', shift: false, message: OverviewMessage.PickedSlide({ slide }) },
+                                                                    { key: ' ', shift: false, message: OverviewMessage.PickedSlide({ slide }) },
+                                                                ]),
+                                                                { preventDefault: true },
+                                                            );
+                                                        return (slide === props.selected ? dialog.initialFocus(tile) : tile).children(
+                                                            CompositionGrid(h, { active: false, composition, presentation: 'thumbnail', renderMedia: true }),
+                                                            h.div.class('overview-label').children(
+                                                                h.span.class('eyebrow').children(ordinal),
+                                                                Option.match(caption, {
+                                                                    onNone: () => undefined,
+                                                                    onSome: (text) => h.span(text),
+                                                                }),
+                                                            ),
+                                                        );
+                                                    }),
+                                                ),
+                                    }),
                                 ),
                             ),
                         ),

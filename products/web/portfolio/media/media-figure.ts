@@ -46,36 +46,41 @@ const LazyPanzoom = Component.lazy('Panzoom', () =>
         Html.component({
             name: 'Panzoom',
             props: PanzoomProps,
-            model: Viewport.State,
-            message: Viewport.Action,
+            model: Schema.Null,
+            message: Schema.Never,
             slots: ['content'] as const,
         }).make({
-            init: () => Viewport.initial,
-            update: ($, action) => Viewport.reduce($.model, action),
-            view: (h, model) =>
-                h.div.class('viewer-panzoom').children(
-                    h.div.class('viewer-controls').children(
-                        Toolbar(h, {
-                            key: 'panzoom-toolbar',
-                            props: { items: [{ value: 'zoom-out' }, { value: 'fit' }, { value: 'zoom-in' }] },
-                            view: (tb) =>
-                                tb
-                                    .root(h.div)
-                                    .attr('aria-label', 'Zoom')
-                                    .children(
-                                        Button(h, { element: tb.button({ element: h.button.key('zoom-out'), value: 'zoom-out' }), onPress: Viewport.Action.Scale({ factor: 1 / Viewport.step }) })
-                                            .attr('aria-label', 'Zoom out')
-                                            .children(Icon(h, Minus, { size: 16 })),
-                                        Button(h, { element: tb.button({ element: h.button.key('fit'), value: 'fit' }), onPress: Viewport.Action.Reset() }).children('Fit'),
-                                        Button(h, { element: tb.button({ element: h.button.key('zoom-in'), value: 'zoom-in' }), onPress: Viewport.Action.Scale({ factor: Viewport.step }) })
-                                            .attr('aria-label', 'Zoom in')
-                                            .children(Icon(h, Plus, { size: 16 })),
-                                    ),
-                        }),
-                        h.a.attrs({ href: h.props.href, rel: 'noreferrer', target: '_blank' }).children('Original', Icon(h, ArrowUpRight, { size: 16 })),
-                    ),
-                    h.div.class('viewer-stage').children(h.div.class('viewer-surface').attr('tabindex', '0').style(Viewport.style(model)).onMount(Viewport.Mount({})).children(h.slots.content)),
-                ),
+            init: () => null,
+            update: ($) => $.model,
+            view: (h) =>
+                Viewport(h, {
+                    key: 'viewport',
+                    props: { step: Math.exp(0.3), wheel: 0.01, bounds: { minimum: 1, maximum: 4 }, keys: true },
+                    view: (viewport) =>
+                        h.div.class('viewer-panzoom').children(
+                            h.div.class('viewer-controls').children(
+                                Toolbar(h, {
+                                    key: 'panzoom-toolbar',
+                                    props: { items: [{ value: 'zoom-out' }, { value: 'fit' }, { value: 'zoom-in' }] },
+                                    view: (tb) =>
+                                        tb
+                                            .root(h.div)
+                                            .attr('aria-label', 'Zoom')
+                                            .children(
+                                                Button(h, { element: viewport.zoomOut(tb.button({ element: h.button.key('zoom-out'), value: 'zoom-out' })) })
+                                                    .attr('aria-label', 'Zoom out')
+                                                    .children(Icon(h, Minus, { size: 16 })),
+                                                Button(h, { element: viewport.reset(tb.button({ element: h.button.key('fit'), value: 'fit' })) }).children('Fit'),
+                                                Button(h, { element: viewport.zoomIn(tb.button({ element: h.button.key('zoom-in'), value: 'zoom-in' })) })
+                                                    .attr('aria-label', 'Zoom in')
+                                                    .children(Icon(h, Plus, { size: 16 })),
+                                            ),
+                                }),
+                                h.a.attrs({ href: h.props.href, rel: 'noreferrer', target: '_blank' }).children('Original', Icon(h, ArrowUpRight, { size: 16 })),
+                            ),
+                            viewport.frame(h.div.class('viewer-stage')).children(viewport.surface(h.div.class('viewer-surface')).children(h.slots.content)),
+                        ),
+                }),
         }),
     ),
 );
@@ -181,7 +186,7 @@ const MediaFigure = Html.component({
                                                                     dialog.title(h.h2.class('viewer-heading')).children(viewer.kind === 'pdf' ? viewer.asset.name : Labels.placementTitle(viewer)),
                                                                     dialog.close(h.button.class('icon-button').attr('aria-label', 'Close viewer')).children(Icon(h, X, { size: 24, strokeWidth: 1.5 })),
                                                                 ),
-                                                            viewer.kind === 'image' ? dialog.description(h.p.class('viewer-hint')).children('Scroll, pinch, or press + and − to zoom. Drag or press arrow keys to move') : undefined,
+                                                            viewer.kind === 'image' ? dialog.description(h.p.class('viewer-hint')).children('Pinch, Control-scroll, or press + and − to zoom. Drag or press arrow keys to move') : undefined,
                                                             viewer.kind === 'pdf'
                                                                 ? h.div
                                                                       .class('viewer-media-host')

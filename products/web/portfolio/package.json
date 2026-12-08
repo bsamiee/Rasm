@@ -24,7 +24,6 @@
         "@rasm/web-media": "workspace:*",
         "@rasm/web-ui": "workspace:*",
         "effect": "catalog:",
-        "embla-carousel": "catalog:",
         "lucide": "catalog:",
         "pdfjs-dist": "catalog:",
         "validator": "catalog:"

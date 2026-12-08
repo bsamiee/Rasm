@@ -465,9 +465,6 @@ catalogs:
     effect:
       specifier: 4.2.1
       version: 4.2.1
-    embla-carousel:
-      specifier: 9.0.0-rc04
-      version: 9.0.0-rc04
     es5-shim:
       specifier: 4.6.7
       version: 4.6.7
@@ -2801,9 +2798,6 @@ importers:
       '@rasm/web-media':
         specifier: workspace:*
         version: link:../../../../libs/typescript/web/media
-      '@rasm/web-ui':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/web/ui
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2)
@@ -3379,9 +3373,6 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2)
-      embla-carousel:
-        specifier: 'catalog:'
-        version: 9.0.0-rc04
       lucide:
         specifier: 'catalog:'
         version: 1.88.0
@@ -9806,9 +9797,6 @@ packages:
 
   electron-to-chromium@1.5.488:
     resolution: {integrity: sha512-Uox8y5IeRGB/uXNMNSPfWaiI5/8d/2XG125oc+f2C5JniHcoMxsbCXcVFRZnIsdrgPwZQ6/k5SbSxhBirqQPuA==}
-
-  embla-carousel@9.0.0-rc04:
-    resolution: {integrity: sha512-17JjAySlf/Sj0AawBmusMjap+SgGa+Yw0HpNCSnNs2v3Mj/wXNUdzpBAGv9uBizyYR/QcxG+pjXbHHg7xoE/iA==}
 
   emoji-regex@10.6.0:
     resolution: {integrity: sha512-toUI84YS5YmxW219erniWD0CIVOo46xGKColeNQRgOzDorgBi1v4D71/OFzgD9GO2UGKIv1C3Sp8DAn0+j5w7A==}
@@ -17104,8 +17092,6 @@ snapshots:
   ejs@5.0.1: {}
 
   electron-to-chromium@1.5.488: {}
-
-  embla-carousel@9.0.0-rc04: {}
 
   emoji-regex@10.6.0: {}
 

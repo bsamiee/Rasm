@@ -1,5 +1,5 @@
 import { localize } from '@rasm/web-extension/localization';
-import { holdsModifier } from '@rasm/web-ui/interaction/modifier';
+import { Shortcut } from '@rasm/web-extension/shortcut';
 import { Cause, Effect, Match, Option, Predicate, Queue, Record } from 'effect';
 import { Colors } from '#/colors';
 import type { Message } from '#/message';
@@ -93,7 +93,7 @@ const filter = Effect.gen(function* () {
 // --- [ACTS]
 
 const pin = (event: KeyboardEvent | MouseEvent): void => {
-    query.readOnly &&= holdsModifier(event);
+    query.readOnly &&= Shortcut.held(event);
 };
 
 const dismiss: Act = Cause.done(undefined);
@@ -191,7 +191,7 @@ if (globalThis.origin === location.origin) {
                             }
                         },
                         onkeyup: (event) => {
-                            if (query.readOnly && !holdsModifier(event)) {
+                            if (query.readOnly && !Shortcut.held(event)) {
                                 event.preventDefault();
                                 Queue.offerUnsafe(acts, choose);
                             }

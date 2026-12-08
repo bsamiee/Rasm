@@ -229,7 +229,6 @@ const Site = Html.component({
                                                 props: {
                                                     entry,
                                                     selected: model.selections[entry.id],
-                                                    reducedMotion: model.reducedMotion,
                                                 },
                                                 onEmit: {
                                                     SelectedComposition: ({ project, composition }) => SiteMessage.SelectedComposition({ project, composition }),

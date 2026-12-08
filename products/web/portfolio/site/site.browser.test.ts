@@ -59,7 +59,7 @@ describe('Site browser accessibility and interactions', () => {
                 yield* Effect.promise(() => expect.element(sheet).toBeVisible());
                 yield* Effect.promise(() => userEvent.keyboard('{Escape}'));
                 yield* Effect.promise(() => expect.element(sheet).not.toBeInTheDocument());
-                const next = page.getByRole('button', { name: 'Next composition' });
+                const next = page.getByRole('button', { name: 'Next slide' });
                 yield* clickLocator(next);
                 yield* Effect.promise(() => expect.poll(() => next.element().hasAttribute('disabled') || next.element().getAttribute('aria-disabled') === 'true').toBe(true));
             }),
