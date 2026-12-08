@@ -1,7 +1,7 @@
 {
     "name": "@rasm/typography",
     "version": "0.1.0",
-    "description": "OpenType typesetting of Latin and Perso-Arabic text from font faces to composed lines, verse, and Quran text",
+    "description": "OpenType typesetting of Latin and Perso-Arabic text from font faces to composed lines, verse, and Quran text, with fallback font-face overrides and fluid type scales for the web",
     "license": "MIT",
     "repository": {
         "type": "git",
