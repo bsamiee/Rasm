@@ -14,7 +14,7 @@ const COMBINE = {
     intersection: (subject, clip) => subject.intersect(clip, { insert: false }),
     difference: (subject, clip) => subject.subtract(clip, { insert: false }),
     xor: (subject, clip) => subject.exclude(clip, { insert: false }),
-} as const satisfies Record<string, (subject: ReturnType<typeof CurveKernel.item>, clip: ReturnType<typeof CurveKernel.item>) => Parameters<typeof CurveKernel.path>[0]>;
+} as const satisfies Record<string, (subject: ReturnType<typeof CurveKernel.item>, clip: ReturnType<typeof CurveKernel.item>) => Parameters<typeof CurveKernel.contours>[0]>;
 
 const MINKOWSKI = { sum: minkowskiSum, difference: minkowskiDiff } as const;
 
@@ -40,7 +40,7 @@ class Region extends Schema.Class<Region, { readonly brand: unique symbol }>('Re
         return this.path.bounds();
     }
     contains(point: Point): boolean {
-        return CurveKernel.item(this.path, this.fillRule).contains(point);
+        return CurveKernel.item(this.path.contours, this.fillRule).contains(point);
     }
     covers(other: Region): boolean {
         return other.combine(this, 'difference').path.isEmpty;
@@ -76,13 +76,13 @@ class Region extends Schema.Class<Region, { readonly brand: unique symbol }>('Re
     // --- [OPERATIONS]
 
     combine(other: Region, operation: typeof Operation.Type): Region {
-        return Region.of(CurveKernel.path(COMBINE[operation](CurveKernel.item(this.path, this.fillRule), CurveKernel.item(other.path, other.fillRule))));
+        return Region.of(Path.make({ contours: CurveKernel.contours(COMBINE[operation](CurveKernel.item(this.path.contours, this.fillRule), CurveKernel.item(other.path.contours, other.fillRule))) }));
     }
     offset(delta: number, join?: typeof Path.Join.Type): Region {
-        return Region.of(CurveKernel.path(CurveKernel.item(this.path, this.fillRule).offset(delta, { ...CurveKernel.corner(join), insert: false })));
+        return Region.of(Path.make({ contours: CurveKernel.contours(CurveKernel.item(this.path.contours, this.fillRule).offset(delta, { ...CurveKernel.corner(join), insert: false })) }));
     }
     clip(path: Path): Path {
-        return CurveKernel.path(CurveKernel.item(path).intersect(CurveKernel.item(this.path, this.fillRule), { insert: false, trace: false }));
+        return Path.make({ contours: CurveKernel.contours(CurveKernel.item(path.contours).intersect(CurveKernel.item(this.path.contours, this.fillRule), { insert: false, trace: false })) });
     }
     minkowski(pattern: Region, { tolerance, operation = 'sum' }: { readonly tolerance: typeof Path.Tolerance.Type; readonly operation?: keyof typeof MINKOWSKI }): Region {
         const grid = PolygonKernel.grid([pattern.path, this.path]);

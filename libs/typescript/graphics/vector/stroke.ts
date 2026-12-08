@@ -28,11 +28,11 @@ class Stroke extends Schema.Class<Stroke, { readonly brand: unique symbol }>('St
     dash(path: Path): Path {
         return Dash.match(this.pattern, {
             Solid: () => path,
-            Dashed: ({ array, offset }) => CurveKernel.path(CurveKernel.item(path).dash({ dashArray: [...array], dashOffset: offset, insert: false })),
+            Dashed: ({ array, offset }) => Path.make({ contours: CurveKernel.contours(CurveKernel.item(path.contours).dash({ dashArray: [...array], dashOffset: offset, insert: false })) }),
         });
     }
     outline(path: Path): Region {
-        return Region.of(this.width > 0 ? CurveKernel.path(CurveKernel.item(this.dash(path)).outline({ width: this.width, cap: this.cap, ...CurveKernel.corner(this.join), insert: false })) : Path.empty);
+        return Region.of(this.width > 0 ? Path.make({ contours: CurveKernel.contours(CurveKernel.item(this.dash(path).contours).outline({ width: this.width, cap: this.cap, ...CurveKernel.corner(this.join), insert: false })) }) : Path.empty);
     }
     contains(path: Path, point: Point): boolean {
         return this.outline(path).contains(point);
