@@ -8,6 +8,8 @@ class ColorError extends Schema.TaggedError<ColorError, { readonly brand: unique
         Profile: {},
         Transform: {},
         Range: { expected: Schema.Int, received: Schema.Int },
+        Domain: {},
+        Unsolved: { residual: Schema.Finite },
         Codec: {},
     }),
     subject: Schema.String,

@@ -1,8 +1,10 @@
 import { XYZ, gamutMapOKLCH } from '@texel/color';
-import { type PlainColorObject, RGBColorSpace, spaces, to, toGamut } from 'colorjs.io/fn';
+import { apply } from 'color-space/lut';
+import { type ColorSpace, type PlainColorObject, RGBColorSpace, spaces, to, toGamut } from 'colorjs.io/fn';
 import { Array, Function, Match, Number, Option, Record, Result, Schema } from 'effect';
 import { Color } from '#/color';
 import { ColorError } from '#/errors';
+import type { Lut } from '#/lut';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -95,6 +97,20 @@ class Raster extends Schema.Class<Raster, { readonly brand: unique symbol }>('Ra
                         to(to(toGamut(plain, { ...rest, space: bound.gamutSpace }), bound), space),
             ),
         );
+        return this.#remap(space, mapped);
+    }
+
+    apply(lut: Lut): Raster {
+        return this.#remap(lut.output, (plain) => {
+            const [r = 0, g = 0, b = 0] = apply(
+                lut.lattice,
+                to(plain, lut.input).coords.map((coord) => coord ?? 0),
+            );
+            return { space: lut.output, coords: [r, g, b], alpha: plain.alpha };
+        });
+    }
+
+    #remap(space: ColorSpace, map: (plain: PlainColorObject) => PlainColorObject): Raster {
         const row = SAMPLES[this.data[Symbol.toStringTag]];
         const order: readonly (typeof Rgba.Type)[] = this.channels.order;
         const association = associationOf(this.channels);
@@ -118,7 +134,7 @@ class Raster extends Schema.Class<Raster, { readonly brand: unique symbol }>('Ra
             space,
             data: row.array.from(
                 this.toPlain()
-                    .map(mapped)
+                    .map(map)
                     .flatMap((plain) => writers.map((write) => row.quantize(write(plain)))),
             ),
         });
