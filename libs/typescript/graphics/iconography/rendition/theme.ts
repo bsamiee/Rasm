@@ -65,6 +65,15 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
         return print(rules(this, painted));
     }
 
+    tone(role: keyof Pick<Part, 'fill' | 'stroke'>, part?: string): Color {
+        const held = Option.fromUndefinedOr(part).pipe(
+            Option.flatMap((name) => Record.get(this.parts, name)),
+            Option.getOrUndefined,
+        );
+        const resolved = held?.[role] ?? held?.color ?? this.color;
+        return resolved.withAlpha(Number.multiplyAll([resolved.alpha ?? 1, ...PAINTS[role].map((opacity) => held?.[opacity] ?? 1)]));
+    }
+
     verify(backdrops: Array.NonEmptyReadonlyArray<Color>, level: Parameters<Color['margin']>[1] = Color.levels.ui): readonly (typeof Finding.Type)[] {
         const inks = [
             { part: Option.none<string>(), property: 'color' as const, color: this.color },

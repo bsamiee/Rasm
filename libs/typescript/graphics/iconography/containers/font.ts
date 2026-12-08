@@ -90,16 +90,10 @@ class IconFont extends Schema.Class<IconFont, { readonly brand: unique symbol }>
             onNone: () => ({ palettes: [], records: [], schemes: [] }),
             onSome: (held) => ({
                 palettes: themes.map((painted) =>
-                    held.map((entry) =>
-                        Entry.$match(entry, {
-                            Part: ({ name, role, opacity }) => {
-                                const part = Option.getOrUndefined(Record.get(painted.parts, name));
-                                const resolved = part?.[role] ?? part?.color ?? painted.color;
-                                return resolved.withAlpha(Number.multiplyAll([resolved.alpha ?? 1, part?.opacity ?? 1, part?.[`${role}Opacity`] ?? 1, opacity]));
-                            },
-                            Fixed: ({ color: fixed, opacity }) => fixed.withAlpha((fixed.alpha ?? 1) * opacity),
-                        }).toHex(),
-                    ),
+                    held.map((entry) => {
+                        const toned = Entry.$match(entry, { Part: ({ name, role }) => painted.tone(role, name), Fixed: ({ color: fixed }) => fixed });
+                        return toned.withAlpha((toned.alpha ?? 1) * entry.opacity).toHex();
+                    }),
                 ),
                 records: placed.filter(({ layers }) => Array.isReadonlyArrayNonEmpty(layers)),
                 schemes,
