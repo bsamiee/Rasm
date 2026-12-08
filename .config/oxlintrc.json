@@ -136,7 +136,7 @@
                     { "name": "react-aria-components", "message": "Build accessible headless widgets through `effect/ui/kit` and `@rasm/web-ui`" },
                     { "name": "react-dom", "message": "Render and hydrate HTML through `effect/ui/html` and `@rasm/web-hosting/html/*`" },
                     { "name": "react-error-boundary", "message": "Handle view errors through `Component.lazy` fallbacks and Effect typed errors in `effect/ui`" },
-                    { "name": "react-zoom-pan-pinch", "message": "Pan and zoom media through `MediaViewport` from `@rasm/web-ui/interaction/viewport`" },
+                    { "name": "react-zoom-pan-pinch", "message": "Pan and zoom media through `Viewport` from `@rasm/web-ui/interaction/viewport`" },
                     { "name": "rfc6902", "message": "Compute and apply JSON patches through `JsonPatch` from `effect`" },
                     { "name": "semver", "message": "Parse and compare semantic versions through `SemVer` and `SemVerRange` from `effect`" },
                     { "name": "shell-quote", "message": "Quote and format shell commands through `CommandLine` from `effect/process`" },
