@@ -109,8 +109,8 @@ class Endpoint<out P extends Protocol = Protocol, S extends Schema.Top = Schema.
     }
 
     generateId() {
-        return Effect.serviceOption(SecureRandom.SecureRandom).pipe(
-            Effect.flatMap(Option.match({ onSome: (random) => random.uuidV7(), onNone: () => Effect.sync(() => SecureRandom.uuidV7Unsafe()) })),
+        return SecureRandom.SecureRandom.pipe(
+            Effect.flatMap((random) => random.uuidV7()),
             Effect.map((uuid) => `${this.idPrefix}${uuid}`),
         );
     }

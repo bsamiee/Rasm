@@ -164,12 +164,12 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
         url: string | URL,
         delivery: DeliveryInput<S['Type']>,
         overrides?: DeliverOverrides<B, ES, RS, Timeout>,
-    ): Effect.Effect<HttpClientResponse.HttpClientResponse, ([Timeout] extends [undefined] ? never : Cause.IllegalArgumentError) | DeliverError<ESign, ERetry, ES, EBreaker>, HttpClient.HttpClient | S['EncodingServices'] | RRetry | RS>;
+    ): Effect.Effect<HttpClientResponse.HttpClientResponse, ([Timeout] extends [undefined] ? never : Cause.IllegalArgumentError) | DeliverError<ESign, ERetry, ES, EBreaker>, HttpClient.HttpClient | SecureRandom.SecureRandom | S['EncodingServices'] | RRetry | RS>;
     deliver<B = never, ES = never, RS = never>(
         url: string | URL,
         delivery: DeliveryInput<S['Type']>,
         overrides?: DeliverOverrides<B, ES, RS>,
-    ): Effect.Effect<HttpClientResponse.HttpClientResponse, Cause.IllegalArgumentError | DeliverError<ESign, ERetry, ES, EBreaker>, HttpClient.HttpClient | S['EncodingServices'] | RRetry | RS> {
+    ): Effect.Effect<HttpClientResponse.HttpClientResponse, Cause.IllegalArgumentError | DeliverError<ESign, ERetry, ES, EBreaker>, HttpClient.HttpClient | SecureRandom.SecureRandom | S['EncodingServices'] | RRetry | RS> {
         const schedule: Schedule.Schedule<unknown, HttpClientError.HttpClientError, ERetry | ES, RRetry | RS> | undefined = overrides?.retry ?? this.#config.retry;
         const retry = Option.map(Option.fromUndefinedOr(schedule), (chosen) =>
             chosen.pipe(
@@ -226,7 +226,7 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
             const verifyChallenge = yield* Effect.fromOption(this.#config.verifyChallenge, () => new Cause.IllegalArgumentError('webhook-challenge: protocol defines no endpoint verification challenge'));
             yield* Effect.when(new Cause.IllegalArgumentError('challenge must be non-empty'), Effect.succeed(overrides?.challenge === ''));
             const { timeout = this.#config.timeout } = yield* Delivery.decodeOptions(Overrides)(overrides ?? {});
-            const challenge = overrides?.challenge ?? Base64.encode(yield* Effect.serviceOption(SecureRandom.SecureRandom).pipe(Effect.flatMap(Option.match({ onSome: (random) => random.randomBytes(32), onNone: () => Effect.sync(() => SecureRandom.randomBytesUnsafe(32)) }))));
+            const challenge = overrides?.challenge ?? Base64.encode(yield* SecureRandom.SecureRandom.pipe(Effect.flatMap((random) => random.randomBytes(32))));
             const signed = yield* this.sign(this.#post(url, new TextEncoder().encode('{}'), { 'webhook-challenge': challenge }), yield* this.endpoint.generateId());
             const response = yield* (yield* this.#client(overrides?.egress)).pipe(HttpClient.timeout(timeout), HttpClient.filterStatusOk).execute(signed);
             yield* verifyChallenge(challenge, Headers.get(response.headers, 'webhook-challenge-response').pipe(Option.getOrElse(Function.constant(''))));
@@ -240,13 +240,17 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
     ): Effect.Effect<
         readonly { readonly subscriberId: string; readonly outcome: Result.Result<HttpClientResponse.HttpClientResponse, ([HasSecrets<Sub>] extends [never] ? never : ELoad | Cause.IllegalArgumentError) | DeliverError<ESign, ERetry, never, EBreaker>> }[],
         Cause.IllegalArgumentError,
-        HttpClient.HttpClient | S['EncodingServices'] | RRetry | ([HasSecrets<Sub>] extends [never] ? never : RLoad)
+        HttpClient.HttpClient | SecureRandom.SecureRandom | S['EncodingServices'] | RRetry | ([HasSecrets<Sub>] extends [never] ? never : RLoad)
     >;
     broadcast(
         subscribers: readonly Subscriber<KeyInput>[],
         event: S['Type'],
         options?: (typeof Broadcast)['Encoded'] & { readonly id?: string | undefined },
-    ): Effect.Effect<readonly { readonly subscriberId: string; readonly outcome: Result.Result<HttpClientResponse.HttpClientResponse, ELoad | Cause.IllegalArgumentError | DeliverError<ESign, ERetry, never, EBreaker>> }[], Cause.IllegalArgumentError, HttpClient.HttpClient | S['EncodingServices'] | RRetry | RLoad> {
+    ): Effect.Effect<
+        readonly { readonly subscriberId: string; readonly outcome: Result.Result<HttpClientResponse.HttpClientResponse, ELoad | Cause.IllegalArgumentError | DeliverError<ESign, ERetry, never, EBreaker>> }[],
+        Cause.IllegalArgumentError,
+        HttpClient.HttpClient | SecureRandom.SecureRandom | S['EncodingServices'] | RRetry | RLoad
+    > {
         return Effect.gen({ self: this }, function* () {
             const { concurrency } = yield* Delivery.decodeOptions(Broadcast)(options ?? {});
             const eventType = this.endpoint.eventTypeOf(event);

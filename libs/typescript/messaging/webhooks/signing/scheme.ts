@@ -73,27 +73,44 @@ const standardKey = {
 
 class Scheme<out ESecret = EncodingError.EncodingError, out R = Mac.Mac | Signature.Signature, in K = Redacted.Redacted<string> | Mac.Key | Ed25519Key, out L extends Key = Key> extends Data.Class<{
     readonly signatureHeader: string;
-    readonly id?: { readonly header: string; readonly signed: boolean } | undefined;
+    readonly format: Data.TaggedEnum<{ Value: { readonly prefix?: string | undefined }; Entries: { readonly separator: string; readonly valueSeparator: string } }>;
+    readonly id?: Data.TaggedEnum<{ Signed: { readonly header: string }; Unsigned: { readonly header: string } }> | undefined;
     readonly timestamp?: Data.TaggedEnum<{ Header: { readonly name: string }; Entry: { readonly name: string } }> | undefined;
-    readonly delimiters?: { readonly separator: string; readonly valueSeparator: string } | undefined;
     readonly content?: { readonly separator: string; readonly prefix?: string } | undefined;
     readonly encoding: ByteEncoding;
     readonly challenge?: string | undefined;
-    readonly token?: { readonly prefix?: string | undefined; readonly queryParam?: string | undefined } | undefined;
+    readonly query?: string | undefined;
     readonly loader: {
         readonly load: (input: K) => Effect.Effect<L, ESecret | CryptoError.CryptoError, R>;
     };
 }> {
     // --- [CONSTRUCTORS]
 
+    static readonly Format = Data.taggedEnum<Scheme['format']>();
+    static readonly Id = Data.taggedEnum<NonNullable<Scheme['id']>>();
     static readonly Timestamp = Data.taggedEnum<NonNullable<Scheme['timestamp']>>();
+
+    static readonly #grammarOf = Scheme.Format.$match({
+        Value: ({ prefix }) => ({
+            read: (header: string) => [{ label: '', value: prefix === undefined || String.toLowerCase(header).startsWith(String.toLowerCase(prefix)) ? header.slice(prefix?.length ?? 0) : '' }],
+            write: (entries: readonly { readonly label: string; readonly value: string }[]) => `${prefix ?? ''}${entries[0]?.value ?? ''}`,
+        }),
+        Entries: ({ separator, valueSeparator }) => ({
+            read: (header: string) =>
+                Array.filterMap(header.split(separator), (part) => {
+                    const split = part.indexOf(valueSeparator);
+                    return split === -1 ? Result.failVoid : Result.succeed({ label: String.trim(part.slice(0, split)), value: String.trim(part.slice(split + valueSeparator.length)) });
+                }),
+            write: (entries: readonly { readonly label: string; readonly value: string }[]) => entries.map(({ label, value }) => `${label}${valueSeparator}${value}`).join(separator),
+        }),
+    });
 
     static readonly prefixed = (prefix: string) =>
         new Scheme({
             signatureHeader: `${prefix}-signature`,
-            id: { header: `${prefix}-id`, signed: true },
+            format: Scheme.Format.Entries({ separator: ' ', valueSeparator: ',' }),
+            id: Scheme.Id.Signed({ header: `${prefix}-id` }),
             timestamp: Scheme.Timestamp.Header({ name: `${prefix}-timestamp` }),
-            delimiters: { separator: ' ', valueSeparator: ',' },
             content: { separator: '.' },
             encoding: Base64,
             challenge: 'v1',
@@ -123,9 +140,9 @@ class Scheme<out ESecret = EncodingError.EncodingError, out R = Mac.Mac | Signat
     ) =>
         new Scheme<never, Mac.Mac, Redacted.Redacted<string> | Mac.Key, Data.TaggedEnum.Value<Key, 'Signing'>>({
             signatureHeader,
-            id: options.idHeader === undefined ? undefined : { header: options.idHeader, signed: false },
+            format: Scheme.Format.Entries({ separator: options.separator ?? ',', valueSeparator: '=' }),
+            id: options.idHeader === undefined ? undefined : Scheme.Id.Unsigned({ header: options.idHeader }),
             timestamp: options.timestamp === undefined ? undefined : Scheme.Timestamp.Entry({ name: options.timestamp }),
-            delimiters: { separator: options.separator ?? ',', valueSeparator: '=' },
             content: options.timestamp === undefined ? undefined : { separator: options.contentSeparator ?? '.' },
             encoding: Hex,
             loader: new SymmetricKey({ algorithm: options.algorithm ?? Mac.hmacSha256, label }),
@@ -134,7 +151,8 @@ class Scheme<out ESecret = EncodingError.EncodingError, out R = Mac.Mac | Signat
     static readonly raw = (signatureHeader: string, options: { readonly algorithm?: Mac.Algorithm | undefined; readonly encoding?: ByteEncoding | undefined; readonly idHeader?: string | undefined } = {}) =>
         new Scheme<never, Mac.Mac, Redacted.Redacted<string> | Mac.Key, Data.TaggedEnum.Value<Key, 'Signing'>>({
             signatureHeader,
-            id: options.idHeader === undefined ? undefined : { header: options.idHeader, signed: false },
+            format: Scheme.Format.Value({}),
+            id: options.idHeader === undefined ? undefined : Scheme.Id.Unsigned({ header: options.idHeader }),
             encoding: options.encoding ?? Hex,
             loader: new SymmetricKey({ algorithm: options.algorithm ?? Mac.hmacSha256, label: '' }),
         });
@@ -142,9 +160,10 @@ class Scheme<out ESecret = EncodingError.EncodingError, out R = Mac.Mac | Signat
     static readonly token = (signatureHeader: string, options: { readonly prefix?: string | undefined; readonly idHeader?: string | undefined; readonly queryParam?: string | undefined } = {}) =>
         new Scheme<never, never, Redacted.Redacted<string>, Data.TaggedEnum.Value<Key, 'Signing'>>({
             signatureHeader,
-            id: options.idHeader === undefined ? undefined : { header: options.idHeader, signed: false },
+            format: Scheme.Format.Value({ prefix: options.prefix }),
+            id: options.idHeader === undefined ? undefined : Scheme.Id.Unsigned({ header: options.idHeader }),
             encoding: utf8Encoding,
-            token: { prefix: options.prefix, queryParam: options.queryParam },
+            query: options.queryParam,
             loader: tokenKey,
         });
 
@@ -210,66 +229,60 @@ class Scheme<out ESecret = EncodingError.EncodingError, out R = Mac.Mac | Signat
 
     // --- [WIRE]
 
+    readonly #grammar = Scheme.#grammarOf(this.format);
+    readonly #signedId = Option.fromUndefinedOr(this.id).pipe(Option.filter(Scheme.Id.$is('Signed')));
+    readonly #entryStamp = Option.fromUndefinedOr(this.timestamp).pipe(Option.filter(Scheme.Timestamp.$is('Entry')), Option.map(Struct.get('name')));
+
     signingInput(id: string, timestamp: DateTime.Utc, body: Uint8Array) {
-        const parts = [...(this.id?.signed === true ? [id] : []), ...(this.timestamp === undefined ? [] : [`${DateTime.toEpochSeconds(timestamp)}`])];
-        return encodeSigningInput(this.content, parts, body);
+        return encodeSigningInput(this.content, [...this.#signedId.pipe(Option.as(id), Option.toArray), ...(this.timestamp === undefined ? [] : [`${DateTime.toEpochSeconds(timestamp)}`])], body);
     }
 
     parse(headers: Headers.Headers, body: Uint8Array, url?: URL) {
-        const headerValue = Headers.get(headers, this.signatureHeader);
-        const queryParam = this.token?.queryParam;
-        return Option.isNone(headerValue) && queryParam !== undefined && url !== undefined
-            ? Option.fromNullishOr(url.searchParams.get(queryParam)).pipe(
-                  Option.filter(String.isNonEmpty),
-                  Result.fromOption(() => HttpSecurityError.of({ _tag: 'Unsigned' }, this.signatureHeader)),
-                  Result.map((rawToken) => ({ id: Option.none<string>(), timestamp: Option.none<DateTime.Utc>(), content: body, signatures: [{ label: '', bytes: encoder.encode(rawToken) }], queryAuth: true })),
-              )
-            : Result.gen(this, function* () {
-                  const rawHeader = yield* Result.fromOption(headerValue, () => HttpSecurityError.of({ _tag: 'Unsigned' }, this.signatureHeader));
-                  const { delimiters } = this;
-                  const prefix = this.token?.prefix;
-                  const entries =
-                      delimiters === undefined
-                          ? [{ label: '', value: prefix === undefined || String.toLowerCase(rawHeader).startsWith(String.toLowerCase(prefix)) ? rawHeader.slice(prefix?.length ?? 0) : '' }]
-                          : Array.filterMap(rawHeader.split(delimiters.separator), (part) => {
-                                const split = part.indexOf(delimiters.valueSeparator);
-                                return split === -1 ? Result.failVoid : Result.succeed({ label: String.trim(part.slice(0, split)), value: String.trim(part.slice(split + delimiters.valueSeparator.length)) });
-                            });
-                  const signedId =
-                      this.id?.signed === true
-                          ? Option.some(
-                                yield* Headers.get(headers, this.id.header).pipe(
-                                    Option.filter(String.isNonEmpty),
-                                    Result.fromOption(() => HttpSecurityError.of({ _tag: 'Unsigned' }, this.id?.header ?? this.signatureHeader)),
-                                ),
-                            )
-                          : Option.none<string>();
-                  const timestampField =
-                      this.timestamp === undefined
-                          ? undefined
-                          : Scheme.Timestamp.$match(this.timestamp, {
-                                Header: ({ name }) => ({ subject: name, entry: undefined, value: Headers.get(headers, name) }),
-                                Entry: ({ name }) => ({ subject: this.signatureHeader, entry: name, value: Option.fromUndefinedOr(entries.findLast(({ label }) => label === name)?.value) }),
-                            });
-                  const rawTimestamp = timestampField === undefined ? undefined : yield* Result.fromOption(timestampField.value, () => HttpSecurityError.of({ _tag: 'Unsigned' }, timestampField.subject));
-                  const timestamp = rawTimestamp === undefined || timestampField === undefined ? Option.none<DateTime.Utc>() : Option.some(yield* Result.mapError(decodeEpochSeconds(rawTimestamp), () => HttpSecurityError.of({ _tag: 'Unsigned' }, timestampField.subject)));
-                  const content = encodeSigningInput(this.content, [...Option.toArray(signedId), ...(rawTimestamp === undefined ? [] : [rawTimestamp])], body);
-                  const signatures = Array.filterMap(entries, ({ label, value }) => (label === timestampField?.entry || !String.isNonEmpty(value) ? Result.failVoid : Result.mapBoth(this.encoding.decode(value), { onSuccess: (bytes) => ({ label, bytes }), onFailure: Function.constVoid })));
-                  return { id: signedId, timestamp, content, signatures, queryAuth: false };
-              });
+        return Option.match(Headers.get(headers, this.signatureHeader), {
+            onNone: () =>
+                Option.fromUndefinedOr(this.query).pipe(
+                    Option.flatMapNullishOr((name) => url?.searchParams.get(name)),
+                    Option.filter(String.isNonEmpty),
+                    Result.fromOption(() => HttpSecurityError.of({ _tag: 'Unsigned' }, this.signatureHeader)),
+                    Result.map((token) => ({ id: Option.none<string>(), timestamp: Option.none<DateTime.Utc>(), content: body, signatures: [{ label: '', bytes: encoder.encode(token) }], queryAuth: true })),
+                ),
+            onSome: (signed) =>
+                Result.gen(this, function* () {
+                    const entries = this.#grammar.read(signed);
+                    const id = yield* Result.transposeMapOption(this.#signedId, ({ header }) =>
+                        Headers.get(headers, header).pipe(
+                            Option.filter(String.isNonEmpty),
+                            Result.fromOption(() => HttpSecurityError.of({ _tag: 'Unsigned' }, header)),
+                        ),
+                    );
+                    const stamp = yield* Result.transposeMapOption(Option.fromUndefinedOr(this.timestamp), (field) => {
+                        const { subject, value } = Scheme.Timestamp.$match(field, {
+                            Header: ({ name }) => ({ subject: name, value: Headers.get(headers, name) }),
+                            Entry: ({ name }) => ({ subject: this.signatureHeader, value: Option.fromUndefinedOr(entries.findLast(({ label }) => label === name)?.value) }),
+                        });
+                        return value.pipe(
+                            Result.fromOption(() => HttpSecurityError.of({ _tag: 'Unsigned' }, subject)),
+                            Result.flatMap((raw) => Result.mapBoth(decodeEpochSeconds(raw), { onSuccess: (at) => ({ raw, at }), onFailure: () => HttpSecurityError.of({ _tag: 'Unsigned' }, subject) })),
+                        );
+                    });
+                    const signatures = Array.filterMap(entries, ({ label, value }) => (Option.contains(this.#entryStamp, label) || !String.isNonEmpty(value) ? Result.failVoid : Result.mapBoth(this.encoding.decode(value), { onSuccess: (bytes) => ({ label, bytes }), onFailure: Function.constVoid })));
+                    return { id, timestamp: Option.map(stamp, Struct.get('at')), content: encodeSigningInput(this.content, [...Option.toArray(id), ...stamp.pipe(Option.map(Struct.get('raw')), Option.toArray)], body), signatures, queryAuth: false };
+                }),
+        });
     }
 
     formatHeaders(id: string, timestamp: DateTime.Utc, signatures: readonly { readonly label: string; readonly bytes: Uint8Array }[]) {
         const seconds = `${DateTime.toEpochSeconds(timestamp)}`;
-        const { delimiters } = this;
-        const headerValue =
-            delimiters === undefined
-                ? Option.match(Array.head(signatures), { onNone: Function.constant(''), onSome: ({ bytes }) => `${this.token?.prefix ?? ''}${this.encoding.encode(bytes)}` })
-                : [...(this.timestamp?._tag === 'Entry' ? [`${this.timestamp.name}${delimiters.valueSeparator}${seconds}`] : []), ...signatures.map(({ label, bytes }) => `${label}${delimiters.valueSeparator}${this.encoding.encode(bytes)}`)].join(delimiters.separator);
         return Headers.fromInput({
             ...(this.id === undefined ? {} : { [this.id.header]: id }),
-            ...(this.timestamp?._tag === 'Header' ? { [this.timestamp.name]: seconds } : {}),
-            [this.signatureHeader]: headerValue,
+            ...(this.timestamp === undefined ? {} : Scheme.Timestamp.$match(this.timestamp, { Header: ({ name }) => ({ [name]: seconds }), Entry: () => ({}) })),
+            [this.signatureHeader]: this.#grammar.write([
+                ...this.#entryStamp.pipe(
+                    Option.map((label) => ({ label, value: seconds })),
+                    Option.toArray,
+                ),
+                ...signatures.map(({ label, bytes }) => ({ label, value: this.encoding.encode(bytes) })),
+            ]),
         });
     }
 
