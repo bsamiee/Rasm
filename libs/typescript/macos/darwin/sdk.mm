@@ -52,6 +52,8 @@
 #include <utility>
 #include <vector>
 
+extern "C" auto rasm_recognize_document(const void* image, const char* options) -> void*;
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 #define FORMAT "%{public}s"
@@ -845,6 +847,7 @@ int main() {
               FUNCTION(CGColorSpaceGetNumberOfComponents),
               FUNCTION(CGDataProviderCreateWithData),
               FUNCTION(CGImageCreate),
+              FUNCTION(rasm_recognize_document),
               FUNCTION(SecCopyErrorMessageString),
               FUNCTION(SecCertificateGetTypeID),
               FUNCTION(SecCertificateCopyData),

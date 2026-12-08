@@ -72,7 +72,7 @@
             "codegen": {
                 "executor": "nx:run-commands",
                 "options": {
-                    "command": "set -eu\ncache=\"$NX_WORKSPACE_ROOT/.cache\"\nmkdir -p \"$cache\"\nscratch=$(mktemp -d \"$cache/darwin-sdk.XXXXXXXX\")\ntrap 'rm -f \"$scratch/sdk\" \"$scratch/sdk.ts\"; rmdir \"$scratch\"' EXIT\ntrap 'exit 130' INT\ntrap 'exit 143' TERM\nxcrun clang++ -std=c++2c -fno-objc-arc -DOS_OBJECT_USE_OBJC=0 -Wall -Wextra -Werror -framework CoreFoundation -framework CoreGraphics -framework Foundation -framework IOKit -framework Security -framework Vision -o \"$scratch/sdk\" sdk.mm\n\"$scratch/sdk\" > \"$scratch/sdk.ts\"\nnode --eval 'require(\"node:fs\").renameSync(process.argv[1], \"sdk.ts\")' \"$scratch/sdk.ts\"",
+                    "command": "set -eu\ncache=\"$NX_WORKSPACE_ROOT/.cache\"\nmkdir -p \"$cache\"\nscratch=$(mktemp -d \"$cache/darwin-sdk.XXXXXXXX\")\ntrap 'rm -f \"$scratch/sdk\" \"$scratch/sdk.ts\"; rmdir \"$scratch\"' EXIT\ntrap 'exit 130' INT\ntrap 'exit 143' TERM\nswift build --package-path \"$NX_WORKSPACE_ROOT\" --configuration release --product DocumentRecognition\nproducts=$(swift build --package-path \"$NX_WORKSPACE_ROOT\" --configuration release --show-bin-path)\nxcrun clang++ -std=c++2c -fno-objc-arc -DOS_OBJECT_USE_OBJC=0 -Wall -Wextra -Werror -framework CoreFoundation -framework CoreGraphics -framework Foundation -framework IOKit -framework Security -framework Vision -L\"$products\" -lDocumentRecognition -Wl,-rpath,\"$products\" -o \"$scratch/sdk\" sdk.mm\n\"$scratch/sdk\" > \"$scratch/sdk.ts\"\nnode --eval 'require(\"node:fs\").renameSync(process.argv[1], \"sdk.ts\")' \"$scratch/sdk.ts\"",
                     "cwd": "{projectRoot}",
                     "parallel": false
                 },
@@ -80,7 +80,19 @@
                 "inputs": [
                     "{projectRoot}/sdk.mm",
                     {
+                        "input": "default",
+                        "projects": [
+                            "DocumentRecognition",
+                            "Encoding"
+                        ]
+                    },
+                    "{workspaceRoot}/Package.swift",
+                    "{workspaceRoot}/Package.resolved",
+                    {
                         "runtime": "xcrun clang --version"
+                    },
+                    {
+                        "runtime": "xcrun swift --version"
                     },
                     {
                         "runtime": "xcrun --show-sdk-build-version"
@@ -97,7 +109,7 @@
                     "{projectRoot}/sdk.ts"
                 ],
                 "metadata": {
-                    "description": "Compiles sdk.mm against the macOS SDK and writes the layouts, constants, names, os_log encoding, node:ffi signatures, and image paths it prints to sdk.ts"
+                    "description": "Builds the DocumentRecognition dynamic library, compiles sdk.mm against the macOS SDK and that library, and writes the layouts, constants, names, os_log encoding, node:ffi signatures, and image paths it prints to sdk.ts"
                 }
             }
         }
