@@ -13,7 +13,9 @@ import { Span } from '#/text/span';
 const UNSTYLED = CharacterStyle.make({});
 const BUFFER = new Buffer();
 const ASCII = /^[\u{20}-\u{7E}]+$/u;
-const KERNING = { metrics: [], optical: [], none: [new Feature('kern', 0)] } as const satisfies Record<CharacterStyle['kerning'], readonly Feature[]>;
+const INVISIBLE = /^\p{Cf}+$/u;
+const LETTER = /^\p{L}/u;
+const UNKERNED = Record.collect(CharacterStyle.make({ kerning: 'none' }).resolveFeatures(false), (tag, value) => new Feature(tag, value));
 const GLYPH_FLAG_NAMES = Struct.keys(Struct.omit(GlyphFlag, ['DEFINED']));
 const GLYPH_CLASS_BY_VALUE = new Map(Record.toEntries(GlyphClass).map(([name, value]) => [value, name] as const));
 const GLYPH_FLAGS_BY_MASK = Array.makeBy(GlyphFlag.DEFINED + 1, (mask) => GLYPH_FLAG_NAMES.filter((flag) => (mask & GlyphFlag[flag]) !== 0));
@@ -76,7 +78,7 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
             },
         });
     static readonly of = (face: Pick<Face, 'font' | 'em'>, run: Run, style = UNSTYLED) => {
-        const { text, span, kerns, direction, vertical, tracked, characters, infos, positions } = position(face, run, style);
+        const { text, span, kerns, direction, vertical, scripts, characters, infos, positions } = position(face, run, style);
         const scaled = (units: number) => face.em(units) * style.size;
         const unmapped = new Set(infos.filter(({ codepoint }) => codepoint === 0).map(Struct.get('cluster')));
         const shaped = Array.zipWith(infos, positions, (info, placed) => ({
@@ -112,6 +114,12 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
         );
         const [first, last] = [infos.at(0)?.cluster ?? 0, infos.at(-1)?.cluster ?? 0];
         const ordered = Option.liftPredicate(first > last ? ('RTL' as const) : ('LTR' as const), () => first !== last);
+        const letter = (unit: Span) => LETTER.test(unit.slice(text));
+        const tracking = scripts.flatMap(({ span: within, spacing }) => {
+            const units = Span.graphemes(text, within).filter((unit) => !INVISIBLE.test(unit.slice(text)));
+            return units.filter((unit, at) => spacing !== 'cursive' || !letter(unit) || !Option.exists(Array.get(units, at + 1), letter)).map(({ end }) => [end, style.tracking * style.size] as const);
+        });
+        const words = style.wordSpacing === 0 ? [] : Span.graphemes(text, span).filter((unit) => CharacterStyle.separators.has(text.codePointAt(unit.start) ?? 0));
         const shifts = new Map(kerns.flatMap(({ index, length, baselineShift }) => Array.makeBy(length, (step) => [index + step, baselineShift * style.size] as const)));
         const oriented = {
             span,
@@ -127,13 +135,13 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
             ...oriented,
             text,
             size: style.size,
-            glyphs: spaced(oriented, [...kerns.map(({ index, kerning, stated }) => [index, (kerning - (span.contains(index) ? stated : 0)) * style.size] as const), ...tracked.flatMap((within) => Span.graphemes(text, within).map(({ end }) => [end, style.tracking * style.size] as const))]),
+            glyphs: spaced(oriented, [...kerns.map(({ index, kerning, stated }) => [index, (kerning - (span.contains(index) ? stated : 0)) * style.size] as const), ...tracking, ...words.map(({ end }) => [end, style.wordSpacing * style.size] as const)]),
             missing: Array.dedupe(characters.filter(({ cluster }) => unmapped.has(cluster)).map(({ codepoint }) => String.fromCodePoint(codepoint))),
         });
     };
     static readonly measureKerning = (face: Pick<Face, 'font' | 'em'>, run: Run, style = UNSTYLED) => {
         const kerned = position(face, run, style);
-        const unkerned = position(face, { ...run, features: [...run.features, ...KERNING.none] }, style);
+        const unkerned = position(face, { ...run, features: [...run.features, ...UNKERNED] }, style);
         const owners = Map.groupBy(kerned.infos.keys(), (at) => Array.getUnsafe(kerned.infos, at).cluster);
         const edges = (span: Span) =>
             span.length === 0
@@ -209,12 +217,7 @@ const position = ({ font }: Pick<Face, 'font'>, run: Run, style: CharacterStyle)
     const { text, item, features, script, vertical, clusterLevel, flags } = formatted;
     const span = Option.getOrElse(item, () => Span.of(text));
     const direction = Option.orElse(formatted.direction, () => style.direction);
-    const tracked =
-        style.tracking === 0
-            ? []
-            : ScriptRun.of(text, span)
-                  .filter(({ spacing }) => spacing !== 'cursive')
-                  .map(Struct.get('span'));
+    const scripts = style.tracking === 0 ? [] : ScriptRun.of(text, span);
     BUFFER.reset();
     BUFFER.addText(text, span.start, span.length);
     BUFFER.setClusterLevel(ClusterLevel[clusterLevel]);
@@ -224,8 +227,12 @@ const position = ({ font }: Pick<Face, 'font'>, run: Run, style: CharacterStyle)
     Option.match(vertical ? Option.some('TTB' as const) : direction, { onNone: Function.constVoid, onSome: (key) => BUFFER.setDirection(Direction[key]) });
     BUFFER.guessSegmentProperties();
     const characters = BUFFER.getGlyphInfos();
-    shape(font, BUFFER, [...KERNING[style.kerning], ...tracked.flatMap(({ start, end }) => ['liga', 'clig'].map((tag) => new Feature(tag, 0, start, end))), ...Record.collect(style.features, (tag, value) => new Feature(tag, value)), ...features]);
-    return { ...formatted, span, direction, tracked, characters, infos: BUFFER.getGlyphInfos(), positions: BUFFER.getGlyphPositions() };
+    shape(font, BUFFER, [
+        ...Record.collect(style.resolveFeatures(false), (tag, value) => new Feature(tag, value)),
+        ...scripts.filter(({ spacing }) => spacing !== 'cursive').flatMap(({ span: { start, end } }) => Record.collect(style.resolveFeatures(true), (tag, value) => new Feature(tag, value, start, end))),
+        ...features,
+    ]);
+    return { ...formatted, span, direction, scripts, characters, infos: BUFFER.getGlyphInfos(), positions: BUFFER.getGlyphPositions() };
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
