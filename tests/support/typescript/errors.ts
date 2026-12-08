@@ -1,5 +1,4 @@
 import { Match, Predicate, Schema } from 'effect';
-import { createSerializableError } from 'nx/src/utils/serializable-error';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -18,7 +17,7 @@ const raised = (value: unknown): readonly unknown[] =>
         Match.orElse(() => []),
     );
 
-const refused = (refusal: RegExp | Schema.Constraint) => (error: Error) => raised(createSerializableError(error)).some(Predicate.isRegExp(refusal) ? (each) => Schema.is(Stated)(each) && refusal.test(each.message) : Schema.is(refusal));
+const refused = (refusal: RegExp | Schema.Constraint) => (error: Error) => raised(error).some(Predicate.isRegExp(refusal) ? (each) => Schema.is(Stated)(each) && refusal.test(each.message) : Schema.is(refusal));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
