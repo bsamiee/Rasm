@@ -1,5 +1,5 @@
 import { HttpSecurityError } from '@rasm/http/errors';
-import { Array, Bytes, Cause, Data, DateTime, type Duration, Effect, Function, Match, Option, Predicate, Redacted, Result, Schema, String, Struct } from 'effect';
+import { Array, Bytes, Cause, Data, DateTime, type Duration, Effect, Function, Match, Option, Predicate, Record, Redacted, Result, Schema, String, Struct } from 'effect';
 import { CryptoError, Digest, Mac, SecureRandom, Signature } from 'effect/crypto';
 import { Base64, type EncodingError, Hex } from 'effect/encoding';
 import { Headers, HttpClientRequest, HttpServerRequest } from 'effect/http';
@@ -54,19 +54,7 @@ const standardKey = {
     load: (input: Redacted.Redacted<string> | Mac.Key | Ed25519Key): Effect.Effect<Key, EncodingError.EncodingError | CryptoError.CryptoError, Mac.Mac | Signature.Signature> =>
         Match.value(input).pipe(
             Match.when(Mac.isKey, (macKey) => loadMacKey('v1', Mac.hmacSha256, macKey)),
-            Match.when(Redacted.isRedacted, (secret) => {
-                const text = Redacted.value(secret);
-                return text.startsWith(prefixes.private) || text.startsWith(prefixes.public)
-                    ? loadEd25519Key({ label: 'v1a', input: decodePrefixedEd25519(text) })
-                    : loadMacKey(
-                          'v1',
-                          Mac.hmacSha256,
-                          Base64.decode(stripPrefix(text, prefixes.secret)).pipe(
-                              Effect.fromResult,
-                              Effect.flatMap((bytes) => Mac.key(Mac.hmacSha256, bytes)),
-                          ),
-                      );
-            }),
+            Match.when(Redacted.isRedacted, (secret) => secret.pipe(Redacted.value, decodeStandardKey, Effect.flatMap(standardKey.load))),
             Match.orElse((ed25519Key) => loadEd25519Key({ label: 'v1a', input: ed25519Key })),
         ),
 };
@@ -358,23 +346,38 @@ class Scheme<out ESecret = EncodingError.EncodingError, out R = Mac.Mac | Signat
 
 class PrehashedEd25519Key extends Data.Class<{ readonly endpointId: string }> {
     load(input: Redacted.Redacted<string> | Ed25519Key) {
-        return loadEd25519Key({ label: 'v2a', input: Redacted.isRedacted(input) ? input.pipe(Redacted.value, decodePrefixedEd25519) : input, resolveDigest: Effect.asSome(Digest.Digest), endpointId: this.endpointId });
+        return loadEd25519Key({
+            label: 'v2a',
+            input: Redacted.isRedacted(input)
+                ? input.pipe(
+                      Redacted.value,
+                      decodeStandardKey,
+                      Effect.filterOrFail(
+                          (key): key is Ed25519Key => !Mac.isKey(key),
+                          () => new CryptoError.CryptoError({ module: 'Signature', method: 'key', reason: new CryptoError.InvalidKey({ description: `expected a ${prefixes.private} private or ${prefixes.public} public Ed25519 key` }) }),
+                      ),
+                  )
+                : input,
+            resolveDigest: Effect.asSome(Digest.Digest),
+            endpointId: this.endpointId,
+        });
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const stripPrefix = (text: string, prefix: string) => (text.startsWith(prefix) ? text.slice(prefix.length) : text);
-
 const unsupportedChallenge = (signatureHeader: string) => new Cause.IllegalArgumentError(`${signatureHeader}: scheme does not define an endpoint verification challenge`);
 
 const decodeEpochSeconds = Schema.decodeResult(Schema.String.check(Schema.isPattern(/^\d+$/u)).pipe(Schema.decodeTo(Schema.FiniteFromString), Schema.decodeTo(Delivery.EpochSeconds)));
 
-const decodePrefixedEd25519 = (text: string): Effect.Effect<Ed25519Key, EncodingError.EncodingError | CryptoError.CryptoError> => {
-    const isPrivate = text.startsWith(prefixes.private);
-    return Base64.decode(stripPrefix(text, isPrivate ? prefixes.private : prefixes.public)).pipe(
+const decodeStandardKey = (text: string) => {
+    const [kind, prefix] = Option.getOrElse(
+        Record.findFirst(prefixes, (candidate) => text.startsWith(candidate)),
+        () => ['secret', ''] as const,
+    );
+    return Base64.decode(text.slice(prefix.length)).pipe(
         Effect.fromResult,
-        Effect.flatMap((bytes): Effect.Effect<Ed25519Key, CryptoError.CryptoError> => (isPrivate ? Signature.privateKey(Signature.ed25519, bytes) : Signature.publicKey(Signature.ed25519, bytes))),
+        Effect.flatMap((bytes): Effect.Effect<Mac.Key | Ed25519Key, CryptoError.CryptoError> => ({ secret: () => Mac.key(Mac.hmacSha256, bytes), private: () => Signature.privateKey(Signature.ed25519, bytes), public: () => Signature.publicKey(Signature.ed25519, bytes) })[kind]()),
     );
 };
 
