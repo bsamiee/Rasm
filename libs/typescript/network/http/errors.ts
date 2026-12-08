@@ -16,7 +16,7 @@ class HttpSecurityError
             Unsigned: {},
             Mismatch: {},
             Stale: { skew: Schema.Duration },
-            Origin: { origin: Schema.String },
+            Origin: { origin: Schema.optionalKey(Schema.String), site: Schema.optionalKey(Schema.String) },
             Authority: { authority: Schema.String },
         }),
         subject: Schema.String,

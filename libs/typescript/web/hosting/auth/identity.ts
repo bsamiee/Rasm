@@ -1,8 +1,7 @@
-import { HttpSecurityError } from '@rasm/http/errors';
 import { Egress } from '@rasm/http/policy/egress';
 import { OriginPolicy } from '@rasm/http/policy/origin';
 import { ResponsePolicy } from '@rasm/http/policy/response';
-import { Array, type Cause, Config, Context, Duration, Effect, Function, Layer, Match, Number, Option, Record, Schema, SchemaGetter, SchemaTransformation, String, Struct } from 'effect';
+import { Array, type Cause, Config, Context, Duration, Effect, Function, Layer, Number, Option, Record, Schema, SchemaGetter, SchemaTransformation, String, Struct } from 'effect';
 import { Signature } from 'effect/crypto';
 import { Headers, HttpClient, HttpEffect, HttpRouter, HttpServerRequest, HttpServerResponse, HttpStatus } from 'effect/http';
 import { HttpApiError } from 'effect/http-api';
@@ -26,6 +25,7 @@ const LOCAL_ORIGIN = 'https://local.invalid';
 const SCHEME_PREFIX = /^[a-z][a-z\d+.-]*:/iu;
 const UNSAFE_PATH_CHAR = /[\\\p{Cc}]/u;
 const origins = OriginPolicy.make({});
+const signOutOrigins = OriginPolicy.make({ safeMethods: [] });
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -94,7 +94,7 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
                                       HttpRouter.route(
                                           method,
                                           Session.paths.signOut,
-                                          guardSignOut.pipe(
+                                          signOutOrigins.crossOrigin().pipe(
                                               Effect.andThen(redirectBack),
                                               Effect.map((response) => ResponsePolicy.clearSiteData(HttpServerResponse.expireCookieUnsafe(response, DEVELOPMENT_COOKIE, { path: '/' }))),
                                           ),
@@ -129,7 +129,7 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
                         routes: Layer.mergeAll(
                             HttpRouter.addAll([
                                 HttpRouter.route('GET', Session.paths.signIn, redirectBack),
-                                ...(['GET', 'POST'] as const).map((method) => HttpRouter.route(method, Session.paths.signOut, Effect.as(guardSignOut, ResponsePolicy.clearSiteData(ResponsePolicy.noStore(HttpServerResponse.redirect(logout)))))),
+                                ...(['GET', 'POST'] as const).map((method) => HttpRouter.route(method, Session.paths.signOut, Effect.as(signOutOrigins.crossOrigin(), ResponsePolicy.clearSiteData(ResponsePolicy.noStore(HttpServerResponse.redirect(logout)))))),
                             ]),
                             Layer.effect(
                                 Headers.CurrentRedactedNames,
@@ -206,13 +206,6 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
 
 const isAllowed = (allowed: ReadonlySet<string>, user: User): boolean => Option.exists(user.email, (value) => allowed.has(String.toLowerCase(value)));
 const nonEmpty = (value: string | undefined): Option.Option<string> => Option.filter(Option.fromUndefinedOr(value), String.isNonEmpty);
-const guardSignOut = Effect.flatMap(HttpServerRequest.HttpServerRequest, ({ method, headers, originalUrl }) =>
-    Match.value({ method, site: headers['sec-fetch-site'] }).pipe(
-        Match.whenOr({ method: 'GET', site: undefined }, { method: 'GET', site: 'same-origin' }, { method: 'GET', site: 'none' }, () => Effect.void),
-        Match.whenOr({ method: 'GET' }, { method: 'HEAD' }, ({ site }) => Effect.fail(HttpSecurityError.of({ _tag: 'Origin', origin: `sec-fetch-site ${site}` }, originalUrl))),
-        Match.orElse(() => origins.crossOrigin()),
-    ),
-);
 const redirectBack = HttpServerRequest.schemaSearchParams(Session.ReturnTo).pipe(
     Effect.option,
     Effect.map(
