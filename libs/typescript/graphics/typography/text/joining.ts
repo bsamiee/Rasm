@@ -5,18 +5,18 @@ import { Span } from '#/text/span';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const CODE_POINTS = /./gsu;
-const JOINS_FORWARD = new Set([JoiningType.DualJoining, JoiningType.LeftJoining, JoiningType.JoinCausing]);
-const JOINS_BACKWARD = new Set([JoiningType.DualJoining, JoiningType.RightJoining, JoiningType.JoinCausing]);
-const TYPES = CodePointMapData8.createJoiningType();
+const JOINS = { following: new Set([JoiningType.DualJoining, JoiningType.LeftJoining, JoiningType.JoinCausing]), preceding: new Set([JoiningType.DualJoining, JoiningType.RightJoining, JoiningType.JoinCausing]) } as const;
+const JOINING = JOINS.following.union(JOINS.preceding);
 const LETTERS = CodePointSetData.createGeneralCategoryGroup(GeneralCategoryGroup.letter());
+const JOIN_CONTROLS = CodePointSetData.createJoinControl();
 const EXTENDER = CodePointSetData.createExtender();
 const EXTENSIONS = new ScriptWithExtensions().asBorrowed;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const closeJoin = ({ offset, open }: { readonly offset: number; readonly open: Option.Option<number> }): Option.Option<Span> => Option.map(open, (start) => Span.make({ start, end: offset }));
 const codePoints = Function.memoize((type: JoiningType): readonly number[] =>
-    Array.unfold(TYPES.iterRangesForValue(type.toIntegerValue()), (ranges) => {
+    Array.unfold(CodePointMapData8.createJoiningType().iterRangesForValue(type.toIntegerValue()), (ranges) => {
         const next = ranges.next();
         return next.done ? Option.none() : Option.some([Array.range(next.start, next.end), ranges] as const);
     }).flat(),
@@ -32,29 +32,25 @@ const Joining = {
         }),
     ),
     joins: (text: string, word: Span): readonly Span[] => {
-        const [, ends] = Array.mapAccum(word.slice(text), { offset: word.start, open: Option.none<number>(), previous: JoiningType.NonJoining }, (state, character) => {
+        const [ending, joins] = Array.mapAccum(word.slice(text), { offset: word.start, open: Option.none<number>(), previous: JoiningType.NonJoining }, (state, character) => {
             const type = JoiningType.forChar(character.codePointAt(0) ?? 0);
             const transparent = type === JoiningType.Transparent;
-            const end = state.offset + character.length;
-            const open = Option.isSome(state.open) && (transparent || (JOINS_FORWARD.has(state.previous) && JOINS_BACKWARD.has(type))) ? state.open : Option.liftPredicate(state.offset, () => JOINS_FORWARD.has(type) || JOINS_BACKWARD.has(type));
-            return [{ offset: end, open, previous: transparent ? state.previous : type }, Option.map(open, (start) => [start, end] as const)] as const;
+            const continuing = Option.isSome(state.open) && (transparent || (JOINS.following.has(state.previous) && JOINS.preceding.has(type)));
+            return [{ offset: state.offset + character.length, open: continuing ? state.open : Option.liftPredicate(state.offset, () => JOINING.has(type)), previous: transparent ? state.previous : type }, continuing ? Option.none() : closeJoin(state)] as const;
         });
-        return new Map(Array.getSomes(ends))
-            .entries()
-            .map(([start, end]) => Span.make({ start, end }))
-            .toArray();
+        return Array.getSomes([...joins, closeJoin(ending)]);
     },
     groups: (text: string): readonly { readonly offset: number; readonly group: JoiningGroup }[] =>
         text
-            .matchAll(CODE_POINTS)
-            .filter((character) => LETTERS.contains(character[0].codePointAt(0) ?? 0))
-            .map((letter) => ({ offset: letter.index, group: JoiningGroup.forChar(letter[0].codePointAt(0) ?? 0) }))
+            .matchAll(/./gsu)
+            .map((character) => ({ offset: character.index, codePoint: character[0].codePointAt(0) ?? 0 }))
+            .filter(({ codePoint }) => JOINING.has(JoiningType.forChar(codePoint)) && !JOIN_CONTROLS.contains(codePoint))
+            .map(({ offset, codePoint }) => ({ offset, group: JoiningGroup.forChar(codePoint) }))
             .toArray(),
     letters: Function.memoize((type: JoiningType): readonly string[] =>
         codePoints(type)
-            .filter((codePoint) => LETTERS.contains(codePoint))
-            .map((codePoint) => String.fromCodePoint(codePoint))
-            .filter((letter) => ScriptRun.of(letter).some(({ spacing }) => spacing === 'cursive')),
+            .filter((codePoint) => LETTERS.contains(codePoint) && ScriptRun.of(String.fromCodePoint(codePoint)).some(({ spacing }) => spacing === 'cursive'))
+            .map((codePoint) => String.fromCodePoint(codePoint)),
     ),
     extender: (script: ScriptRun['code']): Option.Option<number> => Option.flatMap(Option.fromNullishOr(Script.tryFromStr(script)), (decoded) => Array.findFirst(codePoints(JoiningType.JoinCausing), (codePoint) => EXTENDER.contains(codePoint) && EXTENSIONS.hasScript(codePoint, decoded.toIntegerValue()))),
 } as const;
