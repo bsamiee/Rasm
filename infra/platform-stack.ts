@@ -12,10 +12,10 @@ import { getDeviceOutput } from '@pulumi/tailscale';
 import { Secret } from '@pulumiverse/doppler';
 import { containers } from '@rasm/testing/containers';
 import { Session } from '@rasm/web-hosting/auth/session';
+import { R2Credentials } from '@rasm/web-hosting/cloudflare/r2-credentials.node';
 import type { planContainer } from '@rasm/web-hosting/node/container';
 import { Array, Data, Duration, Effect, Function, Option, Predicate, Record, Schema, String, Struct, UndefinedOr } from 'effect';
 import manifest from '#/package.json' with { type: 'json' };
-import { r2Credentials } from '#/r2-credentials';
 import type { Repository } from '#/repository-stack';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -376,7 +376,7 @@ ENTRYPOINT ["/nx-cache-aws"]
                                 },
                             ],
                         });
-                        const credentials = r2Credentials(bucket, { name: `${name}-r2`, title: `${name} R2` });
+                        const credentials = R2Credentials(`${name}-r2`, { buckets: [bucket], access: ['Read', 'Write'], title: `${name} R2` });
                         const database = machine.contained(dbName, {
                             tests: ['CMD-SHELL', `pg_isready -U ${dbUser} -d ${dbUser}`],
                             image: machine.pulled(images.postgres),
@@ -431,7 +431,7 @@ ENTRYPOINT ["/nx-cache-aws"]
                                 envs: [
                                     'NIKS3_DB_FILE=/run/db-url',
                                     `NIKS3_HTTP_ADDR=:${port}`,
-                                    `NIKS3_S3_ENDPOINT=${accountId}.r2.cloudflarestorage.com`,
+                                    interpolate`NIKS3_S3_ENDPOINT=${credentials.endpoint.host}`,
                                     interpolate`NIKS3_S3_BUCKET=${bucket.name}`,
                                     'NIKS3_S3_REGION=auto',
                                     'NIKS3_S3_USE_SSL=true',

@@ -1,9 +1,6 @@
-import { hash } from 'node:crypto';
 import { type BuildOutputWorker, DEFAULT_WORKER_DIRECTORY_NAME, readBuildOutput } from '@cloudflare/build-output-utils';
 import {
-    AccountToken,
     D1Database,
-    getAccountApiTokenPermissionGroupsListOutput,
     getZeroTrustOrganizationOutput,
     getZoneOutput,
     HyperdriveConfig,
@@ -29,6 +26,7 @@ import { Array, Config, Duration, Effect, Equal, flow, identity, Match, Number, 
 import { WebApp } from '#/app';
 import { Identity } from '#/auth/identity';
 import { Session } from '#/auth/session';
+import { R2Credentials } from '#/cloudflare/r2-credentials.node';
 import { HostingError } from '#/errors';
 import { stageAssetTree } from '#/staging.node';
 
@@ -38,7 +36,6 @@ type BindingSpec = Omit<types.input.WorkerVersionBinding, 'name'>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const PERMISSION_GROUP_R2_WRITE = 'Workers R2 Storage Bucket Item Write';
 const MODULE_CONTENT_TYPES = {
     esm: 'application/javascript+module',
     cjs: 'application/javascript',
@@ -182,37 +179,15 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environ
         });
     });
     yield* Effect.when(HostingError.of({ _tag: 'Invalid' }, `${app.name} (${missing.join(', ')})`)(), Effect.succeed(Array.isArrayNonEmpty(missing)));
-    const signing = Array.match(jurisdictions, {
+    const signing = Array.match(Record.values(r2), {
         onEmpty: () => ({}),
-        onNonEmpty: ([jurisdiction]) => {
-            const token = new AccountToken(
-                resourceName,
-                {
-                    accountId,
-                    name: resourceName,
-                    policies: [
-                        {
-                            effect: 'allow',
-                            permissionGroups: getAccountApiTokenPermissionGroupsListOutput({ accountId, name: encodeURIComponent(PERMISSION_GROUP_R2_WRITE), scope: 'com.cloudflare.edge.r2.bucket' }, invokeOpts).results.apply((groups) =>
-                                Result.getOrThrow(
-                                    Result.liftPredicate(
-                                        groups.filter((group) => group.name === PERMISSION_GROUP_R2_WRITE).map(({ id }) => ({ id })),
-                                        Array.isArrayNonEmpty,
-                                        () => HostingError.of({ _tag: 'Invalid' }, PERMISSION_GROUP_R2_WRITE)(),
-                                    ),
-                                ),
-                            ),
-                            resources: jsonStringify(Record.fromIterableWith(Record.keys(r2), (bucket) => [`com.cloudflare.edge.r2.bucket.${accountId}_${jurisdiction}_${qualify(bucket)}`, '*'])),
-                        },
-                    ],
-                },
-                mergeOptions(opts, { dependsOn: Record.values(r2) }),
-            );
+        onNonEmpty: (stores) => {
+            const { endpoint, accessKeyId, secretAccessKey } = R2Credentials(resourceName, { buckets: stores, access: ['Write'] }, opts);
             return {
-                AWS_ENDPOINT_URL_S3: { type: 'plain_text', text: `https://${accountId}${jurisdiction === 'default' ? '' : `.${jurisdiction}`}.r2.cloudflarestorage.com` },
+                AWS_ENDPOINT_URL_S3: { type: 'plain_text', text: endpoint.origin },
                 AWS_REGION: { type: 'plain_text', text: 'auto' },
-                AWS_ACCESS_KEY_ID: { type: 'secret_text', text: secret(token.id) },
-                AWS_SECRET_ACCESS_KEY: { type: 'secret_text', text: secret(token.value.apply((value) => hash('sha256', value))) },
+                AWS_ACCESS_KEY_ID: { type: 'secret_text', text: secret(accessKeyId) },
+                AWS_SECRET_ACCESS_KEY: { type: 'secret_text', text: secretAccessKey },
             };
         },
     });

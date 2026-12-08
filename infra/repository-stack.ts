@@ -7,10 +7,10 @@ import { type Input, interpolate, type Output, jsonStringify, secret } from '@pu
 import { Acl, DnsPreferences, FederatedIdentity, TailnetSettings } from '@pulumi/tailscale';
 import { BranchConfig, Environment, Project, Secret, secretssync, Webhook } from '@pulumiverse/doppler';
 import { run } from '@rasm/process/run';
+import { R2Credentials } from '@rasm/web-hosting/cloudflare/r2-credentials.node';
 import { Array, Data, Effect, FileSystem, Option, Path, Predicate, Record, Schema, String, Struct } from 'effect';
 import { Toml } from 'effect/encoding';
 import { Machine } from '#/platform-stack';
-import { r2Credentials } from '#/r2-credentials';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -94,7 +94,7 @@ class Repository extends Data.Class<{
             const { repository, fullName, repoId, alerts, workflowPermissions, doppler, held, environments } = managed(name, { description, project, configs: Repository.configs, deployments: Struct.keys(identities) });
             const synced = { integration: '51df65fc-7097-4d4d-a4ca-308ce2a5918a', project: doppler, syncTarget: 'repo', repoName: repository, deleteBehavior: 'delete_from_target' };
             const bucket = new R2Bucket(`${name}-updates`, { accountId, name: `${name.toLowerCase()}-updates` }, { protect: true });
-            const { accessKeyId, secretAccessKey } = r2Credentials(bucket, { name: `${name}-updates-r2`, title: `${name} updates R2` });
+            const { endpoint, accessKeyId, secretAccessKey } = R2Credentials(`${name}-updates-r2`, { buckets: [bucket], access: ['Read', 'Write'], title: `${name} updates R2` });
             const feedSecrets = Record.map({ RCLONE_S3_ACCESS_KEY_ID: accessKeyId, RCLONE_S3_SECRET_ACCESS_KEY: secretAccessKey }, (value, secretName) => new Secret(`${name}-updates-${secretName}`, { project: doppler, config: held.release, name: secretName, value }).name);
             const [tags, deployer] = [Array.dedupe(Record.values(Machine.hosts).flatMap((row) => row.tags)), 'tag:deploy'];
             const policy = {
@@ -116,7 +116,7 @@ class Repository extends Data.Class<{
                 oidc: { issuerUri: 'https://token.actions.githubusercontent.com' },
             });
             const joining = new FederatedIdentity(`${name}-deploy`, { description: 'Deploy', issuer: 'https://token.actions.githubusercontent.com', subject: interpolate`repo:${fullName}:environment:${environments.deploy.environment}`, scopes: ['auth_keys'], tags: [deployer] }, { dependsOn: tailnet });
-            const published = { release: { SPARKLE_FEED_BUCKET: bucket.name, RCLONE_S3_ENDPOINT: `https://${accountId}.r2.cloudflarestorage.com` }, deploy: { TAILSCALE_CLIENT_ID: joining.id, TAILSCALE_AUDIENCE: joining.audience } };
+            const published = { release: { SPARKLE_FEED_BUCKET: bucket.name, RCLONE_S3_ENDPOINT: endpoint.origin }, deploy: { TAILSCALE_CLIENT_ID: joining.id, TAILSCALE_AUDIENCE: joining.audience } };
             const federated = Record.map(identities, ({ accountId: id, displayName, roles, variables }, environment) => {
                 const account = new serviceaccount.Account(`${cloud}-${id}`, { project: cloud, accountId: id, displayName }, { dependsOn: apis });
                 return {
