@@ -287,6 +287,7 @@
         "unicorn/prefer-query-selector": "off", // `getElementById` reads an id without `CSS.escape`
         "unicorn/prefer-spread": "off", // Reads `.slice()` and `.concat()` receivers without types, rewriting `Uint8Array` and string copies into `number[]` and `string[]`
         "unicorn/prefer-ternary": "off", // Rewrites the `if`-`else` `rasm/no-imperative` reports
+        "unicorn/relative-url-style": "off", // `new URL(specifier, import.meta.url)` is bundler syntax, where Vite and knip read `./` as a file and a bare specifier as a package, so neither option fits
         "unicorn/text-encoding-identifier-case": ["error", { "withDash": true }],
         "unicorn/throw-new-error": "off" // Flags `Schema.TaggedError<X>()(...)` class heritage calls
     },
