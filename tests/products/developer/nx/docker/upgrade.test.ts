@@ -1,8 +1,8 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import docker from '@rasm/nx-docker';
 import { upgradeDocker } from '@rasm/nx-docker/executors/upgrade';
-import * as nx from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
 import { Workspace } from '@rasm/testing/workspace';
 import { describe, expect, vi } from 'vitest';
 
@@ -12,10 +12,10 @@ const manifest = (service: string, { sidecar = 'docker.io/library/busybox', vite
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = nx.it.extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined)).extend('rooted', { auto: true }, ({ workspace }) => workspace.write({ 'package.json': '{ "name": "root", "workspaces": ["stack"] }' }));
+const test = it.extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined)).extend('rooted', { auto: true }, ({ workspace }) => workspace.write({ 'package.json': '{ "name": "root", "workspaces": ["stack"] }' }));
 
 describe('docker upgrade', () => {
-    it.for([
+    test.for([
         { case: 'numbers compared as numbers', service: 'docker.io/library/postgres:17.2', listed: ['17.2', '17.9', '17.10'], moved: 'docker.io/library/postgres:17.10', asked: ['docker.io/library/postgres'] },
         { case: 'tags of another count, lead, tail, or no version passed over', service: 'docker.io/library/postgres:17.2', listed: ['18', '18.1.0', 'v18.1', '18.1-alpine', 'latest', '17.3'], moved: 'docker.io/library/postgres:17.3', asked: ['docker.io/library/postgres'] },
         { case: 'a leading v', service: 'ghcr.io/acme/gateway:v2.3.1', listed: ['v2.3.1', '2.5.0', 'v2.4.0'], moved: 'ghcr.io/acme/gateway:v2.4.0', asked: ['ghcr.io/acme/gateway'] },
@@ -26,7 +26,7 @@ describe('docker upgrade', () => {
         { case: 'a registry port and no tag', service: 'localhost:5000/app', listed: ['5000/app', '6000/app'], moved: 'localhost:5000/app', asked: [] },
     ])('moves an image to the newest tag regctl lists in its form, rewriting no other byte, with $case: $service', async ({ service, listed, moved, asked }, { workspace }) => {
         const [file, recorded] = [join(workspace.root, 'stack/package.json'), join(workspace.root, 'asked')];
-        const graph = await workspace.write({ 'stack/package.json': manifest(service) }).graph(docker);
+        const graph = await workspace.write({ 'stack/package.json': manifest(service), asked: '' }).graph(docker);
         Workspace.prependPath(join(workspace.root, '.bin'), { regctl: `printf '%s\\n' "$3" >> '${recorded}'\nprintf '%s\\n' ${listed.join(' ')} | grep -Ex -- "$5"` });
 
         await workspace.execute(upgradeDocker, { graph, project: 'stack', target: 'upgrade--docker' });
@@ -35,7 +35,7 @@ describe('docker upgrade', () => {
             target: graph.nodes['stack']?.data.targets?.['upgrade--docker']?.executor,
             aggregate: graph.nodes['stack']?.data.targets?.['upgrade']?.executor,
             text: readFileSync(file, 'utf-8'),
-            asked: existsSync(recorded) ? readFileSync(recorded, 'utf-8').trimEnd().split('\n') : [],
+            asked: readFileSync(recorded, 'utf-8').split('\n').slice(0, -1),
         }).toStrictEqual({
             target: '@rasm/nx-docker:upgrade',
             aggregate: 'nx:noop',
@@ -44,7 +44,7 @@ describe('docker upgrade', () => {
         });
     });
 
-    it('prints each move under a dry run and writes nothing', async ({ workspace, log }) => {
+    test('prints each move under a dry run and writes nothing', async ({ workspace, log }) => {
         const graph = await workspace.write({ 'stack/package.json': manifest('docker.io/library/postgres:17.2') }).graph(docker);
         Workspace.prependPath(join(workspace.root, '.bin'), { regctl: String.raw`printf '%s\n' 17.2 17.3` });
 
@@ -53,7 +53,7 @@ describe('docker upgrade', () => {
         expect([readFileSync(join(workspace.root, 'stack/package.json'), 'utf-8'), log.mock.calls]).toStrictEqual([manifest('docker.io/library/postgres:17.2'), [[expect.stringContaining('docker.io/library/postgres:17.3')]]]);
     });
 
-    it('keeps what another upgrade writes to the package.json while regctl lists tags', async ({ workspace }) => {
+    test('keeps what another upgrade writes to the package.json while regctl lists tags', async ({ workspace }) => {
         const file = join(workspace.root, 'stack/package.json');
         const graph = await workspace.write({ 'stack/package.json': manifest('docker.io/library/postgres:17.2') }).graph(docker);
         workspace.write({ upgraded: manifest('docker.io/library/postgres:17.2', { vitest: '5.0.0' }) });
@@ -64,7 +64,7 @@ describe('docker upgrade', () => {
         expect(readFileSync(file, 'utf-8')).toBe(manifest('docker.io/library/postgres:17.3', { vitest: '5.0.0' }));
     });
 
-    it('moves each image whose tags regctl lists and fails the run, naming the repository whose listing failed', async ({ workspace }) => {
+    test('moves each image whose tags regctl lists and fails the run, naming the repository whose listing failed', async ({ workspace }) => {
         const graph = await workspace.write({ 'stack/package.json': manifest('docker.io/library/postgres:17.2', { sidecar: 'ghcr.io/acme/gone:1.0.0' }) }).graph(docker);
         Workspace.prependPath(join(workspace.root, '.bin'), { regctl: `if [ "$3" = ghcr.io/acme/gone ]; then echo unauthorized >&2; exit 1; fi\nprintf '%s\\n' 17.2 17.3` });
 
@@ -73,7 +73,7 @@ describe('docker upgrade', () => {
         expect(readFileSync(join(workspace.root, 'stack/package.json'), 'utf-8')).toBe(manifest('docker.io/library/postgres:17.3', { sidecar: 'ghcr.io/acme/gone:1.0.0' }));
     });
 
-    it.for([
+    test.for([
         { case: 'a missing executable', scripts: {} },
         { case: 'a non-zero exit', scripts: { regctl: 'echo refused >&2\nexit 3' } },
     ])('fails the run and writes nothing with $case of regctl', async ({ scripts }, { workspace }) => {
@@ -85,7 +85,7 @@ describe('docker upgrade', () => {
         expect(readFileSync(join(workspace.root, 'stack/package.json'), 'utf-8')).toBe(manifest('docker.io/library/postgres:17.2'));
     });
 
-    it('moves Dockerfile FROM pins while skipping stages, scratch, ARG interpolations, and digests, handles escaped trailing backslashes and CRLF regctl output, and honors custom upgrade target names', async ({ workspace }) => {
+    test('moves Dockerfile FROM pins while skipping stages, scratch, ARG interpolations, and digests, handles escaped trailing backslashes and CRLF regctl output, and honors custom upgrade target names', async ({ workspace }) => {
         const dockerfile = [
             '# syntax=docker/dockerfile:1',
             'FROM --platform=linux/amd64 alpine:3.24 AS builder',

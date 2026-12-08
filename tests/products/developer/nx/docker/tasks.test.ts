@@ -6,15 +6,15 @@ import docker from '@rasm/nx-docker';
 import { clean } from '@rasm/nx/executors/clean';
 import { it } from '@rasm/testing/nx';
 import { Workspace } from '@rasm/testing/workspace';
-import { Record } from 'effect';
+import { Formatter, Record } from 'effect';
 import { runCommands } from 'nx/src/executors/run-commands/run-commands.impl';
 import { describe, expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const HOSTED = {
-    'project.json': JSON.stringify({ name: 'workspace', targets: { check: { command: 'true', cache: true } } }),
-    'nx.json': JSON.stringify({
+    'project.json': Formatter.formatJson({ name: 'workspace', targets: { check: { command: 'true', cache: true } } }),
+    'nx.json': Formatter.formatJson({
         targetDefaults: {
             '{test,install}': [
                 {
@@ -26,11 +26,11 @@ const HOSTED = {
     }),
     '.config/mise.toml': '[tools]\n',
     '.gitignore': '.cache/\ntmp/\n',
+    'node_modules/@testcontainers/postgresql/package.json': '{"name":"@testcontainers/postgresql","dependencies":{"testcontainers":"12.2.2"}}',
 };
-const CLIENT = { 'node_modules/@testcontainers/postgresql/package.json': '{"name":"@testcontainers/postgresql","dependencies":{"testcontainers":"12.2.2"}}' };
 const SUITE = (folder: string, required: object, targets: readonly string[] = ['test']) => ({
-    [`${folder}/project.json`]: JSON.stringify({ name: folder, targets: Record.fromEntries(targets.map((target) => [target, { command: 'true' }] as const)) }),
-    [`${folder}/package.json`]: JSON.stringify({ name: folder, private: true, ...required }),
+    [`${folder}/project.json`]: Formatter.formatJson({ name: folder, targets: Record.fromEntries(targets.map((target) => [target, { command: 'true' }] as const)) }),
+    [`${folder}/package.json`]: Formatter.formatJson({ name: folder, private: true, ...required }),
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -89,14 +89,7 @@ describe('engine project', () => {
         const task = await workspace.execute(runCommands, { graph, project: 'docker', target: 'install' }, { args: ['--verbose'] });
         const { code } = await task.getResults();
 
-        const carrying = readFileSync(join(home, 'commands'), 'utf-8')
-            .trimEnd()
-            .split('\n')
-            .map((line) => line.split(' '))
-            .filter((words) => words.includes('--verbose'))
-            .map(([command]) => command);
-
-        expect({ code, carrying }).toStrictEqual({ code: 0, carrying: ['start'] });
+        expect({ code, carrying: readFileSync(join(home, 'commands'), 'utf-8').match(/^\S+(?=.* --verbose(?: |$))/gmu) }).toStrictEqual({ code: 0, carrying: ['start'] });
     });
 
     it.for([
@@ -155,7 +148,7 @@ describe('engine clients', () => {
         { client: '@pulumi/docker', required: { dependencies: { '@pulumi/docker': '5.4.0' } }, tagged: true },
         { client: 'no engine client', required: { devDependencies: { vitest: '4.1.0' } }, tagged: false },
     ])('tags a package requiring $client with bare docker tag: $tagged', async ({ required, tagged }, { workspace }) => {
-        const graph = await workspace.write({ ...HOSTED, ...CLIENT, ...SUITE('suite', required) }).graph(docker);
+        const graph = await workspace.write({ ...HOSTED, ...SUITE('suite', required) }).graph(docker);
 
         expect([graph.nodes['suite']?.data.tags?.includes('docker'), graph.nodes['suite']?.data.tags?.includes('host:docker')]).toStrictEqual([tagged, false]);
     });
@@ -169,7 +162,6 @@ describe('engine edges', () => {
         homed(at(workspace.root), join(workspace.root, '.cache'));
         workspace.write({
             ...HOSTED,
-            ...CLIENT,
             ...SUITE('containers', { devDependencies: { '@testcontainers/postgresql': '12.2.2' } }),
             ...SUITE('stack', { dependencies: { '@pulumi/docker': '5.4.0' } }, ['install', 'test']),
             ...SUITE('unrelated', { devDependencies: { vitest: '4.1.0' } }),
