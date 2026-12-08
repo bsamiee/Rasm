@@ -22,6 +22,8 @@ class Delivery extends Data.Class<{
 
     static readonly NonNegativeDuration = Schema.Duration.check(Schema.makeIsGreaterThanOrEqualTo({ order: Duration.Order })(Duration.zero));
 
+    static readonly EpochSeconds = Schema.Natural.pipe(Schema.decodeTo(Schema.DateTimeUtcFromMillis, SchemaTransformation.transform({ decode: (seconds) => seconds * 1000, encode: (millis) => Math.floor(millis / 1000) })));
+
     static readonly ValidationRequest = Schema.Struct({
         'webhook-request-origin': Schema.optional(Schema.String),
         'webhook-request-rate': Schema.optional(HttpBinding.RequestRate.pipe(Schema.catchDecoding(() => Effect.succeedNone))),

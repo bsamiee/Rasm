@@ -1,4 +1,5 @@
-import { Schema, SchemaTransformation, Struct } from 'effect';
+import { Schema, Struct } from 'effect';
+import { Delivery } from '#/delivery';
 import { Endpoint } from '#/endpoint';
 import { Scheme } from '#/signing/scheme';
 
@@ -10,7 +11,7 @@ const Stripe = Endpoint.make({
         ...Struct.Record(['id', 'type'], Schema.NonEmptyString),
         object: Schema.Literal('event'),
         api_version: Schema.NullOr(Schema.String),
-        created: Schema.Natural.pipe(Schema.decodeTo(Schema.DateTimeUtcFromMillis, SchemaTransformation.transform({ decode: (seconds) => seconds * 1000, encode: (millis) => Math.floor(millis / 1000) }))),
+        created: Delivery.EpochSeconds,
         pending_webhooks: Schema.Natural,
         data: Schema.Struct({
             object: Schema.JsonObject,

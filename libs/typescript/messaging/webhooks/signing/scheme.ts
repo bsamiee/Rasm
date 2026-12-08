@@ -1,5 +1,5 @@
 import { HttpSecurityError } from '@rasm/http/errors';
-import { Array, Bytes, Cause, Data, DateTime, type Duration, Effect, Function, Match, Option, Predicate, Redacted, Result, Schema, SchemaGetter, String, Struct } from 'effect';
+import { Array, Bytes, Cause, Data, DateTime, type Duration, Effect, Function, Match, Option, Predicate, Redacted, Result, Schema, String, Struct } from 'effect';
 import { CryptoError, Digest, Mac, SecureRandom, Signature } from 'effect/crypto';
 import { Base64, type EncodingError, Hex } from 'effect/encoding';
 import { Headers, HttpClientRequest, HttpServerRequest } from 'effect/http';
@@ -368,15 +368,7 @@ const stripPrefix = (text: string, prefix: string) => (text.startsWith(prefix) ?
 
 const unsupportedChallenge = (signatureHeader: string) => new Cause.IllegalArgumentError(`${signatureHeader}: scheme does not define an endpoint verification challenge`);
 
-const decodeEpochSeconds = Schema.decodeResult(
-    Schema.String.check(Schema.isPattern(/^\d+$/u)).pipe(
-        Schema.decodeTo(Schema.FiniteFromString),
-        Schema.decodeTo(Schema.DateTimeUtcFromMillis, {
-            decode: SchemaGetter.transform((seconds) => seconds * 1000),
-            encode: SchemaGetter.forbiddenEncoding,
-        }),
-    ),
-);
+const decodeEpochSeconds = Schema.decodeResult(Schema.String.check(Schema.isPattern(/^\d+$/u)).pipe(Schema.decodeTo(Schema.FiniteFromString), Schema.decodeTo(Delivery.EpochSeconds)));
 
 const decodePrefixedEd25519 = (text: string): Effect.Effect<Ed25519Key, EncodingError.EncodingError | CryptoError.CryptoError> => {
     const isPrivate = text.startsWith(prefixes.private);

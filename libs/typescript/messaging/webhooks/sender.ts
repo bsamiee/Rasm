@@ -72,6 +72,7 @@ interface SenderConfig<KeyInput, ELoad, RLoad, ESign, ERetry, RRetry, EBreaker> 
 
 const Settings = Schema.Struct({ timeout: Delivery.NonNegativeDuration.pipe(Schema.withDecodingDefault(Effect.succeed(Duration.seconds(30)))), origin: Schema.optional(Delivery.Origin) });
 const Overrides = Schema.Struct({ timeout: Schema.optional(Delivery.NonNegativeDuration) });
+const Verification = Schema.Struct({ ...Overrides.fields, challenge: Schema.optional(Schema.NonEmptyString) });
 const Preflight = Schema.Struct({ ...Overrides.fields, origin: Schema.optional(Delivery.Origin), rate: HttpBinding.RequestRate.pipe(Schema.toType, Schema.optional), callback: Schema.optional(Schema.Union([Schema.URL, Schema.URLFromString])) });
 const Broadcast = Schema.Struct({ concurrency: Schema.Int.check(Schema.isGreaterThan(0)).pipe(Schema.withDecodingDefault(Effect.succeed(8))) });
 
@@ -219,12 +220,10 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
         });
     }
 
-    verifyEndpoint(url: string | URL, overrides?: (typeof Overrides)['Encoded'] & { readonly challenge?: string | undefined; readonly egress?: Egress | undefined }) {
+    verifyEndpoint(url: string | URL, overrides?: (typeof Verification)['Encoded'] & { readonly egress?: Egress | undefined }) {
         return Effect.gen({ self: this }, function* () {
             const verifyChallenge = yield* Effect.fromOption(this.#config.verifyChallenge, () => new Cause.IllegalArgumentError('webhook-challenge: protocol defines no endpoint verification challenge'));
-            yield* Effect.when(new Cause.IllegalArgumentError('challenge must be non-empty'), Effect.succeed(overrides?.challenge === ''));
-            const { timeout = this.#config.timeout } = yield* Delivery.decodeOptions(Overrides)(overrides ?? {});
-            const challenge = overrides?.challenge ?? Base64.encode(yield* SecureRandom.SecureRandom.pipe(Effect.flatMap((random) => random.randomBytes(32))));
+            const { timeout = this.#config.timeout, challenge = Base64.encode(yield* SecureRandom.SecureRandom.pipe(Effect.flatMap((random) => random.randomBytes(32)))) } = yield* Delivery.decodeOptions(Verification)(overrides ?? {});
             const signed = yield* this.sign(this.#post(url, new TextEncoder().encode('{}'), { 'webhook-challenge': challenge }), yield* this.endpoint.generateId());
             const response = yield* (yield* this.#client(overrides?.egress)).pipe(HttpClient.timeout(timeout), HttpClient.filterStatusOk).execute(signed);
             yield* verifyChallenge(challenge, Headers.get(response.headers, 'webhook-challenge-response').pipe(Option.getOrElse(Function.constant(''))));
