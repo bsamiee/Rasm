@@ -13,7 +13,6 @@ const ADOBE: Partial<Record<NodeJS.Platform, Effect.Effect<string, Config.Config
 };
 const MACHINE: Partial<Record<NodeJS.Platform, string>> = { darwin: '/Library/Application Support/Adobe' };
 const LOCAL_PLUGINS = '$localPlugins';
-const UNLISTED = '{"plugins":[]}';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -31,7 +30,7 @@ const PluginsInfo = Object.assign(
 const adobeFolder = Effect.flatten(Effect.fromOption(Option.fromNullishOr(ADOBE[platform]), () => new Cause.NoSuchElementError(`${platform} holds no per-user Adobe folder`)));
 const readRegistry = Effect.fnUntraced(function* (file: string) {
     const fs = yield* FileSystem.FileSystem;
-    const text = yield* Effect.catchReason(fs.readFileString(file), 'PlatformError', 'NotFound', () => Effect.succeed(UNLISTED));
+    const text = yield* Effect.catchReason(fs.readFileString(file), 'PlatformError', 'NotFound', () => Effect.succeed('{"plugins":[]}'));
     const { plugins } = yield* Effect.mapError(Schema.decodeEffect(PluginsInfo)(text), HostError.refused(`plugins array of ${file}`));
     return { text, plugins };
 });

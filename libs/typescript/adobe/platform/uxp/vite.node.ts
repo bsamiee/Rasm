@@ -32,34 +32,6 @@ const ENCODING_EXPORTS = ['TextDecoder', 'TextDecoderStream', 'TextEncoder', 'Te
 const ENCODING_INJECT = Record.fromIterableWith(ENCODING_EXPORTS, (name: (typeof ENCODING_EXPORTS)[number]): readonly [string, [string, string]] => [name, [fileURLToPath(import.meta.resolve('@exodus/bytes/encoding-lite.js')), name]]);
 const TONES = Array.groupBy(Struct.keys(UxpManifest.themes), (theme): string => UxpManifest.themes[theme]);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const loadBundleTools = () =>
-    Effect.all(
-        {
-            frame: Effect.tryPromise({ try: () => import('@rasm/iconography/frame'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @rasm/iconography/frame') }),
-            master: Effect.tryPromise({ try: () => import('@rasm/iconography/master'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @rasm/iconography/master') }),
-            renderer: Effect.tryPromise({ try: () => import('@rasm/iconography/node/renderer'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @rasm/iconography/node/renderer') }),
-            theme: Effect.tryPromise({ try: () => import('@rasm/iconography/theme'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @rasm/iconography/theme') }),
-            jsonc: Effect.tryPromise({ try: () => import('jsonc-parser'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load jsonc-parser') }),
-            node: Effect.tryPromise({ try: () => import('@effect/platform-node/NodeServices'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @effect/platform-node/NodeServices') }),
-        },
-        { concurrency: 'unbounded' },
-    );
-
-const renderIcons = (tools: Effect.Success<ReturnType<typeof loadBundleTools>>, app: UxpManifest['host']['app'], species: keyof typeof UxpManifest.iconSizes, stem: string, drawing: string) => {
-    const side = UxpManifest.iconSizes[species];
-    return {
-        rows: Record.collect(TONES, (tone, theme) => ({ width: side, height: side, path: `icons/${stem}-${tone}.png`, scale: SCALES, theme, species: [species] })),
-        files: Effect.gen(function* () {
-            const [renderer, master] = yield* Effect.all([tools.renderer.Renderer, tools.master.Master.fromFile(drawing)]);
-            const themes = yield* Effect.forEach(Record.toEntries(TONES), ([tone, theme]) => Effect.map(Schema.decodeEffect(tools.theme.Theme)({ color: UxpManifest.fill(app, Array.headNonEmpty(theme)) }), (resolved) => ({ tone, theme: resolved })));
-            const variants = themes.flatMap(({ tone, theme }) => SCALES.map((factor) => ({ fileName: `icons/${stem}-${tone}@${factor}x.png`, theme, width: side * factor })));
-            return yield* Effect.forEach(variants, ({ fileName, theme, width }) => Effect.map(renderer.png(master, { theme, frame: tools.frame.Frame.cases.PixelGrid.make({ width }) }), (source) => ({ fileName, source })), { concurrency: 'unbounded' });
-        }),
-    };
-};
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const uxpConfig = ({ link, mark = fileURLToPath(import.meta.resolve('#/icons/mark.svg')) }: { readonly link?: URL | undefined; readonly mark?: string | undefined } = {}): UserConfig => {
@@ -105,7 +77,17 @@ const uxpConfig = ({ link, mark = fileURLToPath(import.meta.resolve('#/icons/mar
                 },
                 generateBundle(_, bundle) {
                     return Effect.gen({ self: this }, function* () {
-                        const tools = yield* loadBundleTools();
+                        const tools = yield* Effect.all(
+                            {
+                                frame: Effect.tryPromise({ try: () => import('@rasm/iconography/frame'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @rasm/iconography/frame') }),
+                                master: Effect.tryPromise({ try: () => import('@rasm/iconography/master'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @rasm/iconography/master') }),
+                                renderer: Effect.tryPromise({ try: () => import('@rasm/iconography/node/renderer'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @rasm/iconography/node/renderer') }),
+                                theme: Effect.tryPromise({ try: () => import('@rasm/iconography/theme'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @rasm/iconography/theme') }),
+                                jsonc: Effect.tryPromise({ try: () => import('jsonc-parser'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load jsonc-parser') }),
+                                node: Effect.tryPromise({ try: () => import('@effect/platform-node/NodeServices'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @effect/platform-node/NodeServices') }),
+                            },
+                            { concurrency: 'unbounded' },
+                        );
                         const services = Layer.provideMerge(tools.renderer.Renderer.layer, Layer.merge(tools.node.layer, Digest.layerWebCrypto));
                         yield* Effect.gen({ self: this }, function* () {
                             const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
@@ -116,27 +98,38 @@ const uxpConfig = ({ link, mark = fileURLToPath(import.meta.resolve('#/icons/mar
                                 Array.findFirst(Record.values(bundle), (chunk) => chunk.type === 'chunk' && chunk.isEntry),
                                 () => new Cause.NoSuchElementError('UXP bundle emits no entry chunk'),
                             );
-                            const markPath = path.resolve(root, mark);
-                            this.addWatchFile(markPath);
-                            const plugin = renderIcons(tools, host.app, 'pluginList', 'plugin', markPath);
-                            const panels = Array.filterMap(entrypoints, (entrypoint, index) => {
-                                if (!UxpManifest.fields.entrypoints.value.guards.panel(entrypoint)) {
-                                    return Result.failVoid;
-                                }
-                                const drawing = path.join(root, 'icons', `${entrypoint.id}.svg`);
+                            const icons: readonly { readonly at: JSONPath; readonly species: keyof typeof UxpManifest.iconSizes; readonly stem: string; readonly drawing: string }[] = [
+                                { at: ['icons'], species: 'pluginList', stem: 'plugin', drawing: path.resolve(root, mark) },
+                                ...Array.filterMap(entrypoints, (entrypoint, index) => {
+                                    if (!UxpManifest.fields.entrypoints.value.guards.panel(entrypoint)) {
+                                        return Result.failVoid;
+                                    }
+                                    return Result.succeed({ at: ['entrypoints', index, 'icons'], species: 'toolbar' as const, stem: entrypoint.id, drawing: path.join(root, 'icons', `${entrypoint.id}.svg`) });
+                                }),
+                            ];
+                            icons.forEach(({ drawing }) => {
                                 this.addWatchFile(drawing);
-                                return Result.succeed({ index, icons: renderIcons(tools, host.app, 'toolbar', entrypoint.id, drawing) });
                             });
+                            const [renderer, themes] = yield* Effect.all([
+                                tools.renderer.Renderer,
+                                Effect.forEach(Record.toEntries(TONES), ([tone, theme]) => Effect.map(Schema.decodeEffect(tools.theme.Theme)({ color: UxpManifest.fill(host.app, Array.headNonEmpty(theme)) }), (resolved) => ({ tone, theme: resolved }))),
+                            ]);
+                            const files = yield* Effect.forEach(
+                                icons,
+                                Effect.fnUntraced(function* ({ species, stem, drawing }) {
+                                    const master = yield* tools.master.Master.fromFile(drawing);
+                                    const variants = themes.flatMap(({ tone, theme }) => SCALES.map((factor) => ({ fileName: `icons/${stem}-${tone}@${factor}x.png`, theme, width: UxpManifest.iconSizes[species] * factor })));
+                                    return yield* Effect.forEach(variants, ({ fileName, theme, width }) => Effect.map(renderer.png(master, { theme, frame: tools.frame.Frame.cases.PixelGrid.make({ width }) }), (png) => ({ fileName, source: png })), { concurrency: 'unbounded' });
+                                }),
+                                { concurrency: 'unbounded' },
+                            );
                             const edits: readonly (readonly [JSONPath, unknown])[] = [
                                 [['main'], entry.fileName],
-                                [['icons'], plugin.rows],
-                                ...Array.map(panels, ({ index, icons }): readonly [JSONPath, unknown] => [['entrypoints', index, 'icons'], icons.rows]),
+                                ...Array.map(icons, ({ at, species, stem }): readonly [JSONPath, unknown] => [at, Record.collect(TONES, (tone, theme) => ({ ...Struct.Record(['width', 'height'], UxpManifest.iconSizes[species]), path: `icons/${stem}-${tone}.png`, scale: SCALES, theme, species: [species] }))]),
                                 [['featureFlags', 'unhandledRejection'], true],
                                 ...linkEdits,
                             ];
-                            const icons = yield* Effect.forEach([plugin, ...Array.map(panels, Struct.get('icons'))], Struct.get('files'), { concurrency: 'unbounded' });
-                            this.emitFile({ type: 'asset', fileName: UxpManifest.file, source: edits.reduce((text, [jsonPath, value]) => tools.jsonc.applyEdits(text, tools.jsonc.modify(text, jsonPath, value, { formattingOptions: { insertSpaces: true, tabSize: 4 } })), source) });
-                            Array.flatten(icons).forEach((file) => {
+                            [{ fileName: UxpManifest.file, source: edits.reduce((text, [jsonPath, value]) => tools.jsonc.applyEdits(text, tools.jsonc.modify(text, jsonPath, value, { formattingOptions: { insertSpaces: true, tabSize: 4 } })), source) }, ...Array.flatten(files)].forEach((file) => {
                                 this.emitFile({ type: 'asset', ...file });
                             });
                         }).pipe(Effect.provide(services));

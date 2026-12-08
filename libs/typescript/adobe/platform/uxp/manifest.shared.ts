@@ -3,7 +3,7 @@ import { Array, Result, Schema, SemVer, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const HOSTS = {
+const hosts = {
     ID: { product: 'IDSN', pluginsInfo: true, opacity: 0.65 },
     PS: { product: 'PHSP', pluginsInfo: true, opacity: 0.8 },
     aftereffects: { product: 'AEFT', pluginsInfo: true, opacity: 0.65 },
@@ -11,8 +11,8 @@ const HOSTS = {
     ame: { product: 'AME', pluginsInfo: true, opacity: 0.65 },
     AI: { product: 'ILST', pluginsInfo: false, opacity: 0.65 },
 } as const;
-const THEMES = { lightest: 'light', light: 'light', medium: 'dark', dark: 'dark', darkest: 'dark' } as const;
-const ICON_SIZES = { toolbar: 23, pluginList: 24 } as const;
+const themes = { lightest: 'light', light: 'light', medium: 'dark', dark: 'dark', darkest: 'dark' } as const;
+const iconSizes = { toolbar: 23, pluginList: 24 } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -22,18 +22,18 @@ const Size = Schema.optionalKey(Schema.Struct({ width: Schema.Finite, height: Sc
 const Side = Schema.Int.check(Schema.isGreaterThan(0));
 const Domains = Schema.Union([Schema.NonEmptyArray(Schema.String), Schema.Literal('all')]);
 const LocalizedString = Schema.Union([Schema.NonEmptyString, Schema.StructWithRest(Schema.Struct({ default: Schema.NonEmptyString }), [Schema.Record(Schema.String, Schema.NonEmptyString)])]);
-const Theme = Schema.Literals(Struct.keys(THEMES));
+const Theme = Schema.Literals(Struct.keys(themes));
 const Icon = Schema.Struct({
     width: Side,
     height: Side,
     path: Schema.String,
     scale: Schema.Finite.pipe(Schema.Array, Schema.optionalKey),
     theme: Schema.Literals([...Theme.literals, 'all']).pipe(Schema.Array, Schema.optionalKey),
-    species: Schema.Literals(['generic', ...Struct.keys(ICON_SIZES)]).pipe(Schema.Array, Schema.optionalKey),
+    species: Schema.Literals(['generic', ...Struct.keys(iconSizes)]).pipe(Schema.Array, Schema.optionalKey),
 }).check(
     Schema.makeFilter(({ width, height }) => width === height || `width ${width} differs from height ${height}`),
     Schema.makeFilter(({ width, species = [] }) => {
-        const mismatches = Array.filterMap(species, (kind) => (kind === 'generic' || ICON_SIZES[kind] === width ? Result.failVoid : Result.succeed(`${kind} takes ${ICON_SIZES[kind]}`)));
+        const mismatches = Array.filterMap(species, (kind) => (kind === 'generic' || iconSizes[kind] === width ? Result.failVoid : Result.succeed(`${kind} takes ${iconSizes[kind]}`)));
         return Array.isReadonlyArrayEmpty(mismatches) || `species ${mismatches.join(', ')} at 1x, received ${width}`;
     }),
 );
@@ -53,7 +53,7 @@ class UxpManifest extends Schema.Class<UxpManifest, { readonly brand: unique sym
         version: Version,
         main: Schema.optionalKey(Schema.String),
         host: Schema.Struct({
-            app: Schema.Literals(Struct.keys(HOSTS)),
+            app: Schema.Literals(Struct.keys(hosts)),
             minVersion: Version,
             maxVersion: Schema.optionalKey(Version),
             data: Schema.optionalKey(Schema.Struct({ apiVersion: Schema.optionalKey(Schema.Literals([1, 2])), loadEvent: Schema.optionalKey(Schema.Literals(['use', 'startup'])), enableMenuRecording: Flag })),
@@ -90,9 +90,9 @@ class UxpManifest extends Schema.Class<UxpManifest, { readonly brand: unique sym
 ) {
     // --- [CONSTANTS]
 
-    static readonly hosts = HOSTS;
-    static readonly themes = THEMES;
-    static readonly iconSizes = ICON_SIZES;
+    static readonly hosts = hosts;
+    static readonly themes = themes;
+    static readonly iconSizes = iconSizes;
     static readonly file = 'manifest.json';
     static readonly engine = { chrome: '118' } as const;
 
@@ -106,8 +106,8 @@ class UxpManifest extends Schema.Class<UxpManifest, { readonly brand: unique sym
     // --- [OPERATIONS]
 
     static readonly fill = (app: UxpManifest['host']['app'], theme: typeof Theme.Type): Color => {
-        const channel = THEMES[theme] === 'light' ? 0 : 1;
-        return Color.of('srgb', [channel, channel, channel], HOSTS[app].opacity);
+        const channel = themes[theme] === 'light' ? 0 : 1;
+        return Color.of('srgb', [channel, channel, channel], hosts[app].opacity);
     };
 }
 

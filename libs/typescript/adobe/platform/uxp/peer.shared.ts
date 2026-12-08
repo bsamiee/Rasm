@@ -9,7 +9,7 @@ import { Rpc, RpcGroup, RpcMiddleware } from 'effect/rpc';
 const IllegalArgument = Schema.declare(Cause.isIllegalArgumentError, {
     toCodecJson: () => Schema.link<Cause.IllegalArgumentError>()(Schema.TaggedStruct('IllegalArgumentError', { message: Schema.String }), SchemaTransformation.transform({ decode: ({ message }) => new Cause.IllegalArgumentError(message), encode: ({ message }) => ({ _tag: 'IllegalArgumentError' as const, message }) })),
 });
-const EvaluateResult = Schema.Struct({ result: Schema.OptionFromOptionalKey(Schema.Json) });
+const Result = Schema.Struct({ result: Schema.OptionFromOptionalKey(Schema.Json) });
 
 class UxpPeer extends Schema.Class<UxpPeer, { readonly brand: unique symbol }>('UxpPeer')({
     application: Schema.Union([Schema.URLFromString.check(Schema.makeFilter(({ protocol }) => protocol === 'file:')), Schema.String]),
@@ -33,8 +33,8 @@ class UxpPeer extends Schema.Class<UxpPeer, { readonly brand: unique symbol }>('
 
     static readonly rpc = <const Tag extends string, Payload extends Schema.Top & { readonly Result: Schema.Top }>(tag: Tag, payload: Payload) => Rpc.make<Tag, Payload, Payload['Result'], typeof UxpPeer.Failure>(tag, { payload, success: payload.Result, error: UxpPeer.Failure });
     static readonly Events = RpcGroup.make(Rpc.make('events', { success: UxpPeer.Event, error: Schema.ErrorInstance(), stream: true }));
-    static readonly Evaluate = Object.assign(RpcGroup.make(Rpc.make('evaluate', { payload: Schema.Struct({ code: Schema.String, label: Schema.String }), success: EvaluateResult, error: UxpPeer.Failure })), {
-        Result: EvaluateResult,
+    static readonly Evaluate = Object.assign(RpcGroup.make(Rpc.make('evaluate', { payload: Schema.Struct({ code: Schema.String, label: Schema.String }), success: Result, error: UxpPeer.Failure })), {
+        Result,
         wrapBody: (body: string, awaits: boolean) => `((alert, confirm, prompt) => ${awaits ? 'async ' : ''}function body() {\n${body}\n})((...message) => undefined, (...message) => false, (...message) => null)`,
         formatLabel: (body: string) => `Run ${Array.findFirst(String.linesIterator(body), String.hasNonWhitespace).pipe(Option.match({ onNone: () => 'script', onSome: String.trim }))}`,
     });

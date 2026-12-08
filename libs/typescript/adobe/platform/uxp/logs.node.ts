@@ -5,7 +5,6 @@ import { Array, Effect, FileSystem, Option, Order, String } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const GLOB = 'UXPLogs_*.log';
 const WORDS = new Intl.Segmenter('en', { granularity: 'word' });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -31,7 +30,7 @@ const findUxpLogs = Effect.fnUntraced(function* ({ name, version }: { readonly n
     const hostFolder = join(root, Array.max(matches, Order.mapInput(Order.Number, String.length)));
     const versionFolder = Option.map(version, (release) => join(hostFolder, release.split('.', 2).join('.'))).pipe(Option.filter((candidate) => candidate !== hostFolder));
     const folder = Option.getOrElse(yield* versionFolder.pipe(Option.toArray, Effect.findFirst(files.exists)), () => hostFolder);
-    return [{ url: pathToFileURL(folder), glob: GLOB }];
+    return [{ url: pathToFileURL(folder), glob: 'UXPLogs_*.log' }];
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

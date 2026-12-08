@@ -15,7 +15,6 @@ import { imageSize } from 'image-size';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const BUNDLE = /(?<=\.app)(?:\/.*)?$|(?<=[^/])$/u;
-const ENOENT = -2;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -64,8 +63,8 @@ class UxpHost extends Context.Service<UxpHost, { readonly uxp: typeof uxp; reado
 
     static readonly require = Effect.fnUntraced(function* <S extends Schema.Top>(module: string, schema: S) {
         const refusal = HostError.refused(`require('${module}')`);
-        const { require: loader } = yield* Schema.decodeUnknownEffect(GlobalRequire)(globalThis).pipe(Effect.mapError(refusal));
-        return yield* Effect.try({ try: (): unknown => loader(module), catch: refusal }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(schema)));
+        const host = yield* Schema.decodeUnknownEffect(GlobalRequire)(globalThis).pipe(Effect.mapError(refusal));
+        return yield* Effect.try({ try: (): unknown => host.require(module), catch: refusal }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(schema)));
     });
     static readonly listen = <Args extends readonly unknown[]>(subject: string, { add, remove }: Record.ReadonlyRecord<'add' | 'remove', (listener: (...args: Args) => void) => unknown>) =>
         Stream.callback<Args, HostError>((queue) => {
@@ -73,31 +72,31 @@ class UxpHost extends Context.Service<UxpHost, { readonly uxp: typeof uxp; reado
             const listener = (...args: Args): void => {
                 Queue.offerUnsafe(queue, args);
             };
-            const invoke = (action: typeof add) => Effect.tryPromise({ try: () => Promise.resolve(action(listener)), catch: refusal });
-            return Effect.acquireRelease(invoke(add), () => Effect.orDie(invoke(remove)));
+            return Effect.acquireRelease(Effect.tryPromise({ try: () => Promise.resolve(add(listener)), catch: refusal }), () => Effect.orDie(Effect.tryPromise({ try: () => Promise.resolve(remove(listener)), catch: refusal })));
         });
     static readonly application = Effect.gen(function* () {
-        const [{ uxp: modules }, path] = yield* Effect.all([UxpHost, Path.Path]);
-        const { applicationPath } = yield* Schema.decodeUnknownEffect(HostApplication)(modules.host);
+        const [{ uxp }, path] = yield* Effect.all([UxpHost, Path.Path]);
+        const { applicationPath } = yield* Schema.decodeUnknownEffect(HostApplication)(uxp.host);
         return yield* path.toFileUrl(`${applicationPath}/`);
     });
     static readonly exists = (path: string) =>
-        UxpHost.use(({ fs: files }) =>
-            Effect.try({ try: () => files.lstatSync(path), catch: HostError.refused(`stat of ${path}`) }).pipe(
+        UxpHost.use(({ fs }) =>
+            Effect.try({ try: () => fs.lstatSync(path), catch: HostError.refused(`stat of ${path}`) }).pipe(
                 Effect.as(true),
-                Effect.catchIf(({ cause }) => cause === ENOENT, Function.constant(Effect.succeed(false))),
+                Effect.catchIf(({ cause }) => cause === -2, Function.constant(Effect.succeed(false))),
             ),
         );
     static readonly evaluate = Effect.fnUntraced(function* (scope: Record.ReadonlyRecord<string, unknown>, code: string) {
         const url = `body-${yield* Clock.currentTimeNanos}-${yield* Random.nextIntBetween(0, Number.MAX_SAFE_INTEGER)}.js`;
         const lines = new WeakMap<object, number | undefined>();
         const previous: unknown = Reflect.get(Error, 'prepareStackTrace');
-        const prepare = (error: Error, frames: readonly (NodeJS.CallSite & { readonly toString: () => string })[]) => {
-            lines.set(error, frames.find((frame) => frame.getScriptNameOrSourceURL() === url)?.getLineNumber() ?? undefined);
-            return Schema.is(HostObject.Callable)(previous) ? previous(error, frames) : [String(error), ...frames.map((frame) => `    at ${frame.toString()}`)].join('\n');
-        };
         yield* Effect.acquireRelease(
-            Effect.sync(() => Reflect.set(Error, 'prepareStackTrace', prepare)),
+            Effect.sync(() =>
+                Reflect.set(Error, 'prepareStackTrace', (error: Error, frames: readonly (NodeJS.CallSite & { readonly toString: () => string })[]) => {
+                    lines.set(error, frames.find((frame) => frame.getScriptNameOrSourceURL() === url)?.getLineNumber() ?? undefined);
+                    return Schema.is(HostObject.Callable)(previous) ? previous(error, frames) : [String(error), ...frames.map((frame) => `    at ${frame.toString()}`)].join('\n');
+                }),
+            ),
             Function.constant(Effect.sync(() => Reflect.set(Error, 'prepareStackTrace', previous))),
         );
         const toHostError = (cause: unknown): HostError => {
@@ -119,20 +118,19 @@ class UxpHost extends Context.Service<UxpHost, { readonly uxp: typeof uxp; reado
             Effect.flatMap((specifier) => containment.resolve(specifier)),
             Effect.runSync,
         );
-        const describe = (object: object) => containment.reference(object).pipe(Option.flatMap(Schema.encodeOption(Specifier.Reference)), Option.getOrUndefined);
         const { run, settle } = yield* UxpHost.evaluate({ resolve }, code);
         const result = yield* settle(yield* step(run));
-        return Option.fromUndefinedOr(yield* Effect.try({ try: () => encode(result, { describe }), catch: HostError.refused('result') }));
+        return Option.fromUndefinedOr(yield* Effect.try({ try: () => encode(result, { describe: (object) => containment.reference(object).pipe(Option.flatMap(Schema.encodeOption(Specifier.Reference)), Option.getOrUndefined) }), catch: HostError.refused('result') }));
     }, Effect.scoped);
     static readonly renderFile = Effect.fnUntraced(function* <E, R>(write: (file: File) => Effect.Effect<void, E, R>) {
-        const { uxp: host, fs: files } = yield* UxpHost;
-        const folder = yield* Effect.tryPromise({ try: () => host.storage.localFileSystem.getTemporaryFolder(), catch: HostError.refused('temporary folder') });
+        const { uxp, fs } = yield* UxpHost;
+        const folder = yield* Effect.tryPromise({ try: () => uxp.storage.localFileSystem.getTemporaryFolder(), catch: HostError.refused('temporary folder') });
         const name = `render-${yield* Clock.currentTimeNanos}-${yield* Random.nextIntBetween(0, Number.MAX_SAFE_INTEGER)}.png`;
         const file = yield* Effect.acquireRelease(Effect.tryPromise({ try: () => folder.createFile(name, { overwrite: true }), catch: HostError.refused(`${name} in ${folder.nativePath}`) }), (entry) =>
             Effect.when(Effect.tryPromise({ try: () => entry.delete(), catch: HostError.refused(`delete of ${entry.nativePath}`) }), UxpHost.exists(entry.nativePath)).pipe(Effect.orDie),
         );
         yield* write(file);
-        const image = yield* Effect.try({ try: () => new Uint8Array(files.readFileSync(file.nativePath)), catch: HostError.refused(`read of ${file.nativePath}`) });
+        const image = yield* Effect.try({ try: () => new Uint8Array(fs.readFileSync(file.nativePath)), catch: HostError.refused(`read of ${file.nativePath}`) });
         const size = yield* Effect.try({ try: () => imageSize(image), catch: HostError.refused(`image size of ${file.nativePath}`) });
         return { image, ...(yield* Schema.decodeEffect(ImageSize)(size)) };
     }, Effect.scoped);

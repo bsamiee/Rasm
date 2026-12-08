@@ -37,7 +37,7 @@ class UxpPlugin extends Context.Service<UxpPlugin, typeof UxpManifest.Identity.T
         }),
     ).pipe(Stream.mapEffect((theme) => Schema.decodeUnknownEffect(UxpManifest.Theme)(theme)));
     static readonly serve = <E = never, F = never>({
-        layer: pluginLayer = Layer.empty,
+        layer = Layer.empty,
         commands = {},
         panels = {},
     }: {
@@ -52,27 +52,40 @@ class UxpPlugin extends Context.Service<UxpPlugin, typeof UxpManifest.Identity.T
                 Schema.decodeUnknownEffect(Entrypoints)(entrypoints),
             ]);
             const rejections = Stream.runForEach(Stream.fromEventListener<PromiseRejectionEvent>(globalThis, 'unhandledrejection'), ({ reason }) => Effect.logError('unhandled rejection', Cause.die(reason))).pipe(Effect.forkScoped, Layer.effectDiscard);
-            const runtime = pluginLayer.pipe(Layer.merge(rejections), Layer.provideMerge([Layer.succeed(UxpPlugin, manifest), Layer.provide(OtlpTelemetry.layerFromConfig({ resource: { serviceName: manifest.id } }), FetchHttpClient.layer)]), Layer.provideMerge(hostLayer), ManagedRuntime.make);
+            const runtime = layer.pipe(Layer.merge(rejections), Layer.provideMerge([Layer.succeed(UxpPlugin, manifest), Layer.provide(OtlpTelemetry.layerFromConfig({ resource: { serviceName: manifest.id } }), FetchHttpClient.layer)]), Layer.provideMerge(hostLayer), ManagedRuntime.make);
             const decodeElement = Schema.decodeUnknownEffect(Schema.instanceOf(HTMLElement));
             const runPanel = <X>(effect: Effect.Effect<unknown, X, UxpHost | UxpPlugin>): Promise<void> => runtime.runPromise(effect.pipe(logFailure, Effect.asVoid));
-            const paintTheme = (element: HTMLElement) => (theme: typeof UxpManifest.Theme.Type) => Effect.sync(() => Object.assign(element.style, { color: UxpManifest.fill(manifest.host.app, theme).toHex({ collapse: false }) }));
-            const mountPanel = Effect.fnUntraced(
-                function* (body: (typeof panels)[string], element: HTMLElement) {
-                    const runFork = yield* FiberSet.makeRuntime<UxpHost | UxpPlugin, unknown, never>();
-                    yield* Stream.runForEach(UxpPlugin.theme, paintTheme(element)).pipe(logFailure, Effect.forkScoped);
-                    return yield* body(element, flow(logFailure, Effect.ignoreCause, runFork, Function.constVoid));
-                },
-                (effect) => effect.pipe(logFailure, Effect.forkScoped, Effect.asVoid),
-            );
-            const makePanel = Effect.fnUntraced(function* (body: (typeof panels)[string]) {
-                const slot = yield* ScopedRef.fromAcquire(Effect.void);
-                return { show: (root?: unknown): Promise<void> => runPanel(decodeElement(root).pipe(Effect.flatMap((element) => ScopedRef.set(slot, mountPanel(body, element))))), hide: (): Promise<void> => slot.pipe(ScopedRef.set(Effect.void), runPanel) };
-            });
-            const [runningCommands, panelHandlers] = yield* Effect.all([FiberMap.make<string, unknown, F>(), Effect.all(Record.map(panels, makePanel))]).pipe(Scope.provide(runtime.scope));
-            const commandHandlers = Record.map(commands, (command, id) => ({
-                run: () => runtime.runPromise(FiberMap.run(runningCommands, id, logFailure(command)).pipe(Effect.flatMap(Fiber.join))),
-                cancel: () => runtime.runPromise(FiberMap.remove(runningCommands, id)),
-            }));
+            const [commandHandlers, panelHandlers] = yield* Effect.all([
+                Effect.map(FiberMap.make<string, unknown, F>(), (running) => Record.map(commands, (command, id) => ({ run: () => runtime.runPromise(FiberMap.run(running, id, logFailure(command)).pipe(Effect.flatMap(Fiber.join))), cancel: () => runtime.runPromise(FiberMap.remove(running, id)) }))),
+                Effect.all(
+                    Record.map(
+                        panels,
+                        Effect.fnUntraced(function* (body) {
+                            const slot = yield* ScopedRef.fromAcquire(Effect.void);
+                            return {
+                                show: (root?: unknown): Promise<void> =>
+                                    decodeElement(root).pipe(
+                                        Effect.flatMap((element) =>
+                                            ScopedRef.set(
+                                                slot,
+                                                Effect.gen(function* () {
+                                                    const runFork = yield* FiberSet.makeRuntime<UxpHost | UxpPlugin, unknown, never>();
+                                                    yield* Stream.runForEach(UxpPlugin.theme, (theme) => Effect.try({ try: () => Object.assign(element.style, { color: UxpManifest.fill(manifest.host.app, theme).toHex({ collapse: false }) }), catch: HostError.refused('panel theme') })).pipe(
+                                                        logFailure,
+                                                        Effect.forkScoped,
+                                                    );
+                                                    return yield* body(element, flow(logFailure, Effect.ignoreCause, runFork, Function.constVoid));
+                                                }).pipe(logFailure, Effect.forkScoped, Effect.asVoid),
+                                            ),
+                                        ),
+                                        runPanel,
+                                    ),
+                                hide: (): Promise<void> => slot.pipe(ScopedRef.set(Effect.void), runPanel),
+                            };
+                        }),
+                    ),
+                ),
+            ]).pipe(Scope.provide(runtime.scope));
             yield* Effect.sync(() => hostEntrypoints.setup.call(entrypoints, { plugin: { create: () => runtime.runPromise(Effect.void) }, commands: commandHandlers, panels: panelHandlers } satisfies Pick<Parameters<typeof entrypoints.setup>[0], 'plugin' | 'commands' | 'panels'>));
         }).pipe(Effect.tapCause(Effect.logError), Effect.provide(hostLayer), Effect.runFork);
     };
@@ -99,8 +112,7 @@ class UxpPlugin extends Context.Service<UxpPlugin, typeof UxpManifest.Identity.T
                 Effect.flatMap(application, (app) => Effect.orDie(Schema.encodeEffect(UxpPeer)(UxpPeer.make({ application: app, plugin: manifest.id })))),
                 (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
             );
-            const rpcHandlers = Layer.mergeAll(handlers, UxpPeer.dialogs(dialogs), UxpPeer.Events.toLayer({ events: () => Rpc.fork(events) }));
-            return yield* Layer.launch(Peer.dial(UxpPeer.group(group), { url: new URL(UxpPeer.path, endpoint), peer: identity, concurrency: 1 }).pipe(Layer.provide([rpcHandlers, RpcSerialization.layerJson])));
+            return yield* Layer.launch(Peer.dial(UxpPeer.group(group), { url: new URL(UxpPeer.path, endpoint), peer: identity, concurrency: 1 }).pipe(Layer.provide([Layer.mergeAll(handlers, UxpPeer.dialogs(dialogs), UxpPeer.Events.toLayer({ events: () => Rpc.fork(events) })), RpcSerialization.layerJson])));
         }).pipe(logFailure, Effect.forkScoped, Layer.effectDiscard);
 }
 
