@@ -23,7 +23,7 @@ const ShortcutSet = Schema.Array(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const readShortcuts = Effect.fnUntraced(function* (product: Pick<Installation, 'url'>) {
+const readInDesignShortcuts = Effect.fnUntraced(function* (product: Pick<Installation, 'url'>) {
     const [path, files] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);
     const root = path.join(path.dirname(yield* path.fromFileUrl(product.url)), ...SETS.folder);
     const sets = yield* files.glob(PathFilter.select(`*/${SETS.set}`, { dot: true }), { root });
@@ -37,4 +37,4 @@ const readShortcuts = Effect.fnUntraced(function* (product: Pick<Installation, '
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { readShortcuts };
+export { readInDesignShortcuts };

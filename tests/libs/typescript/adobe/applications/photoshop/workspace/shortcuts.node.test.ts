@@ -3,7 +3,7 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
 import { PreferencesFolder } from '@rasm/adobe-installation/preferences';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
-import { readShortcuts } from '@rasm/photoshop/workspace/shortcuts.node';
+import { readPhotoshopShortcuts } from '@rasm/photoshop/workspace/shortcuts.node';
 import { Array, Effect, HashMap, Option, Stream, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -13,7 +13,7 @@ const PHOTOSHOP = { url: pathToFileURL(`${FIXTURES}Applications/Adobe Photoshop 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const declared = Effect.map(readShortcuts(PHOTOSHOP).pipe(Effect.provideService(PreferencesFolder, `${FIXTURES}Preferences`), Effect.provide(layer)), ({ rows, toolbar }) => ({ tools: HashMap.fromIterable(rows), toolbar }));
+const declared = Effect.map(readPhotoshopShortcuts(PHOTOSHOP).pipe(Effect.provideService(PreferencesFolder, `${FIXTURES}Preferences`), Effect.provide(layer)), ({ rows, toolbar }) => ({ tools: HashMap.fromIterable(rows), toolbar }));
 const folded = Effect.fnUntraced(function* (current: { readonly id: string; readonly label: string }, listed?: readonly { readonly id: string; readonly label: string; readonly help?: string }[]) {
     const [described, tools] = yield* Effect.all([InterfaceDescription.fromToolbar({ current: Effect.succeed(current), ...(listed !== undefined && { listed: Effect.succeed(listed) }), select: () => Effect.void, changes: Stream.empty }).describe({}), declared]);
     const folding = InterfaceDescription.applyTools(described, { tools: tools.tools, toolbar: tools.toolbar.flat() });
@@ -23,7 +23,7 @@ const folded = Effect.fnUntraced(function* (current: { readonly id: string; read
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe(readShortcuts, () => {
+describe(readPhotoshopShortcuts, () => {
     it.effect.each([
         { tool: '$lmvr', expected: { label: 'Move Tool', shortcut: { key: 'v', modifiers: [] } } },
         { tool: '$slbr', expected: { label: 'Selection Brush Tool', shortcut: { key: 'l', modifiers: [] } } },
@@ -53,7 +53,7 @@ describe(readShortcuts, () => {
     );
 });
 
-describe('readShortcuts folded into a toolbar description', () => {
+describe('readPhotoshopShortcuts folded into a toolbar description', () => {
     it.effect('lists each toolbar slot once with the name and shortcut of its active set, the current tool keyed by its charID', () =>
         Effect.map(folded({ id: '$pntb', label: 'Brush Tool' }), ({ tools, value, options, pointer }) => {
             assert.deepStrictEqual(pointer, { tool: 'Brush Tool', shortcut: { key: 'b', modifiers: [] } });

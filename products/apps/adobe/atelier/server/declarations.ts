@@ -5,7 +5,7 @@ import { readDocuments } from '@rasm/aftereffects/scripting/declarations.node';
 import { readReference } from '@rasm/aftereffects/scripting/reference.node' with { type: 'macro' };
 import { readDeclarations } from '@rasm/extendscript/declarations';
 import { readInstalledOmv } from '@rasm/illustrator/scripting/declarations.node';
-import { source as indesign } from '@rasm/indesign/scripting/declarations.node';
+import { InDesignDeclarations } from '@rasm/indesign/scripting/declarations.node';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog';
 import { Cli } from '@rasm/mcp/cli';
 import { Resource } from '@rasm/mcp/resource';
@@ -14,8 +14,8 @@ import { ToolCall } from '@rasm/mcp/tool-call';
 import { readInstalledManifest } from '@rasm/mediaencoder/scripting/declarations.node';
 import { Declaration } from '@rasm/object-model/declaration';
 import { TypeScriptDeclarations } from '@rasm/object-model/typescript-declarations';
-import { source as photoshop } from '@rasm/photoshop/scripting/declarations.node';
-import { source as premierepro } from '@rasm/premierepro/scripting/declarations.node';
+import { PhotoshopDeclarations } from '@rasm/photoshop/scripting/declarations.node';
+import { PremiereDeclarations } from '@rasm/premierepro/scripting/declarations.node';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { Array, Cause, Context, Duration, Effect, Exit, Layer, Option, Record, Schema, Scope, Stream, Struct } from 'effect';
 import { McpSchema } from 'effect/ai';
@@ -28,9 +28,9 @@ type CatalogError = Effect.Error<typeof readInstalledOmv | ReturnType<typeof rea
 
 const UXP_TYPES = ['@adobe/cc-ext-uxp-types/uxp'] as const;
 const CHECKED = {
-    photoshop: { product: UxpManifest.hosts.PS.product, ...photoshop, types: UXP_TYPES, preamble: "declare function require(id: 'photoshop'): typeof import('photoshop');\ndeclare function resolve(specifier: string): unknown;" },
-    premierepro: { product: UxpManifest.hosts.premierepro.product, ...premierepro, types: UXP_TYPES, preamble: "declare function require(id: 'premierepro'): import('@adobe/premierepro').premierepro;\ndeclare function resolve(specifier: string): unknown;" },
-    indesign: { product: UxpManifest.hosts.ID.product, ...indesign, types: [...UXP_TYPES, ...indesign.types], preamble: "declare function require(id: 'indesign'): typeof import('indesign');" },
+    photoshop: { product: UxpManifest.hosts.PS.product, ...PhotoshopDeclarations, types: UXP_TYPES, preamble: "declare function require(id: 'photoshop'): typeof import('photoshop');\ndeclare function resolve(specifier: string): unknown;" },
+    premierepro: { product: UxpManifest.hosts.premierepro.product, ...PremiereDeclarations, types: UXP_TYPES, preamble: "declare function require(id: 'premierepro'): import('@adobe/premierepro').premierepro;\ndeclare function resolve(specifier: string): unknown;" },
+    indesign: { product: UxpManifest.hosts.ID.product, ...InDesignDeclarations, types: [...UXP_TYPES, ...InDesignDeclarations.types], preamble: "declare function require(id: 'indesign'): typeof import('indesign');" },
 } as const;
 const AFTEREFFECTS = await readReference();
 const PRODUCTS = Record.fromIterableWith(Record.toEntries(CHECKED), ([host, { product }]) => [product, host] as const);

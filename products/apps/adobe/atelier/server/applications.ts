@@ -4,12 +4,12 @@ import { PreferencesFolder } from '@rasm/adobe-installation/preferences';
 import { ProductRegistry } from '@rasm/adobe-installation/registry';
 import { readToolCatalog } from '@rasm/adobe-installation/tool-catalog';
 import { Target } from '@rasm/automation-tools/target';
-import { readShortcuts as illustratorShortcuts } from '@rasm/illustrator/workspace/shortcuts.node';
-import { readShortcuts as indesignShortcuts } from '@rasm/indesign/workspace/shortcuts.node';
+import { readIllustratorShortcuts } from '@rasm/illustrator/workspace/shortcuts.node';
+import { readInDesignShortcuts } from '@rasm/indesign/workspace/shortcuts.node';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog';
 import type { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { Server } from '@rasm/mcp/server';
-import { readShortcuts as photoshopShortcuts } from '@rasm/photoshop/workspace/shortcuts.node';
+import { readPhotoshopShortcuts } from '@rasm/photoshop/workspace/shortcuts.node';
 import { findUxpLogs } from '@rasm/uxp/logs';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPeer } from '@rasm/uxp/peer';
@@ -30,13 +30,13 @@ const SHORTCUTS: Record.ReadonlyRecord<
         row: Listed,
     ) => Effect.Effect<
         { readonly rows: readonly (readonly [string, HashMap.HashMap.Value<ToolSpecs['tools']>])[]; readonly toolbar?: readonly string[] },
-        Effect.Error<ReturnType<typeof photoshopShortcuts | typeof illustratorShortcuts | typeof indesignShortcuts>>,
-        Effect.Services<ReturnType<typeof photoshopShortcuts | typeof illustratorShortcuts | typeof indesignShortcuts>>
+        Effect.Error<ReturnType<typeof readPhotoshopShortcuts | typeof readIllustratorShortcuts | typeof readInDesignShortcuts>>,
+        Effect.Services<ReturnType<typeof readPhotoshopShortcuts | typeof readIllustratorShortcuts | typeof readInDesignShortcuts>>
     >
 > = {
-    [UxpManifest.hosts.PS.product]: (row) => Effect.map(photoshopShortcuts(row), ({ rows, toolbar }) => ({ rows, toolbar: toolbar.flat() })),
-    [UxpManifest.hosts.AI.product]: illustratorShortcuts,
-    [UxpManifest.hosts.ID.product]: indesignShortcuts,
+    [UxpManifest.hosts.PS.product]: (row) => Effect.map(readPhotoshopShortcuts(row), ({ rows, toolbar }) => ({ rows, toolbar: toolbar.flat() })),
+    [UxpManifest.hosts.AI.product]: readIllustratorShortcuts,
+    [UxpManifest.hosts.ID.product]: readInDesignShortcuts,
 };
 
 // --- [SERVICES] ------------------------------------------------------------------------

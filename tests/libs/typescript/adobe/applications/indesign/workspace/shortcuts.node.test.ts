@@ -1,7 +1,7 @@
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
-import { readShortcuts } from '@rasm/indesign/workspace/shortcuts.node';
+import { readInDesignShortcuts } from '@rasm/indesign/workspace/shortcuts.node';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { Effect, HashMap, Stream } from 'effect';
 
@@ -12,12 +12,12 @@ const INDESIGN = { url: pathToFileURL(`${FIXTURES}Applications/Adobe InDesign 20
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const declared = readShortcuts(INDESIGN).pipe(Effect.provide(layer));
+const declared = readInDesignShortcuts(INDESIGN).pipe(Effect.provide(layer));
 const stated = (tool: string) => Effect.map(declared, ({ rows }) => rows.find(([key]) => key === tool)?.[1]);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe(readShortcuts, () => {
+describe(readInDesignShortcuts, () => {
     it.effect.each([
         { tool: '24350', action: 'kPageToolActionID 0x5F00 + 30', expected: { shortcut: { key: 'p', modifiers: ['shift'] } } },
         { tool: '22786', action: 'kGoBackActionID 0x5900 + 2', expected: { shortcut: { key: 'pageUp', modifiers: ['command'] } } },

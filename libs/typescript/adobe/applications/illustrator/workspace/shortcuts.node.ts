@@ -36,7 +36,7 @@ const ShortcutSet = Dictionary.pipe(Schema.decodeTo(Schema.Struct({ Tools: Schem
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const readShortcuts = Effect.fnUntraced(function* (product: Parameters<typeof readPreferences>[0]) {
+const readIllustratorShortcuts = Effect.fnUntraced(function* (product: Parameters<typeof readPreferences>[0]) {
     const [path, files] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);
     const install = path.dirname(yield* path.fromFileUrl(product.url));
     const chosen = Array.flatMap(yield* readPreferences(product), ({ folder, plugin }) => Array.map(Array.fromNullishOr(plugin.KBSCShortcutFile), ({ IsPreset, FileName }) => path.join(IsPreset ? path.join(install, 'Presets.localized', path.basename(folder), 'Keyboard Shortcuts') : folder, `${FileName}.kys`)));
@@ -47,4 +47,4 @@ const readShortcuts = Effect.fnUntraced(function* (product: Parameters<typeof re
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { readShortcuts };
+export { readIllustratorShortcuts };

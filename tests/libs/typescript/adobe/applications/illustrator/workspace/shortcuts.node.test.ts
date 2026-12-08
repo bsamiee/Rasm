@@ -2,7 +2,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
 import { PreferencesFolder } from '@rasm/adobe-installation/preferences';
-import { readShortcuts } from '@rasm/illustrator/workspace/shortcuts.node';
+import { readIllustratorShortcuts } from '@rasm/illustrator/workspace/shortcuts.node';
 import { Array, Effect, Option, Tuple } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -12,12 +12,12 @@ const ILLUSTRATOR = { url: pathToFileURL(`${FIXTURES}Applications/Adobe Illustra
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const declared = readShortcuts(ILLUSTRATOR).pipe(Effect.provideService(PreferencesFolder, `${FIXTURES}Preferences`), Effect.provide(layer));
+const declared = readIllustratorShortcuts(ILLUSTRATOR).pipe(Effect.provideService(PreferencesFolder, `${FIXTURES}Preferences`), Effect.provide(layer));
 const stated = (tool: string) => Effect.map(declared, ({ rows }) => rows.find(([key]) => key === tool)?.[1]);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe(readShortcuts, () => {
+describe(readIllustratorShortcuts, () => {
     it.effect.each([
         { tool: 'Adobe Brush Tool', expected: { shortcut: { key: 'b', modifiers: [] } } },
         { tool: 'Adobe Select Tool', expected: { shortcut: { key: 'v', modifiers: [] } } },

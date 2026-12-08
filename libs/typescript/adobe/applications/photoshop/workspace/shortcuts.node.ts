@@ -35,7 +35,7 @@ const Toolbar = Schema.Uint8Array.pipe(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const readShortcuts = Effect.fnUntraced(function* (product: Parameters<typeof PreferencesFolder.files>[0]) {
+const readPhotoshopShortcuts = Effect.fnUntraced(function* (product: Parameters<typeof PreferencesFolder.files>[0]) {
     const files = yield* FileSystem.FileSystem;
     const [sets, toolbars] = yield* Effect.all([PreferencesFolder.files(product, 'Keyboard Shortcuts.psp'), PreferencesFolder.files(product, 'Toolbar Customization.psp')]);
     const listed = yield* Effect.forEach(sets, (file) => files.stream(file).pipe(Stream.pipeThroughChannel(Xml.decode()), Stream.pipeThroughChannel(Xml.elements(['photoshop-keyboard-shortcuts', 'tool'])), Stream.runCollect));
@@ -57,4 +57,4 @@ const readShortcuts = Effect.fnUntraced(function* (product: Parameters<typeof Pr
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { readShortcuts };
+export { readPhotoshopShortcuts };

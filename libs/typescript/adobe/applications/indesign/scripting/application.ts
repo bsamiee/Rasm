@@ -36,7 +36,7 @@ import indesign, {
     type XmlStory,
 } from 'adobe:indesign';
 import { Array, Context, Effect, Function, Option, Predicate, PubSub, Record, Result, Schema } from 'effect';
-import { readModel } from '#/scripting/declarations.node' with { type: 'macro' };
+import { readModel } from '#/scripting/model.node' with { type: 'macro' };
 import { undoStep } from '#/scripting/undo.shared';
 import type { FindChangeMode } from '#/search/records.shared';
 
