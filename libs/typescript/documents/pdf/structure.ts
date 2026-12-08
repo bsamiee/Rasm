@@ -263,7 +263,7 @@ const element = (tree: Tree, parent: Parent, object: PDFObject): Result.Result<E
                         Record.map(
                             Array.groupBy(
                                 found.filter((held) => held.owner !== 'NSO'),
-                                (held) => held.owner,
+                                (held): string => held.owner,
                             ),
                             (group) => Attribute.make({ owner: Array.headNonEmpty(group).owner, values: Record.fromEntries(group.flatMap((held) => Record.toEntries(held.values))) }),
                         ),
