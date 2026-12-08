@@ -1,11 +1,12 @@
 import { ATTR_ERROR_TYPE, ATTR_GEN_AI_OPERATION_NAME, ATTR_GEN_AI_PROMPT_NAME, ATTR_GEN_AI_TOOL_NAME, ATTR_MCP_METHOD_NAME, ATTR_MCP_RESOURCE_URI, GEN_AI_OPERATION_NAME_VALUE_EXECUTE_TOOL, METRIC_MCP_SERVER_OPERATION_DURATION } from '@opentelemetry/semantic-conventions/incubating';
 import { Column } from '@rasm/database/column';
+import { OriginPolicy } from '@rasm/http/policy/origin';
 import { Query } from '@rasm/search/query';
 import { OperationMetrics } from '@rasm/telemetry/operation-metrics';
 import { Array, Boolean, Cause, Context, Data, Deferred, Duration, Effect, Exit, Fiber, FiberSet, Formatter, Function, Layer, Number, Option, Order, RcMap, Record, Redacted, Ref, Result, Schema, type Scope, Stream, Struct, SubscriptionRef, Tuple, TxRef, TxSubscriptionRef, UndefinedOr } from 'effect';
 import { McpProtocol, McpSchema, McpServer, type Tool, type Toolkit } from 'effect/ai';
 import { type Aead, SecureRandom } from 'effect/crypto';
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http';
+import { HttpRouter, HttpServerRespondable } from 'effect/http';
 import { HttpApiBuilder, type HttpApiEndpoint, HttpApiError } from 'effect/http-api';
 import { Jwk, Jwt } from 'effect/jose';
 import { Host, NetAddress } from 'effect/net';
@@ -277,7 +278,6 @@ class Server extends Context.Service<
         buildServerOptions(manifest, settings, app).pipe(Effect.map(Struct.get('options')), Effect.map(McpServer.layerStdio), Layer.unwrap, Layer.provideMerge(McpServer.McpServer.layer));
     static readonly layerHttp = <E, R>(manifest: Parameters<typeof buildServerOptions>[0], { address, hosts, ...settings }: Parameters<typeof buildServerOptions>[1] & { readonly address: Host.HostPort; readonly hosts: readonly string[] }, app: Layer.Layer<never, E, R>) => {
         const [names, bound] = [['localhost', ...Array.map(NetAddress.loopbackAddresses, NetAddress.formatUrlHost)], Host.formatHostPort(address)];
-        const allowed = new Set([...hosts, ...names, bound]);
         const allowedOrigins = Array.cartesianWith(['http', 'https'], [...hosts, ...Array.map([...hosts, ...names], (name) => `${name}:${address.port}`), bound], (scheme, host) => `${scheme}://${host}`);
         const transport = buildServerOptions(manifest, settings, app).pipe(
             Effect.map(({ options, served }) =>
@@ -305,9 +305,13 @@ class Server extends Context.Service<
         );
         return Layer.merge(
             transport.pipe(Layer.provideMerge(McpServer.McpServer.layer)),
-            HttpRouter.middleware((next) => HttpServerRequest.HttpServerRequest.use((request) => (Option.exists(HttpServerRequest.toURL(request), ({ host, hostname }) => allowed.has(host) || allowed.has(hostname)) ? next : Effect.succeed(HttpServerResponse.empty({ status: 403 })))), {
-                global: true,
-            }),
+            HttpRouter.middleware(
+                (next) =>
+                    OriginPolicy.make({ hosts: [...hosts, ...names, bound] })
+                        .authority()
+                        .pipe(Effect.andThen(next), Effect.catchTag('HttpSecurityError', HttpServerRespondable.toResponse)),
+                { global: true },
+            ),
         );
     };
 }

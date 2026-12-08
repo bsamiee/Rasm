@@ -1333,6 +1333,9 @@ importers:
       '@rasm/database':
         specifier: workspace:*
         version: link:../../data/database
+      '@rasm/http':
+        specifier: workspace:*
+        version: link:../../network/http
       '@rasm/rpc':
         specifier: workspace:*
         version: link:../../network/rpc

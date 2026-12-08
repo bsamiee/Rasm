@@ -50,6 +50,7 @@
         "@effect/sql-sqlite-node": "catalog:",
         "@opentelemetry/semantic-conventions": "catalog:",
         "@rasm/database": "workspace:*",
+        "@rasm/http": "workspace:*",
         "@rasm/rpc": "workspace:*",
         "@rasm/search": "workspace:*",
         "@rasm/telemetry": "workspace:*"
