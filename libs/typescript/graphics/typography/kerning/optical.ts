@@ -1,4 +1,4 @@
-import { Array, Data, Effect, Option, Order, Record, Result, Schema, Stream, Struct } from 'effect';
+import { Array, Data, Effect, MutableHashMap, Option, Order, Record, Result, Schema, Stream, Struct } from 'effect';
 import { Feature } from 'harfbuzzjs';
 import type { DataProvider } from 'icu';
 import type { TypographyError } from '#/errors';
@@ -18,6 +18,7 @@ import { Words } from '#/text/words';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Run = { readonly span: Span; readonly face: Face; readonly synthesis: typeof Face.Synthesis.Type; readonly style: CharacterStyle };
+type Subject = Pick<Run, 'face' | 'synthesis' | 'style'> & { readonly script: ScriptRun['code'] };
 type Placed = { readonly span: Span; readonly word: Span; readonly face: Face; readonly run: number; readonly item: ScriptRun; readonly level: number; readonly script: Option.Option<ScriptRun>; readonly cut: boolean };
 type Calibrated = {
     readonly fit: Option.Option<{ readonly language: string; readonly pairs: number } & Prior>;
@@ -26,7 +27,7 @@ type Calibrated = {
 type Rule = {
     readonly units: (text: string, word: Span) => readonly Span[];
     readonly separators: RegExp;
-    readonly calibrate: (context: { readonly face: Face; readonly script: ScriptRun['code']; readonly language: CharacterStyle['language']; readonly settings: OpticalKerning }) => Effect.Effect<Calibrated, TypographyError>;
+    readonly calibrate: (context: Subject & { readonly settings: OpticalKerning }) => Effect.Effect<Calibrated, TypographyError>;
 };
 type Chosen = { readonly rule: Rule; readonly unit: Placed; readonly script: ScriptRun };
 type Facing = { readonly preceding: Placed; readonly following: Placed; readonly point: Span; readonly direction: Direction; readonly chosen: Chosen };
@@ -63,8 +64,8 @@ class OpticalKerning extends Schema.Class<OpticalKerning, { readonly brand: uniq
 }
 class Session extends Data.Class<{ readonly bidi: BidiInfo; readonly runs: Array.NonEmptyReadonlyArray<Run>; readonly settings: OpticalKerning; readonly dictionaries: Option.Option<DataProvider> }> {
     readonly #shaping = this.runs.map(({ face, synthesis, style }) => {
-        const set = CharacterStyle.make({ ...style, size: 1, numberingSystem: Option.none() });
-        return { font: { ...Variations.font(face, style, synthesis), unitsPerEm: face.unitsPerEm }, set, em: CharacterStyle.make({ ...set, tracking: 0 }) };
+        const set = CharacterStyle.make({ ...style, numberingSystem: Option.none() });
+        return { font: Variations.font(face, style, synthesis), set, em: CharacterStyle.make({ ...set, tracking: 0 }) };
     });
     readonly #words = Words.of(
         this.bidi.text,
@@ -76,7 +77,7 @@ class Session extends Data.Class<{ readonly bidi: BidiInfo; readonly runs: Array
         .map((found) => Span.make({ start: found.index, end: found.index + found[0].length }))
         .toArray();
     readonly #profiles = new Map<Placed, Map<number, Map<number, Profile>>>();
-    readonly #calibrations = new Map<Face, Map<ScriptRun['code'], Map<string | undefined, Calibrated>>>();
+    readonly #calibrations = MutableHashMap.empty<Subject, Calibrated>();
     readonly #kernings = new Map<ScriptRun, Map<ScriptRun, (preceding: Span, following: Span) => number>>();
     readonly #units = this.runs.flatMap((run, index) => (run.style.kerning === 'optical' ? ScriptRun.of(this.bidi.text, run.span).flatMap((script) => this.bidi.runs(script.span).flatMap(({ span, level }) => this.place(index, ScriptRun.make({ ...script, span }), level))) : []));
     readonly #order = this.bidi.visual(Span.of(this.bidi.text));
@@ -172,12 +173,18 @@ class Session extends Data.Class<{ readonly bidi: BidiInfo; readonly runs: Array
         );
     }
     calibration({ rule, unit, script }: Chosen) {
-        const { language } = Array.getUnsafe(this.runs, unit.run).style;
-        const held = this.#calibrations.getOrInsertComputed(unit.face, () => new Map()).getOrInsertComputed(script.code, () => new Map());
-        return Option.match(Option.fromUndefinedOr(held.get(Option.getOrUndefined(language))), {
-            onSome: (calibrated) => Effect.succeed({ calibrated, fresh: false }),
-            onNone: () => Effect.map(rule.calibrate({ face: unit.face, script: script.code, language, settings: this.settings }), (calibrated) => ({ calibrated: held.getOrInsertComputed(Option.getOrUndefined(language), () => calibrated), fresh: true })),
-        });
+        const subject: Subject = { face: unit.face, synthesis: Array.getUnsafe(this.runs, unit.run).synthesis, style: Array.getUnsafe(this.#shaping, unit.run).em, script: script.code };
+        return this.#calibrations.pipe(
+            MutableHashMap.get(subject),
+            Option.match({
+                onSome: (calibrated) => Effect.succeed({ calibrated, fresh: false }),
+                onNone: () =>
+                    Effect.map(rule.calibrate({ ...subject, settings: this.settings }), (calibrated) => {
+                        MutableHashMap.set(this.#calibrations, subject, calibrated);
+                        return { calibrated, fresh: true };
+                    }),
+            }),
+        );
     }
     kern({ preceding, following, point, direction, chosen }: Facing, size: number) {
         return Effect.map(this.calibration(chosen), ({ calibrated, fresh }) => {
@@ -204,20 +211,22 @@ class Session extends Data.Class<{ readonly bidi: BidiInfo; readonly runs: Array
     }
     readStated(preceding: Placed, following: Placed) {
         const { font, set } = Array.getUnsafe(this.#shaping, following.run);
-        return this.#kernings
-            .getOrInsertComputed(preceding.item, () => new Map())
-            .getOrInsertComputed(following.item, () =>
-                ShapedText.measureKerning(
-                    font,
-                    ShapedText.Run.make({
-                        text: this.bidi.text,
-                        item: Option.some(Span.make({ start: preceding.item.span.start, end: following.item.span.end })),
-                        direction: Option.some(Direction.ofLevel(following.level)),
-                        features: this.runs.slice(preceding.run, following.run + 1).flatMap(({ span, style }) => Record.collect(style.resolveFeatures(false), (tag, value) => new Feature(tag, value, span.start, span.end))),
-                    }),
-                    set,
-                ),
-            )(preceding.span, following.span);
+        return (
+            this.#kernings
+                .getOrInsertComputed(preceding.item, () => new Map())
+                .getOrInsertComputed(following.item, () =>
+                    ShapedText.measureKerning(
+                        font,
+                        ShapedText.Run.make({
+                            text: this.bidi.text,
+                            item: Option.some(Span.make({ start: preceding.item.span.start, end: following.item.span.end })),
+                            direction: Option.some(Direction.ofLevel(following.level)),
+                            features: this.runs.slice(preceding.run, following.run + 1).flatMap(({ span, style }) => Record.collect(style.resolveFeatures(false), (tag, value) => new Feature(tag, value, span.start, span.end))),
+                        }),
+                        set,
+                    ),
+                )(preceding.span, following.span) / set.size
+        );
     }
     profile(unit: Placed, bandsPerEm: number, scale: number) {
         const { font, em } = Array.getUnsafe(this.#shaping, unit.run);

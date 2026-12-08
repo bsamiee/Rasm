@@ -11,7 +11,7 @@ import { Tag } from '#/font/tag';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const GLYPH_IDS = { renumber: SubsetFlag.DEFAULT, retain: SubsetFlag.RETAIN_GIDS } as const;
-const SHAPED = ['morx', 'mort', 'kerx', 'kern'] as const;
+const SHAPED = { substitution: ['morx', 'mort'], positioning: ['kerx', 'kern'] } as const;
 const CONTAINERS = {
     sfnt: (sfnt: Uint8Array) => Effect.succeed(sfnt),
     woff2: (sfnt: Uint8Array, subject: string) => Effect.try({ try: () => woff2Encode(sfnt), catch: TypographyError.unsupported(`WOFF2 encoding of ${subject}`) }),
@@ -53,9 +53,24 @@ class Subset extends Context.Service<Subset, Subsetter>()('@rasm/typography/font
             Effect.gen(function* () {
                 const source = yield* owned(Effect.sync(() => hb.createFace(face.sfnt.data, face.sfnt.index)));
                 const input = yield* owned(Effect.fromOption(Option.fromUndefinedOr(hb.createInput()), TypographyError.unsupported(subject)));
-                const [unicodes, glyphs, features] = [input.set(SubsetSets.UNICODE), input.set(SubsetSets.GLYPH_INDEX), input.set(SubsetSets.LAYOUT_FEATURE_TAG)];
+                const [unicodes, glyphs, features, drops] = [input.set(SubsetSets.UNICODE), input.set(SubsetSets.GLYPH_INDEX), input.set(SubsetSets.LAYOUT_FEATURE_TAG), input.set(SubsetSets.DROP_TABLE_TAG)];
+                const kept = Record.map(SHAPED, (tags) => tags.filter((tag) => tables.has(tag)));
+                const passed = Record.values(kept).flat();
+                const whole = () =>
+                    Array.match(kept.substitution, {
+                        onEmpty: Function.constVoid,
+                        onNonEmpty: () => {
+                            glyphs.clear();
+                            glyphs.invert();
+                            drops.clear();
+                            drops.add('DSIG');
+                        },
+                    });
                 Unicodes.match(plan.unicodes, {
-                    All: () => unicodes.invert(),
+                    All: () => {
+                        unicodes.invert();
+                        whole();
+                    },
                     Text: ({ text }) => {
                         const buffer = new Buffer();
                         buffer.addText(text);
@@ -67,7 +82,10 @@ class Subset extends Context.Service<Subset, Subsetter>()('@rasm/typography/font
                         );
                         add(glyphs, buffer.getGlyphInfos().map(Struct.get('codepoint')));
                     },
-                    Set: ({ codePoints }) => add(unicodes, codePoints),
+                    Set: ({ codePoints }) => {
+                        add(unicodes, codePoints);
+                        whole();
+                    },
                 });
                 add(glyphs, plan.glyphs);
                 Features.match(plan.features, {
@@ -81,9 +99,8 @@ class Subset extends Context.Service<Subset, Subsetter>()('@rasm/typography/font
                         add(features, tags);
                     },
                 });
-                const kept = SHAPED.filter((tag) => tables.has(tag));
-                add(input.set(SubsetSets.DROP_TABLE_TAG), kept, 'delete');
-                input.setFlags(GLYPH_IDS[plan.glyphIds] | (Array.isArrayNonEmpty(kept) ? SubsetFlag.RETAIN_GIDS | SubsetFlag.PASSTHROUGH_UNRECOGNIZED : SubsetFlag.DEFAULT));
+                add(drops, passed, 'delete');
+                input.setFlags(GLYPH_IDS[plan.glyphIds] | (Array.isArrayNonEmpty(passed) ? SubsetFlag.RETAIN_GIDS | SubsetFlag.PASSTHROUGH_UNRECOGNIZED : SubsetFlag.DEFAULT));
                 yield* Effect.forEach(
                     Record.toEntries(plan.axes),
                     ([tag, axis]) =>

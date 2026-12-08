@@ -1,5 +1,5 @@
 import { Array, Function, Number, Option, Record, Schema, SchemaGetter, Struct } from 'effect';
-import { Direction, type Face, Feature, type FeatureNameIds, type Font, otTagsFromScriptAndLanguage } from 'harfbuzzjs';
+import { Direction, Face, Feature, type FeatureNameIds, type Font, otTagsFromScriptAndLanguage } from 'harfbuzzjs';
 import type { Names } from '#/font/names';
 import type { Tables } from '#/font/tables';
 import type { ShapedText } from '#/shaping/shaped-text';
@@ -22,15 +22,17 @@ const SIDES = { left: { feature: 'lfbd', direction: Direction.LTR }, right: { fe
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+const unencoded = <S extends Schema.Top>(schema: S) => schema.pipe(Schema.encodeTo(Schema.optionalKey(Schema.Never), { decode: SchemaGetter.forbidden(() => 'Encoded layout omits its face and substitutions'), encode: SchemaGetter.omit() }));
 const LayoutTable = Schema.Literals(['GSUB', 'GPOS']);
 const Substitution = Schema.Struct({ coverage: Schema.ReadonlySet(Schema.Int), alternates: Schema.ReadonlyMap(Schema.Int, Schema.Array(Schema.Int)) });
 const Bounds = Schema.TaggedUnion({ Lookups: { indexes: Schema.NonEmptyArray(Schema.Int) }, Distances: { adjustments: Schema.ReadonlyMap(Schema.Int, Schema.Int) } });
 class Layout extends Schema.Class<Layout, { readonly brand: unique symbol }>('Layout')({
     features: Schema.Array(Schema.Struct({ tag: Schema.String, ...Record.map(LABELS, () => Schema.OptionFromOptionalKey(Schema.String)), ...Struct.Record(['parameters', 'characters', 'rivals'], Schema.Array(Schema.String)) })),
     languageSystems: Schema.Array(Schema.Struct({ table: LayoutTable, script: Schema.String, language: Schema.OptionFromOptionalKey(Schema.String), features: Schema.Array(Schema.String) })),
-    substitutions: Schema.ReadonlyMap(Schema.String, Substitution).pipe(Schema.encodeTo(Schema.optionalKey(Schema.Never), { decode: SchemaGetter.forbidden(() => 'Encoded layout omits substitutions'), encode: SchemaGetter.omit() })),
+    substitutions: unencoded(Schema.ReadonlyMap(Schema.String, Substitution)),
     bounds: Schema.Struct(Record.map(SIDES, () => Schema.OptionFromOptionalKey(Bounds))),
     carets: Schema.ReadonlyMap(Schema.Int, Schema.Array(Schema.Int)),
+    handle: unencoded(Schema.instanceOf(Face)),
 }) {
     static readonly justificationAlternates = 'jalt';
     static readonly of = (handle: Face, names: Names, tables: Pick<Tables, 'opticalBounds' | 'carets'>) => {
@@ -105,6 +107,7 @@ class Layout extends Schema.Class<Layout, { readonly brand: unique symbol }>('La
                 ]),
             ),
             carets: tables.carets,
+            handle,
         });
     };
 
@@ -123,7 +126,11 @@ class Layout extends Schema.Class<Layout, { readonly brand: unique symbol }>('La
             this.languageSystems.filter((system) => system.table === 'GSUB' && Option.isNone(system.language)),
             {
                 onEmpty: () => this.features.some((feature) => feature.tag === tag),
-                onNonEmpty: (systems) => Array.findFirst([...otTagsFromScriptAndLanguage(script, '').scriptTags, 'DFLT', 'dflt', 'latn'], (candidate) => Array.findFirst(systems, (system) => system.script === candidate)).pipe(Option.exists((system) => system.features.includes(tag))),
+                onNonEmpty: (systems) =>
+                    Option.fromUndefinedOr(this.handle.selectTableScript('GSUB', otTagsFromScriptAndLanguage(script, '').scriptTags)).pipe(
+                        Option.flatMap((selected) => Array.findFirst(systems, (system) => system.script === selected.tag)),
+                        Option.exists((system) => system.features.includes(tag)),
+                    ),
             },
         );
     }

@@ -1,16 +1,19 @@
-import { Array, Effect, Number, Option, Order, Record, Result, Schema, Struct } from 'effect';
+import { Array, Effect, MutableHashMap, Number, Option, Order, Record, Result, Schema, Struct } from 'effect';
 import { JoiningType } from 'icu';
 import { TypographyError } from '#/errors';
 import type { Face } from '#/font/face';
+import { Variations } from '#/font/variations';
 import type { OpticalKerning } from '#/kerning/optical';
 import { Profile } from '#/kerning/profile';
 import { ShapedText } from '#/shaping/shaped-text';
+import type { CharacterStyle } from '#/style/character';
 import { Joining } from '#/text/joining';
 import { ScriptRun } from '#/text/script';
 import { Span } from '#/text/span';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type Subject = { readonly synthesis: typeof Face.Synthesis.Type; readonly style: CharacterStyle; readonly script: ScriptRun['code'] };
 type Pair = {
     readonly text: string;
     readonly preceding: { readonly span: Span; readonly face: Pick<Face, 'metrics'> };
@@ -62,8 +65,16 @@ class JoinKerning extends Schema.Class<JoinKerning, { readonly brand: unique sym
                 .map(([start, end]) => Span.make({ start, end }))
                 .filter((span, at) => at % 2 === 1 || LONE_PUNCTUATION.test(span.slice(text))),
         separators: /^\p{Zs}?$/u,
-        calibrate: ({ face, script, settings: { joins } }: { readonly face: Face; readonly script: ScriptRun['code']; readonly settings: Pick<OpticalKerning, 'joins'> }) => {
-            const { joined, floor } = SPACINGS.getOrInsertComputed(face, () => new Map()).getOrInsertComputed(script, () => spacing(face, script));
+        calibrate: ({ face, settings: { joins }, ...subject }: Subject & { readonly face: Face; readonly settings: Pick<OpticalKerning, 'joins'> }) => {
+            const spacings = SPACINGS.getOrInsertComputed(face, MutableHashMap.empty);
+            const { joined, floor } = spacings.pipe(
+                MutableHashMap.get(subject),
+                Option.getOrElse(() => {
+                    const made = spacing(face, subject);
+                    MutableHashMap.set(spacings, subject, made);
+                    return made;
+                }),
+            );
             return joined ? Effect.succeed({ fit: Option.none(), kern: (pair: Pair) => joins.#kern(pair, floor(pair.side)) }) : TypographyError.unsupported(`cursive joins of ${face.name()}`)();
         },
     } as const;
@@ -92,11 +103,12 @@ class JoinKerning extends Schema.Class<JoinKerning, { readonly brand: unique sym
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const spacing = (face: Face, script: ScriptRun['code']) => {
+const spacing = (face: Face, { synthesis, style, script }: Subject) => {
     const { dual, right, left } = Record.map({ dual: JoiningType.DualJoining, right: JoiningType.RightJoining, left: JoiningType.LeftJoining }, (type) => Joining.letters(type).filter((letter) => face.covers(letter) && ScriptRun.of(letter).some(({ code }) => code === script)));
-    const shape = (text: string) => ShapedText.of(face, ShapedText.Run.make({ text }));
+    const font = Variations.font(face, style, synthesis);
+    const shape = (text: string) => ShapedText.of(font, ShapedText.Run.make({ text }), style);
     const glyphs = (text: string) => new Set(shape(text).glyphs.map(Struct.get('glyph')));
-    const bearings = (forms: readonly string[], side: Pair['side']) => forms.map((form) => BEARINGS[side].of(Profile.of(shape(form), face))).filter((bearing) => bearing >= 0 && globalThis.Number.isFinite(bearing));
+    const bearings = (forms: readonly string[], side: Pair['side']) => forms.map((form) => BEARINGS[side].of(Profile.of(shape(form), font))).filter((bearing) => bearing >= 0 && globalThis.Number.isFinite(bearing));
     const floors = new Map<Pair['side'], Option.Option<number>>();
     return {
         joined: dual.some((letter) => !glyphs(letter.repeat(3)).isSubsetOf(glyphs(letter))),
@@ -117,7 +129,7 @@ const spacing = (face: Face, script: ScriptRun['code']) => {
             }),
     };
 };
-const SPACINGS = new WeakMap<Face, Map<ScriptRun['code'], ReturnType<typeof spacing>>>();
+const SPACINGS = new WeakMap<Face, MutableHashMap.MutableHashMap<Subject, ReturnType<typeof spacing>>>();
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

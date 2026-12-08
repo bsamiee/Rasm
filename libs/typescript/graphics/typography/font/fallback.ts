@@ -1,6 +1,8 @@
 import { Array, Effect, Number, Option, Record, Schema, Struct } from 'effect';
 import { TypographyError } from '#/errors';
+import { CharacterSets } from '#/font/character-sets';
 import type { Face } from '#/font/face';
+import { Variations } from '#/font/variations';
 import { CharacterStyle } from '#/style/character';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -10,16 +12,30 @@ class FontFallback extends Schema.Class<FontFallback, { readonly brand: unique s
     sizeAdjust: Schema.Finite.check(Schema.isGreaterThan(0)),
     ...Struct.Record(['ascentOverride', 'descentOverride', 'lineGapOverride'], Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
 }) {
-    static readonly of = Effect.fn('FontFallback.of')(function* (web: Face, local: Face, { language, text }: { readonly language: string; readonly text?: string }) {
-        const unsupported = TypographyError.unsupported(`language ${language}`);
-        const [{ ShapedText }, { ExemplarCharacters, Locale }, style] = yield* Effect.all([Effect.promise(() => import('#/shaping/shaped-text')), Effect.promise(() => import('icu')), Effect.mapError(CharacterStyle.makeEffect({ language: Option.some(language) }), unsupported)], { concurrency: 'unbounded' });
+    static readonly of = Effect.fn('FontFallback.of')(function* (web: Face, local: Face, { language, text, size }: { readonly language: string; readonly text?: string; readonly size: number }) {
+        const [{ ShapedText }, style] = yield* Effect.all([Effect.promise(() => import('#/shaping/shaped-text')), Effect.mapError(CharacterStyle.makeEffect({ language: Option.some(language), size }), TypographyError.unsupported(`language ${language}`))], { concurrency: 'unbounded' });
         const sample = yield* Option.match(Option.fromUndefinedOr(text), {
             onSome: Effect.succeed,
-            onNone: () => Effect.try({ try: () => ExemplarCharacters.createMain(Locale.fromString(language)), catch: unsupported }).pipe(Effect.map((exemplars) => String.fromCodePoint(...web.codePoints.values().filter((point) => exemplars.contains(point) && local.covers(String.fromCodePoint(point)))))),
+            onNone: () =>
+                Effect.map(CharacterSets.exemplars(language), ({ sets }) =>
+                    Record.get(sets, 'main')
+                        .pipe(Option.getOrElse(Array.empty<string>), Array.fromIterable)
+                        .filter((cluster) => web.covers(cluster) && local.covers(cluster))
+                        .join(''),
+                ),
         });
-        const shaped = Record.map({ web, local }, (face) => ShapedText.of(face, ShapedText.Run.make({ text: sample }), style));
-        const sizeAdjust = yield* Array.match(Array.dedupe([...shaped.web.missing, ...shaped.local.missing]), { onEmpty: () => Effect.succeed(Number.round(shaped.web.advance() / shaped.local.advance(), 2)), onNonEmpty: (missing) => TypographyError.unmapped(`sample of ${web.name()} in ${local.name()}`, missing)() });
-        const { ascender, descender, lineGap } = web.metrics.extents.horizontal;
+        const shape = (face: Face, opticalSize: number) => {
+            const font = face.instance({ [Variations.registered.size]: opticalSize });
+            const instance = { font, layout: face.layout, metrics: face.metrics.at(font) };
+            return { ...instance, shaped: ShapedText.of(instance, ShapedText.Run.make({ text: sample }), style) };
+        };
+        const shaped = Record.map({ web, local }, (face) => shape(face, size));
+        const settle = (ratio: number, held: ReadonlySet<number>): number => {
+            const next = Number.round(shaped.web.shaped.advance() / shape(local, ratio * size).shaped.advance(), 2);
+            return held.has(next) ? next : settle(next, held.union(new Set([next])));
+        };
+        const sizeAdjust = yield* Array.match(Array.dedupe([...shaped.web.shaped.missing, ...shaped.local.shaped.missing]), { onEmpty: () => Effect.succeed(settle(1, new Set())), onNonEmpty: (missing) => TypographyError.unmapped(`sample of ${web.name()} in ${local.name()}`, missing)() });
+        const { ascender, descender, lineGap } = shaped.web.metrics.extents.horizontal;
         const fallback = Schema.decodeUnknownEffect(FontFallback)({ local: Array.dedupe(Array.getSomes([local.fullName, local.postscriptName])), sizeAdjust, ascentOverride: ascender / sizeAdjust, descentOverride: -descender / sizeAdjust, lineGapOverride: lineGap / sizeAdjust });
         return yield* Effect.mapError(fallback, TypographyError.unsupported(`${language} fallback of ${local.name()} for ${web.name()}`));
     });
