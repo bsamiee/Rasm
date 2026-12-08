@@ -1,6 +1,5 @@
 import { Array, Data, Function, Number, Option, Order, Record, Result, Schema, Struct } from 'effect';
 import { Feature } from 'harfbuzzjs';
-import { StyleTag } from 'harfbuzzjs/constants';
 import { Kashida } from '#/composition/kashida';
 import type { Face } from '#/font/face';
 import { Layout } from '#/font/layout';
@@ -34,7 +33,6 @@ const SEPARATORS = new Set([0x20, 0xa0, 0x13_61, 0x1_01_00, 0x1_01_01, 0x1_03_9f
 const SPACE_SEPARATOR = /^\p{Zs}$/u;
 const TOGGLES = [0, 1] as const;
 const F2DOT14 = 2 ** 14;
-const WIDTH = String.fromCharCode(StyleTag.WIDTH >>> 24, (StyleTag.WIDTH >>> 16) & 0xff, (StyleTag.WIDTH >>> 8) & 0xff, StyleTag.WIDTH & 0xff);
 const BY_SPAN_START = Order.mapInput(Order.Number, (span: Span) => span.start);
 const BY_GAIN = Order.flip(Order.mapInput(Order.Number, ({ gain }: { readonly gain: number }) => gain));
 const EXTENTS = {
@@ -142,13 +140,13 @@ class Justification extends Data.Class<
     }
     widen(target: number): Justification {
         const tolerance = this.font.em(1) * this.style.size;
-        return Array.findFirst(this.face.axes, ({ tag }) => tag === WIDTH).pipe(
+        return Array.findFirst(this.face.axes, ({ tag }) => tag === Variations.registered.width).pipe(
             Option.filter(() => Math.abs(target - this.base.glyph) > tolerance),
             Option.match({
                 onNone: () => this,
                 onSome: ({ min, max, value, default: origin }) => {
                     const sign = Math.sign(target - this.base.glyph);
-                    const at = (coordinate: number): Probe => ({ coordinate, state: this.reshape({ font: Variations.font(this.face, CharacterStyle.make({ ...this.style, variations: { ...this.style.variations, [WIDTH]: coordinate } }), this.synthesis) }) });
+                    const at = (coordinate: number): Probe => ({ coordinate, state: this.reshape({ font: Variations.font(this.face, CharacterStyle.make({ ...this.style, variations: { ...this.style.variations, [Variations.registered.width]: coordinate } }), this.synthesis) }) });
                     const search = (near: Probe, far: Probe): Justification => {
                         const middle = at((near.coordinate + far.coordinate) / 2);
                         const miss = middle.state.base.glyph - target;
@@ -160,7 +158,7 @@ class Justification extends Data.Class<
                             : search(...(sign * miss < 0 ? ([middle, far] as const) : ([near, middle] as const)));
                     };
                     const bound = at(sign > 0 ? max : min);
-                    const current = Record.get(Variations.resolve(this.face, this.style), WIDTH).pipe(Option.getOrElse(() => value));
+                    const current = Record.get(Variations.resolve(this.face, this.style), Variations.registered.width).pipe(Option.getOrElse(() => value));
                     return sign * (bound.state.base.glyph - target) > 0 ? search({ coordinate: current, state: this }, bound) : bound.state;
                 },
             }),

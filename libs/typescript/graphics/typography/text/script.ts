@@ -29,7 +29,7 @@ class ScriptRun extends Schema.Class<ScriptRun, { readonly brand: unique symbol 
     spacing: Spacing,
 }) {
     static readonly Spacing = Spacing;
-    static readonly of = (text: string, within: Span = Span.of(text)): readonly ScriptRun[] => {
+    static readonly of = (text: string, within: Span = Span.of(text)): Array.NonEmptyReadonlyArray<ScriptRun> => {
         const [held, closed] = Array.mapAccum(within.slice(text), { start: within.start, at: within.start, resolved: Option.none<Resolved>(), opened: Array.empty<{ readonly closing: number; readonly resolved: Option.Option<Resolved> }>() }, (state, character) => {
             const codePoint = character.codePointAt(0) ?? 0;
             const own = { script: Script.forChar(codePoint), codePoint };
@@ -45,22 +45,20 @@ class ScriptRun extends Schema.Class<ScriptRun, { readonly brand: unique symbol 
             });
             return [{ start: breaking ? state.at : state.start, at: state.at + character.length, resolved, opened }, Option.liftPredicate({ span: Span.make({ start: state.start, end: state.at }), resolved: state.resolved }, () => breaking)] as const;
         });
-        return [...Array.getSomes(closed), { span: Span.make({ start: held.start, end: held.at }), resolved: held.resolved }]
-            .filter(({ span }) => span.length > 0)
-            .map(({ span, resolved }) => {
-                const codePoint = Option.match(resolved, { onNone: () => text.codePointAt(span.start) ?? 0, onSome: Struct.get('codePoint') });
-                const script = Script.forChar(codePoint);
-                return ScriptRun.make({
-                    span,
-                    code: script.shortName() ?? 'Zzzz',
-                    spacing: Match.value({ wide: BLOCK.has(EastAsianWidth.forChar(codePoint)), complex: LineBreak.forChar(codePoint) === LineBreak.ComplexContext, cursive: CURSIVE.has(script) }).pipe(
-                        Match.when({ wide: true }, () => 'block' as const),
-                        Match.when({ complex: true }, () => 'clustered' as const),
-                        Match.when({ cursive: true }, () => 'cursive' as const),
-                        Match.orElse(() => 'other' as const),
-                    ),
-                });
+        return Array.map(Array.append(Array.getSomes(closed), { span: Span.make({ start: held.start, end: held.at }), resolved: held.resolved }), ({ span, resolved }) => {
+            const codePoint = Option.match(resolved, { onNone: () => span.slice(text).codePointAt(0) ?? 0, onSome: Struct.get('codePoint') });
+            const script = Script.forChar(codePoint);
+            return ScriptRun.make({
+                span,
+                code: script.shortName() ?? 'Zzzz',
+                spacing: Match.value({ wide: BLOCK.has(EastAsianWidth.forChar(codePoint)), complex: LineBreak.forChar(codePoint) === LineBreak.ComplexContext, cursive: CURSIVE.has(script) }).pipe(
+                    Match.when({ wide: true }, () => 'block' as const),
+                    Match.when({ complex: true }, () => 'clustered' as const),
+                    Match.when({ cursive: true }, () => 'cursive' as const),
+                    Match.orElse(() => 'other' as const),
+                ),
             });
+        });
     };
 }
 

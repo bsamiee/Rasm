@@ -11,11 +11,11 @@ type Named = Face['stat']['values'][number];
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const AXES = Record.map({ weight: StyleTag.WEIGHT, width: StyleTag.WIDTH, italic: StyleTag.ITALIC, slant: StyleTag.SLANT_ANGLE, size: StyleTag.OPTICAL_SIZE }, (tag) => String.fromCharCode(tag >>> 24, (tag >>> 16) & 0xff, (tag >>> 8) & 0xff, tag & 0xff));
+const registered = Record.map({ weight: StyleTag.WEIGHT, width: StyleTag.WIDTH, italic: StyleTag.ITALIC, slant: StyleTag.SLANT_ANGLE, size: StyleTag.OPTICAL_SIZE }, (tag) => String.fromCharCode(tag >>> 24, (tag >>> 16) & 0xff, (tag >>> 8) & 0xff, tag & 0xff));
 const SIGNS = { clockwise: 1, counterclockwise: -1 } as const;
 const SHEAR = CharacterStyle.fields.slope.schema.cases.Oblique.make({}).angle;
 const OPTICAL_SIZING = {
-    auto: (size: number): Coordinates => ({ [AXES.size]: size }),
+    auto: (size: number): Coordinates => ({ [registered.size]: size }),
     none: (): Coordinates => ({}),
 } as const satisfies Record<CharacterStyle['opticalSizing'], (size: number) => Coordinates>;
 const PRECEDENCE = Order.Tuple([Order.Number, Order.flip(Order.Number), Order.Number]);
@@ -25,20 +25,20 @@ const PRECEDENCE = Order.Tuple([Order.Number, Order.flip(Order.Number), Order.Nu
 const resolve = (face: Face, style: CharacterStyle): Coordinates => {
     const axes = Record.fromIterableWith(face.axes, (axis) => [axis.tag, axis]);
     const slope = CharacterStyle.fields.slope.schema.match(style.slope, {
-        Normal: (): Coordinates => ({ [AXES.italic]: 0, [AXES.slant]: 0 }),
+        Normal: (): Coordinates => ({ [registered.italic]: 0, [registered.slant]: 0 }),
         Italic: ({ slant }): Coordinates =>
-            Record.has(axes, AXES.italic)
-                ? { [AXES.italic]: 1 }
+            Record.has(axes, registered.italic)
+                ? { [registered.italic]: 1 }
                 : {
-                      [AXES.slant]:
+                      [registered.slant]:
                           -slant.pipe(
                               Option.map((side) => SIGNS[side]),
                               Option.getOrElse(() => 1),
                           ) * SHEAR,
                   },
-        Oblique: ({ angle }): Coordinates => (Record.has(axes, AXES.slant) ? { [AXES.slant]: -angle } : { [AXES.italic]: angle > 0 ? 1 : 0 }),
+        Oblique: ({ angle }): Coordinates => (Record.has(axes, registered.slant) ? { [registered.slant]: -angle } : { [registered.italic]: angle > 0 ? 1 : 0 }),
     });
-    return Record.filterMap({ [AXES.weight]: style.weight, [AXES.width]: style.width, ...slope, ...OPTICAL_SIZING[style.opticalSizing](style.size), ...style.variations }, (value, tag) =>
+    return Record.filterMap({ [registered.weight]: style.weight, [registered.width]: style.width, ...slope, ...OPTICAL_SIZING[style.opticalSizing](style.size), ...style.variations }, (value, tag) =>
         Option.match(Record.get(axes, tag), { onNone: () => Result.failVoid, onSome: ({ min, max }) => Result.succeed(Number.clamp(value, { minimum: min, maximum: max })) }),
     );
 };
@@ -99,7 +99,7 @@ const name = (face: Face, coordinates: Coordinates): Option.Option<string> => {
                         onEmpty: () =>
                             Option.orElse(face.stat.fallback, () =>
                                 Option.map(
-                                    Array.findFirst(picked, (named) => Record.has(named.values, AXES.weight)),
+                                    Array.findFirst(picked, (named) => Record.has(named.values, registered.weight)),
                                     Struct.get('name'),
                                 ),
                             ),
@@ -113,6 +113,7 @@ const name = (face: Face, coordinates: Coordinates): Option.Option<string> => {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Variations = {
+    registered,
     resolve,
     font: (face: Face, style: CharacterStyle, synthesis: typeof Face.Synthesis.Type) => {
         const font = face.instance(resolve(face, style), synthesis);

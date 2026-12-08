@@ -1,6 +1,7 @@
 import { Array, Effect, flow, Number, Order, Schema, Struct } from 'effect';
 import { Line } from '#/composition/line';
-import { TextStyle } from '#/text/style';
+import { Paragraph } from '#/composition/paragraph';
+import { ParagraphStyle } from '#/style/paragraph';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -13,10 +14,12 @@ class Verse extends Schema.Class<Verse, { readonly brand: unique symbol }>('Vers
         Columns: { gap: Length },
         Staggered: { indent: Length, sides: Schema.NonEmptyArray(Schema.Literals(['start', 'center', 'end'])).pipe(Schema.withConstructorDefault(Effect.succeed(['start', 'end'] as const))) },
     });
-    static readonly of = (hemistichs: Array.NonEmptyReadonlyArray<Parameters<typeof Line.natural>[0]>, measure: number) => {
-        const widest = Array.max(Array.map(hemistichs, Line.natural), Order.Number);
-        const alignment = TextStyle.fields.alignment.schema.cases.Justified.make({});
-        const justified = Array.map(hemistichs, (runs) => Array.map(runs, (run) => ({ ...run, settings: TextStyle.make({ ...run.settings, alignment }) })));
+    static readonly of = (hemistichs: Array.NonEmptyReadonlyArray<Paragraph>, measure: number) => {
+        const widest = Array.max(
+            Array.map(hemistichs, (hemistich) => hemistich.measure(Infinity).width),
+            Order.Number,
+        );
+        const alignment = ParagraphStyle.fields.alignment.schema.cases.Justified.make({ last: 'justified' });
         return flow(
             Verse.Setting.match({
                 Columns: ({ gap }) => {
@@ -31,7 +34,11 @@ class Verse extends Schema.Class<Verse, { readonly brand: unique symbol }>('Vers
                     return { width, at: (index: number) => ({ row: index, indents: indents[Array.getUnsafe(sides, index % sides.length)] }) };
                 },
             }),
-            ({ width, at }) => Verse.make({ width, hemistichs: Array.map(justified, (runs, index) => ({ line: Line.of(runs, width), ...at(index) })) }),
+            ({ width, at }) =>
+                Verse.make({
+                    width,
+                    hemistichs: Array.map(hemistichs, (hemistich, index) => ({ line: Array.headNonEmpty(new Paragraph({ ...hemistich, style: ParagraphStyle.make({ ...hemistich.style, alignment }) }).lines([hemistich.source.length], width)), ...at(index) })),
+                }),
         );
     };
 }

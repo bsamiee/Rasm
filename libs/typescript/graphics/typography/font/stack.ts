@@ -1,7 +1,8 @@
-import { Array, Data, Match, Number, Option, Order, pipe, Record, Struct } from 'effect';
+import { Array, Data, Match, Number, Option, Order, pipe, Struct } from 'effect';
 import { StyleTag } from 'harfbuzzjs/constants';
 import { CodePointSetData, Script } from 'icu';
 import { Face } from '#/font/face';
+import { Variations } from '#/font/variations';
 import { CharacterStyle } from '#/style/character';
 import { Span } from '#/text/span';
 
@@ -16,7 +17,6 @@ type Matched = { readonly face: Face; readonly synthesis: typeof Face.Synthesis.
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const AXES = Record.map({ weight: StyleTag.WEIGHT, width: StyleTag.WIDTH, italic: StyleTag.ITALIC, slant: StyleTag.SLANT_ANGLE }, (tag) => String.fromCharCode(tag >>> 24, (tag >>> 16) & 0xff, (tag >>> 8) & 0xff, tag & 0xff));
 const THRESHOLDS = { weight: { min: 400, max: 500 }, width: 100, oblique: 11, bold: 600 } as const;
 const SIGNS = { clockwise: 1, counterclockwise: -1 } as const;
 const SHEAR = CharacterStyle.fields.slope.schema.cases.Oblique.make({}).angle;
@@ -88,10 +88,10 @@ class FontStack extends Data.Class<{ readonly families: Array.NonEmptyReadonlyAr
                 const lean = -face.metrics.italicAngle;
                 return {
                     face,
-                    width: Option.getOrElse(axis(AXES.width), () => ({ min: face.width, max: face.width })),
-                    weight: Option.getOrElse(axis(AXES.weight), () => ({ min: face.weight, max: face.weight })),
-                    italic: Option.orElse(axis(AXES.italic), () => (italic ? Option.some({ min: 1, max: 1 }) : Option.none())),
-                    oblique: axis(AXES.slant).pipe(
+                    width: Option.getOrElse(axis(Variations.registered.width), () => ({ min: face.width, max: face.width })),
+                    weight: Option.getOrElse(axis(Variations.registered.weight), () => ({ min: face.weight, max: face.weight })),
+                    italic: Option.orElse(axis(Variations.registered.italic), () => (italic ? Option.some({ min: 1, max: 1 }) : Option.none())),
+                    oblique: axis(Variations.registered.slant).pipe(
                         Option.map(({ min, max }) => ({ min: -max, max: -min })),
                         Option.orElse(() => (italic ? Option.none() : Option.some({ min: lean, max: lean }))),
                     ),
@@ -113,21 +113,19 @@ class FontStack extends Data.Class<{ readonly families: Array.NonEmptyReadonlyAr
         const matched = this.match(style);
         const first = Array.headNonEmpty(matched);
         const target = Option.map(style.sizeAdjust, ({ metric, value }) => ({ metric, aspect: Match.valueTags(value, { FromFont: () => first.face.aspect(metric), Number: ({ ratio }) => ratio }) }));
-        return Array.match(
-            resolve({ matched, text, emoji: style.emoji, within }).map(({ span, matched: choice }) => ({ span, matched: Option.getOrElse(choice, () => first) })),
-            {
-                onEmpty: Array.empty,
-                onNonEmpty: (pieces) =>
-                    Array.groupWith(pieces, (left, right) => left.matched === right.matched).map((group) => {
-                        const { face, synthesis } = Array.headNonEmpty(group).matched;
-                        return {
-                            span: Span.make({ start: Array.headNonEmpty(group).span.start, end: Array.lastNonEmpty(group).span.end }),
-                            face,
-                            synthesis,
-                            scale: Option.match(target, { onNone: () => 1, onSome: ({ metric, aspect }) => aspect / face.aspect(metric) }),
-                        };
-                    }),
-            },
+        return Array.map(
+            Array.match(
+                resolve({ matched, text, emoji: style.emoji, within }).map(({ span, matched: choice }) => ({ span, matched: Option.getOrElse(choice, () => first) })),
+                {
+                    onEmpty: () => Array.of({ span: within, matched: first }),
+                    onNonEmpty: (pieces) =>
+                        Array.map(
+                            Array.groupWith(pieces, (left, right) => left.matched === right.matched),
+                            (group) => ({ span: Span.make({ start: Array.headNonEmpty(group).span.start, end: Array.lastNonEmpty(group).span.end }), matched: Array.headNonEmpty(group).matched }),
+                        ),
+                },
+            ),
+            ({ span, matched: { face, synthesis } }) => ({ span, face, synthesis, scale: Option.match(target, { onNone: () => 1, onSome: ({ metric, aspect }) => aspect / face.aspect(metric) }) }),
         );
     }
     missing(text: string, style: CharacterStyle) {
