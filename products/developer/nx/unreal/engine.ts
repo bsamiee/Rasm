@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { platform } from 'node:process';
 import { paths } from '@rasm/nx/paths';
-import { Array, Config, Data, Effect, FileSystem, Match, Option, Record, Schema, Struct } from 'effect';
+import { Array, Config, Data, Effect, FileSystem, Match, Option, Predicate, Record, Schema, String, Struct } from 'effect';
 import { Ini } from 'effect/encoding';
 import { UserDirectories } from 'effect/persistence';
 import { UnrealError } from '#/errors';
@@ -33,7 +33,6 @@ const readOptional = (file: string) =>
 
 class Engine extends Data.Class<{
     readonly project: string;
-    readonly association: string;
     readonly root: string;
     readonly version: string;
     readonly identity: string;
@@ -85,54 +84,38 @@ class Engine extends Data.Class<{
         },
     };
 
-    static readonly platforms = (names: readonly string[]) => Struct.keys(Engine.hosts).filter((host) => Engine.hosts[host].platforms.some((name) => names.includes(name)));
+    static readonly platforms = (allowed: readonly string[] | undefined, denied: readonly string[] = []) => Struct.keys(Engine.hosts).filter((host) => Engine.hosts[host].platforms.some((name) => allowed?.includes(name) ?? true) && !Engine.hosts[host].platforms.some((name) => denied.includes(name)));
 
     // --- [RESOLUTION]
 
     static readonly #locate = Effect.fnUntraced(function* (project: string, association: string) {
         const fs = yield* FileSystem.FileSystem;
-        const [, { name, settings, compiler }] = yield* Effect.fromOption(
-            Record.findFirst(Engine.hosts, (_, key) => key === platform),
-            () => UnrealError.of({ _tag: 'UnsupportedHost', platform }, project)(),
-        );
-        const epic = yield* settings;
+        const [, host] = yield* Record.findFirst(Engine.hosts, (_, key) => key === platform).pipe(Effect.fromOption(UnrealError.of({ _tag: 'UnsupportedHost', platform }, project)));
+        const epic = yield* host.settings;
         const [ini, launcher, chain] = [join(epic, 'UnrealEngine', 'Install.ini'), join(epic, 'UnrealEngineLauncher', 'LauncherInstalled.dat'), paths.ancestors(project)];
         const registry = Effect.all(
             [
-                fs.readFileString(launcher).pipe(
-                    Effect.flatMap(Schema.decodeEffect(Launcher)),
-                    Effect.map(({ InstallationList }) => Record.fromIterableWith(InstallationList, ({ AppName, InstallLocation }) => [AppName, InstallLocation])),
-                    Effect.orElseSucceed(Record.empty<string, string>),
-                ),
+                fs.readFileString(launcher).pipe(Effect.flatMap(Schema.decodeEffect(Launcher)), Effect.map(Struct.get('InstallationList')), Effect.orElseSucceed(Array.empty)),
                 fs.readFileString(ini).pipe(Effect.map(Ini.parse), Effect.flatMap(Schema.decodeUnknownEffect(Registry)), Effect.map(Struct.get('Installations')), Effect.orElseSucceed(Record.empty<string, string>)),
             ],
             { concurrency: 'unbounded' },
-        ).pipe(Effect.map(([launched, installed]) => ({ ...launched, ...installed })));
+        ).pipe(Effect.map(([launched, installed]) => ({ ...Record.fromIterableWith(launched, ({ AppName, InstallLocation }) => [AppName, InstallLocation]), ...installed })));
         const { located, searched } = yield* Match.value(association).pipe(
-            Match.when('', () =>
-                Effect.map(
-                    Effect.findFirst(chain, (at) => fs.exists(versionFile(at))),
-                    (found) => ({ located: found, searched: chain.map(versionFile) }),
-                ),
-            ),
-            Match.when(
-                (value) => /[/\\]/u.test(value),
-                (value) => Effect.succeed({ located: Option.some(resolve(dirname(project), value)), searched: [] }),
-            ),
+            Match.when('', () => Effect.findFirst(chain, (at) => fs.exists(versionFile(at))).pipe(Effect.map((found) => ({ located: found, searched: chain.map(versionFile) })))),
+            Match.when(Predicate.or(String.includes('/'), String.includes('\\')), (value) => Effect.succeed({ located: Option.some(resolve(dirname(project), value)), searched: [] })),
             Match.orElse((value) => Effect.map(registry, (installations) => ({ located: Array.findFirst([value, `UE_${value}`, value.replace(/^UE_/u, '')], (key) => Record.get(installations, key)), searched: [ini, launcher] }))),
         );
-        const root = yield* Effect.fromOption(located, () => UnrealError.of({ _tag: 'Missing', searched }, project)());
+        const root = yield* Effect.fromOption(located, UnrealError.of({ _tag: 'Missing', searched }, project));
         const missing = UnrealError.of({ _tag: 'Missing', searched: Array.dedupe([...searched, versionFile(root)]) }, project);
-        const [text, installed, identity] = yield* Effect.all([fs.readFileString(versionFile(root)).pipe(Effect.mapError(missing)), fs.exists(join(root, 'Engine', 'Build', 'InstalledBuild.txt')), compiler(root)], { concurrency: 'unbounded' });
+        const [text, installed, identity] = yield* Effect.all([fs.readFileString(versionFile(root)).pipe(Effect.mapError(missing)), fs.exists(join(root, 'Engine', 'Build', 'InstalledBuild.txt')), host.compiler(root)], { concurrency: 'unbounded' });
         const { MajorVersion, MinorVersion } = yield* Schema.decodeEffect(BuildVersion)(text).pipe(Effect.mapError(missing));
         const version = `${MajorVersion}.${MinorVersion}`;
         return new Engine({
             project,
-            association,
             root,
             version,
             identity: [association, text, Option.getOrElse(identity.text, () => '')].join('\n'),
-            host: name,
+            host: host.name,
             saved: join(installed ? join(epic, 'UnrealEngine', version) : join(root, 'Engine'), 'Saved'),
             stampFiles: Array.dedupe([...searched, versionFile(root), ...identity.stampFiles]),
         });
@@ -141,12 +124,7 @@ class Engine extends Data.Class<{
     static readonly probe = (project: string, association: string) =>
         Engine.#locate(project, association).pipe(
             Effect.map((engine) => ({ engine: Option.some(engine), stampFiles: engine.stampFiles })),
-            Effect.catchReason(
-                'UnrealError',
-                'Missing',
-                ({ searched }) => Effect.succeed({ engine: Option.none<Engine>(), stampFiles: searched }),
-                () => Effect.succeed({ engine: Option.none<Engine>(), stampFiles: Array.empty<string>() }),
-            ),
+            Effect.catchTag('UnrealError', ({ reason }) => Effect.succeed({ engine: Option.none<Engine>(), stampFiles: UnrealError.fields.reason.matchOrElse(reason, { Missing: ({ searched }) => searched }, Array.empty<string>) })),
         );
 
     static readonly find = Effect.fnUntraced(function* (project: string) {

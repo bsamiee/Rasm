@@ -6,14 +6,12 @@ import { Manifest } from '#/manifest';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Options extends Schema.Opaque<Options>()(Schema.Struct({ manifest: Schema.optionalKey(Schema.NonEmptyString) })) {}
-
 const Released = Schema.fromJsonString(Schema.Struct({ Version: Manifest.fields.Version, VersionName: Schema.NonEmptyString }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const UnrealVersionActions: versionActions['Class'] = versionActions({
-    options: Options,
+    options: Schema.Struct({ manifest: Schema.optionalKey(Schema.NonEmptyString) }),
     manifests: (actions, { manifest }) => [manifest ?? `${actions.projectGraphNode.name}.uplugin`],
     decode: ({ text, file }) => Schema.decodeEffect(Released)(text).pipe(Effect.mapError(UnrealError.of({ _tag: 'Undecodable' }, file))),
 })({

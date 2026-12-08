@@ -1,9 +1,7 @@
-import { Effect, Schema } from 'effect';
+import { Effect, Schema, Struct } from 'effect';
 import { UnrealError } from '#/errors';
 
 // --- [MODELS] --------------------------------------------------------------------------
-
-const Platforms = Schema.String.pipe(Schema.Array, Schema.optionalKey);
 
 class Manifest extends Schema.Opaque<Manifest>()(
     Schema.Struct({
@@ -15,7 +13,7 @@ class Manifest extends Schema.Opaque<Manifest>()(
         FabURL: Schema.optionalKey(Schema.String),
         Installed: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
         Plugins: Schema.Struct({ name: Schema.String, enabled: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))) }).pipe(Schema.encodeKeys({ name: 'Name', enabled: 'Enabled' }), Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))),
-        Modules: Schema.Struct({ Name: Schema.String, Type: Schema.optionalKey(Schema.String), PlatformAllowList: Platforms, PlatformDenyList: Platforms }).pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))),
+        Modules: Schema.Struct({ Name: Schema.String, Type: Schema.optionalKey(Schema.String), ...Struct.Record(['PlatformAllowList', 'PlatformDenyList'], Schema.String.pipe(Schema.Array, Schema.optionalKey)) }).pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))),
         nx: Schema.Struct({ packages: Schema.Record(Schema.String, Schema.Struct({ project: Schema.String, target: Schema.optionalKey(Schema.String), configuration: Schema.optionalKey(Schema.String) })) }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({ packages: {} }))),
     }),
 ) {
