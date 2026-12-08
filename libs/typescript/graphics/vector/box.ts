@@ -42,7 +42,7 @@ class Box extends Schema.Class<Box, { readonly brand: unique symbol }>('Box')({
 
     static readonly zero = Box.make({ x: 0, y: 0, width: 0, height: 0 });
     static readonly fromBounds = ({ minX, minY, maxX, maxY }: Pick<Box, 'minX' | 'minY' | 'maxX' | 'maxY'>): Box => Box.make({ x: Math.min(minX, maxX), y: Math.min(minY, maxY), width: Math.abs(maxX - minX), height: Math.abs(maxY - minY) });
-    static readonly fromPoints = (points: Iterable<Point>): Option.Option<Box> => Box.unionAll(Iterator.from(points).map(({ x, y }) => ({ minX: x, minY: y, maxX: x, maxY: y })));
+    static readonly fromPoints = (points: Iterable<Point>): Option.Option<Box> => Box.unionAll(Array.fromIterable(points).map(({ x, y }) => ({ minX: x, minY: y, maxX: x, maxY: y })));
     static readonly centered = (box: Box, width: number, height = width): Box => Box.make({ x: box.x + (box.width - width) / 2, y: box.y + (box.height - height) / 2, width, height });
     static readonly unionAll = (extents: Iterable<Pick<Box, 'minX' | 'minY' | 'maxX' | 'maxY'>>): Option.Option<Box> => Option.liftPredicate(EXTENTS.combineAll(extents), ({ minX }) => Number.Number.isFinite(minX)).pipe(Option.map(Box.fromBounds));
 

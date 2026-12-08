@@ -97,11 +97,9 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
             return [piece, piece];
         });
         return Path.make({
-            contours: Map.groupBy(pieces, Struct.get('subpath'))
-                .entries()
+            contours: Array.fromIterable(Map.groupBy(pieces, Struct.get('subpath')))
                 .filter(([, group]) => group.some((piece) => !piece.closed))
-                .map(([{ start }, group]) => ({ start, segments: group.flatMap(Struct.get('segments')), closed: group.some(Struct.get('closed')) }))
-                .toArray(),
+                .map(([{ start }, group]) => ({ start, segments: group.flatMap(Struct.get('segments')), closed: group.some(Struct.get('closed')) })),
         });
     };
 
@@ -121,7 +119,7 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
         Polygon: ({ points }) => Path.fromPolygons([points]),
     });
 
-    static readonly hull = (points: Iterable<Point>): Path => Path.fromPolygons(Option.toArray(Option.fromUndefinedOr(grahamScan(Iterator.from(points).map(Point.toTuple).toArray(), false))).map(Array.map(Point.fromTuple)));
+    static readonly hull = (points: Iterable<Point>): Path => Path.fromPolygons(Option.toArray(Option.fromUndefinedOr(grahamScan(Array.fromIterable(points).map(Point.toTuple), false))).map(Array.map(Point.fromTuple)));
 
     static readonly concat = (...paths: readonly Path[]): Path => Path.make({ contours: paths.flatMap(Struct.get('contours')) });
 
@@ -147,7 +145,7 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
         ]);
     }
     signedArea(): number {
-        return Math.sumPrecise(this.contours.filter(Struct.get('closed')).flatMap(contourCurves).map(area));
+        return Number.sumAll(this.contours.filter(Struct.get('closed')).flatMap(contourCurves).map(area));
     }
 
     // --- [TRANSFORMS]
