@@ -11,7 +11,9 @@ type Message = string | Plural | { template(values: object): string }['template'
 
 type Shape<Table> = { readonly [Key in keyof Table]: Table[Key] extends string ? string : Table[Key] extends Plural ? Plural : Table[Key] };
 
-type Resolve<M> = M extends string ? string : M extends (values: infer Values) => string ? (values: { readonly [Key in keyof Values]: string | number }) => string : (count: number) => string;
+type Value = string | number | readonly string[];
+
+type Resolve<M> = M extends string ? string : M extends (values: infer Values) => string ? (values: { readonly [Key in keyof Values]: Value }) => string : (count: number) => string;
 
 type Messages<Table> = { readonly [Key in keyof Table]: Resolve<Table[Key]> };
 
@@ -36,11 +38,7 @@ const Locale = Schema.instanceOf(Intl.Locale, {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 function make<const Table extends Record.ReadonlyRecord<string, Message>>(source: string, row: Table, translations: Record.ReadonlyRecord<string, Shape<NoInfer<Table>>>): (locale: Intl.Locale) => Messages<Table>;
-function make(
-    source: string,
-    row: Record.ReadonlyRecord<string, Message>,
-    translations: Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, Message>>,
-): (locale: Intl.Locale) => Record.ReadonlyRecord<string, string | ((values: Record.ReadonlyRecord<string, string | number>) => string) | ((count: number) => string)> {
+function make(source: string, row: Record.ReadonlyRecord<string, Message>, translations: Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, Message>>): (locale: Intl.Locale) => Record.ReadonlyRecord<string, string | ((values: Record.ReadonlyRecord<string, Value>) => string) | ((count: number) => string)> {
     const fallback = { locale: new Intl.Locale(source), row };
     const rows = Record.mapKeys(translations, (tag) => new Intl.Locale(tag).baseName);
     return Function.memoize((locale: Intl.Locale) => {
@@ -55,11 +53,23 @@ function make(
         );
         const number = new Intl.NumberFormat(matched.locale);
         const plural = new Intl.PluralRules(matched.locale);
+        const list = new Intl.ListFormat(matched.locale, { type: 'conjunction' });
         return Record.map(matched.row, (message) =>
             Match.value(message).pipe(
                 Match.when(Match.string, (text) => text),
                 Match.when(Match.record, (rules) => (count: number) => (rules[plural.select(count)] ?? rules.other)(number.format(count))),
-                Match.orElse((template) => (values: Record.ReadonlyRecord<string, string | number>) => template(Record.map(values, (value) => (Predicate.isNumber(value) ? number.format(value) : value)))),
+                Match.orElse(
+                    (template) => (values: Record.ReadonlyRecord<string, Value>) =>
+                        template(
+                            Record.map(values, (value) =>
+                                Match.value(value).pipe(
+                                    Match.when(Predicate.isNumber, number.format),
+                                    Match.when(Predicate.isString, Function.identity),
+                                    Match.orElse((items) => list.format(items)),
+                                ),
+                            ),
+                        ),
+                ),
             ),
         );
     });
@@ -89,6 +99,11 @@ const Messages = {
             close: 'Close',
             select: ({ label }: Labelled) => `Select ${label}`,
             reorder: ({ label }: Labelled) => `Reorder ${label}`,
+            moveUp: 'Move up',
+            moveDown: 'Move down',
+            moveLeft: 'Move left',
+            moveRight: 'Move right',
+            moveTo: 'Move to position',
             selected: { other: (count) => `${count} selected` },
             PickedUp: ({ label, position, count }: Placed) => `${label} picked up, position ${position} of ${count}. Use arrow keys to move, press again to drop, or Escape to cancel.`,
             Moved: ({ label, position, count }: Placed) => `${label} moved to position ${position} of ${count}.`,
@@ -110,6 +125,11 @@ const Messages = {
                 close: 'بستن',
                 select: ({ label }) => `انتخاب ${label}`,
                 reorder: ({ label }) => `تغییر ترتیب ${label}`,
+                moveUp: 'انتقال به بالا',
+                moveDown: 'انتقال به پایین',
+                moveLeft: 'انتقال به چپ',
+                moveRight: 'انتقال به راست',
+                moveTo: 'انتقال به جایگاه',
                 selected: { other: (count) => `${count} مورد انتخاب شد` },
                 PickedUp: ({ label, position, count }) => `${label} برداشته شد، جایگاه ${position} از ${count}. با کلیدهای جهت‌نما جابه‌جا کنید، برای رها کردن دوباره فشار دهید، یا برای لغو Escape را بزنید.`,
                 Moved: ({ label, position, count }) => `${label} به جایگاه ${position} از ${count} منتقل شد.`,
@@ -130,6 +150,11 @@ const Messages = {
                 close: 'إغلاق',
                 select: ({ label }) => `تحديد ${label}`,
                 reorder: ({ label }) => `إعادة ترتيب ${label}`,
+                moveUp: 'نقل لأعلى',
+                moveDown: 'نقل لأسفل',
+                moveLeft: 'نقل لليسار',
+                moveRight: 'نقل لليمين',
+                moveTo: 'نقل إلى الموضع',
                 selected: {
                     zero: () => 'لم يُحدَّد أي عنصر',
                     one: () => 'عنصر واحد محدد',

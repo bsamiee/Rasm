@@ -5,7 +5,7 @@ import { Schema, String, Struct } from 'effect';
 import type { Command, Renderer } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
 import { Button, Field, Input } from 'effect/ui/kit';
-import { Check, GripVertical } from 'lucide';
+import { ArrowDown, ArrowUp, Check, GripVertical } from 'lucide';
 import { Choice } from '#/editor/choice';
 import type { EditorState } from '#/editor/state';
 import { Labels } from '#/media/labels';
@@ -41,6 +41,9 @@ const List = <Msg>(
             return h.div.class('reorderable-region').children(
                 chosen.length > 0
                     ? list.actions(h.div.class('actions')).children(
+                          list.move(h.button.class('icon-button'), 'earlier').children(Icon(h, { key: 'entries-earlier', props: { icon: ArrowUp } })),
+                          list.move(h.button.class('icon-button'), 'later').children(Icon(h, { key: 'entries-later', props: { icon: ArrowDown } })),
+                          list.moveTo(h.select.class('field-input', 'sequence-position')).children(list.positions.map((at) => list.position(h.option.key(`${at}`), at))),
                           Button(h, { props: { disabled: isLocked(new Set(chosen)) }, onPress: onRemove(removal, chosen) })
                               .class('button', 'button-ghost')
                               .children(removal.title),

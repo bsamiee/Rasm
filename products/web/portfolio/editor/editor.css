@@ -467,6 +467,10 @@
 /* --- [ENTRIES] ---------------------------------------------------------------------- */
 
 @layer editor {
+    .sequence-position {
+        inline-size: auto;
+    }
+
     .editor-sequence {
         counter-reset: ordinal;
 

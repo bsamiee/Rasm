@@ -7,7 +7,7 @@ import { SecureRandom } from 'effect/crypto';
 import type { Command, Renderer } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
 import { Button } from 'effect/ui/kit';
-import { Check, GripVertical } from 'lucide';
+import { ArrowDown, ArrowUp, Check, GripVertical } from 'lucide';
 import { Choice } from '#/editor/choice';
 import { PlacementFields } from '#/editor/placement-fields';
 import { CompositionGrid } from '#/media/composition-grid';
@@ -69,6 +69,9 @@ const Compositions = <Msg>(
                     return h.div.attr('data-open', choosing ? '' : undefined).children(
                         chosen.size > 0
                             ? list.actions(h.div.class('actions')).children(
+                                  list.move(h.button.class('icon-button'), 'earlier').children(Icon(h, { key: 'compositions-earlier', props: { icon: ArrowUp } })),
+                                  list.move(h.button.class('icon-button'), 'later').children(Icon(h, { key: 'compositions-later', props: { icon: ArrowDown } })),
+                                  list.moveTo(h.select.class('field-input', 'sequence-position')).children(list.positions.map((at) => list.position(h.option.key(`${at}`), at))),
                                   Button(h, { onPress: onRemove(removal, remaining(chosen)) })
                                       .class('button', 'button-ghost')
                                       .children(removal.title),
