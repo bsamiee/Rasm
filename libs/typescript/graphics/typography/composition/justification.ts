@@ -8,6 +8,7 @@ import { ShapedText } from '#/shaping/shaped-text';
 import { CharacterStyle } from '#/style/character';
 import { ParagraphStyle } from '#/style/paragraph';
 import { CharacterClass } from '#/text/character-class';
+import { Joining } from '#/text/joining';
 import type { ScriptRun } from '#/text/script';
 import { Span } from '#/text/span';
 import type { Words } from '#/text/words';
@@ -41,7 +42,6 @@ const COLLAPSE: Partial<Record<Class, { readonly beside: number; readonly after:
     closing: { beside: 1, after: new Set(['closing', 'middle-dot', 'ideographic-space', 'narrow-closing']) },
 };
 const AUTOSPACE: Partial<Record<Class, ReadonlySet<Class>>> = { ideograph: new Set(['letter', 'numeral']), letter: new Set(['ideograph']), numeral: new Set(['ideograph']) };
-const BY_SPAN_START = Order.mapInput(Order.Number, (span: Span) => span.start);
 const BY_GAIN = Order.flip(Order.mapInput(Order.Number, ({ gain }: { readonly gain: number }) => gain));
 const EXTENTS = {
     word: (base) => base.word,
@@ -133,7 +133,7 @@ class Justification extends Data.Class<
     reshape({ run = this.run, words = this.words, scales = this.scales, font = this.font }: Partial<Pick<Justification, 'run' | 'words' | 'scales' | 'font'>>): Justification {
         const raw = ShapedText.of(font, run, this.style);
         const shaped = scales.size === 0 ? raw : ShapedText.make({ ...raw, glyphs: raw.glyphs.map((glyph) => Option.match(Option.fromUndefinedOr(scales.get(glyph.cluster)), { onNone: () => glyph, onSome: (scale) => ({ ...rescaled(glyph, scale), xAdvance: glyph.xAdvance * scale }) })) });
-        return new Justification({ ...this, run, words, scales, font, shaped, base: bases({ ...this, run, words, font }, shaped) });
+        return new Justification({ ...this, run, words, scales, font, shaped, base: bases({ ...this, words, font }, shaped) });
     }
     applyFeature(feature: Feature, limit: number) {
         const next = this.reshape({ run: { ...this.run, features: [...this.run.features, feature] } });
@@ -209,24 +209,21 @@ const rescaled = (glyph: ShapedText['glyphs'][number], ratio: number): ShapedTex
 const isWordSpace = (text: string, cluster: number) => SEPARATORS.has(text.codePointAt(cluster) ?? 0);
 const isLetter = (text: string, { class: kind, xAdvance, cluster }: ShapedText['glyphs'][number]) => kind !== 'MARK' && xAdvance !== 0 && !SPACE_SEPARATOR.test(String.fromCodePoint(text.codePointAt(cluster) ?? 0));
 const divideOr = (value: number, divisor: number, fallback: number) => Option.getOrElse(Number.divide(value, divisor), () => fallback);
-const bases = ({ face, font, style, script, words, run, paragraph }: Pick<Justification, 'face' | 'font' | 'style' | 'script' | 'words' | 'run' | 'paragraph'>, shaped: ShapedText) => {
-    const { text } = shaped;
-    const joined = [...words.numbers(Span.of(text)), ...Kashida.joins(words).map(Struct.get('join'))];
-    const spans = Option.match(run.item, { onNone: () => joined, onSome: (slice) => joined.filter((span) => span.overlaps(slice)) }).toSorted(BY_SPAN_START);
+const bases = ({ face, font, style, script, words, paragraph }: Pick<Justification, 'face' | 'font' | 'style' | 'script' | 'words' | 'paragraph'>, shaped: ShapedText) => {
+    const { text, span } = shaped;
     const placed = Array.filterMap(shaped.glyphs, (each, at) => (isLetter(text, each) ? Result.succeed({ at, cluster: each.cluster, xAdvance: each.xAdvance }) : Result.failVoid));
-    const pairs = Array.match(CATEGORIES[script.spacing].spaces(paragraph).letter, { onEmpty: Array.empty, onNonEmpty: () => Array.window(placed, 2) });
-    const ordered = spans.length === 0 ? pairs : pairs.toSorted((left, right) => Math.min(left[0].cluster, left[1].cluster) - Math.min(right[0].cluster, right[1].cluster));
-    const [, slotIndices] = Array.mapAccum(ordered, 0, (cursor, [before, after]) => {
-        const at = Option.match(
-            Array.findFirstIndex(spans.slice(cursor), ({ end }) => end > Math.min(before.cluster, after.cluster)),
-            { onNone: () => spans.length, onSome: (offset) => cursor + offset },
-        );
-        const span = spans[at];
-        return [at, span !== undefined && span.contains(before.cluster) && span.contains(after.cluster) ? Option.none<number>() : Option.some(before.at)] as const;
+    const slots = Array.match(CATEGORIES[script.spacing].spaces(paragraph).letter, {
+        onEmpty: Array.empty,
+        onNonEmpty: () => {
+            const unbroken = [...words.numbers(span), ...words.within(span).flatMap((word) => Joining.joins(text, word.span))];
+            return Array.window(placed, 2)
+                .filter(([before, after]) => !unbroken.some((held) => held.contains(before.cluster) && held.contains(after.cluster)))
+                .map(([before]) => before.at);
+        },
     });
     return {
         word: Math.sumPrecise(shaped.glyphs.filter(({ cluster }) => isWordSpace(text, cluster)).map(Struct.get('xAdvance'))),
-        slots: new Set(Array.getSomes(slotIndices)),
+        slots: new Set(slots),
         space: face.glyph(0x20).pipe(
             Option.map((glyph) => font.em(font.font.glyphHAdvance(glyph)) * style.size),
             Option.getOrElse(Function.constant(0)),
@@ -352,7 +349,7 @@ const prepare = (item: Item, paragraph: ParagraphStyle, { within, reach }: { rea
         kerns: [...autospaced, ...item.run.kerns],
     };
     const shaped = ShapedText.of(font, run, style);
-    return CATEGORIES[item.script.spacing].prepare(new Justification({ ...item, paragraph, run, shaped, base: bases({ ...item, paragraph, run }, shaped), scales: new Map(), added: Struct.Record(Mechanism.literals, 0), amounts: Struct.Record(Struct.keys(EXTENTS), 0) }));
+    return CATEGORIES[item.script.spacing].prepare(new Justification({ ...item, paragraph, run, shaped, base: bases({ ...item, paragraph }, shaped), scales: new Map(), added: Struct.Record(Mechanism.literals, 0), amounts: Struct.Record(Struct.keys(EXTENTS), 0) }));
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
