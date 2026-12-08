@@ -1,10 +1,9 @@
-import { Gesture } from '@use-gesture/vanilla';
 import { Array, Boolean, type Cause, Effect, FiberSet, Function, Match, Option, Predicate, Queue, Record, Ref, Result, Schema, Stream, String, Struct, type Types } from 'effect';
 import { Atom } from 'effect/reactivity';
 import { getDocument, PasswordException, PDFDataRangeTransport, PDFWorker, ResponseException } from 'pdfjs-dist';
 import type { DocumentInitParameters } from 'pdfjs-dist/types/src/display/api.js';
 import type { PDFViewerOptions } from 'pdfjs-dist/types/web/pdf_viewer.js';
-import { EventBus, PDFFindController, PDFLinkService, PDFViewer } from 'pdfjs-dist/web/pdf_viewer.mjs';
+import type { PDFViewer } from 'pdfjs-dist/web/pdf_viewer.mjs';
 import { PdfError } from '#/errors';
 import { PdfjsAssets } from '#/pdfjs/assets';
 
@@ -105,37 +104,43 @@ const mount = Effect.fn('Pdf.mount')(function* (
         },
 ) {
     const { url, initialPage, initialScale = defaultScale, scrollMode, spreadMode, disableStream, disableAutoFetch, gestures = true, pan = false, pinchDrawingDelayMs, ...viewerOptions } = options;
+    const unavailable = PdfError.of({ _tag: 'Unavailable' }, 'PDF viewer');
     const updates = yield* Effect.acquireRelease(Queue.make<typeof Event.Type, Cause.Done>(), Queue.shutdown);
-    const document = yield* open({ url, disableStream, disableAutoFetch }, url);
+    const [document, components] = yield* Effect.all([open({ url, disableStream, disableAutoFetch }, url), Effect.tryPromise({ try: () => import('pdfjs-dist/web/pdf_viewer.mjs'), catch: unavailable })], { concurrency: 'unbounded' });
     const labels = yield* Effect.tryPromise({ try: () => document.getPageLabels(), catch: PdfError.of({ _tag: 'Malformed' }, 'PDF page labels') }).pipe(Effect.orElseSucceed(() => null));
     const pageLabels = Array.makeBy(document.numPages, (index) => pageLabel(labels, index).pipe(Option.getOrElse(() => `${index + 1}`)));
     const panRef = yield* Ref.make(pan);
-    const eventBus = new EventBus();
-    const linkService = new PDFLinkService({ eventBus });
+    const eventBus = new components.EventBus();
+    const linkService = new components.PDFLinkService({ eventBus });
     const signal = yield* Effect.abortSignal;
-    const settings: PDFViewerOptions & { readonly abortSignal: AbortSignal } = { container, eventBus, linkService, findController: new PDFFindController({ eventBus, linkService }), ...viewerOptions, abortSignal: signal };
+    const settings: PDFViewerOptions & { readonly abortSignal: AbortSignal } = { container, eventBus, linkService, findController: new components.PDFFindController({ eventBus, linkService }), ...viewerOptions, abortSignal: signal };
     const viewer = yield* Effect.acquireRelease(
-        Effect.sync(() => new PDFViewer(settings)),
+        Effect.sync(() => new components.PDFViewer(settings)),
         (created) => Effect.sync(() => created.setDocument(null)),
     );
     const resizeObserver = yield* Effect.acquireRelease(
         Effect.sync(() => new ResizeObserver(() => Object.assign(viewer, { currentScaleValue: viewer.currentScaleValue }).update())),
         (observer) => Effect.sync(() => observer.disconnect()),
     );
-    yield* Effect.acquireRelease(
-        Effect.sync(
-            () =>
-                new Gesture(
-                    container,
-                    {
-                        onDrag: ({ delta: [x, y] }) => Boolean.match(Ref.getUnsafe(panRef), { onFalse: Function.constVoid, onTrue: () => viewer.panBy(x, y) }),
-                        onPinch: ({ offset: [target], origin }) => viewer.updateScale({ scaleFactor: target / viewer.currentScale, origin: [...origin], drawingDelay: pinchDrawingDelayMs }),
-                    },
-                    { drag: { pointer: { touch: true } }, pinch: { from: () => [viewer.currentScale, 0], scaleBounds: { min: 0.1, max: 25 }, pointer: { touch: true }, preventDefault: true }, eventOptions: { passive: false } },
+    yield* Effect.tryPromise({ try: () => import('@use-gesture/vanilla'), catch: unavailable }).pipe(
+        Effect.flatMap(({ Gesture }) =>
+            Effect.acquireRelease(
+                Effect.sync(
+                    () =>
+                        new Gesture(
+                            container,
+                            {
+                                onDrag: ({ delta: [x, y] }) => Boolean.match(Ref.getUnsafe(panRef), { onFalse: Function.constVoid, onTrue: () => viewer.panBy(x, y) }),
+                                onPinch: ({ offset: [target], origin }) => viewer.updateScale({ scaleFactor: target / viewer.currentScale, origin: [...origin], drawingDelay: pinchDrawingDelayMs }),
+                            },
+                            { drag: { pointer: { touch: true } }, pinch: { from: () => [viewer.currentScale, 0], scaleBounds: { min: 0.1, max: 25 }, pointer: { touch: true }, preventDefault: true }, eventOptions: { passive: false } },
+                        ),
                 ),
+                (gesture) => Effect.sync(() => gesture.destroy()),
+            ),
         ),
-        (gesture) => Effect.sync(() => gesture.destroy()),
-    ).pipe(Effect.when(Effect.succeed(gestures)));
+        Effect.when(Effect.succeed(gestures)),
+    );
     eventBus.on(
         'pagesinit',
         () =>
