@@ -1,10 +1,10 @@
 import { Color } from '@rasm/color/color';
-import { Box } from '@rasm/vector/box';
+import { Region } from '@rasm/vector/painting/region';
+import { Stroke } from '@rasm/vector/painting/stroke';
 import { Path } from '@rasm/vector/path';
-import { Point } from '@rasm/vector/point';
-import { Region } from '@rasm/vector/region';
-import { Stroke } from '@rasm/vector/stroke';
-import { Transform } from '@rasm/vector/transform';
+import { Box } from '@rasm/vector/primitives/box';
+import { Point } from '@rasm/vector/primitives/point';
+import { Transform } from '@rasm/vector/primitives/transform';
 import { Array, Function, Match, Number, Option, Predicate, Result, Schema, String, Struct } from 'effect';
 import type { Xml } from 'effect/encoding';
 import type { tiny_skia, usvg } from 'resvg-napi';

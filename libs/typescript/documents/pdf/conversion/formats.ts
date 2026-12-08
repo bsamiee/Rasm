@@ -1,5 +1,5 @@
-import { Box } from '@rasm/vector/box';
-import { Transform } from '@rasm/vector/transform';
+import { Box } from '@rasm/vector/primitives/box';
+import { Transform } from '@rasm/vector/primitives/transform';
 import { Array, Effect, Option, Schema } from 'effect';
 import { MIMEType } from 'whatwg-mimetype';
 import { Document } from '#/document';

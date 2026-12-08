@@ -4,11 +4,11 @@ import { evalDeCasteljau } from 'flo-bezier3';
 import { get2ndMomentOfInertia, getProdMomentOfInertia, getShapeArea, getShapeCentroid, translateShape } from 'flo-boolean';
 import { contains, exclude, intersect, type RegionValues, split, subtract, unite } from 'paper/boolean';
 import { offset } from 'paper/offset';
-import type { Box } from '#/box';
 import { CurveKernel } from '#/kernels/curve';
 import { PolygonKernel } from '#/kernels/polygon';
 import { Path } from '#/path';
-import { Point } from '#/point';
+import type { Box } from '#/primitives/box';
+import { Point } from '#/primitives/point';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

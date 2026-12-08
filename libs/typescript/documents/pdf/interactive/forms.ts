@@ -1,5 +1,5 @@
 import type { CheckboxOptions, DropdownOptions, ListboxOptions, RadioGroupOptions, SignatureFieldOptions, TextFieldOptions } from '@libpdf/core';
-import { Box } from '@rasm/vector/box';
+import { Box } from '@rasm/vector/primitives/box';
 import { Array, Cause, Data, Effect, Number, Option, Record, Schema, SchemaIssue, Struct } from 'effect';
 import type { PDFDocument, PDFObject, PDFWidget } from 'mupdf';
 import { Document } from '#/document';

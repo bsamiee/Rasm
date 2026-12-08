@@ -1,7 +1,7 @@
 import type { PDFEmbeddedPage } from '@libpdf/core';
-import { Box } from '@rasm/vector/box';
-import { Length } from '@rasm/vector/length';
-import { Transform } from '@rasm/vector/transform';
+import { Box } from '@rasm/vector/primitives/box';
+import { Length } from '@rasm/vector/primitives/length';
+import { Transform } from '@rasm/vector/primitives/transform';
 import { Array, Effect, Match, Number, Option, Order, Record, Result, Schema, Struct } from 'effect';
 import { find, type PaperSize } from 'papersizes-guide';
 import { get_custom_dimensions, get_service, type GetBindingTypesArgs, type GetCustomDimensionsArgs, type GetDimensionsArgs, type GetDimensionsResult, type GetInkTypesArgs, type GetPaperTypesArgs, type GetSizesArgs } from 'printing-services';

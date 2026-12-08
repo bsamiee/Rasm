@@ -1,5 +1,5 @@
 import { Array, Function, Number, Option, Schema, SchemaTransformation, Struct } from 'effect';
-import { Point } from '#/point';
+import { Point } from '#/primitives/point';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

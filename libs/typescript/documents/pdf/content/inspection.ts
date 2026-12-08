@@ -1,4 +1,4 @@
-import { Box } from '@rasm/vector/box';
+import { Box } from '@rasm/vector/primitives/box';
 import { Array, Cause, Data, Effect, Filter, HashSet, Match, Option, Order, Predicate, Record, Schema, String, Struct } from 'effect';
 import type { BlendMode, ColorSpace, ColorSpaceType, Image, Matrix, PDFAnnotationType, PDFDocument, PDFObject, PDFPage, Rect } from 'mupdf';
 import { Document } from '#/document';

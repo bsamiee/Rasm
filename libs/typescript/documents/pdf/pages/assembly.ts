@@ -1,4 +1,4 @@
-import type { Box } from '@rasm/vector/box';
+import type { Box } from '@rasm/vector/primitives/box';
 import { Array, Cause, Effect, Function, Option, Record, Schema, Struct } from 'effect';
 import type { PageBox, PDFDocument, PDFGraftMap, PDFObject, PDFPage, Rotate } from 'mupdf';
 import { Document } from '#/document';

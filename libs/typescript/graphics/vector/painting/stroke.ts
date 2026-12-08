@@ -1,11 +1,11 @@
 import { Array, Effect, Function, Number, Schema, SchemaIssue, SchemaParser, SchemaTransformation, String, Struct } from 'effect';
 import { outline, type ProfilePath } from 'paper/offset';
-import { Box } from '#/box';
 import { CurveKernel } from '#/kernels/curve';
-import { Length } from '#/length';
-import { PathMeasure } from '#/measure';
+import { Region } from '#/painting/region';
 import { Path } from '#/path';
-import { Region } from '#/region';
+import { Box } from '#/primitives/box';
+import { Length } from '#/primitives/length';
+import { PathMeasure } from '#/queries/measure';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

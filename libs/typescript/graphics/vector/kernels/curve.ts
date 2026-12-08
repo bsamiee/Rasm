@@ -1,7 +1,7 @@
 import { Array, Match, Predicate, String } from 'effect';
 import { type PathValues, simplify } from 'paper/smoothing';
 import type { Path } from '#/path';
-import { Point } from '#/point';
+import { Point } from '#/primitives/point';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

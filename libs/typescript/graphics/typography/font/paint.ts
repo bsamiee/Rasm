@@ -1,8 +1,8 @@
 import { Color } from '@rasm/color/color';
-import { Box } from '@rasm/vector/box';
 import { Path } from '@rasm/vector/path';
-import { Point } from '@rasm/vector/point';
-import { Transform } from '@rasm/vector/transform';
+import { Box } from '@rasm/vector/primitives/box';
+import { Point } from '@rasm/vector/primitives/point';
+import { Transform } from '@rasm/vector/primitives/transform';
 import { Array, Data, Equal, Function, Option, Order, Record, Schema, Struct } from 'effect';
 import { type ColorLine, type ColorStop, type GlyphExtents, PaintFuncs } from 'harfbuzzjs';
 import { PaintCompositeMode, PaintExtend } from 'harfbuzzjs/constants';

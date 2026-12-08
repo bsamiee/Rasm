@@ -1,8 +1,8 @@
 import { Array, Effect, Match, Number, Option, pipe, Record, Schema, SchemaIssue, SchemaTransformation, String } from 'effect';
 import { Numerical } from 'paper/core';
+import type { Region } from '#/painting/region';
 import { Path } from '#/path';
-import { Point } from '#/point';
-import type { Region } from '#/region';
+import { Point } from '#/primitives/point';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

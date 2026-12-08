@@ -1,6 +1,6 @@
-import { Box } from '@rasm/vector/box';
-import { Length } from '@rasm/vector/length';
-import { Transform } from '@rasm/vector/transform';
+import { Box } from '@rasm/vector/primitives/box';
+import { Length } from '@rasm/vector/primitives/length';
+import { Transform } from '@rasm/vector/primitives/transform';
 import { Array, Data, Effect, FileSystem, Filter, Function, Match, Option, Order, Path, Predicate, pipe, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
 import { Xml } from 'effect/encoding';

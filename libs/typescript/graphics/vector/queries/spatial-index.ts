@@ -1,8 +1,8 @@
 import { Array, Function, Option, Result, Schema } from 'effect';
 import Flatbush from 'flatbush';
-import { Box } from '#/box';
 import { VectorError } from '#/errors';
-import type { Point } from '#/point';
+import { Box } from '#/primitives/box';
+import type { Point } from '#/primitives/point';
 
 // --- [MODELS] --------------------------------------------------------------------------
 

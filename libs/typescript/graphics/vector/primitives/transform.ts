@@ -1,8 +1,8 @@
 import { Array, Effect, Option, Result, Schema, SchemaIssue, SchemaParser, SchemaTransformation, Struct } from 'effect';
 import { applyToPoint, compose, fromDefinition, fromTransformAttribute, identity, inverse, scale, toSVG, translate } from 'transformation-matrix';
-import { Box } from '#/box';
-import { Point } from '#/point';
-import { Quad } from '#/quad';
+import { Box } from '#/primitives/box';
+import { Point } from '#/primitives/point';
+import { Quad } from '#/primitives/quad';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

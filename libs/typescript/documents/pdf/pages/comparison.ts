@@ -1,5 +1,5 @@
-import { Box } from '@rasm/vector/box';
-import { Length } from '@rasm/vector/length';
+import { Box } from '@rasm/vector/primitives/box';
+import { Length } from '@rasm/vector/primitives/length';
 import { Array, type Cause, Effect, Equivalence, Filter, Graph, type JsonPatch, Option, Predicate, Schema, type Scope, Stream, Struct, TextDiff } from 'effect';
 import type { PDFDocument } from 'mupdf';
 import { Inspection } from '#/content/inspection';

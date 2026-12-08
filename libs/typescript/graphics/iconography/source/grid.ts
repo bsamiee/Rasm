@@ -1,7 +1,7 @@
-import { Box } from '@rasm/vector/box';
+import { Region } from '@rasm/vector/painting/region';
 import { Path } from '@rasm/vector/path';
-import { Point } from '@rasm/vector/point';
-import { Region } from '@rasm/vector/region';
+import { Box } from '@rasm/vector/primitives/box';
+import { Point } from '@rasm/vector/primitives/point';
 import { Array, Effect, Number, Option, Schema, Struct } from 'effect';
 import { Ink } from '#/source/ink';
 

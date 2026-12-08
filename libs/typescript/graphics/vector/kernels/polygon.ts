@@ -1,7 +1,7 @@
 import { FillRule, InternalClipper, type Paths64, scalePaths64, scalePathsD } from 'clipper2-ts';
 import { Array, Number, Option, Result, Struct } from 'effect';
 import { Path } from '#/path';
-import { Point } from '#/point';
+import { Point } from '#/primitives/point';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

@@ -1,4 +1,4 @@
-import { Box } from '@rasm/vector/box';
+import { Box } from '@rasm/vector/primitives/box';
 import { Array, Function, Option, Record, Result, Schema, Struct } from 'effect';
 import { Justification } from '#/composition/justification';
 import { Face } from '#/font/face';

@@ -1,6 +1,6 @@
 import { Array, Schema } from 'effect';
-import { Box } from '#/box';
-import { Point } from '#/point';
+import { Box } from '#/primitives/box';
+import { Point } from '#/primitives/point';
 
 // --- [MODELS] --------------------------------------------------------------------------
 

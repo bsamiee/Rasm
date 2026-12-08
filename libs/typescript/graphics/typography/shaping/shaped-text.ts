@@ -1,4 +1,4 @@
-import { Box } from '@rasm/vector/box';
+import { Box } from '@rasm/vector/primitives/box';
 import { Array, Effect, Function, Number, Option, Order, Record, Result, Schema, SchemaGetter, SchemaIssue, Struct } from 'effect';
 import { Buffer, BufferFlag, ClusterLevel, Direction, Feature, GlyphClass, GlyphFlag, type GlyphPosition, shape } from 'harfbuzzjs';
 import type { Face } from '#/font/face';

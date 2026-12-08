@@ -1,14 +1,14 @@
 import { assert, describe, it } from '@effect/vitest';
-import { Box } from '@rasm/vector/box';
-import { PathMeasure } from '@rasm/vector/measure';
-import { MedialAxis } from '@rasm/vector/medial-axis';
+import { MedialAxis } from '@rasm/vector/decomposition/medial-axis';
+import { Triangulation } from '@rasm/vector/decomposition/triangulation';
+import { Region } from '@rasm/vector/painting/region';
+import { Stroke } from '@rasm/vector/painting/stroke';
 import { Path } from '@rasm/vector/path';
-import { Point } from '@rasm/vector/point';
-import { Region } from '@rasm/vector/region';
-import { SpatialIndex } from '@rasm/vector/spatial-index';
-import { Stroke } from '@rasm/vector/stroke';
-import { Transform } from '@rasm/vector/transform';
-import { Triangulation } from '@rasm/vector/triangulation';
+import { Box } from '@rasm/vector/primitives/box';
+import { Point } from '@rasm/vector/primitives/point';
+import { Transform } from '@rasm/vector/primitives/transform';
+import { PathMeasure } from '@rasm/vector/queries/measure';
+import { SpatialIndex } from '@rasm/vector/queries/spatial-index';
 import { Array, Effect, Number, Option, Result, Schema, Struct } from 'effect';
 import { applyToPoint, compose, scale, shear, translate } from 'transformation-matrix';
 

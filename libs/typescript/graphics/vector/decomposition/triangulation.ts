@@ -2,9 +2,9 @@ import { booleanOpWithPolyTree, ClipType, type PolyPath64, PolyTree64, scalePath
 import earcut, { flatten, refine } from 'earcut';
 import { Array, Effect, Graph, Match, Number, Option, Order, pipe, Predicate, Schema, Struct } from 'effect';
 import { PolygonKernel } from '#/kernels/polygon';
+import type { Region } from '#/painting/region';
 import type { Path } from '#/path';
-import { Point } from '#/point';
-import type { Region } from '#/region';
+import { Point } from '#/primitives/point';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

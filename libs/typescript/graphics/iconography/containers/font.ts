@@ -1,8 +1,8 @@
 import type { Color } from '@rasm/color/color';
-import type { Box } from '@rasm/vector/box';
+import { Region } from '@rasm/vector/painting/region';
 import { Path } from '@rasm/vector/path';
-import { Region } from '@rasm/vector/region';
-import { Transform } from '@rasm/vector/transform';
+import type { Box } from '@rasm/vector/primitives/box';
+import { Transform } from '@rasm/vector/primitives/transform';
 import { Array, Data, Effect, Equal, Match, Number, Option, Order, Predicate, Record, Schema, Struct } from 'effect';
 import { IconographyError } from '#/errors';
 import { Theme } from '#/rendition/theme';

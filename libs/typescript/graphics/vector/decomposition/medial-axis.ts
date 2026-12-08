@@ -1,9 +1,9 @@
 import { Array, Number, Option, Result, Schema, Struct } from 'effect';
 import { type CpNode, findMats, getAllVertices, getBranches, getMatCurveToNext, type MatOptions } from 'flo-mat';
 import { VectorError } from '#/errors';
+import { Region } from '#/painting/region';
 import { Path } from '#/path';
-import { Point } from '#/point';
-import { Region } from '#/region';
+import { Point } from '#/primitives/point';
 
 // --- [MODELS] --------------------------------------------------------------------------
 

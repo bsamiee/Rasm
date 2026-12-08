@@ -1,4 +1,4 @@
-import { Box } from '@rasm/vector/box';
+import { Box } from '@rasm/vector/primitives/box';
 import { Array, Cause, Effect, Number, Option, Record, Schema, type Scope, Struct } from 'effect';
 import type { PageBox, PDFDocument, PDFPage, Stream } from 'mupdf';
 import { PdfError } from '#/errors';

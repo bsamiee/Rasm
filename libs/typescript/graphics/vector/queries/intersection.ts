@@ -1,9 +1,9 @@
 import { Array, Function, Match, Number, Option, Predicate, Result, Schema, Struct } from 'effect';
 import { bezierBezierIntersection, bezierSelfIntersection, evalDeCasteljau, getBoundingBox, isReallyPoint, type X } from 'flo-bezier3';
-import { Box } from '#/box';
 import type { Path } from '#/path';
-import { Point } from '#/point';
-import { SpatialIndex } from '#/spatial-index';
+import { Box } from '#/primitives/box';
+import { Point } from '#/primitives/point';
+import { SpatialIndex } from '#/queries/spatial-index';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

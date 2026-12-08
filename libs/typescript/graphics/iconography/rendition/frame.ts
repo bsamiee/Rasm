@@ -1,6 +1,6 @@
 import { Color } from '@rasm/color/color';
-import { Box } from '@rasm/vector/box';
-import { Point } from '@rasm/vector/point';
+import { Box } from '@rasm/vector/primitives/box';
+import { Point } from '@rasm/vector/primitives/point';
 import { Effect, Option, Schema, Struct } from 'effect';
 import type { Ink } from '#/source/ink';
 import type { Master } from '#/source/master';

@@ -1,6 +1,6 @@
-import { Box } from '@rasm/vector/box';
-import { Point } from '@rasm/vector/point';
-import { Quad } from '@rasm/vector/quad';
+import { Box } from '@rasm/vector/primitives/box';
+import { Point } from '@rasm/vector/primitives/point';
+import { Quad } from '@rasm/vector/primitives/quad';
 import { Array, DateTime, Effect, Number, Option, pipe, Predicate, Record, Schema, String, Struct } from 'effect';
 import type { AnnotColor, ColorSpace, PDFAnnotation, PDFAnnotationBorderEffect, PDFAnnotationBorderStyle, PDFAnnotationIntent, PDFAnnotationLineEndingStyle, PDFAnnotationType, PDFDocument, PDFObject, PDFPage, Quad as Corners, Rect } from 'mupdf';
 import { Document } from '#/document';

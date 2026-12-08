@@ -1,8 +1,8 @@
-import type { Box } from '@rasm/vector/box';
+import { Region } from '@rasm/vector/painting/region';
+import { Stroke } from '@rasm/vector/painting/stroke';
 import { Path } from '@rasm/vector/path';
-import { Point } from '@rasm/vector/point';
-import { Region } from '@rasm/vector/region';
-import { Stroke } from '@rasm/vector/stroke';
+import type { Box } from '@rasm/vector/primitives/box';
+import { Point } from '@rasm/vector/primitives/point';
 import { Array, Match, Number, Option, Order, Record, Schema, Struct } from 'effect';
 import { Frame } from '#/rendition/frame';
 import { Ink } from '#/source/ink';

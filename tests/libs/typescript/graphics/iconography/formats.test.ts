@@ -7,7 +7,7 @@ import { Icon } from '@rasm/iconography/source/icon';
 import { Master } from '@rasm/iconography/source/master';
 import { SpriteSheet } from '@rasm/iconography/sprite/sheet';
 import { SpriteSymbol } from '@rasm/iconography/sprite/symbol';
-import { Box } from '@rasm/vector/box';
+import { Box } from '@rasm/vector/primitives/box';
 import { Effect, Layer, Path, Predicate } from 'effect';
 import { Digest } from 'effect/crypto';
 import { decode } from 'fast-png';

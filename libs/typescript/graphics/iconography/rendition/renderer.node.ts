@@ -1,7 +1,7 @@
 import { Color } from '@rasm/color/color';
 import { Raster } from '@rasm/color/image/raster';
-import { Box } from '@rasm/vector/box';
-import { Transform } from '@rasm/vector/transform';
+import { Box } from '@rasm/vector/primitives/box';
+import { Transform } from '@rasm/vector/primitives/transform';
 import { Array, Context, Effect, Layer, Match, Option, Path, Record, Result, Schema, Stream, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import { fontdb, type usvg } from 'resvg-napi';

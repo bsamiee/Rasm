@@ -1,6 +1,6 @@
 import { Color } from '@rasm/color/color';
-import { Point } from '@rasm/vector/point';
-import { Stroke } from '@rasm/vector/stroke';
+import { Stroke } from '@rasm/vector/painting/stroke';
+import { Point } from '@rasm/vector/primitives/point';
 import { Array, Effect, Equivalence, Filter, Match, Option, Predicate, Record, Result, Schema, SchemaGetter, SchemaTransformation, Stream, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import { IconographyError } from '#/errors';

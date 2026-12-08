@@ -4,11 +4,11 @@ import { grahamScan } from 'flo-graham-scan';
 import type { EqualizeOptions, NormalSegment, PathArray, PathSegment } from 'svg-path-commander';
 import { arcTools, equalize, normalizePath, parsePathString, pathToString, resamplePath, reversePath, shapeToPathArray } from 'svg-path-commander/util';
 import { applyToPoint } from 'transformation-matrix';
-import { Box } from '#/box';
 import { VectorError } from '#/errors';
 import { CurveKernel } from '#/kernels/curve';
-import { Point } from '#/point';
-import type { Transform } from '#/transform';
+import { Box } from '#/primitives/box';
+import { Point } from '#/primitives/point';
+import type { Transform } from '#/primitives/transform';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

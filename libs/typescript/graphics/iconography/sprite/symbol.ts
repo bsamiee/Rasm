@@ -1,4 +1,4 @@
-import { Box } from '@rasm/vector/box';
+import { Box } from '@rasm/vector/primitives/box';
 import { Schema } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------

@@ -1,9 +1,9 @@
 import { Array, Function, Number, Option, Order, Schema, Struct } from 'effect';
 import { closestPointOnBezier, curvature, evalDeCasteljau, fromTo, getBoundingBox, getTAtLength, isReallyPoint, length, totalLength, unitNormal, unitTangent } from 'flo-bezier3';
-import { Box } from '#/box';
 import { Path } from '#/path';
-import { Point } from '#/point';
-import { SpatialIndex } from '#/spatial-index';
+import { Box } from '#/primitives/box';
+import { Point } from '#/primitives/point';
+import { SpatialIndex } from '#/queries/spatial-index';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -1,5 +1,5 @@
 import { Array, Effect, Option, Record, Schema, SchemaIssue, SchemaParser, SchemaTransformation, Struct } from 'effect';
-import type { Box } from '#/box';
+import type { Box } from '#/primitives/box';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

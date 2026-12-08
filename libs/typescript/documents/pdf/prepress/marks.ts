@@ -1,5 +1,5 @@
-import { Box } from '@rasm/vector/box';
-import { Transform } from '@rasm/vector/transform';
+import { Box } from '@rasm/vector/primitives/box';
+import { Transform } from '@rasm/vector/primitives/transform';
 import { Effect, Option, Record, Result, Struct } from 'effect';
 import type { PageBox, PDFDocument, PDFObject } from 'mupdf';
 import { buildPrinterMarksOps, type PrinterMarksOptions, type PrintOptions, resolvePrintBoxes, validatePrintOptions } from 'pdfnative';

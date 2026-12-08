@@ -2,9 +2,9 @@ import { Array, Number, Option, Predicate, pipe, Record, Schema, Struct } from '
 import { bezierBezierIntersection, fromTo, isReallyPoint } from 'flo-bezier3';
 import { ccw } from 'flo-vector2d';
 import { Path } from '#/path';
-import { Point } from '#/point';
-import { Quad } from '#/quad';
-import { Transform } from '#/transform';
+import { Point } from '#/primitives/point';
+import { Quad } from '#/primitives/quad';
+import { Transform } from '#/primitives/transform';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

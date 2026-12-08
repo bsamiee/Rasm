@@ -1,9 +1,9 @@
 import { BidiInfo } from '@rasm/typography/text/bidi';
 import { Direction } from '@rasm/typography/text/direction';
 import { Span } from '@rasm/typography/text/span';
-import { Box } from '@rasm/vector/box';
-import { Point } from '@rasm/vector/point';
-import { Quad } from '@rasm/vector/quad';
+import { Box } from '@rasm/vector/primitives/box';
+import { Point } from '@rasm/vector/primitives/point';
+import { Quad } from '@rasm/vector/primitives/quad';
 import { Array, type Cause, Effect, Equal, Equivalence, Filter, Function, Number, Option, Order, Predicate, pipe, Record, Schema, SchemaGetter, SchemaTransformation, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import type { PDFDocument } from 'mupdf';
