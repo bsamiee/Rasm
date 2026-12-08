@@ -136,7 +136,7 @@ const held = (owner: PDFObject, key: string, make: () => PDFObject): PDFObject =
         }),
     );
 
-const mirrored = (standard: typeof Standard.Type) => ({ A: false, X: true, UA: false, E: false, VT: false } as const satisfies Record<(typeof Standard.facts)[typeof standard]['family'], boolean>)[Standard.facts[standard].family];
+const mirrored = (standard: typeof Standard.Type) => ({ A: false, X: true, UA: false, E: true, VT: false } as const satisfies Record<(typeof Standard.facts)[typeof standard]['family'], boolean>)[Standard.facts[standard].family];
 
 const lenient = (codec: typeof Entries, raw: Record.ReadonlyRecord<string, string>) => Schema.decodeEffect(codec)(Record.filter(raw, (value, key) => Option.isSome(Schema.decodeOption(codec)({ [key]: value })))).pipe(Effect.orDie);
 
@@ -224,7 +224,7 @@ const identifications = (described: readonly Xml.Element[]) =>
         described.flatMap((description) => [
             ...Record.toEntries(description.attributes).flatMap(([written, text]) =>
                 resolved(description, written).pipe(
-                    Option.map((name) => ({ ...name, written, text })),
+                    Option.map((name) => ({ ...name, text })),
                     Option.toArray,
                 ),
             ),
@@ -232,21 +232,19 @@ const identifications = (described: readonly Xml.Element[]) =>
                 .filter((node): node is Xml.Element => !Predicate.isString(node) && node.children.every(Predicate.isString))
                 .flatMap((property) =>
                     Option.all({ namespace: Option.fromUndefinedOr(property.namespace), localName: Option.fromUndefinedOr(property.localName) }).pipe(
-                        Option.map((name) => ({ ...name, written: property.name, text: content(property) })),
+                        Option.map((name) => ({ ...name, text: content(property) })),
                         Option.toArray,
                     ),
                 ),
         ]),
         Array.groupBy(({ namespace }) => namespace),
-        Record.values,
-        Array.flatMap((group) => {
-            const { namespace, written } = Array.headNonEmpty(group);
-            const properties = Record.fromIterableWith(group, ({ localName, text }) => [localName, text]);
-            return Standard.of({ namespace, prefix: Array.dropRight(written.split(':'), 1).join(''), properties }).pipe(
-                Option.map((standard) => ({ standard, namespace, properties })),
+        Record.collect((namespace, group) => ({ namespace, properties: Record.fromIterableWith(group, ({ localName, text }) => [localName, text]) })),
+        Array.flatMap((claim) =>
+            Standard.of(claim).pipe(
+                Option.map((standard) => ({ ...claim, standard })),
                 Option.toArray,
-            );
-        }),
+            ),
+        ),
     );
 
 const strike =

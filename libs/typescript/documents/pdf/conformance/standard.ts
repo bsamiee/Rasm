@@ -1,10 +1,16 @@
-import { Array, DateTime, Effect, Equal, Option, pipe, Record, Schema, SchemaGetter, SchemaIssue, String } from 'effect';
+import { Array, DateTime, Equal, Option, pipe, Record, Schema, String, Struct } from 'effect';
 import type { CheckOnlyLevel, Level } from 'kura-pdf-wasm';
 import type { ValidationProfile } from 'page-validation-wasm';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Levels = Exclude<Level, 'none'> | CheckOnlyLevel | `${ValidationProfile}` | 'ua2';
+
+type Families = Record.ReadonlyRecord<string, { readonly spelling: string; readonly parts: Record.ReadonlyRecord<string, readonly string[]> }>;
+
+type Facts<F extends Families> = {
+    readonly [K in keyof F & string as { readonly [P in keyof F[K]['parts'] & (string | number)]: `${F[K]['spelling']}${P}${F[K]['parts'][P][number]}` }[keyof F[K]['parts'] & (string | number)]]: { readonly family: K; readonly part: number; readonly conformance: Option.Option<string> };
+};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -16,9 +22,19 @@ const ROLES = {
 } as const satisfies Record<string, { readonly valueType: string; readonly noun: string; readonly value: (identified: { readonly part: number; readonly conformance: Option.Option<string>; readonly designation: string; readonly edition: Option.Option<number> }) => Option.Option<string> }>;
 
 const FAMILIES = {
-    A: { spelling: '', namespace: 'http://www.aiim.org/pdfa/ns/id/', prefix: 'pdfaid', properties: { part: 'Part', conformance: 'Conformance', rev: 'Revision' }, modified: Option.none<string>(), editions: new Map([[4, 2020]]), extended: [1, 2, 3] },
+    A: {
+        spelling: '',
+        parts: { 1: ['a', 'b'], 2: ['a', 'b', 'u'], 3: ['a', 'b', 'u'], 4: ['', 'e', 'f'] },
+        namespace: 'http://www.aiim.org/pdfa/ns/id/',
+        prefix: 'pdfaid',
+        properties: { part: 'Part', conformance: 'Conformance', rev: 'Revision' },
+        modified: Option.none<string>(),
+        editions: new Map([[4, 2020]]),
+        extended: [1, 2, 3],
+    },
     X: {
         spelling: 'x',
+        parts: { 1: ['a'], 3: [''], 4: ['', 'p'], 5: ['g', 'n', 'pg'], 6: ['', 'n', 'p'] },
         namespace: 'http://www.npes.org/pdfx/ns/id/',
         prefix: 'pdfxid',
         properties: { GTS_PDFXVersion: 'Version' },
@@ -29,24 +45,24 @@ const FAMILIES = {
         ]),
         extended: [],
     },
-    E: { spelling: 'e', namespace: 'http://www.aiim.org/pdfe/ns/id/', prefix: 'pdfe', properties: { ISO_PDFEVersion: 'Version' }, modified: Option.none<string>(), editions: new Map(), extended: [] },
-    VT: { spelling: 'vt', namespace: 'http://www.npes.org/pdfvt/ns/id/', prefix: 'pdfvtid', properties: { GTS_PDFVTVersion: 'Version', GTS_PDFVTRev: 'Revision', rev: 'Revision' }, modified: Option.some('GTS_PDFVTModDate'), editions: new Map([[3, 2020]]), extended: [] },
-    UA: { spelling: 'ua', namespace: 'http://www.aiim.org/pdfua/ns/id/', prefix: 'pdfuaid', properties: { part: 'Part', rev: 'Revision' }, modified: Option.none<string>(), editions: new Map([[2, 2024]]), extended: [] },
-} as const satisfies Record<string, { readonly spelling: string; readonly namespace: string; readonly prefix: string; readonly properties: Record.ReadonlyRecord<string, keyof typeof ROLES>; readonly modified: Option.Option<string>; readonly editions: ReadonlyMap<number, number>; readonly extended: readonly number[] }>;
-
-const LEVELS = ['1a', '1b', '2a', '2b', '2u', '3a', '3b', '3u', '4', '4e', '4f', 'x1a', 'x3', 'x4', 'x4p', 'x5g', 'x5n', 'x5pg', 'x6', 'x6n', 'x6p', 'e1', 'vt1', 'vt2', 'vt3', 'ua1', 'ua2'] as const satisfies readonly Levels[];
+    E: { spelling: 'e', parts: { 1: [''] }, namespace: 'http://www.aiim.org/pdfe/ns/id/', prefix: 'pdfe', properties: { ISO_PDFEVersion: 'Version' }, modified: Option.none<string>(), editions: new Map(), extended: [] },
+    VT: { spelling: 'vt', parts: { 1: [''], 2: [''], 3: [''] }, namespace: 'http://www.npes.org/pdfvt/ns/id/', prefix: 'pdfvtid', properties: { GTS_PDFVTVersion: 'Version', GTS_PDFVTRev: 'Revision', rev: 'Revision' }, modified: Option.some('GTS_PDFVTModDate'), editions: new Map([[3, 2020]]), extended: [] },
+    UA: { spelling: 'ua', parts: { 1: [''], 2: [''] }, namespace: 'http://www.aiim.org/pdfua/ns/id/', prefix: 'pdfuaid', properties: { part: 'Part', rev: 'Revision' }, modified: Option.none<string>(), editions: new Map([[2, 2024]]), extended: [] },
+} as const satisfies Record<string, Families[string] & { readonly namespace: string; readonly prefix: string; readonly properties: Record.ReadonlyRecord<string, keyof typeof ROLES>; readonly modified: Option.Option<string>; readonly editions: ReadonlyMap<number, number>; readonly extended: readonly number[] }>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Spelling = Schema.TemplateLiteralParser([
-    Schema.Union(Record.collect(FAMILIES, (family, { spelling }) => Schema.Literal(spelling).transform(family))),
-    Schema.Int,
-    Schema.String.check(Schema.isPattern(/^\p{Ll}*$/u)).pipe(Schema.decodeTo(Schema.Option(Schema.String), { decode: SchemaGetter.transform(Option.liftPredicate(String.isNonEmpty)), encode: SchemaGetter.transform(Option.getOrElse(() => '')) })),
-]);
+const { levels, facts } = pipe(
+    FAMILIES,
+    Struct.lambda<<F extends Families>(families: F) => { readonly levels: readonly (keyof Facts<F>)[]; readonly facts: Facts<F> }>((families) => {
+        const spelled = Record.toEntries(families).flatMap(([family, { spelling, parts }]) =>
+            Record.toEntries(parts).flatMap(([part, conformances]) => conformances.map((conformance) => [`${spelling}${part}${conformance}`, { family, part: Number(part), conformance: Option.liftPredicate(conformance, String.isNonEmpty) }] as const)),
+        );
+        return { levels: spelled.map(([level]) => level), facts: Record.fromEntries(spelled) };
+    }),
+);
 
-const Literals = Schema.Literals<[Levels] extends [(typeof LEVELS)[number]] ? typeof LEVELS : never>(LEVELS);
-
-const facts = Effect.runSync(Schema.decodeUnknownEffect(Schema.Record(Literals, Spelling))(Record.fromIterableWith(LEVELS, (level) => [level, level])).pipe(Effect.map(Record.map(([family, part, conformance]) => ({ family, part, conformance })))));
+const Literals = Schema.Literals<[Levels, (typeof levels)[number]] extends [(typeof levels)[number], Levels] ? typeof levels : never>(levels);
 
 const designation = (standard: typeof Literals.Type) => {
     const { family, part, conformance } = facts[standard];
@@ -64,29 +80,14 @@ const identification = (standard: typeof Literals.Type) => {
     return { namespace, prefix, properties: Record.map<string, keyof typeof ROLES, Option.Option<string>>(properties, (role) => ROLES[role].value(identified)) };
 };
 
-const Claim = Schema.Struct({ namespace: Schema.String, prefix: Schema.String, properties: Schema.Record(Schema.String, Schema.String) }).pipe(
-    Schema.decodeTo(Literals, {
-        decode: SchemaGetter.transformEffect((claim, options) =>
-            Array.findFirst(LEVELS, (standard) => {
-                const { namespace, properties } = identification(standard);
-                return namespace === claim.namespace && Record.every(properties, (value, key) => Equal.equals(value, Record.get(claim.properties, key)));
-            }).pipe(
-                Effect.fromOption,
-                Effect.mapError(() => new SchemaIssue.InvalidValue({ expected: 'a PDF standard identification' }, claim, options)),
-            ),
-        ),
-        encode: SchemaGetter.transform((standard) => {
-            const { properties, ...named } = identification(standard);
-            return { ...named, properties: Record.getSomes(properties) };
-        }),
-    }),
-);
-
 const Standard = Object.assign(Literals, {
-    Claim,
     facts,
     designation,
-    of: Schema.decodeUnknownOption(Claim),
+    of: (claim: { readonly namespace: string; readonly properties: Record.ReadonlyRecord<string, string> }) =>
+        Array.findFirst(levels, (standard) => {
+            const { namespace, properties } = identification(standard);
+            return namespace === claim.namespace && Record.every(properties, (value, key) => Equal.equals(value, Record.get(claim.properties, key)));
+        }),
     claim: (standard: typeof Literals.Type, at: DateTime.Utc) => {
         const { properties, ...named } = identification(standard);
         const stamped = FAMILIES[facts[standard].family].modified.pipe(
