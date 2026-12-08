@@ -1,6 +1,6 @@
 import { Array, Context, Effect, Layer, Option, Predicate, Record, Schema, String, Struct } from 'effect';
 import source subsetModule from 'harfbuzzjs/dist/harfbuzz-subset.wasm';
-import { Script, ScriptWithExtensions } from 'icu';
+import { GeneralCategory, GeneralCategoryGroup, Script, ScriptWithExtensions } from 'icu';
 import { woff2Encode } from 'woff-lib/woff2/encode';
 import { TypographyError } from '#/errors';
 import type { Face } from '#/font/face';
@@ -15,6 +15,7 @@ const CONTAINERS = {
     woff2: (sfnt: Uint8Array, subject: string) => Effect.try({ try: () => woff2Encode(sfnt), catch: TypographyError.of({ _tag: 'Unsupported' }, `WOFF2 encoding of ${subject}`) }),
 } as const;
 const EXTENSIONS = new ScriptWithExtensions().asBorrowed;
+const LETTERS = GeneralCategoryGroup.letter();
 const SHARED = new Set([Script.Common, Script.Inherited]);
 const ASCII = new TextEncoder();
 
@@ -43,7 +44,6 @@ class Exports extends Schema.Opaque<Exports>()(
                 'hb_subset_input_unicode_set',
                 'hb_subset_input_glyph_set',
                 'hb_subset_input_set',
-                'hb_subset_input_get_flags',
                 'hb_subset_input_set_flags',
                 'hb_subset_input_pin_axis_location',
                 'hb_subset_input_set_axis_range',
@@ -53,13 +53,14 @@ class Exports extends Schema.Opaque<Exports>()(
         ),
     }).pipe(Schema.encodeKeys({ initialize: '_initialize' })),
 ) {}
-const Unicodes = Schema.TaggedUnion({ All: {}, Text: { text: Schema.String }, Set: { codePoints: Schema.Array(Schema.Natural) } });
+const Codepoints = Schema.Array(Schema.Finite.check(Schema.isUint32())).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([])));
+const Unicodes = Schema.TaggedUnion({ All: {}, Text: { text: Schema.String }, Set: { codePoints: Codepoints } });
 const Axis = Schema.TaggedUnion({ Pinned: { value: Schema.Finite }, Range: Struct.Record(['min', 'default', 'max'], Schema.OptionFromOptionalKey(Schema.Finite)) });
-const Features = Schema.TaggedUnion({ Default: {}, Retain: {}, Only: { tags: Schema.Array(Tag) } });
+const Features = Schema.TaggedUnion({ Default: { added: Schema.Array(Tag).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([]))) }, Retain: {}, Only: { tags: Schema.Array(Tag) } });
 class Plan extends Schema.Opaque<Plan>()(
     Schema.Struct({
         unicodes: Unicodes,
-        glyphs: Schema.Array(Schema.Natural).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([]))),
+        glyphs: Codepoints,
         glyphIds: Schema.Literals(Record.keys(GLYPH_IDS)).pipe(Schema.withDecodingDefaultKey(Effect.succeed('renumber' as const)), Schema.withConstructorDefault(Effect.succeed('renumber' as const))),
         axes: Schema.Record(Tag, Axis).pipe(Schema.withDecodingDefaultKey(Effect.succeed({})), Schema.withConstructorDefault(Effect.succeed({}))),
         features: Features.pipe(Schema.withDecodingDefaultKey(Effect.succeed(Features.cases.Default.make({}))), Schema.withConstructorDefault(Effect.succeed(Features.cases.Default.make({})))),
@@ -91,17 +92,9 @@ class Subset extends Context.Service<Subset, Exports>()('@rasm/typography/font/s
                 ),
                 (pointer) => Effect.sync(() => release(pointer)),
             );
-        const fill = (set: number, values: Option.Option<Iterable<number>>) => {
-            hb.hb_set_clear(set);
-            Option.match(values, {
-                onNone: () => {
-                    hb.hb_set_invert(set);
-                },
-                onSome: (each) => {
-                    Iterator.from(each).forEach((value) => {
-                        hb.hb_set_add(set, value);
-                    });
-                },
+        const add = (set: number, values: Iterable<number>) => {
+            Iterator.from(values).forEach((value) => {
+                hb.hb_set_add(set, value);
             });
         };
         const { data, index } = face.sfnt;
@@ -112,21 +105,29 @@ class Subset extends Context.Service<Subset, Exports>()('@rasm/typography/font/s
                 const blob = yield* owned(() => hb.hb_blob_create(bytes, data.length, HB_MEMORY_MODE_WRITABLE, 0, 0), hb.hb_blob_destroy);
                 const source = yield* owned(() => hb.hb_face_create(blob, index), hb.hb_face_destroy);
                 const input = yield* owned(hb.hb_subset_input_create_or_fail, hb.hb_subset_input_destroy);
-                fill(
-                    hb.hb_subset_input_unicode_set(input),
-                    Unicodes.match(plan.unicodes, {
-                        All: () => Option.none(),
-                        Text: ({ text }) => Option.some(Iterator.from(text).map((character) => character.codePointAt(0) ?? 0)),
-                        Set: ({ codePoints }) => Option.some(codePoints),
-                    }),
-                );
-                fill(hb.hb_subset_input_glyph_set(input), Option.some(plan.glyphs));
-                Features.match(plan.features, {
-                    Default: () => undefined,
-                    Retain: () => fill(hb.hb_subset_input_set(input, HB_SUBSET_SETS_LAYOUT_FEATURE_TAG), Option.none()),
-                    Only: ({ tags }) => fill(hb.hb_subset_input_set(input, HB_SUBSET_SETS_LAYOUT_FEATURE_TAG), Option.some(tags.map(hbTag))),
+                const [unicodes, features] = [hb.hb_subset_input_unicode_set(input), hb.hb_subset_input_set(input, HB_SUBSET_SETS_LAYOUT_FEATURE_TAG)];
+                Unicodes.match(plan.unicodes, {
+                    All: () => hb.hb_set_invert(unicodes),
+                    Text: ({ text }) =>
+                        add(
+                            unicodes,
+                            Iterator.from(text).map((character) => character.codePointAt(0) ?? 0),
+                        ),
+                    Set: ({ codePoints }) => add(unicodes, codePoints),
                 });
-                hb.hb_subset_input_set_flags(input, hb.hb_subset_input_get_flags(input) | GLYPH_IDS[plan.glyphIds]);
+                add(hb.hb_subset_input_glyph_set(input), plan.glyphs);
+                Features.match(plan.features, {
+                    Default: ({ added }) => add(features, added.map(hbTag)),
+                    Retain: () => {
+                        hb.hb_set_clear(features);
+                        hb.hb_set_invert(features);
+                    },
+                    Only: ({ tags }) => {
+                        hb.hb_set_clear(features);
+                        add(features, tags.map(hbTag));
+                    },
+                });
+                hb.hb_subset_input_set_flags(input, GLYPH_IDS[plan.glyphIds]);
                 yield* Effect.forEach(
                     Record.toEntries(plan.axes),
                     ([tag, axis]) =>
@@ -151,9 +152,9 @@ class Subset extends Context.Service<Subset, Exports>()('@rasm/typography/font/s
     });
     static readonly slices = (face: Face) => {
         const codePoints = Array.fromIterable(face.codePoints);
-        const owners = [...new Set(codePoints.map((codePoint) => Script.forChar(codePoint))).difference(SHARED)].flatMap((script) =>
+        const owners = [...new Set(codePoints.filter((codePoint) => LETTERS.contains(GeneralCategory.forChar(codePoint))).map((codePoint) => Script.forChar(codePoint))).difference(SHARED)].flatMap((script) =>
             Option.fromNullishOr(script.shortName()).pipe(
-                Option.map((code) => ({ code, extensions: EXTENSIONS.getScriptExtensionsSet(script.toIntegerValue()) })),
+                Option.map((code) => ({ code, value: script.toIntegerValue() })),
                 Option.toArray,
             ),
         );
@@ -161,7 +162,7 @@ class Subset extends Context.Service<Subset, Exports>()('@rasm/typography/font/s
         return Record.collect(
             Array.groupBy(
                 codePoints.flatMap((codePoint) => {
-                    const held = owners.filter(({ extensions }) => extensions.contains(codePoint)).map(({ code }) => code);
+                    const held = owners.filter(({ value }) => EXTENSIONS.hasScript(codePoint, value)).map(({ code }) => code);
                     return (Array.isArrayNonEmpty(held) ? held : shared).map((script) => ({ script, codePoint }));
                 }),
                 Struct.get('script'),
