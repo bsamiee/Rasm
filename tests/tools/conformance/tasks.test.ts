@@ -5,6 +5,10 @@ import rule from '@rasm/conformance/tasks';
 import { describe, expect, it, vi } from 'vitest';
 import { reported } from '#/workspace';
 
+// --- [CONSTANTS] ----------------------------------------------------------------------
+
+const IGNORED = { '.gitignore': '.artifacts/\ndist/\n', '.nxignore': 'generated/\n' };
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const run = ({ options = {}, ...target }: Omit<TargetConfiguration<Readonly<Record<string, string>>>, 'executor'> = {}): TargetConfiguration => ({ executor: 'nx:run-commands', ...target, options: { command: 'true', ...options } });
@@ -17,9 +21,7 @@ const aggregate = (name: string): TargetConfiguration => ({ executor: 'nx:noop',
 
 const owned = (inputs: NonNullable<TargetConfiguration['inputs']>): TargetConfiguration => ({ ...run({ cache: true, inputs, outputs: ['{workspaceRoot}/.artifacts/tool/{projectName}'] }), executor: '@rasm/tool:run' });
 
-const check = reported(rule, undefined);
-
-const checked = (projects: Parameters<typeof check>[0]['projects'], rows: readonly string[]) => check({ projects, files: { '.gitignore': '.artifacts/\ndist/\n', '.nxignore': 'generated/\n' } }, rows);
+const checked = reported(rule, undefined);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -36,7 +38,7 @@ describe('tasks', () => {
             projectFiles: ['src/index.ts'],
         };
 
-        await expect(checked({ lib, host: { targets: { install: run({ outputs: ['{projectRoot}/dist'], options: { command: `cp -R dist ${homedir()}/Applications` } }), clean: run() } }, tool: tool() }, [])).resolves.toStrictEqual([]);
+        await expect(checked({ files: IGNORED, projects: { lib, host: { targets: { install: run({ outputs: ['{projectRoot}/dist'], options: { command: `cp -R dist ${homedir()}/Applications` } }), clean: run() } }, tool: tool() } }, [])).resolves.toStrictEqual([]);
     });
 
     it('accepts cached outputs in sibling folders sharing a name prefix and a path leaving its project for another workspace folder', async () => {
@@ -47,7 +49,7 @@ describe('tasks', () => {
             }),
         };
 
-        await expect(checked({ lib }, [])).resolves.toStrictEqual([]);
+        await expect(checked({ files: IGNORED, projects: { lib } }, [])).resolves.toStrictEqual([]);
     });
 
     it('reports two cached targets writing one folder as each holding the other, and a cached target writing the workspace root as holding every other cached output inside the workspace', async () => {
@@ -61,13 +63,13 @@ describe('tasks', () => {
         ];
         const lib = { targets: cleaned({ build: run({ cache: true, outputs: ['{workspaceRoot}/.artifacts/tsc/lib'] }), check: run({ cache: true, outputs: ['{workspaceRoot}/.artifacts/tsc/lib', '{workspaceRoot}/../../escaped'] }) }) };
 
-        await expect(checked({ lib, root: { root: '.', targets: cleaned({ build: run({ cache: true, outputs: ['{projectRoot}'] }) }) } }, rows)).resolves.toStrictEqual(rows);
+        await expect(checked({ files: IGNORED, projects: { lib, root: { root: '.', targets: cleaned({ build: run({ cache: true, outputs: ['{projectRoot}'] }) }) } } }, rows)).resolves.toStrictEqual(rows);
     });
 
     it('reports a cached clean task and a cached task depending on clean', async () => {
         const rows = ['cache | cache:clean is cached and runs or depends on a @rasm/nx:clean task', 'lib | lib:build is cached and runs or depends on a @rasm/nx:clean task'];
 
-        await expect(checked({ lib: { targets: cleaned({ build: run({ cache: true, outputs: [], dependsOn: ['clean'] }) }) }, cache: { targets: { clean: { executor: '@rasm/nx:clean', cache: true } } } }, rows)).resolves.toStrictEqual(rows);
+        await expect(checked({ files: IGNORED, projects: { lib: { targets: cleaned({ build: run({ cache: true, outputs: [], dependsOn: ['clean'] }) }) }, cache: { targets: { clean: { executor: '@rasm/nx:clean', cache: true } } } } }, rows)).resolves.toStrictEqual(rows);
     });
 
     it('reports cached outputs git tracks under a configuration or where .nxignore alone ignores them, cached outputs holding another cached output from the literal folder of each glob, and an output outside the workspace', async () => {
@@ -91,7 +93,7 @@ describe('tasks', () => {
             projectFiles: ['src/index.ts'],
         };
 
-        await expect(checked({ lib }, rows)).resolves.toStrictEqual(rows);
+        await expect(checked({ files: IGNORED, projects: { lib } }, rows)).resolves.toStrictEqual(rows);
     });
 
     it('reports a machine path in the configuration of a project a cached task hashes or in cached inputs, a path outside the workspace in a cached target, hashed variables naming this machine or a path outside the workspace, and a cached task hashing no file of its workspace executor', async () => {
@@ -127,7 +129,7 @@ describe('tasks', () => {
             }),
         };
 
-        await expect(checked({ lib, tool: tool({ namedInputs: { scratch: [`${tmpdir()}/**`], environment: [{ env: 'RASM_CONFORMANCE_MODE' }] }, targets: { serve: run({ options: { command: `node ${homedir()}/serve.js` } }) } }) }, rows)).resolves.toStrictEqual(rows);
+        await expect(checked({ files: IGNORED, projects: { lib, tool: tool({ namedInputs: { scratch: [`${tmpdir()}/**`], environment: [{ env: 'RASM_CONFORMANCE_MODE' }] }, targets: { serve: run({ options: { command: `node ${homedir()}/serve.js` } }) } }) } }, rows)).resolves.toStrictEqual(rows);
     });
 
     it('reports a task depending on a task that forwards the parameters of the run to its tool targets, by name or across projects lacking the target, without flagging tasks of non-forwarding targets', async () => {
@@ -136,16 +138,19 @@ describe('tasks', () => {
         await expect(
             checked(
                 {
-                    root: { root: '.', targets: { check: aggregate('check'), 'check--cpp': run() } },
-                    app: { targets: { codegen: aggregate('codegen'), 'codegen--cf': run() } },
-                    leaf: { targets: { check: run() } },
-                    peer: { targets: { build: aggregate('build'), 'build--tsc': run() } },
-                    bridge: { targets: { check: run() }, depsItCreates: ['peer'] },
-                    shield: { targets: { build: run() }, depsItCreates: ['peer'] },
-                    lib: { targets: { build: run({ dependsOn: ['^build'] }), check: run({ dependsOn: ['app:codegen', 'leaf:check'] }) }, depsItCreates: ['peer'] },
-                    indirect: { targets: { build: run({ dependsOn: ['^build'] }) }, depsItCreates: ['bridge'] },
-                    shielded: { targets: { build: run({ dependsOn: ['^build'] }) }, depsItCreates: ['shield'] },
-                    consumer: { targets: { check: run({ dependsOn: ['^check'] }) }, depsItCreates: ['leaf'] },
+                    files: IGNORED,
+                    projects: {
+                        root: { root: '.', targets: { check: aggregate('check'), 'check--cpp': run() } },
+                        app: { targets: { codegen: aggregate('codegen'), 'codegen--cf': run() } },
+                        leaf: { targets: { check: run() } },
+                        peer: { targets: { build: aggregate('build'), 'build--tsc': run() } },
+                        bridge: { targets: { check: run() }, depsItCreates: ['peer'] },
+                        shield: { targets: { build: run() }, depsItCreates: ['peer'] },
+                        lib: { targets: { build: run({ dependsOn: ['^build'] }), check: run({ dependsOn: ['app:codegen', 'leaf:check'] }) }, depsItCreates: ['peer'] },
+                        indirect: { targets: { build: run({ dependsOn: ['^build'] }) }, depsItCreates: ['bridge'] },
+                        shielded: { targets: { build: run({ dependsOn: ['^build'] }) }, depsItCreates: ['shield'] },
+                        consumer: { targets: { check: run({ dependsOn: ['^check'] }) }, depsItCreates: ['leaf'] },
+                    },
                 },
                 rows,
             ),
@@ -180,6 +185,6 @@ describe('tasks', () => {
             projectFiles: ['src/index.ts'],
         };
 
-        await expect(checked({ lib }, rows)).resolves.toStrictEqual(rows);
+        await expect(checked({ files: IGNORED, projects: { lib } }, rows)).resolves.toStrictEqual(rows);
     });
 });
