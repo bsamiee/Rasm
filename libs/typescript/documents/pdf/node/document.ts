@@ -1,9 +1,12 @@
-import { Array, Context, Data, Effect, Filter, Layer, Number, Option, Order, Predicate, Record, Result, Schema, type Scope, String, Struct } from 'effect';
+import { Box } from '@rasm/vector/box';
+import { Length } from '@rasm/vector/length';
+import { Array, Context, Data, Effect, Filter, Layer, Number, Option, Order, Predicate, Record, Schema, type Scope, String, Struct } from 'effect';
 import { type BlendMode, ColorSpace, Device, Document, enableICC, type Image, Matrix, Page, type PageBox, PDFDocument, type PDFObject, type PDFPage, Rect, StrokeState } from 'mupdf';
-import { find } from 'papersizes-guide';
-import { buildPrinterMarksOps, initNodeDecompression_parser, listSignatures, type PrinterMarksOptions, readFormFields } from 'pdfnative';
+import { initNodeDecompression_parser, listSignatures, readFormFields } from 'pdfnative';
 import { PdfError } from '#/errors';
-import { Paper } from '#/paper';
+import { Imposition } from '#/prepress/imposition';
+import { Marks } from '#/prepress/marks';
+import { Raster } from '#/raster';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -35,6 +38,8 @@ const Mark = Data.taggedEnum<Mark>();
 
 const Info = Schema.Record(Schema.String, Schema.Unknown);
 
+const Bounds = Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite]);
+
 const OutputIntent = Schema.Struct({
     S: Schema.String,
     OutputConditionIdentifier: Schema.optionalKey(Schema.String),
@@ -53,7 +58,7 @@ class PdfDocument extends Context.Service<PdfDocument>()('@rasm/pdf/node/documen
             open: Effect.fn('PdfDocument.open')(function* (bytes: Uint8Array, options: { readonly password?: string } = {}) {
                 const document = yield* openPdf(bytes, options.password);
                 const render = (pageIndex: number, { dpi = 150, colorspace = ColorSpace.DeviceRGB, box = 'CropBox', alpha = false }: { readonly dpi?: number; readonly colorspace?: ColorSpace; readonly box?: PageBox; readonly alpha?: boolean } = {}) =>
-                    Effect.fromResult(Paper.resolution(dpi)).pipe(
+                    Effect.fromResult(Schema.decodeResult(Raster.Options.fields.resolution)(dpi)).pipe(
                         Effect.andThen(loadPage(document, pageIndex)),
                         Effect.flatMap((page) => acquire(() => page.toPixmap(Matrix.scale(dpi / 72, dpi / 72), colorspace, alpha, true, undefined, box), mupdf('PdfDocument.render'))),
                     );
@@ -84,48 +89,7 @@ class PdfDocument extends Context.Service<PdfDocument>()('@rasm/pdf/node/documen
                                 };
                             }, Effect.scoped),
                         ),
-                    addPrinterMarks: ({ bleed = Paper.convert(3, 'mm', 'pt'), registrationColour = false, artifact = false, ...marks }: PrinterMarksOptions & { readonly bleed?: number; readonly registrationColour?: boolean; readonly artifact?: boolean } = {}) =>
-                        Effect.forEach(
-                            pageIndices(document),
-                            Effect.fnUntraced(function* (pageIndex) {
-                                const page = yield* loadPage(document, pageIndex);
-                                const object = page.getObject();
-                                const { media, trim } = (yield* readPage(page)).boxes;
-                                const box = yield* trim.pipe(Option.match({ onNone: () => media.inset(bleed), onSome: Result.succeed }), Effect.fromResult);
-                                const operators = yield* Effect.try({ try: () => buildPrinterMarksOps(box.bounds, media.width, media.height, marks, registrationColour, artifact), catch: PdfError.of({ _tag: 'Engine', engine: 'pdfnative' }, 'PdfDocument.addPrinterMarks') });
-                                const resources = object.getInheritable('Resources');
-                                const contents = object.get('Contents');
-                                yield* Effect.try({
-                                    try: () => {
-                                        page.setPageBox('TrimBox', box.bounds);
-                                        object.put('Contents', [
-                                            document.addStream('q\n', {}),
-                                            ...[
-                                                contents,
-                                                ...Array.allocate(contents.length)
-                                                    .keys()
-                                                    .map((index) => contents.get(index)),
-                                            ].filter((stream) => stream.isStream()),
-                                            document.addStream(`\nQ\n${operators}\n`, {}),
-                                        ]);
-                                    },
-                                    catch: mupdf('PdfDocument.addPrinterMarks'),
-                                });
-                                yield* Effect.when(
-                                    Effect.try({
-                                        try: () => {
-                                            object.put('Resources', {
-                                                ...Record.fromEntries(readEntries(resources)),
-                                                ColorSpace: { ...Record.fromEntries(readEntries(resources.get('ColorSpace'))), CSReg: ['Separation', 'All', 'DeviceCMYK', { FunctionType: 2, Domain: [0, 1], C0: [0, 0, 0, 0], C1: [1, 1, 1, 1], N: 1 }] },
-                                            });
-                                        },
-                                        catch: mupdf('PdfDocument.addPrinterMarks'),
-                                    }),
-                                    Effect.succeed(registrationColour && resources.get('ColorSpace', 'CSReg').isNull()),
-                                );
-                            }, Effect.scoped),
-                            { discard: true },
-                        ),
+                    addPrinterMarks: (marks?: Parameters<typeof Marks.add>[1]) => Marks.add(document, marks),
                     save: (saveOptions?: SaveOptions) => save(document, saveOptions),
                 };
             }),
@@ -186,7 +150,9 @@ const readEntries = (dictionary: PDFObject): readonly (readonly [string, PDFObje
     return entries;
 };
 
-const readBox = (object: PDFObject): Option.Option<Paper> => Schema.decodeUnknownOption(Paper.Bounds)(object.asJS({})).pipe(Option.map(Paper.fromBounds));
+const toBox = ([minX, minY, maxX, maxY]: readonly [number, number, number, number]): Box => Box.fromBounds({ minX, minY, maxX, maxY });
+
+const readBox = (object: PDFObject): Option.Option<Box> => Schema.decodeUnknownOption(Bounds)(object.asJS({})).pipe(Option.map(toBox));
 
 const readForms = (resources: PDFObject, forms: ReadonlyMap<number, PDFObject>): ReadonlyMap<number, PDFObject> =>
     readEntries(resources.get('XObject'))
@@ -194,7 +160,7 @@ const readForms = (resources: PDFObject, forms: ReadonlyMap<number, PDFObject>):
         .reduce((found, [, form]) => (found.has(form.asIndirect()) ? found : readForms(form.get('Resources'), new Map(found).set(form.asIndirect(), form))), forms);
 
 const readPaint = (rect: Rect, space: ColorSpace | null, alpha: number) => ({
-    bounds: Option.liftPredicate(rect, (bounds) => Rect.isValid(bounds) && !Rect.isEmpty(bounds) && !Rect.isInfinite(bounds)).pipe(Option.map(Paper.fromBounds)),
+    bounds: Option.liftPredicate(rect, (bounds) => Rect.isValid(bounds) && !Rect.isEmpty(bounds) && !Rect.isInfinite(bounds)).pipe(Option.map(toBox)),
     space: Option.fromNullishOr(space).pipe(
         Option.map((colorSpace) => ({
             name: colorSpace.getName(),
@@ -244,17 +210,17 @@ const readPage = (page: PDFPage) =>
     Effect.try({
         try: () => {
             const object = page.getObject();
-            const media = readBox(object.getInheritable('MediaBox')).pipe(Option.getOrElse(() => Paper.fromBounds(page.getBounds(Page.MEDIA_BOX))));
+            const media = readBox(object.getInheritable('MediaBox')).pipe(Option.getOrElse(() => toBox(page.getBounds(Page.MEDIA_BOX))));
             const boxes = { media, crop: readBox(object.getInheritable('CropBox')), bleed: readBox(object.get('BleedBox')), trim: readBox(object.get('TrimBox')), art: readBox(object.get('ArtBox')) };
             const reference = Option.firstSomeOf([boxes.trim, boxes.crop]).pipe(Option.getOrElse(() => media));
             return {
                 label: page.getLabel(),
                 rotation: ((Math.trunc(object.getInheritable('Rotate').asNumber()) % 360) + 360) % 360,
                 boxes,
-                format: Array.head(find(reference.width, reference.height, { unit: 'pt', limit: 1 })).pipe(Option.filter(({ diffMm }) => diffMm <= 2)),
+                format: Imposition.paper.find(reference, Length.to({ _tag: 'Absolute', value: 2, unit: 'mm' }, 'pt')),
                 annotations: page.getAnnotations().map((annotation) => ({
                     type: annotation.getType(),
-                    bounds: Paper.fromBounds(annotation.getBounds()),
+                    bounds: toBox(annotation.getBounds()),
                     contents: Option.liftPredicate(annotation.getContents(), String.isNonEmpty),
                     author: Option.liftPredicate(annotation.getAuthor(), String.isNonEmpty),
                 })),

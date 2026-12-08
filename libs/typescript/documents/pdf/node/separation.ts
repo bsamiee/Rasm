@@ -1,7 +1,7 @@
-import { Array, Context, Effect, Layer, Option, Record, UndefinedOr } from 'effect';
+import { Array, Context, Effect, Layer, Option, Record, Schema, UndefinedOr } from 'effect';
 import { PdfError } from '#/errors';
 import { Ghostscript } from '#/ghostscript';
-import { Paper } from '#/paper';
+import { Raster } from '#/raster';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -20,7 +20,7 @@ const STANDARDS = {
 class PdfSeparation extends Context.Service<PdfSeparation>()('@rasm/pdf/node/separation/PdfSeparation', {
     make: Effect.succeed({
         separatePlates: (bytes: Uint8Array, { dpi = 150, firstPage = 1, lastPage }: { readonly dpi?: number; readonly firstPage?: number; readonly lastPage?: number } = {}) =>
-            Effect.fromResult(Paper.resolution(dpi)).pipe(
+            Effect.fromResult(Schema.decodeResult(Raster.Options.fields.resolution)(dpi)).pipe(
                 Effect.andThen(
                     Ghostscript.run({
                         device: 'tiffsep',

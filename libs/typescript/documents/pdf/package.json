@@ -25,7 +25,6 @@
         "./raster": "./raster.ts",
         "./inspection": "./inspection.ts",
         "./text": "./text.ts",
-        "./paper": "./paper.ts",
         "./conformance/finding": "./conformance/finding.ts",
         "./conformance/kura": "./conformance/kura.ts",
         "./conformance/kura.node": "./conformance/kura.node.ts",
@@ -33,6 +32,8 @@
         "./conformance/standards": "./conformance/standards.ts",
         "./node/document": "./node/document.ts",
         "./node/separation": "./node/separation.ts",
+        "./prepress/imposition": "./prepress/imposition.ts",
+        "./prepress/marks": "./prepress/marks.ts",
         "./pdfjs/viewer": "./pdfjs/viewer.ts",
         "./pdfjs/vite": "./pdfjs/vite.ts",
         "./package.json": "./package.json"
@@ -49,7 +50,6 @@
             "./raster": "./dist/raster.js",
             "./inspection": "./dist/inspection.js",
             "./text": "./dist/text.js",
-            "./paper": "./dist/paper.js",
             "./conformance/finding": "./dist/conformance/finding.js",
             "./conformance/kura": "./dist/conformance/kura.js",
             "./conformance/kura.node": "./dist/conformance/kura.node.js",
@@ -57,6 +57,8 @@
             "./conformance/standards": "./dist/conformance/standards.js",
             "./node/document": "./dist/node/document.js",
             "./node/separation": "./dist/node/separation.js",
+            "./prepress/imposition": "./dist/prepress/imposition.js",
+            "./prepress/marks": "./dist/prepress/marks.js",
             "./pdfjs/viewer": "./dist/pdfjs/viewer.js",
             "./pdfjs/vite": "./dist/pdfjs/vite.js",
             "./package.json": "./package.json"
