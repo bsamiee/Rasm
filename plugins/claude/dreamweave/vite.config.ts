@@ -1,4 +1,4 @@
-import { claudeCodePlugin } from '@rasm/vite/claude-code-plugin';
+import { claudeCodePlugin } from '@rasm/claude-harness/vite';
 import { defineConfig } from 'vite';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

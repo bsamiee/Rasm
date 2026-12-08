@@ -1,7 +1,7 @@
 {
     "name": "@rasm/vite",
     "version": "0.1.0",
-    "description": "Vite builds of Chrome extensions, Claude Code plugins, and Node single executables, emitting source files as assets and failing on Rolldown warnings that break output",
+    "description": "Vite builds of Chrome extensions and Node single executables, emitting source files as assets, failing on Rolldown warnings that break output, and signaling Nx once a server listens",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -20,7 +20,6 @@
     "exports": {
         "./checks": "./checks.ts",
         "./chrome-extension": "./chrome-extension.ts",
-        "./claude-code-plugin": "./claude-code-plugin.ts",
         "./emit-files": "./emit-files.ts",
         "./ready-signal": "./ready-signal.ts",
         "./single-executable": "./single-executable.ts",
@@ -33,7 +32,6 @@
         "exports": {
             "./checks": "./dist/checks.js",
             "./chrome-extension": "./dist/chrome-extension.js",
-            "./claude-code-plugin": "./dist/claude-code-plugin.js",
             "./emit-files": "./dist/emit-files.js",
             "./ready-signal": "./dist/ready-signal.js",
             "./single-executable": "./dist/single-executable.js",

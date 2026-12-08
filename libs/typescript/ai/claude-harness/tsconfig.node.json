@@ -8,6 +8,9 @@
     "references": [
         {
             "path": "../../system/process"
+        },
+        {
+            "path": "../../developer/vite"
         }
     ]
 }

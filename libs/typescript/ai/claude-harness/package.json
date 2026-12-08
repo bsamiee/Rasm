@@ -1,7 +1,7 @@
 {
     "name": "@rasm/claude-harness",
     "private": true,
-    "description": "Claude Code mods as Effect programs over the engine's own calls",
+    "description": "Claude Code mods as Effect programs over the engine's own calls, and the Vite build packaging them as plugins",
     "type": "module",
     "sideEffects": false,
     "imports": {
@@ -14,6 +14,7 @@
         "./element": "./element.ts",
         "./ledger": "./session/ledger.ts",
         "./bash": "./session/bash.ts",
+        "./vite": "./vite.node.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
@@ -23,8 +24,10 @@
     },
     "devDependencies": {
         "@effect/platform-node": "catalog:",
+        "@rasm/vite": "workspace:*",
         "@types/node": "catalog:",
-        "effect": "catalog:"
+        "effect": "catalog:",
+        "vite": "catalog:"
     },
     "peerDependencies": {
         "effect": "catalog:peers"

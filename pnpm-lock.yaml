@@ -1318,12 +1318,18 @@ importers:
       '@effect/platform-node':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1(patch_hash=a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2))(redis@6.3.1(@opentelemetry/api@1.10.0))
+      '@rasm/vite':
+        specifier: workspace:*
+        version: link:../../developer/vite
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2)
+      vite:
+        specifier: 'catalog:'
+        version: 8.4.1(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2)
 
   libs/typescript/ai/mcp:
     dependencies:
@@ -2208,9 +2214,6 @@ importers:
       '@rasm/shell':
         specifier: workspace:*
         version: link:../../../libs/typescript/system/shell
-      '@rasm/vite':
-        specifier: workspace:*
-        version: link:../../../libs/typescript/developer/vite
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)
@@ -2229,9 +2232,6 @@ importers:
       '@rasm/process':
         specifier: workspace:*
         version: link:../../../libs/typescript/system/process
-      '@rasm/vite':
-        specifier: workspace:*
-        version: link:../../../libs/typescript/developer/vite
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)
@@ -2250,9 +2250,6 @@ importers:
       '@rasm/mcp':
         specifier: workspace:*
         version: link:../../../libs/typescript/ai/mcp
-      '@rasm/vite':
-        specifier: workspace:*
-        version: link:../../../libs/typescript/developer/vite
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)

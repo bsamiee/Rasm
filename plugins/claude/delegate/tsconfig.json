@@ -12,13 +12,10 @@
             "path": "../../../libs/typescript/system/process"
         },
         {
-            "path": "../../../libs/typescript/ai/claude-harness"
-        },
-        {
             "path": "../../../libs/typescript/data/format"
         },
         {
-            "path": "../../../libs/typescript/developer/vite"
+            "path": "../../../libs/typescript/ai/claude-harness"
         }
     ]
 }

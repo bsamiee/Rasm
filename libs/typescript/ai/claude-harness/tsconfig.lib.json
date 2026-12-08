@@ -13,5 +13,10 @@
         {
             "path": "../../system/shell"
         }
-    ]
+    ],
+    "nx": {
+        "sync": {
+            "ignoredDependencies": ["@rasm/vite"]
+        }
+    }
 }

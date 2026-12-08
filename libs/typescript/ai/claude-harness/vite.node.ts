@@ -2,16 +2,16 @@ import { Buffer } from 'node:buffer';
 import { basename, dirname, join, posix, resolve } from 'node:path';
 import { layer, type NodeServices } from '@effect/platform-node/NodeServices';
 import { run } from '@rasm/process/run';
+import { checks } from '@rasm/vite/checks';
+import { emitFiles } from '@rasm/vite/emit-files';
 import { Array, ByteSize, Effect, FileSystem, Option, Path, Predicate, Record, Schema, Struct } from 'effect';
 import { normalizePath, type UserConfig, type UserConfigFnPromise } from 'vite';
-import { checks } from '#/checks';
-import { emitFiles } from '#/emit-files';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const HOOKS = 'hooks';
 const LIMITS = { module: ByteSize.mebibytes(1), wasm: ByteSize.mebibytes(64) };
-const NAME = '@rasm/vite/claude-code-plugin';
+const NAME = '@rasm/claude-harness/vite';
 const MANIFESTS = { hooks: `${HOOKS}/hooks.json`, plugin: '.claude-plugin/plugin.json' };
 
 // --- [MODELS] --------------------------------------------------------------------------
