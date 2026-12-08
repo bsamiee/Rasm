@@ -15,6 +15,7 @@ enable_tools = [
     "ast-grep",
     "cargo:icu4x-datagen",
     "gh",
+    "github:harehare/mq",
     "hk",
     "http:emsdk",
     "jq",
