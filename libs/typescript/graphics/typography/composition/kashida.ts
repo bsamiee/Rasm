@@ -37,7 +37,7 @@ const extender = ({ face, font, style, script }: Pick<Justification, 'face' | 'f
         Option.filter(({ advance }) => advance > 0),
     );
 };
-const joins = ({ text, words }: Words) => words.flatMap(({ span }) => Joining.joins(text, span).map((join) => ({ word: span, join })));
+const joins = ({ text, words }: Pick<Words, 'text' | 'words'>) => words.flatMap(({ span }) => Joining.joins(text, span).map((join) => ({ word: span, join })));
 const elongationOf = (paragraph: Pick<ParagraphStyle, 'kashida'>) => Option.liftPredicate(paragraph.kashida, ParagraphStyle.fields.kashida.schema.elongated);
 const matchesGroups = (groups: Elongation['places'][number]['before']) => (group: JoiningGroup) => Option.match(groups, { onNone: Function.constTrue, onSome: (set) => set.groups.includes(group.value) !== set.except });
 const lengthen = ({ run, words }: Pick<Justification, 'run' | 'words'>, chosen: readonly number[], inserted: string) => {
@@ -62,7 +62,8 @@ const eligible = (state: Justification, { places }: Pick<Elongation, 'places'>, 
             ),
     );
     const rows = places.filter((row) => row.stage === (Option.isNone(rank) ? 'text' : 'line'));
-    return joins(words)
+    const item = Option.getOrElse(run.item, () => Span.of(run.text));
+    return joins({ ...words, words: words.words.filter(({ span }) => span.overlaps(item)) })
         .map(({ word, join }) => ({ word, join, letters: Joining.groups(join.slice(run.text)) }))
         .flatMap(({ word, join, letters }) =>
             Array.window(letters, 2).flatMap(([before, after], at) => {
