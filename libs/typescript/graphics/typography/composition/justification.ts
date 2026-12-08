@@ -116,7 +116,7 @@ class Justification extends Data.Class<
                 : unjustified;
         const finished = Array.map(fitted, (state) => state.finish());
         return {
-            runs: Array.map(finished, Struct.pick(['shaped', 'ratios'])),
+            runs: Array.map(finished, Struct.pick(['shaped', 'face', 'font', 'ratios'])),
             addedWidths: Record.map(Struct.Record(Mechanism.literals, 0), (_, mechanism) => Math.sumPrecise(finished.map(({ added }) => added[mechanism]))),
         };
     };
@@ -167,7 +167,7 @@ class Justification extends Data.Class<
     finish() {
         const { spacing } = this.paragraph;
         const measured = widths(this);
-        const { base, shaped } = this.widen(measured.glyph);
+        const { base, shaped, font } = this.widen(measured.glyph);
         const scale = divideOr(measured.glyph, base.glyph, 1);
         const wordRatio = divideOr(measured.word, base.word, spacing.word.desired);
         const slot = divideOr(measured.letter, base.slots.size, 0);
@@ -185,6 +185,8 @@ class Justification extends Data.Class<
         });
         return {
             shaped: ShapedText.make({ ...shaped, glyphs }),
+            face: this.face,
+            font: font.font,
             ratios: { word: divideOr(measured.word, this.base.word, spacing.word.desired), letter: divideOr(slot, base.space, spacing.letter.desired), glyph: divideOr(measured.glyph, this.base.glyph, spacing.glyph.desired) },
             added: { ...this.added, word: measured.word - this.base.word, letter: measured.letter, glyph: measured.glyph - this.base.glyph },
         };

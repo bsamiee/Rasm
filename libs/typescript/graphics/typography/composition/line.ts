@@ -1,6 +1,7 @@
 import { Box } from '@rasm/vector/primitives/box';
 import { Array, Option, Schema, Struct } from 'effect';
 import { Justification } from '#/composition/justification';
+import { Face } from '#/font/face';
 import { ShapedText } from '#/shaping/shaped-text';
 import { ParagraphStyle } from '#/style/paragraph';
 import { BidiInfo } from '#/text/bidi';
@@ -11,7 +12,7 @@ import { Span } from '#/text/span';
 
 const Placement = { level: Schema.Int, source: Schema.Int, span: Span };
 const Run = Schema.TaggedUnion({
-    Shaped: { shaped: ShapedText, ratios: Schema.Struct(Struct.Record(Struct.keys(ParagraphStyle.fields.spacing.schema.fields), Schema.Finite)), ...Placement },
+    Shaped: { shaped: ShapedText, face: Face, font: Face.fields.font, ratios: Schema.Struct(Struct.Record(Struct.keys(ParagraphStyle.fields.spacing.schema.fields), Schema.Finite)), ...Placement },
     Inline: { ...Struct.Record(['width', 'ascent', 'descent'], Schema.Finite), ...Placement },
 });
 class Line extends Schema.Class<Line, { readonly brand: unique symbol }>('Line')({
@@ -26,22 +27,32 @@ class Line extends Schema.Class<Line, { readonly brand: unique symbol }>('Line')
     static readonly Run = Run;
 
     advance() {
-        return Math.sumPrecise(this.runs.map(Run.match({ Shaped: ({ shaped }) => shaped.advance(), Inline: Struct.get('width') })));
+        return Math.sumPrecise(this.runs.map(advance));
     }
     extents() {
-        const [, boxes] = Array.mapAccum(this.visual(), this.offset, (left, run) =>
-            Run.match(run, {
-                Shaped: ({ shaped }) => [left + shaped.advance(), Option.map(shaped.extents(), (box) => Box.make({ ...box, x: box.x + left }))] as const,
-                Inline: ({ width, ascent, descent }) => [left + width, Option.some(Box.make({ x: left, y: -descent, width, height: ascent + descent }))] as const,
-            }),
+        return Box.unionAll(
+            Array.getSomes(
+                this.placed().map(({ run, left }) =>
+                    Run.match(run, {
+                        Shaped: ({ shaped }) => Option.map(shaped.extents(), (box) => Box.make({ ...box, x: box.x + left })),
+                        Inline: ({ width, ascent, descent }) => Option.some(Box.make({ x: left, y: -descent, width, height: ascent + descent })),
+                    }),
+                ),
+            ),
         );
-        return Box.unionAll(Array.getSomes(boxes));
+    }
+    placed() {
+        return Array.mapAccum(this.visual(), this.offset, (left, run) => [left + advance(run), { run, left }] as const)[1];
     }
     visual() {
         const order = BidiInfo.reorder(this.runs);
         return Array.map(this.runs, (_, at) => Array.getUnsafe(order, at));
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const advance = Run.match({ Shaped: ({ shaped }) => shaped.advance(), Inline: Struct.get('width') });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -331,7 +331,7 @@ class Paragraph extends Data.Class<{
                     Text: ({ span, source, level }) => [taken + 1, Result.succeed(Line.Run.cases.Shaped.make({ ...Array.getUnsafe(justified.runs, taken), level, source, span: spanOf(span) }))] as const,
                     Initial: ({ span, source, level, shaping, drop }) => {
                         const shaped = ShapedText.of(shaping.font, shaping.run, shaping.style);
-                        return [taken, Result.succeed(Line.Run.cases.Shaped.make({ shaped: ShapedText.make({ ...shaped, glyphs: shaped.glyphs.map((glyph) => ({ ...glyph, yOffset: glyph.yOffset - drop })) }), ratios: desired, level, source, span: spanOf(span) }))] as const;
+                        return [taken, Result.succeed(Line.Run.cases.Shaped.make({ shaped: ShapedText.make({ ...shaped, glyphs: shaped.glyphs.map((glyph) => ({ ...glyph, yOffset: glyph.yOffset - drop })) }), face: shaping.face, font: shaping.font.font, ratios: desired, level, source, span: spanOf(span) }))] as const;
                     },
                     Inline: ({ span, source, level, width, ascent, descent }) => [taken, Result.succeed(Line.Run.cases.Inline.make({ width, ascent, descent, level, source, span: spanOf(span) }))] as const,
                     Tab: (tab) => [taken, Result.fail(tab)] as const,
@@ -356,7 +356,7 @@ class Paragraph extends Data.Class<{
                         });
                         const shaped = ShapedText.of(shaping.font, ShapedText.Run.make({ text: `${leaders} `, direction: Option.some('LTR') }), shaping.style);
                         const filled = ShapedText.make({ ...shaped, glyphs: shaped.glyphs.map((glyph, glyphAt) => (glyphAt === shaped.glyphs.length - 1 ? { ...glyph, xAdvance: glyph.xAdvance + room - shaped.advance() } : glyph)) });
-                        return [position + room, Line.Run.cases.Shaped.make({ shaped: filled, ratios: desired, level, source, span: spanOf(span) })] as const;
+                        return [position + room, Line.Run.cases.Shaped.make({ shaped: filled, face: shaping.face, font: shaping.font.font, ratios: desired, level, source, span: spanOf(span) })] as const;
                     },
                 }),
             );
