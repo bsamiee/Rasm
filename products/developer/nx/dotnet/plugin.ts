@@ -113,7 +113,7 @@ const plugin = createPlugin({
                             Effect.andThen(Effect.logWarning(error.message)),
                         ),
                         Effect.succeed(context.configFiles.some((file) => PROJECTS.includes(posix.extname(file).toLowerCase()))),
-                    ).pipe(Effect.as(Record.empty<string, never>()));
+                    ).pipe(Effect.as(Record.fromIterableWith(context.configFiles, (file) => [file, () => ({ sources: [escapeGlob(file), escapeGlob(context.relativize(ANALYZER))], environment: ['PATH', 'NX_DOTNET_REQUIRE_PROJECT_GRAPH'] })])));
                 },
                 onSuccess: Effect.fnUntraced(function* (host) {
                     const sourceDir = dirname(SOURCE);
