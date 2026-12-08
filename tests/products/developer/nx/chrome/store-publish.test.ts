@@ -38,13 +38,13 @@ const prepareClipper = (workspace: Workspace, stated: { readonly item?: string }
 const test = it
     .extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined))
     .extend('store', ({}) => {
-        const [asked, answers, waiters] = [new Array<string>(), new Map<string, Response[]>(), new Map<number, () => void>()];
+        const [asked, answers, waiters] = [new Array<string>(), new Map<string, readonly Response[]>(), new Map<number, () => void>()];
         vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
             const request = new Request(input, init);
             const [said, body] = [`${request.method} ${request.url}`, await request.text()];
             asked.push([said, request.headers.get('authorization') ?? '', said.includes('upload') ? '' : body].join(' ').trim());
             const queue = answers.get(said) ?? [];
-            const picked = queue.length > 1 ? queue.shift() : queue.at(0);
+            const picked = queue.at(Math.min(asked.filter((line) => line.startsWith(said)).length, queue.length) - 1);
             waiters.get(asked.length)?.();
             return picked?.clone() ?? Response.json({ error: `${said} is unknown` }, { status: 404 });
         });
@@ -53,9 +53,9 @@ const test = it
             awaitRequest: (count: number) => {
                 const { promise, resolve } = Promise.withResolvers<void>();
                 waiters.set(count, resolve);
-                return asked.length >= count ? Promise.resolve() : promise;
+                return promise;
             },
-            answer: (said: string, ...responses: readonly Response[]) => answers.set(said, [...responses]),
+            answer: (said: string, ...responses: readonly Response[]) => answers.set(said, responses),
         };
     })
     .extend('credentials', { auto: true }, ({}) => {
