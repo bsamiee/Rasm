@@ -15,83 +15,62 @@ const actions = {
     removing: { label: 'Finish removal', description: 'Deletes remaining upload data of removed file' },
 } as const satisfies Record<Recovery['status'], { readonly label: string; readonly description: string }>;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const renderRecoveryList = <Msg>(
-    h: Html.H<Msg>,
-    options: {
-        readonly status: 'loading' | 'failed' | 'ready';
-        readonly uploads: readonly Recovery[];
-        readonly error: typeof EditorState.RequestError.Type | null;
-        readonly discarding: boolean;
-        readonly queuedAssetIds: ReadonlySet<string>;
-        readonly onDiscard: (upload: Recovery) => Msg;
-    },
-) => {
-    const { status, uploads, error, discarding, queuedAssetIds, onDiscard } = options;
-    if (status === 'loading') {
-        return h.output.class('hint').children('Checking incomplete uploads…');
-    }
-    if (status === 'failed' && error !== null) {
-        return RequestAlert(h, { error });
-    }
-    if (uploads.length === 0) {
-        return h.p.class('hint').children('No incomplete uploads');
-    }
-    return [
-        h.p.class('hint').children('Interrupted uploads stay private. Discard uploads missing from queue and add their files again'),
-        h.ul(
-            uploads.map((upload) => {
-                const active = queuedAssetIds.has(upload.id);
-                const action = actions[upload.status];
-                return h.li.key(upload.id).children(
-                    h.span(upload.name),
-                    ConfirmDialog(h, {
-                        key: `discard-${upload.id}`,
-                        props: {
-                            ...Labels.confirmation,
-                            description: Labels.joinDetails([upload.name, action.description]),
-                            triggerLabel: action.label,
-                            title: action.label,
-                            confirmLabel: action.label,
-                            disabled: discarding || active,
-                        },
-                        onEmit: { Confirmed: () => onDiscard(upload) },
-                    }),
-                    active ? h.p.class('hint').children('Retry or remove file in upload queue first') : undefined,
-                );
-            }),
-        ),
-    ];
-};
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const UploadRecovery = <Msg>(
     h: Html.H<Msg>,
     options: {
-        readonly status: 'loading' | 'failed' | 'ready';
-        readonly uploads: readonly Recovery[];
-        readonly error: typeof EditorState.RequestError.Type | null;
+        readonly recovery: typeof EditorState.RecoveryLoad.Type;
         readonly discarding: boolean;
-        readonly discardError: { readonly upload: Recovery; readonly error: typeof EditorState.RequestError.Type } | null;
+        readonly discardError: typeof EditorState.DiscardUploadOutcome.cases.Failed.Type | null;
         readonly queued: readonly (typeof EditorState.UploadItem.Type)[];
         readonly onRefresh: Msg;
         readonly onDiscard: (upload: Recovery) => Msg;
     },
 ) => {
-    const { status, uploads, error, discarding, discardError, queued, onRefresh, onDiscard } = options;
+    const { recovery, discarding, discardError, queued, onRefresh, onDiscard } = options;
     const queuedAssetIds = new Set(Array.getSomes(queued.map((item) => EditorState.pendingAsset(item.status))));
     return h.section.class('upload-recovery').children(
         h.header(
             h.h3('Upload recovery'),
-            Button(h, { props: { disabled: status === 'loading' || discarding }, onPress: onRefresh })
+            Button(h, { props: { disabled: EditorState.RecoveryLoad.guards.Loading(recovery) || discarding }, onPress: onRefresh })
                 .class('button', 'button-ghost')
                 .children('Refresh'),
         ),
         discarding ? h.output.class('hint').children('Removing upload data…') : undefined,
         discardError === null ? undefined : h.div(h.p.class('file-name', 'hint').children(discardError.upload.name), RequestAlert(h, { error: discardError.error })),
-        renderRecoveryList(h, { status, uploads, error, discarding, queuedAssetIds, onDiscard }),
+        EditorState.RecoveryLoad.match(recovery, {
+            Loading: () => h.output.class('hint').children('Checking incomplete uploads…'),
+            Failed: ({ error }) => RequestAlert(h, { error }),
+            Loaded: ({ uploads }) =>
+                Array.isReadonlyArrayEmpty(uploads)
+                    ? h.p.class('hint').children('No incomplete uploads')
+                    : [
+                          h.p.class('hint').children('Interrupted uploads stay private. Discard uploads missing from queue and add their files again'),
+                          h.ul(
+                              uploads.map((upload) => {
+                                  const active = queuedAssetIds.has(upload.id);
+                                  const { label, description } = actions[upload.status];
+                                  return h.li.key(upload.id).children(
+                                      h.span(upload.name),
+                                      ConfirmDialog(h, {
+                                          key: `discard-${upload.id}`,
+                                          props: {
+                                              ...Labels.confirmation,
+                                              description: Labels.joinDetails([upload.name, description]),
+                                              triggerLabel: label,
+                                              title: label,
+                                              confirmLabel: label,
+                                              disabled: discarding || active,
+                                          },
+                                          onEmit: { Confirmed: () => onDiscard(upload) },
+                                      }),
+                                      active ? h.p.class('hint').children('Retry or remove file in upload queue first') : undefined,
+                                  );
+                              }),
+                          ),
+                      ],
+        }),
     );
 };
 
