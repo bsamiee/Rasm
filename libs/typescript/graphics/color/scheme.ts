@@ -390,7 +390,7 @@ const cascade = Function.memoize((scheme: ColorScheme) => {
     const shared = (roles: Roles) => tokens({ ...roles, ...Record.map(lengths, (length, role) => Array.take(roles[role], length)) });
     const [, blocks] = Array.mapAccum(variants, Array.empty<{ readonly features: ReadonlySet<keyof typeof MEDIA>; readonly values: ReadonlyMap<string, Color> }>(), (earlier, { features, variant }) => {
         const prior = new Map(earlier.filter((block) => block.features.isSubsetOf(features)).flatMap(({ values }) => [...values]));
-        const emitted = Record.collect(modes(variant), (mode, roles) => shared(roles).map(({ name, color }) => ({ prop: `--color-${name}-${mode}`, color: color.to(spaces.OKLCH) })))
+        const emitted = Record.collect(modes(variant), (mode, roles) => shared(roles).map(({ name, color }) => ({ prop: `--color-${name}-${mode}`, color: color.to(spaces.OKLCH).rounded() })))
             .flat()
             .filter(({ prop, color }) => !Option.exists(Option.fromUndefinedOr(prior.get(prop)), (held) => held.equals(color)));
         return [Array.append(earlier, { features, values: new Map(emitted.map(({ prop, color }) => [prop, color])) }), { query: [...features].map((feature) => MEDIA[feature]).join(' and '), declarations: emitted }] as const;

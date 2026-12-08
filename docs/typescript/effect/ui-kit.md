@@ -63,7 +63,7 @@ Behavior primitives export namespaces from `effect/ui/kit` for building custom i
 
 Rasm styles `effect/ui/kit` exclusively with native CSS cascade layers, `@scope`, `oklch()`, `light-dark()`, and logical properties:
 - Declare `@layer reset, tokens, base, vendor, components, editor;` at application entry so `@rasm/web-ui` layers never beat component styles
-- Define semantic color tokens with `color-scheme: light dark` and `light-dark(oklch(...), oklch(...))`
+- Take semantic color tokens from `ColorScheme.toCss`, a `<color>` property per mode joined through `light-dark()`
 - Target `effect/ui/kit` state via `[data-open]`, `[data-disabled]`, `[data-invalid]`, and `[popover]:popover-open` selectors
 - Animate enter and exit transitions with `[data-starting-style]`, `[data-ending-style]`, and `@starting-style`
 - Write physical layout rules with logical properties (`inline-size`, `block-size`, `margin-inline`, `inset-block`) enforced by Stylelint 18
@@ -73,16 +73,16 @@ Rasm styles `effect/ui/kit` exclusively with native CSS cascade layers, `@scope`
 
 `@rasm/web-ui` provides shared CSS tokens, icons, form validation, overlays, and interaction patterns (one export per module, zero 1-to-1 kit wrappers):
 
-| [INDEX] | [SUBPATH]                      | [EXPORT]                                                                                  |
-| :-----: | :----------------------------- | :---------------------------------------------------------------------------------------- |
-|  [01]   | `./styles/reset.css`           | `@layer reset` baseline reset with logical box sizing                                     |
-|  [02]   | `./styles/tokens.css`          | `@layer tokens` OKLCH `light-dark()` semantic palette, spacing, and typography tokens     |
-|  [03]   | `./styles/kit.css`             | `@layer base` styling for `effect/ui/kit` `[data-*]` states and `[popover]` overlays      |
-|  [04]   | `./overlay.css`                | `:host` reset with page-zoom and `color-scheme` rules for overlay `[popover]` surfaces    |
-|  [05]   | `./icon`                       | `Icon` drawing a Lucide `IconNode` or an iconography `SpriteRef` as `h.svg(...)`          |
-|  [06]   | `./form`                       | `Form` (`lines`, `fieldErrors`, `rule`, `firstInvalid`, `summary`)                        |
-|  [07]   | `./overlay`                    | `Overlay` (`open`, `close`, `mount`, `dom`) placing a manual `[popover]` in a shadow root |
-|  [08]   | `./interaction/confirm-dialog` | `ConfirmDialog` over `AlertDialog` setting `initialFocus` on Cancel                       |
-|  [09]   | `./interaction/action-menu`    | `ActionMenu` stateful `Menu` trigger emitting typed pick events                           |
-|  [10]   | `./interaction/reorderable`    | `Reorderable` composing multi-select, bulk actions, `SortableList`, and Move menu         |
-|  [11]   | `./web-extension`              | `WebExtension` (`host`, `favicon`, `forwardZoom`, `holdsShortcut`, `localize`)            |
+| [INDEX] | [SUBPATH]                      | [EXPORT]                                                                                     |
+| :-----: | :----------------------------- | :------------------------------------------------------------------------------------------- |
+|  [01]   | `./styles/reset.css`           | `@layer reset` baseline reset with logical box sizing                                        |
+|  [02]   | `./styles/tokens.css`          | `@layer tokens` palette `codegen` writes from `ColorScheme.default.toCss`                    |
+|  [03]   | `./styles/kit.css`             | `@layer tokens` motion, radius, and spacing; `@layer base` `[data-*]` and `[popover]` styles |
+|  [04]   | `./overlay.css`                | `:host` reset with page-zoom and `color-scheme` rules for overlay `[popover]` surfaces       |
+|  [05]   | `./icon`                       | `Icon` drawing a Lucide `IconNode` or an iconography `SpriteRef` as `h.svg(...)`             |
+|  [06]   | `./form`                       | `Form` (`lines`, `fieldErrors`, `rule`, `firstInvalid`, `summary`)                           |
+|  [07]   | `./overlay`                    | `Overlay` (`open`, `close`, `mount`, `dom`) placing a manual `[popover]` in a shadow root    |
+|  [08]   | `./interaction/confirm-dialog` | `ConfirmDialog` over `AlertDialog` setting `initialFocus` on Cancel                          |
+|  [09]   | `./interaction/action-menu`    | `ActionMenu` stateful `Menu` trigger emitting typed pick events                              |
+|  [10]   | `./interaction/reorderable`    | `Reorderable` composing multi-select, bulk actions, `SortableList`, and Move menu            |
+|  [11]   | `./web-extension`              | `WebExtension` (`host`, `favicon`, `forwardZoom`, `holdsShortcut`, `localize`)               |

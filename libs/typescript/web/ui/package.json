@@ -67,6 +67,8 @@
         "lucide": "catalog:"
     },
     "devDependencies": {
+        "@effect/platform-node": "catalog:",
+        "@rasm/color": "workspace:*",
         "@types/chrome": "catalog:",
         "effect": "catalog:",
         "vite": "catalog:"
@@ -76,5 +78,26 @@
     },
     "engines": {
         "node": ">=27.0.0-0"
+    },
+    "nx": {
+        "targets": {
+            "codegen": {
+                "command": "node styles/tokens.ts",
+                "options": {
+                    "cwd": "{projectRoot}"
+                },
+                "cache": true,
+                "inputs": [
+                    "{projectRoot}/styles/tokens.ts",
+                    "^production"
+                ],
+                "outputs": [
+                    "{projectRoot}/styles/tokens.css"
+                ],
+                "metadata": {
+                    "description": "Writes styles/tokens.css from ColorScheme.default.toCss({ layer: 'tokens' })"
+                }
+            }
+        }
     }
 }
