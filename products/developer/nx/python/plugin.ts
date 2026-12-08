@@ -366,14 +366,7 @@ const plugin = createPlugin({
                         const tasks = Record.getSuccesses({
                             test: check(['pytest'], {
                                 ...pytest,
-                                list: (folders) => [
-                                    ...folders,
-                                    ...pytestCache,
-                                    ...folders.flatMap((at) => {
-                                        const directory = at.replaceAll(/[[?*]/gu, '[$&]');
-                                        return [`--ignore-glob=${posix.join(directory, BENCHMARKS)}`, `--ignore-glob=${posix.join(directory, '*', BENCHMARKS)}`];
-                                    }),
-                                ],
+                                list: (folders) => [...folders, ...pytestCache, ...folders.flatMap((at) => ['', '*'].map((nested) => `--ignore-glob=${posix.join(at.replaceAll(/[[?*]/gu, '[$&]'), nested, BENCHMARKS)}`))],
                                 matches: patterns,
                                 ignore: [BENCHMARKS],
                                 select: (globs) => Result.orElse(environment('pytest', globs, 'test'), () => environment('pytest', globs)),
