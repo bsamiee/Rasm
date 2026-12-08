@@ -1,4 +1,5 @@
 import { EventSource } from '@rasm/http/event-source';
+import { CacheControl } from '@rasm/http/message/cache-control';
 import { Array, ByteSize, Effect, Filter, Function, Option, Predicate, type Record, Result, type Schedule, Schema, SchemaTransformation, Stream, String } from 'effect';
 import { Sse } from 'effect/encoding';
 import { Headers, HttpBody, HttpClient, type HttpClientError, HttpClientRequest, type HttpClientResponse, HttpIncomingMessage, HttpMethod, HttpRouter, HttpServerError, type HttpServerRequest, HttpServerResponse } from 'effect/http';
@@ -124,7 +125,8 @@ const HttpBinding = {
                 Stream.filterMap(Filter.tagged('Event')),
                 Stream.mapEffect((event) => Effect.fromResult(EventFormat.json.decode(event.data))),
             ),
-        response: <E = never>(events: Stream.Stream<CloudEvent, E | Sse.Retry>): HttpServerResponse.HttpServerResponse => HttpServerResponse.stream(Stream.encodeText(HttpBinding.sse.encode(events)), { contentType: 'text/event-stream; charset=utf-8', headers: { 'cache-control': 'no-cache, no-transform' } }),
+        response: <E = never>(events: Stream.Stream<CloudEvent, E | Sse.Retry>): HttpServerResponse.HttpServerResponse =>
+            HttpServerResponse.stream(Stream.encodeText(HttpBinding.sse.encode(events)), { contentType: 'text/event-stream; charset=utf-8', headers: { 'cache-control': Effect.runSync(Schema.encodeEffect(CacheControl)({ 'no-cache': true, 'no-transform': true })) } }),
         client: (request: HttpClientRequest.HttpClientRequest, schedule: Schedule.Schedule<unknown, HttpClientError.HttpClientError | Sse.SseError>, options?: Sse.DecodeOptions) => EventSource.stream(request, schedule, options).pipe(Stream.mapEffect((event) => Effect.fromResult(EventFormat.json.decode(event.data)))),
     },
 } as const;
