@@ -1,7 +1,7 @@
 {
     "name": "@rasm/color",
     "version": "0.1.0",
-    "description": "Wide-gamut color spaces, gamut mapping, WCAG and APCA contrast, CVD simulation, Kubelka-Munk pigment mixing, tonal scales, ICC color management and soft proofing, and ASE, ACO, and DTCG palette codecs",
+    "description": "Wide-gamut color spaces, gamut mapping, WCAG and APCA contrast, CVD simulation, Kubelka-Munk pigment mixing, tonal scales, ICC color management and soft proofing, ANSI terminal color quantization, and ASE, ACO, and DTCG palette codecs",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -24,6 +24,7 @@
         "./palette": "./palette.ts",
         "./scale": "./scale.ts",
         "./scheme": "./scheme.ts",
+        "./terminal": "./terminal.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -37,6 +38,7 @@
             "./palette": "./dist/palette.js",
             "./scale": "./dist/scale.js",
             "./scheme": "./dist/scheme.js",
+            "./terminal": "./dist/terminal.js",
             "./package.json": "./package.json"
         },
         "access": "public"
