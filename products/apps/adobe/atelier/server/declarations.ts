@@ -11,7 +11,7 @@ import { Cli } from '@rasm/mcp/cli';
 import { Resource } from '@rasm/mcp/resource';
 import { Server } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/tool-call';
-import { readInstalledManifest } from '@rasm/mediaencoder/scripting/declarations.node';
+import { MediaEncoderDeclarations } from '@rasm/mediaencoder/scripting/declarations.node';
 import { Declaration } from '@rasm/object-model/declaration';
 import { TypeScriptDeclarations } from '@rasm/object-model/typescript-declarations';
 import { PhotoshopDeclarations } from '@rasm/photoshop/scripting/declarations.node';
@@ -22,7 +22,7 @@ import { McpSchema } from 'effect/ai';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type CatalogError = Effect.Error<typeof readInstalledOmv | ReturnType<typeof readDeclarations | typeof readInstalledManifest | typeof readDocuments>> | Cause.NoSuchElementError;
+type CatalogError = Effect.Error<typeof readInstalledOmv | ReturnType<typeof readDeclarations | typeof MediaEncoderDeclarations.read | typeof readDocuments>> | Cause.NoSuchElementError;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -53,7 +53,7 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
                     Array.findFirst(yield* rows, (row) => row.product === UxpManifest.hosts.ame.product),
                     () => new Cause.NoSuchElementError(`No installed application with product code ${UxpManifest.hosts.ame.product}`),
                 );
-                return yield* readInstalledManifest(url);
+                return yield* MediaEncoderDeclarations.read(url);
             }),
         );
         const aftereffects = yield* Effect.cached(readDocuments(AFTEREFFECTS));

@@ -52,12 +52,9 @@ class MediaEncoder extends Context.Service<MediaEncoder>()('@rasm/mediaencoder/s
     }),
 }) {
     static readonly layer = Layer.effect(this, this.make);
+    static readonly execute = (code: string) => MediaEncoder.use(({ containment }) => UxpHost.execute(containment, code));
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const execute = (code: string) => MediaEncoder.use(({ containment }) => UxpHost.execute(containment, code));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { execute, MediaEncoder };
+export { MediaEncoder };

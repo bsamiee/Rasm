@@ -69,15 +69,18 @@ const hosted = (accepts: boolean) => {
     const ProgressCategoryContainer = Object.assign(() => undefined, { getContainer: () => ({ getAllProgressCategories: () => [] }) });
     const PresetManager = Object.assign(() => undefined, { getFormatNameList: () => [], getPresetsForFormat: () => [] });
     const module = { RenderQueue, WatchFolder, ProgressCategoryContainer, PresetManager };
-    const required = (id: string): unknown => (id === 'mediaencoder' ? module : undefined);
     return {
         queue,
         added,
         completing,
-        run: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.sync(() => vi.stubGlobal('require', required)).pipe(Effect.andThen(Effect.provide(effect, MediaEncoder.layer)), Effect.scoped),
+        run: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.sync(() => vi.stubGlobal('require', (id: string): unknown => (id === 'mediaencoder' ? module : undefined))).pipe(Effect.andThen(Effect.provide(effect, MediaEncoder.layer)), Effect.scoped),
     };
 };
 
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const Fixture = { EVENTS, hosted, JOB };
+
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { EVENTS, hosted, JOB };
+export { Fixture };

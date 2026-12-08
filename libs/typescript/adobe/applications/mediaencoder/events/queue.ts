@@ -10,16 +10,6 @@ class Payload extends Schema.Opaque<Payload>()(Schema.Struct({ jobId: Schema.opt
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const toEvent = ({ containment, RenderQueue }: MediaEncoder['Service'], name: string, { jobId, ...detail }: Payload) => ({
-    name,
-    target: Option.fromUndefinedOr(jobId).pipe(
-        Option.flatMap(Option.liftThrowable((id: string): unknown => RenderQueue.getJob(id))),
-        Option.filter(Predicate.isObject),
-        Option.flatMap((job) => containment.reference(job)),
-        Option.map(Struct.get('specifier')),
-    ),
-    detail: Option.liftPredicate(detail, (held) => Array.isReadonlyArrayNonEmpty(Struct.keys(held))),
-});
 const listen = (select: (service: MediaEncoder['Service']) => readonly [() => unknown, Array.NonEmptyReadonlyArray<string>]) =>
     Stream.unwrap(
         MediaEncoder.use(
@@ -39,7 +29,23 @@ const listen = (select: (service: MediaEncoder['Service']) => readonly [() => un
                 return Stream.mergeAll(
                     Array.map(names, (name) => Stream.map(Stream.fromEventListener(emitter, name), (event) => [name, event] as const)),
                     { concurrency: 'unbounded' },
-                ).pipe(Stream.mapEffect(([name, event]) => Effect.map(Schema.decodeUnknownEffect(Payload)(event), (payload) => toEvent(service, name, payload))));
+                ).pipe(
+                    Stream.mapEffect(
+                        Effect.fnUntraced(function* ([name, event]) {
+                            const { jobId, ...detail } = yield* Schema.decodeUnknownEffect(Payload)(event);
+                            return {
+                                name,
+                                target: Option.fromUndefinedOr(jobId).pipe(
+                                    Option.flatMap(Option.liftThrowable((id: string): unknown => service.RenderQueue.getJob(id))),
+                                    Option.filter(Predicate.isObject),
+                                    Option.flatMap((job) => service.containment.reference(job)),
+                                    Option.map(Struct.get('specifier')),
+                                ),
+                                detail: Option.liftPredicate(detail, (held) => Array.isReadonlyArrayNonEmpty(Struct.keys(held))),
+                            };
+                        }),
+                    ),
+                );
             }),
         ),
     );
