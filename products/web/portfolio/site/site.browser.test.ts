@@ -1,3 +1,4 @@
+import 'virtual:@rasm/web-ui/theme.css';
 import '#/site/theme.css';
 import { describe, expect, it } from '@effect/vitest';
 import { Accessibility } from '@rasm/testing/axe';

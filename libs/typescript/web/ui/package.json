@@ -1,7 +1,7 @@
 {
     "name": "@rasm/web-ui",
     "version": "0.1.0",
-    "description": "Web UI design tokens, Lucide and SVG sprite icons, schema forms, and accessible interactive patterns over effect/ui",
+    "description": "Accessible web component SDK over effect/ui/kit: a theme derived from rules and emitted per site by a Vite plugin, an overlay layer host awaiting results, and compositions reading the theme from the cascade",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -21,17 +21,18 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./collection/action-menu": "./collection/action-menu.ts",
+        "./collection/reorderable": "./collection/reorderable.ts",
         "./form": "./form.ts",
         "./icon": "./icon.ts",
-        "./interaction/action-menu": "./interaction/action-menu.ts",
-        "./interaction/confirm-dialog": "./interaction/confirm-dialog.ts",
         "./interaction/modifier": "./interaction/modifier.ts",
-        "./interaction/reorderable": "./interaction/reorderable.ts",
         "./interaction/spatial-navigation": "./interaction/spatial-navigation.ts",
         "./interaction/viewport": "./interaction/viewport.ts",
-        "./styles/kit.css": "./styles/kit.css",
+        "./overlay/confirm-dialog": "./overlay/confirm-dialog.ts",
+        "./overlay/host": "./overlay/host.ts",
+        "./styles/base.css": "./styles/base.css",
         "./styles/reset.css": "./styles/reset.css",
-        "./styles/tokens.css": "./styles/tokens.css",
+        "./theme": "./theme.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -39,56 +40,48 @@
             "#/*": "./dist/*.js"
         },
         "exports": {
+            "./collection/action-menu": "./dist/collection/action-menu.js",
+            "./collection/reorderable": "./dist/collection/reorderable.js",
             "./form": "./dist/form.js",
             "./icon": "./dist/icon.js",
-            "./interaction/action-menu": "./dist/interaction/action-menu.js",
-            "./interaction/confirm-dialog": "./dist/interaction/confirm-dialog.js",
             "./interaction/modifier": "./dist/interaction/modifier.js",
-            "./interaction/reorderable": "./dist/interaction/reorderable.js",
             "./interaction/spatial-navigation": "./dist/interaction/spatial-navigation.js",
             "./interaction/viewport": "./dist/interaction/viewport.js",
-            "./styles/kit.css": "./styles/kit.css",
+            "./overlay/confirm-dialog": "./dist/overlay/confirm-dialog.js",
+            "./overlay/host": "./dist/overlay/host.js",
+            "./styles/base.css": "./styles/base.css",
             "./styles/reset.css": "./styles/reset.css",
-            "./styles/tokens.css": "./styles/tokens.css",
+            "./theme": "./dist/theme.js",
             "./package.json": "./package.json"
         },
         "access": "public"
     },
     "dependencies": {
+        "@rasm/color": "workspace:*",
         "@rasm/iconography": "workspace:*",
+        "@rasm/typography": "workspace:*",
         "@use-gesture/vanilla": "catalog:",
-        "lucide": "catalog:"
+        "lucide": "catalog:",
+        "motion-dom": "catalog:",
+        "postcss": "catalog:",
+        "postcss-custom-media": "catalog:",
+        "utopia-core": "catalog:"
     },
     "devDependencies": {
-        "@effect/platform-node": "catalog:",
-        "@rasm/color": "workspace:*",
-        "effect": "catalog:"
+        "effect": "catalog:",
+        "lightningcss": "catalog:",
+        "vite": "catalog:"
     },
     "peerDependencies": {
-        "effect": "catalog:peers"
+        "effect": "catalog:peers",
+        "vite": "catalog:peers"
+    },
+    "peerDependenciesMeta": {
+        "vite": {
+            "optional": true
+        }
     },
     "engines": {
         "node": ">=27.0.0-0"
-    },
-    "nx": {
-        "targets": {
-            "codegen": {
-                "command": "node styles/tokens.ts",
-                "options": {
-                    "cwd": "{projectRoot}"
-                },
-                "cache": true,
-                "inputs": [
-                    "{projectRoot}/styles/tokens.ts",
-                    "^production"
-                ],
-                "outputs": [
-                    "{projectRoot}/styles/tokens.css"
-                ],
-                "metadata": {
-                    "description": "Writes styles/tokens.css from ColorScheme.default.toCss({ layer: 'tokens' })"
-                }
-            }
-        }
     }
 }

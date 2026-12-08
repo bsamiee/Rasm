@@ -1,5 +1,5 @@
+import { ActionMenu } from '@rasm/web-ui/collection/action-menu';
 import { Icon } from '@rasm/web-ui/icon';
-import { ActionMenu } from '@rasm/web-ui/interaction/action-menu';
 import { Array, Function, Option, Record, Result, Schema, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { UiSchema } from 'effect/ui';

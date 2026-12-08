@@ -1,4 +1,4 @@
-import { ActionMenu } from '@rasm/web-ui/interaction/action-menu';
+import { ActionMenu } from '@rasm/web-ui/collection/action-menu';
 import { Match, Record, String, Struct } from 'effect';
 import type { View } from 'effect/ui';
 import type { Html } from 'effect/ui/html';

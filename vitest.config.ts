@@ -1,6 +1,7 @@
 import { globSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { pid } from 'node:process';
+import { pathToFileURL } from 'node:url';
 import { cloudflareTest } from '@cloudflare/vitest-plugin';
 import { readJsonFile } from '@nx/devkit';
 import { buildPackageJsonPatterns, buildPackageJsonWorkspacesMatcher, type PackageJson } from '@nx/devkit/internal';
@@ -72,6 +73,7 @@ export default defineConfig({
                                       ? [
                                             {
                                                 root,
+                                                plugins: globSync('theme.config.ts', { cwd }).map((config) => import(pathToFileURL(join(cwd, config)).href).then(({ default: theme }: { readonly default: { readonly plugin: () => Vite.Plugin } }) => theme.plugin())),
                                                 test: {
                                                     ...test,
                                                     name: hasNode ? `${name} browser` : name,

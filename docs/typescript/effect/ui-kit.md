@@ -34,7 +34,7 @@ Behavior primitives export namespaces from `effect/ui/kit` for building custom i
 | :-----: | :---------------- | :------------------------------------------------------------------------------------------ |
 |  [01]   | `Positioning`     | Floating element placement, anchor flip, shift, overflow detection, and `data-side`/`align` |
 |  [02]   | `Dismissal`       | Escape key, outside pointer press, and nested overlay stack dismissal coordination          |
-|  [03]   | `ListNavigation`  | Roving tabindex, roving focus, vertical/horizontal/grid arrow movement, Home/End navigation |
+|  [03]   | `ListNavigation`  | Roving tabindex, roving focus, vertical or horizontal arrow movement, Home/End navigation   |
 |  [04]   | `Typeahead`       | Buffered prefix matching over list items during rapid keystrokes                            |
 |  [05]   | `Swipe`           | Directional touch/pointer drag tracking and dismiss velocity thresholds for drawers/toasts  |
 |  [06]   | `VirtualKeyboard` | On-screen keyboard viewport occlusion tracking via Visual Viewport API                      |
@@ -62,8 +62,8 @@ Behavior primitives export namespaces from `effect/ui/kit` for building custom i
 ## [04]-[CSS_CONTRACT]
 
 Rasm styles `effect/ui/kit` exclusively with native CSS cascade layers, `@scope`, `oklch()`, `light-dark()`, and logical properties:
-- Declare `@layer reset, tokens, base, vendor, components, editor;` at application entry so `@rasm/web-ui` layers never beat component styles
-- Take semantic color tokens from `ColorScheme.toCss`, a `<color>` property per mode joined through `light-dark()`
+- `Theme.toCss` opens with `@layer reset, tokens, base, components, motion, app;`, and an application nests its own layers under `app`
+- Take every token from the site's `Theme`: colors from `ColorScheme.toCss` joined through `light-dark()`, space, type, motion, elevation, and stack levels from their rules
 - Target `effect/ui/kit` state via `[data-open]`, `[data-disabled]`, `[data-invalid]`, and `[popover]:popover-open` selectors
 - Animate enter and exit transitions with `[data-starting-style]`, `[data-ending-style]`, and `@starting-style`
 - Write physical layout rules with logical properties (`inline-size`, `block-size`, `margin-inline`, `inset-block`) enforced by Stylelint 18
@@ -71,18 +71,28 @@ Rasm styles `effect/ui/kit` exclusively with native CSS cascade layers, `@scope`
 
 ## [05]-[RASM_WEB_UI]
 
-`@rasm/web-ui` provides shared CSS tokens, icons, form validation, and interaction patterns (one export per module, zero 1-to-1 kit wrappers):
+`@rasm/web-ui` provides a theme derived from rules, an overlay layer host awaiting results, and compositions over kit parts (one export per module):
 
-| [INDEX] | [SUBPATH]                          | [EXPORT]                                                                                     |
-| :-----: | :--------------------------------- | :------------------------------------------------------------------------------------------- |
-|  [01]   | `./styles/reset.css`               | `@layer reset` baseline reset with logical box sizing                                        |
-|  [02]   | `./styles/tokens.css`              | `@layer tokens` palette `codegen` writes from `ColorScheme.default.toCss`                    |
-|  [03]   | `./styles/kit.css`                 | `@layer tokens` motion, radius, and spacing; `@layer base` `[data-*]` and `[popover]` styles |
-|  [04]   | `./icon`                           | `Icon` drawing a Lucide `IconNode` or an iconography `SpriteRef` as `h.svg(...)`             |
-|  [05]   | `./form`                           | `Form` (`lines`, `fieldErrors`, `rule`, `firstInvalid`, `summary`)                           |
-|  [06]   | `./interaction/confirm-dialog`     | `ConfirmDialog` over `AlertDialog` setting `initialFocus` on Cancel                          |
-|  [07]   | `./interaction/action-menu`        | `ActionMenu` stateful `Menu` trigger emitting typed pick events                              |
-|  [08]   | `./interaction/reorderable`        | `Reorderable` composing multi-select, bulk actions, `SortableList`, and Move menu            |
-|  [09]   | `./interaction/viewport`           | `Viewport` pan and zoom over `@use-gesture/vanilla` with keys on the focused surface         |
-|  [10]   | `./interaction/spatial-navigation` | `SpatialNavigation` moving roving focus by arrow key across rendered item geometry           |
-|  [11]   | `./interaction/modifier`           | `holdsModifier` testing an event for a held Alt, Control, or Meta key                        |
+| [INDEX] | [SUBPATH]                          | [EXPORT]                                                                                       |
+| :-----: | :--------------------------------- | :--------------------------------------------------------------------------------------------- |
+|  [01]   | `./theme`                          | `Theme` composing scheme, type scale, fonts, space, motion, elevation, stack levels, measure   |
+|  [02]   | `virtual:@rasm/web-ui/theme.css`   | Stylesheet `theme.plugin()` serves from `toCss`, imported from the site's browser entry        |
+|  [03]   | `./styles/reset.css`               | `@layer reset` baseline reset with logical box sizing                                          |
+|  [04]   | `./styles/base.css`                | `@layer base` `[data-*]`, `[popover]`, and overlay host styles reading theme tokens            |
+|  [05]   | `./overlay/host`                   | `Overlay` stacking kit dialogs, drawers, and popovers in the top layer, toasts through Toaster |
+|  [06]   | `./overlay/confirm-dialog`         | `ConfirmDialog` over `AlertDialog` setting `initialFocus` on Cancel                            |
+|  [07]   | `./collection/action-menu`         | `ActionMenu` stateful `Menu` trigger emitting typed pick events                                |
+|  [08]   | `./collection/reorderable`         | `Reorderable` composing multi-select, bulk actions, `SortableList`, and Move menu              |
+|  [09]   | `./icon`                           | `Icon` drawing a Lucide `IconNode` or an iconography `SpriteRef` as `h.svg(...)`               |
+|  [10]   | `./form`                           | `Form` (`lines`, `fieldErrors`, `rule`, `firstInvalid`, `summary`)                             |
+|  [11]   | `./interaction/viewport`           | `Viewport` pan and zoom over `@use-gesture/vanilla` with keys on the focused surface           |
+|  [12]   | `./interaction/spatial-navigation` | `SpatialNavigation` moving roving focus by arrow key across rendered item geometry             |
+|  [13]   | `./interaction/modifier`           | `holdsModifier` testing an event for a held Alt, Control, or Meta key                          |
+
+Theme and overlay rules:
+- `Theme` runs where the site's Vite config runs, as its engines (colorjs, HarfBuzz, ICU, motion springs) stay out of browser bundles
+- `theme.plugin()` prepends the theme's `@custom-media` rules to every stylesheet and lowers them through `postcss-custom-media`
+- Components read the theme through the cascade, a registered `<length>` or `<time>` token resolving through `getComputedStyle` where a script needs a number
+- `Overlay.open` awaits an `Option` of the result, `none` when the layer is dismissed; `Overlay.Confirm`, `Prompt`, and `Choose` are `Command.Service`s over it
+- Every overlay takes kit's manual popover with `inert`, so toasts stay live above a modal, which native `showModal` would make inert
+- `Overlay.page` mounts the host in a shadow root on a page Effect UI doesn't own

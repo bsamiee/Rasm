@@ -1,4 +1,4 @@
-import { ActionMenu } from '@rasm/web-ui/interaction/action-menu';
+import { ActionMenu } from '@rasm/web-ui/collection/action-menu';
 import { Array, ByteSize, Option, Record, Result, String, Struct } from 'effect';
 import { Mime } from 'effect/http';
 import type { Html } from 'effect/ui/html';

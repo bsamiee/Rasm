@@ -1,6 +1,6 @@
+import { ActionMenu } from '@rasm/web-ui/collection/action-menu';
 import { Icon } from '@rasm/web-ui/icon';
-import { ActionMenu } from '@rasm/web-ui/interaction/action-menu';
-import { ConfirmDialog } from '@rasm/web-ui/interaction/confirm-dialog';
+import { ConfirmDialog } from '@rasm/web-ui/overlay/confirm-dialog';
 import { Array, ByteSize, Option, Record } from 'effect';
 import type { Renderer } from 'effect/ui';
 import type { Html } from 'effect/ui/html';

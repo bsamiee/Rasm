@@ -1,4 +1,4 @@
-import { ConfirmDialog } from '@rasm/web-ui/interaction/confirm-dialog';
+import { ConfirmDialog } from '@rasm/web-ui/overlay/confirm-dialog';
 import { Array } from 'effect';
 import type { Html } from 'effect/ui/html';
 import { Button } from 'effect/ui/kit';

@@ -1,7 +1,7 @@
+import { ActionMenu } from '@rasm/web-ui/collection/action-menu';
+import { Reorderable } from '@rasm/web-ui/collection/reorderable';
 import { Icon } from '@rasm/web-ui/icon';
-import { ActionMenu } from '@rasm/web-ui/interaction/action-menu';
-import { ConfirmDialog } from '@rasm/web-ui/interaction/confirm-dialog';
-import { Reorderable } from '@rasm/web-ui/interaction/reorderable';
+import { ConfirmDialog } from '@rasm/web-ui/overlay/confirm-dialog';
 import { Array, Option, Schema } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import type { Renderer } from 'effect/ui';

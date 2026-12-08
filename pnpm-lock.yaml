@@ -537,6 +537,9 @@ catalogs:
     miniflare:
       specifier: 5.20261201.0-beta
       version: 5.20261201.0-beta
+    motion-dom:
+      specifier: 15.0.1
+      version: 15.0.1
     mupdf:
       specifier: 1.28.6
       version: 1.28.6
@@ -582,6 +585,9 @@ catalogs:
     postcss:
       specifier: 8.5.34
       version: 8.5.34
+    postcss-custom-media:
+      specifier: 12.0.4
+      version: 12.0.4
     printing-services:
       specifier: 1.6.0
       version: 1.6.0
@@ -2291,25 +2297,43 @@ importers:
 
   libs/typescript/web/ui:
     dependencies:
+      '@rasm/color':
+        specifier: workspace:*
+        version: link:../../graphics/color
       '@rasm/iconography':
         specifier: workspace:*
         version: link:../../graphics/iconography
+      '@rasm/typography':
+        specifier: workspace:*
+        version: link:../../graphics/typography
       '@use-gesture/vanilla':
         specifier: 'catalog:'
         version: 10.3.1
       lucide:
         specifier: 'catalog:'
         version: 1.88.0
-    devDependencies:
-      '@effect/platform-node':
+      motion-dom:
         specifier: 'catalog:'
-        version: 4.2.1(effect@4.2.1(patch_hash=a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2))(redis@6.3.1(@opentelemetry/api@1.10.0))
-      '@rasm/color':
-        specifier: workspace:*
-        version: link:../../graphics/color
+        version: 15.0.1
+      postcss:
+        specifier: 'catalog:'
+        version: 8.5.34
+      postcss-custom-media:
+        specifier: 'catalog:'
+        version: 12.0.4(postcss@8.5.34)
+      utopia-core:
+        specifier: 'catalog:'
+        version: 1.6.0
+    devDependencies:
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2)
+      lightningcss:
+        specifier: 'catalog:'
+        version: 1.33.0
+      vite:
+        specifier: 'catalog:'
+        version: 8.4.1(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2)
 
   plugins/claude/delegate:
     devDependencies:
@@ -3314,6 +3338,9 @@ importers:
       '@rasm/testing':
         specifier: workspace:*
         version: link:../../../tests/support/typescript
+      '@rasm/typography':
+        specifier: workspace:*
+        version: link:../../../libs/typescript/graphics/typography
       '@rasm/vite':
         specifier: workspace:*
         version: link:../../../libs/typescript/developer/vite
@@ -5837,6 +5864,13 @@ packages:
   '@cspotcode/source-map-support@0.8.1':
     resolution: {integrity: sha512-IchNf6dN4tHoMFIn/7OE8LWZ19Y6q/67Bmf6vnGREv8RSbBVb9LPJxEcnwrcwX6ixSvaiGoomAUvu4YSxXrVgw==}
     engines: {node: '>=12'}
+
+  '@csstools/cascade-layer-name-parser@3.0.3':
+    resolution: {integrity: sha512-9HiTRVY6yOywrAlBBlQ8KToKfwBlDmLNqTvh52BIe323BepJtFyWc+WQ4NnKWlTrvf3doP+EBOyAbnmFH/ay9Q==}
+    engines: {node: '>=20.19.0'}
+    peerDependencies:
+      '@csstools/css-parser-algorithms': ^4.0.3
+      '@csstools/css-tokenizer': ^4.0.3
 
   '@csstools/css-calc@3.4.4':
     resolution: {integrity: sha512-Jwo1Z8DUsZ8xVOLBdLMfhjJFvWD6pqaUTlBNQZ+qIB2i9g7yG8kd/UBJj2c9J9Twr+u87cjy9BjkmfvMbyOk3Q==}
@@ -10640,6 +10674,12 @@ packages:
   moo@0.5.3:
     resolution: {integrity: sha512-m2fmM2dDm7GZQsY7KK2cme8agi+AAljILjQnof7p1ZMDe6dQ4bdnSMx0cPppudoeNv5hEFQirN6u+O4fDE0IWA==}
 
+  motion-dom@15.0.1:
+    resolution: {integrity: sha512-0hO6D4NzfT7MJ685nEFcpQddbHFS64Xm2J1XDx1FEZw2C7mZYU9aF8mltz8l9manRl0bGEaYELP5/3WuCORK1A==}
+
+  motion-utils@15.0.0:
+    resolution: {integrity: sha512-n1UOgSR8ec3XouH9/QG9JCPYgnzzETEAYtbb1CzMHgm2n2hz+udAY30PzyecDOsSBd8Mh7ZdOq3VwyqQieAnFg==}
+
   mri@1.2.0:
     resolution: {integrity: sha512-tzzskb3bG8LvYGFF/mDTpq3jpI6Q9wc3LEmBaghu+DdCssd1FakN7Bc0hVNmEyGq1bq3RgfkCb3cmQLpNPOroA==}
     engines: {node: '>=4'}
@@ -10953,6 +10993,12 @@ packages:
   possible-typed-array-names@1.1.0:
     resolution: {integrity: sha512-/+5VFTchJDoVj3bhoqi6UeymcD00DAwb1nJwamzPvHEszJ4FpF6SNNbUbOS8yI56qHzdV8eK0qEfOSiodkTdxg==}
     engines: {node: '>= 0.4'}
+
+  postcss-custom-media@12.0.4:
+    resolution: {integrity: sha512-ycmk10nx6vzRmzpcZXKU471Fbhsq583yRHGg1cA5HTZBEJob0Su83jTpw3KkPzfJrSXSP/TiL6bgWUuE4797Cw==}
+    engines: {node: '>=20.19.0'}
+    peerDependencies:
+      postcss: ^8.4
 
   postcss-safe-parser@7.1.0:
     resolution: {integrity: sha512-1WzZxRLaAFwEh6Do+zyGpjWV3nGJNxxhuh7Ubu/q1ICImMgZJnLwhoaEpRbG4pJppp2Y1ncL9ffA2f+LhrefQg==}
@@ -13562,6 +13608,11 @@ snapshots:
   '@cspotcode/source-map-support@0.8.1':
     dependencies:
       '@jridgewell/trace-mapping': 0.3.9
+
+  '@csstools/cascade-layer-name-parser@3.0.3(@csstools/css-parser-algorithms@4.0.3(@csstools/css-tokenizer@4.0.3))(@csstools/css-tokenizer@4.0.3)':
+    dependencies:
+      '@csstools/css-parser-algorithms': 4.0.3(@csstools/css-tokenizer@4.0.3)
+      '@csstools/css-tokenizer': 4.0.3
 
   '@csstools/css-calc@3.4.4(@csstools/css-parser-algorithms@4.0.3(@csstools/css-tokenizer@4.0.3))(@csstools/css-tokenizer@4.0.3)':
     dependencies:
@@ -17878,6 +17929,12 @@ snapshots:
 
   moo@0.5.3: {}
 
+  motion-dom@15.0.1:
+    dependencies:
+      motion-utils: 15.0.0
+
+  motion-utils@15.0.0: {}
+
   mri@1.2.0: {}
 
   mrmime@2.0.1: {}
@@ -18307,6 +18364,14 @@ snapshots:
   pngjs@7.0.0: {}
 
   possible-typed-array-names@1.1.0: {}
+
+  postcss-custom-media@12.0.4(postcss@8.5.34):
+    dependencies:
+      '@csstools/cascade-layer-name-parser': 3.0.3(@csstools/css-parser-algorithms@4.0.3(@csstools/css-tokenizer@4.0.3))(@csstools/css-tokenizer@4.0.3)
+      '@csstools/css-parser-algorithms': 4.0.3(@csstools/css-tokenizer@4.0.3)
+      '@csstools/css-tokenizer': 4.0.3
+      '@csstools/media-query-list-parser': 5.0.3(@csstools/css-parser-algorithms@4.0.3(@csstools/css-tokenizer@4.0.3))(@csstools/css-tokenizer@4.0.3)
+      postcss: 8.5.34
 
   postcss-safe-parser@7.1.0(postcss@8.5.34):
     dependencies:

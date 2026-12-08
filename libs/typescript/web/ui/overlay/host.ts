@@ -1,0 +1,345 @@
+import { Array, Context, Deferred, Effect, flow, Layer, Number, Option, Predicate, Ref, Schema } from 'effect';
+import { Atom, AtomRegistry } from 'effect/reactivity';
+import { Command, type Component, UiAtom, UiSchema, Validation, type View } from 'effect/ui';
+import { BrowserHost, Html } from 'effect/ui/html';
+import { AlertDialog, Button, Dialog, Drawer, DrawerSwipeDirection, Popover, PopoverProps, ToastProvider, Toaster, ToasterRelay } from 'effect/ui/kit';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Requirements = AtomRegistry.AtomRegistry;
+
+type Spec<A, P, E> = {
+    readonly kind: (typeof Kind)['Type'];
+    readonly result: Schema.Codec<A, unknown>;
+    readonly content: Component.Mountable<P, E, Requirements>;
+    readonly props: P;
+    readonly settle: (event: E) => Option.Option<A>;
+};
+
+type Entry = Pick<Spec<unknown, unknown, unknown>, 'kind'> & {
+    readonly id: number;
+    readonly open: boolean;
+    readonly done: Deferred.Deferred<Option.Option<unknown>>;
+    readonly draw: (h: Html.H<(typeof Outcome)['Type']>) => View.Child<(typeof Outcome)['Type'], Requirements>;
+};
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const Labelled = { title: Schema.String, description: Schema.optionalKey(Schema.String) };
+
+const Kind = Schema.TaggedUnion({
+    Dialog: Labelled,
+    Alert: Labelled,
+    Drawer: { ...Labelled, edge: DrawerSwipeDirection },
+    Popover: { anchor: PopoverProps.fields.anchor.schema, side: PopoverProps.fields.side.schema, align: PopoverProps.fields.align.schema },
+});
+
+const Outcome = UiSchema.TaggedEnum({ Answered: { id: Schema.Int, value: Schema.Unknown }, Dismissed: { id: Schema.Int }, Closed: { id: Schema.Int } });
+
+const Alert = { body: Schema.optionalKey(Schema.String), accept: Schema.String, reject: Schema.String, destructive: Schema.optionalKey(Schema.Boolean) };
+
+const Field = { label: Schema.String, submit: Schema.String, reject: Schema.String, placeholder: Schema.optionalKey(Schema.String), initial: Schema.optionalKey(Schema.String) };
+
+const Check = {
+    required: Schema.optionalKey(Schema.String),
+    rules: Schema.declare((rule): rule is Validation.Rule<string> => Array.isArray(rule) && Predicate.isTupleOf(rule, 2) && Predicate.isFunction(rule[0])).pipe(Schema.Array, Schema.optionalKey),
+};
+
+const Listing = { items: Schema.NonEmptyArray(Schema.Struct({ label: Schema.String, description: Schema.optionalKey(Schema.String), disabled: Schema.optionalKey(Schema.Boolean) })) };
+
+const Entry = Validation.make({ value: {} });
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+class Settle extends Command.Service<Settle>()('@rasm/web-ui/overlay/host/Settle', { args: { outcome: Outcome } }) {}
+
+class Confirm extends Command.Service<Confirm>()('@rasm/web-ui/overlay/host/Confirm', { args: { title: Schema.String, ...Alert }, success: Schema.Boolean }) {
+    static readonly #Message = UiSchema.TaggedEnum({ Answered: { value: Confirm.success } });
+
+    static readonly #content = Html.component({
+        name: 'Confirm',
+        props: Schema.Struct(Alert),
+        model: Schema.Null,
+        message: Confirm.#Message,
+        events: Confirm.#Message,
+    }).make({
+        init: () => null,
+        update: ($, answer) => $.emit(answer),
+        view: (h) => {
+            const { accept, reject, destructive = false } = h.props;
+            return h.div
+                .attr('data-overlay-actions', '')
+                .children(
+                    Button(h, { element: h.button.attr('data-overlay-reject', '').attr('autofocus', destructive ? '' : undefined), onPress: Confirm.#Message.Answered({ value: false }) }).children(reject),
+                    Button(h, { element: h.button.attr('data-overlay-accept', '').attr('autofocus', destructive ? undefined : ''), onPress: Confirm.#Message.Answered({ value: true }) }).children(accept),
+                );
+        },
+    });
+
+    static readonly open = ({ title, ...alert }: Command.ArgsOf<{ readonly title: typeof Schema.String } & typeof Alert>) =>
+        Overlay.use((overlay) => overlay.open({ kind: Kind.cases.Alert.make({ title, ...(alert.body === undefined ? {} : { description: alert.body }) }), result: Confirm.success, content: Confirm.#content, props: alert, settle: answered })).pipe(Effect.map(Option.getOrElse(() => false)));
+}
+
+class Prompt extends Command.Service<Prompt>()('@rasm/web-ui/overlay/host/Prompt', { args: { title: Schema.String, ...Field, ...Check }, success: Schema.Option(Schema.String) }) {
+    static readonly #Message = UiSchema.TaggedEnum({ Edited: { value: Schema.String }, Submitted: {}, Answered: { value: Prompt.success } });
+
+    static readonly #content = Html.component({
+        name: 'Prompt',
+        props: Schema.Struct({ ...Field, validation: Schema.declare((held): held is typeof Entry => Predicate.hasProperty(held, 'validate')) }),
+        model: Entry.State,
+        message: Prompt.#Message,
+        events: Prompt.#Message.cases.Answered,
+    }).make({
+        init: ($) => $.props.validation.init({ value: $.props.initial ?? '' }),
+        update: ($, message) => {
+            const { validation } = $.props;
+            return Prompt.#Message.match(message, {
+                Edited: ({ value }) => validation.change($.model, 'value', value),
+                Submitted: () => {
+                    const tried = validation.submit($.model);
+                    return Option.match(validation.validate(tried).value, { onNone: () => tried, onSome: ({ value }) => $.emit(Prompt.#Message.Answered({ value: Option.some(value) })) });
+                },
+                Answered: (answer) => $.emit(answer),
+            });
+        },
+        view: (h, form) => {
+            const { label, submit, reject, placeholder, validation } = h.props;
+            const field = validation.validate(form).fields.value;
+            return h.form
+                .on('submit', () => Prompt.#Message.Submitted(), { preventDefault: true })
+                .children(
+                    h.label.children(
+                        label,
+                        h.input
+                            .attr('autofocus', '')
+                            .attr('placeholder', placeholder)
+                            .attr('aria-invalid', Predicate.isTagged(field, 'Invalid') ? 'true' : undefined)
+                            .value(field.value)
+                            .on('input', ({ value }) => Prompt.#Message.Edited({ value })),
+                    ),
+                    Predicate.isTagged(field, 'Invalid') ? h.ul.attr('role', 'alert').children(field.errors.map((error) => h.li.key(error).children(error))) : undefined,
+                    h.div.attr('data-overlay-actions', '').children(Button(h, { element: h.button.attr('type', 'button').attr('data-overlay-reject', ''), onPress: Prompt.#Message.Answered({ value: Option.none() }) }).children(reject), h.button.attr('type', 'submit').attr('data-overlay-accept', '').children(submit)),
+                );
+        },
+    });
+
+    static readonly open = ({ title, required, rules, ...field }: Command.ArgsOf<{ readonly title: typeof Schema.String } & typeof Field & typeof Check>) =>
+        Overlay.use((overlay) => overlay.open({ kind: Kind.cases.Dialog.make({ title }), result: Prompt.success, content: Prompt.#content, props: { ...field, validation: Validation.make({ value: { required, rules } }) }, settle: answered })).pipe(Effect.map(Option.flatten));
+}
+
+class Choose extends Command.Service<Choose>()('@rasm/web-ui/overlay/host/Choose', { args: { title: Schema.String, ...Listing }, success: Schema.Option(Schema.Int) }) {
+    static readonly #Message = UiSchema.TaggedEnum({ Answered: { value: Schema.Int } });
+
+    static readonly #content = Html.component({
+        name: 'Choose',
+        props: Schema.Struct(Listing),
+        model: Schema.Null,
+        message: Choose.#Message,
+        events: Choose.#Message,
+    }).make({
+        init: () => null,
+        update: ($, answer) => $.emit(answer),
+        view: (h) =>
+            h.ul
+                .attr('data-overlay-choices', '')
+                .children(
+                    h.props.items.map(({ label, description, disabled = false }, index) =>
+                        h.li
+                            .key(String(index))
+                            .children(
+                                Button(h, { element: h.button.attr('autofocus', index === 0 ? '' : undefined), props: { disabled }, onPress: Choose.#Message.Answered({ value: index }) }).children(label, description === undefined ? undefined : h.span.attr('data-overlay-choice-description', '').children(description)),
+                            ),
+                    ),
+                ),
+    });
+
+    static readonly open = ({ title, ...listing }: Command.ArgsOf<{ readonly title: typeof Schema.String } & typeof Listing>) => Overlay.use((overlay) => overlay.open({ kind: Kind.cases.Dialog.make({ title }), result: Schema.Int, content: Choose.#content, props: listing, settle: answered }));
+}
+
+class Overlay extends Context.Service<
+    Overlay,
+    {
+        readonly open: <A, P, E>(spec: Spec<A, P, E>) => Effect.Effect<Option.Option<A>>;
+        readonly settle: (outcome: (typeof Outcome)['Type']) => Effect.Effect<void>;
+    }
+>()('@rasm/web-ui/overlay/host/Overlay') {
+    // --- [SCHEMAS]
+
+    static readonly Kind = Kind;
+
+    static readonly Outcome = Outcome;
+
+    static readonly Settle = Settle;
+
+    static readonly Confirm = Confirm;
+
+    static readonly Prompt = Prompt;
+
+    static readonly Choose = Choose;
+
+    // --- [STATE]
+
+    static readonly stack = Atom.make<readonly Entry[]>([]).pipe(Atom.keepAlive);
+
+    static readonly shared = UiAtom.share(Overlay.stack, { name: 'Overlay' });
+
+    // --- [COMPOSITION]
+
+    static readonly Host = Html.component({
+        name: 'Overlay',
+        model: Schema.Null,
+        message: Outcome,
+        reads: { layers: Overlay.shared },
+    }).make({
+        init: () => null,
+        update: ($, outcome) => $.run(Settle.make({ outcome })),
+        view: (h) =>
+            ToastProvider(h, {
+                view: (toasts) =>
+                    h.div.attr('data-overlay', '').children(
+                        ToasterRelay(h, {}),
+                        toasts
+                            .viewport(h.div)
+                            .children(toasts.toasts.map((toast) => toasts.root({ element: h.div.key(toast.id), toast }).children(toasts.content({ element: h.div, toast }).children(toasts.title({ element: h.p, toast }).children(toast.title), toasts.description({ element: h.p, toast }).children(toast.description))))),
+                        h.reads.layers.map((entry) => Overlay.#surface(h, entry)),
+                    ),
+            }),
+    });
+
+    static readonly #surface = (h: Html.H<(typeof Outcome)['Type']>, { id, open, kind, draw }: Entry) => {
+        const key = String(id);
+        const close = { RequestedClose: () => Outcome.Dismissed({ id }), RequestedOpen: () => undefined, Settled: ({ open: shown }: { readonly open: boolean }) => (shown ? undefined : Outcome.Closed({ id })) };
+        const framed = (parts: { readonly title: Component.Headless.Parts<typeof Dialog>['title']; readonly description: Component.Headless.Parts<typeof Dialog>['description'] }, { title, description }: { readonly title: string; readonly description?: string | undefined }) => [
+            parts.title(h.h2).children(title),
+            description === undefined ? undefined : parts.description(h.p).children(description),
+            draw(h),
+        ];
+        const centered = (modal: typeof AlertDialog, labels: { readonly title: string; readonly description?: string | undefined }) =>
+            modal(h, {
+                key,
+                props: { open },
+                onEmit: close,
+                view: (dialog) => h.div.children(dialog.portal(h.div)?.children(dialog.backdrop(h.div.attr('data-overlay-backdrop', '')), dialog.viewport(h.div.attr('data-overlay-viewport', '')).children(dialog.popup(h.div.attr('data-overlay-popup', '')).children(framed(dialog, labels))))),
+            });
+        return Kind.match(kind, {
+            Dialog: (labels) => centered(Dialog, labels),
+            Alert: (labels) => centered(AlertDialog, labels),
+            Drawer: ({ edge, ...labels }) =>
+                Drawer(h, {
+                    key,
+                    props: { open, swipeDirection: edge },
+                    onEmit: { ...close, Snapped: () => undefined },
+                    view: (drawer) =>
+                        h.div.children(drawer.portal(h.div)?.children(drawer.backdrop(h.div.attr('data-overlay-backdrop', '')), drawer.viewport(h.div.attr('data-overlay-viewport', '')).children(drawer.popup(h.div.attr('data-overlay-popup', '')).children(drawer.content(h.div).children(framed(drawer, labels)))))),
+                }),
+            Popover: ({ anchor, side, align }) =>
+                Popover(h, {
+                    key,
+                    props: { open, anchor, side, align },
+                    onEmit: close,
+                    view: (popover) => h.div.children(popover.portal(h.div)?.children(popover.positioner(h.div).children(popover.popup(h.div.attr('data-overlay-popup', '')).children(draw(h))))),
+                }),
+        });
+    };
+
+    // --- [LAYERS]
+
+    static readonly #implement = <A, B>(open: (args: A) => Effect.Effect<B, never, Overlay>) => Effect.map(Effect.context<Overlay>(), (context) => flow(open, Effect.provideContext(context)));
+
+    static readonly layer = Layer.mergeAll(
+        Settle.toLayer(Overlay.#implement(({ outcome }: { readonly outcome: (typeof Outcome)['Type'] }) => Overlay.use((overlay) => overlay.settle(outcome)))),
+        Confirm.toLayer(Overlay.#implement(Confirm.open)),
+        Prompt.toLayer(Overlay.#implement(Prompt.open)),
+        Choose.toLayer(Overlay.#implement(Choose.open)),
+    ).pipe(
+        Layer.provideMerge(
+            Layer.effect(
+                Overlay,
+                Effect.gen(function* () {
+                    const registry = yield* AtomRegistry.AtomRegistry;
+                    const counter = yield* Ref.make(0);
+                    const complete = (id: number, outcome: Option.Option<unknown>) =>
+                        Array.findFirst(registry.get(Overlay.stack), (held) => held.id === id).pipe(
+                            Option.map(({ done }) => Deferred.succeed(done, outcome)),
+                            Effect.transposeOption,
+                            Effect.asVoid,
+                        );
+                    return Overlay.of({
+                        open: Effect.fnUntraced(function* <A, P, E>({ kind, result, content, props, settle }: Spec<A, P, E>) {
+                            const id = yield* Ref.getAndUpdate(counter, Number.increment);
+                            const done = yield* Deferred.make<Option.Option<unknown>>();
+                            const entry: Entry = {
+                                id,
+                                kind,
+                                open: true,
+                                done,
+                                draw: (h) =>
+                                    content(h, {
+                                        key: String(id),
+                                        props,
+                                        onEmit: (event) =>
+                                            settle(event).pipe(
+                                                Option.map((value) => Outcome.Answered({ id, value })),
+                                                Option.getOrUndefined,
+                                            ),
+                                    }),
+                            };
+                            yield* Effect.acquireRelease(
+                                Effect.sync(() => {
+                                    registry.update(Overlay.stack, Array.append(entry));
+                                }),
+                                () =>
+                                    Effect.sync(() => {
+                                        registry.update(
+                                            Overlay.stack,
+                                            Array.map((held) => (held.id === id ? { ...held, open: false } : held)),
+                                        );
+                                    }),
+                            );
+                            return yield* Deferred.await(done).pipe(Effect.flatMap(flow(Option.map(Schema.decodeUnknownEffect(result)), Effect.transposeOption)), Effect.orDie);
+                        }, Effect.scoped),
+                        settle: Outcome.match({
+                            Answered: ({ id, value }) => complete(id, Option.some(value)),
+                            Dismissed: ({ id }) => complete(id, Option.none()),
+                            Closed: ({ id }) =>
+                                Effect.sync(() => {
+                                    registry.update(
+                                        Overlay.stack,
+                                        Array.filter((held) => held.id !== id),
+                                    );
+                                }),
+                        }),
+                    });
+                }),
+            ),
+        ),
+        Layer.provideMerge(Toaster.layer),
+    );
+
+    static readonly page = ({ tag, mode, styles }: { readonly tag: `${string}-${string}`; readonly mode: ShadowRootMode; readonly styles: readonly string[] }) =>
+        Layer.mergeAll(
+            BrowserHost.defineElement(tag, Overlay.Host, { props: {}, shadow: { mode, styles } }),
+            Layer.effectDiscard(
+                Effect.acquireRelease(
+                    Effect.sync(() => {
+                        const element = document.createElement(tag);
+                        element.style.setProperty('all', 'initial', 'important');
+                        document.documentElement.append(element);
+                        return element;
+                    }),
+                    (element) =>
+                        Effect.sync(() => {
+                            element.remove();
+                        }),
+                ),
+            ),
+        );
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const answered = <A>({ value }: { readonly value: A }) => Option.some(value);
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { Overlay };

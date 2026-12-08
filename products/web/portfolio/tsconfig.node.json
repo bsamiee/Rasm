@@ -6,13 +6,22 @@
         "module": "preserve",
         "types": ["node"]
     },
-    "include": ["cloudflare.config.ts", "hosting.config.ts", "vite.config.ts"],
+    "include": ["cloudflare.config.ts", "hosting.config.ts", "theme.config.ts", "vite.config.ts"],
     "references": [
         {
             "path": "../../../libs/typescript/web/hosting/tsconfig.lib.json"
         },
         {
             "path": "../../../libs/typescript/web/media"
+        },
+        {
+            "path": "../../../libs/typescript/web/ui"
+        },
+        {
+            "path": "../../../libs/typescript/graphics/typography"
+        },
+        {
+            "path": "../../../libs/typescript/graphics/color"
         }
     ]
 }

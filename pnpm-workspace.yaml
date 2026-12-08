@@ -241,6 +241,7 @@ catalog:
     '@zag-js/splitter': 2.0.0-next.4
     cli-spinners: 3.4.0
     embla-carousel: 9.0.0-rc04
+    motion-dom: 15.0.1 # Spring generators and their CSS linear() easing, solved once when a theme builds
     outlay: 1.4.1 # Content-sized web grid tracks
 
     # --- [ICONS]
@@ -516,6 +517,7 @@ catalog:
     lightningcss: 1.33.0
     miniflare: 5.20261201.0-beta # Local Workers runtime the Vite plugin runs, its `CorePaths` naming each local service route
     postcss: 8.5.34
+    postcss-custom-media: 12.0.4 # Custom media lowered in every stylesheet Vite processes, from definitions one plugin prepends
     rolldown: 1.4.0
     tsdown: 0.23.8
     unplugin-macros: 0.23.4

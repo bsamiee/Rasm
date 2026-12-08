@@ -60,7 +60,7 @@ Runtime behavior:
 |  [08]   | `./cloudflare/worker` | `Worker.make` Worker handler over one isolate `Layer` graph; `Worker` is the invocation's `ExecutionContext`       |
 |  [09]   | `./cloudflare/kv`     | `WorkersKv.layer` provides `KeyValueStore` over a Workers KV namespace                                             |
 |  [10]   | `./vite/node`         | Vite Node server build plugin adding `'production'` resolve condition                                              |
-|  [11]   | `./vite/site-assets`  | Generates light/dark favicons and `theme-color` meta tags from `light-dark()` tokens                               |
+|  [11]   | `./vite/site-assets`  | Generates light/dark favicons and `theme-color` meta tags from the roles of a site's `ColorScheme`                 |
 
 Server entry contract:
 - Both `node/serve.ts` and `cloudflare/serve.ts` statically import `Renderer` from `#/html/renderer`

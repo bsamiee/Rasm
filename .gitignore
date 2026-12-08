@@ -28,7 +28,6 @@ dist/
 infra/sdks/
 libs/typescript/macos/darwin/sdk.ts
 libs/typescript/system/shell/usage/
-libs/typescript/web/ui/styles/tokens.css
 
 # --- [SNAPSHOTS]
 

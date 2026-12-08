@@ -1,6 +1,5 @@
 @import '@rasm/web-ui/styles/reset.css';
-@import '@rasm/web-ui/styles/tokens.css';
-@import '@rasm/web-ui/styles/kit.css';
+@import '@rasm/web-ui/styles/base.css';
 
 @layer tokens, base, vendor, components, editor;
 
@@ -8,7 +7,6 @@
 
 @layer tokens {
     :root {
-        --font-mono: ui-monospace, sfmono-regular, consolas, monospace;
         --index-gap: clamp(2rem, 4vi, 3.5rem);
         --index-width: clamp(11rem, 12vi, 18rem);
         --overlay-inset: 1rem;
@@ -116,7 +114,7 @@
     @media (prefers-reduced-motion: no-preference) {
         ::view-transition-group(active-media) {
             animation-duration: var(--transition-duration);
-            animation-timing-function: var(--ease-standard);
+            animation-timing-function: var(--ease-spatial);
         }
     }
 }
@@ -129,7 +127,7 @@
     }
 
     .eyebrow {
-        font-family: var(--font-mono);
+        font-family: var(--font-code);
         font-size: 0.75rem;
         font-variant-numeric: tabular-nums;
         line-height: 1.55;
@@ -503,7 +501,7 @@
         border-block-start: 1px solid var(--color-border);
 
         &::before {
-            font-family: var(--font-mono);
+            font-family: var(--font-code);
             font-variant-numeric: tabular-nums;
             color: var(--color-accent);
         }
@@ -1210,7 +1208,7 @@
             display: inline flex;
             flex-shrink: 0;
             gap: 0.375rem;
-            font-family: var(--font-mono);
+            font-family: var(--font-code);
             font-size: 0.75rem;
             font-variant-numeric: tabular-nums;
             line-height: 1rem;
@@ -1445,7 +1443,7 @@
             max-inline-size: 12rem;
             min-block-size: 2.75rem;
             padding-inline: 0.25rem;
-            font-family: var(--font-mono);
+            font-family: var(--font-code);
             font-size: 0.75rem;
             font-variant-numeric: tabular-nums;
             line-height: 1rem;
@@ -1523,9 +1521,7 @@
     }
 
     .viewer-surface {
-        @media (prefers-reduced-motion: no-preference) {
-            transition: transform var(--duration-fast) var(--ease-standard);
-        }
+        transition: transform var(--duration-spatial-1) var(--ease-spatial);
     }
 
     .viewer-media-frame {

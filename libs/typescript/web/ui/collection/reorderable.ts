@@ -3,8 +3,8 @@ import type { View } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
 import { Checkbox, SortableList, type SortableListAnnouncement, type SortableListProps } from 'effect/ui/kit';
 import { GripVertical } from 'lucide';
+import { ActionMenu } from '#/collection/action-menu';
 import { Icon } from '#/icon';
-import { ActionMenu } from '#/interaction/action-menu';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

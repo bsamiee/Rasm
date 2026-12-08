@@ -37,6 +37,9 @@
             "path": "../../../libs/typescript/developer/vite"
         },
         {
+            "path": "../../../libs/typescript/graphics/typography"
+        },
+        {
             "path": "../../../tests/support/typescript"
         },
         {

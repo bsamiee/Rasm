@@ -38,6 +38,7 @@
         "@rasm/iconography": "workspace:*",
         "@rasm/nx-vite": "workspace:*",
         "@rasm/testing": "workspace:*",
+        "@rasm/typography": "workspace:*",
         "@rasm/vite": "workspace:*",
         "@types/node": "catalog:",
         "@types/validator": "catalog:",

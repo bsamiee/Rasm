@@ -1,7 +1,7 @@
 import '#/editor/editor.css';
+import { Reorderable } from '@rasm/web-ui/collection/reorderable';
 import { Icon } from '@rasm/web-ui/icon';
-import { ConfirmDialog } from '@rasm/web-ui/interaction/confirm-dialog';
-import { Reorderable } from '@rasm/web-ui/interaction/reorderable';
+import { ConfirmDialog } from '@rasm/web-ui/overlay/confirm-dialog';
 import { Array, Effect, Match, Optic, Option, Predicate, Record, Schema, Stream, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { Command, Mount, type Renderer, UiSchema } from 'effect/ui';
