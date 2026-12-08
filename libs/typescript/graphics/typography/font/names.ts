@@ -61,17 +61,18 @@ class Names extends Data.Class<{ readonly strings: ReadonlyMap<number, string> }
         };
     }
     generated(variations: Record.ReadonlyRecord<string, number>) {
-        return Option.flatMap(this.prefix(), (prefix) => Option.map(Schema.encodeOption(Names.Generated)({ prefix, variations }), (name) => ({ prefix, name }))).pipe(
-            Option.match({
-                onNone: () => Effect.succeedNone,
-                onSome: ({ prefix, name }) =>
+        return Digest.Digest.use((digest) =>
+            Option.flatMap(this.prefix(), (prefix) => Option.map(Schema.encodeOption(Names.Generated)({ prefix, variations }), (name) => ({ prefix, name }))).pipe(
+                Option.map(({ prefix, name }) =>
                     name.length > POSTSCRIPT_LIMIT
-                        ? Digest.Digest.use((digest) => digest.digestHex(Digest.sha1, UTF8_ENCODER.encode(name))).pipe(
+                        ? digest.digestHex(Digest.sha1, UTF8_ENCODER.encode(name)).pipe(
                               Effect.map((hex) => `-${hex}...`),
-                              Effect.map((tail) => Option.some(`${prefix.slice(0, POSTSCRIPT_LIMIT - tail.length)}${tail}`)),
+                              Effect.map((tail) => `${prefix.slice(0, POSTSCRIPT_LIMIT - tail.length)}${tail}`),
                           )
-                        : Effect.succeedSome(name),
-            }),
+                        : Effect.succeed(name),
+                ),
+                Effect.transposeOption,
+            ),
         );
     }
 }
