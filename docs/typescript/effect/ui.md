@@ -122,4 +122,6 @@ DevTools configuration:
 - `./overlay` (`Overlay`): `open` stacks a modal, popover, or notification at a center, edge, or anchor and awaits its result
 - `./overlay` modals cover the screen, paint the scrim, guard keys outside them, and restore focus on close
 - `./widgets/*`: `Dialog`, `CommandPalette`, `Toaster`, `Form`, `List`, `Progress`, `AppShell`, and `KeyHints`
-- `./harness` (`TuiHarness`): native headless renderer with the package's layers, fixed depth, and frame and span capture
+- `./harness` (`TuiHarness`): `mount` runs the package's layers on OpenTUI's native test renderer with frame and span capture
+- `./harness` `play` runs them FFI-free on `TestHost` with `OpenTuiPlay` cursors over the root and `Overlay.Host`
+- `./harness` `press` takes `@opentui/keymap` key notation on both paths; `play` keys reach the test keymap first
