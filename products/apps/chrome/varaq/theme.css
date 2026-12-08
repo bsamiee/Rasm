@@ -18,26 +18,28 @@
 :host > [popover] {
     /* --- [SIZES] */
 
+    --edge: 16px;
     --card-inline: 196px;
     --gap: 14px;
     --pitch: calc(var(--card-inline) + var(--gap));
-    --card-block: 122.5px;
+    --card-block: calc(var(--card-inline) * 10 / 16);
     --pad: 20px;
     --tray-block: calc(var(--card-block) + 2 * var(--pad));
-    --bar-inline: min(660px, 100% - 32px);
+    --bar-inline: min(660px, 100% - 2 * var(--edge));
     --bar-block: 58px;
-    --top: max(16px, 38% - (var(--tray-block) + var(--gap) + var(--bar-block)) / 2);
+    --top: max(var(--edge), 38% - (var(--tray-block) + var(--gap) + var(--bar-block)) / 2);
     --bar-top: calc(var(--top) + var(--tray-block) + var(--gap));
 
     /* --- [STACK] */
 
+    --tiers: 3;
     --tilt: 66deg;
     --perspective: 640px;
     --lean: 22.36px;
     --size: 0.9;
     --depth: calc(var(--card-inline) / 2 * sin(var(--tilt)) / var(--perspective));
     --near: calc(var(--card-inline) / 2 * cos(var(--tilt)) / (1 - var(--depth)));
-    --stack: calc(var(--gap) + 2 * var(--near) / (1 + var(--depth)) * var(--size) + 2 * var(--lean));
+    --stack: calc(var(--gap) + 2 * var(--near) / (1 + var(--depth)) * var(--size) + (var(--tiers) - 1) * var(--lean));
 
     /* --- [MATERIAL] */
 

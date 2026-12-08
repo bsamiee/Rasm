@@ -58,9 +58,9 @@
 
     position: absolute;
     inset: 0;
-    z-index: calc(3 - abs(var(--tier)));
+    z-index: calc(var(--tiers) - abs(var(--tier)));
     box-sizing: border-box;
-    display: if(style(abs(var(--tier)) > 3): none; else: grid);
+    display: if(style(abs(var(--tier)) > var(--tiers)): none; else: grid);
     gap: 8px;
     place-content: center;
     justify-items: center;
@@ -77,7 +77,7 @@
     box-shadow: if(style(--tier: 0): none; else: 0 4px 16px var(--shadow));
     transform: if(style(--tier: 0): none; else: perspective(var(--perspective)) rotateY(calc(-1 * var(--flip) * sign(var(--tier)) * var(--tilt))));
     scale: var(--scale);
-    translate: calc(var(--flip) * ((var(--slot) - var(--tier) - (var(--flat) - 1) / 2) * var(--pitch) + sign(var(--tier)) * (var(--card-inline) / 2 + var(--stack) - (3 - abs(var(--tier))) * var(--lean) - var(--near) * var(--scale))));
+    translate: calc(var(--flip) * ((var(--slot) - var(--tier) - (var(--flat) - 1) / 2) * var(--pitch) + sign(var(--tier)) * (var(--card-inline) / 2 + var(--stack) - (var(--tiers) - abs(var(--tier))) * var(--lean) - var(--near) * var(--scale))));
     transition: if(media(prefers-reduced-motion: reduce): none; else: transform var(--move), scale var(--move), translate var(--move));
 
     &[aria-selected='true'] {
@@ -189,7 +189,7 @@
 
 .card:not(:first-child, :last-child)::after {
     justify-self: if(style(--tier < 0): start; else: end);
-    content: if(style(abs(var(--tier)) = 3): '+' counter(beyond) / ''; else: none);
+    content: if(style(abs(var(--tier)) = var(--tiers)): '+' counter(beyond) / ''; else: none);
     counter-set: beyond if(style(--tier < 0): calc(sibling-index() - 1); else: calc(var(--count) - sibling-index()));
 }
 
