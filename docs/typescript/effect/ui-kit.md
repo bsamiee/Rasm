@@ -73,23 +73,26 @@ Rasm styles `effect/ui/kit` exclusively with native CSS cascade layers, `@scope`
 
 `@rasm/web-ui` provides a theme derived from rules, an overlay layer host awaiting results, and compositions over kit parts (one export per module):
 
-| [INDEX] | [SUBPATH]                          | [EXPORT]                                                                                       |
-| :-----: | :--------------------------------- | :--------------------------------------------------------------------------------------------- |
-|  [01]   | `./theme`                          | `Theme` composing scheme, type scale, fonts, space, motion, elevation, stack levels, measure   |
-|  [02]   | `virtual:@rasm/web-ui/theme.css`   | Stylesheet `theme.plugin()` serves from `toCss`, imported from the site's browser entry        |
-|  [03]   | `./styles/reset.css`               | `@layer reset` baseline reset with logical box sizing                                          |
-|  [04]   | `./styles/base.css`                | `@layer base` `[data-*]`, `[popover]`, and overlay host styles reading theme tokens            |
-|  [05]   | `./overlay/host`                   | `Overlay` stacking kit dialogs, drawers, and popovers in the top layer, toasts through Toaster |
-|  [06]   | `./overlay/confirm-dialog`         | `ConfirmDialog` over `AlertDialog` setting `initialFocus` on Cancel                            |
-|  [07]   | `./collection/action-menu`         | `ActionMenu.of(item)` menu button over `Menu` emitting `Picked` with the item itself           |
-|  [08]   | `./collection/reorderable`         | `Reorderable.of` headless `SortableList` with selection, block moves, and `Messages` status    |
-|  [09]   | `./collection/listbox`             | `Listbox.of(item)` APG listbox over `ListNavigation` and `Typeahead` emitting `Activated`      |
-|  [10]   | `./styles/collection.css`          | `@layer components` menu, listbox, option, and sortable rules on kit part attributes           |
-|  [11]   | `./icon`                           | `Icon` drawing a Lucide `IconNode` or an iconography `SpriteRef` as `h.svg(...)`               |
-|  [12]   | `./form`                           | `Form` (`lines`, `fieldErrors`, `rule`, `firstInvalid`, `summary`)                             |
-|  [13]   | `./interaction/viewport`           | `Viewport` pan and zoom over `@use-gesture/vanilla` with keys on the focused surface           |
-|  [14]   | `./interaction/spatial-navigation` | `SpatialNavigation` moving roving focus by arrow key across rendered item geometry             |
-|  [15]   | `./interaction/modifier`           | `holdsModifier` testing an event for a held Alt, Control, or Meta key                          |
+| [INDEX] | [SUBPATH]                          | [EXPORT]                                                                                     |
+| :-----: | :--------------------------------- | :------------------------------------------------------------------------------------------- |
+|  [01]   | `./theme`                          | `Theme` composing scheme, type scale, fonts, space, motion, elevation, stack levels, measure |
+|  [02]   | `virtual:@rasm/web-ui/theme.css`   | Stylesheet `theme.plugin()` serves from `toCss`, imported from the site's browser entry      |
+|  [03]   | `./styles/reset.css`               | `@layer reset` baseline reset with logical box sizing                                        |
+|  [04]   | `./styles/base.css`                | `@layer base` `[data-*]`, `[popover]`, and toolbar styles reading theme tokens               |
+|  [05]   | `./styles/overlay.css`             | `@layer components` scrim, viewport, popup, actions, close, and tooltip on part slots        |
+|  [06]   | `./overlay/host`                   | `Overlay` stacking kit dialogs, drawers, and popovers in the top layer, toasts with a close  |
+|  [07]   | `./overlay/dialog`                 | `Dialog` a view owns: title, description, `body` slot, and a close labelled from `Messages`  |
+|  [08]   | `./overlay/popover`                | `Popover` with `trigger` and `body` slots, offset by the registered `--space-3xs`            |
+|  [09]   | `./overlay/tooltip`                | `Tooltip` over a button emitting `Pressed`, with `trigger` and `body` slots                  |
+|  [10]   | `./collection/action-menu`         | `ActionMenu.of(item)` menu button over `Menu` emitting `Picked` with the item itself         |
+|  [11]   | `./collection/reorderable`         | `Reorderable.of` headless `SortableList` with selection, block moves, and `Messages` status  |
+|  [12]   | `./collection/listbox`             | `Listbox.of(item)` APG listbox over `ListNavigation` and `Typeahead` emitting `Activated`    |
+|  [13]   | `./styles/collection.css`          | `@layer components` menu, listbox, option, and sortable rules on kit part attributes         |
+|  [14]   | `./icon`                           | `Icon` drawing a Lucide `IconNode` or an iconography `SpriteRef` as `h.svg(...)`             |
+|  [15]   | `./form`                           | `Form` (`lines`, `fieldErrors`, `rule`, `firstInvalid`, `summary`)                           |
+|  [16]   | `./interaction/viewport`           | `Viewport` pan and zoom over `@use-gesture/vanilla` with keys on the focused surface         |
+|  [17]   | `./interaction/spatial-navigation` | `SpatialNavigation` moving roving focus by arrow key across rendered item geometry           |
+|  [18]   | `./interaction/modifier`           | `holdsModifier` testing an event for a held Alt, Control, or Meta key                        |
 
 Theme and overlay rules:
 - `Theme` runs where the site's Vite config runs, as its engines (colorjs, HarfBuzz, ICU, motion springs) stay out of browser bundles
@@ -98,3 +101,4 @@ Theme and overlay rules:
 - `Overlay.open` awaits an `Option` of the result, `none` when the layer is dismissed; `Overlay.Confirm`, `Prompt`, and `Choose` are `Command.Service`s over it
 - Every overlay takes kit's manual popover with `inert`, so toasts stay live above a modal, which native `showModal` would make inert
 - `Overlay.page` mounts the host in a shadow root on a page Effect UI doesn't own
+- `Dialog`, `Popover`, and `Tooltip` take `open` as a prop and emit the kit's requests, for an overlay that belongs to its view rather than awaiting a result
