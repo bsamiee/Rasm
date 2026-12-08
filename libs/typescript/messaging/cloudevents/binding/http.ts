@@ -1,5 +1,5 @@
 import { EventSource } from '@rasm/http/event-source';
-import { Array, ByteSize, Effect, Function, Option, Predicate, type Record, Result, type Schedule, Schema, SchemaTransformation, Stream, String } from 'effect';
+import { Array, ByteSize, Effect, Filter, Function, Option, Predicate, type Record, Result, type Schedule, Schema, SchemaTransformation, Stream, String } from 'effect';
 import { Sse } from 'effect/encoding';
 import { Headers, HttpBody, HttpClient, type HttpClientError, HttpClientRequest, type HttpClientResponse, HttpIncomingMessage, HttpMethod, HttpRouter, HttpServerError, type HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { Host } from 'effect/net';
@@ -119,9 +119,9 @@ const HttpBinding = {
                 ),
                 Stream.pipeThroughChannel(Sse.encode<E | CloudEventError, unknown>()),
             ),
-        decode: <E, R>(chunks: Stream.Stream<string, E, R>, options?: Sse.DecodeOptions): Stream.Stream<CloudEvent, E | CloudEventError | Sse.SseError | Sse.Retry, R> =>
-            chunks.pipe(
-                Stream.pipeThroughChannel(Sse.decode<E, unknown>(options)),
+        decode: <E, R>(chunks: Stream.Stream<string, E, R>, options?: Sse.DecodeOptions): Stream.Stream<CloudEvent, E | CloudEventError | Sse.SseError, R> =>
+            EventSource.parse(chunks, options).pipe(
+                Stream.filterMap(Filter.tagged('Event')),
                 Stream.mapEffect((event) => Effect.fromResult(EventFormat.json.decode(event.data))),
             ),
         response: <E = never>(events: Stream.Stream<CloudEvent, E | Sse.Retry>): HttpServerResponse.HttpServerResponse => HttpServerResponse.stream(Stream.encodeText(HttpBinding.sse.encode(events)), { contentType: 'text/event-stream; charset=utf-8', headers: { 'cache-control': 'no-cache, no-transform' } }),

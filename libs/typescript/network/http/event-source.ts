@@ -6,6 +6,18 @@ import { MIMEType } from 'whatwg-mimetype';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const EventSource = {
+    parse: <E, R>(chunks: Stream.Stream<string, E, R>, options?: Sse.DecodeOptions): Stream.Stream<Sse.AnyEvent, E | Sse.SseError, R> =>
+        Stream.suspend(() => {
+            const parsed: Sse.AnyEvent[] = [];
+            const parser = Sse.makeParser((event) => {
+                parsed.push(event);
+            }, options);
+            return Stream.flatMap(chunks, (chunk) => {
+                const failure = parser.feed(chunk);
+                const fed = Stream.fromIterable(parsed.splice(0));
+                return failure === undefined ? fed : Stream.concat(fed, Stream.fail(failure));
+            });
+        }),
     stream: (request: HttpClientRequest.HttpClientRequest, schedule: Schedule.Schedule<unknown, HttpClientError.HttpClientError | Sse.SseError>, options?: Sse.DecodeOptions) =>
         Effect.gen(function* () {
             const [lastEventId, reconnection] = yield* Effect.all([Ref.make<string | undefined>(undefined), Ref.make(Option.none<Duration.Duration>())]);
@@ -18,10 +30,6 @@ const EventSource = {
                     Effect.flatMap(HttpClientResponse.filterStatus((status) => status === 200 || status === 204)),
                 );
                 const closed = (cause?: unknown) => new HttpClientError.HttpClientError({ reason: new HttpClientError.TransportError({ request: response.request, cause, description: 'event stream closed' }) });
-                const parsed: Sse.AnyEvent[] = [];
-                const parser = Sse.makeParser((event) => {
-                    parsed.push(event);
-                }, options);
                 return Match.value({
                     status: response.status,
                     eventStream: Option.fromNullishOr(response.headers['content-type']).pipe(
@@ -32,15 +40,7 @@ const EventSource = {
                     Match.when({ status: 204 }, () => Stream.empty),
                     Match.when({ eventStream: false }, () => Stream.fail(new HttpClientError.HttpClientError({ reason: new HttpClientError.DecodeError({ request: response.request, response, description: 'content type is not text/event-stream' }) }))),
                     Match.orElse(() =>
-                        response.stream.pipe(
-                            Stream.mapError(closed),
-                            Stream.concat(Stream.fail(closed())),
-                            Stream.decodeText,
-                            Stream.flatMap((chunk) => {
-                                const failure = parser.feed(chunk);
-                                const fed = Stream.fromIterable(parsed.splice(0));
-                                return failure === undefined ? fed : Stream.concat(fed, Stream.fail(failure));
-                            }),
+                        EventSource.parse(response.stream.pipe(Stream.mapError(closed), Stream.concat(Stream.fail(closed())), Stream.decodeText), options).pipe(
                             Stream.filterMapEffect((event) =>
                                 Sse.Retry.is(event)
                                     ? reconnection.pipe(Ref.set(Option.some(event.duration)), Effect.as(Result.failVoid))
