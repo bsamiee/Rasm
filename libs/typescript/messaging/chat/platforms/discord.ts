@@ -9,7 +9,7 @@ import { GatewayCloseCodes, InteractionCallbackTypes, InteractionTypes, make } f
 import { type ByteSize, Context, DateTime, Duration, Effect, Function, Layer, Option, type Redacted, Ref, Schedule, Schema } from 'effect';
 import { Chat, type ChatHandler, type ChatInteraction } from 'effect/chat';
 import type { Signature } from 'effect/crypto';
-import { HttpClient, HttpClientRequest, HttpClientResponse, HttpRouter, HttpServerResponse } from 'effect/http';
+import { HttpClient, type HttpClientError, type HttpClientRequest, HttpClientResponse, HttpRouter, HttpServerResponse } from 'effect/http';
 import type { Persistence } from 'effect/persistence';
 import type { ChatRuntimeError } from '#/errors';
 import { BackingStore } from '#/store';
@@ -33,17 +33,21 @@ const interactionEndpoint = Endpoint.make({
 
 const CaptureSlot = Context.Reference<Option.Option<Ref.Ref<Option.Option<Uint8Array>>>>('@rasm/chat/platforms/discord/CaptureSlot', { defaultValue: Option.none });
 
-const captureHttp = HttpClient.make((request) =>
-    CaptureSlot.pipe(
-        Effect.flatMap((slot) =>
-            Option.all({ ref: slot, body: Option.liftPredicate(request.body, (body) => body._tag === 'Uint8Array') }).pipe(
-                Option.map(({ ref, body }) => Ref.set(ref, Option.some(body.body))),
-                Effect.transposeOption,
+const captureHttp = HttpClient.makeWith(
+    (requests: Effect.Effect<HttpClientRequest.HttpClientRequest, HttpClientError.HttpClientError>) =>
+        Effect.flatMap(requests, (request) =>
+            CaptureSlot.pipe(
+                Effect.flatMap((slot) =>
+                    Option.all({ ref: slot, body: Option.liftPredicate(request.body, (body) => body._tag === 'Uint8Array') }).pipe(
+                        Option.map(({ ref, body }) => Ref.set(ref, Option.some(body.body))),
+                        Effect.transposeOption,
+                    ),
+                ),
+                Effect.as(HttpClientResponse.fromWeb(request, new Response(null, { status: 204 }))),
             ),
         ),
-        Effect.as(HttpClientResponse.fromWeb(request, new Response(null, { status: 204 }))),
-    ),
-).pipe(HttpClient.mapRequest(HttpClientRequest.prependUrl('https://discord.com/api/v10')));
+    Effect.succeed,
+);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
