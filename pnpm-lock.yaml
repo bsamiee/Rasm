@@ -2752,6 +2752,9 @@ importers:
 
   products/developer/nx/swift:
     dependencies:
+      '@rasm/darwin':
+        specifier: workspace:*
+        version: link:../../../../libs/typescript/macos/darwin
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/nx
