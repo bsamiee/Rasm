@@ -11,7 +11,7 @@ const format = new Format({ locales: 'en' });
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const confirm = (title: string, body = 'Source files stay in library. Published work changes on next publish') => ({ title, body, accept: title, reject: 'Keep', destructive: true });
-const literalOptions = <const T extends string>(literals: readonly T[]) => literals.map((id) => ({ id, label: String.capitalize(id) }));
+const literalOptions = <const T extends string>(literals: Array.NonEmptyReadonlyArray<T>) => Array.map(literals, (value) => ({ value, label: String.capitalize(value) }));
 const joinDetails = (parts: readonly (string | undefined)[]) => parts.filter(Predicate.isNotUndefined).join(' · ');
 const sheetLabel = ({ number, label }: Pick<typeof Asset.Sheet.Type, 'number' | 'label'>, total: number) => joinDetails([`Sheet ${number} of ${total}`, label]);
 const entryTitle = ({ title }: Entry) => title ?? 'Untitled entry';

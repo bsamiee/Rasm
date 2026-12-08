@@ -3,38 +3,6 @@
 /* --- [FIELDS] ----------------------------------------------------------------------- */
 
 @layer editor {
-    .popup-surface {
-        max-inline-size: min(30rem, 100vi - 2rem);
-        max-block-size: min(24rem, 60dvb);
-        padding: 0;
-        overflow: auto;
-        overscroll-behavior: contain;
-        outline: none;
-        background: var(--color-canvas);
-        border: 1px solid var(--color-control-border);
-        border-radius: 0;
-    }
-
-    .popup-item {
-        min-block-size: 2.75rem;
-        padding-block: 0.625rem;
-        padding-inline: 1rem;
-        overflow-wrap: anywhere;
-        cursor: pointer;
-        border-radius: 0;
-
-        &[data-highlighted],
-        &[data-focused] {
-            color: var(--color-canvas);
-            background: var(--color-foreground);
-        }
-
-        &[data-selected] {
-            text-decoration: underline;
-            text-underline-offset: 4px;
-        }
-    }
-
     @scope (.editor) to (.media-figure) {
         .editor-checkbox {
             display: flex;
@@ -64,13 +32,13 @@
             }
         }
 
-        :is(.field, .choice-select, .choice-radios, .slider) {
+        :is(.field, .slider) {
             min-inline-size: 0;
             font-size: 0.8125rem;
             color: var(--color-muted);
         }
 
-        :is(.field, .choice-select) {
+        .field {
             display: flex;
             flex-direction: column;
             gap: 0.4375rem;
@@ -88,8 +56,7 @@
         }
 
         .field-input,
-        .field-textarea,
-        .select-trigger {
+        .field-textarea {
             inline-size: 100%;
             min-block-size: 2.75rem;
             padding-block: 0.625rem;
@@ -135,29 +102,6 @@
             }
         }
 
-        .select-trigger {
-            display: flex;
-            gap: 0.5rem;
-            align-items: center;
-            justify-content: space-between;
-            text-align: start;
-        }
-
-        .select-value {
-            min-inline-size: 0;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            white-space: nowrap;
-
-            &[data-placeholder] {
-                color: var(--color-muted);
-            }
-        }
-
-        .select-icon {
-            flex-shrink: 0;
-        }
-
         .slider-track {
             position: relative;
             grid-column: 1 / -1;
@@ -187,39 +131,6 @@
 
             &[data-dragging] {
                 background: var(--color-accent);
-            }
-        }
-
-        .choice-radios {
-            display: flex;
-            flex-wrap: wrap;
-            gap: 0.4375rem 0.25rem;
-            align-items: center;
-
-            > .field-label {
-                inline-size: 100%;
-            }
-        }
-
-        .choice-radio {
-            display: grid;
-            place-items: center;
-            min-inline-size: 3.5rem;
-            min-block-size: 2.75rem;
-            padding-inline: 0.5rem;
-            font-size: 0.875rem;
-            line-height: 1.25rem;
-            color: var(--color-foreground);
-            overflow-wrap: anywhere;
-            cursor: pointer;
-            background: transparent;
-
-            &[data-checked],
-            &[aria-checked='true'] {
-                color: var(--color-accent);
-                text-decoration: underline;
-                text-underline-offset: 4px;
-                background: transparent;
             }
         }
 

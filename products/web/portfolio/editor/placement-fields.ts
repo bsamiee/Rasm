@@ -1,9 +1,9 @@
 import { ActionMenu } from '@rasm/web-ui/collection/action-menu';
-import { Array, Match, Record, String, Struct } from 'effect';
+import { Choice } from '@rasm/web-ui/form/choice';
+import { Array, Match, Option, Record, Schema, String, Struct } from 'effect';
 import type { View } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
 import { Button, Field, Input, Slider } from 'effect/ui/kit';
-import { Choice } from '#/editor/choice';
 import { Labels } from '#/media/labels';
 import { Asset } from '#/model/asset';
 import { Placement } from '#/model/placement';
@@ -11,11 +11,14 @@ import type { Composition } from '#/model/portfolio';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const imageRoles = Record.collect({ drawing: 'Drawing (full sheet)', photograph: 'Photograph' } satisfies Record.ReadonlyRecord<Extract<Composition['items'][number], { readonly kind: 'image' }>['role'], string>, (id, label) => ({ id, label }));
+const roles = [
+    { value: 'drawing', label: 'Drawing (full sheet)' },
+    { value: 'photograph', label: 'Photograph' },
+] as const satisfies Array.NonEmptyReadonlyArray<{ readonly value: Extract<Composition['items'][number], { readonly kind: 'image' }>['role']; readonly label: string }>;
 
 const framings = [
-    { id: 'contain', label: 'Fit whole image', framing: { mode: 'contain' } },
-    { id: 'cover', label: 'Crop to frame', framing: { mode: 'cover', x: 50, y: 50 } },
+    { value: 'contain', label: 'Fit whole image', framing: { mode: 'contain' } },
+    { value: 'cover', label: 'Crop to frame', framing: { mode: 'cover', x: 50, y: 50 } },
 ] as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -27,6 +30,10 @@ const present = <K extends 'caption' | 'alt' | 'description'>(key: K, input: str
 const SheetMenu = ActionMenu.of(Asset.Sheet);
 
 const PosterMenu = ActionMenu.of(Asset.cases.image);
+
+const RoleChoice = Choice.of(Schema.Literals(Array.map(roles, Struct.get('value'))));
+
+const FramingChoice = Choice.of(Schema.Literals(Array.map(framings, Struct.get('value'))));
 
 const PlacementFields = <Msg, R = never>(
     h: Html.H<Msg>,
@@ -70,14 +77,14 @@ const PlacementFields = <Msg, R = never>(
                         onEmit: { Picked: ({ value: page }) => onChange({ ...sheet, page }) },
                     }),
                 image: (image) => [
-                    Choice(h, {
+                    RoleChoice(h, {
                         key: `${prefix}-role`,
-                        props: { label: 'Image use', value: image.role, options: imageRoles },
+                        props: { label: 'Image use', value: image.role, options: roles },
                         onEmit: {
-                            Picked: ({ id }) =>
+                            Changed: (picked) =>
                                 onChange({
                                     ...Struct.pick(image, ['kind', 'asset', 'caption', 'alt', 'description']),
-                                    ...(id === 'photograph' ? { role: 'photograph' as const, framing: { mode: 'contain' as const } } : { role: 'drawing' as const }),
+                                    ...(picked.value === 'photograph' ? { role: picked.value, framing: { mode: 'contain' as const } } : { role: picked.value }),
                                 }),
                         },
                     }),
@@ -85,14 +92,15 @@ const PlacementFields = <Msg, R = never>(
                         Match.discriminatorsExhaustive('role')({
                             drawing: () => [],
                             photograph: ({ framing, ...photograph }) => [
-                                Choice(h, {
+                                FramingChoice(h, {
                                     key: `${prefix}-framing`,
-                                    props: { label: 'Framing', value: framing.mode, options: framings.map(({ id, label }) => ({ id, label })) },
+                                    props: { label: 'Framing', value: framing.mode, options: Array.map(framings, Struct.pick(['value', 'label'])) },
                                     onEmit: {
-                                        Picked: ({ id }) => {
-                                            const chosen = framings.find((item) => item.id === id);
-                                            return chosen === undefined ? undefined : onChange({ ...photograph, framing: chosen.framing });
-                                        },
+                                        Changed: (picked) =>
+                                            Array.findFirst(framings, (row) => row.value === picked.value).pipe(
+                                                Option.map((row) => onChange({ ...photograph, framing: row.framing })),
+                                                Option.getOrUndefined,
+                                            ),
                                     },
                                 }),
                                 ...(framing.mode === 'cover'

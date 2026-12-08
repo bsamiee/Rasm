@@ -15,6 +15,7 @@ const of = <A, I>(value: Schema.Codec<A, I>) => {
             description: Schema.optional(Schema.String),
             required: Schema.optional(Schema.Boolean),
             disabled: Schema.optional(Schema.Boolean),
+            control: Schema.optional(Schema.Literals(['radios', 'select'])),
             options: Schema.NonEmptyArray(Schema.Struct({ value, label: Schema.String, disabled: Schema.optional(Schema.Boolean) })),
             value: Schema.NullOr(value),
             errors: Schema.String.pipe(Schema.Array, Schema.optional),
@@ -26,41 +27,54 @@ const of = <A, I>(value: Schema.Codec<A, I>) => {
         init: () => null,
         update: ($, message) => $.emit(message),
         view: (h) => {
-            const { label, description, required, disabled, options, value: chosen, errors = [] } = h.props;
+            const { label, description, required, disabled, control = 'radios', options, value: chosen, errors = [] } = h.props;
             const keyed = options.map((option, index) => ({ ...option, key: `${index}` }));
             const byKey = Record.fromIterableWith(keyed, (option) => [option.key, option.value]);
+            const picked = Option.fromNullOr(chosen).pipe(
+                Option.flatMap((current) => Array.findFirst(keyed, (option) => equivalent(option.value, current))),
+                Option.map(({ key }) => key),
+            );
+            const changed = (key: string) =>
+                Record.get(byKey, key).pipe(
+                    Option.map((next) => ChoiceEvents.Changed({ value: next })),
+                    Option.getOrUndefined,
+                );
             return Field(h, {
                 props: { disabled, invalid: Array.isReadonlyArrayNonEmpty(errors) || undefined, described: description !== undefined, filled: chosen !== null },
-                view: (field) =>
-                    RadioGroup(h, {
-                        props: {
-                            value: Option.fromNullOr(chosen).pipe(
-                                Option.flatMap((current) => Array.findFirst(keyed, (option) => equivalent(option.value, current))),
-                                Option.map(({ key }) => key),
-                                Option.getOrNull,
-                            ),
-                            items: keyed.map((option) => ({ value: option.key, disabled: option.disabled })),
-                            disabled: field.disabled,
-                            required,
-                            invalid: field.invalid,
-                        },
-                        onEmit: {
-                            Picked: ({ value: picked }) =>
-                                Record.get(byKey, picked).pipe(
-                                    Option.map((next) => ChoiceEvents.Changed({ value: next })),
-                                    Option.getOrUndefined,
-                                ),
-                        },
-                        view: (group) =>
-                            field
-                                .root(h.div.attr('data-field', ''))
-                                .children(
-                                    field.legend(h.span.attr('data-field-label', '')).children(label),
-                                    description === undefined ? undefined : field.description(h.p.attr('data-field-description', '')).children(description),
-                                    field.error(h.div.attr('data-field-error', ''))?.children(errors.map((error) => h.p.key(error).children(error))),
-                                    group.root(field.group(h.div.attr('data-choice', ''))).children(keyed.map((option) => group.radio({ element: field.member(h.button.attr('data-choice-option', '')).key(option.key), value: option.key }).children(option.label))),
-                                ),
-                    }),
+                view: (field) => {
+                    const notes = [description === undefined ? undefined : field.description(h.p.attr('data-field-description', '')).children(description), field.error(h.div.attr('data-field-error', ''))?.children(errors.map((error) => h.p.key(error).children(error)))];
+                    return control === 'select'
+                        ? field.root(h.div.attr('data-field', '')).children(
+                              field.label(h.label.attr('data-field-label', '')).children(label),
+                              notes,
+                              field
+                                  .control(h.select.attr('data-field-control', ''))
+                                  .attr('required', required === true ? '' : undefined)
+                                  .value(Option.getOrElse(picked, () => ''))
+                                  .on('change', ({ value: key }) => changed(key))
+                                  .children(
+                                      Option.isNone(picked) ? h.option.key('unpicked').attrs({ value: '', disabled: '', hidden: '' }) : undefined,
+                                      keyed.map((option) =>
+                                          h.option
+                                              .key(option.key)
+                                              .attrs({ value: option.key, disabled: option.disabled === true ? '' : undefined })
+                                              .children(option.label),
+                                      ),
+                                  ),
+                          )
+                        : RadioGroup(h, {
+                              props: { value: Option.getOrNull(picked), items: keyed.map((option) => ({ value: option.key, disabled: option.disabled })), disabled: field.disabled, required, invalid: field.invalid },
+                              onEmit: { Picked: ({ value: key }) => changed(key) },
+                              view: (group) =>
+                                  field
+                                      .root(h.div.attr('data-field', ''))
+                                      .children(
+                                          field.legend(h.span.attr('data-field-label', '')).children(label),
+                                          notes,
+                                          group.root(field.group(h.div.attr('data-choice', ''))).children(keyed.map((option) => group.radio({ element: field.member(h.button.attr('data-choice-option', '')).key(option.key), value: option.key }).children(option.label))),
+                                      ),
+                          });
+                },
             });
         },
     });

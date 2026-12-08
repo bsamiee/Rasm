@@ -1,6 +1,7 @@
 import { ActionMenu } from '@rasm/web-ui/collection/action-menu';
 import { Reorderable } from '@rasm/web-ui/collection/reorderable';
 import { Icon } from '@rasm/web-ui/display/icon';
+import { Choice } from '@rasm/web-ui/form/choice';
 import type { Overlay } from '@rasm/web-ui/overlay/host';
 import { Array, Option, Schema, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
@@ -8,7 +9,6 @@ import type { Command, Renderer } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
 import { Button } from 'effect/ui/kit';
 import { ArrowDown, ArrowUp, Check, GripVertical } from 'lucide';
-import { Choice } from '#/editor/choice';
 import { PlacementFields } from '#/editor/placement-fields';
 import { CompositionGrid } from '#/media/composition-grid';
 import { Labels } from '#/media/labels';
@@ -25,6 +25,10 @@ const compositionRemoval = Labels.confirm('Remove composition');
 const CompositionList = Reorderable.of({ item: Schema.toType(Composition), key: Struct.get('id'), label: Labels.compositionLabel });
 
 const PairMenu = ActionMenu.of(Schema.toType(Composition));
+
+const ScaleChoice = Choice.of(Composition.Scale);
+
+const AlignmentChoice = Choice.of(Composition.Alignment);
 
 const Compositions = <Msg>(
     h: Html.H<Msg>,
@@ -123,19 +127,15 @@ const Compositions = <Msg>(
                         .children(
                             CompositionGrid(h, { active: true, composition: current, presentation: 'preview', renderMedia: true }),
                             h.div.class('field-pair').children(
-                                Choice(h, {
+                                ScaleChoice(h, {
                                     key: `scale-${current.id}`,
                                     props: { label: 'Scale', value: current.scale, options: Labels.literalOptions(Composition.Scale.literals) },
-                                    onEmit: {
-                                        Picked: ({ id }) => (Schema.is(Composition.Scale)(id) ? replaceItem(current.id, { ...current, scale: id }) : undefined),
-                                    },
+                                    onEmit: { Changed: ({ value }) => replaceItem(current.id, { ...current, scale: value }) },
                                 }),
-                                Choice(h, {
+                                AlignmentChoice(h, {
                                     key: `align-${current.id}`,
                                     props: { label: 'Alignment', value: current.align, options: Labels.literalOptions(Composition.Alignment.literals) },
-                                    onEmit: {
-                                        Picked: ({ id }) => (Schema.is(Composition.Alignment)(id) ? replaceItem(current.id, { ...current, align: id }) : undefined),
-                                    },
+                                    onEmit: { Changed: ({ value }) => replaceItem(current.id, { ...current, align: value }) },
                                 }),
                             ),
                             fields('first', first, (next) => (second === undefined ? [next] : [next, second])),

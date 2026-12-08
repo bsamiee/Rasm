@@ -1,9 +1,9 @@
 import { ActionMenu } from '@rasm/web-ui/collection/action-menu';
+import { Choice } from '@rasm/web-ui/form/choice';
 import { Array, ByteSize, Option, Record, Result, Schema, String, Struct } from 'effect';
 import { Mime } from 'effect/http';
 import type { Html } from 'effect/ui/html';
 import { Button, FileDrop, type FileDropRejectReason, Progress } from 'effect/ui/kit';
-import { Choice } from '#/editor/choice';
 import { EditorState } from '#/editor/state';
 import { Labels } from '#/media/labels';
 import { Asset } from '#/model/asset';
@@ -29,6 +29,8 @@ const UploadMenu = ActionMenu.of(EditorState.UploadItem);
 
 const SheetsMenu = ActionMenu.of(Schema.Struct({ entry: Entry.fields.id, asset: Asset.Id }));
 
+const DestinationChoice = Choice.of(EditorState.UploadDestination);
+
 const Uploads = <Msg>(
     h: Html.H<Msg>,
     options: {
@@ -51,15 +53,13 @@ const Uploads = <Msg>(
     },
 ) => {
     const { assets, entries, destination, files, notices, selectedId, onDestination, onSelectFile, onFileDestination, onPicked, onRejected, onStartAll, onRetry, onRemove, onClearDone, onPlace } = options;
-    const targets = [
-        { target: { _tag: 'Library' as const }, label: 'Library' },
-        { target: { _tag: 'Hero' as const }, label: 'Hero (one file)' },
-        ...entries.map((entry) => ({
-            target: { _tag: 'Entry' as const, id: entry.id },
-            label: Labels.joinDetails([Labels.entryTitle(entry), String.capitalize(entry.kind)]),
-        })),
-    ].map((option) => ({ ...option, id: EditorState.destinationKey(option.target) }));
-    const byId = Record.fromIterableWith(targets, (option) => [option.id, option]);
+    const targets = Array.make(
+        { value: EditorState.UploadDestination.cases.Library.make({}), label: 'Library' },
+        { value: EditorState.UploadDestination.cases.Hero.make({}), label: 'Hero (one file)' },
+        ...entries.map((entry) => ({ value: EditorState.UploadDestination.cases.Entry.make({ id: entry.id }), label: Labels.joinDetails([Labels.entryTitle(entry), String.capitalize(entry.kind)]) })),
+    );
+    const control = targets.length > 3 ? 'select' : 'radios';
+    const byId = Record.fromIterableWith(targets, (option) => [EditorState.destinationKey(option.value), option]);
     const labelOf = (target: typeof EditorState.UploadDestination.Type) => Option.match(Record.get(byId, EditorState.destinationKey(target)), { onNone: () => 'Removed entry', onSome: Struct.get('label') });
     const queuedCount = files.filter(({ status }) => EditorState.UploadStatus.guards.Queued(status)).length;
     const documents = Array.filterMap(files, ({ status, destination: target }) => {
@@ -69,20 +69,10 @@ const Uploads = <Msg>(
     });
     const selectedFile = selectedId === null ? undefined : files.find((item) => item.id === selectedId);
     return [
-        Choice(h, {
+        DestinationChoice(h, {
             key: 'upload-destination',
-            props: {
-                label: 'Destination for new files',
-                value: EditorState.destinationKey(destination),
-                options: targets.map(({ id, label }) => ({ id, label })),
-            },
-            onEmit: {
-                Picked: ({ id }) =>
-                    Record.get(byId, id).pipe(
-                        Option.map(({ target }) => onDestination(target)),
-                        Option.getOrUndefined,
-                    ),
-            },
+            props: { label: 'Destination for new files', control, value: destination, options: targets },
+            onEmit: { Changed: ({ value }) => onDestination(value) },
         }),
         Array.isReadonlyArrayNonEmpty(files) &&
             UploadMenu(h, {
@@ -95,24 +85,15 @@ const Uploads = <Msg>(
             : h.div(
                   h.p.class('file-name', 'hint').children(selectedFile.file.name),
                   EditorState.UploadStatus.guards.Queued(selectedFile.status)
-                      ? Choice(h, {
+                      ? DestinationChoice(h, {
                             key: `dest-${selectedFile.id}`,
                             props: {
                                 label: 'File destination',
-                                value: EditorState.destinationKey(selectedFile.destination),
-                                options: targets.map(({ id, label, target }) => ({
-                                    id,
-                                    label,
-                                    disabled: target._tag === 'Hero' && selectedFile.destination._tag !== 'Hero' && EditorState.isPendingHero(files, selectedFile.id),
-                                })),
+                                control,
+                                value: selectedFile.destination,
+                                options: Array.map(targets, (option) => ({ ...option, disabled: option.value._tag === 'Hero' && selectedFile.destination._tag !== 'Hero' && EditorState.isPendingHero(files, selectedFile.id) })),
                             },
-                            onEmit: {
-                                Picked: ({ id }) =>
-                                    Record.get(byId, id).pipe(
-                                        Option.map(({ target }) => onFileDestination(selectedFile.id, target)),
-                                        Option.getOrUndefined,
-                                    ),
-                            },
+                            onEmit: { Changed: ({ value }) => onFileDestination(selectedFile.id, value) },
                         })
                       : h.p.class('hint').children(Labels.joinDetails(['Destination', labelOf(selectedFile.destination), EditorState.UploadStatus.guards.Done(selectedFile.status) ? 'Uploaded' : 'Locked after processing starts'])),
               ),

@@ -1,12 +1,12 @@
 import { Reorderable } from '@rasm/web-ui/collection/reorderable';
 import { Icon } from '@rasm/web-ui/display/icon';
+import { Choice } from '@rasm/web-ui/form/choice';
 import type { Overlay } from '@rasm/web-ui/overlay/host';
 import { Schema, String, Struct } from 'effect';
 import type { Command, Renderer } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
 import { Button, Field, Input } from 'effect/ui/kit';
 import { ArrowDown, ArrowUp, Check, GripVertical } from 'lucide';
-import { Choice } from '#/editor/choice';
 import type { EditorState } from '#/editor/state';
 import { Labels } from '#/media/labels';
 import { Entry } from '#/model/portfolio';
@@ -18,6 +18,8 @@ const entryRemoval = Labels.confirm('Remove entry');
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const EntryList = Reorderable.of({ item: Schema.toType(Entry), key: Struct.get('id'), label: Labels.entryTitle });
+
+const KindChoice = Choice.of(Entry.fields.kind);
 
 const List = <Msg>(
     h: Html.H<Msg>,
@@ -110,10 +112,10 @@ const Fields = <Msg>(
             h.div(
                 h.div.class('field-pair').children(
                     textField('title', 'Title', titleRef),
-                    Choice(h, {
+                    KindChoice(h, {
                         key: `entry-${entry.id}-kind`,
                         props: { label: 'Entry type', value: entry.kind, options: Labels.literalOptions(Entry.fields.kind.literals) },
-                        onEmit: { Picked: ({ id }) => (Schema.is(Entry.fields.kind)(id) ? onKind(id) : undefined) },
+                        onEmit: { Changed: ({ value }) => onKind(value) },
                     }),
                 ),
                 h.div.class('entry-fields').children(

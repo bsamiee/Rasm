@@ -40,6 +40,39 @@
             field-sizing: content;
             resize: block;
         }
+
+        &:is(select) {
+            &,
+            &::picker(select) {
+                appearance: base-select;
+            }
+
+            &::picker(select) {
+                padding: var(--space-3xs);
+                color: var(--color-foreground);
+                background: var(--color-elevated);
+                border: 1px solid var(--color-border);
+                border-radius: var(--radius);
+                box-shadow: var(--shadow-2);
+            }
+
+            option {
+                padding-block: var(--space-2xs);
+                padding-inline: var(--space-xs);
+                border-radius: max(0px, var(--radius) - var(--space-3xs));
+                transition: background var(--duration-effects-1) var(--ease-effects);
+
+                &:focus-visible {
+                    background: var(--color-highlight);
+                }
+
+                @media (hover: hover) {
+                    &:hover {
+                        background: var(--color-highlight);
+                    }
+                }
+            }
+        }
     }
 }
 
