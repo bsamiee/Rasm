@@ -1,5 +1,4 @@
 import { Array, Data, Match, Number, Option, Order, pipe, Struct } from 'effect';
-import { StyleTag } from 'harfbuzzjs/constants';
 import { CodePointSetData } from 'icu';
 import { Face } from '#/font/face';
 import { Variations } from '#/font/variations';
@@ -84,7 +83,7 @@ class FontStack extends Data.Class<{ readonly families: Array.NonEmptyReadonlyAr
                         Struct.pick(['min', 'max']),
                     );
                 const lean = -face.metrics.italicAngle;
-                const italic = face.font.style(StyleTag.ITALIC) > 0 || lean > 0;
+                const italic = face.italic > 0 || lean > 0;
                 return {
                     face,
                     width: Option.getOrElse(axis(Variations.registered.width), () => ({ min: face.width, max: face.width })),
