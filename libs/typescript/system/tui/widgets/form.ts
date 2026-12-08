@@ -14,7 +14,7 @@ type Field = {
     readonly label: string;
     readonly placeholder?: string | undefined;
     readonly required?: string | ((values: Record.ReadonlyRecord<string, string>) => string | false) | undefined;
-    readonly rules?: ReadonlyArray<Validation.Rule<string, Record.ReadonlyRecord<string, string>>> | undefined;
+    readonly rules?: readonly Validation.Rule<string, Record.ReadonlyRecord<string, string>>[] | undefined;
     readonly schema?: Schema.Codec<unknown, string> | undefined;
     readonly secret?: true | undefined;
 };
@@ -26,11 +26,6 @@ type Concealed<F> = F extends { readonly secret: true } ? Schema.RedactedFromVal
 interface Column extends Struct.Lambda {
     (field: Field): Schema.Constraint;
     readonly '~lambda.out': this['~lambda.in'] extends { readonly required: string } ? Concealed<this['~lambda.in']> : Schema.OptionFromOptionalKey<Concealed<this['~lambda.in']>>;
-}
-
-interface Blank extends Struct.Lambda {
-    (field: Field): Schema.optionalKey<Schema.String>;
-    readonly '~lambda.out': Schema.optionalKey<Schema.String>;
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -50,7 +45,7 @@ const column = Struct.lambda<Column>(({ required, secret, schema = Schema.String
     return Predicate.isString(required) ? text : Schema.OptionFromOptionalKey(text);
 });
 
-const blank = Struct.lambda<Blank>(() => Schema.optionalKey(Schema.String));
+const blank = Struct.lambda<Struct.Lambda & { (field: Field): Schema.optionalKey<Schema.String>; readonly '~lambda.out': Schema.optionalKey<Schema.String> }>(() => Schema.optionalKey(Schema.String));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -62,7 +57,7 @@ const make = <const F extends Record.ReadonlyRecord<string, Field>>(fields: F, o
     const validated = (form: (typeof validation.State)['Type']) =>
         validation.validate(
             form,
-            Record.intersection(form.values, fields, (text, { schema = Schema.String }) => Schema.decodeUnknownResult(schema)(text).pipe(Result.match({ onSuccess: () => [], onFailure: ({ issue }) => Array.map(issues(issue).issues, ({ message }) => message) }), AsyncResult.success)),
+            Record.intersection(form.values, fields, (text, { schema = Schema.String }) => Schema.decodeResult(schema)(text).pipe(Result.match({ onSuccess: () => [], onFailure: ({ issue }) => Array.map(issues(issue).issues, ({ message }) => message) }), AsyncResult.success)),
         );
     return OpenTui.component({
         name: 'Form',
