@@ -36,6 +36,7 @@ const WebExtension = {
             );
         },
     }),
+    favicon: (pageUrl: string, size: number): string => browser.runtime.getURL(`/_favicon/?${new URLSearchParams({ pageUrl, size: `${size}` }).toString()}`),
     forwardZoom: ({ tabId, newZoomFactor }: chrome.tabs.OnZoomChangeInfo): void => {
         Effect.promise(() => browser.tabs.sendMessage(tabId, { pageZoom: newZoomFactor })).pipe(Effect.ignoreCause, Effect.runFork);
     },

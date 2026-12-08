@@ -38,7 +38,7 @@ const { cards, rest, query, counter, caption, template } = Effect.runSync(
 
 const hostname = ({ url = '' }: chrome.tabs.Tab): string => URL.parse(url)?.hostname ?? '';
 
-const favicon = ({ url = '' }: chrome.tabs.Tab): string => Object.assign(new URL(browser.runtime.getURL('_favicon/')), { search: new URLSearchParams({ pageUrl: url, size: '64' }).toString() }).href;
+const favicon = ({ url = '' }: chrome.tabs.Tab): string => WebExtension.favicon(url, 64);
 
 const write = (root: ParentNode, written: Readonly<Record<string, object>>): void => {
     Record.toEntries(written).forEach(([selector, properties]) => {
