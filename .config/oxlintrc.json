@@ -57,7 +57,7 @@
         "no-empty-pattern": ["error", { "allowObjectPatternsAsParameters": true }], // Vitest and Playwright read a fixture's dependencies from its first parameter, an empty object pattern where it takes none
         "no-lonely-if": "off", // `rasm/no-imperative` owns the `else` holding the `if`
         "no-loop-func": "off", // `rasm/no-imperative` owns the loop
-        "no-param-reassign": ["error", { "props": true }],
+        "no-param-reassign": ["error", { "props": true, "ignorePropertyModificationsFor": ["node"] }], // A mount body owns its host `node`, whose state some members take through their property alone (`HTMLMediaElement.muted` honors no attribute set after parsing)
         "no-redeclare": "off", // Flags value and type pairs of one name, `tsc` reports redeclarations
         "no-template-curly-in-string": "off", // Flags shell parameter expansions written as the string they are
         "no-restricted-globals": [
