@@ -1,7 +1,7 @@
 {
     "name": "@rasm/vite",
     "version": "0.1.0",
-    "description": "Vite builds of Chrome extensions and Node single executables, emitting source files as assets, failing on Rolldown warnings that break output, and signaling Nx once a server listens",
+    "description": "Vite builds of Chrome extensions and Node single executables, emitting source files as assets, and failing on Rolldown warnings that break output",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -21,7 +21,6 @@
         "./checks": "./checks.ts",
         "./chrome-extension": "./chrome-extension.ts",
         "./emit-files": "./emit-files.ts",
-        "./ready-signal": "./ready-signal.ts",
         "./single-executable": "./single-executable.ts",
         "./package.json": "./package.json"
     },
@@ -33,7 +32,6 @@
             "./checks": "./dist/checks.js",
             "./chrome-extension": "./dist/chrome-extension.js",
             "./emit-files": "./dist/emit-files.js",
-            "./ready-signal": "./dist/ready-signal.js",
             "./single-executable": "./dist/single-executable.js",
             "./package.json": "./package.json"
         },
@@ -41,7 +39,6 @@
     },
     "devDependencies": {
         "@effect/platform-node": "catalog:",
-        "@nx/devkit": "catalog:",
         "@rasm/iconography": "workspace:*",
         "@rasm/process": "workspace:*",
         "@types/node": "catalog:",
@@ -50,7 +47,6 @@
     },
     "peerDependencies": {
         "@effect/platform-node": "catalog:peers",
-        "@nx/devkit": "catalog:peers",
         "@rasm/iconography": "workspace:^",
         "@rasm/process": "workspace:^",
         "effect": "catalog:peers",
@@ -58,9 +54,6 @@
     },
     "peerDependenciesMeta": {
         "@effect/platform-node": {
-            "optional": true
-        },
-        "@nx/devkit": {
             "optional": true
         },
         "@rasm/iconography": {

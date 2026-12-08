@@ -38,6 +38,7 @@
         "@effect/vitest": "catalog:",
         "@rasm/color": "workspace:*",
         "@rasm/iconography": "workspace:*",
+        "@rasm/nx-vite": "workspace:*",
         "@rasm/testing": "workspace:*",
         "@rasm/vite": "workspace:*",
         "@types/node": "catalog:",

@@ -1,7 +1,7 @@
 {
     "name": "@rasm/nx-vite",
     "version": "0.1.0",
-    "description": "Nx plugin inferring Vite builds, and development and preview servers for configs serving an app",
+    "description": "Nx plugin inferring Vite builds, and development and preview servers for configs serving an app, and a Vite plugin signaling Nx once a server listens",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -19,6 +19,7 @@
     },
     "exports": {
         ".": "./plugin.ts",
+        "./ready-signal": "./ready-signal.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -27,6 +28,7 @@
         },
         "exports": {
             ".": "./dist/plugin.js",
+            "./ready-signal": "./dist/ready-signal.js",
             "./package.json": "./package.json"
         },
         "access": "public"

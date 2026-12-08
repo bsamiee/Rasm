@@ -4,6 +4,7 @@ import { dirname, join, resolve } from 'node:path';
 import process from 'node:process';
 import { Array, Cause, Effect, MutableRef, Predicate, Record, Schema, Struct } from 'effect';
 import type { InlineConfig, Plugin, resolveConfig, resolveEnvPrefix } from 'vite';
+import { readySignal } from '#/ready-signal';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -63,7 +64,8 @@ const handle = Effect.fnUntraced(function* ({ entry, outDir, command }: { readon
     const library = config.build.lib !== false;
     const page = join(config.root, 'index.html');
     const paged = existsSync(page);
-    const signals = config.plugins.some(({ name }) => name === 'nx-ready-signal');
+    const signal = readySignal();
+    const signals = config.plugins.some(({ name }) => name === signal.name);
     const reached = edges();
     const emitted = yield* Effect.forEach(Array.dedupe(reached.filter(([, specifier]) => specifier === '@cloudflare/build-output-utils').map(([url]) => url)), (url) => Effect.tryPromise({ try: (): Promise<unknown> => import(url), catch: (cause) => new Cause.UnknownError(cause, `Failed to import ${url}`) }), {
         concurrency: 'unbounded',
