@@ -49,9 +49,9 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
     readonly #bidi = new Map<Direction | undefined, BidiInfo>();
     readonly #rewrites = new Map<number, ReturnType<TextStyle['formatDigits']>>();
     readonly #visuals = new Map<BidiInfo, { readonly order: readonly number[]; readonly position: ReadonlyMap<number, number>; readonly nearest: Record<'left' | 'right', readonly Option.Option<OwnedAt>[]> }>();
-    readonly #profiles = new Map<string, Profile>();
+    readonly #profiles = new Map<Placed, Map<number, Map<number, Profile>>>();
     readonly #seen = new Map<Face, Set<ScriptFamily>>();
-    readonly #kernings = new Map<string, (preceding: Span, following: Span) => number>();
+    readonly #kernings = new Map<Span, Map<Span, (preceding: Span, following: Span) => number>>();
 
     bidi(direction: TextStyle['direction']) {
         return this.#bidi.getOrInsertComputed(Option.getOrUndefined(direction), () => BidiInfo.resolve(this.text, direction));
@@ -169,21 +169,26 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
             const { span, at, offset } = Array.getUnsafe(placed, index - preceding.run);
             return at + offset(point - span.start);
         };
-        const kerning = this.#kernings.getOrInsertComputed(`${preceding.item.start} ${following.item.end}`, () =>
-            ShapedText.measureKerning(
-                following.face,
-                ShapedText.Run.make({
-                    text: placed.map(Struct.get('text')).join(''),
-                    item: Option.some(Span.make({ start: locate(preceding.run, preceding.item.start), end: locate(following.run, following.item.end) })),
-                    direction: Option.some(BidiInfo.directionOf(following.level)),
-                    features: placed.flatMap(({ text, settings, at }) => Record.collect(settings.features, (tag, value) => new Feature(tag, value, at, at + text.length))),
-                }),
-            ),
-        );
+        const kerning = this.#kernings
+            .getOrInsertComputed(preceding.item, () => new Map())
+            .getOrInsertComputed(following.item, () =>
+                ShapedText.measureKerning(
+                    following.face,
+                    ShapedText.Run.make({
+                        text: placed.map(Struct.get('text')).join(''),
+                        item: Option.some(Span.make({ start: locate(preceding.run, preceding.item.start), end: locate(following.run, following.item.end) })),
+                        direction: Option.some(BidiInfo.directionOf(following.level)),
+                        features: placed.flatMap(({ text, settings, at }) => Record.collect(settings.features, (tag, value) => new Feature(tag, value, at, at + text.length))),
+                    }),
+                ),
+            );
         return kerning(Span.make({ start: locate(preceding.run, preceding.span.start), end: locate(preceding.run, preceding.span.end) }), Span.make({ start: locate(following.run, following.span.start), end: locate(following.run, following.span.end) }));
     }
     profile(unit: Placed, bandsPerEm: number, scale: number) {
-        return this.#profiles.getOrInsertComputed(`${unit.run} ${unit.span.start} ${unit.span.end} ${bandsPerEm} ${scale}`, () => Profile.of(this.shape(unit.run, unit.span, unit.level), unit.face, { bandsPerEm, scale }));
+        return this.#profiles
+            .getOrInsertComputed(unit, () => new Map())
+            .getOrInsertComputed(bandsPerEm, () => new Map())
+            .getOrInsertComputed(scale, () => Profile.of(this.shape(unit.run, unit.span, unit.level), unit.face, { bandsPerEm, scale }));
     }
     shape(index: number, span: Span, level: number) {
         const run = Array.getUnsafe(this.runs, index);

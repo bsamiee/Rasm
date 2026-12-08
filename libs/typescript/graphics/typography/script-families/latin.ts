@@ -67,27 +67,32 @@ const LatinKerning: ScriptKerning = {
     separators: /^$/u,
     calibrate: (face) =>
         Effect.sync(() => {
-            const profiles = new Map<string, Profile>();
-            const profile = (text: string, scale = 1) => profiles.getOrInsertComputed(`${scale}\t${text}`, () => Profile.of(ShapedText.of(face, ShapedText.Run.make({ text })), face, { scale }));
+            const profiles = new Map<number, Map<string, Profile>>();
+            const profile = (text: string, scale = 1) => profiles.getOrInsertComputed(scale, () => new Map()).getOrInsertComputed(text, () => Profile.of(ShapedText.of(face, ShapedText.Run.make({ text })), face, { scale }));
             const height = Record.map(CASES, (row) => Option.orElse(face.metrics[row.metric], () => face.height(row.height.codePointAt(0) ?? 0)));
             const zones = Record.map(CASES, ({ round }, kind) =>
                 Option.map(height[kind], (top): Zone =>
                     Option.match(Option.liftPredicate([...profile(round).left.keys()], Array.isArrayNonEmpty), { onNone: () => [0, top], onSome: (bands) => [Math.min(0, Array.min(bands, Order.Number) / face.unitsPerEm), Math.max(top, Array.max(bands, Order.Number) / face.unitsPerEm)] }),
                 ),
             );
-            const kernings = new Map<string, number>();
+            const kernings = new Map<string, Map<string, number>>();
             const readStated = (first: string, second: string) =>
-                kernings.getOrInsertComputed(`${first}\t${second}`, () => ShapedText.measureKerning(face, ShapedText.Run.make({ text: `${first}${second}` }))(Span.make({ start: 0, end: first.length }), Span.make({ start: first.length, end: first.length + second.length })));
+                kernings.getOrInsertComputed(first, () => new Map()).getOrInsertComputed(second, () => ShapedText.measureKerning(face, ShapedText.Run.make({ text: `${first}${second}` }))(Span.make({ start: 0, end: first.length }), Span.make({ start: first.length, end: first.length + second.length })));
             const drawn = CANDIDATES.filter((character) => face.draws(character));
             const pairs = Array.cartesian(drawn, drawn).filter(([first, second]) => LETTER.test(`${first}${second}`));
             const kerned = pairs.filter(([first, second]) => readStated(first, second) !== 0);
             const standards = STANDARDS.filter(([first, second]) => face.draws(`${first}${second}`));
-            const edges = new Map<Profile, Map<string, Option.Option<Edge>>>();
-            const edgeOf: EdgeOf = (unit, side, zone) => edges.getOrInsertComputed(unit, () => new Map()).getOrInsertComputed(`${side} ${zone.join(' ')}`, () => edge(unit, side, zone));
-            const references = new Map<string, Option.Option<(depth: number, kerning: number) => number>>();
+            const edges = new Map<Profile, Map<'left' | 'right', Map<Zone, Option.Option<Edge>>>>();
+            const edgeOf: EdgeOf = (unit, side, zone) =>
+                edges
+                    .getOrInsertComputed(unit, () => new Map())
+                    .getOrInsertComputed(side, () => new Map())
+                    .getOrInsertComputed(zone, () => edge(unit, side, zone));
+            const references = new Map<Profile, Map<Profile, Option.Option<(depth: number, kerning: number) => number>>>();
             const measureModel = ([first, second]: readonly [string, string], zone: Zone, [leftScale, rightScale]: Scales = UNSCALED) => {
                 const [model, modelled] = [reference(first), reference(second)];
-                const spaced = references.getOrInsertComputed(`${model}\t${modelled}\t${leftScale}\t${rightScale}`, () => spacing([profile(model, leftScale), profile(modelled, rightScale)], zone, edgeOf));
+                const [left, right] = [profile(model, leftScale), profile(modelled, rightScale)];
+                const spaced = references.getOrInsertComputed(left, () => new Map()).getOrInsertComputed(right, () => spacing([left, right], zone, edgeOf));
                 return Option.map(spaced, (at) => (depth: number) => at(depth, readStated(model, modelled)));
             };
             const measure = ([first, second]: readonly [string, string]) => {
