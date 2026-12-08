@@ -115,6 +115,8 @@ interface PluginContext<Options> extends CreateNodesContext {
     readonly nxExecutor: (name: string) => string;
     readonly targetName: (verb: string, tool?: string) => string;
     readonly targetGlob: (verb: string) => string;
+    readonly toolTarget: typeof toolTarget;
+    readonly toolGlob: typeof toolGlob;
     readonly isProject: (root: string) => boolean;
     readonly input: (root: string) => 'production' | 'default';
     readonly relativize: (absolutePath: string) => string;
@@ -278,6 +280,15 @@ const spreadTarget = (target: TargetConfiguration): TargetConfiguration => {
     };
 };
 
+const toolTarget = (name: string): Option.Option<{ readonly verb: string; readonly tool: string }> => Option.map(String.indexOf(TOOL_SEPARATOR)(name), (at) => ({ verb: name.slice(0, at), tool: name.slice(at + TOOL_SEPARATOR.length) }));
+
+const toolGlob = (verb: string, except?: string): string =>
+    Option.fromUndefinedOr(except).pipe(
+        Option.flatMap(toolTarget),
+        Option.filter((own) => own.verb === verb),
+        Option.match({ onNone: () => `${verb}${TOOL_SEPARATOR}*`, onSome: ({ tool }) => `${verb}${TOOL_SEPARATOR}!(${escapeGlob(tool)})` }),
+    );
+
 const describe = ({ description, help }: Described): NonNullable<TargetConfiguration['metadata']> => ({ ...(description !== undefined && { description }), ...(help !== undefined && { help: { command: help, example: { options: { dryRun: true } } } }) });
 
 const emitWarnings = (warnings: readonly string[]) => {
@@ -414,6 +425,8 @@ const createPlugin = <Options, Encoded>(
                         nxExecutor: (name) => `${paths.library.name}:${name}`,
                         targetName: (verb, tool) => resolveTargetName(raw, verb, tool),
                         targetGlob: (verb) => `${resolveTargetName(raw, verb)}{,${TOOL_SEPARATOR}*}`,
+                        toolTarget,
+                        toolGlob,
                         isProject,
                         input: inputOf,
                         relativize: (absolutePath) => paths.relativize(workspaceRoot, absolutePath),
@@ -619,20 +632,20 @@ const createPlugin = <Options, Encoded>(
                             const aggregates = Record.fromEntries(
                                 Record.collect(
                                     Array.groupBy(
-                                        Record.toEntries(finalized).filter(([name]) => name.includes(TOOL_SEPARATOR)),
-                                        ([name]) => name.slice(0, name.indexOf(TOOL_SEPARATOR)),
+                                        Array.filterMap(Record.toEntries(finalized), ([name, target]) => Option.match(toolTarget(name), { onNone: () => Result.failVoid, onSome: ({ verb }) => Result.succeed({ verb, name, target }) })),
+                                        Struct.get('verb'),
                                     ),
                                     (verb, members) => {
                                         const selective = SELECTIVE_VERBS.has(verb);
-                                        return Array.match(selective ? members.filter(([, { metadata }]) => metadata?.['standalone'] !== true) : members, {
+                                        return Array.match(selective ? members.filter(({ target: { metadata } }) => metadata?.['standalone'] !== true) : members, {
                                             onEmpty: () => [],
                                             onNonEmpty: (items) => [
                                                 [
                                                     resolveTargetName(raw, verb),
                                                     {
                                                         executor: 'nx:noop',
-                                                        dependsOn: selective ? ['...', ...items.map(([target]) => ({ target, params: 'forward' as const }))] : [{ target: `${verb}${TOOL_SEPARATOR}*`, params: 'forward' }],
-                                                        inputs: Array.dedupe(['...', ...items.flatMap(([, { inputs = ['default', '^default'] }]) => inputs).map((entry) => (Predicate.hasProperty(entry, 'dependentTasksOutputFiles') ? { ...entry, transitive: true } : entry))]),
+                                                        dependsOn: selective ? ['...', ...items.map(({ name }) => ({ target: name, params: 'forward' as const }))] : [{ target: toolGlob(verb), params: 'forward' }],
+                                                        inputs: Array.dedupe(['...', ...items.flatMap(({ target: { inputs = ['default', '^default'] } }) => inputs).map((entry) => (Predicate.hasProperty(entry, 'dependentTasksOutputFiles') ? { ...entry, transitive: true } : entry))]),
                                                     } satisfies TargetConfiguration,
                                                 ] as const,
                                             ],

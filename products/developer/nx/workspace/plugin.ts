@@ -27,7 +27,7 @@ const plugin = createPlugin({
     module: import.meta.url,
     glob: '**/{package,project}.json',
     options: Options,
-    nodes: Effect.fnUntraced(function* (missed, { configFiles, glob, isProject, unregistered, executor, nxExecutor, targetName, upgrade, readDeclaredTargets }) {
+    nodes: Effect.fnUntraced(function* (missed, { configFiles, glob, isProject, unregistered, executor, nxExecutor, targetName, toolTarget, toolGlob, upgrade, readDeclaredTargets }) {
         const rootFile = pickPrimary(configFiles, ['package.json', 'project.json']);
         const [miseFiles = [], lockFiles = [], hkFiles = [], workflows = [], actions = []] = Option.getOrElse(yield* Effect.when(glob(ROOT_GLOBS), Effect.succeed(rootFile !== undefined && missed.includes(rootFile))), () => []);
         const mise = UndefinedOr.map(pickPrimary(miseFiles, ['.config/mise.toml', 'mise.toml']), (config) => {
@@ -51,7 +51,7 @@ const plugin = createPlugin({
         const hasActions = workflows.length > 0 || actions.length > 0;
         return (file: string) => {
             const root = posix.dirname(file);
-            const readBridged = () => Record.filter(readDeclaredTargets(root), (target, name): target is TargetConfiguration => name.includes('--') && Predicate.isObject(target) && (target['executor'] !== undefined || target['command'] !== undefined || target['inputs'] !== undefined));
+            const readBridged = () => Record.filter(readDeclaredTargets(root), (target, name): target is TargetConfiguration => Option.isSome(toolTarget(name)) && Predicate.isObject(target) && (target['executor'] !== undefined || target['command'] !== undefined || target['inputs'] !== undefined));
             return Match.value(file).pipe(
                 Match.when(
                     (at) => at !== rootFile && !isProject(root),
@@ -67,7 +67,6 @@ const plugin = createPlugin({
                 ),
                 Match.orElse(() => {
                     const envFlags = [[], ...(mise?.environments ?? []).map((environment) => ['--env', environment])];
-                    const upgradeMiseName = targetName('upgrade', 'mise');
                     const technologies = [...(mise === undefined ? [] : ['mise']), ...(hasActions ? ['github-actions'] : [])];
                     return {
                         projects: {
@@ -125,7 +124,7 @@ const plugin = createPlugin({
                                                   technology: 'mise',
                                                   target: {
                                                       executor: executor('upgrade'),
-                                                      dependsOn: [{ projects: '*', target: upgradeMiseName.startsWith('upgrade--') ? `upgrade--!(${escapeGlob(upgradeMiseName.slice('upgrade--'.length))})` : 'upgrade--*', params: 'forward' }],
+                                                      dependsOn: [{ projects: '*', target: toolGlob('upgrade', targetName('upgrade', 'mise')), params: 'forward' }],
                                                       options: {
                                                           environments: mise.environments,
                                                           miseLock: posix.join(mise.dir, 'mise.lock'),
