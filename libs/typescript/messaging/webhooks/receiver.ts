@@ -1,6 +1,7 @@
 import { METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES, METRIC_MESSAGING_PROCESS_DURATION } from '@opentelemetry/semantic-conventions/incubating';
 import { HttpBinding } from '@rasm/cloudevents/binding/http';
 import { HttpSecurityError } from '@rasm/http/errors';
+import { CacheControl } from '@rasm/http/message/cache-control';
 import { Egress } from '@rasm/http/policy/egress';
 import { Array, type Duration, Effect, Function, type Layer, Number, Option, Order, Predicate, Result, Schema, type Scope, String, type Types } from 'effect';
 import { type CryptoError, Digest } from 'effect/crypto';
@@ -207,7 +208,7 @@ class Receiver<S extends Schema.Top = Schema.Top, E = never, R = never> {
                 onSome: Effect.succeed,
                 onNone: () => Effect.map(accept({ id: delivery.id, event: delivery.event }), (accepted) => (HttpServerResponse.isHttpServerResponse(accepted) ? accepted : HttpServerResponse.empty())),
             });
-            return delivery.queryAuth && Number.between({ minimum: 200, maximum: 299 })(response.status) ? HttpServerResponse.setHeader(response, 'cache-control', 'private') : response;
+            return delivery.queryAuth && Number.between({ minimum: 200, maximum: 299 })(response.status) ? HttpServerResponse.setHeader(response, 'cache-control', yield* Schema.encodeEffect(CacheControl)({ private: true }).pipe(Effect.orDie)) : response;
         }).pipe(Effect.catchIf(HttpServerResponse.isHttpServerResponse, Effect.succeed));
     }
 
