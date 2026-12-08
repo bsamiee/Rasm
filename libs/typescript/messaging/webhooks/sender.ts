@@ -70,10 +70,10 @@ interface SenderConfig<KeyInput, ELoad, RLoad, ESign, ERetry, RRetry, EBreaker> 
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Settings = Schema.Struct({ timeout: Delivery.NonNegativeDuration.pipe(Schema.withDecodingDefault(Effect.succeed(Duration.seconds(30)))), origin: Schema.optional(Delivery.Origin) });
+const Settings = Schema.Struct({ timeout: Delivery.NonNegativeDuration.pipe(Schema.withDecodingDefault(Effect.succeed(Duration.seconds(30)))), origin: Schema.optional(HttpBinding.Origin) });
 const Overrides = Schema.Struct({ timeout: Schema.optional(Delivery.NonNegativeDuration) });
 const Verification = Schema.Struct({ ...Overrides.fields, challenge: Schema.optional(Schema.NonEmptyString) });
-const Preflight = Schema.Struct({ ...Overrides.fields, origin: Schema.optional(Delivery.Origin), rate: HttpBinding.RequestRate.pipe(Schema.toType, Schema.optional), callback: Schema.optional(Schema.Union([Schema.URL, Schema.URLFromString])) });
+const Preflight = Schema.Struct({ ...Overrides.fields, origin: Schema.optional(HttpBinding.Origin), rate: HttpBinding.RequestRate.pipe(Schema.toType, Schema.optional), callback: Schema.optional(Schema.Union([Schema.URL, Schema.URLFromString])) });
 const Broadcast = Schema.Struct({ concurrency: Schema.Int.check(Schema.isGreaterThan(0)).pipe(Schema.withDecodingDefault(Effect.succeed(8))) });
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -204,14 +204,14 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
         return Effect.gen({ self: this }, function* () {
             const { origin = this.#config.origin, rate, callback, timeout = this.#config.timeout } = yield* Delivery.decodeOptions(Preflight)(options ?? {});
             const requestOrigin = yield* Effect.fromOption(Option.fromUndefinedOr(origin), () => new Cause.IllegalArgumentError('origin: abuse protection preflight requires an origin'));
-            const validation = yield* Schema.encodeEffect(Delivery.ValidationRequest)({ 'webhook-request-origin': requestOrigin, 'webhook-request-rate': rate, 'webhook-request-callback': callback?.href }).pipe(Effect.orDie);
+            const validation = yield* Schema.encodeEffect(HttpBinding.ValidationRequest)({ 'webhook-request-origin': requestOrigin, 'webhook-request-rate': rate, 'webhook-request-callback': callback?.href }).pipe(Effect.orDie);
             const response = yield* (yield* this.#client(options?.egress)).pipe(HttpClient.timeout(timeout), HttpClient.filterStatusOk).execute(HttpClientRequest.options(url, { headers: validation }));
             const disallowedRate = WebhookError.of({ _tag: 'DisallowedRate' }, 'webhook-allowed-rate');
-            const allowance = yield* Schema.decodeUnknownEffect(Delivery.ValidationResponse)(response.headers).pipe(Effect.mapError(disallowedRate));
+            const allowance = yield* Schema.decodeUnknownEffect(HttpBinding.ValidationResponse)(response.headers).pipe(Effect.mapError(disallowedRate));
             const answeredOrigin = Option.fromUndefinedOr(allowance['webhook-allowed-origin']);
             const allowedRate = Option.fromUndefinedOr(allowance['webhook-allowed-rate']);
             const allowedOrigin = yield* answeredOrigin.pipe(
-                Option.filter((allowed) => allowed === '*' || Option.contains(Schema.decodeOption(Delivery.Origin)(allowed), requestOrigin)),
+                Option.filter((allowed) => allowed === '*' || Option.contains(Schema.decodeOption(HttpBinding.Origin)(allowed), requestOrigin)),
                 Option.map((allowed) => (allowed === '*' ? allowed : requestOrigin)),
                 Effect.fromOption(WebhookError.of({ _tag: 'DisallowedOrigin', origin: answeredOrigin }, 'webhook-allowed-origin')),
             );
@@ -271,7 +271,7 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
     }
 
     #post(url: string | URL, body: Uint8Array, headers?: Record.ReadonlyRecord<string, string>) {
-        return HttpClientRequest.post(url, { body: HttpBody.uint8Array(body, this.endpoint.contentType), headers: { ...({ 'webhook-request-origin': this.#config.origin } satisfies (typeof Delivery.ValidationRequest)['Encoded']), ...headers } });
+        return HttpClientRequest.post(url, { body: HttpBody.uint8Array(body, this.endpoint.contentType), headers: { ...({ 'webhook-request-origin': this.#config.origin } satisfies (typeof HttpBinding.ValidationRequest)['Encoded']), ...headers } });
     }
 }
 

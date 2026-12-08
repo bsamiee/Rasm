@@ -1,7 +1,8 @@
 import { EventSource } from '@rasm/http/event-source';
-import { Array, ByteSize, Effect, Option, Predicate, type Record, Result, type Schedule, Schema, SchemaTransformation, Stream } from 'effect';
+import { Array, ByteSize, Effect, Function, Option, Predicate, type Record, Result, type Schedule, Schema, SchemaTransformation, Stream } from 'effect';
 import { Sse } from 'effect/encoding';
 import { Headers, HttpBody, HttpClient, type HttpClientError, HttpClientRequest, type HttpClientResponse, HttpIncomingMessage, HttpRouter, HttpServerError, type HttpServerRequest, HttpServerResponse } from 'effect/http';
+import { Host } from 'effect/net';
 import { MIMEType } from 'whatwg-mimetype';
 import { ProtocolBinding } from '#/binding/protocol';
 import { CloudEventError } from '#/errors';
@@ -22,6 +23,13 @@ interface DecodeOptions {
 
 const RequestRate = Schema.String.check(Schema.isPattern(/^[1-9]\d*$/u)).pipe(Schema.decodeTo(Schema.Int.check(Schema.isGreaterThan(0)), SchemaTransformation.numberFromString));
 const AllowedRate = Schema.Union([Schema.Literal('*'), RequestRate]);
+const Origin = Schema.Trim.pipe(Schema.decodeTo(Schema.DomainNameFromString), Schema.check(Schema.makeFilter((name) => name !== '.', { expected: 'a domain name below the root' })), Schema.decodeTo(Schema.toType(Schema.DomainName), SchemaTransformation.transform({ decode: Host.toRelative, encode: Function.identity })));
+const ValidationRequest = Schema.Struct({
+    'webhook-request-origin': Schema.optional(Schema.String),
+    'webhook-request-rate': Schema.optional(RequestRate.pipe(Schema.catchDecoding(() => Effect.succeedNone))),
+    'webhook-request-callback': Schema.optional(Schema.String),
+});
+const ValidationResponse = Schema.Struct({ 'webhook-allowed-origin': Schema.optional(Schema.String), 'webhook-allowed-rate': Schema.optional(AllowedRate) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -76,6 +84,9 @@ const structured = <A, E>(message: HttpIncomingMessage.HttpIncomingMessage<E>, f
 const HttpBinding = {
     RequestRate,
     AllowedRate,
+    Origin,
+    ValidationRequest,
+    ValidationResponse,
 
     request: <A>(request: HttpClientRequest.HttpClientRequest, ...message: Message<A>) => Result.map(encode(...message), ({ headers, body }) => request.pipe(HttpClientRequest.setBody(body), HttpClientRequest.setHeaders(headers))),
     response: <A>(response: HttpServerResponse.HttpServerResponse, ...message: Message<A>) => Result.map(encode(...message), ({ headers, body }) => response.pipe(HttpServerResponse.setBody(body), HttpServerResponse.setHeaders(headers))),

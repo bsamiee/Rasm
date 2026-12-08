@@ -46,7 +46,7 @@ interface ReceiverConfig<E, R> {
 // --- [MODELS] --------------------------------------------------------------------------
 
 const AbuseProtection = Schema.Struct({
-    allowedOrigins: Schema.Union([Schema.Literal('*'), Schema.NonEmptyArray(Delivery.Origin)]),
+    allowedOrigins: Schema.Union([Schema.Literal('*'), Schema.NonEmptyArray(HttpBinding.Origin)]),
     allowedRate: HttpBinding.AllowedRate.pipe(Schema.toType, Schema.optional),
     requireOriginHeader: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
     callbacks: Egress.pipe(Schema.toType, Schema.optional),
@@ -159,11 +159,11 @@ class Receiver<S extends Schema.Top = Schema.Top, E = never, R = never> {
         accept: (delivery: VerifiedDelivery<S['Type']>) => Effect.Effect<A, EAccept, RAccept>,
     ): Effect.Effect<HttpServerResponse.HttpServerResponse, EAccept | E | CryptoError.CryptoError | HttpSecurityError | HttpServerError.HttpServerError | Schema.SchemaError | WebhookError, RAccept | R | S['DecodingServices'] | HttpServerRequest.HttpServerRequest> {
         return Effect.gen({ self: this }, function* () {
-            const [incoming, validation] = yield* Effect.all([HttpServerRequest.HttpServerRequest, HttpServerRequest.schemaHeaders(Delivery.ValidationRequest)]);
+            const [incoming, validation] = yield* Effect.all([HttpServerRequest.HttpServerRequest, HttpServerRequest.schemaHeaders(HttpBinding.ValidationRequest)]);
             const { abuseProtection, respondChallenge, requireContentType } = this.#config;
             const preflight = abuseProtection !== undefined && incoming.method === 'OPTIONS';
             const origin = Option.fromUndefinedOr(validation['webhook-request-origin']);
-            const allowedOrigin = Option.flatMap(origin, Schema.decodeOption(Delivery.Origin)).pipe(
+            const allowedOrigin = Option.flatMap(origin, Schema.decodeOption(HttpBinding.Origin)).pipe(
                 Option.filter((domain) => abuseProtection?.allowedOrigins === '*' || abuseProtection?.allowedOrigins.includes(domain) === true),
                 Option.map((domain) => (abuseProtection?.allowedOrigins === '*' ? '*' : domain)),
             );
@@ -178,7 +178,7 @@ class Receiver<S extends Schema.Top = Schema.Top, E = never, R = never> {
             yield* allowedOrigin.pipe(
                 Option.filter(() => preflight),
                 Option.map((allowed) =>
-                    Schema.encodeEffect(Delivery.ValidationResponse)({
+                    Schema.encodeEffect(HttpBinding.ValidationResponse)({
                         'webhook-allowed-origin': allowed,
                         'webhook-allowed-rate': Function.pipe(
                             Array.getSomes([Option.fromUndefinedOr(validation['webhook-request-rate']).pipe(Option.filter(() => abuseProtection?.allowedRate !== '*')), Option.liftPredicate(abuseProtection?.allowedRate, Predicate.isNumber)]),

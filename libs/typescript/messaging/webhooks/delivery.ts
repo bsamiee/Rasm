@@ -1,10 +1,8 @@
 import { ATTR_MESSAGING_OPERATION_NAME, ATTR_MESSAGING_SYSTEM_NAME } from '@opentelemetry/semantic-conventions/incubating';
-import { HttpBinding } from '@rasm/cloudevents/binding/http';
 import { HttpSecurityError } from '@rasm/http/errors';
 import { OperationMetrics } from '@rasm/telemetry/operation-metrics';
-import { Cause, Data, DateTime, Duration, Effect, Function, Match, type Metric, Option, Schema, SchemaTransformation } from 'effect';
+import { Cause, Data, DateTime, Duration, Effect, Match, type Metric, Option, Schema, SchemaTransformation } from 'effect';
 import type { HttpClientRequest } from 'effect/http';
-import { Host } from 'effect/net';
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -14,23 +12,9 @@ class Delivery extends Data.Class<{
 }> {
     // --- [VALIDATION]
 
-    static readonly Origin = Schema.Trim.pipe(
-        Schema.decodeTo(Schema.DomainNameFromString),
-        Schema.check(Schema.makeFilter((name) => name !== '.', { expected: 'a domain name below the root' })),
-        Schema.decodeTo(Schema.toType(Schema.DomainName), SchemaTransformation.transform({ decode: Host.toRelative, encode: Function.identity })),
-    );
-
     static readonly NonNegativeDuration = Schema.Duration.check(Schema.makeIsGreaterThanOrEqualTo({ order: Duration.Order })(Duration.zero));
 
     static readonly EpochSeconds = Schema.Natural.pipe(Schema.decodeTo(Schema.DateTimeUtcFromMillis, SchemaTransformation.transform({ decode: (seconds) => seconds * 1000, encode: (millis) => Math.floor(millis / 1000) })));
-
-    static readonly ValidationRequest = Schema.Struct({
-        'webhook-request-origin': Schema.optional(Schema.String),
-        'webhook-request-rate': Schema.optional(HttpBinding.RequestRate.pipe(Schema.catchDecoding(() => Effect.succeedNone))),
-        'webhook-request-callback': Schema.optional(Schema.String),
-    });
-
-    static readonly ValidationResponse = Schema.Struct({ 'webhook-allowed-origin': Schema.optional(Schema.String), 'webhook-allowed-rate': Schema.optional(HttpBinding.AllowedRate) });
 
     static readonly decodeOptions = <S extends Schema.Top>(schema: S) => {
         const decode = Schema.decodeEffect(schema);
