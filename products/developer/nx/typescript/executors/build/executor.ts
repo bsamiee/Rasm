@@ -19,10 +19,8 @@ const buildTypescript = executor(
     function* ({ commands, stale, cwd, __unparsed__ }, { root }) {
         const fs = yield* FileSystem.FileSystem;
         const workingDir = resolve(root, cwd);
-        const matched = yield* fs.glob(PathFilter.select(stale), { root: workingDir });
-        yield* Effect.forEach(matched, (file) => fs.remove(join(workingDir, file), { force: true }), { concurrency: 'unbounded', discard: true });
-        const env = npmRunPathEnv({ cwd: workingDir });
-        yield* Effect.forEach(commands, (command) => run(Array.appendAll(command, __unparsed__), { cwd: workingDir, env, stdout: 'inherit', stderr: 'inherit' }), { discard: true });
+        yield* Effect.forEach(yield* fs.glob(PathFilter.select(stale), { root: workingDir }), (file) => fs.remove(join(workingDir, file), { force: true }), { concurrency: 'unbounded', discard: true });
+        yield* Effect.forEach(commands, (command) => run(Array.appendAll(command, __unparsed__), { cwd: workingDir, env: npmRunPathEnv({ cwd: workingDir }), stdout: 'inherit', stderr: 'inherit' }), { discard: true });
     },
 );
 
