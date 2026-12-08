@@ -134,11 +134,11 @@ const Viewport = Object.assign(
             const origin = Point.make(Record.map(axes, (dimension) => model.frame[dimension] / 2));
             const zoom = (factor: number) => Action.Scale({ factor, origin });
             const shortcuts = [
-                ...Record.collect({ '+': step, '=': step, '-': 1 / step }, (key, factor) => ({ key, message: zoom(factor) })),
+                ...Record.collect({ '+': step, '=': step, '-': 1 / step }, (key, factor) => ({ key, repeat: true, message: zoom(factor) })),
                 { key: '0', message: Action.Reset() },
                 ...Record.collect(
                     Record.filter(arrows, ({ axis }) => limits[axis] > 0),
-                    (key, { axis, sign }) => ({ key, message: Action.Pan({ delta: Point.make(Record.map(axes, (dimension, other) => (other === axis ? sign * model.frame[dimension] * (1 - 1 / step) : 0))) }) }),
+                    (key, { axis, sign }) => ({ key, repeat: true, message: Action.Pan({ delta: Point.make(Record.map(axes, (dimension, other) => (other === axis ? sign * model.frame[dimension] * (1 - 1 / step) : 0))) }) }),
                 ),
             ];
             const frame = p.part('div', (b) => {

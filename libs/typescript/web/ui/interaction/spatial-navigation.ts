@@ -125,7 +125,7 @@ const SpatialNavigation = Object.assign(
                     .ref(Item.at(index))
                     .attrs({ [item]: '', tabindex: index === model.focused ? '0' : '-1' })
                     .on('focus', Message.Focused({ index }))
-                    .on('keydown', HtmlKeyboard.shortcuts(Array.map(Struct.keys(moves), (key) => ({ key: moves[key].key, ctrl: moves[key].ctrl, message: Message.Pressed({ move: key, at: index }) }))), { preventDefault: true }),
+                    .on('keydown', HtmlKeyboard.shortcuts(Array.map(Struct.keys(moves), (key) => ({ key: moves[key].key, ctrl: moves[key].ctrl, repeat: true, message: Message.Pressed({ move: key, at: index }) }))), { preventDefault: true }),
             ),
         }),
     }),
