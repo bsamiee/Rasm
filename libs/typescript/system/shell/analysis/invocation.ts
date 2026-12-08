@@ -83,44 +83,24 @@ class Invocation extends Data.Class<{
 
     // --- [ARGUMENTS]
 
-    get usage(): Arguments['usage'] {
-        return this.arguments.usage;
-    }
-
-    get subcommands(): Arguments['subcommands'] {
-        return this.arguments.subcommands;
-    }
-
     get path(): readonly string[] {
-        return Array.getSomes(this.subcommands.map(({ text }) => text));
-    }
-
-    get flags(): Arguments['flags'] {
-        return this.arguments.flags;
-    }
-
-    get operands(): Arguments['operands'] {
-        return this.arguments.operands;
-    }
-
-    get rest(): Arguments['rest'] {
-        return this.arguments.rest;
+        return Array.getSomes(this.arguments.subcommands.map(({ text }) => text));
     }
 
     operand(at = 0): Option.Option<string> {
-        return Option.flatMap(Array.get(this.operands, at), ({ word }) => word.text);
+        return Option.flatMap(Array.get(this.arguments.operands, at), ({ word }) => word.text);
     }
 
     has(...spellings: readonly string[]): boolean {
-        return this.flags.some((bound) => bound.spells(...spellings));
+        return this.arguments.flags.some((bound) => bound.spells(...spellings));
     }
 
     only(...spellings: readonly string[]): boolean {
-        return this.flags.every((bound) => bound.spells(...spellings));
+        return this.arguments.flags.every((bound) => bound.spells(...spellings));
     }
 
     values(...spellings: readonly string[]): readonly CommandWord[] {
-        return this.flags.filter((bound) => bound.spells(...spellings)).flatMap(({ values }) => values);
+        return this.arguments.flags.filter((bound) => bound.spells(...spellings)).flatMap(({ values }) => values);
     }
 
     // --- [EFFECTS]

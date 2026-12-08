@@ -1,6 +1,6 @@
 import { Shell } from '@rasm/shell/shell';
 import type { Frozen, ToolCallInput, ToolCallResult } from 'claude-code';
-import { Array, Context, Data, DateTime, Effect, HashMap, Layer, Match, Option, Path, Ref, Schema, Struct, SubscriptionRef } from 'effect';
+import { Array, Context, Data, DateTime, Effect, HashMap, Layer, Match, Option, Ref, Schema, Struct, SubscriptionRef } from 'effect';
 import { Bash } from '#/session/bash';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -47,11 +47,11 @@ class Ledger extends Context.Service<Ledger>()('@rasm/claude-harness/session/led
                                 onNone: () => Effect.succeed({}),
                                 onSome: Effect.fnUntraced(
                                     function* (reached) {
-                                        const { environment, path } = yield* reached.bash.shell(use.agent);
+                                        const { environment } = yield* reached.bash.shell(use.agent);
                                         const script = yield* reached.shell.read(reached.text, yield* environment);
-                                        const invocations = (yield* Effect.provideService(script.invocations, Path.Path, path)).flatMap(Struct.get('leaves'));
+                                        const invocations = (yield* script.invocations).flatMap(Struct.get('leaves'));
                                         return {
-                                            programs: Array.getSomes(invocations.map((invocation) => Option.map(invocation.name, (program) => ({ program, path: invocation.path, operands: Array.getSomes(invocation.operands.map(Struct.get('word')).map(Struct.get('text'))), cwd: invocation.cwd })))),
+                                            programs: Array.getSomes(invocations.map((invocation) => Option.map(invocation.name, (program) => ({ program, path: invocation.path, operands: Array.getSomes(invocation.arguments.operands.map(Struct.get('word')).map(Struct.get('text'))), cwd: invocation.cwd })))),
                                             changes: invocations.flatMap((invocation) => [
                                                 ...Array.getSomes(invocation.writes.map(Struct.get('text'))).map((written) => ({ path: written, removed: false })),
                                                 ...Array.getSomes(invocation.deletes.map(Struct.get('text'))).map((deleted) => ({ path: deleted, removed: true })),

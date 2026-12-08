@@ -497,7 +497,7 @@ const transfers: Record.ReadonlyRecord<string, Transfer> = {
                   keep,
               )(simple, invocation),
     set: (simple, invocation) => {
-        const updated = Array.isReadonlyArrayNonEmpty(invocation.rest) ? simple.state.position(pass(invocation.rest)) : simple.state;
+        const updated = Array.isReadonlyArrayNonEmpty(invocation.arguments.rest) ? simple.state.position(pass(invocation.arguments.rest)) : simple.state;
         return Effect.succeed(Flow.status(Option.some(updated), Option.some(simple.state), [invocation]));
     },
     read: end(

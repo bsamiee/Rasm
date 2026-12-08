@@ -107,7 +107,7 @@ it.layer(Dialects.layer, { excludeTestServices: true })('walk', (suite) => {
             const [invocations, { records }] = yield* Effect.all([script.invocations, oracle.run(script.argv(), {}, oracle.fixture)]);
             const [record] = records;
             const found = Array.findFirst(invocations, (invocation) => invocation.program._tag === 'External' && invocation.program.name === 'rec');
-            const spelled = Option.match(found, { onNone: () => [], onSome: (invocation) => [...invocation.operands.map(Struct.get('word')), ...invocation.flags.map(Struct.get('spelled'))].map(Struct.get('field')).map(Struct.get('text')) });
+            const spelled = Option.match(found, { onNone: () => [], onSome: ({ arguments: bound }) => [...bound.operands.map(Struct.get('word')), ...bound.flags.map(Struct.get('spelled'))].map(Struct.get('field')).map(Struct.get('text')) });
             const resolved = (names: readonly string[]) => names.map((name) => path.resolve(record?.cwd ?? '', name));
             assert.deepStrictEqual<unknown>(
                 [Option.map(found, (invocation) => ({ deletes: known(invocation.deletes), writes: known(invocation.writes), reads: known(invocation.reads), bound: invocation.has('-r'), opaque: invocation.opaque })), spelled.every(Option.isSome) && new Set(record?.args).isSupersetOf(new Set(Array.getSomes(spelled)))],

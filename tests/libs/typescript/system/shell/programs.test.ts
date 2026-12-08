@@ -57,7 +57,7 @@ it.layer(Dialects.layer, { excludeTestServices: true })('programs', (suite) => {
             const found = yield* shell.read(source, { dialect: named.bash }).pipe(Effect.flatMap(Struct.get('invocations')), Effect.result);
             const ran = yield* Effect.orElseSucceed(fs.readFileString(path.join(folder, 'calls')), () => '');
             const invocations = Result.getOrElse(found, (): readonly Invocation[] => []);
-            const observed = [invocations.flatMap(Struct.get('flags')).map(({ spellings }) => Array.sort(spellings, Order.String)), invocations.flatMap(Struct.get('operands')).flatMap(({ word }) => Option.toArray(word.field.text))];
+            const observed = [invocations.flatMap(({ arguments: bound }) => bound.flags).map(({ spellings }) => Array.sort(spellings, Order.String)), invocations.flatMap(({ arguments: bound }) => bound.operands).flatMap(({ word }) => Option.toArray(word.field.text))];
             const bound = Result.map(found, () => observed);
             assert.deepStrictEqual<unknown>([Result.mapError(bound, ({ reason, subject }) => `${reason._tag} ${subject}`), ran.split('\n').filter((line) => line !== '')], [answer, calls]);
         }, Effect.scoped),

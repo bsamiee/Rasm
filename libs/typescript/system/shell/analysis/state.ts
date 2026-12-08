@@ -143,11 +143,11 @@ class State extends Data.Class<{
             ...next.functions,
             listed: HashMap.map(next.functions.listed, (callees, name) => {
                 const prior = this.functions.get(name);
-                const seen = new Set(prior.pipe(Array.fromIterable, Array.getSomes).map(functionKey));
+                const seen = HashSet.fromIterable(prior.pipe(Array.fromIterable, Array.getSomes).map(functionKey));
                 return HashSet.reduce(callees, prior, (kept, callee) =>
                     Option.match(callee, {
                         onNone: () => HashSet.add(kept, callee),
-                        onSome: (defined) => (seen.has(functionKey(defined)) ? kept : HashSet.add(kept, callee)),
+                        onSome: (defined) => (HashSet.has(seen, functionKey(defined)) ? kept : HashSet.add(kept, callee)),
                     }),
                 );
             }),
@@ -171,7 +171,8 @@ class State extends Data.Class<{
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const flatten = (origins: HashSet.HashSet<Origin>): HashSet.HashSet<Origin> => HashSet.reduce(origins, HashSet.empty<Origin>(), (flat, origin) => (origin._tag === 'Variable' ? HashSet.union(flat, flatten(origin.origins)) : HashSet.add(flat, origin)));
-const functionKey = ({ body, script }: { readonly body: Stmt; readonly script: Script }) => `${script.source}\0${body.start}:${body.end}`;
+const functionKey = ({ body, script }: { readonly body: Stmt; readonly script: Script }) => ({ source: script.source, start: body.start, end: body.end });
+
 // --- [EXPORTS] -------------------------------------------------------------------------
 
 export { State };
