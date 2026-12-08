@@ -431,6 +431,7 @@ catalog:
     # --- [DOCUMENTS]
 
     '@libpdf/core': 0.5.4 # PDF encryption, PAdES signing, and page embedding for imposition
+    '@myriaddreamin/typst-ts-node-compiler': 0.8.0-rc4 # Typst 0.15.1 typesetting to tagged PDF, PDF/A, and PDF/UA-1 on Node
     '@neslinesli93/qpdf-wasm': 0.3.1 # qpdf linearization and structural check on Node and in browsers
     '@u1f992/gs-wasm': 0.5.0 # Ghostscript separations, trapping, and pdfwrite distilling on Node and in browsers
     hucre: 1.4.0
@@ -630,6 +631,7 @@ catalogs:
         '@effect/ui-opentui': ^4.2.1
         '@electric-sql/pglite': ^0.6.1
         '@google-cloud/storage': ^9.0.0
+        '@myriaddreamin/typst-ts-node-compiler': ^0.8.0-0
         '@nx/devkit': '~24.2.0-0'
         '@nx/js': '~24.2.0-0'
         '@opentelemetry/api': ^1.10.0
