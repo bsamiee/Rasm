@@ -13,6 +13,7 @@ const TAGS: Record.ReadonlyRecord<string, PlatformError.SystemErrorTag> = {
     EISDIR: 'BadResource',
     ENOTDIR: 'BadResource',
     ELOOP: 'BadResource',
+    ENAMETOOLONG: 'BadResource',
     ENOTSOCK: 'BadResource',
     EBUSY: 'Busy',
     ETXTBSY: 'Busy',
