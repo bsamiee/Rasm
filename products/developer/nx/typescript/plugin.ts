@@ -4,7 +4,7 @@ import { dirname, extname, isAbsolute, join, posix, relative, resolve } from 'no
 import { platform } from 'node:process';
 import { pathToFileURL } from 'node:url';
 import type { loadConfig } from '@cloudflare/config';
-import { detectPackageManager, escapeGlob, getPackageManagerCommand, normalizePath, readJsonFile, type TargetConfiguration } from '@nx/devkit';
+import { detectPackageManager, escapeGlob, getPackageManagerCommand, normalizePath, readJsonFile, type TargetConfiguration, type TargetDependencyConfig } from '@nx/devkit';
 import { findProjectForPath, getCatalogManager, getLockFileName, hashFile, isRelativePath, type PackageJson } from '@nx/devkit/internal';
 import { paths } from '@rasm/nx/paths';
 import { createPlugin } from '@rasm/nx/plugin';
@@ -85,7 +85,7 @@ const isPublishable = (manifest: PackageManifest): boolean => manifest.version !
 
 const isForeign = ({ os = [] }: PackageManifest): boolean => os.includes(`!${platform}`) || (!os.includes(platform) && os.some((system) => !system.startsWith('!')));
 
-const typedDependsOn = ({ targetGlob }: createPlugin<Options>): string[] => [...['codegen', 'typegen'].flatMap((verb) => [targetGlob(verb), `^${targetGlob(verb)}`]), `^${targetGlob('build')}`];
+const typedDependsOn = ({ targetGlob }: createPlugin<Options>, generated: string | TargetDependencyConfig = `^${targetGlob('codegen')}`): (string | TargetDependencyConfig)[] => [targetGlob('codegen'), generated, targetGlob('typegen'), `^${targetGlob('typegen')}`, `^${targetGlob('build')}`];
 
 const walk = (pending: readonly string[], next: (at: string) => readonly string[], seen: ReadonlySet<string>): ReadonlySet<string> => Array.match(Array.dedupe(pending.filter((at) => !seen.has(at))), { onEmpty: () => seen, onNonEmpty: (fresh) => walk(fresh.flatMap(next), next, new Set([...seen, ...fresh])) });
 
@@ -498,6 +498,7 @@ const plugin = createPlugin({
                             Effect.transposeOption,
                         );
                         const foreign = manifestFiles.map((at) => manifestOf(posix.dirname(at))).flatMap((manifest) => (manifest.name !== undefined && isForeign(manifest) ? [`!${manifest.name}`] : []));
+                        const generated = { projects: ['*', ...foreign], target: targetGlob('codegen') };
                         const rootProgram = yield* Option.fromUndefinedOr(programs[TSCONFIG]).pipe(Option.map(Effect.fromResult), Effect.transposeOption);
                         const noEmit = Option.filter(rootProgram, ({ commands, outputs }) => commands.length > 0 && outputs.length === 0);
                         const rootOxlint = Option.flatMap(linter, (forProject) => forProject('.'));
@@ -522,7 +523,7 @@ const plugin = createPlugin({
                                                   ...Option.match(noEmit, { onNone: () => ({}), onSome: ({ commands }) => ({ tsc: { commands, cwd: '.' } }) }),
                                                   ...Option.match(knip, { onNone: () => ({}), onSome: () => ({ knip: { ...(context.options.knipConfig !== undefined && { config: context.options.knipConfig }), ...(foreign.length > 0 && { workspaces: foreign }) } }) }),
                                               },
-                                              dependsOn: [...(typed ? typedDependsOn(context) : []), ...knip.pipe(Option.as({ projects: ['*', ...foreign], target: targetGlob('codegen') }), Option.toArray)],
+                                              dependsOn: typed ? typedDependsOn(context, generated) : [generated],
                                               cache: true,
                                               inputs: joinInputs([
                                                   ...Option.toArray(rootOxlint).flatMap(Struct.get('inputs')),
@@ -564,7 +565,7 @@ const plugin = createPlugin({
                                 target: {
                                     executor: nxExecutor('run'),
                                     options: { commands: [[...context.exec().split(/\s+/u).filter(String.isNonEmpty), 'oxlint', ...Array.fromNullishOr(context.options.oxlintConfig).flatMap((config) => ['-c', config]), '--fix', ...unowned]], cwd: '.' },
-                                    dependsOn: typedDependsOn(context),
+                                    dependsOn: typedDependsOn(context, generated),
                                     inputs: joinInputs(data.inputs),
                                     metadata: { description: 'Applies oxlint fixes to files outside every other TypeScript project', help: data.help },
                                 } satisfies TargetConfiguration,
