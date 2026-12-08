@@ -184,7 +184,7 @@ const Settle = Command.make('SpatialNavigationSettle', { args: Focused }, ({ ind
 
 const SpatialNavigation = Object.assign(
     Html.component({ name: 'SpatialNavigation', props: Schema.Struct({ focused: Schema.Int }), model: Schema.Struct({ focused: Schema.Int, focus: Focus }), message: Message, events: Events }).make({
-        init: ($) => ({ focused: $.props.focused, focus: 'item' as const }),
+        init: ($) => $.set({ focused: $.props.focused, focus: 'item' }).run(Settle.make({ index: $.props.focused })),
         onPropsChange: (props, previous) => (props.focused === previous.focused ? undefined : Message.Placed({ index: props.focused })),
         update: {
             Pressed: ($, args) => $.run(Step.make(args)),
