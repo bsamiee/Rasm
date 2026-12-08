@@ -1,0 +1,170 @@
+import { spaces } from 'colorjs.io/fn';
+import { Array, Function, Match, Number, Option, Record, Result, Schema } from 'effect';
+import { fcnnlsVector } from 'ml-fcnnls';
+import { levenbergMarquardt } from 'ml-levenberg-marquardt';
+import { Color as SpectralColor } from 'spectral.js';
+import { Color } from '#/color';
+import { ColorError } from '#/errors';
+import { Spectrum } from '#/spectral/spectrum';
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+class Pigment extends Schema.Class<Pigment, { readonly brand: unique symbol }>('Pigment')(
+    Schema.Struct({ absorption: Spectrum, scattering: Spectrum }).check(
+        Schema.makeFilter(({ absorption, scattering }) => aligned(absorption, scattering) && absorption.values.every((value) => value >= 0) && scattering.values.every((value) => value > 0), {
+            expected: 'non-negative absorption and positive scattering on one grid',
+        }),
+    ),
+) {
+    // --- [CONSTRUCTORS]
+
+    static readonly fromReflectance = (reflectance: Spectrum): Pigment => Pigment.#scattered(reflectance, 1);
+
+    static readonly fromColor = (color: Color, { tinting }: { readonly tinting?: number | undefined } = {}): Pigment => {
+        const reflectance = Spectrum.fromColor(color);
+        const paint = new SpectralColor(reflectance.values);
+        return Pigment.#scattered(reflectance, (tinting ?? paint.tintingStrength) ** 2 * paint.luminance);
+    };
+
+    static readonly calibrate = (masstone: Spectrum, { reflectance, concentration }: { readonly reflectance: Spectrum; readonly concentration: number }, white: Pigment): Result.Result<Pigment, ColorError> => {
+        const { tinted, absorption, scattering } = Record.map({ tinted: reflectance, absorption: white.absorption, scattering: white.scattering }, (spectrum) => spectrum.resample(grid(masstone)).values);
+        const scatter = Array.map(masstone.values, (value, band) => {
+            const tint = ratio(Array.getUnsafe(tinted, band));
+            return ((1 - concentration) * (Array.getUnsafe(absorption, band) - tint * Array.getUnsafe(scattering, band))) / (concentration * (tint - ratio(value)));
+        });
+        return Result.mapError(
+            Schema.decodeResult(Pigment)({
+                absorption: { ...masstone, values: Array.zipWith(masstone.values, scatter, (value, side) => ratio(value) * side) },
+                scattering: { ...masstone, values: scatter },
+            }),
+            ColorError.of({ _tag: 'Domain' }, 'calibrate'),
+        );
+    };
+
+    static readonly #scattered = (reflectance: Spectrum, scattering: number): Pigment =>
+        Pigment.make({
+            absorption: Spectrum.make({ ...reflectance, values: Array.map(reflectance.values, (value) => ratio(value) * scattering) }),
+            scattering: Spectrum.make({ ...reflectance, values: Array.map(reflectance.values, Function.constant(scattering)) }),
+        });
+
+    // --- [MIXING]
+
+    static readonly mix = (stops: Array.NonEmptyReadonlyArray<readonly [Pigment, number]>): Result.Result<Pigment, ColorError> => {
+        const head = Array.headNonEmpty(stops)[0].absorption;
+        return Result.flatMap(
+            Result.liftPredicate(
+                stops,
+                (all) => all.every(([pigment, concentration]) => concentration >= 0 && aligned(pigment.absorption, head)),
+                () => ColorError.of({ _tag: 'Domain' }, 'mix')(),
+            ),
+            (valid) =>
+                Result.mapError(
+                    Schema.decodeResult(Pigment)(Record.map(Pigment.fields, (_schema, side) => ({ ...head, values: Array.map(head.values, (_value, band) => Number.sumAll(valid.map(([pigment, concentration]) => concentration * Array.getUnsafe(pigment[side].values, band)))) }))),
+                    ColorError.of({ _tag: 'Domain' }, 'mix'),
+                ),
+        );
+    };
+
+    static readonly recipe = (target: Color | Spectrum, palette: Array.NonEmptyReadonlyArray<Pigment>, viewing?: Parameters<Spectrum['color']>[0]): Result.Result<{ readonly concentrations: Array.NonEmptyReadonlyArray<number>; readonly color: Color; readonly distance: number }, ColorError> =>
+        Result.gen(function* () {
+            const head = Array.headNonEmpty(palette).absorption;
+            yield* Result.liftPredicate(
+                palette,
+                (all) => all.every(({ absorption }) => aligned(absorption, head)),
+                () => ColorError.of({ _tag: 'Domain' }, 'recipe')(),
+            );
+            const { measured, objective } = Match.value(target).pipe(
+                Match.when(Schema.is(Spectrum), (spectrum) => ({ measured: spectrum, objective: spectrum.color(viewing) })),
+                Match.orElse((color) => ({ measured: Spectrum.fromColor(color), objective: color })),
+            );
+            const ratios = Array.map(measured.resample(grid(head)).values, ratio);
+            const mixed = (concentrations: readonly number[]) => Pigment.mix(Array.map(palette, (pigment, index) => [pigment, Array.getUnsafe(concentrations, index)] as const));
+            const shares = (concentrations: readonly number[]) => Array.map(palette, (_pigment, index) => Array.getUnsafe(concentrations, index) / Number.sumAll(concentrations));
+            const seed = fcnnlsVector([...Array.map(ratios, (quotient, band) => palette.map(({ absorption, scattering }) => Array.getUnsafe(absorption.values, band) - quotient * Array.getUnsafe(scattering.values, band))), palette.map(Function.constant(1))], [...ratios.map(Function.constant(0)), 1]).K.to1DArray();
+            const goal = oklab(objective);
+            const { parameterValues } = levenbergMarquardt(
+                { x: goal.map((_coord, axis) => axis), y: goal },
+                (concentrations) => {
+                    const coords = Result.match(mixed(concentrations), { onFailure: () => goal.map(Function.constant(Number.Number.NaN)), onSuccess: (mixture) => oklab(mixture.color(viewing)) });
+                    return (axis) => coords[axis] ?? Number.Number.NaN;
+                },
+                { initialValues: shares(seed), minValues: seed.map(Function.constant(0)) },
+            );
+            const concentrations = shares(parameterValues);
+            const color = (yield* mixed(concentrations)).color(viewing);
+            const residual = color.deltaE(objective, 'OK');
+            return residual > Color.jnd ? yield* Result.fail(ColorError.of({ _tag: 'Unsolved', residual }, 'recipe')()) : { concentrations, color, distance: color.deltaE(objective) };
+        });
+
+    // --- [MEASUREMENTS]
+
+    reflectance({ surface }: { readonly surface?: { readonly refractiveIndex: number } | undefined } = {}): Spectrum {
+        const body = Array.zipWith(this.absorption.values, this.scattering.values, (absorption, scattering) => {
+            const quotient = absorption / scattering;
+            return 1 + quotient - Math.sqrt(quotient ** 2 + 2 * quotient);
+        });
+        return Spectrum.make({
+            ...this.absorption,
+            values: Option.match(Option.fromUndefinedOr(surface), {
+                onNone: () => body,
+                onSome: ({ refractiveIndex }) => {
+                    const square = refractiveIndex ** 2;
+                    const external = ((refractiveIndex - 1) / (refractiveIndex + 1)) ** 2;
+                    const diffuse =
+                        1 / 2 +
+                        ((refractiveIndex - 1) * (3 * refractiveIndex + 1)) / (6 * (refractiveIndex + 1) ** 2) +
+                        ((square * (square - 1) ** 2) / (square + 1) ** 3) * Math.log((refractiveIndex - 1) / (refractiveIndex + 1)) -
+                        (2 * refractiveIndex ** 3 * (square + 2 * refractiveIndex - 1)) / ((square + 1) * (square ** 2 - 1)) +
+                        ((8 * square ** 2 * (square ** 2 + 1)) / ((square + 1) * (square ** 2 - 1) ** 2)) * Math.log(refractiveIndex);
+                    const internal = 1 - (1 - diffuse) / square;
+                    return Array.map(body, (opaque) => external + ((1 - external) * (1 - internal) * opaque) / (1 - internal * opaque));
+                },
+            }),
+        });
+    }
+
+    layer(substrate: Spectrum, thickness: number): Spectrum {
+        const ground = substrate.resample(grid(this.absorption)).values;
+        return Spectrum.make({
+            ...this.absorption,
+            values: Array.map(this.absorption.values, (absorption, band) => {
+                const scattering = Array.getUnsafe(this.scattering.values, band);
+                const backing = Array.getUnsafe(ground, band);
+                const a = 1 + absorption / scattering;
+                const b = Math.sqrt(a ** 2 - 1);
+                const depth = Option.getOrElse(Number.divide(Math.tanh(b * scattering * thickness), b), () => scattering * thickness);
+                return (depth * (1 - a * backing) + backing) / (depth * (a - backing) + 1);
+            }),
+        });
+    }
+
+    opacity(thickness: number): number {
+        const { black, white } = Record.map({ black: 0, white: 1 }, (ground) =>
+            this.layer(Spectrum.make({ ...this.absorption, values: Array.map(this.absorption.values, Function.constant(ground)) }), thickness)
+                .color()
+                .luminance(),
+        );
+        return black / white;
+    }
+
+    color(options?: Parameters<Spectrum['color']>[0]): Color {
+        return this.reflectance().color(options);
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const grid = ({ start, step, values }: Spectrum) => ({ start, step, count: values.length });
+
+const aligned = (left: Spectrum, right: Spectrum) => left.start === right.start && left.step === right.step && left.values.length === right.values.length;
+
+const ratio = (reflectance: number) => {
+    const floored = Math.max(Number.Number.EPSILON, reflectance);
+    return (1 - floored) ** 2 / (2 * floored);
+};
+
+const oklab = (color: Color) => color.to(spaces.OKLab).coords.map((coord) => coord ?? 0);
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { Pigment };

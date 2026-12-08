@@ -11,7 +11,6 @@ import { toPrecision } from 'colorjs.io/src/util.js';
 import { blend, filterDeficiencyDeuter, filterDeficiencyProt, fixupHueDecreasing, fixupHueIncreasing, fixupHueLonger, fixupHueShorter, modeRgb, useMode } from 'culori/fn';
 import { Array, Effect, Function, Match, Number, Option, Order, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, Struct } from 'effect';
 import { ColorError } from '#/errors';
-import { Pigment } from '#/pigment';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -202,14 +201,6 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         return Color.of(spaces.sRGB, [composite.r, composite.g, composite.b], composite.alpha ?? 1);
     };
 
-    static readonly pigment = (stops: Array.NonEmptyReadonlyArray<readonly [Color, number]>, options?: { readonly gamut?: 'map' | 'clip' }): Color => {
-        const weights = stops.map(([, weight]) => (Number.Number.isFinite(weight) && weight > 0 ? weight : 0));
-        const shares = weights.map((weight) => Option.getOrElse(Number.divide(weight, Number.sumAll(weights)), () => 1 / stops.length));
-        const mixed = Pigment.mix(...stops.map(([color], i) => [color.toPigment(), shares[i] ?? 0] as const));
-        const [r, g, b] = (options?.gamut === undefined ? mixed : mixed.toGamut({ method: options.gamut })).lRGB;
-        return Color.of(spaces.sRGB_Linear, [r, g, b], Color.clampUnit(Number.sumAll(stops.map(([color], i) => (color.alpha ?? 1) * (shares[i] ?? 0))))).to(spaces.sRGB);
-    };
-
     mix(other: Color, { ratio = 0.5, ...options }: Omit<Interpolation, 'progression' | 'spline'> & { readonly ratio?: number } = {}): Color {
         return Color.interpolate([this, other], options)(ratio);
     }
@@ -230,10 +221,6 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
                     }),
             }),
         );
-    }
-
-    toPigment(): Pigment {
-        return new Pigment(this.to(spaces.sRGB).coords.map((channel) => Number.clamp((channel ?? 0) * 255, { minimum: 0, maximum: 255 })));
     }
 
     // --- [CONVERSIONS]

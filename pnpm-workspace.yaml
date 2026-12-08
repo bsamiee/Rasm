@@ -376,7 +376,9 @@ catalog:
     colorjs.io: 0.7.1
     culori: 4.0.2 # Spline interpolators and hue fixups
     jscolorengine: 1.7.3 # ICC profile decode, rendering intents, black point, proofing
-    spectral.js: 3.0.0 # Kubelka-Munk pigment mixing over reflectance
+    ml-fcnnls: 3.1.0 # Non-negative least squares seeding pigment recipe concentrations
+    ml-levenberg-marquardt: 5.1.0 # Bounded refinement of pigment recipe concentrations on OKLab residuals
+    spectral.js: 3.0.0 # Reflectance upsampled from sRGB through seven base spectra, with its luminance and tinting strength
 
     # --- [IMAGING]
 
