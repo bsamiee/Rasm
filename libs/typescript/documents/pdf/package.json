@@ -50,6 +50,8 @@
         "./prepress/distiller": "./prepress/distiller.ts",
         "./conversion/formats": "./conversion/formats.ts",
         "./conversion/office": "./conversion/office.ts",
+        "./conversion/web-capture": "./conversion/web-capture.ts",
+        "./conversion/web-capture.node": "./conversion/web-capture.node.ts",
         "./conversion/typesetting.node": "./conversion/typesetting.node.ts",
         "./viewer/pdfjs": "./viewer/pdfjs.ts",
         "./viewer/vite": "./viewer/vite.ts",
@@ -92,6 +94,8 @@
             "./prepress/distiller": "./dist/prepress/distiller.js",
             "./conversion/formats": "./dist/conversion/formats.js",
             "./conversion/office": "./dist/conversion/office.js",
+            "./conversion/web-capture": "./dist/conversion/web-capture.js",
+            "./conversion/web-capture.node": "./dist/conversion/web-capture.node.js",
             "./conversion/typesetting.node": "./dist/conversion/typesetting.node.js",
             "./viewer/pdfjs": "./dist/viewer/pdfjs.js",
             "./viewer/vite": "./dist/viewer/vite.js",
@@ -125,6 +129,7 @@
         "@types/whatwg-mimetype": "catalog:",
         "effect": "catalog:",
         "pdfjs-dist": "catalog:",
+        "playwright-core": "catalog:",
         "vite": "catalog:"
     },
     "peerDependencies": {
@@ -133,6 +138,7 @@
         "@rasm/vite": "workspace:^",
         "effect": "catalog:peers",
         "pdfjs-dist": "catalog:peers",
+        "playwright-core": "catalog:peers",
         "vite": "catalog:peers"
     },
     "peerDependenciesMeta": {
@@ -146,6 +152,9 @@
             "optional": true
         },
         "pdfjs-dist": {
+            "optional": true
+        },
+        "playwright-core": {
             "optional": true
         },
         "vite": {

@@ -606,6 +606,9 @@ catalogs:
     pixelmatch:
       specifier: 8.0.0
       version: 8.0.0
+    playwright-core:
+      specifier: 1.66.0-alpha-2026-12-06
+      version: 1.66.0-alpha-2026-12-06
     postcss:
       specifier: 8.5.34
       version: 8.5.34
@@ -1702,6 +1705,9 @@ importers:
       pdfjs-dist:
         specifier: 'catalog:'
         version: 6.5.438
+      playwright-core:
+        specifier: 'catalog:'
+        version: 1.66.0-alpha-2026-12-06
       vite:
         specifier: 'catalog:'
         version: 8.4.1(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2)

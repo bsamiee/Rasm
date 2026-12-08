@@ -446,6 +446,7 @@ catalog:
     papersizes-guide: 1.1.1 # Named paper formats with their standards
     pdfjs-dist: 6.5.438
     pdfnative: 1.9.0 # PDF/X-4 check, page boxes, printer marks
+    playwright-core: 1.66.0-alpha-2026-12-06 # Chromium printing HTML, SVG, and web pages to tagged PDF with an outline, at the @playwright/test release
     printing-services: 1.6.0 # Cover dimensions and print service constants
 
     # --- [ADOBE_HOSTS]
@@ -674,6 +675,7 @@ catalogs:
         miniflare: ^5.0.0-0
         nx: '~24.2.0-0'
         pdfjs-dist: ^6.0.0
+        playwright-core: ^1.66.0-0
         vite: ^8.0.0
         vitest: ^5.0.0
 
