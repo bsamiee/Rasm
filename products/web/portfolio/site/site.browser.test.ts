@@ -53,10 +53,12 @@ describe('Site browser accessibility and interactions', () => {
             Effect.gen(function* () {
                 yield* setDesktopViewport();
                 yield* mountCase(SiteCases.carouselControls);
+                const sheet = page.getByRole('dialog', { name: 'Contact sheet' });
                 yield* clickLocator(page.getByRole('button', { name: 'Overview' }));
+                yield* Effect.promise(() => expect.element(sheet).toBeVisible());
                 yield* Effect.promise(() => userEvent.keyboard('{Escape}'));
+                yield* Effect.promise(() => expect.element(sheet).not.toBeInTheDocument());
                 const next = page.getByRole('button', { name: 'Next composition' });
-                yield* Effect.promise(() => expect.element(next).toBeVisible());
                 yield* clickLocator(next);
                 yield* Effect.promise(() => expect.poll(() => next.element().hasAttribute('disabled') || next.element().getAttribute('aria-disabled') === 'true').toBe(true));
             }),
