@@ -1,7 +1,8 @@
 import { Box } from '@rasm/vector/box';
 import { Array, Cause, Effect, Number, Option, Record, Schema, type Scope, Struct } from 'effect';
-import type { PageBox, PDFDocument, PDFPage } from 'mupdf';
+import type { PageBox, PDFDocument, PDFPage, Stream } from 'mupdf';
 import { PdfError } from '#/errors';
+import { Qpdf } from '#/qpdf';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -11,26 +12,32 @@ const MUPDF = {
     appearance: { missing: 'yes', all: 'all' },
     encryption: { keep: 'keep', remove: 'none' },
 } as const;
+const ENGINE = { _tag: 'Engine', engine: 'mupdf' } as const satisfies PdfError['reason'];
 const BOXES = { MediaBox: true, CropBox: true, BleedBox: true, TrimBox: true, ArtBox: true } as const satisfies Record<PageBox, true>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class WriteOptions extends Schema.Opaque<WriteOptions>()(
-    Schema.Struct({
-        streams: Schema.optionalKey(Schema.Literals(Struct.keys(MUPDF.streams))),
-        compressFonts: Schema.optionalKey(Schema.Boolean),
-        compressImages: Schema.optionalKey(Schema.Boolean),
+const Rewrite = {
+    streams: Schema.optionalKey(Schema.Literals(Struct.keys(MUPDF.streams))),
+    compressFonts: Schema.optionalKey(Schema.Boolean),
+    compressImages: Schema.optionalKey(Schema.Boolean),
+    clean: Schema.optionalKey(Schema.Boolean),
+    sanitize: Schema.optionalKey(Schema.Boolean),
+    objectStreams: Schema.optionalKey(Schema.Boolean),
+    appearance: Schema.optionalKey(Schema.Literals(Struct.keys(MUPDF.appearance))),
+};
+
+const WriteOptions = Schema.TaggedUnion({
+    Full: {
+        ...Rewrite,
         garbage: Schema.optionalKey(Schema.Literals(Struct.keys(MUPDF.garbage))),
-        clean: Schema.optionalKey(Schema.Boolean),
-        sanitize: Schema.optionalKey(Schema.Boolean),
-        objectStreams: Schema.optionalKey(Schema.Boolean),
-        incremental: Schema.optionalKey(Schema.Boolean),
-        appearance: Schema.optionalKey(Schema.Literals(Struct.keys(MUPDF.appearance))),
         encryption: Schema.optionalKey(Schema.Literals(Struct.keys(MUPDF.encryption))),
         regenerateId: Schema.optionalKey(Schema.Boolean),
         subsetFonts: Schema.optionalKey(Schema.Boolean),
-    }),
-) {}
+        linearize: Schema.optionalKey(Schema.Boolean),
+    },
+    Incremental: Rewrite,
+});
 
 const Boundary = Schema.Literals(Struct.keys(BOXES));
 
@@ -38,13 +45,12 @@ const Boundary = Schema.Literals(Struct.keys(BOXES));
 
 const mupdf = Effect.tryPromise({ try: () => import('mupdf'), catch: PdfError.of({ _tag: 'Unavailable' }, 'mupdf') });
 
-const acquire = <A extends { destroy(): void }>(create: () => A, subject: string): Effect.Effect<A, PdfError, Scope.Scope> => Effect.acquireRelease(Effect.try({ try: create, catch: PdfError.of({ _tag: 'Engine', engine: 'mupdf' }, subject) }), (resource) => Effect.sync(() => resource.destroy()));
+const acquire = <A extends { destroy(): void }>(create: () => A, subject: string, reason: PdfError['reason'] = ENGINE): Effect.Effect<A, PdfError, Scope.Scope> => Effect.acquireRelease(Effect.try({ try: create, catch: PdfError.of(reason, subject) }), (resource) => Effect.sync(() => resource.destroy()));
 
-const open = Effect.fnUntraced(function* (bytes: Uint8Array, password?: string) {
-    const malformed = PdfError.of({ _tag: 'Malformed' }, 'document');
+const open = Effect.fnUntraced(function* (source: Uint8Array | Stream, password?: string) {
     const engine = yield* mupdf;
-    const opened = yield* Effect.acquireRelease(Effect.try({ try: () => engine.PDFDocument.openDocument(bytes, 'application/pdf'), catch: malformed }), (document) => Effect.sync(() => document.destroy()));
-    const document = yield* Effect.fromNullishOr(opened.asPDF()).pipe(Effect.mapError(() => malformed()));
+    const opened = yield* acquire(() => engine.PDFDocument.openDocument(source), 'document', { _tag: 'Malformed' });
+    const document = yield* Effect.fromNullishOr(opened.asPDF()).pipe(Effect.mapError(PdfError.of({ _tag: 'Malformed' }, 'document')));
     yield* Effect.when(
         PdfError.of({ _tag: 'PasswordRequired' }, 'document')(),
         Effect.sync(() => document.needsPassword() && password === undefined),
@@ -65,23 +71,39 @@ const page = (document: PDFDocument, index: number): Effect.Effect<PDFPage, PdfE
         Effect.andThen(acquire(() => document.loadPage(index), `page ${index + 1}`)),
     );
 
-const save = Effect.fnUntraced(function* (document: PDFDocument, { streams, garbage, appearance, encryption, subsetFonts, ...flags }: WriteOptions = {}) {
-    yield* Effect.when(Effect.try({ try: () => document.subsetFonts(), catch: PdfError.of({ _tag: 'Engine', engine: 'mupdf' }, 'font subsetting') }), Effect.succeed(subsetFonts === true));
-    const written = {
-        ...Option.fromUndefinedOr(streams).pipe(
-            Option.map((mode) => MUPDF.streams[mode]),
-            Option.getOrUndefined,
-        ),
-        ...Struct.renameKeys(flags, { compressFonts: 'compress-fonts', compressImages: 'compress-images', objectStreams: 'objstms', regenerateId: 'regenerate-id' }),
-        ...Record.getSomes({
-            garbage: Option.fromUndefinedOr(garbage).pipe(Option.map((mode) => MUPDF.garbage[mode])),
-            appearance: Option.fromUndefinedOr(appearance).pipe(Option.map((mode) => MUPDF.appearance[mode])),
-            encrypt: Option.fromUndefinedOr(encryption).pipe(Option.map((mode) => MUPDF.encryption[mode])),
+const write = (document: PDFDocument, { streams, garbage, appearance, encryption, ...flags }: Omit<typeof WriteOptions.cases.Full.Type, '_tag' | 'subsetFonts' | 'linearize'> & { readonly incremental?: true }): Effect.Effect<Uint8Array, PdfError, Scope.Scope> =>
+    acquire(
+        () =>
+            document.saveToBuffer({
+                ...Option.fromUndefinedOr(streams).pipe(
+                    Option.map((mode) => MUPDF.streams[mode]),
+                    Option.getOrUndefined,
+                ),
+                ...Struct.renameKeys(flags, { compressFonts: 'compress-fonts', compressImages: 'compress-images', objectStreams: 'objstms', regenerateId: 'regenerate-id' }),
+                ...Record.getSomes({
+                    garbage: Option.fromUndefinedOr(garbage).pipe(Option.map((mode) => MUPDF.garbage[mode])),
+                    appearance: Option.fromUndefinedOr(appearance).pipe(Option.map((mode) => MUPDF.appearance[mode])),
+                    encrypt: Option.fromUndefinedOr(encryption).pipe(Option.map((mode) => MUPDF.encryption[mode])),
+                }),
+            }),
+        'document write',
+    ).pipe(Effect.map((buffer) => buffer.asUint8Array().slice()));
+
+const save = (document: PDFDocument, options: typeof WriteOptions.Type = WriteOptions.cases.Full.make({})): Effect.Effect<Uint8Array, PdfError> =>
+    WriteOptions.match(options, {
+        Full: Effect.fnUntraced(function* ({ _tag: _, subsetFonts, linearize, ...written }) {
+            const source =
+                subsetFonts === true
+                    ? yield* write(document, Record.getSomes({ encryption: Option.fromUndefinedOr(written.encryption) })).pipe(
+                          Effect.flatMap((bytes) => open(bytes)),
+                          Effect.tap((copy) => Effect.try({ try: () => copy.subsetFonts(), catch: PdfError.of(ENGINE, 'font subsetting') })),
+                      )
+                    : document;
+            const bytes = yield* write(source, written);
+            return linearize === true ? yield* Qpdf.linearize(bytes) : bytes;
         }),
-    };
-    const buffer = yield* acquire(() => document.saveToBuffer(written), 'document write');
-    return buffer.asUint8Array().slice();
-}, Effect.scoped);
+        Incremental: ({ _tag: _, ...written }) => write(document, { ...written, incremental: true }),
+    }).pipe(Effect.scoped);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -91,6 +113,7 @@ const Document = {
     mupdf,
     acquire,
     open,
+    stream: (reader: ConstructorParameters<typeof Stream>[0]) => Effect.flatMap(mupdf, (engine) => acquire(() => new engine.Stream(reader), 'document stream')),
     create: () => Effect.flatMap(mupdf, (engine) => acquire(() => new engine.PDFDocument(), 'document')),
     page,
     indices: (document: PDFDocument): readonly number[] => Array.allocate(document.countPages()).keys().toArray(),

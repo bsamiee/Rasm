@@ -1,0 +1,46 @@
+diff --git a/dist/qpdf.d.ts b/dist/qpdf.d.ts
+index 1cf1b26a10c2bc18a9248d79a7b4cdcfdf2ada08..68de9b5fbb6f4c0faf18d50ca5b6e673d65a1a4e 100644
+--- a/dist/qpdf.d.ts
++++ b/dist/qpdf.d.ts
+@@ -1,6 +1,14 @@
+ declare module "@neslinesli93/qpdf-wasm" {
++  interface QpdfOptions {
++    locateFile?: (path: string, prefix: string) => string;
++    print?: (line: string) => void;
++    printErr?: (line: string) => void;
++    quit?: (status: number, toThrow: unknown) => void;
++    thisProgram?: string;
++  }
++
+   interface QpdfModule {
+-    ({ locateFile }: { locateFile: () => string }): Promise<QpdfInstance>;
++    (options?: QpdfOptions): Promise<QpdfInstance>;
+   }
+ 
+   interface QpdfInstance {
+@@ -18,9 +26,11 @@ declare module "@neslinesli93/qpdf-wasm" {
+     ) => void;
+     unmount: (mountPoint: string) => void;
+     readFile: (path: string) => Uint8Array;
++    writeFile: (path: string, data: string | ArrayBufferView) => void;
++    readdir: (path: string) => string[];
+   }
+ 
+   const module: QpdfModule;
+   export default module;
+-  export type { QpdfInstance };
++  export type { QpdfInstance, QpdfOptions };
+ }
+diff --git a/dist/qpdf.js b/dist/qpdf.js
+index a3ed4766aa2e9deb575d50b8fcae9cc817d35403..ef540480faac2be31d5a4d825e31575daf757f03 100644
+--- a/dist/qpdf.js
++++ b/dist/qpdf.js
+@@ -9,7 +9,7 @@ function(moduleArg = {}) {
+ var f=moduleArg,aa,ba,ca=new Promise((a,b)=>{aa=a;ba=b}),da="object"==typeof window,ea="undefined"!=typeof WorkerGlobalScope,fa="object"==typeof process&&"object"==typeof process.versions&&"string"==typeof process.versions.node&&"renderer"!=process.type;f.noInitialRun=!0;var ha=Object.assign({},f),ia=[],ja="./this.program",ka=(a,b)=>{throw b;},p="",la,ma;
+ if(fa){var fs=require("fs");require("path");p=__dirname+"/";ma=a=>{a=na(a)?new URL(a):a;return fs.readFileSync(a)};la=async a=>{a=na(a)?new URL(a):a;return fs.readFileSync(a,void 0)};!f.thisProgram&&1<process.argv.length&&(ja=process.argv[1].replace(/\\/g,"/"));ia=process.argv.slice(2);ka=(a,b)=>{process.exitCode=a;throw b;}}else if(da||ea)ea?p=self.location.href:"undefined"!=typeof document&&document.currentScript&&(p=document.currentScript.src),_scriptName&&(p=_scriptName),p.startsWith("blob:")?
+ p="":p=p.substr(0,p.replace(/[?#].*/,"").lastIndexOf("/")+1),ea&&(ma=a=>{var b=new XMLHttpRequest;b.open("GET",a,!1);b.responseType="arraybuffer";b.send(null);return new Uint8Array(b.response)}),la=async a=>{if(na(a))return new Promise((c,d)=>{var e=new XMLHttpRequest;e.open("GET",a,!0);e.responseType="arraybuffer";e.onload=()=>{200==e.status||0==e.status&&e.response?c(e.response):d(e.status)};e.onerror=d;e.send(null)});var b=await fetch(a,{credentials:"same-origin"});if(b.ok)return b.arrayBuffer();
+-throw Error(b.status+" : "+b.url);};var oa=console.log.bind(console),r=console.error.bind(console);Object.assign(f,ha);ha=null;var pa,qa=!1,ra,u,w,sa,x,y,z;function ta(){var a=pa.buffer;f.HEAP8=u=new Int8Array(a);f.HEAP16=sa=new Int16Array(a);f.HEAPU8=w=new Uint8Array(a);f.HEAPU16=new Uint16Array(a);f.HEAP32=x=new Int32Array(a);f.HEAPU32=y=new Uint32Array(a);f.HEAPF32=new Float32Array(a);f.HEAPF64=new Float64Array(a);f.HEAP64=z=new BigInt64Array(a);f.HEAPU64=new BigUint64Array(a)}
++throw Error(b.status+" : "+b.url);};var oa=f.print||console.log.bind(console),r=f.printErr||console.error.bind(console);f.quit&&(ka=f.quit);f.thisProgram&&(ja=f.thisProgram);Object.assign(f,ha);ha=null;var pa,qa=!1,ra,u,w,sa,x,y,z;function ta(){var a=pa.buffer;f.HEAP8=u=new Int8Array(a);f.HEAP16=sa=new Int16Array(a);f.HEAPU8=w=new Uint8Array(a);f.HEAPU16=new Uint16Array(a);f.HEAP32=x=new Int32Array(a);f.HEAPU32=y=new Uint32Array(a);f.HEAPF32=new Float32Array(a);f.HEAPF64=new Float64Array(a);f.HEAP64=z=new BigInt64Array(a);f.HEAPU64=new BigUint64Array(a)}
+ var ua=[],va=[],wa=[],xa=[],ya=0,za=null;function Aa(){ya--;if(0==ya&&za){var a=za;za=null;a()}}function A(a){a="Aborted("+a+")";r(a);qa=!0;a=new WebAssembly.RuntimeError(a+". Build with -sASSERTIONS for more info.");ba(a);throw a;}var Ba=a=>a.startsWith("data:application/octet-stream;base64,"),na=a=>a.startsWith("file://"),Ca;async function Da(a){try{var b=await la(a);return new Uint8Array(b)}catch{}if(ma)a=ma(a);else throw"both async and sync fetching of the wasm failed";return a}
+ async function Ea(a,b){try{var c=await Da(a);return await WebAssembly.instantiate(c,b)}catch(d){r(`failed to asynchronously prepare wasm: ${d}`),A(d)}}async function Fa(a){var b=Ca;if(!("function"!=typeof WebAssembly.instantiateStreaming||Ba(b)||na(b)||fa)&&"function"==typeof fetch)try{var c=fetch(b,{credentials:"same-origin"});return await WebAssembly.instantiateStreaming(c,a)}catch(d){r(`wasm streaming compile failed: ${d}`),r("falling back to ArrayBuffer instantiation")}return Ea(b,a)}
+ class Ga{name="ExitStatus";constructor(a){this.message=`Program terminated with exit(${a})`;this.status=a}}

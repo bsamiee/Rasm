@@ -19,6 +19,8 @@
     },
     "exports": {
         "./document": "./document.ts",
+        "./document.node": "./document.node.ts",
+        "./qpdf": "./qpdf.ts",
         "./errors": "./errors.ts",
         "./security": "./security.ts",
         "./standard": "./standard.ts",
@@ -47,6 +49,8 @@
         },
         "exports": {
             "./document": "./dist/document.js",
+            "./document.node": "./dist/document.node.js",
+            "./qpdf": "./dist/qpdf.js",
             "./errors": "./dist/errors.js",
             "./security": "./dist/security.js",
             "./standard": "./dist/standard.js",
@@ -73,6 +77,7 @@
     },
     "dependencies": {
         "@libpdf/core": "catalog:",
+        "@neslinesli93/qpdf-wasm": "catalog:",
         "@rasm/typography": "workspace:*",
         "@rasm/vector": "workspace:*",
         "@u1f992/gs-wasm": "catalog:",
