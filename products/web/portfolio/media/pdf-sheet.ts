@@ -163,7 +163,7 @@ const PdfSheet = Html.component({
                                       .children(Icon(h, Plus, { size: 16 })),
                               ),
                   }),
-                  h.a.attrs({ href: `${url}#page=${model.currentPageNumber}`, rel: 'noreferrer', target: '_blank' }).children('Original', Icon(h, ArrowUpRight, { size: 16 })),
+                  h.a.attrs({ href: `${asset.href}#page=${model.currentPageNumber}`, rel: 'noreferrer', target: '_blank' }).children('Original', Icon(h, ArrowUpRight, { size: 16 })),
                   h.div.attrs({ role: 'group', 'aria-label': 'Pages' }).children(
                       iconBtn({ label: 'Previous page', icon: ChevronLeft, action: { _tag: 'StepPage', delta: -1 }, disabled: model.currentPageNumber <= 1 }),
                       h.select

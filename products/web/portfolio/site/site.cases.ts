@@ -88,7 +88,7 @@ const SiteCases = Case.make(Site, {
     signedIn: { props: SiteState.Bootstrap.make({ ...baseProps, session: 'signedIn' }), layer },
     empty: { props: SiteState.Bootstrap.make({ session: 'signedOut', published: { assets: {}, portfolio: Portfolio.make({}) } }), layer },
     storedBlanks: { props: Option.getOrThrow(Schema.decodeOption(SiteState.Bootstrap)(storedEncoded)), layer },
-    storedPlacements: { props: Option.getOrThrow(Schema.decodeUnknownOption(SiteState.Bootstrap)(placedEncoded)), layer },
+    storedPlacements: { props: Option.getOrThrow(Schema.decodeOption(SiteState.Bootstrap)(placedEncoded)), layer },
     carouselControls: {
         props: SiteState.Bootstrap.make({
             session: 'signedOut',

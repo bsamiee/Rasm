@@ -37,7 +37,7 @@ const MediaElementMessage = UiSchema.TaggedEnum({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const candidates = ({ width, href, renditions = [] }: typeof Asset.cases.image.Type) => [...renditions, { width, href }];
+const candidates = ({ width, href, renditions }: typeof Asset.cases.image.Type) => [...(renditions ?? []), { width, href }];
 
 const LazyPdfSheet = Component.lazy('PdfSheet', () => import('#/media/pdf-sheet').then((module) => module.PdfSheet));
 
