@@ -1,4 +1,5 @@
 import { ATTR_MESSAGING_OPERATION_NAME, ATTR_MESSAGING_SYSTEM_NAME } from '@opentelemetry/semantic-conventions/incubating';
+import { HttpBinding } from '@rasm/cloudevents/binding/http';
 import { HttpSecurityError } from '@rasm/http/errors';
 import { OperationMetrics } from '@rasm/telemetry/operation-metrics';
 import { Cause, Data, DateTime, Duration, Effect, Function, Match, type Metric, Option, Schema, SchemaTransformation } from 'effect';
@@ -21,6 +22,14 @@ class Delivery extends Data.Class<{
     );
 
     static readonly NonNegativeDuration = Schema.Duration.check(Schema.makeIsGreaterThanOrEqualTo({ order: Duration.Order })(Duration.zero));
+
+    static readonly ValidationRequest = Schema.Struct({
+        'webhook-request-origin': Schema.optional(Schema.String),
+        'webhook-request-rate': Schema.optional(HttpBinding.RequestRate.pipe(Schema.catchDecoding(() => Effect.succeedNone))),
+        'webhook-request-callback': Schema.optional(Schema.String),
+    });
+
+    static readonly ValidationResponse = Schema.Struct({ 'webhook-allowed-origin': Schema.optional(Schema.String), 'webhook-allowed-rate': Schema.optional(HttpBinding.AllowedRate) });
 
     static readonly decodeOptions = <S extends Schema.Top>(schema: S) => {
         const decode = Schema.decodeEffect(schema);

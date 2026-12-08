@@ -9,7 +9,7 @@ class WebhookError
         reason: Schema.TaggedUnion({
             UnsupportedMediaType: { received: Schema.OptionFromOptionalKey(Schema.String), expected: Schema.String },
             DisallowedOrigin: { origin: Schema.OptionFromOptionalKey(Schema.String) },
-            DisallowedRate: { rate: Schema.OptionFromOptionalKey(Schema.String) },
+            DisallowedRate: {},
             DisallowedCallback: { callback: Schema.String },
         }),
         subject: Schema.String,
@@ -29,7 +29,7 @@ class WebhookError
                     return [...(actual === undefined ? [] : [`received ${actual}`]), ...(String.isNonEmpty(wanted) ? [`expected ${wanted}`] : [])];
                 },
                 DisallowedOrigin: ({ origin }) => origin.pipe(Option.map(String.trim), Option.filter(String.isNonEmpty), Option.toArray),
-                DisallowedRate: ({ rate }) => rate.pipe(Option.map(String.trim), Option.filter(String.isNonEmpty), Option.toArray),
+                DisallowedRate: () => [],
                 DisallowedCallback: ({ callback }) => [callback],
             })
             .join(', ');

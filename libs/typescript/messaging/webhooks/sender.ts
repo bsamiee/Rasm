@@ -203,18 +203,16 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
         return Effect.gen({ self: this }, function* () {
             const { origin = this.#config.origin, rate, callback, timeout = this.#config.timeout } = yield* Delivery.decodeOptions(Preflight)(options ?? {});
             const requestOrigin = yield* Effect.fromOption(Option.fromUndefinedOr(origin), () => new Cause.IllegalArgumentError('origin: abuse protection preflight requires an origin'));
-            const response = yield* (yield* this.#client(options?.egress)).pipe(HttpClient.timeout(timeout), HttpClient.filterStatusOk).execute(HttpClientRequest.options(url, { headers: { 'webhook-request-origin': requestOrigin, 'webhook-request-rate': rate?.toString(), 'webhook-request-callback': callback?.href } }));
-            const answeredOrigin = Headers.get(response.headers, 'webhook-allowed-origin');
-            const answeredRate = Headers.get(response.headers, 'webhook-allowed-rate');
-            const disallowedRate = WebhookError.of({ _tag: 'DisallowedRate', rate: answeredRate }, 'webhook-allowed-rate');
+            const validation = yield* Schema.encodeEffect(Delivery.ValidationRequest)({ 'webhook-request-origin': requestOrigin, 'webhook-request-rate': rate, 'webhook-request-callback': callback?.href }).pipe(Effect.orDie);
+            const response = yield* (yield* this.#client(options?.egress)).pipe(HttpClient.timeout(timeout), HttpClient.filterStatusOk).execute(HttpClientRequest.options(url, { headers: validation }));
+            const disallowedRate = WebhookError.of({ _tag: 'DisallowedRate' }, 'webhook-allowed-rate');
+            const allowance = yield* Schema.decodeUnknownEffect(Delivery.ValidationResponse)(response.headers).pipe(Effect.mapError(disallowedRate));
+            const answeredOrigin = Option.fromUndefinedOr(allowance['webhook-allowed-origin']);
+            const allowedRate = Option.fromUndefinedOr(allowance['webhook-allowed-rate']);
             const allowedOrigin = yield* answeredOrigin.pipe(
                 Option.filter((allowed) => allowed === '*' || Option.contains(Schema.decodeOption(Delivery.Origin)(allowed), requestOrigin)),
                 Option.map((allowed) => (allowed === '*' ? allowed : requestOrigin)),
                 Effect.fromOption(WebhookError.of({ _tag: 'DisallowedOrigin', origin: answeredOrigin }, 'webhook-allowed-origin')),
-            );
-            const allowedRate = yield* answeredRate.pipe(
-                Option.map((raw) => Effect.fromOption(Schema.decodeOption(HttpBinding.AllowedRate)(raw), disallowedRate)),
-                Effect.transposeOption,
             );
             yield* Effect.when(disallowedRate(), Effect.succeed(Option.isNone(allowedRate) && rate !== undefined));
             return { allowedOrigin, allowedRate: Option.filter(allowedRate, Predicate.isNumber) };
@@ -274,7 +272,7 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
     }
 
     #post(url: string | URL, body: Uint8Array, headers?: Record.ReadonlyRecord<string, string>) {
-        return HttpClientRequest.post(url, { body: HttpBody.uint8Array(body, this.endpoint.contentType), headers: { 'webhook-request-origin': this.#config.origin, ...headers } });
+        return HttpClientRequest.post(url, { body: HttpBody.uint8Array(body, this.endpoint.contentType), headers: { ...({ 'webhook-request-origin': this.#config.origin } satisfies (typeof Delivery.ValidationRequest)['Encoded']), ...headers } });
     }
 }
 

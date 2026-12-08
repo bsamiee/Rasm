@@ -159,10 +159,10 @@ class Receiver<S extends Schema.Top = Schema.Top, E = never, R = never> {
         accept: (delivery: VerifiedDelivery<S['Type']>) => Effect.Effect<A, EAccept, RAccept>,
     ): Effect.Effect<HttpServerResponse.HttpServerResponse, EAccept | E | CryptoError.CryptoError | HttpSecurityError | HttpServerError.HttpServerError | Schema.SchemaError | WebhookError, RAccept | R | S['DecodingServices'] | HttpServerRequest.HttpServerRequest> {
         return Effect.gen({ self: this }, function* () {
-            const incoming = yield* HttpServerRequest.HttpServerRequest;
+            const [incoming, validation] = yield* Effect.all([HttpServerRequest.HttpServerRequest, HttpServerRequest.schemaHeaders(Delivery.ValidationRequest)]);
             const { abuseProtection, respondChallenge, requireContentType } = this.#config;
             const preflight = abuseProtection !== undefined && incoming.method === 'OPTIONS';
-            const origin = Headers.get(incoming.headers, 'webhook-request-origin');
+            const origin = Option.fromUndefinedOr(validation['webhook-request-origin']);
             const allowedOrigin = Option.flatMap(origin, Schema.decodeOption(Delivery.Origin)).pipe(
                 Option.filter((domain) => abuseProtection?.allowedOrigins === '*' || abuseProtection?.allowedOrigins.includes(domain) === true),
                 Option.map((domain) => (abuseProtection?.allowedOrigins === '*' ? '*' : domain)),
@@ -170,7 +170,7 @@ class Receiver<S extends Schema.Top = Schema.Top, E = never, R = never> {
             const contentType = Headers.get(incoming.headers, 'content-type');
             yield* HttpServerResponse.empty({ status: 405, headers: { allow: abuseProtection === undefined ? 'POST' : 'POST, OPTIONS' } }).pipe(Effect.fail, Effect.when(Effect.succeed(incoming.method !== 'POST' && !preflight)));
             yield* Effect.when(WebhookError.of({ _tag: 'DisallowedOrigin', origin }, 'webhook-request-origin')(), Effect.succeed(abuseProtection !== undefined && Option.isNone(allowedOrigin) && (preflight || abuseProtection.requireOriginHeader || Option.isSome(origin))));
-            yield* Headers.get(incoming.headers, 'webhook-request-callback').pipe(
+            yield* Option.fromUndefinedOr(validation['webhook-request-callback']).pipe(
                 Option.filter((callback) => preflight && !Option.exists(Option.fromUndefinedOr(abuseProtection.callbacks), (policy) => Result.isSuccess(Url.fromString(callback).pipe(Result.flatMap((url) => policy.check(url)))))),
                 Option.map((callback) => WebhookError.of({ _tag: 'DisallowedCallback', callback }, 'webhook-request-callback')()),
                 Effect.transposeOption,
@@ -178,24 +178,15 @@ class Receiver<S extends Schema.Top = Schema.Top, E = never, R = never> {
             yield* allowedOrigin.pipe(
                 Option.filter(() => preflight),
                 Option.map((allowed) =>
-                    Effect.fail(
-                        HttpServerResponse.empty({
-                            status: 200,
-                            headers: {
-                                allow: 'POST, OPTIONS',
-                                'webhook-allowed-origin': allowed,
-                                'webhook-allowed-rate': Function.pipe(
-                                    Array.getSomes([
-                                        Headers.get(incoming.headers, 'webhook-request-rate').pipe(
-                                            Option.flatMap(Schema.decodeOption(HttpBinding.RequestRate)),
-                                            Option.filter(() => abuseProtection?.allowedRate !== '*'),
-                                        ),
-                                        Option.liftPredicate(abuseProtection?.allowedRate, Predicate.isNumber),
-                                    ]),
-                                    Array.match({ onEmpty: () => '*', onNonEmpty: (rates) => `${Array.min(rates, Order.Number)}` }),
-                                ),
-                            },
-                        }),
+                    Schema.encodeEffect(Delivery.ValidationResponse)({
+                        'webhook-allowed-origin': allowed,
+                        'webhook-allowed-rate': Function.pipe(
+                            Array.getSomes([Option.fromUndefinedOr(validation['webhook-request-rate']).pipe(Option.filter(() => abuseProtection?.allowedRate !== '*')), Option.liftPredicate(abuseProtection?.allowedRate, Predicate.isNumber)]),
+                            Array.match({ onEmpty: () => '*' as const, onNonEmpty: Array.min(Order.Number) }),
+                        ),
+                    }).pipe(
+                        Effect.orDie,
+                        Effect.flatMap((allowance) => Effect.fail(HttpServerResponse.empty({ status: 200, headers: { allow: 'POST, OPTIONS', ...allowance } }))),
                     ),
                 ),
                 Effect.transposeOption,
