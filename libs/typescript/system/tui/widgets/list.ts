@@ -1,5 +1,6 @@
 import { OpenTui } from '@effect/ui-opentui';
 import type { BoxRenderable } from '@opentui/core';
+import { ColorScheme } from '@rasm/color/scheme';
 import { Format } from '@rasm/format/format';
 import { Query } from '@rasm/search/query';
 import { Array, Cause, Effect, Function, Match, Number, Option, Queue, Schema, Stream, String } from 'effect';
@@ -17,7 +18,7 @@ const format = new Format({});
 class Item extends Schema.Opaque<Item>()(Schema.Struct({ id: Schema.String, label: Schema.String, detail: Schema.String.pipe(Schema.optionalKey), cells: Schema.String.pipe(Schema.Array, Schema.optionalKey), disabled: Schema.Boolean.pipe(Schema.optionalKey) })) {}
 
 class State extends Schema.Opaque<State>()(Schema.Struct({ cursor: Schema.Int, query: Schema.String, marked: Schema.Array(Schema.String), viewport: Virtualizer.Model })) {
-    static readonly props = (count: number) => ({ count, itemSize: 1, measure: false, overscan: 0 });
+    static readonly props = (count: number) => ({ count, itemSize: 1, measure: false });
 
     static readonly scroll = (viewport: Virtualizer.Model, { length, start, height = viewport.height }: { readonly length: number; readonly start: number; readonly height?: number }): Virtualizer.Model => {
         const at = Number.clamp(start, { minimum: 0, maximum: Math.max(0, length - height) });
@@ -88,6 +89,7 @@ const component = OpenTui.component({
     name: 'List',
     props: Schema.Struct({
         items: AsyncResult.Schema({ success: Schema.Array(Item), error: Schema.String }),
+        ground: ColorScheme.Ground.pipe(Schema.optionalKey),
         title: Schema.String.pipe(Schema.optionalKey),
         empty: Schema.String.pipe(Schema.optionalKey),
         focused: Schema.Boolean.pipe(Schema.optionalKey),
@@ -154,87 +156,89 @@ const component = OpenTui.component({
     ],
     view: (h, model) => {
         const { theme } = h.reads;
+        const { items, ground, empty, filter, columns } = h.props;
         const focused = h.props.focused !== false;
-        const shown = visible(h.props.items, model.query);
-        const plan = Virtualizer.plan(model.viewport, State.props(shown.length));
+        const shown = visible(items, model.query);
         const { offset, height } = model.viewport;
+        const line = { ...theme.stack('row', 'item'), paddingX: theme.space('inset').x, flexShrink: 0 };
+        const position = Array.isReadonlyArrayNonEmpty(shown) ? `${format.number(model.cursor + 1)}/${format.number(shown.length)}` : undefined;
         const label = ({ item, ranges }: (typeof shown)[number], style: OpenTui.TagStyleMap['text']) => {
-            const [last, parts] = Array.mapAccum(ranges, 0, (from, [start, end]) => [end, [item.label.slice(from, start), h.span.style(theme.text('accent', { emphasis: { bold: true, underline: true } })).children(item.label.slice(start, end))]] as const);
+            const [last, parts] = Array.mapAccum(ranges, 0, (from, [start, end]) => [end, [item.label.slice(from, start), h.span.style(theme.text('accent', { ground, emphasis: { bold: true, underline: true } })).children(item.label.slice(start, end))]] as const);
             return h.text.style({ ...style, wrapMode: 'none', truncate: true }).children(...parts.flat(), item.label.slice(last));
         };
-        const rows = Array.getSomes(
-            plan.items.map((index) =>
-                Array.get(shown, index).pipe(
-                    Option.map((entry) => {
-                        const { box, text } = theme.row({ selected: index === model.cursor, focused });
-                        const style = Match.value({ disabled: entry.item.disabled === true, marked: Array.contains(model.marked, entry.item.id) }).pipe(
-                            Match.when({ disabled: true }, () => theme.text('disabled')),
-                            Match.when({ marked: true }, () => theme.text('accent', { emphasis: { bold: true } })),
-                            Match.orElse(() => text),
-                        );
-                        return h.box
-                            .key(entry.item.id)
-                            .style({ ...box, flexDirection: 'row', gap: 1, paddingX: 1, height: 1 })
-                            .on('mousedown', Message.Picked({ index }))
-                            .children(
-                                h.props.columns === undefined
-                                    ? [label(entry, style), entry.item.detail !== undefined && h.text.style({ ...theme.text('muted'), wrapMode: 'none', truncate: true }).children(entry.item.detail)]
-                                    : h.props.columns.map(({ title, grow = 1 }, column) =>
-                                          h.box
-                                              .key(title)
-                                              .style({ flexGrow: grow, flexBasis: 0 })
-                                              .children(Option.match(Array.get(entry.item.cells ?? [], column), { onNone: () => label(entry, style), onSome: (cell) => h.text.style({ ...style, wrapMode: 'none', truncate: true }).children(cell) })),
-                                      ),
-                            );
-                    }),
-                ),
-            ),
-        );
-        const body = h.box.style({ flexDirection: 'row', flexGrow: 1 }).children(
-            h.box
-                .onMount(Viewport().pipe(Mount.map((rowsHeight) => Message.Resized({ height: rowsHeight }))))
-                .style({ flexDirection: 'column', flexGrow: 1 })
-                .on('mousescroll', ({ scroll }) =>
-                    Option.fromUndefinedOr(scroll).pipe(
-                        Option.map(({ direction, delta }) => Message.Scrolled({ start: offset + { up: -delta, down: delta, left: 0, right: 0 }[direction] })),
-                        Option.getOrUndefined,
-                    ),
-                )
-                .children(Array.isReadonlyArrayEmpty(shown) && h.props.empty !== undefined ? h.text.style(theme.text('muted')).children(h.props.empty) : rows),
-            shown.length > height &&
-                h.slider
-                    .style({ orientation: 'vertical', width: 1, min: 0, max: shown.length - height, viewPortSize: height, foregroundColor: theme.color('border'), backgroundColor: theme.color('surface') })
-                    .value(offset)
-                    .on('change', ({ value }) => Message.Scrolled({ start: Math.round(value) })),
-        );
-        const frame = (...content: readonly OpenTui.NoTextInput<(typeof Message)['Type']>[]) =>
-            h.box
-                .style({ ...theme.frame({ focused }), flexDirection: 'column', flexGrow: 1, bottomTitle: Array.isReadonlyArrayNonEmpty(shown) ? `${format.number(model.cursor + 1)}/${format.number(shown.length)}` : undefined })
-                .title(h.props.title)
+        const rows = shown.slice(offset, offset + height).map((entry, at) => {
+            const { box, text } = theme.row({ ground, selected: offset + at === model.cursor, focused });
+            const style = Match.value({ disabled: entry.item.disabled === true, marked: Array.contains(model.marked, entry.item.id) }).pipe(
+                Match.when({ disabled: true }, () => theme.text('disabled', { ground })),
+                Match.when({ marked: true }, () => theme.text('accent', { ground, emphasis: { bold: true } })),
+                Match.orElse(() => text),
+            );
+            return h.box
+                .key(entry.item.id)
+                .style({ ...box, ...line })
+                .on('mousedown', Message.Picked({ index: offset + at }))
                 .children(
-                    h.props.filter !== undefined &&
-                        h.input
-                            .style(theme.field())
-                            .value(model.query)
-                            .placeholder(h.props.filter.placeholder ?? null)
-                            .focused(focused)
-                            .on('input', ({ value }) => Message.Queried({ query: value })),
-                    h.props.columns !== undefined &&
-                        h.box.style({ flexDirection: 'row', gap: 1, paddingX: 1 }).children(
-                            h.props.columns.map(({ title, grow = 1 }) =>
-                                h.box
-                                    .key(title)
-                                    .style({ flexGrow: grow, flexBasis: 0 })
-                                    .children(h.text.style(theme.text('secondary', { emphasis: { bold: true } })).children(title)),
-                            ),
-                        ),
-                    ...content,
+                    columns === undefined
+                        ? [label(entry, style), entry.item.detail !== undefined && h.text.style({ ...theme.text('muted', { ground }), wrapMode: 'none', truncate: true }).children(entry.item.detail)]
+                        : columns.map(({ title, grow = 1 }, column) =>
+                              h.box
+                                  .key(title)
+                                  .style({ flexGrow: grow, flexBasis: 0 })
+                                  .children(Array.get(entry.item.cells ?? [], column).pipe(Option.match({ onNone: () => label(entry, style), onSome: (cell) => h.text.style({ ...style, wrapMode: 'none', truncate: true }).children(cell) }))),
+                          ),
                 );
-        return AsyncResult.match(h.props.items, {
-            onInitial: () => frame(body),
-            onSuccess: () => frame(body),
-            onFailure: (failure) => frame(h.text.style(theme.text('danger', { emphasis: { bold: true } })).children(Cause.pretty(failure.cause)), body),
         });
+        const content = [
+            filter !== undefined &&
+                h.input
+                    .style(theme.field(ground))
+                    .value(model.query)
+                    .placeholder(filter.placeholder ?? null)
+                    .focused(focused)
+                    .on('input', ({ value }) => Message.Queried({ query: value })),
+            columns !== undefined &&
+                h.box.style(line).children(
+                    columns.map(({ title, grow = 1 }) =>
+                        h.box
+                            .key(title)
+                            .style({ flexGrow: grow, flexBasis: 0 })
+                            .children(h.text.style(theme.text('secondary', { ground, emphasis: { bold: true } })).children(title)),
+                    ),
+                ),
+            AsyncResult.cause(items).pipe(Option.match({ onNone: () => false, onSome: (cause) => h.text.style({ ...theme.text('danger', { ground, emphasis: { bold: true } }), flexShrink: 0 }).children(Cause.pretty(cause)) })),
+            Array.isReadonlyArrayEmpty(shown)
+                ? empty !== undefined && h.text.style({ ...theme.text('muted', { ground }), flexShrink: 0 }).children(empty)
+                : h.box.style({ flexDirection: 'row', flexGrow: 1, flexBasis: shown.length }).children(
+                      h.box
+                          .onMount(Viewport().pipe(Mount.map((rowsHeight) => Message.Resized({ height: rowsHeight }))))
+                          .style({ flexDirection: 'column', flexGrow: 1 })
+                          .on('mousescroll', ({ scroll }) =>
+                              Option.fromUndefinedOr(scroll).pipe(
+                                  Option.map(({ direction, delta }) => Message.Scrolled({ start: offset + { up: -delta, down: delta, left: 0, right: 0 }[direction] })),
+                                  Option.getOrUndefined,
+                              ),
+                          )
+                          .children(rows),
+                      shown.length > height &&
+                          h.slider
+                              .style({ ...theme.scroll(ground).scrollbarOptions?.trackOptions, orientation: 'vertical', width: 1, min: 0, max: shown.length - height, viewPortSize: height })
+                              .value(offset)
+                              .on('change', ({ value }) => Message.Scrolled({ start: Math.round(value) })),
+                  ),
+        ];
+        return Option.fromUndefinedOr(ground).pipe(
+            Option.match({
+                onNone: () =>
+                    h.box
+                        .style({ ...theme.frame({ focused }), flexDirection: 'column', flexGrow: 1, bottomTitle: position })
+                        .title(h.props.title)
+                        .children(...content),
+                onSome: (layer) => {
+                    const caption = h.text.style({ fg: theme.frame({ ground: layer, focused }).titleColor, flexShrink: 0 });
+                    return h.box.style({ flexDirection: 'column', flexGrow: 1 }).children(h.props.title !== undefined && caption.children(h.props.title), ...content, position !== undefined && caption.children(position));
+                },
+            }),
+        );
     },
 });
 
