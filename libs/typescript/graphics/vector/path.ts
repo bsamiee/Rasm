@@ -327,7 +327,7 @@ const fitted = (run: readonly { readonly point: Point; readonly index: number; r
             const fit = lines(points).every((line) => within(line, [[Point.toTuple(from.point), Point.toTuple(to.point)]], half))
                 ? [Command.Line({ to: to.point })]
                 : Array.mapAccum(
-                      CurveKernel.fit(Path.fromPolygons([points], false).contours, half).flatMap((contour) => Array.zipWith(contour.segments, contourCurves(contour), (segment, curve) => ({ segment, curve }))),
+                      CurveKernel.fit(points, half).flatMap((contour) => Array.zipWith(contour.segments, contourCurves(contour), (segment, curve) => ({ segment, curve }))),
                       0,
                       (first, { segment, curve }) => {
                           const last = Option.getOrElse(

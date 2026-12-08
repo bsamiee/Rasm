@@ -4,12 +4,9 @@ import { CurveKernel } from '#/kernels/curve';
 import { Length } from '#/length';
 import { PathMeasure } from '#/measure';
 import { Path } from '#/path';
-import type { Point } from '#/point';
 import { Region } from '#/region';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
-
-const DEGREES_PER_RADIAN = 180 / Math.PI;
 
 const MITER_LIMIT = 4;
 
@@ -114,23 +111,27 @@ class Stroke extends Schema.Class<Stroke, { readonly brand: unique symbol }>('St
     dash(path: Path): Path {
         return Dash.match(this.pattern, {
             Solid: () => path,
-            Dashed: (dashed) => Path.make({ contours: CurveKernel.contours(CurveKernel.item(path.contours).dash({ ...dashes(dashed), insert: false })) }),
+            Dashed: ({ array, offset }) => {
+                const [period, dashes] = Array.mapAccum(Array.chunksOf(array.length % 2 === 0 ? array : [...array, ...array], 2), 0, (lead, [on, off = 0]) => [lead + on + off, { lead, on }]);
+                return Path.concat(
+                    ...PathMeasure.of(path).contours.flatMap((contour) =>
+                        Array.cartesianWith(Array.range(Math.floor(offset / period) - 1, Math.ceil((offset + contour.length) / period)), dashes, (repeat, { lead, on }) => {
+                            const from = repeat * period + lead - offset;
+                            return [Math.max(from, 0), Math.min(from + on, contour.length)] as const;
+                        })
+                            .filter(([from, to]) => to > from)
+                            .map(([from, to]) => contour.slice(from, to)),
+                    ),
+                );
+            },
         });
     }
     outline(path: Path): Region {
         return outlines(this)(path);
     }
-    contains(path: Path, point: Point): boolean {
-        return this.outline(path).contains(point);
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const dashes = Dash.match({
-    Solid: () => ({}),
-    Dashed: ({ array, offset }) => ({ dashArray: [...array], dashOffset: offset }),
-});
 
 const outlines = Function.memoize((stroke: Stroke) =>
     Function.memoize((path: Path): Region => {
@@ -138,9 +139,9 @@ const outlines = Function.memoize((stroke: Stroke) =>
             Profile.match(stroke.profile, {
                 Uniform: () => CurveKernel.values(path.contours),
                 Variable: ({ stops }) =>
-                    Array.zipWith(CurveKernel.values(path.contours), PathMeasure.of(path).contours, (values, { length }): ProfilePath => ({ ...values, profile: stops.map(({ at, angle, ...pen }) => ({ ...pen, offset: at * length, ...(angle === undefined ? {} : { angle: angle * DEGREES_PER_RADIAN }) })) })),
+                    Array.zipWith(CurveKernel.values(path.contours), PathMeasure.of(path).contours, (values, { length }): ProfilePath => ({ ...values, profile: stops.map(({ at, angle, ...pen }) => ({ ...pen, offset: at * length, ...(angle === undefined ? {} : { angle: (angle * 180) / Math.PI }) })) })),
             }),
-            { width: stroke.width, cap: stroke.cap, ...CurveKernel.corner(stroke.join), ...dashes(stroke.pattern) },
+            { width: stroke.width, cap: stroke.cap, ...CurveKernel.corner(stroke.join), ...Dash.match(stroke.pattern, { Solid: () => ({}), Dashed: ({ array, offset }) => ({ dashArray: [...array], dashOffset: offset }) }) },
         );
         return Region.of(Path.make({ contours: CurveKernel.contours(stroked.paths) }), stroked.fillRule);
     }),

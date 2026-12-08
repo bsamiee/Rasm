@@ -1,40 +1,9 @@
 import { Array, Match, Predicate, String } from 'effect';
-import { boolean, type PathValues } from 'paper/boolean';
-import { CompoundPath, Item, PaperScope, Path as PaperPath, use } from 'paper/core';
-import { offset } from 'paper/offset';
-import { simplify } from 'paper/smoothing';
+import { type PathValues, simplify } from 'paper/smoothing';
 import type { Path } from '#/path';
 import { Point } from '#/point';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const { project } = new PaperScope().setup([1, 1]);
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const item = (contours: Path['contours'], fillRule?: typeof Path.FillRule.Type): CompoundPath => {
-    const compound = new CompoundPath({ project, insert: false, ...(fillRule === undefined ? {} : { fillRule }) });
-    contours.forEach(({ start, segments, closed }) => {
-        compound.moveTo(start);
-        segments.forEach((segment) => {
-            Match.valueTags(segment, {
-                Line: ({ to }) => {
-                    compound.lineTo(to);
-                },
-                Quad: ({ control, to }) => {
-                    compound.quadraticCurveTo(control, to);
-                },
-                Cubic: ({ control1, control2, to }) => {
-                    compound.cubicCurveTo(control1, control2, to);
-                },
-            });
-        });
-        if (closed) {
-            compound.closePath();
-        }
-    });
-    return compound;
-};
 
 const values = (contours: Path['contours']): PathValues[] =>
     contours.map(({ start, segments, closed }) => {
@@ -58,20 +27,13 @@ const values = (contours: Path['contours']): PathValues[] =>
 
 const corner = (join?: typeof Path.Join.Type) => (join === undefined ? {} : { join: String.toLowerCase(join._tag), ...Match.valueTags(join, { Miter: ({ limit }) => ({ miterLimit: limit }), Round: () => ({}), Bevel: () => ({}) }) });
 
-const paths = (node: Item): readonly PaperPath[] => (node instanceof PaperPath ? [node] : (node.children ?? []).flatMap(paths));
-
-const contours = (source: Item | readonly PathValues[]): Path['contours'] =>
-    (source instanceof Item
-        ? paths(source).map(({ segments, closed }) => ({ vertices: segments.map(({ point, handleIn, handleOut }) => ({ point: Point.of(point.x, point.y), handleIn: Point.of(handleIn.x, handleIn.y), handleOut: Point.of(handleOut.x, handleOut.y) })), closed }))
-        : source.map(({ segments, closed }) => ({
-              vertices: segments.map((segment) => {
-                  const [point = [], handleIn = [], handleOut = []] = Array.every(segment, Predicate.isNumber) ? Array.chunksOf(segment, 2) : segment.map((coordinates) => coordinates ?? []);
-                  return { point: Point.fromTuple(point), handleIn: Point.fromTuple(handleIn), handleOut: Point.fromTuple(handleOut) };
-              }),
-              closed,
-          }))
-    ).flatMap(({ vertices, closed }) =>
-        Array.isArrayNonEmpty(vertices)
+const contours = (source: readonly PathValues[]): Path['contours'] =>
+    source.flatMap(({ segments, closed }) => {
+        const vertices = segments.map((segment) => {
+            const [point = [], handleIn = [], handleOut = []] = Array.every(segment, Predicate.isNumber) ? Array.chunksOf(segment, 2) : segment.map((coordinates) => coordinates ?? []);
+            return { point: Point.fromTuple(point), handleIn: Point.fromTuple(handleIn), handleOut: Point.fromTuple(handleOut) };
+        });
+        return Array.isArrayNonEmpty(vertices)
             ? [
                   {
                       start: Array.headNonEmpty(vertices).point,
@@ -81,16 +43,14 @@ const contours = (source: Item | readonly PathValues[]): Path['contours'] =>
                       closed,
                   },
               ]
-            : [],
-    );
+            : [];
+    });
 
-const fit = (source: Path['contours'], tolerance: typeof Path.Tolerance.Type): Path['contours'] => contours(values(source).map((path) => simplify(path, { tolerance: tolerance ** 2 })));
+const fit = (run: readonly Point[], tolerance: typeof Path.Tolerance.Type): Path['contours'] => contours([simplify({ segments: run.map(Point.toTuple), closed: false }, { tolerance: tolerance ** 2 })]);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-use(boolean, offset);
-
-const CurveKernel = { item, values, contours, corner, fit } as const;
+const CurveKernel = { values, contours, corner, fit } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
