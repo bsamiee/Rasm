@@ -40,57 +40,6 @@ const Search = Schema.fromJsonString(Schema.Struct({ searchResult: Schema.Array(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const splitVersion = Effect.fnUntraced(function* (text: string, at: string) {
-    return yield* basename(at) === 'manifest.yml'
-        ? Effect.fromResult(Yaml.parse(text)).pipe(
-              Effect.flatMap(Schema.decodeUnknownEffect(YakManifest)),
-              Effect.mapError((cause) => new Cause.UnknownError(cause, `${at} states no version`)),
-              Effect.flatMap(({ version }) =>
-                  Option.fromNullishOr((YAK_QUOTED_VERSION.exec(text) ?? YAK_PLAIN_VERSION.exec(text))?.indices?.groups?.['value']).pipe(
-                      Option.map(([start, end]) => [text.slice(0, start), version, text.slice(end)] as const),
-                      Effect.fromOption,
-                      Effect.mapError(() => new Cause.NoSuchElementError(`${at} states no version`)),
-                  ),
-              ),
-          )
-        : Stream.make(text).pipe(
-              Stream.pipeThroughChannel(Xml.decodeString({ positions: true })),
-              Stream.runFold(
-                  () => ({ stack: Array.empty<string>(), open: Option.none<readonly [Xml.StartElement, string]>(), found: Option.none<readonly [Xml.StartElement, string]>() }),
-                  (state, event) =>
-                      Match.value(event).pipe(
-                          Match.tag('StartElement', (start) => ({
-                              ...state,
-                              stack: [...state.stack, start.name],
-                              open: Option.liftPredicate([start, ''] as const, () => state.stack.length === 2 && state.stack[1] === 'PropertyGroup' && start.name === 'Version').pipe(Option.orElse(() => state.open)),
-                          })),
-                          Match.tag('Text', (chunk) => ({ ...state, open: Option.map(state.open, ([start, value]) => [start, `${value}${chunk.text}`] as const) })),
-                          Match.tag('EndElement', () => ({
-                              stack: state.stack.slice(0, -1),
-                              open: Option.filter(state.open, () => state.stack.length !== 3),
-                              found: Option.filter(state.open, ([, value]) => state.stack.length === 3 && String.isNonEmpty(value.trim())).pipe(Option.orElse(() => state.found)),
-                          })),
-                          Match.orElse(() => state),
-                      ),
-              ),
-              Effect.flatMap(({ found }) =>
-                  found.pipe(
-                      Effect.fromOption,
-                      Effect.mapError(() => new Cause.NoSuchElementError(`${at}: no Version property in a PropertyGroup`)),
-                  ),
-              ),
-              Effect.flatMap(([{ line = 0, column = 0 }, value]) =>
-                  Option.fromNullishOr([Number(text.startsWith('\uFEFF')), ...Array.fromIterable(text.matchAll(/\r\n|\r|\n/gu)).map((match) => match.index + match[0].length)][line - 1]).pipe(
-                      Option.map((lineStart) => lineStart + column - 1),
-                      Option.flatMap((tag) => Option.fromNullishOr(START_TAG.exec(text.slice(tag))?.[0]).pipe(Option.map((opening) => tag + opening.length))),
-                      Option.flatMap((body) => Option.fromNullishOr(VERSION_BODY.exec(text.slice(body))?.[0]).pipe(Option.map((inner) => [text.slice(0, body), value.trim(), text.slice(body + inner.length)] as const))),
-                      Effect.fromOption,
-                      Effect.mapError(() => new Cause.NoSuchElementError(`${at}: no closing Version tag in PropertyGroup`)),
-                  ),
-              ),
-          );
-});
-
 const latestSemver = (versions: readonly string[], logText: string) =>
     Array.match(Array.getSuccesses(versions.map(SemVer.parse)), {
         onEmpty: () => null,
@@ -102,7 +51,58 @@ const latestSemver = (versions: readonly string[], logText: string) =>
 const DotnetVersionActions = versionActions({
     options: ManifestOptions,
     manifests: (_, { manifests }) => manifests,
-    readVersion: ({ text, file }) => splitVersion(text, file).pipe(Effect.map(([, version]) => version)),
+    decode: Effect.fnUntraced(function* ({ text, file }) {
+        return yield* basename(file) === 'manifest.yml'
+            ? Effect.fromResult(Yaml.parse(text)).pipe(
+                  Effect.flatMap(Schema.decodeUnknownEffect(YakManifest)),
+                  Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} states no version`)),
+                  Effect.flatMap(({ version }) =>
+                      Option.fromNullishOr((YAK_QUOTED_VERSION.exec(text) ?? YAK_PLAIN_VERSION.exec(text))?.indices?.groups?.['value']).pipe(
+                          Option.map(([start, end]) => [text.slice(0, start), version, text.slice(end)] as const),
+                          Effect.fromOption,
+                          Effect.mapError(() => new Cause.NoSuchElementError(`${file} states no version`)),
+                      ),
+                  ),
+              )
+            : Stream.make(text).pipe(
+                  Stream.pipeThroughChannel(Xml.decodeString({ positions: true })),
+                  Stream.runFold(
+                      () => ({ stack: Array.empty<string>(), open: Option.none<readonly [Xml.StartElement, string]>(), found: Option.none<readonly [Xml.StartElement, string]>() }),
+                      (state, event) =>
+                          Match.value(event).pipe(
+                              Match.tag('StartElement', (start) => ({
+                                  ...state,
+                                  stack: [...state.stack, start.name],
+                                  open: Option.liftPredicate([start, ''] as const, () => state.stack.length === 2 && state.stack[1] === 'PropertyGroup' && start.name === 'Version').pipe(Option.orElse(() => state.open)),
+                              })),
+                              Match.tag('Text', (chunk) => ({ ...state, open: Option.map(state.open, ([start, value]) => [start, `${value}${chunk.text}`] as const) })),
+                              Match.tag('EndElement', () => ({
+                                  stack: state.stack.slice(0, -1),
+                                  open: Option.filter(state.open, () => state.stack.length !== 3),
+                                  found: Option.filter(state.open, ([, value]) => state.stack.length === 3 && String.isNonEmpty(value.trim())).pipe(Option.orElse(() => state.found)),
+                              })),
+                              Match.orElse(() => state),
+                          ),
+                  ),
+                  Effect.flatMap(({ found }) =>
+                      found.pipe(
+                          Effect.fromOption,
+                          Effect.mapError(() => new Cause.NoSuchElementError(`${file}: no Version property in a PropertyGroup`)),
+                      ),
+                  ),
+                  Effect.flatMap(([{ line = 0, column = 0 }, value]) =>
+                      Option.fromNullishOr([Number(text.startsWith('\uFEFF')), ...Array.fromIterable(text.matchAll(/\r\n|\r|\n/gu)).map((match) => match.index + match[0].length)][line - 1]).pipe(
+                          Option.map((lineStart) => lineStart + column - 1),
+                          Option.flatMap((tag) => Option.fromNullishOr(START_TAG.exec(text.slice(tag))?.[0]).pipe(Option.map((opening) => tag + opening.length))),
+                          Option.flatMap((body) => Option.fromNullishOr(VERSION_BODY.exec(text.slice(body))?.[0]).pipe(Option.map((inner) => [text.slice(0, body), value.trim(), text.slice(body + inner.length)] as const))),
+                          Effect.fromOption,
+                          Effect.mapError(() => new Cause.NoSuchElementError(`${file}: no closing Version tag in PropertyGroup`)),
+                      ),
+                  ),
+              );
+    }),
+})({
+    readVersion: ({ manifest: [, version] }) => Effect.succeed(version),
     readRegistry: ({ actions, tree, options: { yak } }, { file }) => {
         const archive = Option.liftPredicate(file, Predicate.isString).pipe(Option.filter(String.isNonEmpty));
         const url = `${(yak?.source ?? 'https://yak.rhino3d.com').replace(/\/+$/u, '')}/versions/${encodeURIComponent(yak?.name ?? actions.projectGraphNode.name)}`;
@@ -142,14 +142,16 @@ const DotnetVersionActions = versionActions({
                   ),
               );
     },
-    updateVersion: Effect.fnUntraced(function* ({ tree, options: { releases }, manifestsToUpdate }, newVersion) {
+    updateVersion: Effect.fnUntraced(function* ({ tree, options: { releases }, manifestsToUpdate, decode, read }, newVersion) {
         const version = yield* Effect.fromResult(SemVer.parse(newVersion));
         const written = yield* Effect.forEach(
             manifestsToUpdate,
             Effect.fnUntraced(function* (file) {
-                const [before, , after] = yield* versionActions.readText(tree, file).pipe(Effect.flatMap((text) => splitVersion(text, file)));
+                const {
+                    manifest: [before, , after],
+                } = yield* read(file);
                 const updated = `${before}${newVersion}${after}`;
-                return yield* splitVersion(updated, file).pipe(
+                return yield* decode({ text: updated, file }).pipe(
                     Effect.filterOrFail(
                         ([, reread]) => reread === newVersion,
                         ([, reread]) => new Cause.UnknownError(reread, `${file} states version ${reread} once ${newVersion} is written`),

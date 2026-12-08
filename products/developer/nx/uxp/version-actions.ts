@@ -9,12 +9,14 @@ import { Manifest } from '#/manifest';
 const UxpVersionActions: versionActions['Class'] = versionActions({
     options: Schema.Struct({}),
     manifests: [Manifest.file],
-    readVersion: ({ text, file }) => Effect.map(Manifest.decode(file)(text), ({ version }) => SemVer.format(version)),
+    decode: ({ text, file }) => Manifest.decode(file)(text),
+})({
+    readVersion: ({ manifest }) => Effect.succeed(SemVer.format(manifest.version)),
     readRegistry: () => Effect.succeed({ currentVersion: null, logText: 'Adobe Developer Distribution has no read API' }),
-    writeVersion: Effect.fnUntraced(function* ({ text, file }, next) {
+    writeVersion: Effect.fnUntraced(function* ({ text, file }, next, { decode }) {
         const normalized = yield* versionActions.requireStableSemver(next, file);
         const written = applyEdits(text, modify(text, ['version'], normalized, {}));
-        return yield* Manifest.decode(file)(written).pipe(
+        return yield* decode({ text: written, file }).pipe(
             Effect.map(({ version }) => SemVer.format(version)),
             Effect.filterOrFail(
                 (stated) => stated === normalized,

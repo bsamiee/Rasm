@@ -10,20 +10,18 @@ class Options extends Schema.Opaque<Options>()(Schema.Struct({ manifest: Schema.
 
 const Released = Schema.fromJsonString(Schema.Struct({ Version: Manifest.fields.Version, VersionName: Schema.NonEmptyString }));
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const read = (text: string, file: string) => Schema.decodeEffect(Released)(text).pipe(Effect.mapError(UnrealError.of({ _tag: 'Undecodable' }, file)));
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const UnrealVersionActions: versionActions['Class'] = versionActions({
     options: Options,
     manifests: (actions, { manifest }) => [manifest ?? `${actions.projectGraphNode.name}.uplugin`],
-    readVersion: ({ text, file }) => Effect.map(read(text, file), Struct.get('VersionName')),
-    writeVersion: Effect.fnUntraced(function* ({ text, file }, version) {
-        const written = { VersionName: version, Version: (yield* read(text, file)).Version + 1 };
+    decode: ({ text, file }) => Schema.decodeEffect(Released)(text).pipe(Effect.mapError(UnrealError.of({ _tag: 'Undecodable' }, file))),
+})({
+    readVersion: ({ manifest }) => Effect.succeed(manifest.VersionName),
+    writeVersion: Effect.fnUntraced(function* ({ text, file, manifest }, version, { decode }) {
+        const written = { VersionName: version, Version: manifest.Version + 1 };
         const updated = Record.reduce(written, text, (edited, value, field) => applyEdits(edited, modify(edited, [field], value, {})));
-        const reread = yield* read(updated, file);
+        const reread = yield* decode({ text: updated, file });
         yield* Effect.forEach(Struct.keys(written), (field) => Effect.when(UnrealError.of({ _tag: 'Mismatch', field, written: written[field], read: reread[field] }, file)(), Effect.succeed(reread[field] !== written[field])), { discard: true });
         return updated;
     }),

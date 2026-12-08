@@ -1,6 +1,6 @@
 import { paths } from '@rasm/nx/paths';
 import { versionActions } from '@rasm/nx/version-actions';
-import { Array, Cause, Effect, Option, Predicate, Schema, Struct } from 'effect';
+import { Array, Cause, Effect, Option, Predicate, Schema } from 'effect';
 import { applyEdits, modify } from 'jsonc-parser';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -16,24 +16,26 @@ const Archive = Schema.Struct({ source: Schema.Literal('archive') });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeManifest = (text: string, file: string) => Schema.decodeEffect(PluginManifest)(text).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} states no name and version`)));
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const ClaudeCodeVersionActions = versionActions({
     options: Options,
     manifests: [MANIFEST],
-    readVersion: ({ text, file }) => decodeManifest(text, file).pipe(Effect.map(Struct.get('version'))),
-    updateVersion: Effect.fnUntraced(function* ({ actions: { projectGraphNode, releaseGroup }, tree, options, manifestPath, manifestsToUpdate }, newVersion) {
+    decode: ({ text, file }) => Schema.decodeEffect(PluginManifest)(text).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} states no name and version`))),
+})({
+    readVersion: ({ manifest }) => Effect.succeed(manifest.version),
+    updateVersion: Effect.fnUntraced(function* ({ actions: { projectGraphNode, releaseGroup }, tree, options, manifestPath, manifestsToUpdate, decode, read }, newVersion) {
         const version = yield* versionActions.requireStableSemver(newVersion, manifestPath(MANIFEST));
         const marketplace = paths.normalizeRoot(options.marketplace);
         const edits = yield* Effect.forEach(
             manifestsToUpdate,
             Effect.fnUntraced(function* (file) {
-                const text = yield* versionActions.readText(tree, file);
-                const { name } = yield* decodeManifest(text, file);
+                const {
+                    text,
+                    manifest: { name },
+                } = yield* read(file);
                 const updated = applyEdits(text, modify(text, ['version'], version, {}));
-                yield* decodeManifest(updated, file).pipe(
+                yield* decode({ text: updated, file }).pipe(
                     Effect.filterOrFail(
                         (written) => written.version === version,
                         (written) => new Cause.UnknownError(written.version, `${file} states version ${written.version} once ${version} is written`),

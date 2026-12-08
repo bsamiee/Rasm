@@ -97,33 +97,39 @@ const writePatched = (tree: Tree, edits: readonly { readonly file: string; reado
         }),
     ).pipe(Effect.map(Array.getSomes));
 
-const readCrate = Effect.fnUntraced(function* (tree: Tree, file: string, { workspace = file }: Options) {
-    const { own, shared } = yield* Effect.all(Record.map({ own: file, shared: workspace }, (manifest) => versionActions.readText(tree, manifest).pipe(Effect.flatMap(flow(Toml.parse, Effect.fromResult)), Effect.flatMap(Schema.decodeEffect(Manifest)))));
-    const catalog = rows(workspace, ['workspace'], shared.workspace ?? {});
-    const version = own.package?.version ?? '0.0.0';
-    return {
-        name: own.package?.name,
-        version: Predicate.isString(version) ? { file, field: ['package', 'version'], current: version, inherited: false } : { file: workspace, field: ['workspace', 'package', 'version'], current: shared.workspace?.package?.version ?? '0.0.0', inherited: true },
-        required: [...rows(file, [], own), ...Record.collect(own.target ?? {}, (platform, tables) => rows(file, ['target', platform], tables)).flat()].flatMap((row) => (row.inherited ? catalog.filter(({ key }) => key === row.key).map((held) => ({ ...held, at: row.at, kind: row.kind })) : [row])),
-    };
-});
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const RustVersionActions: versionActions['Class'] = versionActions({
     manifests: [MANIFEST],
     options: Options,
-    validate: ({ actions, tree, options, manifestPath }) =>
-        readCrate(tree, manifestPath(MANIFEST), options).pipe(
+    decode: Effect.fnUntraced(function* ({ text, file }, { tree, options: { workspace = file } }) {
+        const { own, shared } = yield* Effect.all(Record.map({ own: Effect.succeed(text), shared: versionActions.readText(tree, workspace) }, (held) => held.pipe(Effect.flatMap(flow(Toml.parse, Effect.fromResult)), Effect.flatMap(Schema.decodeEffect(Manifest)))));
+        const catalog = rows(workspace, ['workspace'], shared.workspace ?? {});
+        const version = own.package?.version ?? '0.0.0';
+        return {
+            name: own.package?.name,
+            version: Predicate.isString(version) ? { file, field: ['package', 'version'], current: version, inherited: false } : { file: workspace, field: ['workspace', 'package', 'version'], current: shared.workspace?.package?.version ?? '0.0.0', inherited: true },
+            required: [...rows(file, [], own), ...Record.collect(own.target ?? {}, (platform, tables) => rows(file, ['target', platform], tables)).flat()].flatMap((row) => (row.inherited ? catalog.filter(({ key }) => key === row.key).map((held) => ({ ...held, at: row.at, kind: row.kind })) : [row])),
+        };
+    }),
+})({
+    validate: ({ actions, manifestPath, read }) =>
+        read(manifestPath(MANIFEST)).pipe(
+            Effect.map(Struct.get('manifest')),
             Effect.filterOrFail(
                 ({ version }) => !version.inherited || actions.releaseGroup.projectsRelationship !== 'independent',
                 ({ version }) => new Cause.UnknownError(version, `${manifestPath(MANIFEST)}: version inherited from ${version.file}, ${actions.projectGraphNode.name} needs a fixed release group, ${actions.releaseGroup.name} is independent`),
             ),
             Effect.asVoid,
         ),
-    readSource: ({ tree, options, manifestPath }) => readCrate(tree, manifestPath(MANIFEST), options).pipe(Effect.map(({ version }) => ({ manifestPath: version.file, currentVersion: version.current }))),
-    readRegistry: ({ tree, root, options, manifestPath }) =>
-        readCrate(tree, manifestPath(MANIFEST), options).pipe(
+    readSource: ({ manifestPath, read }) =>
+        read(manifestPath(MANIFEST)).pipe(
+            Effect.map(Struct.get('manifest')),
+            Effect.map(({ version }) => ({ manifestPath: version.file, currentVersion: version.current })),
+        ),
+    readRegistry: ({ tree, root, options, manifestPath, read }) =>
+        read(manifestPath(MANIFEST)).pipe(
+            Effect.map(Struct.get('manifest')),
             Effect.flatMap(({ name }) => Effect.fromNullishOr(name)),
             Effect.flatMap((name) => readReleases(name, { registry: options.registry, cwd: join(tree.root, root) })),
             Effect.map(
@@ -134,18 +140,26 @@ const RustVersionActions: versionActions['Class'] = versionActions({
                 ),
             ),
         ),
-    readDependencies: ({ actions, tree, options, manifestPath }, projectGraph) =>
-        readCrate(tree, manifestPath(MANIFEST), options).pipe(Effect.map(({ required }) => (projectGraph.dependencies[actions.projectGraphNode.name] ?? []).filter(({ target }) => required.some(({ root }) => root === projectGraph.nodes[target]?.data.root)))),
-    readDependency: ({ tree, options, manifestPath }, projectGraph, dependencyProjectName) =>
-        readCrate(tree, manifestPath(MANIFEST), options).pipe(
+    readDependencies: ({ actions, manifestPath, read }, projectGraph) =>
+        read(manifestPath(MANIFEST)).pipe(
+            Effect.map(Struct.get('manifest')),
+            Effect.map(({ required }) => (projectGraph.dependencies[actions.projectGraphNode.name] ?? []).filter(({ target }) => required.some(({ root }) => root === projectGraph.nodes[target]?.data.root))),
+        ),
+    readDependency: ({ manifestPath, read }, projectGraph, dependencyProjectName) =>
+        read(manifestPath(MANIFEST)).pipe(
+            Effect.map(Struct.get('manifest')),
             Effect.map(({ required }) => {
                 const stated = required.find((row) => row.current !== undefined && row.root === projectGraph.nodes[dependencyProjectName]?.data.root);
                 return { currentVersion: stated?.current ?? null, dependencyCollection: stated?.at.join('.') ?? null };
             }),
         ),
-    updateVersion: ({ tree, options, manifestPath }, newVersion) => readCrate(tree, manifestPath(MANIFEST), options).pipe(Effect.flatMap(({ version }) => writePatched(tree, [{ ...version, value: newVersion }]))),
-    updateDependencies: Effect.fnUntraced(function* ({ actions, tree, options, manifestPath }, { projectGraph, dependenciesToUpdate }) {
-        const { required } = yield* readCrate(tree, manifestPath(MANIFEST), options);
+    updateVersion: ({ tree, manifestPath, read }, newVersion) =>
+        read(manifestPath(MANIFEST)).pipe(
+            Effect.map(Struct.get('manifest')),
+            Effect.flatMap(({ version }) => writePatched(tree, [{ ...version, value: newVersion }])),
+        ),
+    updateDependencies: Effect.fnUntraced(function* ({ actions, tree, manifestPath, read }, { projectGraph, dependenciesToUpdate }) {
+        const { required } = yield* read(manifestPath(MANIFEST)).pipe(Effect.map(Struct.get('manifest')));
         const preserve = versionActions.preservedDependencyCollections(actions.finalConfigForProject.preserveMatchingDependencyRanges);
         const edits = yield* Effect.forEach(required, (row) =>
             Option.all([Option.fromUndefinedOr(row.current), Record.findFirst(projectGraph.nodes, ({ data }) => data.root === row.root).pipe(Option.flatMap(([name]) => Record.get(dependenciesToUpdate, name)))]).pipe(

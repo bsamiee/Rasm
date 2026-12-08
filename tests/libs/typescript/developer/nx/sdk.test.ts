@@ -273,7 +273,9 @@ describe(versionActions, () => {
     const CustomActions = versionActions({
         options: Options,
         manifests: (_actions, { file = 'manifest.json' }) => [file],
-        readVersion: ({ text }) => Schema.decodeEffect(Manifest)(text).pipe(Effect.map(({ version }) => version)),
+        decode: ({ text }) => Schema.decodeEffect(Manifest)(text),
+    })({
+        readVersion: ({ manifest }) => Effect.succeed(manifest.version),
         writeVersion: ({ text, file }, next) => versionActions.requireStableSemver(next, file).pipe(Effect.map((stable) => text.replace(/"version":\s*"[^"]+"/u, `"version": "${stable}"`))),
     });
 
@@ -315,13 +317,13 @@ describe(versionActions, () => {
         const MultiActions = versionActions({
             options: Schema.Struct({}),
             manifests: ['first.json', 'second.json'],
-            readVersion: ({ text }) => Schema.decodeEffect(Manifest)(text).pipe(Effect.map(({ version }) => version)),
-        });
+            decode: ({ text }) => Schema.decodeEffect(Manifest)(text),
+        })({ readVersion: ({ manifest }) => Effect.succeed(manifest.version) });
         const EmptyActions = versionActions({
             options: Schema.Struct({}),
             manifests: null,
-            readVersion: ({ text }) => Schema.decodeEffect(Manifest)(text).pipe(Effect.map(({ version }) => version)),
-        });
+            decode: ({ text }) => Schema.decodeEffect(Manifest)(text),
+        })({ readVersion: ({ manifest }) => Effect.succeed(manifest.version) });
         const empty = await Workspace.versionActions(EmptyActions, { tree, graph, project: 'pkg' });
         const multi = new MultiActions(empty.releaseGroup, graph.nodes.pkg, empty.finalConfigForProject);
 

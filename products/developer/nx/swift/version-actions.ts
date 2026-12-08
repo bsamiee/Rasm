@@ -35,19 +35,20 @@ const invokeVersion = (text: string, args: readonly string[]) => Effect.flatMap(
 const SwiftVersionActions = versionActions({
     options: Options,
     manifests: (_, { manifest }) => Array.fromNullishOr(manifest),
-    readSource: Effect.fnUntraced(function* ({ tree, manifestPath }) {
+    decode: ({ text, file }) =>
+        (extname(file) === '.plist'
+            ? Effect.map(runWithInput(['plutil', '-extract', SHORT_VERSION, 'raw', '-o', '-', '-'], text), String.trim)
+            : invokeVersion(text, []).pipe(
+                  Effect.flatMap(({ version }) => Effect.fromNullishOr(version)),
+                  Effect.mapError((cause) => (Cause.isNoSuchElementError(cause) ? new Cause.UnknownError(cause, 'no MARKETING_VERSION') : cause)),
+              )
+        ).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `Cannot read the version of ${file}: ${describeCause(cause)}`))),
+})({
+    readSource: Effect.fnUntraced(function* ({ manifestPath, read }) {
         const rawPath = manifestPath();
         const file = yield* String.isNonEmpty(rawPath) ? Effect.succeed(rawPath) : Effect.fail(new Cause.NoSuchElementError('No manifest configured'));
-        const text = yield* versionActions.readText(tree, file).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `Cannot read the version of ${file}: file not found`)));
-        const read =
-            extname(file) === '.plist'
-                ? Effect.map(runWithInput(['plutil', '-extract', SHORT_VERSION, 'raw', '-o', '-', '-'], text), String.trim)
-                : invokeVersion(text, []).pipe(
-                      Effect.flatMap(({ version }) => Effect.fromNullishOr(version)),
-                      Effect.mapError((cause) => (Cause.isNoSuchElementError(cause) ? new Cause.UnknownError(cause, 'no MARKETING_VERSION') : cause)),
-                  );
-        const currentVersion = yield* Effect.mapError(read, (cause) => new Cause.UnknownError(cause, `Cannot read the version of ${file}: ${describeCause(cause)}`));
-        return { currentVersion, manifestPath: file };
+        const { manifest } = yield* read(file).pipe(Effect.catchTag('NoSuchElementError', (cause) => new Cause.UnknownError(cause, `Cannot read the version of ${file}: file not found`)));
+        return { currentVersion: manifest, manifestPath: file };
     }),
     readRegistry: Effect.fnUntraced(function* ({ options }, metadata) {
         const feed = Schema.decodeUnknownOption(FeedMetadata)(metadata).pipe(
