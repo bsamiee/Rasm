@@ -1665,6 +1665,9 @@ importers:
       '@neslinesli93/qpdf-wasm':
         specifier: 'catalog:'
         version: 0.3.1(patch_hash=7161e712850d7fde6bd3b7feeb046de72530a7c288878754dcb2d59f03a7263d)
+      '@rasm/process':
+        specifier: workspace:*
+        version: link:../../system/process
       '@rasm/typography':
         specifier: workspace:*
         version: link:../../graphics/typography
