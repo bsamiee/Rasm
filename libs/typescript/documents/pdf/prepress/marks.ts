@@ -69,10 +69,7 @@ const add = Effect.fn('Marks.add')(function* (document: PDFDocument, { bleed, ..
             const object = page.getObject();
             const [a, b, c, d, e, f] = page.getTransform();
             const user = yield* Effect.fromOption(Transform.make({ a, b, c, d, e, f }).inverse()).pipe(Effect.mapError(() => PdfError.of({ _tag: 'Malformed' }, subject)()));
-            const read = (box: PageBox) => {
-                const [minX, minY, maxX, maxY] = page.getBounds(box);
-                return user.applyBox(Box.fromBounds({ minX, minY, maxX, maxY }));
-            };
+            const read = (box: PageBox) => user.applyBox(Document.box(page.getBounds(box)));
             const media = read('MediaBox');
             const derived = yield* Effect.fromOption(Option.fromUndefinedOr(bleed)).pipe(
                 Effect.mapError(() => PdfError.of({ _tag: 'Missing' }, `${subject} TrimBox`)()),

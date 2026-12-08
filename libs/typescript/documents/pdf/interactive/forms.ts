@@ -112,10 +112,7 @@ const collect = Effect.fnUntraced(function* (document: PDFDocument) {
                                 _tag: KINDS[kind].tag,
                                 name: lead.getName(),
                                 label: lead.getLabel(),
-                                widgets: group.map(({ page, widget }) => {
-                                    const [minX, minY, maxX, maxY] = widget.getBounds();
-                                    return { page, bounds: Box.fromBounds({ minX, minY, maxX, maxY }) };
-                                }),
+                                widgets: group.map(({ page, widget }) => ({ page, bounds: Document.box(widget.getBounds()) })),
                                 ...Record.map(
                                     {
                                         readOnly: flag.FIELD_IS_READ_ONLY,
@@ -278,8 +275,8 @@ const Forms = {
                                 const drawn = yield* Effect.fromNullishOr(target.getPage(page));
                                 yield* Effect.try({
                                     try: () => {
-                                        const [minX, minY, maxX, maxY] = mupdf.Rect.transform([bounds.minX, bounds.minY, bounds.maxX, bounds.maxY], mupdf.Matrix.invert(loaded.getTransform()));
-                                        drawn.drawField(field, { ...placement, x: minX, y: minY, width: maxX - minX, height: maxY - minY });
+                                        const { x, y, width, height } = Document.box(mupdf.Rect.transform([bounds.minX, bounds.minY, bounds.maxX, bounds.maxY], mupdf.Matrix.invert(loaded.getTransform())));
+                                        drawn.drawField(field, { ...placement, x, y, width, height });
                                     },
                                     catch: PdfError.of({ _tag: 'Engine', engine: 'libpdf' }, `field ${spec.name} widget on page ${page + 1}`),
                                 });

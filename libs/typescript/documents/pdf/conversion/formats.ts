@@ -1,4 +1,3 @@
-import { Box } from '@rasm/vector/primitives/box';
 import { Transform } from '@rasm/vector/primitives/transform';
 import { Array, Effect, Option, Schema } from 'effect';
 import { MIMEType } from 'whatwg-mimetype';
@@ -49,8 +48,7 @@ const document = Effect.fn('Formats.document')(function* (sources: Array.NonEmpt
                 Effect.fnUntraced(function* (index) {
                     const subject = `${essence} page ${index + 1}`;
                     const loaded = yield* Document.acquire(() => source.loadPage(index), subject);
-                    const [minX, minY, maxX, maxY] = loaded.getBounds();
-                    const bounds = Box.fromBounds({ minX, minY, maxX, maxY });
+                    const bounds = Document.box(loaded.getBounds());
                     const size = page?.size ?? bounds.size;
                     const { a, b, c, d, e, f } = yield* Effect.fromOption(Transform.viewport(bounds, size, page?.alignment), () => PdfError.of({ _tag: 'Malformed' }, subject)());
                     const device = yield* Document.acquire(() => writer.beginPage([0, 0, size.width, size.height]), subject);

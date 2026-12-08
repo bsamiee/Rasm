@@ -242,11 +242,7 @@ const Navigation = {
     links: Effect.fn('Navigation.links')(function* (document: PDFDocument, index: number) {
         const page = yield* Document.page(document, index);
         return yield* Effect.try({
-            try: () =>
-                page.getLinks().map((link) => {
-                    const [minX, minY, maxX, maxY] = link.getBounds();
-                    return Link.make({ bounds: Box.fromBounds({ minX, minY, maxX, maxY }), target: destination(document, link.getURI()) });
-                }),
+            try: () => page.getLinks().map((link) => Link.make({ bounds: Document.box(link.getBounds()), target: destination(document, link.getURI()) })),
             catch: PdfError.of(ENGINE, `page ${index + 1} links`),
         });
     }, Effect.scoped),

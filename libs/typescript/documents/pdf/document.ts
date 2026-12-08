@@ -1,6 +1,6 @@
 import { Box } from '@rasm/vector/primitives/box';
 import { Array, Cause, Effect, Number, Option, Record, Schema, type Scope, Struct } from 'effect';
-import type { PageBox, PDFDocument, PDFPage, Stream } from 'mupdf';
+import type { PageBox, PDFDocument, PDFPage, Rect, Stream } from 'mupdf';
 import { PdfError } from '#/errors';
 import { Qpdf } from '#/qpdf';
 
@@ -44,6 +44,8 @@ const Boundary = Schema.Literals(Struct.keys(BOXES));
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const mupdf = Effect.tryPromise({ try: () => import('mupdf'), catch: PdfError.of({ _tag: 'Unavailable' }, 'mupdf') });
+
+const box = ([minX, minY, maxX, maxY]: Rect): Box => Box.fromBounds({ minX, minY, maxX, maxY });
 
 const acquire = <A extends { destroy(): void }>(create: () => A, subject: string, reason: PdfError['reason'] = ENGINE): Effect.Effect<A, PdfError, Scope.Scope> => Effect.acquireRelease(Effect.try({ try: create, catch: PdfError.of(reason, subject) }), (resource) => Effect.sync(() => resource.destroy()));
 
@@ -117,11 +119,8 @@ const Document = {
     create: () => Effect.flatMap(mupdf, (engine) => acquire(() => new engine.PDFDocument(), 'document')),
     page,
     indices: (document: PDFDocument): readonly number[] => Array.allocate(document.countPages()).keys().toArray(),
-    boundaries: (loaded: PDFPage): Record<PageBox, Box> =>
-        Record.fromIterableWith(Boundary.literals, (box) => {
-            const [minX, minY, maxX, maxY] = loaded.getBounds(box);
-            return [box, Box.fromBounds({ minX, minY, maxX, maxY })];
-        }),
+    box,
+    boundaries: (loaded: PDFPage): Record<PageBox, Box> => Record.fromIterableWith(Boundary.literals, (boundary) => [boundary, box(loaded.getBounds(boundary))]),
     save,
 } as const;
 

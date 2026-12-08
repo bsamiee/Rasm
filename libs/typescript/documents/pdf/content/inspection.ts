@@ -174,8 +174,6 @@ const names = (array: PDFObject): readonly string[] =>
         .map((index) => array.get(index).asName())
         .toArray();
 
-const box = ([minX, minY, maxX, maxY]: Rect): Box => Box.fromBounds({ minX, minY, maxX, maxY });
-
 const expansion = ([a, b, c, d]: Matrix): number => Math.sqrt(Math.abs(a * d - b * c));
 
 const family = (mupdf: Effect.Success<typeof Document.mupdf>, colorSpace: ColorSpace | null): Option.Option<typeof Space.Type> =>
@@ -240,7 +238,7 @@ const facts = (page: PDFPage) => {
         label: page.getLabel(),
         annotations: page.getAnnotations().map((annotation) => ({
             type: annotation.getType(),
-            bounds: box(annotation.getBounds()),
+            bounds: Document.box(annotation.getBounds()),
             contents: Option.liftPredicate(annotation.getContents(), String.isNonEmpty),
             author: Option.liftPredicate(annotation.getAuthor(), String.isNonEmpty),
         })),
@@ -275,7 +273,7 @@ const inventory = Effect.fn('Inspection.inventory')(function* (document: PDFDocu
                         onNone: () => Option.some(clip),
                         onSome: (finite) =>
                             Option.liftPredicate(finite, mupdf.Rect.isValid).pipe(
-                                Option.flatMap((valid) => clip.intersect(box(valid))),
+                                Option.flatMap((valid) => clip.intersect(Document.box(valid))),
                                 Option.filter((visible) => !visible.isEmpty),
                             ),
                     }),
