@@ -1,3 +1,4 @@
+import { Box } from '@rasm/vector/box';
 import { Array, Effect, Function, Number, Option, Order, Record, Result, Schema, SchemaGetter, SchemaIssue, Struct } from 'effect';
 import { Buffer, BufferFlag, ClusterLevel, Direction, Feature, GlyphClass, GlyphFlag, type GlyphPosition, shape } from 'harfbuzzjs';
 import type { Face } from '#/font/face';
@@ -11,7 +12,6 @@ import { Span } from '#/text/span';
 const UNSTYLED = CharacterStyle.make({});
 const BUFFER = new Buffer();
 const ASCII = /^[\u{20}-\u{7E}]+$/u;
-const BOUNDS = Struct.makeReducer({ minX: Number.ReducerMin, minY: Number.ReducerMin, maxX: Number.ReducerMax, maxY: Number.ReducerMax });
 const KERNING = { metrics: [], optical: [], none: [new Feature('kern', 0)] } as const satisfies Record<CharacterStyle['kerning'], readonly Feature[]>;
 const GLYPH_FLAG_NAMES = Struct.keys(Struct.omit(GlyphFlag, ['DEFINED']));
 const GLYPH_CLASS_BY_VALUE = new Map(Record.toEntries(GlyphClass).map(([name, value]) => [value, name] as const));
@@ -58,7 +58,6 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
     missing: Schema.Array(Schema.String),
 }) {
     static readonly Run = Run;
-    static readonly enclose = (boxes: readonly Record.ReadonlyRecord<'minX' | 'minY' | 'maxX' | 'maxY', number>[]) => Option.map(Option.liftPredicate(boxes, Array.isReadonlyArrayNonEmpty), BOUNDS.combineAll);
     static readonly formatDigits = (run: Run, style: CharacterStyle): Run =>
         Option.match(style.numberingSystem, {
             onNone: () => run,
@@ -164,31 +163,26 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
         return Math.hypot(Math.sumPrecise(this.glyphs.map(Struct.get('xAdvance'))), Math.sumPrecise(this.glyphs.map(Struct.get('yAdvance'))));
     }
     extents() {
-        const [, placed] = Array.mapAccum(
-            this.glyphs,
-            { x: 0, y: 0 },
-            ({ x, y }, glyph) =>
-                [
-                    { x: x + glyph.xAdvance, y: y + glyph.yAdvance },
-                    { x, y, glyph },
-                ] as const,
-        );
-        return ShapedText.enclose(
-            Array.getSomes(
-                placed.map(({ x, y, glyph: { xOffset, yOffset, extents } }) =>
-                    extents.pipe(
-                        Option.filter((box) => box.width !== 0 || box.height !== 0),
-                        Option.map((box) => {
-                            const [left, top] = [x + xOffset + box.xBearing, y + yOffset + box.yBearing];
-                            return { minX: Math.min(left, left + box.width), minY: Math.min(top, top + box.height), maxX: Math.max(left, left + box.width), maxY: Math.max(top, top + box.height) };
-                        }),
-                    ),
-                ),
+        const [, corners] = Array.mapAccum(this.glyphs, { x: 0, y: 0 }, ({ x, y }, { xAdvance, yAdvance, xOffset, yOffset, extents }) => [
+            { x: x + xAdvance, y: y + yAdvance },
+            extents.pipe(
+                Option.filter((box) => box.width !== 0 || box.height !== 0),
+                Option.match({
+                    onNone: Array.empty,
+                    onSome: (box) => {
+                        const [left, top] = [x + xOffset + box.xBearing, y + yOffset + box.yBearing];
+                        return [
+                            { x: left, y: top },
+                            { x: left + box.width, y: top + box.height },
+                        ];
+                    },
+                }),
             ),
-        );
+        ]);
+        return Box.fromPoints(corners.flat());
     }
     padExtents({ x, y }: { readonly x: number; readonly y: number }) {
-        return Option.map(this.extents(), ({ minX, minY, maxX, maxY }) => ({ minX: minX - x, minY: minY - y, maxX: maxX + x, maxY: maxY + y }));
+        return Option.map(this.extents(), (box) => box.pad(x, y));
     }
     unsafe(cluster: number) {
         const held = this.glyphs.filter((glyph) => glyph.cluster === cluster);

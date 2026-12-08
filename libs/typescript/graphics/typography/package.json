@@ -75,6 +75,7 @@
         "@rasm/color": "workspace:*",
         "@rasm/format": "workspace:*",
         "@rasm/search": "workspace:*",
+        "@rasm/vector": "workspace:*",
         "flo-bezier3": "catalog:",
         "harfbuzzjs": "catalog:",
         "icu": "catalog:",

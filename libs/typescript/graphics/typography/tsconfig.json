@@ -14,6 +14,9 @@
         },
         {
             "path": "../../data/search"
+        },
+        {
+            "path": "../vector"
         }
     ]
 }

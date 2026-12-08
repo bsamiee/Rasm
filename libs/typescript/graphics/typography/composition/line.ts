@@ -1,3 +1,4 @@
+import { Box } from '@rasm/vector/box';
 import { Array, Function, Option, Result, Schema, Struct } from 'effect';
 import { Justification } from '#/composition/justification';
 import { ShapedText } from '#/shaping/shaped-text';
@@ -37,8 +38,8 @@ class Line extends Schema.Class<Line, { readonly brand: unique symbol }>('Line')
         return Math.sumPrecise(this.runs.map(({ shaped }) => shaped.advance()));
     }
     get extents() {
-        const [, boxes] = Array.mapAccum(BidiInfo.reorder(this.runs), this.offset, (left, { shaped }) => [left + shaped.advance(), Option.map(shaped.extents(), (box) => ({ ...box, minX: box.minX + left, maxX: box.maxX + left }))] as const);
-        return ShapedText.enclose(Array.getSomes(boxes));
+        const [, boxes] = Array.mapAccum(BidiInfo.reorder(this.runs), this.offset, (left, { shaped }) => [left + shaped.advance(), Option.map(shaped.extents(), (box) => Box.make({ ...box, x: box.x + left }))] as const);
+        return Box.unionAll(Array.getSomes(boxes));
     }
 }
 
