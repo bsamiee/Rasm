@@ -10,6 +10,7 @@
         "@rasm/testing": "workspace:*",
         "@types/node": "catalog:",
         "cf": "catalog:",
+        "effect": "catalog:",
         "nx": "catalog:",
         "oxlint": "catalog:",
         "publint": "catalog:",

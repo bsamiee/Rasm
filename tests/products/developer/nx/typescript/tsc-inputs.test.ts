@@ -5,6 +5,7 @@ import type { CreateNodes, ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-typescript';
 import { it } from '@rasm/testing/nx';
 import { Workspace } from '@rasm/testing/workspace';
+import { type Record, Schema } from 'effect';
 import { describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -232,7 +233,7 @@ describe('check hashes the files tsc reads', () => {
     it('uses ^manifest and ^version named inputs when nx.json declares them', async ({ workspace }) => {
         workspace.install(Workspace.typescript).write({
             ...LAYERED,
-            'nx.json': JSON.stringify({
+            'nx.json': Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))({
                 namedInputs: {
                     manifest: [{ json: '{projectRoot}/package.json', fields: ['name', 'type', 'exports', 'imports', 'main', 'module', 'types', 'typings', 'typesVersions'] }],
                     version: [{ json: '{projectRoot}/package.json', fields: ['version'] }],
@@ -249,7 +250,7 @@ describe('check hashes the files tsc reads', () => {
 
     it('keeps the check hash of a referencing project through an upstream body edit tsc emits identical declarations for, and changes it once the declarations change', async ({ workspace }) => {
         workspace.install(Workspace.typescript).write(LAYERED);
-        const state = async (edited: Readonly<Record<string, string>>) => {
+        const state = async (edited: Record.ReadonlyRecord<string, string>) => {
             compiled(workspace.write(edited), 'libs/up', '-b');
             return {
                 hash: await workspace.hashed({ graph: await graphed(workspace), project: 'down', target: 'check' }),

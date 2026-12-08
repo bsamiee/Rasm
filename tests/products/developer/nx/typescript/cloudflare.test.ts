@@ -7,6 +7,7 @@ import { parseJson } from '@nx/devkit';
 import plugin from '@rasm/nx-typescript';
 import { refused } from '@rasm/testing/errors';
 import { it } from '@rasm/testing/nx';
+import { Record, Schema } from 'effect';
 import { describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -24,6 +25,10 @@ const EDGE = {
     'apps/edge/worker.ts': "import { up } from '../../libs/up/index.ts';\nexport default { fetch: () => new Response(String(up)) };\n",
 };
 const CF = { 'npm:cf': { type: 'npm', name: 'npm:cf', data: { packageName: 'cf', version: '1.0.0' } } } as const;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const Json = Schema.fromJsonString(Schema.Unknown);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -77,13 +82,13 @@ describe('Worker binding type generation', () => {
             'nx.json': '{"plugins":["@rasm/nx-typescript"]}',
             'package.json': EDGE['package.json'],
             'package-lock.json': '{"name":"root","lockfileVersion":3,"packages":{}}',
-            'apps/edge/package.json': JSON.stringify({ name: 'edge', nx: { targets: { check: target } } }),
-            'libs/up/package.json': JSON.stringify({ name: 'up', nx: { targets: { check: target } } }),
+            'apps/edge/package.json': Schema.encodeSync(Json)({ name: 'edge', nx: { targets: { check: target } } }),
+            'libs/up/package.json': Schema.encodeSync(Json)({ name: 'up', nx: { targets: { check: target } } }),
         });
 
         const nx = fileURLToPath(import.meta.resolve('nx/bin/nx'));
         const output = execFileSync(...workspace.spawned(execPath, [nx, 'affected', '-t', 'check', '--files=apps/edge/cloudflare.config.ts', '--explain=stdout'], { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'pipe'], env: { NX_ISOLATE_PLUGINS: 'false' } }));
 
-        expect(Object.keys(parseJson<{ readonly affected: Readonly<Record<string, unknown>> }>(output).affected)).toStrictEqual(['edge:check']);
+        expect(Record.keys(parseJson<{ readonly affected: Record.ReadonlyRecord<string, unknown> }>(output).affected)).toStrictEqual(['edge:check']);
     });
 });

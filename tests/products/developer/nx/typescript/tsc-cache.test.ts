@@ -3,6 +3,7 @@ import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-typescript';
 import { it } from '@rasm/testing/nx';
 import { Workspace } from '@rasm/testing/workspace';
+import { Record } from 'effect';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { describe, expect, vi } from 'vitest';
 
@@ -27,7 +28,7 @@ const WORKSPACE = {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const targets = (graph: ProjectGraph) => Object.fromEntries(Object.values(graph.nodes).map(({ name, data }) => [name, data.targets]));
+const targets = (graph: ProjectGraph) => Record.map(graph.nodes, ({ data }) => data.targets);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

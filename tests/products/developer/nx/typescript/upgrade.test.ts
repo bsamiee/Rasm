@@ -4,6 +4,7 @@ import plugin from '@rasm/nx-typescript';
 import { upgradeTypescript } from '@rasm/nx-typescript/executors/upgrade';
 import { it } from '@rasm/testing/nx';
 import { Workspace } from '@rasm/testing/workspace';
+import { Record, Schema } from 'effect';
 import { describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -16,13 +17,17 @@ const PACKAGE_VERSIONS = {
     time: { '3.5.0': '2026-04-14T22:43:40.020Z', '3.5.1': '2026-05-28T17:28:41.548Z', '3.0.0-nightly-2691598d3-261008': '2026-10-08T09:09:59.668Z' },
 };
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+const Json = Schema.fromJsonString(Schema.Unknown);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const answering = (root: string, ...managers: readonly string[]) => Object.fromEntries(managers.map((manager) => [manager, `case "$1" in\n    view) cat "${join(root, 'registry')}/$2.json" ;;\n    -*) ;;\n    *) echo "${manager} $*" >> "${join(root, 'ran.txt')}" ;;\nesac`]));
+const answering = (root: string, ...managers: readonly string[]) => Record.fromIterableWith(managers, (manager) => [manager, `case "$1" in\n    view) cat "${join(root, 'registry')}/$2.json" ;;\n    -*) ;;\n    *) echo "${manager} $*" >> "${join(root, 'ran.txt')}" ;;\nesac`]);
 
-const published = (name: string, { tags, time }: { readonly tags: Readonly<Record<string, string>>; readonly time: Readonly<Record<string, string>> }) => ({
-    [`registry/${name}.json`]: JSON.stringify({ 'dist-tags': tags, time }),
-    ...Object.fromEntries(Object.values(tags).map((version) => [`registry/${name}@${version}.json`, JSON.stringify({ version })])),
+const published = (name: string, { tags, time }: { readonly tags: Record.ReadonlyRecord<string, string>; readonly time: Record.ReadonlyRecord<string, string> }) => ({
+    [`registry/${name}.json`]: Schema.encodeSync(Json)({ 'dist-tags': tags, time }),
+    ...Record.fromIterableWith(Record.values(tags), (version) => [`registry/${name}@${version}.json`, Schema.encodeSync(Json)({ version })]),
 });
 
 const ran = (root: string) => (existsSync(join(root, 'ran.txt')) ? readFileSync(join(root, 'ran.txt'), 'utf-8').trim().split('\n') : []);

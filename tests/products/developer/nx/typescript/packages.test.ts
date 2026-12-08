@@ -5,6 +5,7 @@ import plugin from '@rasm/nx-typescript';
 import { packTypescript } from '@rasm/nx-typescript/executors/pack';
 import { it } from '@rasm/testing/nx';
 import { Workspace } from '@rasm/testing/workspace';
+import { Record } from 'effect';
 import { describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -21,7 +22,7 @@ describe('package tarballs', () => {
     ])('offers a package for release through nx release and nx pack only where its manifest $case', async ({ manifest, packed }, { workspace }) => {
         const graph = await workspace.write({ ...ROOT, 'nx.json': '{"release":{"projects":["tag:release"]}}', 'libs/lib/package.json': manifest }).graph(plugin);
 
-        const scheduled = 'pack' in (graph.nodes['lib']?.data.targets ?? {}) ? Object.keys(Workspace.taskGraph({ graph, projects: ['lib'], targets: ['pack'] }).tasks) : [];
+        const scheduled = 'pack' in (graph.nodes['lib']?.data.targets ?? {}) ? Record.keys(Workspace.taskGraph({ graph, projects: ['lib'], targets: ['pack'] }).tasks) : [];
 
         expect([scheduled.includes('lib:pack'), graph.nodes['lib']?.data.tags?.includes('release') === true, 'attach' in (graph.nodes['lib']?.data.targets ?? {}), graph.nodes['lib']?.data.release?.version?.versionActions === '@nx/js/src/release/version-actions']).toStrictEqual([packed, packed, packed, packed]);
     });

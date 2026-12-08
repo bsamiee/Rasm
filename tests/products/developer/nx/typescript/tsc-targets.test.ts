@@ -2,6 +2,7 @@ import plugin from '@rasm/nx-typescript';
 import { refused } from '@rasm/testing/errors';
 import { it } from '@rasm/testing/nx';
 import { Workspace } from '@rasm/testing/workspace';
+import { Record } from 'effect';
 import { describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -28,9 +29,9 @@ describe('projects nx check type-checks', () => {
             .write({ ...ROOT, ...files })
             .graph(plugin);
 
-        const { tasks } = Workspace.taskGraph({ graph, projects: Object.keys(graph.nodes).filter((project) => 'check' in (graph.nodes[project]?.data.targets ?? {})), targets: ['check'] });
+        const { tasks } = Workspace.taskGraph({ graph, projects: Record.keys(graph.nodes).filter((project) => 'check' in (graph.nodes[project]?.data.targets ?? {})), targets: ['check'] });
 
-        expect(Object.keys(tasks).filter((task) => task.endsWith(':check'))).toStrictEqual(checked);
+        expect(Record.keys(tasks).filter((task) => task.endsWith(':check'))).toStrictEqual(checked);
     });
 
     it('schedules for an emitting project its build after upstream build, with no no-op check--tsc, and schedules build before check on publishable packages', async ({ workspace }) => {
@@ -78,7 +79,7 @@ describe('projects nx check type-checks', () => {
             .write({ ...ROOT, 'libs/lib/package.json': '{"name":"lib","version":"1.0.0"}', 'libs/lib/tsconfig.json': EMITTING, 'libs/lib/index.ts': 'export {};' })
             .graph(plugin, { buildTargetName: 'compile', packTargetName: 'tarball' });
 
-        const targets = Object.keys(graph.nodes['lib']?.data.targets ?? {});
+        const targets = Record.keys(graph.nodes['lib']?.data.targets ?? {});
 
         expect(targets).toContain('compile');
         expect(targets).toContain('tarball');
