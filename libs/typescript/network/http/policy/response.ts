@@ -7,6 +7,7 @@ import { isValidKeyStr, serializeDictionary, Token } from 'structured-headers';
 
 type Value = readonly string[] | boolean | string | undefined;
 type Directives = NonNullable<ResponsePolicy['contentSecurity']>;
+type Nonces = { readonly [K in keyof typeof nonceTargets]: Option.Option<typeof Nonce.Type> };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -89,12 +90,12 @@ class ResponsePolicy extends Schema.Class<ResponsePolicy, { readonly brand: uniq
         return { ...base, ...overrides, ...merged };
     };
 
-    static readonly nonce = SecureRandom.SecureRandom.pipe(
+    static readonly #nonce = SecureRandom.SecureRandom.pipe(
         Effect.flatMap((random) => random.randomBytes(16)),
         Effect.map((bytes) => Nonce.make(bytes.toBase64())),
     );
 
-    static readonly #serialize = (directives: Directives, nonces: { readonly [K in keyof typeof nonceTargets]: Option.Option<typeof Nonce.Type> }): string =>
+    static readonly #serialize = (directives: Directives, nonces: Nonces): string =>
         Record.collect(
             Struct.keys(nonceTargets).reduce<Record.ReadonlyRecord<string, Value>>(
                 (held, kind) =>
@@ -147,22 +148,30 @@ class ResponsePolicy extends Schema.Class<ResponsePolicy, { readonly brand: uniq
         ),
     );
 
-    // --- [OPERATIONS]
-
-    headersFor(request: Option.Option<HttpServerRequest.HttpServerRequest>, nonce: Option.Option<typeof Nonce.Type>): Record.ReadonlyRecord<string, string> {
+    #headersFor(request: Option.Option<HttpServerRequest.HttpServerRequest>, nonces: Nonces): Record.ReadonlyRecord<string, string> {
         return {
             ...this.#headers[Option.exists(request, (held) => held.protocol === 'https' || (held.protocol === undefined && Option.exists(HttpServerRequest.toURL(held), ({ protocol }) => protocol === 'https:'))) ? 'https' : 'http'],
             ...Record.getSomes(
                 Record.mapKeys(
-                    Record.map(contentSecurityHeaders, (_, field) => Option.map(Option.fromUndefinedOr(this[field]), (directives) => ResponsePolicy.#serialize(directives, { script: nonce, style: Option.filter(nonce, () => this.nonceStyles) }))),
+                    Record.map(contentSecurityHeaders, (_, field) => Option.map(Option.fromUndefinedOr(this[field]), (directives) => ResponsePolicy.#serialize(directives, nonces))),
                     (field) => contentSecurityHeaders[field],
                 ),
             ),
         };
     }
 
+    // --- [OPERATIONS]
+
+    issue(): Effect.Effect<{ readonly headers: Record.ReadonlyRecord<string, string>; readonly nonces: Nonces }, never, SecureRandom.SecureRandom> {
+        return Effect.gen({ self: this }, function* () {
+            const [request, script] = yield* Effect.all([Effect.serviceOption(HttpServerRequest.HttpServerRequest), this.contentSecurity === undefined && this.contentSecurityReportOnly === undefined ? Effect.succeedNone : Effect.asSome(ResponsePolicy.#nonce)]);
+            const nonces = { script, style: Option.filter(script, () => this.nonceStyles) };
+            return { headers: this.#headersFor(request, nonces), nonces };
+        });
+    }
+
     middleware() {
-        return HttpMiddleware.make(HttpEffect.withPreResponseHandler((request, response) => Effect.succeed(response.pipe(HttpServerResponse.setHeaders(Record.filter(this.headersFor(Option.some(request), Option.none()), (_, name) => !Headers.has(response.headers, name)))))));
+        return HttpMiddleware.make(HttpEffect.withPreResponseHandler((request, response) => Effect.succeed(response.pipe(HttpServerResponse.setHeaders(Record.filter(this.#headersFor(Option.some(request), { script: Option.none(), style: Option.none() }), (_, name) => !Headers.has(response.headers, name)))))));
     }
 }
 

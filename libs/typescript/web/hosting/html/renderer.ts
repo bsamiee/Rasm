@@ -1,6 +1,6 @@
 import { ResponsePolicy } from '@rasm/http/policy/response';
-import { Cache, Context, Duration, Effect, Exit, FileSystem, Function, Layer, Option, Path, String, Struct } from 'effect';
-import { type Cookies, Headers, HttpServerRequest, HttpServerResponse, HttpStatus } from 'effect/http';
+import { Cache, Context, Duration, Effect, Exit, FileSystem, Function, Layer, Option, Path, String } from 'effect';
+import { type Cookies, Headers, HttpServerResponse, HttpStatus } from 'effect/http';
 import type { Component, View } from 'effect/ui';
 import { type BrowserHost, HtmlServer } from 'effect/ui/html';
 import { HostingError } from '#/errors';
@@ -18,7 +18,7 @@ interface RendererConfig {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Renderer extends Context.Service<Renderer>()('@rasm/web-hosting/html/renderer', {
-    make: Effect.fnUntraced(function* ({ readTemplate, cache = true, budget = Duration.millis(500), noncePlaceholder, responses }: RendererConfig) {
+    make: Effect.fnUntraced(function* ({ readTemplate, cache = true, budget = Duration.millis(500), noncePlaceholder, responses = ResponsePolicy.make({}) }: RendererConfig) {
         const load = (path: string) =>
             readTemplate(path).pipe(
                 Effect.filterOrFail(
@@ -79,33 +79,18 @@ class Renderer extends Context.Service<Renderer>()('@rasm/web-hosting/html/rende
             readonly includeProps?: boolean | undefined;
         } = {},
     ) {
-        const [{ shell, defaults }, request] = yield* Effect.all([Renderer, Effect.serviceOption(HttpServerRequest.HttpServerRequest)]);
-        const policy = Option.firstSomeOf([Option.fromUndefinedOr(options.responses), Option.fromUndefinedOr(defaults.responses)]);
-        const nonce = yield* policy.pipe(
-            Option.filter(({ contentSecurity, contentSecurityReportOnly }) => contentSecurity !== undefined || contentSecurityReportOnly !== undefined),
-            Option.map(() => ResponsePolicy.nonce),
-            Effect.transposeOption,
-        );
-        const styleNonce = nonce.pipe(
-            Option.filter(() => Option.exists(policy, Struct.get('nonceStyles'))),
-            Option.getOrUndefined,
-        );
+        const { shell, defaults } = yield* Renderer;
+        const { headers, nonces } = yield* (options.responses ?? defaults.responses).issue();
         const template = yield* shell(options.template ?? '/');
-        const headers = {
-            ...policy.pipe(
-                Option.map((held) => held.headersFor(request, nonce)),
-                Option.getOrUndefined,
-            ),
-            ...Headers.fromInput(options.headers),
-        };
-        const rendered = yield* HtmlServer.renderToHtml(component, props, { budget: options.budget ?? defaults.budget, key: options.key, static: options.static, includeProps: options.includeProps, nonce: styleNonce });
+        const rendered = yield* HtmlServer.renderToHtml(component, props, { budget: options.budget ?? defaults.budget, key: options.key, static: options.static, includeProps: options.includeProps, nonce: Option.getOrUndefined(nonces.style) });
         yield* Effect.logError('Server render reported component failures').pipe(Effect.annotateLogs({ component: component.definition.name, failures: rendered.failures.length }), Effect.when(Effect.succeed(rendered.failures.length > 0)));
         const placeholder = options.noncePlaceholder ?? defaults.noncePlaceholder;
         const html = yield* Effect.try({
-            try: () => HtmlServer.document(Option.isNone(nonce) && placeholder !== undefined && placeholder !== '' ? template.replaceAll(new RegExp(`\\s+nonce=(["'])${RegExp.escape(placeholder)}\\1`, 'giu'), '') : template, rendered, { nonce: Option.getOrUndefined(nonce), noncePlaceholder: placeholder }),
+            try: () =>
+                HtmlServer.document(Option.isNone(nonces.script) && placeholder !== undefined && placeholder !== '' ? template.replaceAll(new RegExp(`\\s+nonce=(["'])${RegExp.escape(placeholder)}\\1`, 'giu'), '') : template, rendered, { nonce: Option.getOrUndefined(nonces.script), noncePlaceholder: placeholder }),
             catch: HostingError.of({ _tag: 'Failed' }, component.definition.name),
         });
-        return HttpServerResponse.text(html, { status: options.status ?? HttpStatus.fromLiteral('OK'), headers, cookies: options.cookies, contentType: 'text/html; charset=utf-8' });
+        return HttpServerResponse.text(html, { status: options.status ?? HttpStatus.fromLiteral('OK'), headers: { ...headers, ...Headers.fromInput(options.headers) }, cookies: options.cookies, contentType: 'text/html; charset=utf-8' });
     });
 }
 
