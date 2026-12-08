@@ -21,6 +21,7 @@ Native OTLP export, Prometheus scraping, Effect runtime DevTools, and OpenTeleme
 Selection guidance:
 - `effect/observability` runs with zero `@opentelemetry/*` dependencies on Cloudflare Workers, browsers, and Node services
 - `OtlpProxy` lets browser apps forward traces and metrics through a first-party origin without exposing collector credentials
+- `mount.untraced` of `@rasm/web-hosting/mount` leaves the routes of `PrometheusMetrics.layerHttp` and `OtlpProxy` layers untraced
 
 ## [02]-[OPENTELEMETRY_SDK]
 

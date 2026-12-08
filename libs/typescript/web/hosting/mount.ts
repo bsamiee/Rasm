@@ -1,9 +1,9 @@
 import type { Engine } from '@rasm/database/engine';
 import { ResponsePolicy } from '@rasm/http/policy/response';
 import type { ObjectStorage } from '@rasm/object-storage/storage';
-import { Config, Context, type Duration, Effect, Layer, Option, Record, Ref, Schema, type Scope, Struct } from 'effect';
+import { Config, Context, type Duration, Effect, Layer, Option, Predicate, Record, Ref, Schema, type Scope, Struct } from 'effect';
 import { Aead, Cipher, Digest, Kdf, KeyAgreement, KeyWrap, Mac, SecureRandom, Signature } from 'effect/crypto';
-import { type HttpClient, HttpMiddleware, HttpRouter, type HttpServer, HttpServerRequest, HttpServerResponse, HttpStatus } from 'effect/http';
+import { FindMyWay, type HttpClient, HttpMiddleware, HttpRouter, type HttpServer, HttpServerResponse, HttpStatus } from 'effect/http';
 import type { KeyValueStore } from 'effect/persistence';
 import type { SqlClient, SqlError } from 'effect/sql';
 import { WebApp } from '#/app';
@@ -48,6 +48,26 @@ const webCrypto = Layer.mergeAll(Digest.layerWebCrypto, Mac.layerWebCrypto, Sign
 
 class BackgroundTasks extends Context.Service<BackgroundTasks, { readonly waitUntil: <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) => Effect.Effect<void> }>()('@rasm/web-hosting/mount/BackgroundTasks') {}
 
+class Untraced extends Context.Service<Untraced, FindMyWay.Router<true>>()('@rasm/web-hosting/mount/Untraced') {}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const recording = (router: HttpRouter.HttpRouter, routes: FindMyWay.Router<true>, prefix: Option.Option<string>): HttpRouter.HttpRouter => {
+    const addAll: HttpRouter.HttpRouter['addAll'] = (added) =>
+        Effect.andThen(
+            Effect.forEach(added, (route) => Effect.sync(() => routes.all(Option.match(prefix, { onNone: () => route.path, onSome: (held) => HttpRouter.prefixRoute(route, held).path }), true)), { discard: true }),
+            router.addAll(added),
+        );
+    return HttpRouter.HttpRouter.of({
+        ...router,
+        prefixed: (next) => recording(router.prefixed(next), routes, prefix.pipe(Option.match({ onNone: () => next, onSome: (held) => HttpRouter.prefixPath(next, held) }), Option.some)),
+        addAll,
+        add: (method, path, handler, options) => addAll([HttpRouter.route(method, path, handler, options)]),
+    });
+};
+
+const untraced = <A, E, R>(layer: Layer.Layer<A, E, R>) => layer.pipe(Layer.provide(Layer.effect(HttpRouter.HttpRouter, Effect.all([HttpRouter.HttpRouter, Untraced]).pipe(Effect.map(([router, held]) => recording(router, held, Option.none()))))));
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const mount = Object.assign(
@@ -69,21 +89,16 @@ const mount = Object.assign(
             app: WebApp<E>,
             routes: (
                 bound: Schema.Struct<{ readonly [K in keyof E]: (typeof Bound)[E[K]['_tag']] }>['Type'],
-            ) => Layer.Layer<never, Err, Shared | Layer.Success<typeof HttpServer.layerServices> | HttpRouter.HttpRouter | HttpRouter.Request<'Error', unknown> | HttpRouter.Request<'GlobalError', unknown> | HttpRouter.Request.From<'Requires', Shared | BackgroundTasks>>,
+            ) => Layer.Layer<never, Err, Shared | Untraced | Layer.Success<typeof HttpServer.layerServices> | HttpRouter.HttpRouter | HttpRouter.Request<'Error', unknown> | HttpRouter.Request<'GlobalError', unknown> | HttpRouter.Request.From<'Requires', Shared | BackgroundTasks>>,
             options: Options<ReadinessErr> = {},
         ) => {
             const draining = Ref.makeUnsafe(false);
             const noContent = HttpServerResponse.empty({ status: HttpStatus.fromLiteral('NoContent') });
             const serviceUnavailable = HttpServerResponse.empty({ status: HttpStatus.fromLiteral('ServiceUnavailable') });
             const probe = (options.readiness ?? Effect.void).pipe(Effect.tapError(Effect.logWarning), Effect.match({ onFailure: () => serviceUnavailable, onSuccess: () => noContent }));
-            const probes: ReadonlySet<string> = new Set(Record.values(WebApp.probes));
             const hosted = Layer.mergeAll(
-                HttpRouter.addAll([HttpRouter.route('GET', WebApp.probes.liveness, noContent), HttpRouter.route('GET', WebApp.probes.readiness, Ref.get(draining).pipe(Effect.flatMap((closing) => (closing ? Effect.succeed(serviceUnavailable) : probe))))]).pipe(Layer.provide(HttpRouter.disableLogger)),
+                untraced(HttpRouter.addAll([HttpRouter.route('GET', WebApp.probes.liveness, noContent), HttpRouter.route('GET', WebApp.probes.readiness, Ref.get(draining).pipe(Effect.flatMap((closing) => (closing ? Effect.succeed(serviceUnavailable) : probe))))]).pipe(Layer.provide(HttpRouter.disableLogger))),
                 HttpRouter.middleware((options.responses ?? ResponsePolicy.make({})).middleware(), { global: true }),
-                Layer.effect(
-                    HttpMiddleware.TracerDisabledWhen,
-                    HttpMiddleware.TracerDisabledWhen.useSync((existing) => (request: HttpServerRequest.HttpServerRequest) => existing(request) || Option.exists(HttpServerRequest.toURL(request), ({ pathname }) => probes.has(pathname))),
-                ),
             );
             return {
                 app,
@@ -117,13 +132,29 @@ const mount = Object.assign(
                                 ),
                             ),
                         );
-                        const provided = Layer.merge(services, webCrypto);
-                        return hosted.pipe(Layer.merge(routes(bound)), HttpRouter.provideRequest(provided), Layer.provide(provided), Layer.provide(router));
+                        const provided = Layer.mergeAll(
+                            services,
+                            webCrypto,
+                            HttpRouter.RouterConfig.pipe(
+                                Effect.map((config) => FindMyWay.make<true>(config)),
+                                Layer.effect(Untraced),
+                            ),
+                        );
+                        return Layer.effect(
+                            HttpMiddleware.TracerDisabledWhen,
+                            Effect.all([HttpMiddleware.TracerDisabledWhen, Untraced]).pipe(
+                                Effect.map(
+                                    ([existing, held]) =>
+                                        (request) =>
+                                            existing(request) || Predicate.isNotUndefined(held.find(request.method, request.url)),
+                                ),
+                            ),
+                        ).pipe(Layer.provideMerge(hosted.pipe(Layer.merge(routes(bound)))), HttpRouter.provideRequest(provided), Layer.provide(provided), Layer.provide(router));
                     }),
                 ),
             };
         },
-    { BackgroundTasks },
+    { BackgroundTasks, untraced },
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
