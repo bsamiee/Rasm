@@ -2426,9 +2426,6 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=81ad768bb7261b72be25fc4185812e4a52ced9fd4031da79b07f9ca379fcdb68)
-      lightningcss:
-        specifier: 'catalog:'
-        version: 1.33.0
       mime-types:
         specifier: 'catalog:'
         version: 3.0.2

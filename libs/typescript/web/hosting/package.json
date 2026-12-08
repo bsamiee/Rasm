@@ -92,7 +92,6 @@
         "@types/web-app-manifest": "catalog:",
         "cf": "catalog:",
         "effect": "catalog:",
-        "lightningcss": "catalog:",
         "mime-types": "catalog:",
         "miniflare": "catalog:",
         "vite": "catalog:"
@@ -111,7 +110,6 @@
         "@types/web-app-manifest": "catalog:peers",
         "cf": "catalog:peers",
         "effect": "catalog:peers",
-        "lightningcss": "catalog:peers",
         "mime-types": "catalog:peers",
         "miniflare": "catalog:peers",
         "vite": "catalog:peers"
@@ -151,9 +149,6 @@
             "optional": true
         },
         "cf": {
-            "optional": true
-        },
-        "lightningcss": {
             "optional": true
         },
         "mime-types": {
