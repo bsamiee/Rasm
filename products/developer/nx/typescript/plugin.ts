@@ -11,7 +11,6 @@ import { createPlugin } from '@rasm/nx/plugin';
 import { evaluate } from '@rasm/nx/worker';
 import type { API, ParsedCommandLine } from '@typescript/native/sync';
 import { Array, Cause, Effect, FileSystem, HashSet, Match, Option, Order, Predicate, Record, Result, Schema, Stream, String, Struct } from 'effect';
-import npa from 'npm-package-arg';
 import { getRootTsConfigFileName } from 'nx/src/plugins/js/utils/typescript';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -265,7 +264,7 @@ const plugin = createPlugin({
                 );
             }, Effect.scoped),
         });
-        const oxlintManifests = Option.filter(Option.all(['oxlint', '@nx/oxlint'].map((name) => Option.fromUndefinedOr(paths.findManifest(name, base)))), () => Array.isReadonlyArrayNonEmpty(missedTsconfigs) || rootMissed);
+        const oxlintManifest = Option.filter(Option.fromUndefinedOr(paths.findManifest('oxlint', base)), () => Array.isReadonlyArrayNonEmpty(missedTsconfigs) || rootMissed);
         const members = [...tsRoots].filter((root) => root !== '.');
         const [discovered, scanned] = yield* Effect.all(
             [
@@ -276,14 +275,14 @@ const plugin = createPlugin({
                             onSome: (config) => Effect.sync(() => [[config].filter((at) => existsSync(join(workspaceRoot, at)))]),
                         }),
                     ),
-                    Effect.succeed(Option.isSome(oxlintManifests)),
+                    Effect.succeed(Option.isSome(oxlintManifest)),
                 ),
                 Effect.when(
                     glob(
                         [SCRIPTS],
                         members.map((root) => posix.join(escapeGlob(root), '**')),
                     ),
-                    Effect.succeed(Option.isSome(oxlintManifests) && rootMissed),
+                    Effect.succeed(Option.isSome(oxlintManifest) && rootMissed),
                 ),
             ],
             { concurrency: 'unbounded' },
@@ -307,17 +306,15 @@ const plugin = createPlugin({
                             [jsPlugins, ...overrides.map(Struct.get('jsPlugins'))].flatMap((plugins) => plugins ?? []),
                             (jsPlugin) => {
                                 const specifier = Predicate.isString(jsPlugin) ? jsPlugin : jsPlugin.specifier;
-                                const name = specifier
-                                    .split('/')
-                                    .slice(0, specifier.startsWith('@') ? 2 : 1)
-                                    .join('/');
-                                return isRelativePath(specifier) ? Result.succeed(posix.join(folder, specifier)) : Result.fail(npa(name).name ?? name);
+                                return isRelativePath(specifier) ? Result.succeed(posix.join(folder, specifier)) : Result.fail(specifier);
                             },
                         );
+                        const { packages, installed } = evaluate.findPackages({ workspaceRoot, file: config, specifiers: named, loaded: [] });
                         return {
                             owner,
                             files: inline === undefined ? [config, ...local] : local,
-                            named,
+                            named: packages,
+                            installed,
                             denyWarnings: options?.denyWarnings,
                             maxWarnings: options?.maxWarnings,
                             bases: bases.toReversed().map((extended) => (Predicate.isString(extended) ? { owner, config: posix.join(folder, extended) } : { owner, config, inline: extended })),
@@ -341,6 +338,7 @@ const plugin = createPlugin({
             config,
             files: Array.dedupe(chain.flatMap(Struct.get('files'))),
             named: Array.dedupe(chain.flatMap(Struct.get('named'))),
+            installed: Array.dedupe(chain.flatMap(Struct.get('installed'))),
             denyWarnings: chain.find((entry) => entry.denyWarnings !== undefined)?.denyWarnings ?? false,
             maxWarnings: chain.find((entry) => entry.maxWarnings !== undefined)?.maxWarnings,
         }));
@@ -349,11 +347,11 @@ const plugin = createPlugin({
         const upstreamManifest = 'manifest' in namedInputs ? '^manifest' : `^{projectRoot}/${MANIFEST}`;
         const compilerDeps = [context.options.compiler, ...context.options.patches];
         const manifestRoots = new Set(manifestFiles.map(posix.dirname));
-        const oxlint = Option.map(oxlintManifests, (installed) => {
+        const oxlint = Option.map(oxlintManifest, (manifest) => {
             const backends = ['tsrs', 'oxlint-tsgolint'].filter((name) => paths.findManifest(name, base) !== undefined);
             const help = { command: `${context.exec()} oxlint --help`, example: { args: ['--type-check'] } };
             return {
-                installed,
+                installed: [manifest],
                 forProject: (folder: string) =>
                     Option.map(
                         Option.liftPredicate(folder, (at) => at !== '.' || unowned.length > 0),
@@ -386,7 +384,7 @@ const plugin = createPlugin({
                                 },
                                 inputs: [...[...(root === '.' ? unowned : []), ...configFiles].map((at) => paths.fileset(at)), ...(root === '.' ? [] : [posix.join('{projectRoot}', SCRIPTS)]), { externalDependencies: Array.dedupe(['oxlint', ...backends, ...held.flatMap(Struct.get('named'))]) }],
                                 configFiles,
-                                installed,
+                                installed: [manifest, ...Array.dedupe(held.flatMap(Struct.get('installed')))],
                                 help,
                             };
                         },
@@ -541,8 +539,8 @@ const plugin = createPlugin({
                         const rootProgram = yield* Option.fromUndefinedOr(programs[TSCONFIG]).pipe(Option.map(Effect.fromResult), Effect.transposeOption);
                         const noEmit = Option.filter(rootProgram, ({ commands, outputs }) => commands.length > 0 && outputs.length === 0);
                         const rootOxlint = Option.flatMap(oxlint, (linter) => linter.forProject('.'));
-                        const { lock, pending, prune } = {
-                            pnpm: { lock: [['pnpm', 'dedupe']], pending: [], prune: ['pnpm', 'store', 'prune'] },
+                        const { lock, pending, prune, unscripted } = {
+                            pnpm: { lock: [['pnpm', 'dedupe']], pending: [], prune: ['pnpm', 'store', 'prune'], unscripted: undefined },
                             npm: {
                                 lock: [
                                     ['npm', 'install'],
@@ -550,6 +548,7 @@ const plugin = createPlugin({
                                 ],
                                 pending: [['npm', 'rebuild']],
                                 prune: ['npm', 'cache', 'verify'],
+                                unscripted: undefined,
                             },
                             yarn: {
                                 lock: [
@@ -558,6 +557,7 @@ const plugin = createPlugin({
                                 ],
                                 pending: [],
                                 prune: ['yarn', 'cache', 'clean'],
+                                unscripted: '--mode=skip-build',
                             },
                             bun: {
                                 lock: [
@@ -566,6 +566,7 @@ const plugin = createPlugin({
                                 ],
                                 pending: [['bun', 'install', '--force', '--frozen-lockfile']],
                                 prune: ['bun', 'pm', 'cache', 'rm'],
+                                unscripted: undefined,
                             },
                         }[manager];
                         const typed = Option.isSome(noEmit) || Option.isSome(rootOxlint);
@@ -657,7 +658,7 @@ const plugin = createPlugin({
                                 technology: manager,
                                 target: {
                                     executor: executor('upgrade'),
-                                    options: { supported: context.options.supported, lock, unscripted: Array.fromNullishOr(getPackageManagerCommand(manager).ignoreScriptsFlag ?? (manager === 'yarn' ? '--mode=skip-build' : undefined)), pending },
+                                    options: { supported: context.options.supported, lock, unscripted: Array.fromNullishOr(getPackageManagerCommand(manager, workspaceRoot).ignoreScriptsFlag ?? unscripted), pending },
                                     metadata: { description: `Upgrades exact dependency pins and updates the ${manager} lockfile`, help: { command: `${context.exec()} nx run --help`, example: { options: { dryRun: true } } } },
                                 } satisfies TargetConfiguration,
                             },
