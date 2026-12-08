@@ -38,7 +38,7 @@ const RECORDS = {
     instanceRecord: { subfamilyNameID: 'uint16', flags: 'uint16' },
     coordinate: { coordinate: 'fixed' },
     postScriptName: { postScriptNameID: 'uint16' },
-    opbd: { version: 'fixed', format: 'uint16' },
+    aat: { version: 'fixed', format: 'uint16' },
     lookup: { format: 'uint16' },
     binarySearch: { format: 'uint16', unitSize: 'uint16', nUnits: 'uint16', searchRange: 'uint16', entrySelector: 'uint16', rangeShift: 'uint16' },
     segment: { lastGlyph: 'uint16', firstGlyph: 'uint16', value: 'uint16' },
@@ -46,6 +46,7 @@ const RECORDS = {
     trimmed: { format: 'uint16', firstGlyph: 'uint16', glyphCount: 'uint16' },
     extended: { format: 'uint16', unitSize: 'uint16', firstGlyph: 'uint16', glyphCount: 'uint16' },
     opticalBounds: { left: 'int16', top: 'int16', right: 'int16', bottom: 'int16' },
+    ligatureCarets: { count: 'uint16' },
     stat: { majorVersion: 'uint16', minorVersion: 'uint16', designAxisSize: 'uint16', designAxisCount: 'uint16', designAxesOffset: 'uint32', axisValueCount: 'uint16', offsetToAxisValueOffsets: 'uint32' },
     elidedFallback: { elidedFallbackNameID: 'uint16' },
     axisRecord: { axisTag: 'tag', axisNameID: 'uint16', axisOrdering: 'uint16' },
@@ -137,21 +138,22 @@ const FvarTable = Bytes.pipe(
         encode: SchemaGetter.forbiddenEncoding,
     }),
 );
-const OpbdTable = Bytes.mapFields(Struct.assign({ glyphs: Schema.Int })).pipe(
+const Distances = Bytes.mapFields(Struct.assign({ glyphs: Schema.Int }));
+const OpbdTable = Distances.pipe(
     Schema.decodeTo(Schema.Struct(Struct.Record(Record.keys(INWARD), Schema.ReadonlyMap(Schema.Int, Schema.Int))), {
-        decode: decodeTable('opbd offsets inside the table', (view, { glyphs }: { readonly data: Uint8Array; readonly glyphs: number }) => {
-            const { version, format } = read(RECORDS.opbd, view, 0);
-            const lookup = size(RECORDS.opbd);
-            const located =
-                version === 1 && format === 0
-                    ? Option.fromUndefinedOr(LOOKUPS.get(read(RECORDS.lookup, view, lookup).format)).pipe(
-                          Option.map((entries) => entries(view, lookup, glyphs)),
-                          Option.getOrElse(Array.empty),
-                      )
-                    : [];
-            const bounds = located.filter(([glyph, offset]) => glyph < glyphs && offset !== 0).map(([glyph, offset]) => [glyph, read(RECORDS.opticalBounds, view, offset)] as const);
+        decode: decodeTable('opbd offsets inside the table', (view, { glyphs }: typeof Distances.Type) => {
+            const bounds = distances(view, glyphs).map(([glyph, offset]) => [glyph, read(RECORDS.opticalBounds, view, offset)] as const);
             return Record.map(INWARD, (inward, side) => new Map(bounds.map(([glyph, sides]) => [glyph, inward * sides[side]] as const).filter(([, adjustment]) => adjustment !== 0)));
         }),
+        encode: SchemaGetter.forbiddenEncoding,
+    }),
+);
+const LcarTable = Distances.pipe(
+    Schema.decodeTo(Schema.ReadonlyMap(Schema.Int, Schema.Array(Schema.Int)), {
+        decode: decodeTable(
+            'lcar offsets inside the table',
+            (view, { glyphs }: typeof Distances.Type) => new Map(distances(view, glyphs).map(([glyph, offset]) => [glyph, positions(read(RECORDS.ligatureCarets, view, offset).count, offset + size(RECORDS.ligatureCarets), TYPES.int16.size).map((at) => TYPES.int16.read(view, at))] as const)),
+        ),
         encode: SchemaGetter.forbiddenEncoding,
     }),
 );
@@ -197,6 +199,7 @@ class Tables extends Data.Class<{
     readonly bounds: Bounds;
     readonly extenders: Record.ReadonlyRecord<string, readonly number[]>;
     readonly opticalBounds: Record.ReadonlyRecord<keyof typeof INWARD, ReadonlyMap<number, number>>;
+    readonly carets: ReadonlyMap<number, readonly number[]>;
     readonly stat: Stat;
     readonly outlines: Option.Option<typeof Outlines.Type>;
     readonly languages: Languages;
@@ -223,17 +226,19 @@ class Tables extends Data.Class<{
                 Effect.fromOption(table(handle, tag), () => TypographyError.unreadable(`${tag} table of ${subject}`)()),
                 Schema.decodeEffect(schema),
             );
+        const counted = (tag: string) => Option.map(table(handle, tag), ({ data }) => ({ data, glyphs: handle.glyphCount() }));
         const decoded = yield* Effect.all({
             fsType: optional(Os2Table, table(handle, 'OS/2')),
             fixedPitch: required('post', PostTable),
             bounds: required('head', HeadTable),
             extenders: Effect.map(optional(JstfTable, table(handle, 'JSTF')), Option.getOrElse(Record.empty)),
             opticalBounds: Effect.map(
-                optional(
-                    OpbdTable,
-                    Option.map(table(handle, 'opbd'), ({ data }) => ({ data, glyphs: handle.glyphCount() })),
-                ),
+                optional(OpbdTable, counted('opbd')),
                 Option.getOrElse(() => Record.map(INWARD, () => new Map<number, number>())),
+            ),
+            carets: Effect.map(
+                optional(LcarTable, counted('lcar')),
+                Option.getOrElse(() => new Map<number, readonly number[]>()),
             ),
             stat: Effect.map(
                 optional(StatTable, table(handle, 'STAT')),
@@ -316,6 +321,18 @@ const LOOKUPS = new Map<number, (view: DataView, at: number, glyphs: number) => 
         },
     ],
 ]);
+const distances = (view: DataView, glyphs: number) => {
+    const { version, format } = read(RECORDS.aat, view, 0);
+    const lookup = size(RECORDS.aat);
+    const located =
+        version === 1 && format === 0
+            ? Option.fromUndefinedOr(LOOKUPS.get(read(RECORDS.lookup, view, lookup).format)).pipe(
+                  Option.map((entries) => entries(view, lookup, glyphs)),
+                  Option.getOrElse(Array.empty),
+              )
+            : [];
+    return located.filter(([glyph, offset]) => glyph < glyphs && offset !== 0);
+};
 const AXIS_VALUES = new Map<number, (view: DataView, at: number) => readonly (readonly [axis: number, location: typeof Location.Encoded])[]>([
     [
         1,

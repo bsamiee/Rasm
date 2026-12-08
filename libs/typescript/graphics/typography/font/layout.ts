@@ -30,9 +30,10 @@ class Layout extends Schema.Class<Layout, { readonly brand: unique symbol }>('La
     languageSystems: Schema.Array(Schema.Struct({ table: LayoutTable, script: Schema.String, language: Schema.OptionFromOptionalKey(Schema.String), features: Schema.Array(Schema.String) })),
     substitutions: Schema.ReadonlyMap(Schema.String, Substitution).pipe(Schema.encodeTo(Schema.optionalKey(Schema.Never), { decode: SchemaGetter.forbidden(() => 'Encoded layout omits substitutions'), encode: SchemaGetter.omit() })),
     bounds: Schema.Struct(Record.map(SIDES, () => Schema.OptionFromOptionalKey(Bounds))),
+    carets: Schema.ReadonlyMap(Schema.Int, Schema.Array(Schema.Int)),
 }) {
     static readonly justificationAlternates = 'jalt';
-    static readonly of = (handle: Face, names: Names, tables: Pick<Tables, 'opticalBounds'>) => {
+    static readonly of = (handle: Face, names: Names, tables: Pick<Tables, 'opticalBounds' | 'carets'>) => {
         const records = LayoutTable.literals.flatMap((table) => handle.getTableFeatureTags(table).map((tag, at) => ({ table, tag, at, lookups: handle.getFeatureLookups(table, at), ids: Option.fromUndefinedOr(handle.getFeatureNameIds(table, at)) })));
         const settings = handle.aatFeatures().flatMap((feature) => feature.selectors.flatMap((selector) => selector.featureTags.map((tag) => ({ tag, feature, selector }))));
         const exclusive = settings.filter(({ feature }) => feature.defaultIndex !== undefined);
@@ -103,6 +104,7 @@ class Layout extends Schema.Class<Layout, { readonly brand: unique symbol }>('La
                     Option.liftPredicate(tables.opticalBounds[side], (adjustments) => adjustments.size > 0).pipe(Option.map((adjustments) => Bounds.cases.Distances.make({ adjustments }))),
                 ]),
             ),
+            carets: tables.carets,
         });
     };
 
@@ -128,6 +130,12 @@ class Layout extends Schema.Class<Layout, { readonly brand: unique symbol }>('La
         return this.bounds[side].pipe(
             Option.map(Bounds.match({ Lookups: ({ indexes }) => Number.sumAll(indexes.map((index) => font.getLookupOpticalBound(index, SIDES[side].direction, glyph))), Distances: ({ adjustments }) => adjustments.get(glyph) ?? 0 })),
             Option.map((units) => units / font.face.upem),
+        );
+    }
+    ligatureCarets(font: Font, glyph: number) {
+        return Option.liftPredicate(font.getLigatureCarets(Direction.LTR, glyph), Array.isArrayNonEmpty).pipe(
+            Option.getOrElse(() => this.carets.get(glyph) ?? []),
+            Array.map((units) => units / font.face.upem),
         );
     }
 }
