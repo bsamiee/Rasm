@@ -1,5 +1,6 @@
 import { Specifier } from '@rasm/object-model/specifier';
-import { TextStyle } from '@rasm/typography/text/style';
+import { CharacterStyle } from '@rasm/typography/style/character';
+import { ParagraphStyle } from '@rasm/typography/style/paragraph';
 import type indesign from 'adobe:indesign';
 import { Schema, Struct } from 'effect';
 import { Collection } from '#/scripting/collection.shared';
@@ -7,6 +8,10 @@ import type { Fields } from '#/scripting/fields.shared';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+class Settings extends Schema.Class<Settings, { readonly brand: unique symbol }>('Settings')({
+    paragraph: Schema.Struct(Struct.pick(ParagraphStyle.fields, ['direction', 'alignment', 'spacing', 'kashida', 'space'])),
+    character: Schema.Struct(Struct.pick(CharacterStyle.fields, ['size', 'direction', 'numberingSystem', 'features', 'marks', 'leading'])),
+}) {}
 const ParagraphAttributes = {
     nestedGrepStyles: Schema.Array(Schema.Struct({ grepExpression: Schema.String, appliedCharacterStyle: Specifier.Reference } satisfies Fields<indesign.NestedGrepStyle>)),
     nestedStyles: Schema.Array(Schema.Struct({ appliedCharacterStyle: Specifier.Reference, delimiter: Schema.Json, repetition: Schema.Int, inclusive: Schema.Boolean } satisfies Fields<indesign.NestedStyle>)),
@@ -16,7 +21,7 @@ const ParagraphAttributes = {
     numberingLevel: Schema.Int,
     bulletChar: Schema.Struct({ characterValue: Schema.Int } satisfies Fields<indesign.Bullet>),
     numberingFormat: Schema.Json,
-    settings: TextStyle,
+    settings: Settings,
 } satisfies Fields<indesign.ParagraphStyle | indesign.Text | indesign.TextDefault, 'settings'>;
 class Story extends Schema.TaggedClass<Story, { readonly brand: unique symbol }>()('Story', {
     length: Schema.Int,
@@ -76,7 +81,7 @@ class Text extends Schema.TaggedClass<Text, { readonly brand: unique symbol }>()
                 appliedConditions: Schema.Array(Specifier.Reference),
                 rubyFlag: Schema.Boolean,
                 rubyString: Schema.String,
-                settings: TextStyle,
+                settings: Settings,
                 differing: Schema.JsonObject,
             } satisfies Fields<indesign.TextStyleRange, 'settings' | 'differing'>),
         ),
@@ -88,4 +93,4 @@ class Text extends Schema.TaggedClass<Text, { readonly brand: unique symbol }>()
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Font, Story, Text };
+export { Font, Settings, Story, Text };

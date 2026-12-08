@@ -2,11 +2,11 @@ import { encode } from '@rasm/object-model/encoding';
 import { HostError } from '@rasm/object-model/errors';
 import { Specifier } from '@rasm/object-model/specifier';
 import { Unmatched } from '@rasm/search/errors';
-import { TextStyle } from '@rasm/typography/text/style';
 import { UxpHost } from '@rasm/uxp/host';
 import type { EventListener, FindChangeDropShadowSetting, FindChangeInnerShadowSetting, InDesignDOMObject, MenuAction } from 'adobe:indesign';
 import { Array, Cause, Effect, Function, flow, identity, Match, Number, Option, Predicate, Record, Result, Schema, SchemaAST, Struct } from 'effect';
 import { InDesign } from '#/scripting/application';
+import { Settings } from '#/text/records.shared';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -39,7 +39,7 @@ const encoding: Parameters<typeof encode>[1] = {
             throw new Cause.IllegalArgumentError('Promise value: reads are synchronous');
         }),
         Match.when(Schema.is(UxpHost.Entry), ({ url }) => String(url)),
-        Match.when(Schema.is(TextStyle), flow(Schema.encodeOption(Schema.toCodecJson(TextStyle)), Option.getOrUndefined)),
+        Match.when(Schema.is(Settings), flow(Schema.encodeOption(Schema.toCodecJson(Settings)), Option.getOrUndefined)),
         Match.when(Predicate.isError, flow(Schema.encodeOption(Schema.Defect()), Option.getOrUndefined)),
         Match.when(
             Predicate.isMap,

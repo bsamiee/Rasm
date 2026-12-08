@@ -18,7 +18,7 @@ const SEPARATOR = /^[\p{White_Space}\p{Default_Ignorable_Code_Point}]$/v;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Deltas = Schema.Struct({ kerning: TextSettings.thousandths, tracking: TextSettings.thousandths, baselineShift: Schema.Finite, marks: TextSettings.fields.marks });
+const Deltas = Schema.Struct({ kerning: TextSettings.thousandths, tracking: TextSettings.thousandths, baselineShift: Schema.Finite, marks: TextSettings.fields.character.fields.marks });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

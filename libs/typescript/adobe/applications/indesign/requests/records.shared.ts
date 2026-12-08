@@ -1,5 +1,5 @@
 import { Specifier } from '@rasm/object-model/specifier';
-import { TextStyle } from '@rasm/typography/text/style';
+import { CharacterStyle } from '@rasm/typography/style/character';
 import { Effect, Option, Record, Schema, Struct } from 'effect';
 import { Items, ObjectView, Slice } from '#/inspection/records.shared';
 import { PreflightProcess } from '#/preflight/records.shared';
@@ -82,7 +82,7 @@ class Adjust extends Schema.Class<Adjust, { readonly brand: unique symbol }>('Ad
         kerning: Schema.optionalKey(Schema.Finite.annotate({ description: 'Em added to kerning of the gap after text, negative tightens' })),
         tracking: Schema.optionalKey(Schema.Finite.annotate({ description: 'Em added to each style run, negative tightens' })),
         baselineShift: Schema.optionalKey(Schema.Finite.annotate({ description: 'Em of point size added to each style run, up positive' })),
-        marks: Schema.optionalKey(TextStyle.fields.marks.schema),
+        marks: Schema.optionalKey(CharacterStyle.fields.marks.schema),
     }).check(Schema.isMinProperties(1)),
 }) {
     static readonly Result = Written;

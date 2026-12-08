@@ -8,13 +8,14 @@ import { InDesign } from '@rasm/indesign/scripting/application';
 import { Properties } from '@rasm/indesign/scripting/properties';
 import { suppressDialogs } from '@rasm/indesign/scripting/script-preferences';
 import { adjust } from '@rasm/indesign/text/kerning';
+import type { Settings } from '@rasm/indesign/text/records';
 import { TextSettings } from '@rasm/indesign/text/settings';
 import { workspace } from '@rasm/indesign/workspace/menus';
 import { toolbar } from '@rasm/indesign/workspace/toolbar';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { PeerTools } from '@rasm/mcp/server/peer-tools';
 import { HostError } from '@rasm/object-model/errors';
-import { TextStyle } from '@rasm/typography/text/style';
+import { ParagraphStyle } from '@rasm/typography/style/paragraph';
 import { UxpHost } from '@rasm/uxp/host';
 import { UxpPeer } from '@rasm/uxp/peer';
 import { UxpPlugin } from '@rasm/uxp/plugin';
@@ -24,12 +25,12 @@ import { Tool, Toolkit } from 'effect/ai';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Requested = Option.Option<typeof TextStyle.Partial.Type>;
+type Requested = Option.Option<Parameters<typeof TextSettings.change>[1]>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 class Steps extends Schema.Opaque<Steps>()(Schema.Struct({ kerning: TextSettings.thousandths, baselineShift: Schema.Finite })) {}
-const isElongated = TextStyle.fields.kashida.schema.elongated;
+const isElongated = ParagraphStyle.fields.kashida.schema.elongated;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -96,7 +97,7 @@ UxpPlugin.serve({
             );
             const elongation = Spectrum.picker(
                 'Elongation',
-                Array.map(Struct.keys(TextStyle.fields.kashida.schema.cases), (tag) => [tag, tag] as const),
+                Array.map(Struct.keys(ParagraphStyle.fields.kashida.schema.cases), (tag) => [tag, tag] as const),
             );
             const width = Spectrum.picker<number>('Width', Record.toEntries(Struct.omit(TextSettings.kashidaWidths, ['None'])));
             const sets = Array.map(InDesign.stylisticSets, (tag) => [tag, Spectrum.element('sp-checkbox', { textContent: tag })] as const);
@@ -111,7 +112,7 @@ UxpPlugin.serve({
                 requested.pipe(
                     Effect.flatMap(typesetSelection),
                     runScript,
-                    Effect.flatMap(({ kashida, features }: TextStyle) =>
+                    Effect.flatMap(({ paragraph: { kashida }, character: { features } }: Settings) =>
                         Effect.sync(() => {
                             disableInputs(isElongated(kashida) ? [] : [width.element]);
                             elongation.select(kashida._tag);
@@ -129,19 +130,21 @@ UxpPlugin.serve({
             const reshape = () =>
                 Option.none().pipe(
                     typesetSelection,
-                    Effect.map(({ kashida }: TextStyle) =>
+                    Effect.map(({ paragraph: { kashida } }: Settings) =>
                         Option.map(Option.all([elongation.read(), width.read()]), ([tag, lower]) => ({
-                            kashida: Match.value(tag).pipe(
-                                Match.when('None', () => TextStyle.fields.kashida.schema.cases.None.make({})),
-                                Match.orElse((stretch) => TextStyle.fields.kashida.schema.cases[stretch].make({ ...(isElongated(kashida) ? Struct.omit(kashida, ['_tag']) : {}), lower, upper: lower })),
-                            ),
+                            paragraph: {
+                                kashida: Match.value(tag).pipe(
+                                    Match.when('None', () => ParagraphStyle.fields.kashida.schema.cases.None.make({})),
+                                    Match.orElse((stretch) => ParagraphStyle.fields.kashida.schema.cases[stretch].make({ ...(isElongated(kashida) ? Struct.omit(kashida, ['_tag']) : {}), lower, upper: lower })),
+                                ),
+                            },
                         })),
                     ),
                     act,
                 );
             elongation.onChange(reshape);
             width.onChange(reshape);
-            sets.forEach(([tag, box]) => box.addEventListener('change', () => act(Effect.succeedSome({ features: { [tag]: box.checked ? 1 : null } }))));
+            sets.forEach(([tag, box]) => box.addEventListener('change', () => act(Effect.succeedSome({ character: { features: { [tag]: box.checked ? 1 : null } } }))));
             Object.assign(root, { textContent: '' });
             root.append(...Record.collect(groups, (textContent, children) => Spectrum.element('div', {}, Spectrum.element('sp-detail', { textContent }), ...children)));
             fork(
