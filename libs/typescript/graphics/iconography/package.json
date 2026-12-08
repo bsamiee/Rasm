@@ -1,7 +1,7 @@
 {
     "name": "@rasm/iconography",
     "version": "0.1.0",
-    "description": "SVG icon masters, optical-size families, semantic themes, viewport framing, vector and raster rendering, ICO and ICNS containers, and SVG symbol sprites",
+    "description": "SVG icon masters and optical-size families, themed and framed vector and raster renditions, ICO and ICNS containers, and SVG symbol sprite sheets",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -15,38 +15,50 @@
     "type": "module",
     "sideEffects": false,
     "imports": {
-        "#/*": "./*.ts"
+        "#/*": "./*.ts",
+        "#css-tree": {
+            "types": "css-tree",
+            "default": "css-tree/dist/csstree.esm"
+        }
     },
     "exports": {
-        "./catalog": "./catalog.ts",
         "./errors": "./errors.ts",
-        "./frame": "./frame.ts",
-        "./icns": "./containers/icns.ts",
-        "./ico": "./containers/ico.ts",
-        "./icon": "./icon.ts",
-        "./master": "./master.ts",
-        "./renderer": "./renderer.node.ts",
-        "./sprite": "./sprite.ts",
-        "./sprite-ref": "./sprite-ref.ts",
-        "./theme": "./theme.ts",
+        "./source/file": "./source/file.ts",
+        "./source/master": "./source/master.ts",
+        "./source/icon": "./source/icon.ts",
+        "./source/catalog": "./source/catalog.ts",
+        "./rendition/frame": "./rendition/frame.ts",
+        "./rendition/theme": "./rendition/theme.ts",
+        "./rendition/raster": "./rendition/raster.ts",
+        "./rendition/renderer": "./rendition/renderer.node.ts",
+        "./containers/ico": "./containers/ico.ts",
+        "./containers/icns": "./containers/icns.ts",
+        "./sprite/sheet": "./sprite/sheet.ts",
+        "./sprite/symbol": "./sprite/symbol.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
         "imports": {
-            "#/*": "./dist/*.js"
+            "#/*": "./dist/*.js",
+            "#css-tree": {
+                "types": "css-tree",
+                "default": "css-tree/dist/csstree.esm"
+            }
         },
         "exports": {
-            "./catalog": "./dist/catalog.js",
             "./errors": "./dist/errors.js",
-            "./frame": "./dist/frame.js",
-            "./icns": "./dist/containers/icns.js",
-            "./ico": "./dist/containers/ico.js",
-            "./icon": "./dist/icon.js",
-            "./master": "./dist/master.js",
-            "./renderer": "./dist/renderer.node.js",
-            "./sprite": "./dist/sprite.js",
-            "./sprite-ref": "./dist/sprite-ref.js",
-            "./theme": "./dist/theme.js",
+            "./source/file": "./dist/source/file.js",
+            "./source/master": "./dist/source/master.js",
+            "./source/icon": "./dist/source/icon.js",
+            "./source/catalog": "./dist/source/catalog.js",
+            "./rendition/frame": "./dist/rendition/frame.js",
+            "./rendition/theme": "./dist/rendition/theme.js",
+            "./rendition/raster": "./dist/rendition/raster.js",
+            "./rendition/renderer": "./dist/rendition/renderer.node.js",
+            "./containers/ico": "./dist/containers/ico.js",
+            "./containers/icns": "./dist/containers/icns.js",
+            "./sprite/sheet": "./dist/sprite/sheet.js",
+            "./sprite/symbol": "./dist/sprite/symbol.js",
             "./package.json": "./package.json"
         },
         "access": "public"

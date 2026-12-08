@@ -1,11 +1,10 @@
-import { Box } from '@rasm/vector/box';
-import { type Atrule, clone, type CssNode, find, findAll, generate, type Identifier, ident, keyword, lexer, parse, property, type Selector, type StringNode, walk, type WalkContext } from 'css-tree/dist/csstree.esm';
 import { Array, Effect, Match, Option, Order, Predicate, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import { _collections, optimize, type PluginConfig } from 'svgo/browser';
 import { IconographyError } from '#/errors';
-import { Master } from '#/master';
-import { SpriteRef } from '#/sprite-ref';
+import { Master } from '#/source/master';
+import { SpriteSymbol } from '#/sprite/symbol';
+import { type Atrule, clone, type CssNode, find, findAll, generate, type Identifier, ident, keyword, lexer, parse, property, type Selector, type StringNode, walk, type WalkContext } from '#css-tree';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -34,32 +33,32 @@ const OPTIMIZE_PLUGINS: readonly PluginConfig[] = [{ name: 'preset-default', par
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const decodeXmlId = Schema.decodeOption(SpriteRef.XmlId);
-const decodeSymbolName = Schema.decodeOption(SpriteRef.SymbolName);
-const decodePrefix = Schema.decodeOption(SpriteRef.Prefix);
+const SymbolName = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9._-]+$/u));
+const decodeXmlId = Schema.decodeOption(SpriteSymbol.fields.id);
+const decodeSymbolName = Schema.decodeOption(SymbolName);
+const decodePrefix = Schema.decodeOption(Schema.Union([Schema.Literal(''), SpriteSymbol.fields.id]));
 
-class Sprite extends Schema.Class<Sprite, { readonly brand: unique symbol }>('Sprite')({
+class SpriteSheet extends Schema.Class<SpriteSheet, { readonly brand: unique symbol }>('SpriteSheet')({
     svg: Schema.NonEmptyString,
-    prefix: SpriteRef.Prefix,
-    symbols: Schema.Record(SpriteRef.SymbolName, Box).check(Schema.isMinProperties(1)),
+    symbols: Schema.Record(SymbolName, SpriteSymbol).check(Schema.isMinProperties(1)),
 }) {
     // --- [CONSTRUCTORS]
 
-    static readonly build = Effect.fn('Sprite.build')(function* (masters: Record.ReadonlyRecord<string, Master>, options?: { readonly prefix?: string; readonly optimize?: boolean }) {
-        const prefix = yield* Effect.fromOption(decodePrefix(options?.prefix ?? ''), IconographyError.of({ _tag: 'Unsupported', detail: `invalid sprite prefix '${options?.prefix ?? ''}'` }, 'sprite'));
+    static readonly build = Effect.fn('SpriteSheet.build')(function* (masters: Record.ReadonlyRecord<string, Master>, options?: { readonly prefix?: string; readonly optimize?: boolean }) {
+        const prefix = yield* Effect.fromOption(decodePrefix(options?.prefix ?? ''), IconographyError.of({ _tag: 'Attribute', name: 'id', value: options?.prefix ?? '' }, 'sprite'));
         const sorted = Array.sortWith(Record.toEntries(masters), ([name]) => name, Order.String);
-        const entries = yield* Effect.fromOption(Option.liftPredicate(sorted, Array.isReadonlyArrayNonEmpty), IconographyError.of({ _tag: 'Unsupported', detail: 'sprite requires at least one master' }, 'sprite'));
+        const entries = yield* Effect.fromOption(Option.liftPredicate(sorted, Array.isReadonlyArrayNonEmpty), IconographyError.of({ _tag: 'Missing', names: ['symbol'] }, 'sprite'));
         const validated = yield* Effect.forEach(entries, ([name, master]) =>
             Option.match(decodeSymbolName(name), {
-                onNone: IconographyError.of({ _tag: 'Unsupported', detail: `invalid symbol name '${name}'` }, name),
-                onSome: () => Option.match(decodeXmlId(`${prefix}${name}`), { onNone: IconographyError.of({ _tag: 'Unsupported', detail: `invalid symbol id '${prefix}${name}'` }, name), onSome: (symbolId) => Effect.succeed({ name, symbolId, master }) }),
+                onNone: IconographyError.of({ _tag: 'Attribute', name: 'id', value: name }, name),
+                onSome: () => Option.match(decodeXmlId(`${prefix}${name}`), { onNone: IconographyError.of({ _tag: 'Attribute', name: 'id', value: `${prefix}${name}` }, name), onSome: (symbolId) => Effect.succeed({ name, symbolId, master }) }),
             }),
         );
         const symbolIds = validated.map(({ symbolId }) => symbolId);
         const extracted = yield* Effect.forEach(
             validated,
             Effect.fnUntraced(function* ({ name, symbolId, master }, index) {
-                const source = options?.optimize === true ? yield* Effect.try({ try: () => optimize(master.source, { multipass: true, plugins: [...OPTIMIZE_PLUGINS] }).data, catch: IconographyError.of({ _tag: 'Render', tool: 'svgo' }, name) }) : master.source;
+                const source = options?.optimize === true ? yield* Effect.try({ try: () => optimize(master.source, { multipass: true, plugins: [...OPTIMIZE_PLUGINS] }).data, catch: IconographyError.of({ _tag: 'Optimize' }, name) }) : master.source;
                 const node = normalizeSvgElement(yield* Master.parseSvgRoot(source, name));
                 return yield* Effect.try({
                     try: () => {
@@ -131,13 +130,13 @@ class Sprite extends Schema.Class<Sprite, { readonly brand: unique symbol }>('Sp
                         const defs: readonly (Xml.Element | string)[] = hoistedGroupUsed.size > 0 && rewrittenDefs.length > 0 ? [{ name: 'g', attributes: { id: hoistedGroup }, children: rewrittenDefs }] : rewrittenDefs;
                         return { namespaces, defs, symbol: { name: 'symbol', attributes: { id: symbolId, viewBox: master.viewBox.toViewBox(), ...attributes }, children: rewrittenRetained } satisfies Xml.Element };
                     },
-                    catch: IconographyError.of({ _tag: 'Unreadable', detail: 'invalid svg style' }, name),
+                    catch: IconographyError.of({ _tag: 'Malformed', format: 'css' }, name),
                 });
             }),
         );
         const namespaces = new Map<string, string>();
         yield* Array.findFirst(extracted.flatMap(Struct.get('namespaces')), ([, attr, uri]) => namespaces.getOrInsert(attr, uri) !== uri).pipe(
-            Option.map(([subject, attr]) => IconographyError.of({ _tag: 'Unsupported', detail: `conflicting namespace '${attr}'` }, subject)()),
+            Option.map(([subject, attr]) => IconographyError.of({ _tag: 'Conflict', key: attr }, subject)()),
             Effect.transposeOption,
         );
         const defs = extracted.flatMap(Struct.get('defs'));
@@ -147,27 +146,9 @@ class Sprite extends Schema.Class<Sprite, { readonly brand: unique symbol }>('Sp
                 attributes: { xmlns: SVG_NS, width: '0', height: '0', 'aria-hidden': 'true', style: 'position:absolute;width:0;height:0;overflow:hidden', ...Record.fromEntries(namespaces) },
                 children: [...(defs.length > 0 ? [{ name: 'defs', attributes: {}, children: [...defs] } satisfies Xml.Element] : []), ...extracted.map(Struct.get('symbol'))],
             }),
-        ).pipe(Stream.pipeThroughChannel(Xml.encodeString()), Stream.mkString, Effect.mapError(IconographyError.of({ _tag: 'Unreadable', detail: 'invalid sprite xml' }, 'sprite')));
-        return Sprite.make({ svg, prefix, symbols: Record.fromEntries(validated.map(({ name, master }) => [name, master.viewBox] as const)) });
+        ).pipe(Stream.pipeThroughChannel(Xml.encodeString()), Stream.mkString, Effect.orDie);
+        return SpriteSheet.make({ svg, symbols: Record.fromEntries(validated.map(({ name, symbolId, master }) => [name, SpriteSymbol.make({ id: symbolId, viewBox: master.viewBox })] as const)) });
     });
-
-    // --- [OPERATIONS]
-
-    id(name: string): Option.Option<string> {
-        return Option.as(Record.get(this.symbols, name), `${this.prefix}${name}`);
-    }
-    href(name: string): Option.Option<string> {
-        return Option.map(this.id(name), (symbolId) => `#${symbolId}`);
-    }
-    viewBox(name: string): Option.Option<Box> {
-        return Record.get(this.symbols, name);
-    }
-    ref(name: string): Option.Option<SpriteRef> {
-        return Option.map(Record.get(this.symbols, name), (box) => SpriteRef.of(this.prefix, name, box));
-    }
-    refs(): Record.ReadonlyRecord<string, SpriteRef> {
-        return Record.map(this.symbols, (box, name) => SpriteRef.of(this.prefix, name, box));
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -331,4 +312,4 @@ const idOf = (el: Xml.Element) => Option.filter(Xml.attribute(el, '', 'id'), Str
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Sprite };
+export { SpriteSheet };

@@ -1,6 +1,6 @@
 import { addDecoderSizePrefix, createDecoderThatConsumesEntireByteArray, Endian, fixDecoderSize, getArrayDecoder, getBytesDecoder, getConstantDecoder, getHiddenPrefixDecoder, getTupleDecoder, getU32Decoder, transformDecoder } from '@solana/codecs';
 import { Effect } from 'effect';
-import { decode, hasPngSignature } from 'fast-png';
+import { decode } from 'fast-png';
 import { IconographyError } from '#/errors';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -26,11 +26,7 @@ const Png = transformDecoder(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const readPng = (bytes: Uint8Array, subject: string) =>
-    Effect.try({
-        try: () => Png.decode(bytes),
-        catch: (cause) => IconographyError.of(hasPngSignature(bytes) ? { _tag: 'Unreadable', detail: 'invalid png stream' } : { _tag: 'Unsupported', detail: 'entry is not png' }, subject)(cause),
-    });
+const readPng = (bytes: Uint8Array, subject: string) => Effect.try({ try: () => Png.decode(bytes), catch: IconographyError.of({ _tag: 'Malformed', format: 'png' }, subject) });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

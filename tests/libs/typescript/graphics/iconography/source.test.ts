@@ -1,8 +1,8 @@
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
-import { Catalog } from '@rasm/iconography/catalog';
-import { Icon } from '@rasm/iconography/icon';
-import { Master } from '@rasm/iconography/master';
+import { Catalog } from '@rasm/iconography/source/catalog';
+import { Icon } from '@rasm/iconography/source/icon';
+import { Master } from '@rasm/iconography/source/master';
 import { Box } from '@rasm/vector/box';
 import { Effect, FileSystem, Layer, Option, Path } from 'effect';
 import { Digest } from 'effect/crypto';
@@ -71,7 +71,7 @@ describe('Master & Icon', () => {
                     Effect.flip(Master.parse('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"/></svg>', { sourcePath: Option.some('trailing.svg') })),
                     Effect.flip(Master.parse('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 -1 24"/>', { sourcePath: Option.some('neg.svg') })),
                 ]);
-                assert.deepStrictEqual([malformed.reason._tag, trailingJunk.reason._tag, badBox.reason._tag], ['Unreadable', 'Unreadable', 'Unreadable']);
+                assert.deepStrictEqual([malformed.reason._tag, trailingJunk.reason._tag, badBox.reason._tag], ['Malformed', 'Malformed', 'Attribute']);
 
                 const [m12, m16, m24] = yield* Effect.all([Master.parse(sizedSvg(12)), Master.parse(sizedSvg(16)), Master.parse(sizedSvg(24))]);
                 const icon = Icon.of(m24, m12, m16);
@@ -95,11 +95,11 @@ describe('Master & Icon', () => {
                     ],
                 );
                 const badStem = yield* Effect.flip(Icon.fromDirectory(dir, '../escape'));
-                assert.strictEqual(badStem.reason._tag, 'Unreadable');
+                assert.strictEqual(badStem.reason._tag, 'Missing');
                 const catalog = yield* Catalog.fromDirectory(dir);
                 assert.deepStrictEqual(catalog.names, ['icon+1', 'linked-source']);
                 const catalogSprite = yield* catalog.sprite({ names: ['linked-source'], prefix: 'cat-' });
-                assert.strictEqual(Option.getOrUndefined(catalogSprite.href('linked-source')), '#cat-linked-source');
+                assert.strictEqual(catalogSprite.symbols['linked-source']?.href, '#cat-linked-source');
             },
             Effect.provide(Layer.merge(layer, Digest.layerWebCrypto)),
         ),

@@ -1,12 +1,13 @@
 import { assert, describe, it, layer } from '@effect/vitest';
-import { Frame } from '@rasm/iconography/frame';
-import { Icns } from '@rasm/iconography/icns';
-import { Ico } from '@rasm/iconography/ico';
-import { Master } from '@rasm/iconography/master';
-import { Renderer } from '@rasm/iconography/renderer';
-import { Sprite } from '@rasm/iconography/sprite';
+import { Icns } from '@rasm/iconography/containers/icns';
+import { Ico } from '@rasm/iconography/containers/ico';
+import { Frame } from '@rasm/iconography/rendition/frame';
+import { Renderer } from '@rasm/iconography/rendition/renderer';
+import { Master } from '@rasm/iconography/source/master';
+import { SpriteSheet } from '@rasm/iconography/sprite/sheet';
+import { SpriteSymbol } from '@rasm/iconography/sprite/symbol';
 import { Box } from '@rasm/vector/box';
-import { Effect, Layer, Option, Predicate } from 'effect';
+import { Effect, Layer, Predicate } from 'effect';
 import { Digest } from 'effect/crypto';
 import { decode } from 'fast-png';
 
@@ -60,7 +61,7 @@ layer(Layer.merge(Renderer.layer, Digest.layerWebCrypto), { excludeTestServices:
             const firstOffset = new DataView(ico.buffer).getUint32(6 + 12, true);
             corruptCrc[firstOffset + 29] = (corruptCrc[firstOffset + 29] ?? 0) ^ 0xff;
             const [overlapErr, crcErr] = yield* Effect.all([Effect.flip(Ico.decode(overlapping)), Effect.flip(Ico.decode(corruptCrc))]);
-            assert.deepStrictEqual([overlapErr.reason._tag, crcErr.reason._tag], ['Unreadable', 'Unreadable']);
+            assert.deepStrictEqual([overlapErr.reason._tag, crcErr.reason._tag], ['Malformed', 'Malformed']);
 
             const icns = yield* renderer.icns(square, { types: ['icp4', 'icp5', 'ic11', 'ic08'] });
             assert.strictEqual(new TextDecoder().decode(icns.subarray(8, 12)), 'TOC ');
@@ -75,12 +76,12 @@ layer(Layer.merge(Renderer.layer, Digest.layerWebCrypto), { excludeTestServices:
             const flippedIdat = new Uint8Array(icns);
             flippedIdat[flippedIdat.byteLength - 14] = (flippedIdat[flippedIdat.byteLength - 14] ?? 0) ^ 0x01;
             const [tocErr, idatErr, badFrame] = yield* Effect.all([Effect.flip(Icns.decode(badToc)), Effect.flip(Icns.decode(flippedIdat)), Effect.flip(renderer.icns(square, { types: ['icp4'], frame: () => Frame.cases.Contain.make({ width: 32, height: 32 }) }))]);
-            assert.deepStrictEqual([tocErr.reason._tag, idatErr.reason._tag, badFrame.reason._tag], ['Unreadable', 'Unreadable', 'Unsupported']);
+            assert.deepStrictEqual([tocErr.reason._tag, idatErr.reason._tag, badFrame._tag === 'IconographyError' ? badFrame.reason._tag : badFrame._tag], ['Malformed', 'Malformed', 'Bounds']);
         }),
     );
 });
 
-describe(Sprite, () => {
+describe(SpriteSheet, () => {
     it.effect(
         'hoists defs, scopes styles and keyframes, rewrites IDs without cross-symbol collisions, normalizes svg: prefix, and rejects invalid inputs',
         Effect.fnUntraced(function* () {
@@ -99,12 +100,9 @@ describe(Sprite, () => {
                 Master.parse('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><style>#dot { fill: green; }</style><circle id="dot" cx="8" cy="8" r="4"/></svg>'),
                 Master.parse('<svg:svg xmlns:svg="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><svg:path d="M0 0h20v20H0z"/></svg:svg>'),
             ]);
-            const sprite = yield* Sprite.build({ a, 'a-b': ab, 'v1.2': dotted, ns: prefixed }, { prefix: 'ic-', optimize: true });
-            assert.strictEqual(Option.getOrUndefined(sprite.id('a')), 'ic-a');
-            assert.strictEqual(Option.getOrUndefined(sprite.href('v1.2')), '#ic-v1.2');
-            assert.deepStrictEqual(Option.getOrUndefined(sprite.ref('a')), { id: 'ic-a', href: '#ic-a', viewBox: '0 0 24 24' });
-            assert.deepStrictEqual(sprite.refs()['v1.2'], { id: 'ic-v1.2', href: '#ic-v1.2', viewBox: '0 0 16 16' });
-            assert.deepStrictEqual(sprite.symbols['a'], Box.make({ x: 0, y: 0, width: 24, height: 24 }));
+            const sprite = yield* SpriteSheet.build({ a, 'a-b': ab, 'v1.2': dotted, ns: prefixed }, { prefix: 'ic-', optimize: true });
+            assert.deepStrictEqual(sprite.symbols['a'], SpriteSymbol.make({ id: 'ic-a', viewBox: Box.make({ x: 0, y: 0, width: 24, height: 24 }) }));
+            assert.deepStrictEqual([sprite.symbols['v1.2']?.href, sprite.symbols['v1.2']?.viewBox.toViewBox()], ['#ic-v1.2', '0 0 16 16']);
             assert.strictEqual(sprite.svg.includes('<svg:') || sprite.svg.includes('display:none'), false);
             assert.strictEqual(sprite.svg.includes('aria-hidden="true"'), true);
             const root = yield* Master.parseSvgRoot(sprite.svg, 'sprite');
@@ -126,8 +124,8 @@ describe(Sprite, () => {
                 .join('\n');
             assert.strictEqual(styles.includes('#ic-a{') && styles.includes(String.raw`#ic-v1\.2`) && styles.includes('@keyframes _s0_pulse') && styles.includes('animation:_s0_pulse 1s') && !styles.includes('svg{'), true);
 
-            const [empty, badPrefix] = yield* Effect.all([Effect.flip(Sprite.build({})), Effect.flip(Sprite.build({ star: a }, { prefix: '1bad' }))]);
-            assert.deepStrictEqual([empty.reason._tag, badPrefix.reason._tag], ['Unsupported', 'Unsupported']);
+            const [empty, badPrefix] = yield* Effect.all([Effect.flip(SpriteSheet.build({})), Effect.flip(SpriteSheet.build({ star: a }, { prefix: '1bad' }))]);
+            assert.deepStrictEqual([empty.reason._tag, badPrefix.reason._tag], ['Missing', 'Attribute']);
         }, Effect.provide(Digest.layerWebCrypto)),
     );
 });

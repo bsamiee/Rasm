@@ -41,21 +41,25 @@ const RawTocEntries = getArrayCodec(
 );
 const TocEntries = combineCodec(RawTocEntries, createDecoderThatConsumesEntireByteArray(RawTocEntries));
 
+const IconType = Schema.Literals(Struct.keys(sizes));
+const decodeType = Schema.decodeUnknownOption(IconType);
+
 class Icns extends Schema.Class<Icns, { readonly brand: unique symbol }>('Icns')({
-    entries: Schema.NonEmptyArray(Schema.Struct({ type: Schema.Literals(Struct.keys(sizes)), png: Schema.Uint8Array })),
+    entries: Schema.NonEmptyArray(Schema.Struct({ type: IconType, png: Schema.Uint8Array })),
 }) {
     // --- [CONSTRUCTORS]
 
     static readonly sizes = sizes;
 
     static readonly decode = Effect.fn('Icns.decode')(function* (bytes: Uint8Array, subject: string = 'icns') {
-        const chunks = yield* Effect.try({ try: () => IcnsFile.decode(bytes), catch: IconographyError.of({ _tag: 'Unreadable', detail: 'invalid icns container' }, subject) });
+        const chunks = yield* Effect.try({ try: () => IcnsFile.decode(bytes), catch: IconographyError.of({ _tag: 'Malformed', format: 'icns' }, subject) });
         const toc = Option.filter(Array.head(chunks), ({ tag }) => tag === 'TOC ');
-        const listed = yield* Effect.try({ try: () => Option.map(toc, ({ payload }) => TocEntries.decode(payload)), catch: IconographyError.of({ _tag: 'Unreadable', detail: 'invalid icns table of contents' }, subject) });
+        const listed = yield* Effect.try({ try: () => Option.map(toc, ({ payload }) => TocEntries.decode(payload)), catch: IconographyError.of({ _tag: 'Malformed', format: 'icns' }, subject) });
         const [versions, icons] = Array.partition(Array.drop(chunks, Option.isSome(toc) ? 1 : 0), (chunk) => (chunk.tag === 'icnV' ? Result.succeed(chunk) : Result.fail(chunk)));
-        const icns = yield* Schema.decodeUnknownEffect(Icns)({ entries: icons.map(({ tag, payload }) => ({ type: tag, png: payload.slice() })) }).pipe(Effect.mapError(IconographyError.of({ _tag: 'Unsupported', detail: 'unsupported icns chunk' }, subject)));
+        const entries = yield* Effect.forEach(icons, ({ tag, payload }) => Option.match(decodeType(tag), { onNone: IconographyError.of({ _tag: 'Unsupported', format: 'icns', variant: tag }, subject), onSome: (type) => Effect.succeed({ type, png: payload.slice() }) }));
+        const icns = yield* Array.match(entries, { onEmpty: IconographyError.of({ _tag: 'Malformed', format: 'icns' }, subject), onNonEmpty: (decoded) => Effect.succeed(Icns.make({ entries: decoded })) });
         yield* Effect.when(
-            IconographyError.of({ _tag: 'Unreadable', detail: 'invalid icns table of contents' }, subject)(),
+            IconographyError.of({ _tag: 'Malformed', format: 'icns' }, subject)(),
             Effect.succeed(
                 versions.length > 1 ||
                     versions.some(({ payload }) => payload.byteLength !== 4) ||
@@ -73,7 +77,7 @@ class Icns extends Schema.Class<Icns, { readonly brand: unique symbol }>('Icns')
             Effect.flatMap(({ entries }) =>
                 Effect.try({
                     try: () => new Uint8Array(IcnsFile.encode([{ tag: 'TOC ', payload: TocEntries.encode(entries.map(({ type, png }) => ({ tag: type, payloadSize: png.byteLength }))) }, ...entries.map(({ type, png }) => ({ tag: type, payload: png }))])),
-                    catch: IconographyError.of({ _tag: 'Unsupported', detail: 'icns exceeds its 32-bit lengths' }, subject),
+                    catch: IconographyError.range('icns', subject),
                 }),
             ),
         );
@@ -84,7 +88,7 @@ class Icns extends Schema.Class<Icns, { readonly brand: unique symbol }>('Icns')
 
 const verified = (icns: Icns, subject: string) =>
     Array.findFirst(icns.entries, ({ type }, index) => icns.entries.findIndex((other) => other.type === type) !== index).pipe(
-        Option.map(({ type }) => IconographyError.of({ _tag: 'Unsupported', detail: `duplicate icns ${type}` }, subject)()),
+        Option.map(({ type }) => IconographyError.of({ _tag: 'Conflict', key: type }, subject)()),
         Effect.transposeOption,
         Effect.andThen(
             Effect.forEach(
@@ -93,7 +97,7 @@ const verified = (icns: Icns, subject: string) =>
                     readPng(png, subject).pipe(
                         Effect.filterOrFail(
                             ({ width, height }) => width === sizes[type] && height === sizes[type],
-                            ({ width, height }) => IconographyError.of({ _tag: 'Unsupported', detail: `icns ${type} entry ${width}x${height} is not ${sizes[type]}px` }, subject)(),
+                            ({ width, height }) => IconographyError.of({ _tag: 'Bounds', ...(width === sizes[type] ? { quantity: 'height', received: height } : { quantity: 'width', received: width }), minimum: sizes[type], maximum: sizes[type] }, `${subject} ${type}`)(),
                         ),
                     ),
                 { concurrency: 'unbounded', discard: true },

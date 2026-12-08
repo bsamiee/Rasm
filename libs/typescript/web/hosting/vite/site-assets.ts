@@ -1,5 +1,6 @@
 import { Buffer } from 'node:buffer';
 import { parse, posix, resolve } from 'node:path';
+import { MasterFile } from '@rasm/iconography/source/file';
 import { Array, Cause, Duration, Effect, Equal, Exit, FileSystem, Function, Layer, Match, Number, Option, Order, Predicate, Record, Result, Schema, String, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
 import type { Declaration, MediaCondition, MediaQuery, Rule, StyleSheet, TokenOrValue } from 'lightningcss';
@@ -164,13 +165,12 @@ const services = Layer.unwrap(Effect.tryPromise({ try: () => import('@effect/pla
 const siteAssets = (options: SiteAssetsOptions): Plugin => {
     const { icon, manifest } = options;
     const iconFile = parse(icon);
-    const master = new RegExp(`^${RegExp.escape(iconFile.name)}(?:-\\d+)?\\.svg$`, 'u');
     const state: { config?: ResolvedConfig; hex?: Effect.Success<ReturnType<typeof resolveThemeColors>>['hex']; watched: ReadonlySet<string>; watcher?: ViteDevServer['watcher'] } = { watched: new Set() };
     const watch = (files: readonly string[]) => {
         state.watched = state.watched.union(new Set(files));
         state.watcher?.add(files);
     };
-    const isMaster = (root: string, file: string) => posix.dirname(file) === normalizePath(resolve(root, iconFile.dir)) && master.test(posix.basename(file));
+    const isMaster = (root: string, file: string) => posix.dirname(file) === normalizePath(resolve(root, iconFile.dir)) && Option.exists(Schema.decodeUnknownOption(MasterFile.Name)(posix.basename(file)), ({ stem }) => stem === iconFile.name);
     const [built, invalidate] = Effect.runSync(
         Effect.gen(function* () {
             const config = yield* Effect.fromNullishOr(state.config);
@@ -182,9 +182,9 @@ const siteAssets = (options: SiteAssetsOptions): Plugin => {
                     Effect.tryPromise({
                         try: () =>
                             Promise.all([
-                                import('@rasm/iconography/icon'),
-                                import('@rasm/iconography/renderer'),
-                                import('@rasm/iconography/theme'),
+                                import('@rasm/iconography/source/icon'),
+                                import('@rasm/iconography/rendition/renderer'),
+                                import('@rasm/iconography/rendition/theme'),
                                 import('@vite-pwa/assets-generator/api/instructions'),
                                 import('@vite-pwa/assets-generator/api/generate-manifest-icons-entry'),
                                 import('@vite-pwa/assets-generator/presets/minimal-2023'),

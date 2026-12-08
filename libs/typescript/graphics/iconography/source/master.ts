@@ -1,10 +1,10 @@
 import { Box } from '@rasm/vector/box';
-import { type CssNode, findAll, generate, parse, walk } from 'css-tree/dist/csstree.esm';
 import { Array, Effect, FileSystem, Function, Match, Option, Order, Predicate, pipe, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
 import { Xml } from 'effect/encoding';
 import { _collections, type CustomPlugin, optimize, type PluginConfig } from 'svgo/browser';
 import { IconographyError } from '#/errors';
+import { type CssNode, findAll, generate, parse, walk } from '#css-tree';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -47,8 +47,8 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
             Stream.pipeThroughChannel(Xml.decodeString({ namespaces: 'strict' })),
             Stream.pipeThroughChannel(Xml.elements(['{http://www.w3.org/2000/svg}svg'])),
             Stream.runCollect,
-            Effect.mapBoth({ onSuccess: Array.head, onFailure: IconographyError.of({ _tag: 'Unreadable', detail: 'malformed svg' }, subject) }),
-            Effect.flatMap(Effect.fromOption(IconographyError.of({ _tag: 'Unreadable', detail: 'missing svg root element' }, subject))),
+            Effect.mapBoth({ onSuccess: Array.head, onFailure: IconographyError.of({ _tag: 'Malformed', format: 'svg' }, subject) }),
+            Effect.flatMap(Effect.fromOption(IconographyError.of({ _tag: 'Malformed', format: 'svg' }, subject))),
         );
 
     static readonly descendants = (root: Xml.Element): readonly Xml.Element[] => [root, ...root.children.flatMap((child) => (Predicate.isString(child) ? [] : Master.descendants(child)))];
@@ -56,13 +56,13 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
     static readonly parse = Effect.fn('Master.parse')(function* (input: string | Uint8Array, { sourcePath = Option.none() }: Partial<Pick<Master, 'sourcePath'>> = {}) {
         const digestService = yield* Digest.Digest;
         const subject = Master.subject({ sourcePath });
-        const decoded = yield* Effect.try({ try: () => (Predicate.isString(input) ? input.replace(/^\uFEFF/u, '') : DECODER.decode(input)), catch: IconographyError.of({ _tag: 'Unreadable', detail: 'invalid utf-8' }, subject) });
+        const decoded = yield* Effect.try({ try: () => (Predicate.isString(input) ? input.replace(/^\uFEFF/u, '') : DECODER.decode(input)), catch: IconographyError.of({ _tag: 'Malformed', format: 'svg' }, subject) });
         const root = yield* Master.parseSvgRoot(decoded, subject);
         const explicitViewBox = yield* Xml.attribute(root, '', 'viewBox').pipe(
             Option.map((raw) =>
                 Schema.decodeEffect(Box.ViewBox)(raw).pipe(
                     Effect.filterOrFail((box) => !box.isEmpty),
-                    Effect.mapError(IconographyError.of({ _tag: 'Unreadable', detail: 'invalid viewBox' }, subject)),
+                    Effect.mapError(IconographyError.of({ _tag: 'Attribute', name: 'viewBox', value: raw }, subject)),
                 ),
             ),
             Effect.transposeOption,
@@ -75,7 +75,7 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
             Match.when({ viewBox: Match.defined, height: Match.number }, ({ viewBox, height }) => ({ size: { width: (height * viewBox.width) / viewBox.height, height }, viewBox })),
             Match.when({ viewBox: Match.defined }, ({ viewBox }) => ({ size: viewBox.size, viewBox })),
             Match.option,
-            Effect.fromOption(IconographyError.of({ _tag: 'Unreadable', detail: 'missing positive dimensions' }, subject)),
+            Effect.fromOption(IconographyError.of({ _tag: 'Attribute', name: 'viewBox' }, subject)),
         );
         const nodes = Master.descendants(root);
         const classes = pipe(
@@ -198,17 +198,17 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const runTransform = (master: Master, plugins: readonly PluginConfig[]) =>
-    Effect.try({ try: () => optimize(master.source, { multipass: true, plugins: [...plugins] }).data, catch: IconographyError.of({ _tag: 'Render', tool: 'svgo' }, Master.subject(master)) }).pipe(Effect.flatMap((transformed) => Master.parse(transformed, Struct.pick(master, ['sourcePath']))));
+    Effect.try({ try: () => optimize(master.source, { multipass: true, plugins: [...plugins] }).data, catch: IconographyError.of({ _tag: 'Optimize' }, Master.subject(master)) }).pipe(Effect.flatMap((transformed) => Master.parse(transformed, Struct.pick(master, ['sourcePath']))));
 const textOf = (element: Xml.Element): string => element.children.map((child) => (Predicate.isString(child) ? child : textOf(child))).join('');
 const parseLength = (raw: string | undefined, axis: 'width' | 'height', subject: string): Effect.Effect<number | undefined, IconographyError> =>
     Option.match(Option.fromUndefinedOr(raw), {
         onNone: () => Effect.undefined,
         onSome: (text) =>
             Option.match(decodeLength(text.trim().toLowerCase()), {
-                onNone: IconographyError.of({ _tag: 'Unreadable', detail: `invalid ${axis}` }, subject),
+                onNone: IconographyError.of({ _tag: 'Attribute', name: axis, value: text }, subject),
                 onSome: ([amount, unit]) => {
                     const pixels = unit === '%' ? amount : amount * (unit === undefined ? 1 : CSS_UNITS[unit]);
-                    return isPositive(pixels) ? Effect.succeed(unit === '%' ? undefined : pixels) : IconographyError.of({ _tag: 'Unreadable', detail: `non-positive ${axis}` }, subject)();
+                    return isPositive(pixels) ? Effect.succeed(unit === '%' ? undefined : pixels) : IconographyError.of({ _tag: 'Attribute', name: axis, value: text }, subject)();
                 },
             }),
     });

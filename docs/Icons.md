@@ -8,6 +8,7 @@ Use `assets/iconography/<host>/README.md` for each host's native icons, captures
 
 Packages keep image sources as SVG masters in `icons/` at their package root:
 - `icons/` holds one flat file per glyph, named by what it stands for or by its typed key, with no raster or copy
+- Optical sizes of a glyph sit beside it as `<name>-<px>.svg`, and `Icon` renders each target width from the master drawn for it
 - Host formats no SVG states (`.ghicon`, Blender `.dat`) sit in `icons/` as their host reads them
 - `icons/mark.svg` is a product's mark, one master for its plugin, extension, package, and site icons
 - Masters draw in `currentColor`, and class `accent` marks parts each theme fills apart
@@ -20,7 +21,7 @@ Packages keep image sources as SVG masters in `icons/` at their package root:
 Builds derive every host form from masters into build output, and no painted or raster form is tracked:
 - `resvg` rasterizes and `usvg` writes themed SVG, CLIs mise installs from `linebender/resvg` release archives
 - Build theming writes each host tone over `currentColor` and part classes as a stylesheet both CLIs read, for all hosts but Grasshopper 2
-- `@rasm/iconography` loads `Master`/`Icon`, styles `Theme`/`Frame`, renders via `Renderer` (`resvg-napi`), and writes `Ico`, `Icns`, `Sprite`
+- `@rasm/iconography` loads `Master`/`Icon`, styles `Theme`/`Frame`, renders via `Renderer` (`resvg-napi`), and writes `Raster`, `Ico`, `Icns`, `SpriteSheet`
 - Tones come from host libraries (`UxpManifest.hosts` in `@rasm/uxp/manifest`, `Rasm.Rhino.props`), web themes, or product `config.brand`
 - `@rasm/web-hosting/vite/site-assets` rasterizes web favicons, touch icons, and PWA icons through `@vite-pwa/assets-generator`
 - `svg_to_ico` renders a themed SVG through resvg into one PNG frame per ICO size, from a release archive on Windows and its crate on Linux and macOS

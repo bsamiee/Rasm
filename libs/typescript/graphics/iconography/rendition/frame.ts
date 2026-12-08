@@ -1,20 +1,18 @@
 import { Color } from '@rasm/color/color';
 import { Box } from '@rasm/vector/box';
 import { Effect, Option, Schema } from 'effect';
-import type { Master } from '#/master';
+import type { Master } from '#/source/master';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Pixels = Schema.Int.check(Schema.isGreaterThan(0));
-const Padding = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
+const Padding = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThan(1 / 2));
 const Framed = { width: Pixels, background: Schema.optionalKey(Color.FromInput) };
 const FrameUnion = Schema.Union([
     Schema.TaggedStruct('Intrinsic', {}),
     Schema.TaggedStruct('PixelGrid', Framed),
-    Schema.TaggedStruct('OpticalPad', { ...Framed, padding: Padding }).check(Schema.makeFilter(({ width, padding }) => 2 * padding < width || `padding ${padding} leaves no inner width inside ${width}`)),
-    Schema.TaggedStruct('Contain', { ...Framed, height: Pixels, padding: Padding.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0)), Schema.withConstructorDefault(Effect.succeed(0))) }).check(
-        Schema.makeFilter(({ width, height, padding }) => 2 * padding < Math.min(width, height) || `padding ${padding} leaves no inner area inside ${width}x${height}`),
-    ),
+    Schema.TaggedStruct('OpticalPad', { ...Framed, padding: Padding }),
+    Schema.TaggedStruct('Contain', { ...Framed, height: Pixels, padding: Padding.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0)), Schema.withConstructorDefault(Effect.succeed(0))) }),
 ]).pipe(Schema.toTaggedUnion('_tag'));
 
 type Frame = typeof FrameUnion.Type;
@@ -22,7 +20,7 @@ type Frame = typeof FrameUnion.Type;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const targetWidth = (frame: Frame): Option.Option<number> =>
-    FrameUnion.match(frame, { Intrinsic: () => Option.none(), PixelGrid: ({ width }) => Option.some(width), OpticalPad: ({ width, padding }) => Option.some(width - 2 * padding), Contain: ({ width, height, padding }) => Option.some(Math.min(width, height) - 2 * padding) });
+    FrameUnion.match(frame, { Intrinsic: () => Option.none(), PixelGrid: ({ width }) => Option.some(width), OpticalPad: ({ width, padding }) => Option.some(width * (1 - 2 * padding)), Contain: ({ width, height, padding }) => Option.some(Math.min(width, height) * (1 - 2 * padding)) });
 
 const square = (master: Master, size: number): Frame => (master.size.width === master.size.height ? FrameUnion.cases.PixelGrid.make({ width: size }) : FrameUnion.cases.Contain.make({ width: size, height: size }));
 
@@ -39,10 +37,11 @@ const viewport = (frame: Frame, canvas: Box | Box['size'], inkBounds: Option.Opt
                 Option.filter((rect) => Math.max(rect.width, rect.height) > 0),
                 Option.getOrElse(() => box),
             );
-            return { viewBox: Box.centered(bounds, (Math.max(bounds.width, bounds.height) * width) / (width - 2 * padding)), size: { width, height: width } };
+            return { viewBox: Box.centered(bounds, Math.max(bounds.width, bounds.height) / (1 - 2 * padding)), size: { width, height: width } };
         },
         Contain: ({ width, height, padding }) => {
-            const scale = Math.min((width - 2 * padding) / box.width, (height - 2 * padding) / box.height);
+            const inset = 2 * padding * Math.min(width, height);
+            const scale = Math.min((width - inset) / box.width, (height - inset) / box.height);
             return { viewBox: Box.centered(box, width / scale, height / scale), size: { width, height } };
         },
     });

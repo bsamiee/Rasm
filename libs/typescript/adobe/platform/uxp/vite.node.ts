@@ -79,10 +79,10 @@ const uxpConfig = ({ link, mark = fileURLToPath(import.meta.resolve('#/icons/mar
                     return Effect.gen({ self: this }, function* () {
                         const tools = yield* Effect.all(
                             {
-                                frame: Effect.tryPromise({ try: () => import('@rasm/iconography/frame'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @rasm/iconography/frame') }),
-                                master: Effect.tryPromise({ try: () => import('@rasm/iconography/master'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @rasm/iconography/master') }),
-                                renderer: Effect.tryPromise({ try: () => import('@rasm/iconography/renderer'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @rasm/iconography/renderer') }),
-                                theme: Effect.tryPromise({ try: () => import('@rasm/iconography/theme'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @rasm/iconography/theme') }),
+                                frame: Effect.tryPromise({ try: () => import('@rasm/iconography/rendition/frame'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @rasm/iconography/rendition/frame') }),
+                                master: Effect.tryPromise({ try: () => import('@rasm/iconography/source/master'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @rasm/iconography/source/master') }),
+                                renderer: Effect.tryPromise({ try: () => import('@rasm/iconography/rendition/renderer'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @rasm/iconography/rendition/renderer') }),
+                                theme: Effect.tryPromise({ try: () => import('@rasm/iconography/rendition/theme'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @rasm/iconography/rendition/theme') }),
                                 jsonc: Effect.tryPromise({ try: () => import('jsonc-parser'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load jsonc-parser') }),
                                 node: Effect.tryPromise({ try: () => import('@effect/platform-node/NodeServices'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @effect/platform-node/NodeServices') }),
                             },

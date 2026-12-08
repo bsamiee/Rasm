@@ -10,10 +10,11 @@ import { optimize, type PluginConfig } from 'svgo/browser';
 import { Icns } from '#/containers/icns';
 import { Ico } from '#/containers/ico';
 import { IconographyError } from '#/errors';
-import { Frame } from '#/frame';
-import { Icon } from '#/icon';
-import { Master } from '#/master';
-import { Theme } from '#/theme';
+import { Frame } from '#/rendition/frame';
+import { Raster } from '#/rendition/raster';
+import { Theme } from '#/rendition/theme';
+import { Icon } from '#/source/icon';
+import { Master } from '#/source/master';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -44,7 +45,7 @@ const INTRINSIC = Frame.cases.Intrinsic.make({});
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const decodeDpi = Schema.decodeOption(Schema.Finite.check(Schema.isGreaterThan(0)));
+const Dpi = Schema.Finite.check(Schema.isGreaterThan(0));
 const decodePar = Schema.decodeUnknownOption(Transform.PreserveAspectRatio);
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -53,7 +54,7 @@ const makeRenderer = Effect.fnUntraced(function* (config?: RendererConfig) {
     const defaultFonts = yield* config !== undefined && config.fontdb === undefined && (config.systemFonts === true || [config.fontFiles, config.fontDirs, config.fontData].some((list) => (list?.length ?? 0) > 0))
         ? Effect.gen(function* () {
               const db = yield* Effect.acquireDisposable(Effect.sync(() => new fontdb.Database()));
-              const fail = IconographyError.of({ _tag: 'Render', tool: 'resvg' }, 'fontdb');
+              const fail = IconographyError.of({ _tag: 'Render' }, 'fontdb');
               yield* Effect.when(Effect.tryPromise({ try: (signal) => db.loadSystemFontsAsync(signal), catch: fail }), Effect.succeed(config.systemFonts === true));
               yield* Effect.forEach(config.fontDirs ?? [], (dir) => Effect.tryPromise({ try: (signal) => db.loadFontsDirAsync(dir, signal), catch: fail }), { concurrency: 1 });
               yield* Effect.forEach(config.fontFiles ?? [], (file) => Effect.try({ try: () => db.loadFontFile(file), catch: fail }));
@@ -72,7 +73,7 @@ const makeRenderer = Effect.fnUntraced(function* (config?: RendererConfig) {
     const withFonts = (options?: RenderOptions): RenderOptions => ({ ...options, fontdb: options?.fontdb ?? defaultFonts });
     const png = Effect.fn('Renderer.png')(function* (source: Master | Icon, options?: RenderOptions) {
         const { pixmap, subject } = yield* renderPixmap(source, withFonts(options));
-        const buffer = yield* Effect.tryPromise({ try: (signal) => pixmap.encodePngAsync(signal), catch: IconographyError.of({ _tag: 'Render', tool: 'resvg' }, subject) });
+        const buffer = yield* Effect.tryPromise({ try: (signal) => pixmap.encodePngAsync(signal), catch: IconographyError.of({ _tag: 'Render' }, subject) });
         return new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
     }, Effect.scoped);
     return {
@@ -85,7 +86,7 @@ const makeRenderer = Effect.fnUntraced(function* (config?: RendererConfig) {
             const passthrough = optimizeFlag ? optimizeSvg(master.source, subject, false) : Effect.succeed(master.source);
             const render = Effect.gen(function* () {
                 const tree = yield* acquireTree(master, { ...withFonts(options), dpi: undefined });
-                const svg = yield* Effect.tryPromise({ try: (signal) => tree.toStringAsync(undefined, signal), catch: IconographyError.of({ _tag: 'Render', tool: 'resvg' }, subject) });
+                const svg = yield* Effect.tryPromise({ try: (signal) => tree.toStringAsync(undefined, signal), catch: IconographyError.of({ _tag: 'Render' }, subject) });
                 const framed = frame._tag === 'Intrinsic' ? svg : yield* rewriteSvg(svg, subject, { viewport: Frame.viewport(frame, readTreeSize(tree), frame._tag === 'OpticalPad' ? readInkBounds(tree) : Option.none()) });
                 return optimizeFlag ? yield* optimizeSvg(framed, subject, false) : framed;
             });
@@ -99,38 +100,52 @@ const makeRenderer = Effect.fnUntraced(function* (config?: RendererConfig) {
             return options?.optimize === true ? yield* optimizeSvg(rewritten, subject, true) : rewritten;
         }),
         png,
-        pixels: Effect.fn('Renderer.pixels')(function* (source: Master | Icon, options?: RenderOptions & { readonly channels?: 'rgba' | 'argb' }) {
+        pixels: Effect.fn('Renderer.pixels')(function* (source: Master | Icon, { order, ...options }: RenderOptions & { readonly order?: typeof Raster.Encoded.order } = {}) {
             const { pixmap } = yield* renderPixmap(source, withFonts(options));
             const size = { width: pixmap.width(), height: pixmap.height() };
             const raw = pixmap.takeDemultiplied();
-            const data = new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
-            const channels = options?.channels ?? 'rgba';
-            return { ...size, channels, data: channels === 'argb' ? data.map((_, index) => data[index - (index % 4) + ((index + 3) % 4)] ?? 0) : data } as const;
+            const raster = Raster.fromImageData({ ...size, data: new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength) });
+            return order === undefined ? raster : raster.reorder(yield* Schema.decodeEffect(Raster.fields.order)(order));
         }, Effect.scoped),
-        ico: Effect.fn('Renderer.ico')(function* (source: Master | Icon, { sizes = [16, 32, 48], frame = (size) => Frame.square(Icon.resolve(source, size), size), ...options }: Omit<RenderOptions, 'frame'> & { readonly sizes?: Array.NonEmptyReadonlyArray<number>; readonly frame?: (size: number) => Frame } = {}) {
+        ico: Effect.fn('Renderer.ico')(function* (source: Master | Icon, { sizes, frame = (size) => Frame.square(Icon.resolve(source, size), size), ...options }: Omit<RenderOptions, 'frame'> & { readonly sizes: Array.NonEmptyReadonlyArray<number>; readonly frame?: (size: number) => Frame }) {
             const subject = Master.subject(Icon.resolve(source));
-            const pngs = yield* Effect.forEach(Array.dedupe(sizes), (size) => Effect.try({ try: () => frame(size), catch: IconographyError.of({ _tag: 'Unsupported', detail: `invalid ico frame for ${size}px` }, subject) }).pipe(Effect.flatMap((built) => png(source, { ...options, frame: built }))), {
-                concurrency: 'unbounded',
-            });
+            const pngs = yield* Effect.forEach(
+                Array.dedupe(sizes),
+                (size) =>
+                    Effect.flatMap(
+                        Effect.sync(() => frame(size)),
+                        (built) => png(source, { ...options, frame: built }),
+                    ),
+                {
+                    concurrency: 'unbounded',
+                },
+            );
             return yield* Ico.encode(pngs, subject);
         }),
         icns: Effect.fn('Renderer.icns')(function* (
             source: Master | Icon,
             {
-                types = ['icp4', 'ic11', 'icp5', 'ic12', 'ic07', 'ic13', 'ic08', 'ic14', 'ic09', 'ic10'],
+                types,
                 frame = (size) => Frame.square(Icon.resolve(source, size), size),
                 ...options
-            }: Omit<RenderOptions, 'frame'> & { readonly types?: Array.NonEmptyReadonlyArray<Icns['entries'][number]['type']>; readonly frame?: (size: number) => Frame } = {},
+            }: Omit<RenderOptions, 'frame'> & { readonly types: Array.NonEmptyReadonlyArray<Icns['entries'][number]['type']>; readonly frame?: (size: number) => Frame },
         ) {
             const subject = Master.subject(Icon.resolve(source));
-            const bySize = yield* Cache.make({ capacity: types.length, lookup: (size: number) => Effect.try({ try: () => frame(size), catch: IconographyError.of({ _tag: 'Unsupported', detail: `invalid icns frame for ${size}px` }, subject) }).pipe(Effect.flatMap((built) => png(source, { ...options, frame: built }))) });
+            const bySize = yield* Cache.make({
+                capacity: types.length,
+                lookup: (size: number) =>
+                    Effect.flatMap(
+                        Effect.sync(() => frame(size)),
+                        (built) => png(source, { ...options, frame: built }),
+                    ),
+            });
             const entries = yield* Effect.forEach(Array.dedupe(types), (type) => Cache.get(bySize, Icns.sizes[type]).pipe(Effect.map((data) => ({ type, png: data }))), { concurrency: 'unbounded' });
             return yield* Icns.make({ entries }).encode(subject);
         }),
     } as const;
 });
 
-class Renderer extends Context.Service<Renderer>()('@rasm/iconography/renderer.node/Renderer', { make: makeRenderer() }) {
+class Renderer extends Context.Service<Renderer>()('@rasm/iconography/rendition/renderer.node/Renderer', { make: makeRenderer() }) {
     static readonly layer = Layer.effect(Renderer, Renderer.make);
     static readonly layerWith = (config: RendererConfig) => Layer.effect(Renderer, makeRenderer(config));
 }
@@ -154,7 +169,7 @@ const acquireTree = Effect.fnUntraced(function* (master: Master, options: Render
         ...(defaultSize === undefined ? {} : { defaultSize }),
         ...(options.fontdb === undefined ? {} : { fontdb: options.fontdb }),
     };
-    return yield* Effect.acquireDisposable(Effect.tryPromise({ try: (signal) => usvg.Tree.fromStrAsync(master.source, treeOptions, signal), catch: IconographyError.of({ _tag: 'Render', tool: 'resvg' }, Master.subject(master)) }));
+    return yield* Effect.acquireDisposable(Effect.tryPromise({ try: (signal) => usvg.Tree.fromStrAsync(master.source, treeOptions, signal), catch: IconographyError.of({ _tag: 'Render' }, Master.subject(master)) }));
 });
 
 const readTreeSize = (tree: usvg.Tree): Box['size'] => {
@@ -168,12 +183,12 @@ const readInkBounds = (tree: usvg.Tree): Option.Option<Box> => {
 };
 const renderPixmap = Effect.fnUntraced(function* (source: Master | Icon, options?: RenderOptions) {
     const { frame, master, subject } = selectMaster(source, options?.frame);
-    const dpi = options?.dpi === undefined ? undefined : yield* Effect.fromOption(decodeDpi(options.dpi), IconographyError.of({ _tag: 'Unsupported', detail: `dpi ${options.dpi} is not positive` }, subject));
+    const dpi = options?.dpi === undefined ? undefined : yield* Schema.decodeEffect(Dpi)(options.dpi);
     const tree = yield* acquireTree(master, { ...options, dpi });
     const vp = Frame.viewport(frame, readTreeSize(tree), frame._tag === 'OpticalPad' ? readInkBounds(tree) : Option.none());
     const width = Math.max(1, Math.round(vp.size.width));
     const height = Math.max(1, Math.round(vp.size.height));
-    const pixmap = yield* Effect.acquireDisposable(Effect.try({ try: () => new tiny_skia.Pixmap(width, height), catch: IconographyError.of({ _tag: 'Render', tool: 'resvg' }, subject) }));
+    const pixmap = yield* Effect.acquireDisposable(Effect.try({ try: () => new tiny_skia.Pixmap(width, height), catch: IconographyError.of({ _tag: 'Render' }, subject) }));
     vp.background.pipe(
         Option.map((bg) => ({ srgb: bg.toGamut({ space: spaces.sRGB }), alpha: Math.round((bg.alpha ?? 1) * 255) })),
         Option.filter(({ alpha }) => alpha > 0),
@@ -188,14 +203,14 @@ const renderPixmap = Effect.fnUntraced(function* (source: Master | Icon, options
     );
     const transform = Transform.viewport(vp.viewBox, { width, height }, 'none');
     using skiaTransform = tiny_skia.Transform.fromRow(transform.a, transform.b, transform.c, transform.d, transform.e, transform.f);
-    yield* Effect.tryPromise({ try: (signal) => resvg.renderAsync(tree, skiaTransform, pixmap, signal), catch: IconographyError.of({ _tag: 'Render', tool: 'resvg' }, subject) });
+    yield* Effect.tryPromise({ try: (signal) => resvg.renderAsync(tree, skiaTransform, pixmap, signal), catch: IconographyError.of({ _tag: 'Render' }, subject) });
     return { pixmap, subject } as const;
 });
 
 const optimizeSvg = (svg: string, subject: string, preserveStyles: boolean) =>
     Effect.try({
         try: () => optimize(svg, { multipass: true, plugins: [{ name: 'preset-default', params: { overrides: { inlineStyles: false, ...(preserveStyles ? { minifyStyles: false } : {}) } } }, 'removeScripts'] satisfies PluginConfig[] }).data,
-        catch: IconographyError.of({ _tag: 'Render', tool: 'svgo' }, subject),
+        catch: IconographyError.of({ _tag: 'Optimize' }, subject),
     });
 
 const rewriteSvg = (svg: string, subject: string, { viewport, css }: { readonly viewport?: Viewport; readonly css?: string }) =>
@@ -231,7 +246,7 @@ const rewriteSvg = (svg: string, subject: string, { viewport, css }: { readonly 
                 Option.toArray,
             );
             const styleNodes: readonly Xml.Element[] = css === undefined ? [] : [{ name: `${prefix}style`, attributes: {}, children: [css] }];
-            return Stream.fromIterable(Xml.toEvents({ name: root.name, attributes, children: [...backgroundNodes, ...root.children, ...styleNodes] })).pipe(Stream.pipeThroughChannel(Xml.encodeString()), Stream.mkString, Effect.mapError(IconographyError.of({ _tag: 'Unreadable', detail: 'malformed svg' }, subject)));
+            return Stream.fromIterable(Xml.toEvents({ name: root.name, attributes, children: [...backgroundNodes, ...root.children, ...styleNodes] })).pipe(Stream.pipeThroughChannel(Xml.encodeString()), Stream.mkString, Effect.orDie);
         }),
     );
 

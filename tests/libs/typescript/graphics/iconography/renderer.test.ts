@@ -1,9 +1,9 @@
 import { assert, describe, it, layer } from '@effect/vitest';
 import { Color } from '@rasm/color/color';
-import { Frame } from '@rasm/iconography/frame';
-import { Master } from '@rasm/iconography/master';
-import { Renderer } from '@rasm/iconography/renderer';
-import { Theme } from '@rasm/iconography/theme';
+import { Frame } from '@rasm/iconography/rendition/frame';
+import { Renderer } from '@rasm/iconography/rendition/renderer';
+import { Theme } from '@rasm/iconography/rendition/theme';
+import { Master } from '@rasm/iconography/source/master';
 import { Box } from '@rasm/vector/box';
 import { spaces } from 'colorjs.io/fn';
 import { Effect, Layer, Option, Schema } from 'effect';
@@ -44,10 +44,10 @@ describe('Theme & Frame', () => {
 
             const canvas = Box.make({ x: -10, y: -10, width: 20, height: 20 });
             const grid = Frame.viewport(Frame.cases.PixelGrid.make({ width: 48 }), canvas);
-            const optical = Frame.viewport(Frame.cases.OpticalPad.make({ width: 32, padding: 4 }), canvas, Option.some(Box.make({ x: -5, y: 0, width: 10, height: 0 })));
-            const emptyOptical = Frame.viewport(Frame.cases.OpticalPad.make({ width: 32, padding: 4 }), canvas, Option.none());
+            const optical = Frame.viewport(Frame.cases.OpticalPad.make({ width: 32, padding: 1 / 8 }), canvas, Option.some(Box.make({ x: -5, y: 0, width: 10, height: 0 })));
+            const emptyOptical = Frame.viewport(Frame.cases.OpticalPad.make({ width: 32, padding: 1 / 8 }), canvas, Option.none());
             const tallDown = Frame.viewport(Frame.cases.PixelGrid.make({ width: 16 }), { width: 24, height: 48 });
-            const invalidPad = yield* Effect.exit(Schema.decodeEffect(Frame)({ _tag: 'OpticalPad', width: 16, padding: 8 }));
+            const invalidPad = yield* Effect.exit(Schema.decodeEffect(Frame)({ _tag: 'OpticalPad', width: 16, padding: 1 / 2 }));
             assert.deepStrictEqual(grid, { viewBox: Box.make({ x: -12, y: -12, width: 24, height: 24 }), size: { width: 48, height: 48 }, background: Option.none() });
             assert.deepStrictEqual(optical.viewBox, Box.make({ x: -20 / 3, y: -20 / 3, width: 40 / 3, height: 40 / 3 }));
             assert.deepStrictEqual(emptyOptical.viewBox, Box.make({ x: -40 / 3, y: -40 / 3, width: 80 / 3, height: 80 / 3 }));
@@ -87,13 +87,13 @@ layer(Layer.merge(Renderer.layer, Digest.layerWebCrypto), { excludeTestServices:
 
             const white = Color.of(spaces.sRGB, [1, 1, 1]);
             const transparent = Color.of(spaces.sRGB, [1, 1, 1], 0);
-            const padded = readPng(yield* renderer.png(outline, { theme: blackTheme, frame: Frame.cases.OpticalPad.make({ width: 32, padding: 4, background: white }) }));
+            const padded = readPng(yield* renderer.png(outline, { theme: blackTheme, frame: Frame.cases.OpticalPad.make({ width: 32, padding: 1 / 8, background: white }) }));
             assert.deepStrictEqual([padded.width, padded.height, ...padded.at(0, 0)], [32, 32, 0xff, 0xff, 0xff, 0xff]);
 
             const [withBg, withZeroBg, emptyPng] = yield* Effect.all([
                 renderer.adaptiveSvg(outline, { light: blackTheme, dark: blackTheme }, { frame: Frame.cases.Contain.make({ width: 32, height: 32, background: white }) }),
                 renderer.adaptiveSvg(outline, { light: blackTheme, dark: blackTheme }, { frame: Frame.cases.Contain.make({ width: 32, height: 32, background: transparent }) }),
-                renderer.png(empty, { frame: Frame.cases.OpticalPad.make({ width: 24, padding: 2 }) }),
+                renderer.png(empty, { frame: Frame.cases.OpticalPad.make({ width: 24, padding: 1 / 12 }) }),
             ]);
             assert.strictEqual(withBg.match(/<rect\b/gu)?.length, 2);
             assert.strictEqual(withZeroBg.match(/<rect\b/gu)?.length, 1);
@@ -102,13 +102,13 @@ layer(Layer.merge(Renderer.layer, Digest.layerWebCrypto), { excludeTestServices:
             const [png96, png300, themed300, badDpi] = yield* Effect.all([renderer.png(physical, { dpi: 96 }), renderer.png(physical, { dpi: 300 }), renderer.png(physical, { theme: lightTheme, dpi: 300 }), Effect.flip(renderer.png(physical, { dpi: 0 }))]);
             assert.strictEqual(readPng(png300).width > readPng(png96).width * 2, true);
             assert.deepStrictEqual([readPng(themed300).width, readPng(themed300).height], [readPng(png300).width, readPng(png300).height]);
-            assert.strictEqual(badDpi.reason._tag, 'Unsupported');
+            assert.strictEqual(badDpi._tag, 'SchemaError');
 
             const [vector, adaptive, rgba, argb] = yield* Effect.all([
                 renderer.svg(parMaster, { theme: lightTheme, optimize: true }),
-                renderer.adaptiveSvg(parMaster, { light: lightTheme, dark: darkTheme }, { frame: Frame.cases.OpticalPad.make({ width: 32, padding: 4 }), optimize: true }),
+                renderer.adaptiveSvg(parMaster, { light: lightTheme, dark: darkTheme }, { frame: Frame.cases.OpticalPad.make({ width: 32, padding: 1 / 8 }), optimize: true }),
                 renderer.pixels(parMaster, { theme: lightTheme, frame: Frame.cases.Contain.make({ width: 8, height: 8 }) }),
-                renderer.pixels(parMaster, { theme: lightTheme, frame: Frame.cases.Contain.make({ width: 8, height: 8 }), channels: 'argb' }),
+                renderer.pixels(parMaster, { theme: lightTheme, frame: Frame.cases.Contain.make({ width: 8, height: 8 }), order: 'argb' }),
             ]);
             assert.strictEqual(vector.includes('<svg') && !vector.includes('<image'), true);
             assert.strictEqual(adaptive.includes('@media (prefers-color-scheme: dark)') && !adaptive.includes('preserveAspectRatio'), true);

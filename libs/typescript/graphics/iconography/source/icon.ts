@@ -1,11 +1,11 @@
 import { Array, Effect, FileSystem, Option, Order, Path, Record, Result, Schema, Struct } from 'effect';
 import { IconographyError } from '#/errors';
-import { Master } from '#/master';
+import { MasterFile } from '#/source/file';
+import { Master } from '#/source/master';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const CANONICAL = Order.Struct({ size: Order.Struct({ width: Order.Number, height: Order.Number }), digest: Order.String });
-const MASTER_FILE = /^(?<stem>.+?)(?:-\d+)?\.svg$/u;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -22,10 +22,7 @@ class Icon extends Schema.Class<Icon, { readonly brand: unique symbol }>('Icon')
 
     static readonly files = Effect.fn('Icon.files')(function* (directory: string) {
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-        const named = Array.filterMap(yield* fs.readDirectory(directory), (file) => {
-            const stem = MASTER_FILE.exec(file)?.groups?.['stem'];
-            return stem === undefined ? Result.failVoid : Result.succeed({ stem, filePath: path.join(directory, file) });
-        });
+        const named = Array.filterMap(yield* fs.readDirectory(directory), (file) => Result.map(Schema.decodeUnknownResult(MasterFile.Name)(file), ({ stem }) => ({ stem, filePath: path.join(directory, file) })));
         const regular = yield* Effect.filter(
             named,
             ({ filePath }) =>
@@ -39,7 +36,7 @@ class Icon extends Schema.Class<Icon, { readonly brand: unique symbol }>('Icon')
     });
 
     static readonly fromDirectory = Effect.fn('Icon.fromDirectory')(function* (directory: string, stem: string) {
-        const files = yield* Effect.fromOption(Record.get(yield* Icon.files(directory), stem), IconographyError.of({ _tag: 'Unreadable', detail: `no ${stem} svg master` }, directory));
+        const files = yield* Effect.fromOption(Record.get(yield* Icon.files(directory), stem), IconographyError.of({ _tag: 'Missing', names: [stem] }, directory));
         return yield* Icon.fromFiles(...files);
     });
 

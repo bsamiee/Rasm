@@ -1,0 +1,26 @@
+import { Option, Schema, SchemaTransformation } from 'effect';
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const Size = Schema.Int.check(Schema.isGreaterThan(0));
+
+class MasterFile extends Schema.Class<MasterFile, { readonly brand: unique symbol }>('MasterFile')({
+    stem: Schema.NonEmptyString,
+    size: Schema.Option(Size),
+}) {
+    // --- [SCHEMAS]
+
+    static readonly Name = Schema.Union([Schema.TemplateLiteralParser([Schema.NonEmptyString, '-', Size, '.svg']), Schema.TemplateLiteralParser([Schema.NonEmptyString, '.svg'])]).pipe(
+        Schema.decodeTo(
+            MasterFile,
+            SchemaTransformation.transform({
+                decode: (parts) => (parts.length === 4 ? { stem: parts[0], size: Option.some(parts[2]) } : { stem: parts[0], size: Option.none() }),
+                encode: ({ stem, size }) => Option.match(size, { onNone: () => [stem, '.svg'] as const, onSome: (px) => [stem, '-', px, '.svg'] as const }),
+            }),
+        ),
+    );
+}
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { MasterFile };
