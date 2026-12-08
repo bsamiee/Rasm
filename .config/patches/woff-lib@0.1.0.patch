@@ -1,0 +1,228 @@
+diff --git a/dist/encode.cjs b/dist/encode.cjs
+index 9316a31..6d657a9 100644
+--- a/dist/encode.cjs
++++ b/dist/encode.cjs
+@@ -549,13 +549,13 @@ function transformGlyf(font, glyphInfo) {
+ 				flagStream[flagLen++] = onCurveBit | absDy >> 7 & 14 | ySign;
+ 				glyphStream[glyphLen++] = absDy;
+ 			} else if (dy === 0 && absDx < 1280) {
+-				flagStream[flagLen++] = onCurveBit | 10 | absDx >> 7 & 14 | xSign;
++				flagStream[flagLen++] = onCurveBit + 10 + (absDx >> 7 & 14) + xSign;
+ 				glyphStream[glyphLen++] = absDx;
+ 			} else if (absDx < 65 && absDy < 65) {
+-				flagStream[flagLen++] = onCurveBit | 20 | absDx - 1 & 48 | (absDy - 1 & 48) >> 2 | xySign;
++				flagStream[flagLen++] = onCurveBit + 20 + (absDx - 1 & 48) + ((absDy - 1 & 48) >> 2) + xySign;
+ 				glyphStream[glyphLen++] = (absDx - 1 & 15) << 4 | absDy - 1 & 15;
+ 			} else if (absDx < 769 && absDy < 769) {
+-				flagStream[flagLen++] = onCurveBit | 84 | (absDx - 1 >> 8) * 12 | absDy - 1 >> 6 & 12 | xySign;
++				flagStream[flagLen++] = onCurveBit + 84 + (absDx - 1 >> 8) * 12 + (absDy - 1 >> 6 & 12) + xySign;
+ 				glyphStream[glyphLen++] = absDx - 1;
+ 				glyphStream[glyphLen++] = absDy - 1;
+ 			} else if (absDx < 4096 && absDy < 4096) {
+@@ -781,7 +781,7 @@ function woff2Encode(data, options) {
+ 		tableDirectorySize += sizeBase128(info.origLength);
+ 		if ((info.tag === 0x676c7966 || info.tag === 0x6c6f6361) && info.transformVersion === 0 || info.tag === 0x686d7478 && info.transformVersion === 1) tableDirectorySize += sizeBase128(info.transformLength);
+ 	}
+-	const totalSize = 48 + tableDirectorySize + compressed.byteLength;
++	const totalSize = 48 + tableDirectorySize + compressed.byteLength + 3 & -4;
+ 	const output = new WriteBuffer(totalSize);
+ 	output.writeU32(WOFF2_SIGNATURE);
+ 	output.writeU32(font.flavor);
+@@ -811,6 +811,7 @@ function woff2Encode(data, options) {
+ 		if ((info.tag === 0x676c7966 || info.tag === 0x6c6f6361) && info.transformVersion === 0 || info.tag === 0x686d7478 && info.transformVersion === 1) output.writeBase128(info.transformLength);
+ 	}
+ 	output.writeBytes(compressed);
++	output.writeBytes(new Uint8Array(totalSize - output.offset));
+ 	return output.getBytes();
+ }
+ exports.woff2Encode = woff2Encode;
+diff --git a/dist/encode.js b/dist/encode.js
+index 4047a00..e07b926 100644
+--- a/dist/encode.js
++++ b/dist/encode.js
+@@ -553,13 +553,13 @@ function transformGlyf(font, glyphInfo) {
+ 				flagStream[flagLen++] = onCurveBit | absDy >> 7 & 14 | ySign;
+ 				glyphStream[glyphLen++] = absDy;
+ 			} else if (dy === 0 && absDx < 1280) {
+-				flagStream[flagLen++] = onCurveBit | 10 | absDx >> 7 & 14 | xSign;
++				flagStream[flagLen++] = onCurveBit + 10 + (absDx >> 7 & 14) + xSign;
+ 				glyphStream[glyphLen++] = absDx;
+ 			} else if (absDx < 65 && absDy < 65) {
+-				flagStream[flagLen++] = onCurveBit | 20 | absDx - 1 & 48 | (absDy - 1 & 48) >> 2 | xySign;
++				flagStream[flagLen++] = onCurveBit + 20 + (absDx - 1 & 48) + ((absDy - 1 & 48) >> 2) + xySign;
+ 				glyphStream[glyphLen++] = (absDx - 1 & 15) << 4 | absDy - 1 & 15;
+ 			} else if (absDx < 769 && absDy < 769) {
+-				flagStream[flagLen++] = onCurveBit | 84 | (absDx - 1 >> 8) * 12 | absDy - 1 >> 6 & 12 | xySign;
++				flagStream[flagLen++] = onCurveBit + 84 + (absDx - 1 >> 8) * 12 + (absDy - 1 >> 6 & 12) + xySign;
+ 				glyphStream[glyphLen++] = absDx - 1;
+ 				glyphStream[glyphLen++] = absDy - 1;
+ 			} else if (absDx < 4096 && absDy < 4096) {
+@@ -785,7 +785,7 @@ function woff2Encode(data, options) {
+ 		tableDirectorySize += sizeBase128(info.origLength);
+ 		if ((info.tag === 0x676c7966 || info.tag === 0x6c6f6361) && info.transformVersion === 0 || info.tag === 0x686d7478 && info.transformVersion === 1) tableDirectorySize += sizeBase128(info.transformLength);
+ 	}
+-	const totalSize = 48 + tableDirectorySize + compressed.byteLength;
++	const totalSize = 48 + tableDirectorySize + compressed.byteLength + 3 & -4;
+ 	const output = new WriteBuffer(totalSize);
+ 	output.writeU32(WOFF2_SIGNATURE);
+ 	output.writeU32(font.flavor);
+@@ -815,6 +815,7 @@ function woff2Encode(data, options) {
+ 		if ((info.tag === 0x676c7966 || info.tag === 0x6c6f6361) && info.transformVersion === 0 || info.tag === 0x686d7478 && info.transformVersion === 1) output.writeBase128(info.transformLength);
+ 	}
+ 	output.writeBytes(compressed);
++	output.writeBytes(new Uint8Array(totalSize - output.offset));
+ 	return output.getBytes();
+ }
+ export { woff2Encode, woffEncode };
+diff --git a/dist/index.cjs b/dist/index.cjs
+index 7b15734..ec6a7c0 100644
+--- a/dist/index.cjs
++++ b/dist/index.cjs
+@@ -1476,13 +1476,13 @@ function transformGlyf(font, glyphInfo) {
+ 				flagStream[flagLen++] = onCurveBit | absDy >> 7 & 14 | ySign;
+ 				glyphStream[glyphLen++] = absDy;
+ 			} else if (dy === 0 && absDx < 1280) {
+-				flagStream[flagLen++] = onCurveBit | 10 | absDx >> 7 & 14 | xSign;
++				flagStream[flagLen++] = onCurveBit + 10 + (absDx >> 7 & 14) + xSign;
+ 				glyphStream[glyphLen++] = absDx;
+ 			} else if (absDx < 65 && absDy < 65) {
+-				flagStream[flagLen++] = onCurveBit | 20 | absDx - 1 & 48 | (absDy - 1 & 48) >> 2 | xySign;
++				flagStream[flagLen++] = onCurveBit + 20 + (absDx - 1 & 48) + ((absDy - 1 & 48) >> 2) + xySign;
+ 				glyphStream[glyphLen++] = (absDx - 1 & 15) << 4 | absDy - 1 & 15;
+ 			} else if (absDx < 769 && absDy < 769) {
+-				flagStream[flagLen++] = onCurveBit | 84 | (absDx - 1 >> 8) * 12 | absDy - 1 >> 6 & 12 | xySign;
++				flagStream[flagLen++] = onCurveBit + 84 + (absDx - 1 >> 8) * 12 + (absDy - 1 >> 6 & 12) + xySign;
+ 				glyphStream[glyphLen++] = absDx - 1;
+ 				glyphStream[glyphLen++] = absDy - 1;
+ 			} else if (absDx < 4096 && absDy < 4096) {
+@@ -1700,7 +1700,7 @@ function woff2Encode(data, options) {
+ 		tableDirectorySize += sizeBase128(info.origLength);
+ 		if ((info.tag === 0x676c7966 || info.tag === 0x6c6f6361) && info.transformVersion === 0 || info.tag === 0x686d7478 && info.transformVersion === 1) tableDirectorySize += sizeBase128(info.transformLength);
+ 	}
+-	const totalSize = 48 + tableDirectorySize + compressed.byteLength;
++	const totalSize = 48 + tableDirectorySize + compressed.byteLength + 3 & -4;
+ 	const output = new WriteBuffer(totalSize);
+ 	output.writeU32(WOFF2_SIGNATURE);
+ 	output.writeU32(font.flavor);
+@@ -1730,6 +1730,7 @@ function woff2Encode(data, options) {
+ 		if ((info.tag === 0x676c7966 || info.tag === 0x6c6f6361) && info.transformVersion === 0 || info.tag === 0x686d7478 && info.transformVersion === 1) output.writeBase128(info.transformLength);
+ 	}
+ 	output.writeBytes(compressed);
++	output.writeBytes(new Uint8Array(totalSize - output.offset));
+ 	return output.getBytes();
+ }
+ exports.woff2Decode = woff2Decode;
+diff --git a/dist/index.js b/dist/index.js
+index a805c2b..fc6c12d 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -1480,13 +1480,13 @@ function transformGlyf(font, glyphInfo) {
+ 				flagStream[flagLen++] = onCurveBit | absDy >> 7 & 14 | ySign;
+ 				glyphStream[glyphLen++] = absDy;
+ 			} else if (dy === 0 && absDx < 1280) {
+-				flagStream[flagLen++] = onCurveBit | 10 | absDx >> 7 & 14 | xSign;
++				flagStream[flagLen++] = onCurveBit + 10 + (absDx >> 7 & 14) + xSign;
+ 				glyphStream[glyphLen++] = absDx;
+ 			} else if (absDx < 65 && absDy < 65) {
+-				flagStream[flagLen++] = onCurveBit | 20 | absDx - 1 & 48 | (absDy - 1 & 48) >> 2 | xySign;
++				flagStream[flagLen++] = onCurveBit + 20 + (absDx - 1 & 48) + ((absDy - 1 & 48) >> 2) + xySign;
+ 				glyphStream[glyphLen++] = (absDx - 1 & 15) << 4 | absDy - 1 & 15;
+ 			} else if (absDx < 769 && absDy < 769) {
+-				flagStream[flagLen++] = onCurveBit | 84 | (absDx - 1 >> 8) * 12 | absDy - 1 >> 6 & 12 | xySign;
++				flagStream[flagLen++] = onCurveBit + 84 + (absDx - 1 >> 8) * 12 + (absDy - 1 >> 6 & 12) + xySign;
+ 				glyphStream[glyphLen++] = absDx - 1;
+ 				glyphStream[glyphLen++] = absDy - 1;
+ 			} else if (absDx < 4096 && absDy < 4096) {
+@@ -1704,7 +1704,7 @@ function woff2Encode(data, options) {
+ 		tableDirectorySize += sizeBase128(info.origLength);
+ 		if ((info.tag === 0x676c7966 || info.tag === 0x6c6f6361) && info.transformVersion === 0 || info.tag === 0x686d7478 && info.transformVersion === 1) tableDirectorySize += sizeBase128(info.transformLength);
+ 	}
+-	const totalSize = 48 + tableDirectorySize + compressed.byteLength;
++	const totalSize = 48 + tableDirectorySize + compressed.byteLength + 3 & -4;
+ 	const output = new WriteBuffer(totalSize);
+ 	output.writeU32(WOFF2_SIGNATURE);
+ 	output.writeU32(font.flavor);
+@@ -1734,6 +1734,7 @@ function woff2Encode(data, options) {
+ 		if ((info.tag === 0x676c7966 || info.tag === 0x6c6f6361) && info.transformVersion === 0 || info.tag === 0x686d7478 && info.transformVersion === 1) output.writeBase128(info.transformLength);
+ 	}
+ 	output.writeBytes(compressed);
++	output.writeBytes(new Uint8Array(totalSize - output.offset));
+ 	return output.getBytes();
+ }
+ export { woff2Decode, woff2Encode, woffDecode, woffEncode };
+diff --git a/dist/woff2-encode.cjs b/dist/woff2-encode.cjs
+index ddfdcd8..f19fd0f 100644
+--- a/dist/woff2-encode.cjs
++++ b/dist/woff2-encode.cjs
+@@ -432,13 +432,13 @@ function transformGlyf(font, glyphInfo) {
+ 				flagStream[flagLen++] = onCurveBit | absDy >> 7 & 14 | ySign;
+ 				glyphStream[glyphLen++] = absDy;
+ 			} else if (dy === 0 && absDx < 1280) {
+-				flagStream[flagLen++] = onCurveBit | 10 | absDx >> 7 & 14 | xSign;
++				flagStream[flagLen++] = onCurveBit + 10 + (absDx >> 7 & 14) + xSign;
+ 				glyphStream[glyphLen++] = absDx;
+ 			} else if (absDx < 65 && absDy < 65) {
+-				flagStream[flagLen++] = onCurveBit | 20 | absDx - 1 & 48 | (absDy - 1 & 48) >> 2 | xySign;
++				flagStream[flagLen++] = onCurveBit + 20 + (absDx - 1 & 48) + ((absDy - 1 & 48) >> 2) + xySign;
+ 				glyphStream[glyphLen++] = (absDx - 1 & 15) << 4 | absDy - 1 & 15;
+ 			} else if (absDx < 769 && absDy < 769) {
+-				flagStream[flagLen++] = onCurveBit | 84 | (absDx - 1 >> 8) * 12 | absDy - 1 >> 6 & 12 | xySign;
++				flagStream[flagLen++] = onCurveBit + 84 + (absDx - 1 >> 8) * 12 + (absDy - 1 >> 6 & 12) + xySign;
+ 				glyphStream[glyphLen++] = absDx - 1;
+ 				glyphStream[glyphLen++] = absDy - 1;
+ 			} else if (absDx < 4096 && absDy < 4096) {
+@@ -664,7 +664,7 @@ function woff2Encode(data, options) {
+ 		tableDirectorySize += sizeBase128(info.origLength);
+ 		if ((info.tag === 0x676c7966 || info.tag === 0x6c6f6361) && info.transformVersion === 0 || info.tag === 0x686d7478 && info.transformVersion === 1) tableDirectorySize += sizeBase128(info.transformLength);
+ 	}
+-	const totalSize = 48 + tableDirectorySize + compressed.byteLength;
++	const totalSize = 48 + tableDirectorySize + compressed.byteLength + 3 & -4;
+ 	const output = new WriteBuffer(totalSize);
+ 	output.writeU32(WOFF2_SIGNATURE);
+ 	output.writeU32(font.flavor);
+@@ -694,6 +694,7 @@ function woff2Encode(data, options) {
+ 		if ((info.tag === 0x676c7966 || info.tag === 0x6c6f6361) && info.transformVersion === 0 || info.tag === 0x686d7478 && info.transformVersion === 1) output.writeBase128(info.transformLength);
+ 	}
+ 	output.writeBytes(compressed);
++	output.writeBytes(new Uint8Array(totalSize - output.offset));
+ 	return output.getBytes();
+ }
+ exports.woff2Encode = woff2Encode;
+diff --git a/dist/woff2-encode.js b/dist/woff2-encode.js
+index 44abe93..36ffcf0 100644
+--- a/dist/woff2-encode.js
++++ b/dist/woff2-encode.js
+@@ -431,13 +431,13 @@ function transformGlyf(font, glyphInfo) {
+ 				flagStream[flagLen++] = onCurveBit | absDy >> 7 & 14 | ySign;
+ 				glyphStream[glyphLen++] = absDy;
+ 			} else if (dy === 0 && absDx < 1280) {
+-				flagStream[flagLen++] = onCurveBit | 10 | absDx >> 7 & 14 | xSign;
++				flagStream[flagLen++] = onCurveBit + 10 + (absDx >> 7 & 14) + xSign;
+ 				glyphStream[glyphLen++] = absDx;
+ 			} else if (absDx < 65 && absDy < 65) {
+-				flagStream[flagLen++] = onCurveBit | 20 | absDx - 1 & 48 | (absDy - 1 & 48) >> 2 | xySign;
++				flagStream[flagLen++] = onCurveBit + 20 + (absDx - 1 & 48) + ((absDy - 1 & 48) >> 2) + xySign;
+ 				glyphStream[glyphLen++] = (absDx - 1 & 15) << 4 | absDy - 1 & 15;
+ 			} else if (absDx < 769 && absDy < 769) {
+-				flagStream[flagLen++] = onCurveBit | 84 | (absDx - 1 >> 8) * 12 | absDy - 1 >> 6 & 12 | xySign;
++				flagStream[flagLen++] = onCurveBit + 84 + (absDx - 1 >> 8) * 12 + (absDy - 1 >> 6 & 12) + xySign;
+ 				glyphStream[glyphLen++] = absDx - 1;
+ 				glyphStream[glyphLen++] = absDy - 1;
+ 			} else if (absDx < 4096 && absDy < 4096) {
+@@ -663,7 +663,7 @@ function woff2Encode(data, options) {
+ 		tableDirectorySize += sizeBase128(info.origLength);
+ 		if ((info.tag === 0x676c7966 || info.tag === 0x6c6f6361) && info.transformVersion === 0 || info.tag === 0x686d7478 && info.transformVersion === 1) tableDirectorySize += sizeBase128(info.transformLength);
+ 	}
+-	const totalSize = 48 + tableDirectorySize + compressed.byteLength;
++	const totalSize = 48 + tableDirectorySize + compressed.byteLength + 3 & -4;
+ 	const output = new WriteBuffer(totalSize);
+ 	output.writeU32(WOFF2_SIGNATURE);
+ 	output.writeU32(font.flavor);
+@@ -693,6 +693,7 @@ function woff2Encode(data, options) {
+ 		if ((info.tag === 0x676c7966 || info.tag === 0x6c6f6361) && info.transformVersion === 0 || info.tag === 0x686d7478 && info.transformVersion === 1) output.writeBase128(info.transformLength);
+ 	}
+ 	output.writeBytes(compressed);
++	output.writeBytes(new Uint8Array(totalSize - output.offset));
+ 	return output.getBytes();
+ }
+ export { woff2Encode };

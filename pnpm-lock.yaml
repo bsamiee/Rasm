@@ -803,6 +803,7 @@ patchedDependencies:
   paper@1.0.0-rc.1: f5dfa69fa388a969aa847540f0c0b6eff798dd556ecfecf2ef29485a5bfc4570
   ppu-paddle-ocr@6.9.0: d9ec2b6af9c14e3d639199c14ac68fdc494c0d8fa4535b02d3ccb7b469c27106
   spectral.js@3.0.0: efbe6c73772ba6bbbe05bcbc572b8ee8f86f6492aeb559f94a37d014792bf800
+  woff-lib@0.1.0: cfcce5dcec714765b7d4e56bc8b634e7e45035dd459fb4c1292509a4e0513025
 
 importers:
 
@@ -1941,7 +1942,7 @@ importers:
         version: 1.6.0
       woff-lib:
         specifier: 'catalog:'
-        version: 0.1.0
+        version: 0.1.0(patch_hash=cfcce5dcec714765b7d4e56bc8b634e7e45035dd459fb4c1292509a4e0513025)
     devDependencies:
       effect:
         specifier: 'catalog:'
@@ -20216,7 +20217,7 @@ snapshots:
 
   why-is-node-running@3.2.1: {}
 
-  woff-lib@0.1.0:
+  woff-lib@0.1.0(patch_hash=cfcce5dcec714765b7d4e56bc8b634e7e45035dd459fb4c1292509a4e0513025):
     dependencies:
       brotli-lib: 0.1.1
 
