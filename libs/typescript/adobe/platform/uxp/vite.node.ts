@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { TextDecoder, TextDecoderStream, TextEncoder, TextEncoderStream } from '@exodus/bytes/encoding-lite.js';
 import { checks } from '@rasm/vite/checks';
-import { Array, Cause, Effect, FileSystem, Layer, Path, Record, Result, Schema, String, Struct } from 'effect';
+import { Array, Cause, Effect, FileSystem, Formatter, Layer, Path, Record, Result, Schema, String, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
 import { Url } from 'effect/http';
 import type { JSONPath } from 'jsonc-parser';
@@ -80,6 +80,7 @@ const uxpConfig = ({ link, mark = fileURLToPath(import.meta.resolve('#/icons/mar
                         const tools = yield* Effect.all(
                             {
                                 frame: Effect.tryPromise({ try: () => import('@rasm/iconography/rendition/frame'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @rasm/iconography/rendition/frame') }),
+                                grid: Effect.tryPromise({ try: () => import('@rasm/iconography/source/grid'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @rasm/iconography/source/grid') }),
                                 icon: Effect.tryPromise({ try: () => import('@rasm/iconography/source/icon'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @rasm/iconography/source/icon') }),
                                 renderer: Effect.tryPromise({ try: () => import('@rasm/iconography/rendition/renderer.node'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @rasm/iconography/rendition/renderer.node') }),
                                 theme: Effect.tryPromise({ try: () => import('@rasm/iconography/rendition/theme'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @rasm/iconography/rendition/theme') }),
@@ -110,17 +111,32 @@ const uxpConfig = ({ link, mark = fileURLToPath(import.meta.resolve('#/icons/mar
                             icons.forEach(({ drawing }) => {
                                 this.addWatchFile(drawing);
                             });
-                            const [renderer, themes] = yield* Effect.all([
+                            const [renderer, themes, grids, drawn] = yield* Effect.all([
                                 tools.renderer.Renderer,
                                 Effect.forEach(Record.toEntries(TONES), ([tone, theme]) => Effect.map(Schema.decodeEffect(tools.theme.Theme)({ color: UxpManifest.fill(host.app, Array.headNonEmpty(theme)) }), (resolved) => ({ tone, theme: resolved }))),
+                                Effect.orDie(Effect.all(Record.map(UxpManifest.grid, (stated) => Schema.decodeEffect(tools.grid.Grid)(stated)))),
+                                Effect.forEach(icons, (stated) => Effect.map(tools.icon.Icon.fromFiles(stated.drawing), (icon) => ({ ...stated, icon })), { concurrency: 'unbounded' }),
                             ]);
+                            const flagged = yield* Effect.filterMapEffect(
+                                drawn,
+                                ({ species, drawing, icon }) =>
+                                    Effect.map(renderer.ink(icon), (ink) =>
+                                        Array.match(grids[species].audit(ink), {
+                                            onEmpty: () => Result.failVoid,
+                                            onNonEmpty: (findings) => Result.succeed({ drawing, species, findings }),
+                                        }),
+                                    ),
+                                { concurrency: 'unbounded' },
+                            );
+                            yield* Effect.when(new Cause.UnknownError(flagged, flagged.map(({ drawing, species, findings }) => `${drawing} breaks the ${species} grid: ${Formatter.format(findings)}`).join('\n')), Effect.succeed(Array.isArrayNonEmpty(flagged)));
                             const files = yield* Effect.forEach(
-                                icons,
-                                Effect.fnUntraced(function* ({ species, stem, drawing }) {
-                                    const icon = yield* tools.icon.Icon.fromFiles(drawing);
-                                    const variants = themes.flatMap(({ tone, theme }) => SCALES.map((factor) => ({ fileName: `icons/${stem}-${tone}@${factor}x.png`, theme, width: UxpManifest.iconSizes[species] * factor })));
-                                    return yield* Effect.forEach(variants, ({ fileName, theme, width }) => Effect.map(renderer.png(icon, { theme, frame: tools.frame.Frame.cases.PixelGrid.make({ width }) }), (png) => ({ fileName, source: png })), { concurrency: 'unbounded' });
-                                }),
+                                drawn,
+                                ({ species, stem, icon }) =>
+                                    Effect.forEach(
+                                        themes.flatMap(({ tone, theme }) => SCALES.map((factor) => ({ fileName: `icons/${stem}-${tone}@${factor}x.png`, theme, width: UxpManifest.iconSizes[species] * factor }))),
+                                        ({ fileName, theme, width }) => Effect.map(renderer.png(icon, { theme, frame: tools.frame.Frame.cases.PixelGrid.make({ width }) }), (png) => ({ fileName, source: png })),
+                                        { concurrency: 'unbounded' },
+                                    ),
                                 { concurrency: 'unbounded' },
                             );
                             const edits: readonly (readonly [JSONPath, unknown])[] = [

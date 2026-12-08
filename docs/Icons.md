@@ -55,6 +55,7 @@ UXP plugins draw every icon in Spectrum 2 outline, whatever set a host's own gly
 - Glyphs are `currentColor` outlines at one 1.5-unit stroke, round caps and joins, and 1.5-unit corner rounding, with no fill, color, plate, or text
 - Stroke centerlines sit on quarter units, the subdivision Spectrum 2 states for its 1.5-pixel stroke
 - Marks draw on Spectrum 2's 20-unit canvas inside its 1-unit safe area, panel glyphs on the host's 23-unit grid around it
+- `UxpManifest.grid` holds these values per icon species, and `@rasm/uxp/vite` fails a build on any `Grid.audit` finding over a plugin or panel master
 - Plugin list icons are `pluginList` PNGs at 24 and 48 pixels of the mark, its 20-unit canvas centred at 1 and 2 pixels per unit
 - Panel icons are `toolbar` PNGs at 23 and 46 pixels from `icons/<entrypoint id>.svg` of the plugin package, and a panel without one fails its build
 - Icons paint black on light and white on dark at each host's glyph opacity, declared in `UxpManifest.hosts` of `@rasm/uxp/manifest`

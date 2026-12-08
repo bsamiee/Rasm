@@ -13,6 +13,9 @@
             "path": "../../../graphics/color"
         },
         {
+            "path": "../../../graphics/iconography"
+        },
+        {
             "path": "../object-model/tsconfig.lib.json"
         }
     ]

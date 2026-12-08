@@ -43,7 +43,7 @@ const built = Effect.fnUntraced(function* (manifest: object, main: string) {
         [
             fs.writeFileString(path.join(folder, 'manifest.json'), yield* json(manifest)),
             fs.writeFileString(path.join(folder, 'main.ts'), main),
-            fs.writeFileString(path.join(folder, 'icons', `${PANEL.id}.svg`), '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 23 23" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4.25 11.5H18.75"/></svg>'),
+            fs.writeFileString(path.join(folder, 'icons', `${PANEL.id}.svg`), '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 23 23" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.25 11.5H18.75"/></svg>'),
         ],
         { discard: true },
     );
