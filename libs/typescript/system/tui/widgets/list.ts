@@ -1,12 +1,12 @@
 import { OpenTui } from '@effect/ui-opentui';
-import type { BoxRenderable } from '@opentui/core';
 import { ColorScheme } from '@rasm/color/scheme';
 import { Format } from '@rasm/format/format';
 import { Query } from '@rasm/search/query';
-import { Array, Cause, Effect, Function, Match, Number, Option, Queue, Schema, Stream, String } from 'effect';
+import { Array, Cause, Function, Match, Number, Option, pipe, Schema, String } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
 import { Mount, UiSchema, Virtualizer } from 'effect/ui';
 import { KeyMap } from '#/keymap';
+import { Overlay } from '#/overlay';
 import { Theme } from '#/theme';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -65,24 +65,6 @@ const visible = (items: AsyncResult.AsyncResult<readonly Item[], string>, query:
         }),
     );
 
-const Viewport = Mount.makeStream('@rasm/tui/List/Viewport', {}, (node: BoxRenderable) =>
-    Stream.callback<number>((queue) => {
-        const report = () => {
-            Queue.offerUnsafe(queue, node.height);
-        };
-        return Effect.acquireRelease(
-            Effect.sync(() => {
-                report();
-                node.on('resize', report);
-            }),
-            () =>
-                Effect.sync(() => {
-                    node.off('resize', report);
-                }),
-        );
-    }),
-);
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const component = OpenTui.component({
@@ -137,7 +119,7 @@ const component = OpenTui.component({
             Scrolled: ({ start }) => $.evolve({ viewport: State.scroll($.model.viewport, { length: items.length, start }) }),
         });
     },
-    subscriptions: ({ props }) => [
+    subscriptions: ({ props, model }) => [
         props.focused !== false &&
             KeyMap.subscribe([
                 { on: 'down', message: Message.Moved({ by: 1 }) },
@@ -150,7 +132,16 @@ const component = OpenTui.component({
                 { on: 'last', message: Message.Last() },
                 { on: { chord: 'gg' }, message: Message.First() },
                 { on: { chord: 'shift+g' }, message: Message.Last() },
-                { on: 'accept', message: Message.Activated() },
+                {
+                    on: 'accept',
+                    message: Message.Activated(),
+                    desc: pipe(
+                        Array.get(visible(props.items, model.query), model.cursor),
+                        Option.filter(({ item }) => item.disabled !== true),
+                        Option.map(({ item }) => item.label),
+                        Option.getOrUndefined,
+                    ),
+                },
                 ...(props.multiple === true ? [{ on: 'toggle', message: Message.Toggled() } as const] : []),
             ]),
     ],
@@ -225,7 +216,7 @@ const component = OpenTui.component({
                 : [
                       h.box.style({ flexDirection: 'row', flexGrow: 1, flexBasis: shown.length }).children(
                           h.box
-                              .onMount(Viewport().pipe(Mount.map((rowsHeight) => Message.Resized({ height: rowsHeight }))))
+                              .onMount(Overlay.measure().pipe(Mount.map(({ height: rowsHeight }) => Message.Resized({ height: rowsHeight }))))
                               .style({ flexDirection: 'column', flexGrow: 1 })
                               .on('mousescroll', ({ scroll }) =>
                                   Option.fromUndefinedOr(scroll).pipe(

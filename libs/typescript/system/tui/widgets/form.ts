@@ -5,8 +5,9 @@ import { Array, Effect, Match, Option, Predicate, pipe, Record, Result, Schema, 
 import { AsyncResult } from 'effect/reactivity';
 import { type Component, UiSchema, Validation } from 'effect/ui';
 import { KeyMap } from '#/keymap';
+import { Overlay } from '#/overlay';
 import { Theme } from '#/theme';
-import { Dialog } from '#/widgets/dialog';
+import { Actions } from '#/widgets/actions';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -27,10 +28,6 @@ interface Column extends Struct.Lambda {
     (field: Field): Schema.Constraint;
     readonly '~lambda.out': this['~lambda.in'] extends { readonly required: string } ? Concealed<this['~lambda.in']> : Schema.OptionFromOptionalKey<Concealed<this['~lambda.in']>>;
 }
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const STEPS = { next: 1, previous: -1 } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -53,6 +50,7 @@ const make = <const F extends Record.ReadonlyRecord<string, Field>>(fields: F, o
     const record = Schema.Struct(Struct.map(fields, column));
     const validation = Validation.make<Record.ReadonlyRecord<string, unknown>, string>(fields, options);
     const stops = Array.range(0, Record.size(fields));
+    const labels = Record.collect(fields, (_, { label }) => label);
     const Event = UiSchema.TaggedEnum({ Submitted: { values: Schema.toType(record) }, Cancelled: {} });
     const validated = (form: (typeof validation.State)['Type']) =>
         validation.validate(
@@ -94,17 +92,19 @@ const make = <const F extends Record.ReadonlyRecord<string, Field>>(fields: F, o
             },
             Cancelled: ($) => $.emit(Event.Cancelled()),
         },
-        subscriptions: ({ model: { focus } }) => [
+        subscriptions: ({ model: { focus }, props: { submit } }) => [
             KeyMap.subscribe([
-                ...Record.collect(STEPS, (on, step) => ({ on, message: Message.Focused({ index: KeyMap.cycle(stops, focus, step) }) })),
-                { on: 'accept', message: focus < Array.lastNonEmpty(stops) - 1 ? Message.Focused({ index: focus + 1 }) : Message.Submitted() },
+                ...KeyMap.traverse(stops, focus, { to: (index) => Message.Focused({ index }) }),
+                Option.match(Array.get(labels, focus + 1), {
+                    onNone: () => ({ on: 'accept', message: Message.Submitted(), desc: submit }) as const,
+                    onSome: (next) => ({ on: 'accept', message: Message.Focused({ index: focus + 1 }), desc: next }) as const,
+                }),
                 { on: 'dismiss', message: Message.Cancelled() },
             ]),
         ],
         view: (h, { focus, form }) => {
             const { theme } = h.reads;
             const { ground, submit } = h.props;
-            const action = theme.row({ ground, selected: true, focused: focus === Array.lastNonEmpty(stops) });
             return h.box.style(theme.stack('column', 'item')).children(
                 pipe(
                     Record.intersection(fields, validated(form).fields, (spec, field) => ({ ...spec, field })),
@@ -143,12 +143,7 @@ const make = <const F extends Record.ReadonlyRecord<string, Field>>(fields: F, o
                             );
                     }),
                 ),
-                h.box.style({ ...theme.stack('row', 'item'), justifyContent: 'flex-end' }).children(
-                    h.box
-                        .style({ ...action.box, ...theme.inset('inset') })
-                        .on('mousedown', Message.Submitted())
-                        .children(h.text.style(action.text).children(submit)),
-                ),
+                Actions(h, { props: { labels: [submit], selected: 0, focused: focus === Array.lastNonEmpty(stops), ground }, onEmit: () => Message.Submitted() }),
             );
         },
     });
@@ -156,9 +151,19 @@ const make = <const F extends Record.ReadonlyRecord<string, Field>>(fields: F, o
 
 const Form = {
     make,
-    run: <const F extends Record.ReadonlyRecord<string, Field>>({ fields, mode, errors, submit, initial, ...frame }: Omit<Parameters<typeof Dialog.custom>[0], 'content' | 'props' | 'result' | 'settle'> & Omit<Component.Props<ReturnType<typeof make<F>>>, 'ground'> & Validation.Options & { readonly fields: F }) => {
+    run: <const F extends Record.ReadonlyRecord<string, Field>>({
+        fields,
+        mode,
+        errors,
+        submit,
+        initial,
+        title,
+        placement,
+    }: Omit<Component.Props<ReturnType<typeof make<F>>>, 'ground'> & Validation.Options & { readonly fields: F; readonly title?: string | undefined; readonly placement?: (typeof Overlay.Placement)['Type'] | undefined }) => {
         const form = make(fields, { mode, errors });
-        return Dialog.custom({ ...frame, content: form, props: ({ ground }) => ({ submit, initial, ground }), result: form.events, settle: Option.some }).pipe(Effect.map((event) => Match.valueTags(event, { Submitted: ({ values }) => Option.some(values), Cancelled: () => Option.none() })));
+        return Overlay.use((overlay) => overlay.open({ frame: { title }, placement, content: form, props: ({ ground }) => ({ submit, initial, ground }), result: form.events, settle: Option.some })).pipe(
+            Effect.map((event) => Match.valueTags(event, { Submitted: ({ values }) => Option.some(values), Cancelled: () => Option.none() })),
+        );
     },
 };
 

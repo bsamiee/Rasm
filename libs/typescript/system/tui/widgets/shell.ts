@@ -1,6 +1,6 @@
 import { OpenTui } from '@effect/ui-opentui';
 import type { ColorScheme } from '@rasm/color/scheme';
-import { Array, Option, Predicate, Record, Schema } from 'effect';
+import { Array, Option, Predicate, type Record, Schema } from 'effect';
 import { RouterStack, UiSchema, type View } from 'effect/ui';
 import { KeyMap } from '#/keymap';
 import { Overlay } from '#/overlay';
@@ -12,15 +12,13 @@ import { CommandPalette } from '#/widgets/palette';
 
 const ground = { bars: 'panel', panes: 'canvas' } as const satisfies Record.ReadonlyRecord<string, (typeof ColorScheme.Ground)['Type']>;
 
-const STEPS = { next: 1, previous: -1 } as const;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Pane = Schema.Literals(['sidebar', 'main', 'inspector']);
 
 const Side = Pane.pick(['sidebar', 'inspector']);
 
-const Event = UiSchema.TaggedEnum({ Focused: { pane: Pane }, Toggled: { pane: Side }, Executed: { id: CommandPalette.Command.fields.id } });
+const Event = UiSchema.TaggedEnum({ Focused: { pane: Pane }, Toggled: { pane: Side }, Executed: { id: KeyMap.Command.fields.id } });
 
 class Props extends Schema.Opaque<Props>()(
     Schema.Struct({
@@ -53,14 +51,7 @@ const component = OpenTui.component({ name: 'AppShell', props: Props, model: Sch
     subscriptions: ({ props }) => {
         const { order, focused } = arrange(props);
         return [
-            Predicate.isTupleOfAtLeast(order, 2) &&
-                KeyMap.subscribe(
-                    Record.collect(STEPS, (on, step) => {
-                        const pane = KeyMap.cycle(order, focused, step);
-                        return { on, message: Event.Focused({ pane }), desc: props.titles?.[pane] };
-                    }),
-                    'fallback',
-                ),
+            Predicate.isTupleOfAtLeast(order, 2) && KeyMap.subscribe(KeyMap.traverse(order, focused, { to: (pane) => Event.Focused({ pane }), desc: (pane) => props.titles?.[pane] }), 'fallback'),
             KeyMap.subscribe(
                 Side.literals.flatMap((pane) =>
                     Option.fromUndefinedOr(props.toggles?.[pane]).pipe(

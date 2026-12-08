@@ -2,8 +2,9 @@ import { OpenTui } from '@effect/ui-opentui';
 import { type BoxRenderable, CliRenderer, measureEditText, type ProgramStatus } from '@opentui/core';
 import { ColorScheme } from '@rasm/color/scheme';
 import { Format } from '@rasm/format/format';
-import { Array, Cause, Duration, Effect, Exit, Number, Option, pipe, Queue, Schema, Stream, Struct } from 'effect';
+import { Array, Cause, Duration, Effect, Exit, Number, Option, pipe, Schema, Stream, Struct } from 'effect';
 import { Component, Mount, Subscription, UiSchema } from 'effect/ui';
+import { Overlay } from '#/overlay';
 import { Theme } from '#/theme';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -54,28 +55,6 @@ const phase = ({ sample, exit }: { readonly sample: Option.Option<(typeof Sample
 };
 
 const host = (node: BoxRenderable) => Option.filter(Option.some<unknown>(node.ctx), Schema.is(Schema.instanceOf(CliRenderer)));
-
-const Measure = Mount.makeStream('@rasm/tui/Progress/Measure', {}, (node: BoxRenderable) =>
-    Stream.callback<(typeof Metrics)['Type']>((queue) => {
-        const report = () => {
-            Queue.offerUnsafe(queue, {
-                cells: node.width,
-                frame: Option.map(host(node), ({ targetFps }) => Duration.seconds(1 / targetFps)),
-                reserve: measureEditText(format.number(1, { style: 'percent' }), { widthMethod: node.ctx.widthMethod }),
-            });
-        };
-        return Effect.acquireRelease(
-            Effect.sync(() => {
-                report();
-                node.on('resize', report);
-            }),
-            () =>
-                Effect.sync(() => {
-                    node.off('resize', report);
-                }),
-        );
-    }),
-);
 
 const Report = Mount.make('@rasm/tui/Progress/Record', { args: { record: ProgramRecord, label: Schema.optional(Schema.String), sample: Schema.Option(Sample), exit: Schema.Option(Outcome) } }, (node: BoxRenderable, { record }, changes) =>
     Option.match(host(node), {
@@ -157,7 +136,19 @@ const component = OpenTui.component({
             ),
             h.box
                 .style({ flexGrow: 1, flexBasis: 0 })
-                .onMount(Measure().pipe(Mount.map((metrics) => Message.Measured({ metrics }))))
+                .onMount(
+                    Overlay.measure().pipe(
+                        Mount.map((node) =>
+                            Message.Measured({
+                                metrics: {
+                                    cells: node.width,
+                                    frame: Option.map(host(node), ({ targetFps }) => Duration.seconds(1 / targetFps)),
+                                    reserve: measureEditText(format.number(1, { style: 'percent' }), { widthMethod: node.ctx.widthMethod }),
+                                },
+                            }),
+                        ),
+                    ),
+                )
                 .children(
                     h.text
                         .style({ wrapMode: 'none' })
