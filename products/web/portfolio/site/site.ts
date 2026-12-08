@@ -177,22 +177,23 @@ const Site = Html.component({
                                 Match.exhaustive,
                             ),
                         ),
-                        WorkIndex(h, { entries: portfolio.entries, active: model.activeEntry, selections: model.selections }),
-                        WorkIndex.StickyBar(h, {
-                            entries: portfolio.entries,
-                            active: model.activeEntry,
-                            onJump: (entry) => SiteMessage.JumpedToEntry({ project: entry.id, composition: SiteNavigation.shownComposition(entry, model.selections).pipe(Option.getOrUndefined) }),
-                            children:
-                                model.preview === null
-                                    ? undefined
-                                    : h.div
-                                          .class('preview-bar')
-                                          .children(
-                                              h.span('Private preview · snapshot'),
-                                              Button(h, { onPress: SiteMessage.ContinuedEditing() }).class('button', 'button-outline').children('Continue editing'),
-                                              Button(h, { onPress: SiteMessage.ReturnedToPublished() }).class('button', 'button-ghost').children('Return to published'),
-                                          ),
-                        }),
+                        h.div.class('sticky-bar').children(
+                            model.preview === null
+                                ? undefined
+                                : h.div
+                                      .class('preview-bar')
+                                      .children(
+                                          h.span('Private preview · snapshot'),
+                                          Button(h, { onPress: SiteMessage.ContinuedEditing() }).class('button', 'button-outline').children('Continue editing'),
+                                          Button(h, { onPress: SiteMessage.ReturnedToPublished() }).class('button', 'button-ghost').children('Return to published'),
+                                      ),
+                            WorkIndex(h, {
+                                entries: portfolio.entries,
+                                active: model.activeEntry,
+                                selections: model.selections,
+                                onJump: (entry) => SiteMessage.JumpedToEntry({ project: entry.id, composition: SiteNavigation.shownComposition(entry, model.selections).pipe(Option.getOrUndefined) }),
+                            }),
+                        ),
                         h.div.class('site-content').children(
                             h.main(
                                 h.section.class('site-introduction').children(

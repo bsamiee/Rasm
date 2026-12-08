@@ -63,9 +63,9 @@ const content = {
 
 const indexes = () => {
     const title = document.querySelector('h1')?.getBoundingClientRect();
-    const shown = [...document.querySelectorAll('nav[aria-label="Work index"]')].filter((index) => index.checkVisibility());
+    const shown = [...document.querySelectorAll('nav[aria-label="Work index"] :is(.work-index, select)')].filter((control) => control.checkVisibility());
     const apart = ({ left, right, top, bottom }: DOMRect) => title === undefined || right <= title.left || left >= title.right || bottom <= title.top || top >= title.bottom;
-    return { forms: shown.map((index) => (index.querySelector('select') === null ? 'links' : 'select')), clear: shown.every((index) => apart(index.getBoundingClientRect())) };
+    return { forms: shown.map((control) => (control instanceof HTMLSelectElement ? 'select' : 'links')), clear: shown.every((control) => apart(control.getBoundingClientRect())) };
 };
 
 const cover = () => {

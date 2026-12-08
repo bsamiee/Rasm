@@ -63,7 +63,7 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 - Fragments name active project and selected composition; selection pushes history and scrolling replaces it
 - In-page project links and the phone select move focus to the chapter heading; typed fragments and traversals restore selection and scroll position
 - At page end where the tracking line cannot reach last sections, scrolling keeps current fragment while its section stays in view
-- Side index and phone select both render `Work index` navigation, and `site/theme.css` shows one per viewport width
+- `Work index` is one navigation holding the side index and the phone select, and `site/theme.css` shows one per viewport width
 - `site/chapter.ts` mounts `embla-carousel` via `Mount.makeStream`, moving it to the model's selected slide, with `kit.Toolbar` and `kit.Button`
 - `site/overview.ts` lays the contact sheet out as a `listbox` grid, arrow keys moving by tile geometry through `SpatialNavigation`
 

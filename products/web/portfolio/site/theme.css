@@ -398,16 +398,8 @@
         inset-block-start: 0;
         z-index: 30;
 
-        nav {
-            display: none;
-
-            @media (width < 850px) {
-                display: block;
-            }
-        }
-
         label {
-            display: flex;
+            display: none;
             gap: 1rem;
             align-items: center;
             justify-content: space-between;
@@ -415,6 +407,10 @@
             padding-inline: var(--page-gutter);
             background: var(--color-canvas);
             border-block-end: 1px solid var(--color-border);
+
+            @media (width < 850px) {
+                display: flex;
+            }
         }
 
         select {
