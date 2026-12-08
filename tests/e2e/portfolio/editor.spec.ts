@@ -26,6 +26,8 @@ const TWO = {
 
 const editing = (owner: Page) => owner.getByRole('dialog', { name: /Portfolio editor/u });
 
+const entries = (owner: Page) => editing(owner).getByRole('list', { name: 'Projects and studies' });
+
 const chapters = (page: Page) => page.getByRole('heading', { level: 3 });
 
 const offered = async (shown: Page) => [await shown.getByRole('link', { name: 'Owner sign-in' }).count(), await shown.getByRole('link', { name: 'Sign out' }).count(), await shown.getByRole('button', { name: 'Edit portfolio' }).count()];
@@ -70,11 +72,7 @@ blank('keeps a saved draft with the owner across a reload while visitors see no 
     await page.goto('/');
     await expect(page.getByRole('heading', { name: 'No work published yet' })).toBeVisible();
     await owner.reload();
-    await expect(
-        editing(owner)
-            .getByRole('row')
-            .getByRole('button', { name: /^Harbour Library/u }),
-    ).toBeVisible();
+    await expect(entries(owner).getByRole('button', { name: /^Harbour Library/u })).toBeVisible();
 });
 
 blank('saves an untitled entry as a draft, refuses to publish it, and moves to its title from the issue it names', async ({ page, owner }) => {
@@ -132,7 +130,7 @@ blank('serves the published site with its landmarks and no WCAG A or AA violatio
 blank('removes an entry from the published page once its removal is published', async ({ page, owner, site }) => {
     await site.publish(TWO);
     await owner.goto(EDITING);
-    await editing(owner).getByRole('row').filter({ hasText: 'Timber Joints' }).getByRole('button', { name: 'Remove entry' }).click();
+    await entries(owner).getByRole('listitem').filter({ hasText: 'Timber Joints' }).getByRole('button', { name: 'Remove entry' }).click();
     await owner.getByRole('alertdialog').getByRole('button', { name: 'Remove entry' }).click();
     await editing(owner).getByRole('button', { name: 'Publish', exact: true }).click();
     await expect(editing(owner).getByText('Draft saved and published')).toBeVisible();

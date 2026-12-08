@@ -98,7 +98,7 @@ const docked = () => {
 
 const sequenced = () => {
     const editor = document.querySelector('.editor');
-    (editor?.querySelector('.entry-editor') === null ? [...editor.querySelectorAll<HTMLElement>('[role="row"] button')].find(({ firstChild }) => firstChild?.textContent === 'Harbour Library') : undefined)?.click();
+    (editor?.querySelector('.entry-editor') === null ? [...editor.querySelectorAll<HTMLElement>('[role="list"][aria-label="Projects and studies"] button')].find(({ firstChild }) => firstChild?.textContent === 'Harbour Library') : undefined)?.click();
     const [list, composing, toggle] = [editor?.querySelector('.sequence-layout > div'), editor?.querySelector('.composition-editor'), editor?.querySelector('[aria-label="Choose composition"]')];
     return list === null || list === undefined || composing === null || composing === undefined || toggle === null || toggle === undefined
         ? null
@@ -210,15 +210,15 @@ const drawn = {
                 width: DESKTOP,
                 read: () => {
                     const carousel = document.querySelector('[aria-label="Harbour Library compositions"]');
-                    const viewport = carousel?.querySelector('fieldset')?.parentElement?.parentElement;
+                    const viewport = carousel?.querySelector('[data-carousel-viewport]');
                     viewport?.scrollIntoView({ block: 'center', behavior: 'instant' });
                     const box = viewport?.getBoundingClientRect();
                     const middle = box === undefined ? null : document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
                     return box === undefined
                         ? null
                         : {
-                              within: [...(carousel?.querySelectorAll('fieldset') ?? [])].filter((slide) => slide.getBoundingClientRect().right > box.left + 1 && slide.getBoundingClientRect().left < box.right - 1).map((slide) => slide.getAttribute('aria-label')),
-                              centre: middle?.closest('fieldset')?.getAttribute('aria-label') ?? null,
+                              within: [...(carousel?.querySelectorAll('[data-carousel-slide]') ?? [])].filter((slide) => slide.getBoundingClientRect().right > box.left + 1 && slide.getBoundingClientRect().left < box.right - 1).map((slide) => slide.getAttribute('aria-label')),
+                              centre: middle?.closest('[data-carousel-slide]')?.getAttribute('aria-label') ?? null,
                               spill: document.documentElement.scrollWidth - document.documentElement.clientWidth,
                           };
                 },
@@ -226,22 +226,21 @@ const drawn = {
                 gecko: true,
             },
             {
-                shows: 'shows the second composition alone once Next composition is pressed, the rest clipped inside the page width',
+                shows: 'shows the second composition alone once Next slide is pressed, the rest clipped inside the page width',
                 width: DESKTOP,
                 read: () => {
                     const carousel = document.querySelector('[aria-label="Harbour Library compositions"]');
-                    const viewport = carousel?.querySelector('fieldset')?.parentElement?.parentElement;
-                    const selected = () => carousel?.querySelector('fieldset:not([inert])')?.getAttribute('aria-label') ?? null;
+                    const viewport = carousel?.querySelector('[data-carousel-viewport]');
                     viewport?.scrollIntoView({ block: 'center', behavior: 'instant' });
-                    (selected() === '1 of 10' ? carousel?.querySelector<HTMLElement>('[aria-label="Next composition"]') : null)?.click();
+                    (carousel?.querySelector('[aria-label="Previous slide"]')?.getAttribute('aria-disabled') === 'true' ? carousel.querySelector<HTMLElement>('[aria-label="Next slide"]') : null)?.click();
                     const box = viewport?.getBoundingClientRect();
                     const middle = box === undefined ? null : document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
                     return box === undefined
                         ? null
                         : {
-                              selected: selected(),
-                              within: [...(carousel?.querySelectorAll('fieldset') ?? [])].filter((slide) => slide.getBoundingClientRect().right > box.left + 1 && slide.getBoundingClientRect().left < box.right - 1).map((slide) => slide.getAttribute('aria-label')),
-                              centre: middle?.closest('fieldset')?.getAttribute('aria-label') ?? null,
+                              selected: carousel?.querySelector('[data-carousel-slide]:not([inert])')?.getAttribute('aria-label') ?? null,
+                              within: [...(carousel?.querySelectorAll('[data-carousel-slide]') ?? [])].filter((slide) => slide.getBoundingClientRect().right > box.left + 1 && slide.getBoundingClientRect().left < box.right - 1).map((slide) => slide.getAttribute('aria-label')),
+                              centre: middle?.closest('[data-carousel-slide]')?.getAttribute('aria-label') ?? null,
                               spill: document.documentElement.scrollWidth - document.documentElement.clientWidth,
                           };
                 },
@@ -259,7 +258,7 @@ const drawn = {
                     const list = modal?.querySelector('[role="listbox"]');
                     list?.scrollTo({ top: list.scrollHeight, behavior: 'instant' });
                     const last = [...(list?.querySelectorAll('[role="option"]') ?? [])].at(-1);
-                    const close = [...(modal?.querySelectorAll(':scope > button') ?? [])].find(({ textContent }) => textContent === 'Close')?.getBoundingClientRect();
+                    const close = [...(modal?.querySelectorAll('button') ?? [])].find(({ textContent }) => textContent === 'Close')?.getBoundingClientRect();
                     const reached = close === undefined ? null : document.elementFromPoint(close.left + close.width / 2, close.top + close.height / 2);
                     return list === null || list === undefined || close === undefined
                         ? null
@@ -358,11 +357,15 @@ const drawn = {
                 gecko: true,
             },
             {
-                shows: 'opens Move as a menu in front of the editor with one item per entry and focus inside',
+                shows: 'opens Add to entry as a menu in front of the editor with one item per entry and focus inside',
                 width: DESKTOP,
                 read: () => {
+                    const editor = document.querySelector('.editor');
+                    const tab = [...(editor?.querySelectorAll<HTMLElement>('[role="tab"]') ?? [])].find(({ textContent }) => textContent === 'Files');
+                    (tab?.getAttribute('aria-selected') === 'false' ? tab : undefined)?.click();
+                    (editor?.querySelector('.library-detail') === null ? editor.querySelector<HTMLElement>('.library-file-button') : null)?.click();
                     const menu = document.querySelector('[role="menu"]');
-                    (menu === null ? document.querySelector<HTMLElement>('.editor [aria-label="Move Harbour Library"]') : null)?.click();
+                    (menu === null ? [...(editor?.querySelectorAll<HTMLElement>('.library-detail button') ?? [])].find(({ textContent }) => textContent === 'Add to entry') : undefined)?.click();
                     const items = [...(menu?.querySelectorAll('[role="menuitem"]') ?? [])];
                     const second = items.at(1)?.getBoundingClientRect();
                     return menu === null || second === undefined
@@ -381,7 +384,8 @@ const drawn = {
                 width: DESKTOP,
                 read: () => {
                     const dialog = document.querySelector('[role="alertdialog"]');
-                    (dialog === null ? [...document.querySelectorAll<HTMLElement>('.editor [role="row"][aria-label="Harbour Library"] button')].find(({ textContent }) => textContent === 'Remove entry') : undefined)?.click();
+                    const entry = [...document.querySelectorAll('.editor [aria-label="Projects and studies"] [role="listitem"]')].find((item) => item.querySelector('.entry-open')?.firstChild?.textContent === 'Harbour Library');
+                    (dialog === null ? [...(entry?.querySelectorAll<HTMLElement>('button') ?? [])].find(({ textContent }) => textContent === 'Remove entry') : undefined)?.click();
                     const saveButton = [...document.querySelectorAll('.editor button')].find(({ textContent }) => textContent === 'Save draft');
                     const [keep, save] = [dialog?.querySelector('button'), saveButton].map((element) => element?.getBoundingClientRect());
                     const portal = dialog?.closest('[data-dialog-portal]');
@@ -403,10 +407,9 @@ const drawn = {
                     const editor = document.querySelector('.editor');
                     const tab = [...(editor?.querySelectorAll<HTMLElement>('[role="tab"]') ?? [])].find(({ textContent }) => textContent === 'Files');
                     (tab?.getAttribute('aria-selected') === 'false' ? tab : undefined)?.click();
-                    const button = editor?.querySelector<HTMLElement>('button[aria-haspopup="listbox"]');
-                    const list = document.querySelector('[role="listbox"]');
-                    (list === null ? button : null)?.click();
-                    const options = [...(list?.querySelectorAll('[role="option"]') ?? [])];
+                    const select = [...(editor?.querySelectorAll('label') ?? [])].find(({ textContent }) => textContent === 'Destination for new files')?.control;
+                    (select instanceof HTMLSelectElement && !select.matches(':open') ? select : undefined)?.showPicker();
+                    const options = select instanceof HTMLSelectElement && select.matches(':open') ? [...select.options] : [];
                     const first = options.at(0)?.getBoundingClientRect();
                     return first === undefined
                         ? null
