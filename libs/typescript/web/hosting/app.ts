@@ -1,6 +1,8 @@
 import { CacheControl } from '@rasm/http/message/cache-control';
 import { ResponsePolicy } from '@rasm/http/policy/response';
-import { Data, Duration, flow, Record, Result, Schema, String, Struct } from 'effect';
+import type { RateLimitBindingOptions } from 'cf/config';
+import { type Array, Data, Duration, flow, Predicate, Record, Result, Schema, String, Struct } from 'effect';
+import type { Entity } from 'effect/cluster';
 import { HostingError } from '#/errors';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -13,6 +15,11 @@ type Binding = Data.TaggedEnum<{
     Secret: object;
     Text: { readonly value: string };
     Json: { readonly value: Schema.MutableJson };
+    Queue: object;
+    Workflow: object;
+    DurableObject: { readonly entities: Array.NonEmptyReadonlyArray<Entity.Any> };
+    Images: object;
+    RateLimit: RateLimitBindingOptions['simple'];
 }>;
 type Declared = { readonly cache?: Partial<WebApp['cache']>; readonly responses?: WebApp['responses'] };
 
@@ -37,6 +44,7 @@ class WebApp<const E extends Record.ReadonlyRecord<string, Binding> = Record.Rea
     // --- [DESCRIPTORS]
 
     static readonly Binding = Data.taggedEnum<Binding>();
+    static readonly clustered = Predicate.or(WebApp.Binding.$is('Queue'), Predicate.or(WebApp.Binding.$is('Workflow'), WebApp.Binding.$is('DurableObject')));
     static readonly environments = {
         production: { suffix: '', protect: true },
         preview: { suffix: '-preview', protect: false },
@@ -55,6 +63,7 @@ class WebApp<const E extends Record.ReadonlyRecord<string, Binding> = Record.Rea
     });
     static readonly bundle = { environment: 'node', entry: 'index', assets: 'assets', chunks: 'chunks' } as const;
     static readonly workerAssets = { binding: 'ASSETS', variable: 'APP_ASSETS_BINDING', headers: '_headers' } as const;
+    static readonly clusterObjects = { entityNamespace: 'ClusterEntity', workflowNamespace: 'ClusterWorkflow', queueNamespace: 'ClusterDurableQueue', singletonNamespace: 'ClusterSingleton' } as const;
     static readonly probes = { liveness: '/livez', readiness: '/readyz' } as const;
     static readonly environmentVariable = 'APP_ENVIRONMENT' as const;
 

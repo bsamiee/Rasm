@@ -1,6 +1,6 @@
 import { CacheControl } from '@rasm/http/message/cache-control';
-import { type BindingDevOptions, bindings, type HyperdriveBindingOptions, type WorkerConfig } from 'cf/config';
-import { Array, Option, Predicate, Record, Result, Struct } from 'effect';
+import { type BindingDevOptions, bindings, exports, type HyperdriveBindingOptions, type WorkerConfig } from 'cf/config';
+import { Array, Function, Hash, Option, Predicate, Record, Result, Struct } from 'effect';
 import { CorePaths } from 'miniflare';
 import { WebApp } from '#/app';
 import { HostingError } from '#/errors';
@@ -11,7 +11,7 @@ const cloudflareConfig = <
     const E extends Record.ReadonlyRecord<string, WebApp['env'][string]>,
     const W extends Omit<WorkerConfig, 'name'> & {
         readonly devBindings?: {
-            readonly [K in keyof E as E[K]['_tag'] extends 'Sqlite' | 'Postgres' | 'Bucket' | 'Kv' ? K : never]?: E[K]['_tag'] extends 'Postgres' ? HyperdriveBindingOptions['dev'] : BindingDevOptions;
+            readonly [K in keyof E as E[K]['_tag'] extends 'Sqlite' | 'Postgres' | 'Bucket' | 'Kv' | 'Images' ? K : never]?: E[K]['_tag'] extends 'Postgres' ? HyperdriveBindingOptions['dev'] : BindingDevOptions;
         };
     },
 >(
@@ -46,6 +46,7 @@ const cloudflareConfig = <
                     worker: {
                         ...(Record.some(Struct.pick(app.cache, ['document', 'api']), CacheControl.isShared) && { cache: { enabled: true } }),
                         ...worker,
+                        ...(Record.some(app.env, WebApp.clustered) && { exports: { ...Record.fromIterableWith(Record.values(WebApp.clusterObjects), (exported) => [exported, exports.durableObject({ storage: 'sqlite' })]), ...worker.exports } }),
                         name,
                         ...(worker.compatibilityFlags === undefined && added.length === 0 ? {} : { compatibilityFlags: Array.dedupe([...flags, ...added]) }),
                         env: {
@@ -61,6 +62,11 @@ const cloudflareConfig = <
                                     Secret: () => bindings.secret(),
                                     Text: ({ value }) => bindings.text(value),
                                     Json: ({ value }) => bindings.json(value),
+                                    Queue: Function.constUndefined,
+                                    Workflow: Function.constUndefined,
+                                    DurableObject: Function.constUndefined,
+                                    Images: () => bindings.images(configured),
+                                    RateLimit: (simple) => bindings.rateLimit({ namespace: `${Math.abs(Hash.string(app.resourceName('production', variable)))}`, simple: Struct.pick(simple, ['limit', 'period']) }),
                                 });
                             }),
                             ...worker.env,

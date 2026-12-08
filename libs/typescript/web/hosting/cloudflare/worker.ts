@@ -1,8 +1,9 @@
+import { setInitializer } from '@effect/platform-cloudflare/CloudflareDurableObjects';
 import { layer } from '@effect/platform-cloudflare/CloudflareTracer';
 import { ATTR_FAAS_CRON, ATTR_FAAS_INVOCATION_START_TIME, ATTR_FAAS_TRIGGER, ATTR_MESSAGING_DESTINATION_NAME, ATTR_MESSAGING_MESSAGE_ID, ATTR_MESSAGING_OPERATION_TYPE, FAAS_TRIGGER_VALUE_TIMER, MESSAGING_OPERATION_TYPE_VALUE_PROCESS } from '@opentelemetry/semantic-conventions/incubating';
 import type { OtlpTelemetry } from '@rasm/telemetry/otlp';
 import { env } from 'cloudflare:workers';
-import { Clock, ConfigProvider, Context, DateTime, Deferred, Duration, Effect, Exit, Function, Layer, Option, Predicate, Record, References, Scheduler, Schema, Scope } from 'effect';
+import { ConfigProvider, Context, DateTime, Deferred, Duration, Effect, Exit, Function, Layer, Option, Predicate, Record, References, Scheduler, Schema, Scope } from 'effect';
 import { FetchHttpClient, HttpEffect, HttpMiddleware, HttpRouter, HttpServer, type HttpServerRequest, type HttpServerResponse } from 'effect/http';
 import { OtlpExporter } from 'effect/observability';
 
@@ -82,47 +83,20 @@ class Worker extends Context.Service<Worker, ExecutionContext>()('@rasm/web-host
                 return HttpEffect.toWebHandlerWith<never, Effect.Services<typeof app>, never>(yield* Deferred.await(router))(app, handlers.disableLogger === true ? HttpMiddleware.baggage : Function.flow(HttpMiddleware.logger, HttpMiddleware.baggage));
             }),
         ).pipe(Layer.provideMerge(services));
-        type Isolate = Context.Context<Layer.Success<typeof graph>>;
-        const state: { ready?: Isolate; attempt?: { readonly deadline: bigint; readonly built: Promise<Exit.Exit<Isolate, Layer.Error<typeof graph>>> } } = {};
-        const acquire: Effect.Effect<Isolate, Layer.Error<typeof graph>> = Effect.flatMap(Clock.monotonicTimeNanos, (now) => {
-            const { ready, attempt } = state;
-            if (ready !== undefined) {
-                return Effect.succeed(ready);
-            }
-            if (attempt !== undefined && attempt.deadline > now) {
-                return Effect.flatten(Effect.promise(() => attempt.built)).pipe(Effect.timeoutOrElse({ duration: Duration.nanos(attempt.deadline - now), orElse: () => acquire }));
-            }
-            const started = {
-                deadline: now + Duration.toNanosUnsafe(Duration.seconds(15)),
-                built: Effect.gen(function* () {
-                    const scope = yield* Scope.make();
-                    const context = yield* graph.pipe(
-                        Layer.provideMerge(Layer.succeedContext(SYNC).pipe(Layer.merge(ENV_CONFIG))),
-                        Layer.buildWithScope(scope),
-                        Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
-                    );
-                    state.ready ??= context;
-                    if (state.ready !== context) {
-                        yield* Scope.close(scope, Exit.void);
-                    }
-                    return state.ready;
-                }).pipe(Effect.runPromiseExitWith(SYNC)),
-            };
-            state.attempt = started;
-            return Effect.flatten(Effect.promise(() => started.built)).pipe(
-                Effect.onError(() =>
-                    Effect.sync(() => {
-                        if (state.attempt === started) {
-                            delete state.attempt;
-                        }
-                    }),
-                ),
-            );
-        });
+        const ready = setInitializer(() =>
+            Effect.gen(function* () {
+                const scope = yield* Scope.make();
+                return yield* graph.pipe(
+                    Layer.provideMerge(Layer.succeedContext(SYNC).pipe(Layer.merge(ENV_CONFIG))),
+                    Layer.buildWithScope(scope),
+                    Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
+                );
+            }).pipe(Effect.runPromiseWith(SYNC)),
+        );
         const invoke = <A, EI>(execution: ExecutionContext, effect: Effect.Effect<A, EI, Layer.Success<typeof graph> | Worker | Pending | Scope.Scope>): Promise<A> =>
             Effect.gen(function* () {
                 const pending = new Set<Promise<unknown>>();
-                const invocation = (yield* acquire).pipe(Context.add(Worker, execution), Context.add(Pending, pending));
+                const invocation = (yield* Effect.promise(() => ready(env))).pipe(Context.add(Worker, execution), Context.add(Pending, pending));
                 const scope = yield* Scope.make('parallel');
                 const exit = yield* effect.pipe(Scope.provide(scope), Effect.provideContext(invocation), Effect.exit);
                 execution.waitUntil(

@@ -1,5 +1,6 @@
-import { env } from 'cloudflare:workers';
-import { type Array, Config, Effect, Function, Layer, Option, Predicate, Redacted, Schema, Struct, UndefinedOr } from 'effect';
+import { layer } from '@effect/platform-cloudflare/CloudflareCluster';
+import { env, exports } from 'cloudflare:workers';
+import { type Array, Config, Effect, Function, Layer, Match, Option, Predicate, Record, Redacted, Schema, Struct, UndefinedOr } from 'effect';
 import { FetchHttpClient, HttpMiddleware, HttpRouter } from 'effect/http';
 import { WebApp } from '#/app';
 import { WorkersKv } from '#/cloudflare/kv';
@@ -16,7 +17,10 @@ const RuntimeBinding = {
     postgres: Schema.declare((value): value is Hyperdrive => Predicate.hasProperty(value, 'connectionString') && Predicate.isString(value.connectionString), { expected: 'Hyperdrive' }),
     kv: Schema.declare((value): value is KVNamespace => Predicate.hasProperty(value, 'getWithMetadata') && Predicate.isFunction(value.getWithMetadata), { expected: 'KVNamespace' }),
     assets: Schema.declare((value): value is Fetcher => Predicate.hasProperty(value, 'fetch') && Predicate.isFunction(value.fetch), { expected: 'Fetcher' }),
+    namespace: Schema.declare((value): value is DurableObjectNamespace => Predicate.hasProperty(value, 'getByName') && Predicate.isFunction(value.getByName), { expected: 'DurableObjectNamespace' }),
+    rateLimit: Schema.declare((value): value is RateLimit => Predicate.hasProperty(value, 'limit') && Predicate.isFunction(value.limit), { expected: 'RateLimit' }),
 } as const;
+const ClusterObjects = Schema.Struct(Struct.Record(Record.values(WebApp.clusterObjects), RuntimeBinding.namespace));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -48,7 +52,30 @@ const serve = Function.flow(
                         ).pipe(Effect.map(([environment, bucket, signing, { R2 }]) => R2.layer({ bucket, name: app.resourceName(environment, variable), signing }))),
                     postgres: (variable: string) => Effect.map(decode(RuntimeBinding.postgres, variable), ({ connectionString }) => Redacted.make(connectionString)),
                     kv: (variable: string) => Effect.map(decode(RuntimeBinding.kv, variable), WorkersKv.layer),
-                    json: (variable: string): unknown => Reflect.get(env, variable),
+                    read: (variable: string): unknown => Reflect.get(env, variable),
+                    cluster: (binding: Predicate.Refinement.Out<typeof WebApp.clustered>) =>
+                        Schema.decodeUnknownEffect(ClusterObjects)(exports).pipe(
+                            Effect.mapBoth({ onFailure: HostingError.of({ _tag: 'Invalid' }, `exports.${binding._tag}`), onSuccess: (objects) => Record.map(WebApp.clusterObjects, (exported) => objects[exported]) }),
+                            Effect.flatMap((namespaces) =>
+                                Match.valueTags(binding, {
+                                    Queue: () => Effect.promise(() => import('@effect/platform-cloudflare/CloudflarePersistedQueue')).pipe(Effect.map((persisted) => persisted.layer(namespaces))),
+                                    Workflow: () => Effect.promise(() => import('@effect/platform-cloudflare/CloudflareWorkflowEngine')).pipe(Effect.map((engine) => engine.layer(namespaces))),
+                                    DurableObject: ({ entities }) => Effect.succeed(layer({ ...namespaces, entities })),
+                                }),
+                            ),
+                        ),
+                    rateLimit: (variable: string) =>
+                        Effect.map(
+                            decode(RuntimeBinding.rateLimit, variable),
+                            (limiter) => (key: string) =>
+                                Effect.tryPromise({ try: () => limiter.limit({ key }), catch: HostingError.of({ _tag: 'Unavailable' }, variable) }).pipe(
+                                    Effect.filterOrFail(
+                                        ({ success }) => success,
+                                        () => HostingError.of({ _tag: 'Limited' }, variable)(),
+                                    ),
+                                    Effect.asVoid,
+                                ),
+                        ),
                 },
                 services: Layer.merge(assets === undefined ? Renderer.layer({ ...options.renderer, readTemplate: (path) => HostingError.of({ _tag: 'Unavailable' }, path)() }) : Renderer.fromFetcher(assets, options.renderer), FetchHttpClient.layer),
                 router: HttpRouter.middleware<{ provides: Mount }>()(

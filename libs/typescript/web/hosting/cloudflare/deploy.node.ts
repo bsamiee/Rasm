@@ -1,6 +1,7 @@
 import { type BuildOutputWorker, DEFAULT_WORKER_DIRECTORY_NAME, readBuildOutput } from '@cloudflare/build-output-utils';
 import {
     D1Database,
+    getWorkersDeploymentsOutput,
     getZeroTrustOrganizationOutput,
     getZoneOutput,
     HyperdriveConfig,
@@ -14,6 +15,7 @@ import {
     Worker,
     WorkersCronTrigger,
     WorkersCustomDomain,
+    WorkersDeployment,
     WorkersKvNamespace,
     WorkersRoute,
     WorkerVersion,
@@ -21,8 +23,8 @@ import {
     ZeroTrustAccessApplication,
     ZeroTrustAccessPolicy,
 } from '@pulumi/cloudflare';
-import { type CustomResourceOptions, invokeOutputOptionsFromResourceOptions, jsonStringify, mergeOptions, output, secret } from '@pulumi/pulumi';
-import { Array, Config, Duration, Effect, Equal, FileSystem, flow, identity, Match, Number, Option, Path, pipe, Predicate, Record, Redacted, Result, Schema, String, Struct, UndefinedOr } from 'effect';
+import { all, type CustomResourceOptions, invokeOutputOptionsFromResourceOptions, jsonStringify, mergeOptions, output, secret } from '@pulumi/pulumi';
+import { Array, Config, Duration, Effect, Equal, FileSystem, flow, Hash, identity, Match, Number, Option, Order, Path, pipe, Predicate, Record, Redacted, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 import { WebApp } from '#/app';
 import { Identity } from '#/auth/identity';
 import { Session } from '#/auth/session';
@@ -75,7 +77,21 @@ const indexNamedUnique = <B extends { readonly name?: string | undefined }>(kind
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environment, root, options }: { readonly app: WebApp; readonly environment: keyof typeof WebApp.environments; readonly root: string; readonly options?: CustomResourceOptions }) {
+const deployCloudflare = Effect.fn('deployCloudflare')(function* ({
+    app,
+    environment,
+    root,
+    rollout = 100,
+    tag,
+    options,
+}: {
+    readonly app: WebApp;
+    readonly environment: keyof typeof WebApp.environments;
+    readonly root: string;
+    readonly rollout?: number;
+    readonly tag?: string;
+    readonly options?: CustomResourceOptions;
+}) {
     const [path, fs] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);
     const context = yield* Effect.context<never>();
     const accountId = yield* Config.NonEmptyString('CLOUDFLARE_ACCOUNT_ID');
@@ -319,7 +335,7 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environ
                             'ai-search-namespace': ({ namespace }) => Effect.succeed({ namespace }),
                             artifacts: ({ namespace }) => Effect.succeed({ namespace }),
                             'secrets-store-secret': (stored) => Effect.succeed(Struct.pick(stored, ['storeId', 'secretName'])),
-                            'rate-limit': ({ namespace, simple }) => Effect.succeed({ namespaceId: namespace, simple }),
+                            'rate-limit': ({ namespace, simple }) => Effect.succeed({ namespaceId: `${Math.abs(Hash.string(qualify(namespace)))}`, simple }),
                             'send-email': (email) => Effect.succeed(Struct.pick(email, ['destinationAddress', 'allowedDestinationAddresses', 'allowedSenderAddresses'])),
                         }),
                         Match.when({ type: Match.is('assets', 'ai', 'browser', 'images', 'media', 'version-metadata', 'worker-loader') }, () => Effect.succeed({})),
@@ -332,7 +348,7 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environ
                     {
                         accountId,
                         workerId: script.id,
-                        deploy: true,
+                        annotations: UndefinedOr.map(tag, (workersTag) => ({ workersTag })),
                         compatibilityDate: config.compatibilityDate,
                         compatibilityFlags: config.compatibilityFlags,
                         limits: config.limits,
@@ -364,7 +380,32 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environ
                     },
                     storeOptions,
                 );
-                const triggerOptions = mergeOptions(opts, { dependsOn: [version] });
+                const deployment = new WorkersDeployment(
+                    workerName,
+                    {
+                        accountId,
+                        scriptName: script.name,
+                        strategy: 'percentage',
+                        versions: all([version.id, getWorkersDeploymentsOutput({ accountId, scriptName: script.name }, invokeOpts)]).apply(([versionId, { results }]) =>
+                            pipe(
+                                Array.head(results.flatMap(Struct.get('deployments'))),
+                                Option.map(({ versions }) => versions.filter((held) => held.versionId !== versionId)),
+                                Option.filter(Array.isArrayNonEmpty),
+                                Option.map(Array.max(Order.mapInput(Order.Number, Struct.get('percentage')))),
+                                Option.match({
+                                    onNone: () => [{ versionId, percentage: 100 }],
+                                    onSome: (serving) =>
+                                        [
+                                            { versionId, percentage: rollout },
+                                            { versionId: serving.versionId, percentage: 100 - rollout },
+                                        ].filter(({ percentage }) => percentage > 0),
+                                }),
+                            ),
+                        ),
+                    },
+                    mergeOptions(opts, { dependsOn: [version] }),
+                );
+                const triggerOptions = mergeOptions(opts, { dependsOn: [deployment] });
                 const customDomains = domains.map(({ hostname, production, previews }) => new WorkersCustomDomain(hostname, { accountId, hostname, service: script.name, enabled: production, previewsEnabled: previews }, triggerOptions));
                 const schedules = triggers.filter((trigger) => trigger.type === 'scheduled');
                 const cron = Array.isArrayNonEmpty(schedules) ? [new WorkersCronTrigger(workerName, { accountId, scriptName: script.name, schedules: schedules.map(({ schedule }) => ({ cron: schedule })) }, triggerOptions)] : [];
@@ -425,7 +466,7 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environ
                             triggerOptions,
                         ),
                 );
-                return { url: address, domains: customDomains.map(({ hostname }) => hostname), version: version.id, invoked: [...cron, ...routes, ...consumers, ...workflows].map(({ urn }) => urn) };
+                return { url: address, domains: customDomains.map(({ hostname }) => hostname), version: version.id, previews: version.urls, invoked: [...cron, ...routes, ...consumers, ...workflows].map(({ urn }) => urn) };
             }),
         ),
     );

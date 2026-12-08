@@ -9,6 +9,7 @@ class HostingError extends Schema.TaggedError<HostingError, { readonly brand: un
         Missing: {},
         Invalid: {},
         Unsupported: { fields: Schema.NonEmptyArray(Schema.String) },
+        Limited: {},
         Failed: {},
     }),
     subject: Schema.String,
@@ -27,6 +28,7 @@ class HostingError extends Schema.TaggedError<HostingError, { readonly brand: un
         Missing: 'Error',
         Invalid: 'Error',
         Unsupported: 'Error',
+        Limited: 'Info',
         Failed: 'Error',
     } as const satisfies Record<HostingError['reason']['_tag'], LogLevel.Severity>;
 

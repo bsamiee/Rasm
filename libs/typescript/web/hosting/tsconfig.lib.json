@@ -2,7 +2,7 @@
     "extends": "../../../../tsconfig.base.json",
     "compilerOptions": {
         "lib": ["esnext", "dom"],
-        "types": ["node"]
+        "types": ["node", "@cloudflare/workers-types"]
     },
     "include": ["**/*.ts"],
     "exclude": ["dist", "cloudflare/kv.ts", "cloudflare/serve.ts", "cloudflare/worker.ts"],

@@ -7,7 +7,9 @@ import { NodeTelemetry } from '@rasm/telemetry/sdk/node';
 import { Config, ConfigProvider, Duration, Effect, FiberSet, FileSystem, Function, Layer, Path, Record, Schema } from 'effect';
 import { HttpMiddleware, HttpRouter, HttpServerResponse, HttpStaticServer, HttpStatus } from 'effect/http';
 import { NetAddress } from 'effect/net';
+import { RateLimiter } from 'effect/persistence';
 import { WebApp } from '#/app';
+import { HostingError } from '#/errors';
 import { Renderer } from '#/html/renderer';
 import { Mount } from '#/mount';
 
@@ -27,6 +29,11 @@ const serve = Function.flow(
                         ),
                     bucket: (variable: string) => Effect.all([Config.NonEmptyString(variable), Effect.promise(() => import('@rasm/object-storage/s3'))]).pipe(Effect.map(([bucket, { S3 }]) => S3.env(bucket))),
                     postgres: Config.Redacted,
+                    rateLimit: (variable: string, { limit, period }: { readonly limit: number; readonly period: number }) =>
+                        RateLimiter.make.pipe(
+                            Effect.provide(RateLimiter.layerStoreMemory),
+                            Effect.map((limiter) => (key: string) => limiter.consume({ key, limit, window: Duration.seconds(period), onExceeded: 'fail' }).pipe(Effect.mapError(HostingError.of({ _tag: 'Limited' }, variable)), Effect.asVoid)),
+                        ),
                 },
                 services: Layer.merge(Renderer.fromFileSystem(root, options.renderer), layerNodeHttpOptions({ keepAlive: true })),
                 router: Layer.mergeAll(
