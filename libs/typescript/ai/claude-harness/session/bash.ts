@@ -7,6 +7,7 @@ import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 import 'sh-syntax/vendors/wasm_exec';
 import { getProcessor } from 'sh-syntax/sync';
 import { Engine } from '#/engine';
+import { Mod } from '#/mod.shared';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -111,7 +112,7 @@ class Bash extends Context.Service<Bash>()('@rasm/claude-harness/session/bash', 
                 Shell,
                 Effect.gen(function* () {
                     const [engine, fs, path] = yield* Effect.all([Engine, FileSystem.FileSystem, Path.Path]);
-                    const module = yield* Effect.flatMap(fs.readFile(path.join(engine.plugin.root, 'hooks', 'main.wasm')), engine.compile);
+                    const module = yield* Effect.flatMap(fs.readFile(path.join(engine.plugin.root, Mod.parser)), engine.compile);
                     return yield* Shell.make({ processor: getProcessor(module) });
                 }),
             ),

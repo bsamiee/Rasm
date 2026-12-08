@@ -8,7 +8,7 @@ const Mod = {
     hooks: 'hooks/hooks.json',
     parser: 'hooks/main.wasm',
     module: 'claude-code',
-    limits: { compile: ByteSize.mebibytes(64) },
+    limits: { transfer: ByteSize.mebibytes(4), compile: ByteSize.mebibytes(64) },
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

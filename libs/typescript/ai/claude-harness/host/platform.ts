@@ -5,6 +5,7 @@ import { Headers, HttpClient, HttpClientError, HttpClientResponse } from 'effect
 import { KeyValueStore } from 'effect/persistence';
 import { ChildProcess, ChildProcessSpawner, type CommandLine } from 'effect/process';
 import { call } from '#/host/call';
+import { Mod } from '#/mod.shared';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -12,7 +13,7 @@ type EncodedBody = { readonly body?: string | FsBytes | undefined; readonly cont
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const CHUNK_LIMIT = Number(ByteSize.mebibytes(4));
+const CHUNK_LIMIT = Number(Mod.limits.transfer);
 const ENCODER = new TextEncoder();
 const KINDS = { file: 'File', dir: 'Directory', other: 'Unknown' } as const satisfies Record<FsStat['kind'], FileSystem.File.Type>;
 const NULL_BODY_STATUSES: ReadonlySet<number> = new Set([204, 205, 304]);
