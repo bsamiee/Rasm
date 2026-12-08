@@ -8,7 +8,6 @@ interface Branch<Tag extends string, Child> {
     readonly children: readonly Child[];
 }
 type Element = (Schema.Struct.Type<typeof container> & Branch<'container', Element>) | (Schema.Struct.Type<typeof control> & Branch<'control', Element>) | (Schema.Struct.Type<typeof option> & Branch<'option', Element>);
-type Encoded = (Schema.Struct.Encoded<typeof container> & Branch<'container', Encoded>) | (Schema.Struct.Encoded<typeof control> & Branch<'control', Encoded>) | (Schema.Struct.Encoded<typeof option> & Branch<'option', Encoded>);
 interface OptionFromOptionalKeyLambda extends Struct.Lambda {
     <S extends Schema.Constraint>(self: S): Schema.OptionFromOptionalKey<S>;
     readonly '~lambda.out': this['~lambda.in'] extends Schema.Constraint ? Schema.OptionFromOptionalKey<this['~lambda.in']> : never;
@@ -137,7 +136,7 @@ const container = {
     opaque: Schema.Boolean,
 };
 const option = { ref: Ref, label: Schema.String, ...Struct.map(Struct.pick(stated, ['help', 'shortcut']), Schema.optionalKey) };
-const children = Schema.Array(Schema.suspend((): Schema.Codec<Element, Encoded> => Element));
+const children = Schema.Array(Schema.suspend((): Schema.Codec<Element, Schema.Json> => Element));
 const Pointer = Schema.Struct({
     tool: Schema.optionalKey(Schema.String),
     shortcut: Schema.optionalKey(Shortcut),
