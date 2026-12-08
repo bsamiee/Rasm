@@ -72,7 +72,7 @@ class Metadata extends Schema.Class<Metadata, { readonly brand: unique symbol }>
                         const unavailable = MediaError.of({ _tag: 'Unavailable' }, file.name);
                         const loaded = yield* Effect.tryPromise({ try: exiftool, catch: unavailable });
                         const context = yield* Effect.context<never>();
-                        return yield* Effect.tryPromise({ try: () => call(loaded, () => Effect.runPromiseWith(context)(wasm)), catch: unavailable });
+                        return yield* Effect.tryPromise({ try: () => call(loaded, () => Effect.runPromiseWith(context)(wasm)), catch: unavailable }).pipe(Effect.uninterruptible);
                     }, Metadata.#permit.withPermit);
                     return Metadata.Engine.of({
                         read: Effect.fn('Metadata.read')(function* (file: File) {
