@@ -3,6 +3,18 @@
     "version": 2,
     "type": "object",
     "properties": {
+        "manifest": {
+            "type": "string",
+            "description": "package.json stating nx.metadata.docker.images, relative to the workspace root"
+        },
+        "dockerfiles": {
+            "type": "array",
+            "description": "Dockerfiles whose FROM instructions pin images, relative to the workspace root",
+            "default": [],
+            "items": {
+                "type": "string"
+            }
+        },
         "dryRun": {
             "type": "boolean",
             "description": "Default from NX_DRY_RUN"

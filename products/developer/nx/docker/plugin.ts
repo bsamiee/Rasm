@@ -26,26 +26,12 @@ class PackageManifest extends Schema.Opaque<PackageManifest>()(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const dockerfileGlobs = (root: string): readonly string[] => [escapeGlob(posix.join(root, 'Dockerfile')), `${escapeGlob(posix.join(root, 'Dockerfile'))}.*`];
 const readEnv = (name: string) => Option.fromNullishOr(env[name]).pipe(Option.filter(String.isNonEmpty));
 
 const installTarget = (command: string, description: string, help: NonNullable<NonNullable<TargetConfiguration['metadata']>['help']>) => ({
     verb: 'install' as const,
     technology: 'docker',
     target: { executor: 'nx:run-commands', options: { command }, inputs: [], metadata: { description, help } } satisfies TargetConfiguration,
-});
-
-const buildUpgradeRow = (upgradeExecutor: string, hasImages: boolean, dockerfiles: readonly string[]) => ({
-    verb: 'upgrade' as const,
-    tool: 'docker',
-    target: {
-        executor: upgradeExecutor,
-        inputs: [...(hasImages ? [{ json: '{projectRoot}/package.json', fields: ['nx.metadata.docker.images'] }] : []), ...dockerfiles.map((dockerfile) => paths.fileset(dockerfile))],
-        metadata: {
-            description: 'Upgrades image tag pins in nx.metadata.docker.images and Dockerfile FROM instructions via regctl',
-            help: { command: 'regctl tag ls --help', example: { options: { dryRun: true } } },
-        },
-    } satisfies TargetConfiguration,
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -96,41 +82,44 @@ const plugin = createPlugin({
                     (at) => !context.isProject(posix.dirname(at)),
                     (at) => context.unregistered(posix.dirname(at), [escapeGlob(at)]),
                 ),
-                Match.when(
-                    (at) => posix.basename(at) === 'package.json',
-                    (at) => {
-                        const root = posix.dirname(at);
-                        const parsed = context.readJson(at, PackageManifest);
-                        const names = Option.match(parsed, { onNone: Array.empty, onSome: (manifest) => Dependencies.names(manifest, ['dependencies', 'devDependencies']) });
-                        const resolved = names.flatMap((name) => Option.toArray(Option.liftThrowable(readModulePackageJson)(name, [join(context.workspaceRoot, root)])));
-                        const tagged = Array.intersection(context.options.clients, [...names, ...resolved.flatMap(({ packageJson }) => Record.keys(packageJson.dependencies ?? {}))]).length > 0;
-                        const dockerfiles = dockerfilesByRoot[root] ?? [];
-                        const hasImages = Option.exists(parsed, (manifest) => !Record.isEmptyRecord(manifest.nx?.metadata?.docker?.images ?? {}));
-                        const hasUpgrade = hasImages || dockerfiles.length > 0;
-                        return {
-                            ...((tagged || hasUpgrade) && {
-                                projects: {
-                                    [root]: {
-                                        ...(tagged && { tags: [context.options.tag] }),
-                                        ...(hasUpgrade && { targets: [buildUpgradeRow(context.executor('upgrade'), hasImages, dockerfiles)] }),
-                                    },
-                                },
-                            }),
-                            sources: Array.dedupe([escapeGlob(at), escapeGlob(lockfile)]),
-                            listings: dockerfileGlobs(root),
-                            installed: Array.dedupe(resolved.map(Struct.get('path'))),
-                        };
-                    },
-                ),
                 Match.orElse((at) => {
                     const root = posix.dirname(at);
-                    const manifestFile = posix.join(root, 'package.json');
-                    const hasManifest = context.configFiles.includes(manifestFile);
-                    const dockerfiles = dockerfilesByRoot[root] ?? [at];
+                    const manifest = posix.join(root, 'package.json');
+                    const parsed = at === manifest ? context.readJson(at, PackageManifest) : Option.none();
+                    const names = Option.match(parsed, { onNone: Array.empty, onSome: (stated) => Dependencies.names(stated, ['dependencies', 'devDependencies']) });
+                    const resolved = names.flatMap((name) => Option.toArray(Option.liftThrowable(readModulePackageJson)(name, [join(context.workspaceRoot, root)])));
+                    const tagged = Array.intersection(context.options.clients, [...names, ...resolved.flatMap(({ packageJson }) => Record.keys(packageJson.dependencies ?? {}))]).length > 0;
+                    const dockerfiles = dockerfilesByRoot[root] ?? [];
+                    const images = Option.exists(parsed, (stated) => !Record.isEmptyRecord(stated.nx?.metadata?.docker?.images ?? {}));
+                    const upgraded = (images || dockerfiles.length > 0) && at === (context.configFiles.includes(manifest) ? manifest : dockerfiles[0]);
                     return {
-                        ...(!hasManifest && dockerfiles[0] === at && { projects: { [root]: { targets: [buildUpgradeRow(context.executor('upgrade'), false, dockerfiles)] } } }),
-                        sources: [escapeGlob(at)],
-                        listings: hasManifest ? [escapeGlob(manifestFile)] : Array.dedupe([escapeGlob(manifestFile), ...dockerfileGlobs(root)]),
+                        ...((tagged || upgraded) && {
+                            projects: {
+                                [root]: {
+                                    ...(tagged && { tags: [context.options.tag] }),
+                                    ...(upgraded && {
+                                        targets: [
+                                            {
+                                                verb: 'upgrade',
+                                                tool: 'docker',
+                                                target: {
+                                                    executor: context.executor('upgrade'),
+                                                    options: { ...(images && { manifest }), dockerfiles },
+                                                    inputs: [...(images ? [{ json: '{projectRoot}/package.json', fields: ['nx.metadata.docker.images'] }] : []), ...dockerfiles.map((dockerfile) => paths.fileset(dockerfile))],
+                                                    metadata: {
+                                                        description: 'Upgrades image tag pins in nx.metadata.docker.images and Dockerfile FROM instructions via regctl',
+                                                        help: { command: 'regctl tag ls --help', example: { options: { dryRun: true } } },
+                                                    },
+                                                },
+                                            },
+                                        ],
+                                    }),
+                                },
+                            },
+                        }),
+                        sources: [at, ...(at === manifest ? [lockfile] : [])].map(escapeGlob),
+                        listings: [posix.join(escapeGlob(root), '{package.json,Dockerfile,Dockerfile.*}')],
+                        installed: Array.dedupe(resolved.map(Struct.get('path'))),
                     };
                 }),
             );

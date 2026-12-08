@@ -27,7 +27,7 @@ describe('docker upgrade', () => {
     ])('moves an image to the newest tag regctl lists in its form, rewriting no other byte, with $case: $service', async ({ service, listed, moved, asked }, { workspace }) => {
         const [file, recorded] = [join(workspace.root, 'stack/package.json'), join(workspace.root, 'asked')];
         const graph = await workspace.write({ 'stack/package.json': manifest(service), asked: '' }).graph(docker);
-        Workspace.prependPath(join(workspace.root, '.bin'), { regctl: `printf '%s\\n' "$3" >> '${recorded}'\nprintf '%s\\n' ${listed.join(' ')} | grep -Ex -- "$5"` });
+        Workspace.prependPath(join(workspace.root, '.bin'), { regctl: `printf '%s\\n' "$3" >> '${recorded}'\nprintf '%s\\n' ${listed.join(' ')}` });
 
         await workspace.execute(upgradeDocker, { graph, project: 'stack', target: 'upgrade--docker' });
 
