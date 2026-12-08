@@ -348,9 +348,9 @@ extension AXUIElement {
     }
 
     var name: String {
-        let values = attributes([.roleDescription, .role, .title, .description]).values
+        let values = attributes([.roleDescription, .role, .title, .description, .attributedDescription]).values
         let role: String = values[.roleDescription]?.text.flatMap { text in text.isEmpty ? nil : text } ?? values[.role]?.text ?? NSAccessibility.Role.unknown.rawValue
-        let label: String? = values[.title]?.text.flatMap { text in text.isEmpty ? nil : text } ?? values[.description]?.text.flatMap { text in text.isEmpty ? nil : text }
+        let label: String? = [values[.title], values[.description], values[.attributedDescription]].lazy.compactMap { value in value?.text }.first { text in !text.isEmpty }
         return label.map { label in "\(role) \(String(reflecting: label))" } ?? role
     }
 

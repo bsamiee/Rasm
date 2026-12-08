@@ -7,6 +7,7 @@ CF_ASSUME_NONNULL_BEGIN
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+#define kAXAttributedDescriptionAttribute CFSTR("AXAttributedDescription")
 #define kAXChromeAXNodeIdAttribute CFSTR("ChromeAXNodeId")
 #define kAXLanguageAttribute CFSTR("AXLanguage")
 #define kAXManualAccessibilityAttribute CFSTR("AXManualAccessibility")

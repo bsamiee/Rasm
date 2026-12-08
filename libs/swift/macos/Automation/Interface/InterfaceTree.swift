@@ -1090,7 +1090,7 @@ extension Element {
     // --- [LABELS]
 
     fileprivate var label: Control.Label? {
-        let stated: Control.Label? = labelled(.title) ?? labelled(.description)
+        let stated: Control.Label? = labelled(.title) ?? labelled(.description) ?? labelled(.attributedDescription)
         let read: Control.Label? = stated ?? recognized.map { line in Control.Label(text: line.text, source: .recognized) }
         return read ?? labelled(.userInputLabels) ?? labelled(.filename)
     }
