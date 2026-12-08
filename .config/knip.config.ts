@@ -28,7 +28,7 @@ const knip = () =>
             exclude: ['catalog'],
             treatConfigHintsAsErrors: true,
             treatTagHintsAsErrors: true,
-            ignoreBinaries: ['make', 'uv'],
+            ignoreBinaries: ['ast-grep', 'icu4x-datagen', 'jq', 'make', 'rg', 'shasum', 'uv'],
             ignoreDependencies: ['@effect/language-service', 'adobe', Mod.module, 'indesign-uxp-types'],
             cycles: { dynamicImports: true },
             rules: { cycles: 'error' },
