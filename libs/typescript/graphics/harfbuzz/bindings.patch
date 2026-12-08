@@ -39,7 +39,7 @@ index 9d140c4..404c795 100644
  _malloc
  _free
 diff --git a/harfbuzz.symbols b/harfbuzz.symbols
-index 00fdc5c..be64212 100644
+index 00fdc5c..1f8a2bb 100644
 --- a/harfbuzz.symbols
 +++ b/harfbuzz.symbols
 @@ -25,8 +25,11 @@ _hb_buffer_set_message_func
@@ -64,7 +64,7 @@ index 00fdc5c..be64212 100644
  _hb_font_get_h_extents
  _hb_font_get_v_extents
  _hb_font_get_glyph_extents
-@@ -107,21 +113,41 @@ _hb_ot_color_has_paint
+@@ -107,28 +113,59 @@ _hb_ot_color_has_paint
  _hb_ot_color_glyph_has_paint
  _hb_ot_color_has_png
  _hb_ot_color_glyph_reference_png
@@ -104,9 +104,10 @@ index 00fdc5c..be64212 100644
 +_hb_ot_meta_get_entry_tags
 +_hb_ot_meta_reference_entry
  _hb_ot_name_list_names
++_hb_ot_name_get_record_language
  _hb_ot_name_get_utf16
  _hb_ot_tag_to_language
-@@ -129,6 +155,16 @@ _hb_ot_tag_to_script
+ _hb_ot_tag_to_script
  _hb_ot_tags_from_script_and_language
  _hb_ot_tags_to_script_and_language
  _hb_ot_var_get_axis_infos
@@ -199,12 +200,62 @@ index c682a2f6..92c61ba5 100644
  
  /*
   * morx/mort
+diff --git a/harfbuzz/src/hb-ot-name.cc b/harfbuzz/src/hb-ot-name.cc
+index 6adf1e8f..ee8b68eb 100644
+--- a/harfbuzz/src/hb-ot-name.cc
++++ b/harfbuzz/src/hb-ot-name.cc
+@@ -64,6 +64,29 @@ hb_ot_name_list_names (hb_face_t    *face,
+   return (const hb_ot_name_entry_t *) name.names;
+ }
+ 
++/**
++ * hb_ot_name_get_record_language:
++ * @face: font face.
++ * @platform_id: platform ID of a `name` record.
++ * @language_id: language ID of a `name` record.
++ *
++ * Fetches the language HarfBuzz reads for a `name` record: a Windows LCID or
++ * a Macintosh language code through HarfBuzz's tables, or a Unicode-platform
++ * index into the face's `ltag` table.
++ *
++ * Returns: the language, or #HB_LANGUAGE_INVALID if none maps.
++ **/
++hb_language_t
++hb_ot_name_get_record_language (hb_face_t    *face,
++				unsigned int  platform_id,
++				unsigned int  language_id)
++{
++  OT::NameRecord record {};
++  record.platformID = platform_id;
++  record.languageID = language_id;
++  return record.language (face);
++}
++
+ template <typename utf_t>
+ static inline unsigned int
+ hb_ot_name_get_utf (hb_face_t       *face,
+diff --git a/harfbuzz/src/hb-ot-name.h b/harfbuzz/src/hb-ot-name.h
+index 03e664bb..127a1936 100644
+--- a/harfbuzz/src/hb-ot-name.h
++++ b/harfbuzz/src/hb-ot-name.h
+@@ -136,6 +136,11 @@ HB_EXTERN const hb_ot_name_entry_t *
+ hb_ot_name_list_names (hb_face_t    *face,
+ 		       unsigned int *num_entries /* OUT */);
+ 
++HB_EXTERN hb_language_t
++hb_ot_name_get_record_language (hb_face_t    *face,
++				unsigned int  platform_id,
++				unsigned int  language_id);
++
+ 
+ HB_EXTERN unsigned int
+ hb_ot_name_get_utf8 (hb_face_t       *face,
 diff --git a/src/constants.ts b/src/constants.ts
 new file mode 100644
-index 0000000..1813315
+index 0000000..5ade306
 --- /dev/null
 +++ b/src/constants.ts
-@@ -0,0 +1,25 @@
+@@ -0,0 +1,26 @@
 +export {
 +  ColorPaletteFlags,
 +  PaintExtend,
@@ -230,8 +281,9 @@ index 0000000..1813315
 +} from "./buffer";
 +export { TracePhase } from "./shape";
 +export { SubsetFlag, SubsetSets } from "./subset";
++export { hb_tag as tagFromString, hb_untag as tagToString } from "./helpers";
 diff --git a/src/face.ts b/src/face.ts
-index 203aa35..ca6f6c3 100644
+index 203aa35..d3bfa62 100644
 --- a/src/face.ts
 +++ b/src/face.ts
 @@ -8,14 +8,20 @@ import {
@@ -473,7 +525,34 @@ index 203aa35..ca6f6c3 100644
    /**
     * Get the GDEF class of the requested glyph.
     * @param glyph The glyph to get the class of.
-@@ -412,6 +588,96 @@ export class Face {
+@@ -332,6 +508,26 @@ export class Face {
+     return entries;
+   }
+ 
++  /**
++   * Get the language HarfBuzz reads for a `name` record: a Windows LCID or a
++   * Macintosh language code through HarfBuzz's tables, or a Unicode-platform
++   * index into the face's `ltag` table.
++   * @param platformId The platform ID of the record.
++   * @param languageId The language ID of the record.
++   * @returns The language, or undefined if HarfBuzz maps none.
++   */
++  getNameRecordLanguage(
++    platformId: number,
++    languageId: number,
++  ): string | undefined {
++    const language = exports.hb_ot_name_get_record_language(
++      this.ptr,
++      platformId,
++      languageId,
++    );
++    return language ? language_to_string(language) : undefined;
++  }
++
+   /**
+    * Get the name of the specified face.
+    * @param nameId The ID of the name to get.
+@@ -412,6 +608,96 @@ export class Face {
      return names;
    }
  
@@ -570,7 +649,7 @@ index 203aa35..ca6f6c3 100644
    /**
     * Tests whether a face includes a `CPAL` color-palette table.
     * @returns `true` if data found, `false` otherwise.
-@@ -538,4 +804,41 @@ export class Face {
+@@ -538,4 +824,41 @@ export class Face {
    hasColorPng(): boolean {
      return !!exports.hb_ot_color_has_png(this.ptr);
    }
@@ -1044,10 +1123,42 @@ index e9c0f79..e938866 100644
 +  }
  }
 diff --git a/src/helpers.ts b/src/helpers.ts
-index 02db097..4b523ad 100644
+index 02db097..97cc9bc 100644
 --- a/src/helpers.ts
 +++ b/src/helpers.ts
-@@ -131,10 +131,17 @@ export function language_from_string(str: string): number {
+@@ -43,15 +43,27 @@ export function init(module: HarfBuzzModule) {
+   }, "vi");
+ }
+ 
++/**
++ * Convert a tag string to its number, padding a tag shorter than four
++ * characters with spaces as OpenType requires, like `hb_tag_from_string`.
++ * @param s The tag string.
++ * @returns The tag number.
++ */
+ export function hb_tag(s: string): number {
++  const t = s.padEnd(4, " ");
+   return (
+-    ((s.charCodeAt(0) & 0xff) << 24) |
+-    ((s.charCodeAt(1) & 0xff) << 16) |
+-    ((s.charCodeAt(2) & 0xff) << 8) |
+-    ((s.charCodeAt(3) & 0xff) << 0)
++    ((t.charCodeAt(0) & 0xff) << 24) |
++    ((t.charCodeAt(1) & 0xff) << 16) |
++    ((t.charCodeAt(2) & 0xff) << 8) |
++    ((t.charCodeAt(3) & 0xff) << 0)
+   );
+ }
+ 
++/**
++ * Convert a tag number to its four-character string, like `hb_tag_to_string`.
++ * @param tag The tag number.
++ * @returns The tag string.
++ */
+ export function hb_untag(tag: number): string {
+   return String.fromCharCode(
+     (tag >> 24) & 0xff,
+@@ -131,10 +143,17 @@ export function language_from_string(str: string): number {
    return languagePtr;
  }
  
@@ -1067,7 +1178,7 @@ index 02db097..4b523ad 100644
   */
  export function typed_array_from_set(setPtr: number): Uint32Array {
    const setCount = exports.hb_set_get_population(setPtr);
-@@ -146,10 +153,54 @@ export function typed_array_from_set(setPtr: number): Uint32Array {
+@@ -146,10 +165,54 @@ export function typed_array_from_set(setPtr: number): Uint32Array {
      arrayPtr,
      setCount,
    );
