@@ -33,6 +33,7 @@ patchedDependencies:
     effect@4.2.1: .config/patches/effect@4.2.1.patch # Single-pass NDJSON framing with pre-concatenation overflow check and blocked `./chat/internal/*` export
     flo-bezier3@10.0.1: .config/patches/flo-bezier3@10.0.1.patch # Flattening split that stops on cusps and back-tracking straight cubics, accepting a piece whose control points lie within the tolerance of its chord segment or whose span holds no double, until `splitByDeviationFromStraightLine` terminates on obtuse pieces upstream
     jscolorengine@1.7.3: .config/patches/jscolorengine@1.7.3.patch # TypeScript declarations for `src/embeddedProfile.js`, the container reader `Profile.loadBinary` runs, and for `Spectral`'s illuminant and observer tables and tristimulus integration, until the package declares the module beside `main.d.ts` and types `Spectral` past `[key: string]: any`
+    kura-pdf-wasm@1.4.1: .config/patches/kura-pdf-wasm@1.4.1.patch # `engine/kura.d.ts` declaring the raw engine module and its `convert`, `verifyPassword`, and `version` members, until the package ships types beside its `./engine/kura.js` export
     mupdf@1.28.6: .config/patches/mupdf@1.28.6.patch # `Path` and `Text` `getBounds` taking a null stroke state for fill bounds, as `mupdf.js` passes `strokeState?.pointer`, until `mupdf.d.ts` declares it nullable
     spectral.js@3.0.0: .config/patches/spectral.js@3.0.0.patch # TypeScript declarations and `Color#inGamut` epsilon object forwarding for Kubelka-Munk pigment mixing
 
