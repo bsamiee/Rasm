@@ -43,7 +43,7 @@
             "path": "../../../tests/support/typescript"
         },
         {
-            "path": "../../developer/nx/vite"
+            "path": "../../../libs/typescript/developer/nx"
         },
         {
             "path": "../../../libs/typescript/graphics/iconography"

@@ -2,9 +2,9 @@ import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import process from 'node:process';
+import { readySignal } from '@rasm/nx/ready-signal';
 import { Array, Cause, Effect, MutableRef, Predicate, Record, Schema, Struct } from 'effect';
 import type { InlineConfig, Plugin, resolveConfig, resolveEnvPrefix } from 'vite';
-import { readySignal } from '#/ready-signal';
 
 // --- [MODELS] --------------------------------------------------------------------------
 

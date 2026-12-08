@@ -1,7 +1,7 @@
 {
     "name": "@rasm/nx",
     "version": "0.1.0",
-    "description": "Standalone Nx plugin SDK, executors, workers, release gating, and versioning over Effect",
+    "description": "Standalone Nx plugin SDK, executors, workers, release gating, and versioning over Effect, with a Vite plugin signaling Nx once a server listens",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -31,6 +31,7 @@
         "./newest": "./newest.ts",
         "./paths": "./paths.ts",
         "./platform": "./platform.ts",
+        "./ready-signal": "./ready-signal.ts",
         "./release-tag": "./release-tag.ts",
         "./version-actions": "./version-actions.ts",
         "./zip": "./zip.ts",
@@ -54,6 +55,7 @@
             "./newest": "./dist/newest.js",
             "./paths": "./dist/paths.js",
             "./platform": "./dist/platform.js",
+            "./ready-signal": "./dist/ready-signal.js",
             "./release-tag": "./dist/release-tag.js",
             "./version-actions": "./dist/version-actions.js",
             "./zip": "./dist/zip.js",
@@ -74,15 +76,20 @@
         "@nx/devkit": "catalog:",
         "@nx/js": "catalog:",
         "@types/node": "catalog:",
-        "nx": "catalog:"
+        "nx": "catalog:",
+        "vite": "catalog:"
     },
     "peerDependencies": {
         "@nx/devkit": "catalog:peers",
         "@nx/js": "catalog:peers",
-        "nx": "catalog:peers"
+        "nx": "catalog:peers",
+        "vite": "catalog:peers"
     },
     "peerDependenciesMeta": {
         "@nx/js": {
+            "optional": true
+        },
+        "vite": {
             "optional": true
         }
     },

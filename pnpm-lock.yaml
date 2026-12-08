@@ -1636,6 +1636,9 @@ importers:
       nx:
         specifier: 'catalog:'
         version: 24.2.0-canary.20261204-2074541(@typescript/typescript6@6.0.2)
+      vite:
+        specifier: 'catalog:'
+        version: 8.4.1(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2)
 
   libs/typescript/developer/vite:
     devDependencies:
@@ -3534,9 +3537,9 @@ importers:
       '@rasm/iconography':
         specifier: workspace:*
         version: link:../../../libs/typescript/graphics/iconography
-      '@rasm/nx-vite':
+      '@rasm/nx':
         specifier: workspace:*
-        version: link:../../developer/nx/vite
+        version: link:../../../libs/typescript/developer/nx
       '@rasm/testing':
         specifier: workspace:*
         version: link:../../../tests/support/typescript
@@ -4071,6 +4074,9 @@ importers:
       nx:
         specifier: 'catalog:'
         version: 24.2.0-canary.20261204-2074541(@typescript/typescript6@6.0.2)
+      vite:
+        specifier: 'catalog:'
+        version: 8.4.1(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2)
       vitest:
         specifier: 'catalog:'
         version: 5.2.0-beta.1(@opentelemetry/api@1.10.0)(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(@vitest/browser-playwright@5.2.0-beta.1)(@vitest/ui@5.2.0-beta.1)(vite@8.4.1(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2))

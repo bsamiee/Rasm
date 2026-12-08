@@ -35,7 +35,7 @@
         "@effect/vitest": "catalog:",
         "@rasm/color": "workspace:*",
         "@rasm/iconography": "workspace:*",
-        "@rasm/nx-vite": "workspace:*",
+        "@rasm/nx": "workspace:*",
         "@rasm/testing": "workspace:*",
         "@rasm/typography": "workspace:*",
         "@rasm/vite": "workspace:*",

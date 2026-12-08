@@ -10,6 +10,7 @@
         "@types/node": "catalog:",
         "effect": "catalog:",
         "nx": "catalog:",
+        "vite": "catalog:",
         "vitest": "catalog:"
     }
 }
