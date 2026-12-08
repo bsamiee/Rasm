@@ -1,9 +1,11 @@
+import { cmake } from '@rasm/nx-cpp/executors/cmake';
 import { refused } from '@rasm/testing/errors';
-import * as NxTesting from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
 import { Workspace } from '@rasm/testing/workspace';
 import { Record } from 'effect';
 import { describe, expect } from 'vitest';
-import { configuredGraph, presets, ran } from '#/fixtures';
+import { configuredGraph } from '#/configured-graph';
+import { presets } from '#/presets';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -19,13 +21,13 @@ const tree = {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = NxTesting.it.extend('ready', { scope: 'file' }, async ({ fileWorkspace }) => ({
+const test = it.extend('ready', { scope: 'file' }, async ({ fileWorkspace }) => ({
     workspace: fileWorkspace,
     graph: await configuredGraph(fileWorkspace.write({ ...tree, 'CMakePresets.json': presets({ default: {} }) })),
 }));
 
 describe('test', () => {
-    it('runs for each project holding tests after that project builds, building no other project', ({ ready: { graph } }) => {
+    test('runs for each project holding tests after that project builds, building no other project', ({ ready: { graph } }) => {
         const { tasks } = Workspace.taskGraph({ graph, projects: ['passing'], targets: ['test'] });
 
         expect([Record.keys(tasks).toSorted(), Record.keys(graph.nodes).filter((name) => 'test' in (graph.nodes[name]?.data.targets ?? {}))].map((names) => names.toSorted())).toStrictEqual([
@@ -34,22 +36,22 @@ describe('test', () => {
         ]);
     });
 
-    it('passes a built project holding a passing test, running no test of another project', async ({ ready: { workspace, graph } }) => {
-        await ran(workspace, graph, 'passing', 'build');
+    test('passes a built project holding a passing test, running no test of another project', async ({ ready: { workspace, graph } }) => {
+        await workspace.execute(cmake, { graph, project: 'passing', target: 'build' });
 
-        await expect(ran(workspace, graph, 'passing', 'test')).resolves.toStrictEqual({ success: true });
+        await expect(workspace.execute(cmake, { graph, project: 'passing', target: 'test' })).resolves.toStrictEqual({ success: true });
     });
 
-    it('refuses with the exit of ctest a built project that holds a failing test', async ({ ready: { workspace, graph } }) => {
-        await ran(workspace, graph, 'failing', 'build');
+    test('refuses with the exit of ctest a built project that holds a failing test', async ({ ready: { workspace, graph } }) => {
+        await workspace.execute(cmake, { graph, project: 'failing', target: 'build' });
 
-        await expect(ran(workspace, graph, 'failing', 'test')).rejects.toSatisfy(refused(/^ctest --preset default .*exited/u));
+        await expect(workspace.execute(cmake, { graph, project: 'failing', target: 'test' })).rejects.toSatisfy(refused(/^ctest --preset default .*exited/u));
     });
 
     it('refuses with the exit of ctest a built project whose tests its test preset filters out, stating no tests an error', async ({ workspace }) => {
         const graph = await configuredGraph(workspace.write({ ...tree, 'CMakePresets.json': presets({ default: {} }, { testPresets: [{ name: 'default', configurePreset: 'default', filter: { include: { name: 'absent' } }, execution: { noTestsAction: 'error' } }] }) }));
-        await ran(workspace, graph, 'passing', 'build');
+        await workspace.execute(cmake, { graph, project: 'passing', target: 'build' });
 
-        await expect(ran(workspace, graph, 'passing', 'test')).rejects.toSatisfy(refused(/^ctest --preset default .*exited/u));
+        await expect(workspace.execute(cmake, { graph, project: 'passing', target: 'test' })).rejects.toSatisfy(refused(/^ctest --preset default .*exited/u));
     });
 });

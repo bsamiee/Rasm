@@ -2,7 +2,8 @@ import { posix } from 'node:path';
 import { it } from '@rasm/testing/nx';
 import { Record } from 'effect';
 import { describe, expect } from 'vitest';
-import { configuredGraph, presets } from '#/fixtures';
+import { configuredGraph } from '#/configured-graph';
+import { presets } from '#/presets';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

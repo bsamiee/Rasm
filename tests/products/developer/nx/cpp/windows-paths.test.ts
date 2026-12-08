@@ -3,7 +3,9 @@ import { it } from '@rasm/testing/nx';
 import { Workspace } from '@rasm/testing/workspace';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { configuredGraph, presets, tree } from '#/fixtures';
+import { configuredGraph } from '#/configured-graph';
+import { presets } from '#/presets';
+import { tree } from '#/tree';
 
 vi.mock(import('node:path'), async (actual) => {
     const { windows } = await import('@rasm/testing/path');

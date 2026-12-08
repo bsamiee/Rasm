@@ -4,7 +4,8 @@ import { cmake } from '@rasm/nx-cpp/executors/cmake';
 import { it } from '@rasm/testing/nx';
 import { Predicate } from 'effect';
 import { describe, expect } from 'vitest';
-import { configuredGraph, presets } from '#/fixtures';
+import { configuredGraph } from '#/configured-graph';
+import { presets } from '#/presets';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -18,10 +19,10 @@ const tree = {
 
 describe('clang-tidy targets', () => {
     it.for([
-        { case: 'sets a clang-tidy launcher without export fixes dir', cacheVariables: { CMAKE_CXX_CLANG_TIDY: 'clang-tidy' }, targets: [false, true, false] },
-        { case: 'sets a clang-tidy launcher with export fixes dir', cacheVariables: { CMAKE_CXX_CLANG_TIDY: 'clang-tidy', CMAKE_CXX_CLANG_TIDY_EXPORT_FIXES_DIR: '${sourceDir}/build/default/fixes' }, targets: [false, false, true] },
-        { case: 'sets no clang-tidy launcher', cacheVariables: {}, targets: [true, false, false] },
-    ])('infers [build, check, fix] where the configure preset $case', async ({ cacheVariables, targets: expected }, { workspace }) => {
+        { case: 'sets a clang-tidy launcher without export fixes dir', cacheVariables: { CMAKE_CXX_CLANG_TIDY: 'clang-tidy' }, expected: [false, true, false] },
+        { case: 'sets a clang-tidy launcher with export fixes dir', cacheVariables: { CMAKE_CXX_CLANG_TIDY: 'clang-tidy', CMAKE_CXX_CLANG_TIDY_EXPORT_FIXES_DIR: '${sourceDir}/build/default/fixes' }, expected: [false, false, true] },
+        { case: 'sets no clang-tidy launcher', cacheVariables: {}, expected: [true, false, false] },
+    ])('infers [build, check, fix] where the configure preset $case', async ({ cacheVariables, expected }, { workspace }) => {
         const graph = await configuredGraph(workspace.write({ ...tree, 'CMakePresets.json': presets({ default: cacheVariables }) }));
 
         const inferred = graph.nodes['fixture_core']?.data.targets ?? {};

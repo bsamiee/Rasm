@@ -1,11 +1,14 @@
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import cpp from '@rasm/nx-cpp';
+import { cmake } from '@rasm/nx-cpp/executors/cmake';
 import { it } from '@rasm/testing/nx';
 import { Workspace } from '@rasm/testing/workspace';
-import { Record } from 'effect';
+import { Record, Schema } from 'effect';
 import { describe, expect } from 'vitest';
-import { configuredGraph, presets, ran, tree } from '#/fixtures';
+import { configuredGraph } from '#/configured-graph';
+import { presets } from '#/presets';
+import { tree } from '#/tree';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -69,7 +72,7 @@ describe('release of a packaged project', () => {
             workflowPresets: [{ name: 'default', steps: [{ type: 'configure', name: 'default' }] }],
             packagePresets: [{ name: 'archive', configurePreset: 'elsewhere', generators: ['TGZ'] }],
         };
-        const graph = await configuredGraph(workspace.write({ ...packaged, 'CMakePresets.json': JSON.stringify(elsewhere) }));
+        const graph = await configuredGraph(workspace.write({ ...packaged, 'CMakePresets.json': Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))(elsewhere) }));
 
         expect(['pack' in (graph.nodes['fixture_tool']?.data.targets ?? {}), graph.nodes['fixture_tool']?.data.tags]).toStrictEqual([false, []]);
     });
@@ -82,7 +85,7 @@ describe('pack', () => {
     ])('builds the project and writes its archive to $case, the folder it declares', async ({ options, folder }, { workspace }) => {
         const graph = await configuredGraph(workspace.write({ ...packaged, 'CMakePresets.json': presets({ default: {} }, { packagePresets: [archive] }) }), options);
 
-        const { success } = await ran(workspace, graph, 'fixture_tool', 'pack');
+        const { success } = await workspace.execute(cmake, { graph, project: 'fixture_tool', target: 'pack' });
 
         expect([success, Workspace.outputs({ graph, project: 'fixture_tool', target: 'pack' })]).toStrictEqual([true, [folder]]);
         expect(readdirSync(join(workspace.root, folder))).toContainEqual(expect.stringMatching(/^fixture_tool-0\.1\.0-.+\.tar\.gz$/u));
