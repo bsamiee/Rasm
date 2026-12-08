@@ -23,6 +23,8 @@ const Sources = Schema.String.check(Schema.isPattern(/^[[!-~]--[;,]]+$/v)).pipe(
 const isSources = Schema.is(Schema.Array(Schema.String));
 const Nonce = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9+/_-]+={0,2}$/u)).pipe(Schema.brand('Nonce'));
 const DictionaryKey = Schema.String.check(Schema.makeFilter(isValidKeyStr, { expected: 'an RFC 8941 dictionary key' }));
+const AllowlistKeyword = Schema.Literals(['self', '*']);
+const isAllowlistKeyword = Schema.is(AllowlistKeyword);
 const ContentSecurity = Schema.Struct({
     'default-src': Sources,
     'script-src': Sources,
@@ -68,7 +70,7 @@ class ResponsePolicy extends Schema.Class<ResponsePolicy, { readonly brand: uniq
             preload: Schema.Boolean.pipe(Schema.optionalKey),
         }),
     ]).pipe(Schema.withDecodingDefaultKey(Effect.succeed(false as const)), Schema.withConstructorDefault(Effect.succeed(false as const))),
-    permissionsPolicy: Schema.Record(DictionaryKey, Schema.Array(Schema.Union([Schema.Literals(['self', '*']), Schema.TemplateLiteral(['https://', Schema.String]), Schema.TemplateLiteral(['http://', Schema.String])]))).pipe(
+    permissionsPolicy: Schema.Record(DictionaryKey, Schema.Array(Schema.Union([AllowlistKeyword, Schema.TemplateLiteral(['https://', Schema.String]), Schema.TemplateLiteral(['http://', Schema.String])]))).pipe(
         Schema.withDecodingDefaultKey(Effect.succeed({})),
         Schema.withConstructorDefault(Effect.succeed({})),
     ),
@@ -141,7 +143,7 @@ class ResponsePolicy extends Schema.Class<ResponsePolicy, { readonly brand: uniq
                 'Cross-Origin-Resource-Policy': this.corp,
                 'Cross-Origin-Embedder-Policy': this.coep,
                 'Strict-Transport-Security': https && this.hsts !== false && [`max-age=${Math.floor(Duration.toSeconds(this.hsts.maxAge))}`, this.hsts.includeSubDomains === true && 'includeSubDomains', this.hsts.preload === true && 'preload'].filter(Predicate.isString).join('; '),
-                'Permissions-Policy': serializeDictionary(Record.map(this.permissionsPolicy, (allowlist) => [allowlist.map((entry): [string | Token, Map<string, never>] => [entry === 'self' || entry === '*' ? new Token(entry) : entry, new Map<string, never>()]), new Map<string, never>()])),
+                'Permissions-Policy': serializeDictionary(Record.map(this.permissionsPolicy, (allowlist) => [allowlist.map((entry): [string | Token, Map<string, never>] => [isAllowlistKeyword(entry) ? new Token(entry) : entry, new Map<string, never>()]), new Map<string, never>()])),
                 'Reporting-Endpoints': serializeDictionary(Record.map(this.reportingEndpoints, (url) => url.href)),
             },
             (value): value is string => Predicate.isString(value) && String.isNonEmpty(value),

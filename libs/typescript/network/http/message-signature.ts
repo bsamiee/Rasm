@@ -32,10 +32,13 @@ const asymmetricAlgorithms = {
     'rsa-v1_5-sha256': Signature.rsaPkcs1v15Sha256,
 } as const;
 const digestAlgorithms = { 'sha-256': Digest.sha256, 'sha-512': Digest.sha512 } as const;
-const privatePemFormats = [
-    ['-----BEGIN RSA PRIVATE KEY-----', KeyFormat.pkcs1],
-    ['-----BEGIN EC PRIVATE KEY-----', KeyFormat.sec1],
-] as const;
+const pemLabel = /-----BEGIN (?<label>[^\n\r-]+)-----/u;
+const pemDecoders: Record.ReadonlyRecord<string, (spec: Signature.Algorithm, text: string) => Effect.Effect<Signature.PrivateKey | Signature.PublicKey, CryptoError.CryptoError>> = {
+    'PUBLIC KEY': (spec, text) => KeyFormat.decodePublic(KeyFormat.pem(KeyFormat.spki), spec, text),
+    'PRIVATE KEY': (spec, text) => KeyFormat.decodePrivate(KeyFormat.pem(KeyFormat.pkcs8), spec, text),
+    'RSA PRIVATE KEY': (spec, text) => KeyFormat.decodePrivate(KeyFormat.pem(KeyFormat.pkcs1), spec, text),
+    'EC PRIVATE KEY': (spec, text) => KeyFormat.decodePrivate(KeyFormat.pem(KeyFormat.sec1), spec, text),
+};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -93,7 +96,14 @@ class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: 
                             Match.when(Mac.isKey, (existing) => invalidKey('Signature', spec.name, existing.algorithm.name)),
                             Match.when(Redacted.isRedacted, (secret) => {
                                 const text = Redacted.value(secret);
-                                return text.includes('-----BEGIN PUBLIC KEY-----') ? KeyFormat.decodePublic(KeyFormat.pem(KeyFormat.spki), spec, text) : KeyFormat.decodePrivate(KeyFormat.pem(privatePemFormats.find(([marker]) => text.includes(marker))?.[1] ?? KeyFormat.pkcs8), spec, text);
+                                const label = Option.fromNullishOr(pemLabel.exec(text)?.groups?.['label']);
+                                return label.pipe(
+                                    Option.flatMap((held) => Record.get(pemDecoders, held)),
+                                    Option.match({
+                                        onNone: () => invalidKey('Signature', `PEM ${Record.keys(pemDecoders).join(', ')}`, Option.getOrElse(label, () => 'text holding no PEM block')),
+                                        onSome: (decode) => decode(spec, text),
+                                    }),
+                                );
                             }),
                             Match.orElse((jwk) => (jwk.d === undefined ? KeyFormat.decodePublic(KeyFormat.jwk, spec, jwk) : KeyFormat.decodePrivate(KeyFormat.jwk, spec, jwk))),
                         ),
@@ -232,7 +242,7 @@ class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: 
                     onSuccess: (misses) =>
                         Array.max(
                             misses,
-                            Order.mapInput(Order.Number, ({ reason }: HttpSecurityError) => ['Mismatch', 'Stale'].indexOf(reason._tag)),
+                            Order.mapInput(Order.Number, ({ reason }: HttpSecurityError) => HttpSecurityError.fields.reason.matchOrElse(reason, { Mismatch: () => 1, Stale: () => 2 }, () => 0)),
                         ),
                     onFailure: (outcome) => (CryptoError.isCryptoError(outcome) ? outcome : Effect.succeed(outcome)),
                 }),

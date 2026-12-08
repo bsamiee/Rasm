@@ -7,10 +7,7 @@ import { RpcError } from '#/errors';
 
 type ServerContext = Parameters<RpcMiddleware.RpcMiddleware<never, RpcError, never>>[1];
 
-interface AuthClientOptions {
-    readonly header?: string | undefined;
-    readonly scheme?: string | null | undefined;
-}
+type AuthClientOptions = { readonly scheme?: string | undefined; readonly header?: undefined } | { readonly header: string; readonly scheme?: undefined };
 
 interface AuthId<I, Name extends string> extends Context.ServiceClass.Shape<Name, RpcMiddleware.RpcMiddleware<I, RpcError, never>> {
     readonly [RpcMiddleware.TypeId]: {
@@ -60,12 +57,9 @@ const makeAuth = <I, S, const Name extends string>(
             );
 
         static readonly client = <R = never>(token: string | Effect.Effect<string, RpcError, R>, options?: AuthClientOptions) => {
-            const key = options?.header ?? 'authorization';
-            const defaultScheme = key.toLowerCase() === 'authorization' ? 'Bearer' : null;
-            const scheme = options?.scheme === undefined ? defaultScheme : options.scheme;
-            const format = scheme === null || scheme.length === 0 ? Function.identity<string> : (value: string) => `${scheme} ${value}`;
+            const { header, format } = options?.header === undefined ? { header: 'authorization', format: (value: string) => `${options?.scheme ?? 'Bearer'} ${value}` } : { header: options.header, format: Function.identity<string> };
             const resolveToken = Predicate.isString(token) ? Effect.succeed(format(token)) : Effect.map(token, format);
-            return RpcMiddleware.layerClient(Auth, ({ next, request }) => Effect.flatMap(resolveToken, (value) => next({ ...request, headers: Headers.set(request.headers, key, value) })));
+            return RpcMiddleware.layerClient(Auth, ({ next, request }) => Effect.flatMap(resolveToken, (value) => next({ ...request, headers: Headers.set(request.headers, header, value) })));
         };
     }
     return Auth;
