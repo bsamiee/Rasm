@@ -43,6 +43,8 @@ const selection = ({ assets, assetId }: PlaceFileProps, order: readonly string[]
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+const AssetMenu = ActionMenu.of(Asset);
+
 const PlaceFile = Html.component({
     name: 'PlaceFile',
     props: PlaceFileProps,
@@ -62,22 +64,19 @@ const PlaceFile = Html.component({
         const { assets } = h.props;
         const { file, pages, chosen } = selection(h.props, model.order);
         const allValues = pages.map(({ page }) => `${page.number}`);
+        const files = Record.values(assets);
         return h.div.class('place-file').children(
             pages.length > 0 ? h.p.class('hint').children('Select sheets in presentation order. Publishing any sheet makes whole PDF public') : undefined,
-            ActionMenu(h, {
-                key: 'source-file',
-                props: {
-                    label: Option.match(file, { onNone: () => 'Select file', onSome: Struct.get('name') }),
-                    ariaLabel: 'Source file',
-                    items: Record.values(assets).map((asset) => ({ value: asset.id, label: asset.name })),
-                },
-                onEmit: {
-                    Picked: ({ value }) => {
-                        const found = Record.values(assets).find((asset) => asset.id === value);
-                        return found === undefined ? undefined : PlaceFileMessage.SelectedAsset({ assetId: found.id });
+            Array.isReadonlyArrayNonEmpty(files) &&
+                AssetMenu(h, {
+                    key: 'source-file',
+                    props: {
+                        label: Option.match(file, { onNone: () => 'Select file', onSome: Struct.get('name') }),
+                        ariaLabel: 'Source file',
+                        items: Array.map(files, (asset) => ({ value: asset, label: asset.name })),
                     },
-                },
-            }),
+                    onEmit: { Picked: ({ value }) => PlaceFileMessage.SelectedAsset({ assetId: value.id }) },
+                }),
             h.div.class('place-summary').children(
                 h.p.class('hint').children(Labels.joinDetails([Labels.format.count(chosen.length, { other: 'selected' }), pages.length > 0 ? Labels.format.count(pages.length, { one: 'sheet', other: 'sheets' }) : undefined])),
                 Button(h, { props: { disabled: chosen.length === 0 }, onPress: PlaceFileMessage.ClickedAdd() })

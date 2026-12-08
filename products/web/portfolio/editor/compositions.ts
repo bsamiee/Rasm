@@ -2,11 +2,11 @@ import { ActionMenu } from '@rasm/web-ui/collection/action-menu';
 import { Reorderable } from '@rasm/web-ui/collection/reorderable';
 import { Icon } from '@rasm/web-ui/icon';
 import { ConfirmDialog } from '@rasm/web-ui/overlay/confirm-dialog';
-import { Array, Option, Schema } from 'effect';
+import { Array, Option, Schema, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import type { Renderer } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
-import { Button, Checkbox, SortableList } from 'effect/ui/kit';
+import { Button } from 'effect/ui/kit';
 import { Check, GripVertical } from 'lucide';
 import { Choice } from '#/editor/choice';
 import { PlacementFields } from '#/editor/placement-fields';
@@ -18,32 +18,29 @@ import { Composition, type Entry } from '#/model/portfolio';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+const CompositionList = Reorderable.of({ item: Schema.toType(Composition), key: Struct.get('id'), label: Labels.compositionLabel });
+
+const PairMenu = ActionMenu.of(Schema.toType(Composition));
+
 const Compositions = <Msg>(
     h: Html.H<Msg>,
     options: {
         readonly assets: typeof Asset.Library.Service;
         readonly entry: Entry;
         readonly selected: Composition['id'] | null;
-        readonly selectedIds: readonly string[];
         readonly choosing: boolean;
         readonly editorRef: Renderer.Ref<HTMLDivElement>;
         readonly onToggleChoosing: Msg;
         readonly onSelect: (id: Composition['id']) => Msg;
         readonly onUpload: Msg;
         readonly onPlace: Msg;
-        readonly onToggle: (id: string, checked: boolean) => Msg;
-        readonly onReorder: (from: number, to: number) => Msg;
-        readonly onMove: (movedIds: readonly string[], targetId: string) => Msg;
         readonly onUpdateCompositions: (next: readonly Composition[]) => Msg;
         readonly onUseHero: (placement: typeof Placement.Type) => Msg;
         readonly onUseCover: (placement: typeof Placement.Type) => Msg;
     },
 ) => {
-    const { assets, entry, selected, selectedIds, choosing, editorRef, onToggleChoosing, onSelect, onUpload, onPlace, onToggle, onReorder, onMove, onUpdateCompositions, onUseHero, onUseCover } = options;
+    const { assets, entry, selected, choosing, editorRef, onToggleChoosing, onSelect, onUpload, onPlace, onUpdateCompositions, onUseHero, onUseCover } = options;
     const item = Array.findFirst(entry.compositions, (candidate) => selected !== null && candidate.id === selected).pipe(Option.orElse(() => Array.head(entry.compositions)));
-    const pruned = Reorderable.pruneSelection(selectedIds, entry.compositions);
-    const selectedSet = new Set(pruned);
-    const removal = `Remove ${Labels.format.count(pruned.length, { one: 'selected composition', other: 'selected compositions' })}`;
     const replaceItem = (targetId: Composition['id'], ...values: readonly Composition[]) => onUpdateCompositions(Array.flatMap(entry.compositions, (candidate) => (candidate.id === targetId ? values : [candidate])));
     return [
         h.div.class('actions').children(
@@ -56,69 +53,46 @@ const Compositions = <Msg>(
                 .children(choosing ? 'Close' : 'Choose'),
         ),
         h.div.class('sequence-layout').children(
-            h.div.attr('data-open', choosing ? '' : undefined).children(
-                pruned.length > 0
-                    ? h.div.class('actions').children(
-                          ConfirmDialog(h, {
-                              key: 'bulk-remove-compositions',
-                              props: {
-                                  ...Labels.confirmation,
-                                  triggerLabel: removal,
-                                  title: removal,
-                                  confirmLabel: removal,
-                              },
-                              onEmit: { Confirmed: () => onUpdateCompositions(entry.compositions.filter((candidate) => !selectedSet.has(candidate.id))) },
-                          }),
-                      )
-                    : undefined,
-                SortableList(h, {
-                    key: `compositions-${entry.id}`,
-                    props: { items: entry.compositions.map(({ id }) => id) },
-                    onEmit: ({ from, to }) => onReorder(from, to),
-                    view: (sortable) =>
-                        h.div.children(
-                            sortable.list(h.div.class('editor-sequence').attrs({ role: 'grid', 'aria-label': `${Labels.entryTitle(entry)} compositions` })).children(
-                                entry.compositions.map((candidate) => {
-                                    const label = Labels.compositionLabel(candidate);
-                                    const isSelected = selectedSet.has(candidate.id);
-                                    const moved = isSelected ? selectedSet : new Set([candidate.id]);
-                                    const moveTargets = entry.compositions.map((target) => ({ value: target.id, label: Labels.compositionLabel(target), disabled: moved.has(target.id) }));
-                                    return sortable.item({ element: h.div.class('sequence-row').attrs({ role: 'row', 'aria-label': label }).key(candidate.id), id: candidate.id }).children(
-                                        h.div
-                                            .class('sequence-cell')
-                                            .attr('role', 'gridcell')
-                                            .children(
-                                                Checkbox(h, {
-                                                    key: `select-comp-${candidate.id}`,
-                                                    props: { checked: isSelected },
-                                                    onEmit: { Toggled: ({ checked }) => onToggle(candidate.id, checked) },
-                                                    view: (checkbox) => checkbox.root(h.button.class('editor-checkbox', 'sequence-checkbox').attr('aria-label', `Select ${label}`)).children(checkbox.indicator(h.span.class('checkbox-box')).children(Icon(h, Check, { size: 14, className: 'lucide-check' }))),
-                                                }),
-                                                sortable
-                                                    .handle({ element: h.button.class('sequence-handle'), id: candidate.id })
-                                                    .attr('aria-label', `Reorder ${label}`)
-                                                    .children(Icon(h, GripVertical, { size: 16, className: 'lucide-grip-vertical' })),
-                                                ActionMenu(h, {
-                                                    key: `move-comp-${candidate.id}`,
-                                                    props: {
-                                                        label: 'Move',
-                                                        ariaLabel: `Move ${label}`,
-                                                        items: moveTargets,
-                                                    },
-                                                    onEmit: { Picked: ({ value }) => onMove([...moved], value) },
-                                                }),
-                                                Button(h, { onPress: onSelect(candidate.id) })
-                                                    .class('sequence-item')
-                                                    .attr('aria-pressed', `${Option.exists(item, ({ id }) => id === candidate.id)}`)
-                                                    .children(candidate.items.every((placement) => placement.kind === 'image') ? h.div.attr('inert', '').children(CompositionGrid(h, { active: false, composition: candidate, presentation: 'thumbnail', renderMedia: true })) : undefined, label),
-                                            ),
-                                    );
-                                }),
+            CompositionList(h, {
+                key: `compositions-${entry.id}`,
+                props: { items: entry.compositions, role: 'list', label: `${Labels.entryTitle(entry)} compositions` },
+                onEmit: { Reordered: ({ items }) => onUpdateCompositions(items), Toggled: () => undefined },
+                view: (list) => {
+                    const chosen = new Set(list.selected.map(Struct.get('id')));
+                    const removal = `Remove ${Labels.format.count(chosen.size, { one: 'selected composition', other: 'selected compositions' })}`;
+                    return h.div.attr('data-open', choosing ? '' : undefined).children(
+                        chosen.size > 0
+                            ? list.actions(h.div.class('actions')).children(
+                                  ConfirmDialog(h, {
+                                      key: 'bulk-remove-compositions',
+                                      props: {
+                                          ...Labels.confirmation,
+                                          triggerLabel: removal,
+                                          title: removal,
+                                          confirmLabel: removal,
+                                      },
+                                      onEmit: { Confirmed: () => onUpdateCompositions(entry.compositions.filter((candidate) => !chosen.has(candidate.id))) },
+                                  }),
+                              )
+                            : undefined,
+                        list.list(h.div.class('editor-sequence')).children(
+                            entry.compositions.map((candidate) =>
+                                list.row({ element: h.div.class('sequence-row'), item: candidate }).children(
+                                    list.cell(h.div.class('sequence-cell')).children(
+                                        list.select(h.button.class('editor-checkbox', 'sequence-checkbox'), candidate).children(h.span.class('checkbox-box').children(Icon(h, Check, { size: 14, className: 'lucide-check' }))),
+                                        list.handle({ element: h.button.class('sequence-handle'), item: candidate }).children(Icon(h, GripVertical, { size: 16, className: 'lucide-grip-vertical' })),
+                                        Button(h, { onPress: onSelect(candidate.id) })
+                                            .class('sequence-item')
+                                            .attr('aria-pressed', `${Option.exists(item, ({ id }) => id === candidate.id)}`)
+                                            .children(candidate.items.every((placement) => placement.kind === 'image') ? h.div.attr('inert', '').children(CompositionGrid(h, { active: false, composition: candidate, presentation: 'thumbnail', renderMedia: true })) : undefined, Labels.compositionLabel(candidate)),
+                                    ),
+                                ),
                             ),
-                            sortable.status(h.div.class('sr-only')).children(Reorderable.formatAnnouncement(entry.compositions, Labels.compositionLabel, sortable.announcement)),
                         ),
-                }),
-            ),
+                        list.status(h.div),
+                    );
+                },
+            }),
             Option.match(item, {
                 onNone: () => undefined,
                 onSome: (current) => {
@@ -166,18 +140,14 @@ const Compositions = <Msg>(
                             second === undefined ? undefined : fields('second', second, (next) => [first, next]),
                             h.div.class('actions').children(
                                 second === undefined
-                                    ? ActionMenu(h, {
-                                          key: `pair-${current.id}`,
-                                          props: {
-                                              label: 'Pair with',
-                                              items: pairCandidates.map((pair) => ({ value: pair.id, label: Labels.placementTitle(pair.items[0]) })),
-                                          },
-                                          onEmit: {
-                                              Picked: ({ value }) => {
-                                                  const pair = pairCandidates.find((candidate) => candidate.id === value);
-                                                  return pair === undefined ? undefined : onUpdateCompositions(entry.compositions.filter((candidate) => candidate.id !== pair.id).map((candidate) => (candidate.id === current.id ? { ...candidate, items: [first, pair.items[0]] } : candidate)));
-                                              },
-                                          },
+                                    ? Array.match(pairCandidates, {
+                                          onEmpty: () => undefined,
+                                          onNonEmpty: (pairs) =>
+                                              PairMenu(h, {
+                                                  key: `pair-${current.id}`,
+                                                  props: { label: 'Pair with', items: Array.map(pairs, (pair) => ({ value: pair, label: Labels.placementTitle(pair.items[0]) })) },
+                                                  onEmit: { Picked: ({ value }) => onUpdateCompositions(entry.compositions.filter((candidate) => candidate.id !== value.id).map((candidate) => (candidate.id === current.id ? { ...candidate, items: [first, value.items[0]] } : candidate))) },
+                                              }),
                                       })
                                     : [
                                           Button(h, { onPress: replaceItem(current.id, { ...current, items: [second, first] }) })

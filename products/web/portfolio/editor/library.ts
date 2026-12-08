@@ -1,7 +1,7 @@
 import { ActionMenu } from '@rasm/web-ui/collection/action-menu';
 import { Icon } from '@rasm/web-ui/icon';
 import { ConfirmDialog } from '@rasm/web-ui/overlay/confirm-dialog';
-import { Array, ByteSize, Option, Record } from 'effect';
+import { Array, ByteSize, Option, Record, Schema } from 'effect';
 import type { Renderer } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
 import { Button } from 'effect/ui/kit';
@@ -10,13 +10,15 @@ import { Labels } from '#/media/labels';
 import { MediaFigure } from '#/media/media-figure';
 import { Asset } from '#/model/asset';
 import { Placement } from '#/model/placement';
-import { type Entry, Portfolio } from '#/model/portfolio';
+import { Entry, Portfolio } from '#/model/portfolio';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const summary = Asset.matchOrElse({ pdf: ({ size, pages }) => [Labels.format.bytes(ByteSize.bytes(size)), Labels.format.count(pages.length, { one: 'sheet', other: 'sheets' })] }, ({ size }) => [Labels.format.bytes(ByteSize.bytes(size))]);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+const EntryMenu = ActionMenu.of(Schema.toType(Entry));
 
 const Library = <Msg>(
     h: Html.H<Msg>,
@@ -100,21 +102,12 @@ const Library = <Msg>(
                             }),
                         ),
                         h.div.class('actions').children(
-                            portfolio.entries.length > 0
-                                ? ActionMenu(h, {
-                                      key: `add-entry-${asset.id}`,
-                                      props: {
-                                          label: 'Add to entry',
-                                          items: portfolio.entries.map((entry) => ({ value: entry.id, label: Labels.entryTitle(entry) })),
-                                      },
-                                      onEmit: {
-                                          Picked: ({ value }) => {
-                                              const entry = portfolio.entries.find((candidate) => candidate.id === value);
-                                              return entry === undefined ? undefined : onPlace(entry.id, asset.id);
-                                          },
-                                      },
-                                  })
-                                : undefined,
+                            Array.isReadonlyArrayNonEmpty(portfolio.entries) &&
+                                EntryMenu(h, {
+                                    key: `add-entry-${asset.id}`,
+                                    props: { label: 'Add to entry', items: Array.map(portfolio.entries, (entry) => ({ value: entry, label: Labels.entryTitle(entry) })) },
+                                    onEmit: { Picked: ({ value }) => onPlace(value.id, asset.id) },
+                                }),
                             Button(h, { onPress: onUseHero(placement) })
                                 .class('button', 'button-ghost')
                                 .children('Use as hero'),

@@ -1,50 +1,73 @@
-import { Schema } from 'effect';
+import { Array, Option, pipe, Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
-import { Menu, MenuItem, MenuProps } from 'effect/ui/kit';
+import { Menu, MenuProps } from 'effect/ui/kit';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const Position = Schema.NumberFromString.check(Schema.isInt());
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const ActionMenuMessage = UiSchema.TaggedEnum({ RequestedOpen: {}, RequestedClose: {}, PickedItem: { value: Schema.String } });
-const ActionMenuEvents = UiSchema.TaggedEnum({ Picked: { value: Schema.String } });
+const Model = Schema.Struct({ open: Schema.Boolean });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const of = <A, I>(item: Schema.Codec<A, I>) => {
+    const Message = UiSchema.TaggedEnum({ RequestedOpen: {}, RequestedClose: {}, PickedItem: { value: item } });
+    const Events = UiSchema.TaggedEnum({ Picked: { value: item } });
+    return Html.component({
+        name: 'ActionMenu',
+        props: Schema.Struct({
+            label: Schema.String,
+            items: Schema.NonEmptyArray(Schema.Struct({ value: item, label: Schema.String, disabled: Schema.optional(Schema.Boolean) })),
+            ariaLabel: Schema.optional(Schema.String),
+            disabled: Schema.optional(Schema.Boolean),
+            side: MenuProps.fields.side,
+            align: MenuProps.fields.align,
+        }),
+        model: Model,
+        message: Message,
+        events: Events,
+    }).make({
+        init: () => ({ open: false }),
+        update: {
+            RequestedOpen: ($) => $.evolve({ open: $.props.disabled !== true }),
+            RequestedClose: ($) => $.evolve({ open: false }),
+            PickedItem: ($, { value }) => $.set({ open: false }).emit(Events.Picked({ value })),
+        },
+        view: (h, model) => {
+            const { props } = h;
+            const entries = props.items.map(({ label, disabled }, position) => ({ value: `${position}`, label, disabled }));
+            return Menu(h, {
+                props: { open: model.open, items: entries, disabled: props.disabled === true || props.items.every(({ disabled }) => disabled === true), side: props.side, align: props.align },
+                onEmit: {
+                    RequestedOpen: () => Message.RequestedOpen(),
+                    RequestedClose: () => Message.RequestedClose(),
+                    Picked: ({ value }) =>
+                        pipe(
+                            Schema.decodeOption(Position)(value),
+                            Option.flatMap((position) => Array.get(props.items, position)),
+                            Option.map((picked) => Message.PickedItem({ value: picked.value })),
+                            Option.getOrUndefined,
+                        ),
+                    Highlighted: () => undefined,
+                    RequestedQuery: () => undefined,
+                    Settled: () => undefined,
+                },
+                view: (menu) =>
+                    h.div.children(
+                        menu.trigger({ element: h.button.attr('aria-label', props.ariaLabel) }).children(props.label),
+                        menu.mounted ? menu.positioner(h.div).children(menu.popup(h.div).children(entries.map((entry) => menu.item({ element: h.div.key(entry.value), value: entry.value }).children(entry.label)))) : undefined,
+                    ),
+            });
+        },
+    });
+};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const ActionMenu = Html.component({
-    name: 'ActionMenu',
-    props: Schema.Struct({ label: Schema.String, items: Schema.Array(MenuItem), ariaLabel: Schema.optional(Schema.String), disabled: Schema.optional(Schema.Boolean), side: MenuProps.fields.side, align: MenuProps.fields.align }),
-    model: Schema.Struct({ open: Schema.Boolean }),
-    message: ActionMenuMessage,
-    events: ActionMenuEvents,
-}).make({
-    init: () => ({ open: false }),
-    update: {
-        RequestedOpen: ($) => $.evolve({ open: $.props.disabled !== true }),
-        RequestedClose: ($) => $.evolve({ open: false }),
-        PickedItem: ($, { value }) => $.set({ open: false }).emit(ActionMenuEvents.Picked({ value })),
-    },
-    view: (h, model) => {
-        const { props } = h;
-        const disabled = props.disabled === true || props.items.every((item) => item.disabled === true);
-        return Menu(h, {
-            props: { open: model.open, items: props.items, disabled, side: props.side, align: props.align },
-            onEmit: {
-                RequestedOpen: () => ActionMenuMessage.RequestedOpen(),
-                RequestedClose: () => ActionMenuMessage.RequestedClose(),
-                Picked: ({ value }) => ActionMenuMessage.PickedItem({ value }),
-                Highlighted: () => undefined,
-                RequestedQuery: () => undefined,
-                Settled: () => undefined,
-            },
-            view: (menu) => {
-                const trigger = menu.trigger({ element: h.button.attrs({ 'data-action-menu-trigger': '', 'aria-label': props.ariaLabel }) }).children(props.label);
-                const items = props.items.map((item) => menu.item({ element: h.div.attr('data-action-menu-item', '').key(item.value), value: item.value }).children(item.label));
-                const popup = menu.mounted ? menu.positioner(h.div.attr('data-action-menu-positioner', '')).children(menu.popup(h.div.attr('data-action-menu-popup', '')).children(items)) : undefined;
-                return h.div.attr('data-action-menu', '').children(trigger, popup);
-            },
-        });
-    },
-});
+const ActionMenu = { of } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

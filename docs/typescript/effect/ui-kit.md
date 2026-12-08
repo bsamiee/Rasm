@@ -81,13 +81,15 @@ Rasm styles `effect/ui/kit` exclusively with native CSS cascade layers, `@scope`
 |  [04]   | `./styles/base.css`                | `@layer base` `[data-*]`, `[popover]`, and overlay host styles reading theme tokens            |
 |  [05]   | `./overlay/host`                   | `Overlay` stacking kit dialogs, drawers, and popovers in the top layer, toasts through Toaster |
 |  [06]   | `./overlay/confirm-dialog`         | `ConfirmDialog` over `AlertDialog` setting `initialFocus` on Cancel                            |
-|  [07]   | `./collection/action-menu`         | `ActionMenu` stateful `Menu` trigger emitting typed pick events                                |
-|  [08]   | `./collection/reorderable`         | `Reorderable` composing multi-select, bulk actions, `SortableList`, and Move menu              |
-|  [09]   | `./icon`                           | `Icon` drawing a Lucide `IconNode` or an iconography `SpriteRef` as `h.svg(...)`               |
-|  [10]   | `./form`                           | `Form` (`lines`, `fieldErrors`, `rule`, `firstInvalid`, `summary`)                             |
-|  [11]   | `./interaction/viewport`           | `Viewport` pan and zoom over `@use-gesture/vanilla` with keys on the focused surface           |
-|  [12]   | `./interaction/spatial-navigation` | `SpatialNavigation` moving roving focus by arrow key across rendered item geometry             |
-|  [13]   | `./interaction/modifier`           | `holdsModifier` testing an event for a held Alt, Control, or Meta key                          |
+|  [07]   | `./collection/action-menu`         | `ActionMenu.of(item)` menu button over `Menu` emitting `Picked` with the item itself           |
+|  [08]   | `./collection/reorderable`         | `Reorderable.of` headless `SortableList` with selection, block moves, and `Messages` status    |
+|  [09]   | `./collection/listbox`             | `Listbox.of(item)` APG listbox over `ListNavigation` and `Typeahead` emitting `Activated`      |
+|  [10]   | `./styles/collection.css`          | `@layer components` menu, listbox, option, and sortable rules on kit part attributes           |
+|  [11]   | `./icon`                           | `Icon` drawing a Lucide `IconNode` or an iconography `SpriteRef` as `h.svg(...)`               |
+|  [12]   | `./form`                           | `Form` (`lines`, `fieldErrors`, `rule`, `firstInvalid`, `summary`)                             |
+|  [13]   | `./interaction/viewport`           | `Viewport` pan and zoom over `@use-gesture/vanilla` with keys on the focused surface           |
+|  [14]   | `./interaction/spatial-navigation` | `SpatialNavigation` moving roving focus by arrow key across rendered item geometry             |
+|  [15]   | `./interaction/modifier`           | `holdsModifier` testing an event for a held Alt, Control, or Meta key                          |
 
 Theme and overlay rules:
 - `Theme` runs where the site's Vite config runs, as its engines (colorjs, HarfBuzz, ICU, motion springs) stay out of browser bundles

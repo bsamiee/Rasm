@@ -1,5 +1,5 @@
 import { ActionMenu } from '@rasm/web-ui/collection/action-menu';
-import { Match, Record, String, Struct } from 'effect';
+import { Array, Match, Record, String, Struct } from 'effect';
 import type { View } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
 import { Button, Field, Input, Slider } from 'effect/ui/kit';
@@ -23,6 +23,10 @@ const framings = [
 const present = <K extends 'caption' | 'alt' | 'description'>(key: K, input: string) => (String.isNonEmpty(input) ? Record.singleton(key, input) : undefined);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+const SheetMenu = ActionMenu.of(Asset.Sheet);
+
+const PosterMenu = ActionMenu.of(Asset.cases.image);
 
 const PlacementFields = <Msg, R = never>(
     h: Html.H<Msg>,
@@ -56,19 +60,14 @@ const PlacementFields = <Msg, R = never>(
         Match.value(value).pipe(
             Match.discriminatorsExhaustive('kind')({
                 pdf: (sheet) =>
-                    ActionMenu(h, {
+                    SheetMenu(h, {
                         key: `${prefix}-sheet`,
                         props: {
                             label: Labels.sheetLabel(sheet.page, sheet.asset.pages.length),
                             ariaLabel: 'Sheet',
-                            items: sheet.asset.sheets.map((page) => ({ value: page.number.toString(), label: Labels.sheetLabel(page, sheet.asset.pages.length) })),
+                            items: Array.map(sheet.asset.sheets, (page) => ({ value: page, label: Labels.sheetLabel(page, sheet.asset.pages.length) })),
                         },
-                        onEmit: {
-                            Picked: ({ value: picked }) => {
-                                const page = sheet.asset.sheets.find((candidate) => candidate.number.toString() === picked);
-                                return page === undefined ? undefined : onChange({ ...sheet, page });
-                            },
-                        },
+                        onEmit: { Picked: ({ value: page }) => onChange({ ...sheet, page }) },
                     }),
                 image: (image) => [
                     Choice(h, {
@@ -127,20 +126,16 @@ const PlacementFields = <Msg, R = never>(
                 video: (film) => {
                     const images = Record.values(assets).filter(Asset.guards.image);
                     return h.div.class('placement-poster').children(
-                        ActionMenu(h, {
-                            key: `${prefix}-poster`,
-                            props: {
-                                label: film.poster === undefined ? 'Choose poster image' : Labels.joinDetails(['Poster', film.poster.name]),
-                                ariaLabel: 'Video poster',
-                                items: images.map((asset) => ({ value: asset.id, label: asset.name })),
-                            },
-                            onEmit: {
-                                Picked: ({ value: picked }) => {
-                                    const poster = images.find((asset) => asset.id === picked);
-                                    return poster === undefined ? undefined : onChange({ ...film, poster });
+                        Array.isReadonlyArrayNonEmpty(images) &&
+                            PosterMenu(h, {
+                                key: `${prefix}-poster`,
+                                props: {
+                                    label: film.poster === undefined ? 'Choose poster image' : Labels.joinDetails(['Poster', film.poster.name]),
+                                    ariaLabel: 'Video poster',
+                                    items: Array.map(images, (asset) => ({ value: asset, label: asset.name })),
                                 },
-                            },
-                        }),
+                                onEmit: { Picked: ({ value: poster }) => onChange({ ...film, poster }) },
+                            }),
                         film.poster === undefined
                             ? undefined
                             : Button(h, { onPress: onChange(Struct.omit(film, ['poster'])) })

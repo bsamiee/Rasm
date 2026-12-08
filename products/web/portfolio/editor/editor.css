@@ -479,7 +479,7 @@
 
         .sequence-cell {
             display: grid;
-            grid-template-columns: auto auto minmax(0, 1fr) auto;
+            grid-template-columns: auto auto minmax(0, 1fr);
             column-gap: 0.25rem;
             align-items: center;
 
@@ -513,20 +513,6 @@
                 touch-action: none;
                 cursor: grab;
             }
-
-            > div:has(.sequence-move) {
-                grid-area: 1 / 4;
-            }
-        }
-
-        .sequence-move {
-            min-block-size: 2.75rem;
-            padding-inline: 0.5rem;
-            font-size: 0.75rem;
-            line-height: 1rem;
-            color: var(--color-muted);
-            background: transparent;
-            border: 0;
         }
 
         .lucide-grip-vertical {

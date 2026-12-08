@@ -1,5 +1,5 @@
 import { ActionMenu } from '@rasm/web-ui/collection/action-menu';
-import { Array, ByteSize, Option, Record, Result, String, Struct } from 'effect';
+import { Array, ByteSize, Option, Record, Result, Schema, String, Struct } from 'effect';
 import { Mime } from 'effect/http';
 import type { Html } from 'effect/ui/html';
 import { Button, FileDrop, type FileDropRejectReason, Progress } from 'effect/ui/kit';
@@ -7,7 +7,7 @@ import { Choice } from '#/editor/choice';
 import { EditorState } from '#/editor/state';
 import { Labels } from '#/media/labels';
 import { Asset } from '#/model/asset';
-import type { Entry } from '#/model/portfolio';
+import { Entry } from '#/model/portfolio';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -24,6 +24,10 @@ const uploadProgress = EditorState.UploadStatus.match({
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+const UploadMenu = ActionMenu.of(EditorState.UploadItem);
+
+const SheetsMenu = ActionMenu.of(Schema.Struct({ entry: Entry.fields.id, asset: Asset.Id }));
 
 const Uploads = <Msg>(
     h: Html.H<Msg>,
@@ -58,10 +62,10 @@ const Uploads = <Msg>(
     const byId = Record.fromIterableWith(targets, (option) => [option.id, option]);
     const labelOf = (target: typeof EditorState.UploadDestination.Type) => Option.match(Record.get(byId, EditorState.destinationKey(target)), { onNone: () => 'Removed entry', onSome: Struct.get('label') });
     const queuedCount = files.filter(({ status }) => EditorState.UploadStatus.guards.Queued(status)).length;
-    const documents = Array.filterMap(files, ({ id, status, destination: target }) => {
+    const documents = Array.filterMap(files, ({ status, destination: target }) => {
         const asset = EditorState.UploadStatus.guards.Done(status) ? assets[status.asset] : undefined;
         const entry = entries.find((candidate) => target._tag === 'Entry' && candidate.id === target.id);
-        return Asset.guards.pdf(asset) && entry !== undefined ? Result.succeed({ value: id, label: Labels.joinDetails([asset.name, Labels.entryTitle(entry)]), entryId: entry.id, assetId: asset.id }) : Result.failVoid;
+        return Asset.guards.pdf(asset) && entry !== undefined ? Result.succeed({ value: { entry: entry.id, asset: asset.id }, label: Labels.joinDetails([asset.name, Labels.entryTitle(entry)]) }) : Result.failVoid;
     });
     const selectedFile = selectedId === null ? undefined : files.find((item) => item.id === selectedId);
     return [
@@ -80,16 +84,12 @@ const Uploads = <Msg>(
                     ),
             },
         }),
-        files.length > 0
-            ? ActionMenu(h, {
-                  key: 'file-destinations-menu',
-                  props: {
-                      label: 'File destinations',
-                      items: files.map((item) => ({ value: item.id, label: item.file.name })),
-                  },
-                  onEmit: { Picked: ({ value }) => onSelectFile(value) },
-              })
-            : undefined,
+        Array.isReadonlyArrayNonEmpty(files) &&
+            UploadMenu(h, {
+                key: 'file-destinations-menu',
+                props: { label: 'File destinations', items: Array.map(files, (item) => ({ value: item, label: item.file.name })) },
+                onEmit: { Picked: ({ value }) => onSelectFile(value.id) },
+            }),
         selectedFile === undefined
             ? undefined
             : h.div(
@@ -170,21 +170,12 @@ const Uploads = <Msg>(
                   )
                 : undefined,
             notices.map((text) => h.p.key(text).class('hint').attr('role', 'alert').children(text)),
-            documents.length > 0
-                ? ActionMenu(h, {
-                      key: 'choose-uploaded-sheets',
-                      props: {
-                          label: 'Choose uploaded sheets',
-                          items: documents.map(({ value, label }) => ({ value, label })),
-                      },
-                      onEmit: {
-                          Picked: ({ value }) => {
-                              const chosen = documents.find((doc) => doc.value === value);
-                              return chosen === undefined ? undefined : onPlace(chosen.entryId, chosen.assetId);
-                          },
-                      },
-                  })
-                : undefined,
+            Array.isReadonlyArrayNonEmpty(documents) &&
+                SheetsMenu(h, {
+                    key: 'choose-uploaded-sheets',
+                    props: { label: 'Choose uploaded sheets', items: documents },
+                    onEmit: { Picked: ({ value }) => onPlace(value.entry, value.asset) },
+                }),
             h.p.class('hint').children('Images and videos place directly. Choose PDF sheets after upload'),
             files.some(EditorState.isPendingUpload) ? h.p.class('hint').children('Keep tab open until uploads finish. Closing editor is safe') : undefined,
             h.p.class('hint').children('Publishing any sheet makes whole PDF public'),

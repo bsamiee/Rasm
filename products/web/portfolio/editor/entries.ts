@@ -1,114 +1,86 @@
-import { ActionMenu } from '@rasm/web-ui/collection/action-menu';
 import { Reorderable } from '@rasm/web-ui/collection/reorderable';
 import { Icon } from '@rasm/web-ui/icon';
 import { ConfirmDialog } from '@rasm/web-ui/overlay/confirm-dialog';
-import { Schema, String } from 'effect';
+import { Schema, String, Struct } from 'effect';
 import type { Renderer } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
-import { Button, Checkbox, Field, Input, SortableList } from 'effect/ui/kit';
+import { Button, Field, Input } from 'effect/ui/kit';
 import { Check, GripVertical } from 'lucide';
 import { Choice } from '#/editor/choice';
 import type { EditorState } from '#/editor/state';
 import { Labels } from '#/media/labels';
 import { Entry } from '#/model/portfolio';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const EntryList = Reorderable.of({ item: Schema.toType(Entry), key: Struct.get('id'), label: Labels.entryTitle });
 
 const List = <Msg>(
     h: Html.H<Msg>,
     options: {
         readonly entries: readonly Entry[];
-        readonly selectedIds: readonly string[];
         readonly last: Entry['id'] | null;
         readonly isLocked: (keys: ReadonlySet<string>) => boolean;
         readonly onSelect: (id: Entry['id']) => Msg;
-        readonly onToggle: (id: string, checked: boolean) => Msg;
-        readonly onReorder: (from: number, to: number) => Msg;
-        readonly onMove: (movedIds: readonly string[], targetId: string) => Msg;
+        readonly onReorder: (entries: readonly Entry[]) => Msg;
         readonly onRemove: (keys: readonly string[]) => Msg;
     },
 ) => {
-    const { entries, selectedIds, last, isLocked, onSelect, onToggle, onReorder, onMove, onRemove } = options;
-    const pruned = Reorderable.pruneSelection(selectedIds, entries);
-    const selectedSet = new Set(pruned);
-    const removal = `Remove ${Labels.format.count(pruned.length, { one: 'selected entry', other: 'selected entries' })}`;
-    return h.div.class('reorderable-region').children(
-        pruned.length > 0
-            ? h.div.class('actions').children(
-                  ConfirmDialog(h, {
-                      key: 'bulk-remove-entries',
-                      props: {
-                          ...Labels.confirmation,
-                          triggerLabel: removal,
-                          title: removal,
-                          confirmLabel: removal,
-                          disabled: isLocked(selectedSet),
-                      },
-                      onEmit: { Confirmed: () => onRemove(pruned) },
-                  }),
-              )
-            : undefined,
-        SortableList(h, {
-            key: 'entries-sortable',
-            props: { items: entries.map(({ id }) => id) },
-            onEmit: ({ from, to }) => onReorder(from, to),
-            view: (sortable) =>
-                h.div.children(
-                    sortable.list(h.div.class('editor-sequence').attrs({ role: 'grid', 'aria-label': 'Projects and studies' })).children(
-                        entries.map((item) => {
-                            const title = Labels.entryTitle(item);
-                            const isSelected = selectedSet.has(item.id);
-                            const moved = isSelected ? selectedSet : new Set([item.id]);
-                            const moveTargets = entries.map((target) => ({ value: target.id, label: Labels.entryTitle(target), disabled: moved.has(target.id) }));
-                            return sortable.item({ element: h.div.class('sequence-row').attrs({ role: 'row', 'aria-label': title }).key(item.id), id: item.id }).children(
-                                h.div
-                                    .class('sequence-cell')
-                                    .attr('role', 'gridcell')
-                                    .children(
-                                        Checkbox(h, {
-                                            key: `select-${item.id}`,
-                                            props: { checked: isSelected },
-                                            onEmit: { Toggled: ({ checked }) => onToggle(item.id, checked) },
-                                            view: (checkbox) => checkbox.root(h.button.class('editor-checkbox', 'sequence-checkbox').attr('aria-label', `Select ${title}`)).children(checkbox.indicator(h.span.class('checkbox-box')).children(Icon(h, Check, { size: 14, className: 'lucide-check' }))),
-                                        }),
-                                        sortable
-                                            .handle({ element: h.button.class('sequence-handle'), id: item.id })
-                                            .attr('aria-label', `Reorder ${title}`)
-                                            .children(Icon(h, GripVertical, { size: 16, className: 'lucide-grip-vertical' })),
-                                        ActionMenu(h, {
-                                            key: `move-${item.id}`,
-                                            props: {
-                                                label: 'Move',
-                                                ariaLabel: `Move ${title}`,
-                                                items: moveTargets,
-                                            },
-                                            onEmit: { Picked: ({ value }) => onMove([...moved], value) },
-                                        }),
-                                        h.div.class('entry-row').children(
-                                            Button(h, { onPress: onSelect(item.id) })
-                                                .class('entry-open')
-                                                .attr('aria-pressed', `${last === item.id}`)
-                                                .children(title, h.span.class('meta-line').children(Labels.format.count(item.compositions.length, { one: 'composition', other: 'compositions' }))),
-                                            ConfirmDialog(h, {
-                                                key: `remove-${item.id}`,
-                                                props: {
-                                                    ...Labels.confirmation,
-                                                    triggerLabel: 'Remove entry',
-                                                    title: 'Remove entry',
-                                                    confirmLabel: 'Remove entry',
-                                                    disabled: isLocked(new Set([item.id])),
-                                                },
-                                                onEmit: { Confirmed: () => onRemove([item.id]) },
-                                            }),
-                                        ),
-                                    ),
-                            );
-                        }),
+    const { entries, last, isLocked, onSelect, onReorder, onRemove } = options;
+    return EntryList(h, {
+        key: 'entries-sortable',
+        props: { items: entries, role: 'list', label: 'Projects and studies' },
+        onEmit: { Reordered: ({ items }) => onReorder(items), Toggled: () => undefined },
+        view: (list) => {
+            const chosen = list.selected.map(Struct.get('id'));
+            const removal = `Remove ${Labels.format.count(chosen.length, { one: 'selected entry', other: 'selected entries' })}`;
+            return h.div.class('reorderable-region').children(
+                chosen.length > 0
+                    ? list.actions(h.div.class('actions')).children(
+                          ConfirmDialog(h, {
+                              key: 'bulk-remove-entries',
+                              props: {
+                                  ...Labels.confirmation,
+                                  triggerLabel: removal,
+                                  title: removal,
+                                  confirmLabel: removal,
+                                  disabled: isLocked(new Set(chosen)),
+                              },
+                              onEmit: { Confirmed: () => onRemove(chosen) },
+                          }),
+                      )
+                    : undefined,
+                list.list(h.div.class('editor-sequence')).children(
+                    entries.map((item) =>
+                        list.row({ element: h.div.class('sequence-row'), item }).children(
+                            list.cell(h.div.class('sequence-cell')).children(
+                                list.select(h.button.class('editor-checkbox', 'sequence-checkbox'), item).children(h.span.class('checkbox-box').children(Icon(h, Check, { size: 14, className: 'lucide-check' }))),
+                                list.handle({ element: h.button.class('sequence-handle'), item }).children(Icon(h, GripVertical, { size: 16, className: 'lucide-grip-vertical' })),
+                                h.div.class('entry-row').children(
+                                    Button(h, { onPress: onSelect(item.id) })
+                                        .class('entry-open')
+                                        .attr('aria-pressed', `${last === item.id}`)
+                                        .children(Labels.entryTitle(item), h.span.class('meta-line').children(Labels.format.count(item.compositions.length, { one: 'composition', other: 'compositions' }))),
+                                    ConfirmDialog(h, {
+                                        key: `remove-${item.id}`,
+                                        props: {
+                                            ...Labels.confirmation,
+                                            triggerLabel: 'Remove entry',
+                                            title: 'Remove entry',
+                                            confirmLabel: 'Remove entry',
+                                            disabled: isLocked(new Set([item.id])),
+                                        },
+                                        onEmit: { Confirmed: () => onRemove([item.id]) },
+                                    }),
+                                ),
+                            ),
+                        ),
                     ),
-                    sortable.status(h.div.class('sr-only')).children(Reorderable.formatAnnouncement(entries, Labels.entryTitle, sortable.announcement)),
                 ),
-        }),
-    );
+                list.status(h.div),
+            );
+        },
+    });
 };
 
 const Fields = <Msg>(
@@ -174,8 +146,6 @@ const Fields = <Msg>(
             ),
         );
 };
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Entries = { List, Fields } as const;
 

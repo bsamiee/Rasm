@@ -1,6 +1,7 @@
 @import '@rasm/web-ui/styles/reset.css';
 @import '@rasm/web-ui/styles/base.css';
 @import '@rasm/web-ui/styles/form.css';
+@import '@rasm/web-ui/styles/collection.css';
 
 @layer tokens, base, vendor, components, editor;
 

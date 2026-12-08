@@ -22,6 +22,7 @@
     },
     "exports": {
         "./collection/action-menu": "./collection/action-menu.ts",
+        "./collection/listbox": "./collection/listbox.ts",
         "./collection/reorderable": "./collection/reorderable.ts",
         "./form/choice": "./form/choice.ts",
         "./form/error-summary": "./form/error-summary.ts",
@@ -37,6 +38,7 @@
         "./overlay/popover": "./overlay/popover.ts",
         "./overlay/tooltip": "./overlay/tooltip.ts",
         "./styles/base.css": "./styles/base.css",
+        "./styles/collection.css": "./styles/collection.css",
         "./styles/form.css": "./styles/form.css",
         "./styles/overlay.css": "./styles/overlay.css",
         "./styles/reset.css": "./styles/reset.css",
@@ -49,6 +51,7 @@
         },
         "exports": {
             "./collection/action-menu": "./dist/collection/action-menu.js",
+            "./collection/listbox": "./dist/collection/listbox.js",
             "./collection/reorderable": "./dist/collection/reorderable.js",
             "./form/choice": "./dist/form/choice.js",
             "./form/error-summary": "./dist/form/error-summary.js",
@@ -64,6 +67,7 @@
             "./overlay/popover": "./dist/overlay/popover.js",
             "./overlay/tooltip": "./dist/overlay/tooltip.js",
             "./styles/base.css": "./styles/base.css",
+            "./styles/collection.css": "./styles/collection.css",
             "./styles/form.css": "./styles/form.css",
             "./styles/overlay.css": "./styles/overlay.css",
             "./styles/reset.css": "./styles/reset.css",

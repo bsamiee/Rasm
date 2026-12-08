@@ -1,7 +1,6 @@
 import '#/editor/editor.css';
-import { Reorderable } from '@rasm/web-ui/collection/reorderable';
-import { Icon } from '@rasm/web-ui/icon';
 import { ErrorSummary } from '@rasm/web-ui/form/error-summary';
+import { Icon } from '@rasm/web-ui/icon';
 import { ConfirmDialog } from '@rasm/web-ui/overlay/confirm-dialog';
 import { Array, Effect, Match, Optic, Option, Predicate, Record, Schema, Stream, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
@@ -68,8 +67,6 @@ class EditorModel extends Schema.Opaque<EditorModel>()(
         uploads: Schema.Array(EditorState.UploadItem),
         uploadNotices: Schema.Array(Schema.String),
         selectedUploadId: Schema.NullOr(Schema.String),
-        selectedEntryIds: Schema.Array(Schema.String),
-        selectedCompositionIds: Schema.Array(Schema.String),
         choosingComposition: Schema.Boolean,
     }),
 ) {}
@@ -93,9 +90,7 @@ const EditorMessage = UiSchema.TaggedEnum({
     ChangedPlaceAsset: { asset: Schema.NullOr(Asset.Id) },
     AddedPlacedCompositions: { entry: Entry.fields.id, compositions: Composition.pipe(Schema.toType, Schema.Array) },
     CreatedEntry: { kind: Entry.fields.kind },
-    ToggledEntrySelection: { id: Schema.String, checked: Schema.Boolean },
-    ReorderedEntries: { from: Schema.Int, to: Schema.Int },
-    MovedEntries: { movedIds: Schema.Array(Schema.String), targetId: Schema.String },
+    ReorderedEntries: { entries: Entry.pipe(Schema.toType, Schema.Array) },
     RemovedEntries: { keys: Schema.Array(Schema.String) },
     ToggledEntryDetails: { open: Schema.Boolean },
     UpdatedEntryField: { entry: Entry.fields.id, key: EditorState.EntryField, value: Schema.String },
@@ -103,9 +98,6 @@ const EditorMessage = UiSchema.TaggedEnum({
     ClearedEntryCover: { entry: Entry.fields.id },
     ToggledChoosingComposition: {},
     SelectedComposition: { entry: Entry.fields.id, composition: Composition.fields.id },
-    ToggledCompositionSelection: { id: Schema.String, checked: Schema.Boolean },
-    ReorderedCompositions: { entry: Entry.fields.id, from: Schema.Int, to: Schema.Int },
-    MovedCompositions: { entry: Entry.fields.id, movedIds: Schema.Array(Schema.String), targetId: Schema.String },
     UpdatedCompositions: { entry: Entry.fields.id, compositions: Composition.pipe(Schema.toType, Schema.Array) },
     SetHero: { placement: Placement.pipe(Schema.toType, Schema.NullOr) },
     SetEntryCover: { entry: Entry.fields.id, placement: Schema.toType(Placement) },
@@ -196,8 +188,6 @@ const Editor = Html.component({
             uploads: [],
             uploadNotices: [],
             selectedUploadId: null,
-            selectedEntryIds: [],
-            selectedCompositionIds: [],
             choosingComposition: false,
         }).run(loadDraftCommand(), loadRecoveryCommand()),
     onPropsChange: (props, prev) => (props.open && !prev.open ? EditorMessage.OpenedDialog() : undefined),
@@ -241,10 +231,9 @@ const Editor = Html.component({
                 workspace: EditorState.Workspace.cases.Entry.make({ entry, composition }),
                 entryDetailsOpen: !EditorState.DraftLoad.guards.Loaded($.model.document) || $.model.document.draft.portfolio.entries.find((item) => item.id === entry)?.title === undefined,
                 uploadDestination: EditorState.UploadDestination.cases.Entry.make({ id: entry }),
-                selectedCompositionIds: [],
                 choosingComposition: false,
             }).run(focusControl(HeadingRef)),
-        ReturnedToEntries: ($, { last }) => $.evolve({ workspace: EditorState.Workspace.cases.Entries.make({ last }), selectedCompositionIds: [], choosingComposition: false }),
+        ReturnedToEntries: ($, { last }) => $.evolve({ workspace: EditorState.Workspace.cases.Entries.make({ last }), choosingComposition: false }),
         OpenedPlace: ($, { entry, asset }) => $.evolve({ tab: 'entries' as const, workspace: EditorState.Workspace.cases.Place.make({ entry, asset }), uploadDestination: EditorState.UploadDestination.cases.Entry.make({ id: entry }) }).run(focusControl(HeadingRef)),
         ChangedPlaceAsset: ($, { asset }) => ($.model.workspace._tag === 'Place' ? $.evolve({ workspace: { ...$.model.workspace, asset } }) : $.model),
         AddedPlacedCompositions: ($, { entry, compositions }) =>
@@ -257,25 +246,7 @@ const Editor = Html.component({
                 .evolve({ tab: 'entries' as const, workspace: EditorState.Workspace.cases.Entry.make({ entry: created.id, composition: null }), entryDetailsOpen: true, uploadDestination: EditorState.UploadDestination.cases.Entry.make({ id: created.id }) })
                 .run(focusControl(TitleRef));
         },
-        ToggledEntrySelection: ($, { id, checked }) => $.evolve({ selectedEntryIds: Reorderable.toggleSelection($.model.selectedEntryIds, id, checked) }),
-        ReorderedEntries: ($, { from, to }) =>
-            editDraft(
-                $.model,
-                EditorState.updatePortfolio(
-                    Optic.id<Portfolio>()
-                        .key('entries')
-                        .modify((entries) => Reorderable.moveByIndex(entries, from, to)),
-                ),
-            ),
-        MovedEntries: ($, { movedIds, targetId }) =>
-            editDraft(
-                $.model,
-                EditorState.updatePortfolio(
-                    Optic.id<Portfolio>()
-                        .key('entries')
-                        .modify((entries) => Reorderable.moveSelection(entries, movedIds, targetId)),
-                ),
-            ),
+        ReorderedEntries: ($, { entries }) => editDraft($.model, EditorState.updatePortfolio(Optic.replace(Optic.id<Portfolio>().key('entries'), entries))),
         RemovedEntries: ($, { keys }) => {
             const removed = new Set(keys);
             return $.set(
@@ -288,10 +259,7 @@ const Editor = Html.component({
                     ),
                 ),
             )
-                .evolve({
-                    uploadDestination: (destination) => (destination._tag === 'Entry' && removed.has(destination.id) ? EditorState.UploadDestination.cases.Library.make({}) : destination),
-                    selectedEntryIds: Array.filter((id) => !removed.has(id)),
-                })
+                .evolve({ uploadDestination: (destination) => (destination._tag === 'Entry' && removed.has(destination.id) ? EditorState.UploadDestination.cases.Library.make({}) : destination) })
                 .run(focusControl(CreateRef));
         },
         ToggledEntryDetails: ($, { open }) => $.evolve({ entryDetailsOpen: open }),
@@ -300,9 +268,6 @@ const Editor = Html.component({
         ClearedEntryCover: ($, { entry }) => editDraft($.model, EditorState.updateEntry(entry, Struct.omit(['cover']))),
         ToggledChoosingComposition: ($) => $.evolve({ choosingComposition: (choosing) => !choosing }),
         SelectedComposition: ($, { entry, composition }) => $.evolve({ workspace: EditorState.Workspace.cases.Entry.make({ entry, composition }), choosingComposition: false }),
-        ToggledCompositionSelection: ($, { id, checked }) => $.evolve({ selectedCompositionIds: Reorderable.toggleSelection($.model.selectedCompositionIds, id, checked) }),
-        ReorderedCompositions: ($, { entry, from, to }) => editDraft($.model, EditorState.updateEntry(entry, Struct.evolve({ compositions: (items) => Reorderable.moveByIndex(items, from, to) }))),
-        MovedCompositions: ($, { entry, movedIds, targetId }) => editDraft($.model, EditorState.updateEntry(entry, Struct.evolve({ compositions: (items) => Reorderable.moveSelection(items, movedIds, targetId) }))),
         UpdatedCompositions: ($, { entry, compositions }) => editDraft($.model, EditorState.updateEntry(entry, Struct.assign({ compositions }))),
         SetHero: ($, { placement }) => editDraft($.model, EditorState.updateHero(placement ?? undefined)),
         SetEntryCover: ($, { entry, placement }) => editDraft($.model, EditorState.updateEntry(entry, Struct.assign({ cover: placement }))),
@@ -441,13 +406,10 @@ const Editor = Html.component({
             ),
             Entries.List(h, {
                 entries: draft.portfolio.entries,
-                selectedIds: model.selectedEntryIds,
                 last,
                 isLocked: (keys) => model.uploads.some((item) => EditorState.isPendingUpload(item) && item.destination._tag === 'Entry' && keys.has(item.destination.id)),
                 onSelect: (id) => EditorMessage.OpenedEntry({ entry: id, composition: null }),
-                onToggle: (id, checked) => EditorMessage.ToggledEntrySelection({ id, checked }),
-                onReorder: (from, to) => EditorMessage.ReorderedEntries({ from, to }),
-                onMove: (movedIds, targetId) => EditorMessage.MovedEntries({ movedIds, targetId }),
+                onReorder: (entries) => EditorMessage.ReorderedEntries({ entries }),
                 onRemove: (keys) => EditorMessage.RemovedEntries({ keys }),
             }),
             Array.isReadonlyArrayEmpty(draft.portfolio.entries) ? h.p.class('panel-empty', 'hint').children('Create a project or study to add files') : undefined,
@@ -656,16 +618,12 @@ const Editor = Html.component({
                                                                                                 assets: draft.assets,
                                                                                                 entry,
                                                                                                 selected: opened.composition,
-                                                                                                selectedIds: model.selectedCompositionIds,
                                                                                                 choosing: model.choosingComposition,
                                                                                                 editorRef: ComposingRef,
                                                                                                 onToggleChoosing: EditorMessage.ToggledChoosingComposition(),
                                                                                                 onSelect: (composition) => EditorMessage.SelectedComposition({ entry: entry.id, composition }),
                                                                                                 onUpload: EditorMessage.RequestedUploadForEntry({ entry: entry.id }),
                                                                                                 onPlace: EditorMessage.OpenedPlace({ entry: entry.id, asset: null }),
-                                                                                                onToggle: (id, checked) => EditorMessage.ToggledCompositionSelection({ id, checked }),
-                                                                                                onReorder: (from, to) => EditorMessage.ReorderedCompositions({ entry: entry.id, from, to }),
-                                                                                                onMove: (movedIds, targetId) => EditorMessage.MovedCompositions({ entry: entry.id, movedIds, targetId }),
                                                                                                 onUpdateCompositions: (compositions) => EditorMessage.UpdatedCompositions({ entry: entry.id, compositions }),
                                                                                                 onUseHero: (placement) => EditorMessage.SetHero({ placement }),
                                                                                                 onUseCover: (placement) => EditorMessage.SetEntryCover({ entry: entry.id, placement }),

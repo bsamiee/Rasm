@@ -1,137 +1,110 @@
-import { Array, Match, Option, Struct } from 'effect';
-import type { View } from 'effect/ui';
-import type { Html } from 'effect/ui/html';
-import { Checkbox, SortableList, type SortableListAnnouncement, type SortableListProps } from 'effect/ui/kit';
-import { GripVertical } from 'lucide';
-import { ActionMenu } from '#/collection/action-menu';
-import { Icon } from '#/icon';
+import { Array, Number, Option, pipe, Schema, Struct } from 'effect';
+import { UiSchema, View } from 'effect/ui';
+import { Html } from 'effect/ui/html';
+import { SortableList, SortableListProps } from 'effect/ui/kit';
+import { Messages } from '#/messages';
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [CONSTANTS] -----------------------------------------------------------------------
 
-interface Item {
-    readonly id: string;
-}
+const undetermined = new Intl.Locale('und');
+
+const roles = {
+    list: { list: 'list', row: 'listitem', cell: undefined, named: false },
+    grid: { list: 'grid', row: 'row', cell: 'gridcell', named: true },
+} as const;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const Model = Schema.Struct({ selected: Schema.Array(Schema.String) });
+
+const Message = UiSchema.TaggedEnum({ Toggled: { key: Schema.String, checked: Schema.Boolean }, Reordered: { from: Schema.Int, to: Schema.Int } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const toggleSelection = (selected: readonly string[], id: string, checked: boolean): readonly string[] => (checked ? Array.dedupe([...selected, id]) : selected.filter((entry) => entry !== id));
-
-const pruneSelection = (selected: readonly string[], items: readonly Item[]): readonly string[] => Array.intersection(selected, items.map(Struct.get('id')));
-
-const moveByIndex = <T>(items: readonly T[], from: number, to: number): readonly T[] =>
-    Option.liftPredicate(from, (index) => index !== to && index >= 0 && to >= 0 && index < items.length && to < items.length).pipe(
-        Option.flatMap((index) => Array.get(items, index)),
-        Option.match({
-            onNone: () => items,
-            onSome: (moved) => {
-                const without = Array.remove(items, from);
-                return [...without.slice(0, to), moved, ...without.slice(to)];
+const of = <A, I>({ item, key, label }: { readonly item: Schema.Codec<A, I>; readonly key: (item: A) => string; readonly label: (item: A) => string }) => {
+    const Events = UiSchema.TaggedEnum({ Reordered: { items: Schema.Array(item) }, Toggled: { selected: Schema.Array(item) } });
+    const chosen = (items: readonly A[], selected: ReadonlySet<string>) => items.filter((entry) => selected.has(key(entry)));
+    return Html.component({
+        name: 'Reorderable',
+        props: Schema.Struct({
+            items: Schema.Array(item),
+            role: Schema.Literals(Struct.keys(roles)),
+            label: Schema.String,
+            disabled: SortableListProps.fields.disabled,
+            orientation: SortableListProps.fields.orientation,
+        }),
+        model: Model,
+        message: Message,
+        events: Events,
+        reads: { locale: { provider: Messages.Locale, optional: true } },
+    }).make({
+        init: () => ({ selected: [] }),
+        update: {
+            Toggled: ($, { key: toggled, checked }) => {
+                const selected = $.props.items.map(key).filter((entry) => (entry === toggled ? checked : $.model.selected.includes(entry)));
+                return $.set({ selected }).emit(Events.Toggled({ selected: chosen($.props.items, new Set(selected)) }));
             },
-        }),
-    );
-
-const moveSelection = <T extends Item>(items: readonly T[], movedIds: readonly string[], targetId: string): readonly T[] =>
-    Option.all([Array.findFirstIndex(items, ({ id }) => id === targetId), Array.findFirstIndex(items, ({ id }) => movedIds.includes(id))]).pipe(
-        Option.map(([target, first]) => Array.splitAt(items, target + Number(target >= first))),
-        Option.match({
-            onNone: () => items,
-            onSome: ([before, after]) => [...before.filter(({ id }) => !movedIds.includes(id)), ...items.filter(({ id }) => movedIds.includes(id)), ...after.filter(({ id }) => !movedIds.includes(id))],
-        }),
-    );
-
-const formatAnnouncement = <T extends Item>(items: readonly T[], labelOf: (item: T) => string, announcement: SortableListAnnouncement | undefined): string | undefined =>
-    Option.fromUndefinedOr(announcement).pipe(
-        Option.map((event) => {
-            const label = Array.findFirst(items, ({ id }) => id === event.id).pipe(
-                Option.map(labelOf),
-                Option.getOrElse(() => event.id),
-            );
-            const position = `position ${event.position} of ${event.count}.`;
-            return Match.valueTags(event, {
-                PickedUp: () => `${label} picked up, ${position} Use arrow keys to move, press again to drop, or Escape to cancel.`,
-                Moved: () => `${label} moved to ${position}`,
-                Dropped: () => `${label} dropped at ${position}`,
-                Cancelled: () => `${label} move cancelled, ${position}`,
+            Reordered: ($, { from, to }) =>
+                Option.match(Array.get($.props.items, from), {
+                    onNone: () => $.model,
+                    onSome: (grabbed) => {
+                        const moving = $.model.selected.includes(key(grabbed)) ? new Set($.model.selected) : new Set([key(grabbed)]);
+                        const block = chosen($.props.items, moving);
+                        const rest = $.props.items.filter((entry) => !moving.has(key(entry)));
+                        const [before, after] = Array.splitAt(rest, Number.clamp(to - block.indexOf(grabbed), { minimum: 0, maximum: rest.length }));
+                        return $.emit(Events.Reordered({ items: [...before, ...block, ...after] }));
+                    },
+                }),
+        },
+        parts: (p, model) => {
+            const messages = Messages.builtin(p.reads.locale ?? undetermined);
+            const role = roles[p.props.role];
+            const selected = chosen(p.props.items, new Set(model.selected));
+            return p.child(SortableList, {
+                props: { items: p.props.items.map(key), disabled: p.props.disabled, orientation: p.props.orientation },
+                onEmit: ({ from, to }) => Message.Reordered({ from, to }),
+                parts: (sortable) => ({
+                    dragging: sortable.dragging,
+                    selected,
+                    list: p.part(sortable.list, (builder) => builder.attrs({ role: role.list, 'aria-label': p.props.label })),
+                    row: View.wrapPart(sortable.item, <B extends Parameters<typeof sortable.item>[0]['element'] & { readonly attrs: (attributes: Html.Attributes) => B }>({ element, item: entry }: { readonly element: B; readonly item: A }) =>
+                        sortable.item({ element: element.attrs({ role: role.row, 'aria-label': role.named ? label(entry) : undefined }), id: key(entry) }),
+                    ),
+                    cell: p.part((builder) => builder.attrs({ role: role.cell })),
+                    select: p.part('button', (builder, entry: A) => {
+                        const checked = model.selected.includes(key(entry));
+                        return builder
+                            .attrs({ type: 'button', role: 'checkbox', 'aria-checked': `${checked}`, 'aria-label': messages.select({ label: label(entry) }), 'data-checked': checked ? '' : undefined, 'data-unchecked': checked ? undefined : '' })
+                            .disabled(p.props.disabled === true)
+                            .on('click', Message.Toggled({ key: key(entry), checked: !checked }));
+                    }),
+                    handle: View.wrapPart(sortable.handle, <B extends Parameters<typeof sortable.handle>[0]['element'] & { readonly attrs: (attributes: Html.Attributes) => B }>({ element, item: entry }: { readonly element: B; readonly item: A }) =>
+                        sortable.handle({ element: element.attrs({ 'aria-label': messages.reorder({ label: label(entry) }) }), id: key(entry) }),
+                    ),
+                    actions: p.part((builder) => builder.attrs({ role: 'group', 'aria-label': messages.selected(selected.length) })),
+                    status: p.part(sortable.status, (builder) =>
+                        builder.attr('data-reorderable-status', '').children(
+                            pipe(
+                                Option.fromUndefinedOr(sortable.announcement),
+                                Option.flatMap((announcement) =>
+                                    Option.map(
+                                        Array.findFirst(p.props.items, (entry) => key(entry) === announcement.id),
+                                        (entry) => messages[announcement._tag]({ label: label(entry), position: announcement.position, count: announcement.count }),
+                                    ),
+                                ),
+                                Option.getOrUndefined,
+                            ),
+                        ),
+                    ),
+                }),
             });
-        }),
-        Option.getOrUndefined,
-    );
+        },
+    });
+};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const view = <T extends Item, Msg, R = never>(
-    h: Html.H<Msg>,
-    {
-        items,
-        selected,
-        labelOf,
-        moveLabel,
-        selectLabel = (label) => `Select ${label}`,
-        reorderLabel = (label) => `Reorder ${label}`,
-        announce = (announcement) => formatAnnouncement(items, labelOf, announcement),
-        disabled,
-        orientation,
-        onToggle,
-        onReorder,
-        onMove,
-        renderBulkActions,
-        renderItem,
-    }: {
-        readonly items: readonly T[];
-        readonly selected: readonly string[];
-        readonly labelOf: (item: T) => string;
-        readonly moveLabel: string;
-        readonly selectLabel?: ((label: string) => string) | undefined;
-        readonly reorderLabel?: ((label: string) => string) | undefined;
-        readonly announce?: ((announcement: SortableListAnnouncement | undefined) => string | undefined) | undefined;
-        readonly disabled?: boolean | undefined;
-        readonly orientation?: SortableListProps['orientation'];
-        readonly onToggle: (id: string, checked: boolean) => Msg;
-        readonly onReorder: (from: number, to: number) => Msg;
-        readonly onMove: (movedIds: readonly string[], targetId: string) => Msg;
-        readonly renderBulkActions?: ((selected: readonly string[]) => View.Content<Msg, R>) | undefined;
-        readonly renderItem: (item: T) => View.Content<Msg, R>;
-    },
-) => {
-    const active = new Set(pruneSelection(selected, items));
-    return h.div.attr('data-reorderable', '').children(
-        active.size > 0 && renderBulkActions !== undefined ? h.div.attr('data-reorderable-bulk', '').children(renderBulkActions([...active])) : undefined,
-        SortableList(h, {
-            props: { items: items.map(Struct.get('id')), disabled, orientation },
-            onEmit: ({ from, to }) => onReorder(from, to),
-            view: (sortable) =>
-                h.div(
-                    sortable.list(h.ul.attr('data-reorderable-list', '')).children(
-                        items.map((item) => {
-                            const label = labelOf(item);
-                            const moved = active.has(item.id) ? active : new Set([item.id]);
-                            return sortable.item({ element: h.li.attr('data-reorderable-item', '').key(item.id), id: item.id }).children(
-                                Checkbox(h, {
-                                    key: `select-${item.id}`,
-                                    props: { checked: active.has(item.id), disabled },
-                                    onEmit: { Toggled: ({ checked }) => onToggle(item.id, checked) },
-                                    view: (checkbox) => checkbox.root(h.button.attrs({ 'data-reorderable-checkbox': '', 'aria-label': selectLabel(label) })).children(checkbox.indicator(h.span.attr('data-reorderable-checkbox-indicator', ''))),
-                                }),
-                                sortable
-                                    .handle({ element: h.button.attr('data-reorderable-handle', ''), id: item.id })
-                                    .attr('aria-label', reorderLabel(label))
-                                    .children(Icon(h, GripVertical, { size: 16 })),
-                                ActionMenu(h, {
-                                    key: `move-${item.id}`,
-                                    props: { label: moveLabel, ariaLabel: `${moveLabel} ${label}`, items: items.map((target) => ({ value: target.id, label: labelOf(target), disabled: moved.has(target.id) })), disabled },
-                                    onEmit: { Picked: ({ value }) => onMove([...moved], value) },
-                                }),
-                                renderItem(item),
-                            );
-                        }),
-                    ),
-                    sortable.status(h.div.attr('data-reorderable-status', '')).children(announce(sortable.announcement)),
-                ),
-        }),
-    );
-};
-
-const Reorderable = { toggleSelection, pruneSelection, moveByIndex, moveSelection, formatAnnouncement, view } as const;
+const Reorderable = { of } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
