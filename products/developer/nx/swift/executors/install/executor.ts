@@ -99,6 +99,7 @@ const installSwift = executor(
                       const kept = Array.cartesianWith(Array.fromNullishOr(symbols), applications, (folder, { archive, FULL_PRODUCT_NAME }) => [join(archive, 'dSYMs', `${FULL_PRODUCT_NAME}.dSYM`), resolve(root, folder, `${FULL_PRODUCT_NAME}.dSYM`)] as const);
                       yield* Effect.forEach(kept, ([from, to]) => fs.remove(to, { recursive: true, force: true }).pipe(Effect.andThen(fs.makeDirectory(dirname(to), { recursive: true })), Effect.andThen(fs.copy(from, to)), Effect.when(fs.exists(from))), { concurrency: 'unbounded', discard: true });
                       const pairs = applications.map(({ folder, FULL_PRODUCT_NAME, INSTALL_PATH }) => [join(folder, FULL_PRODUCT_NAME), join(INSTALL_PATH, FULL_PRODUCT_NAME)] as const);
+                      const running = new Set((yield* processes.list).flatMap(({ executable }) => Option.toArray(executable).flatMap(paths.ancestors)));
                       yield* install(pairs);
                       const bundles = yield* Effect.forEach(pairs, ([, to]) =>
                           fs.readDirectory(join(to, 'Contents', 'Library', 'LaunchAgents')).pipe(
@@ -123,7 +124,6 @@ const installSwift = executor(
                           }),
                           { discard: true },
                       );
-                      const running = new Set((yield* processes.list).flatMap(({ executable }) => Option.toArray(executable).flatMap(paths.ancestors)));
                       const replaced = pairs.filter(([, to]) => running.has(join(to, 'Contents', 'MacOS'))).map(([, to]) => basename(to, '.app'));
                       yield* Effect.when(Console.log(`stale until relaunch: ${replaced.join(', ')}`), Effect.succeed(Array.isReadonlyArrayNonEmpty(replaced)));
                   }).pipe(Effect.provide([CoreFoundation.layer, Processes.layer])),
