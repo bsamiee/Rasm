@@ -1,63 +1,63 @@
 import { join, parse } from 'node:path';
-import { it as workspaced } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
 import { Workspace } from '@rasm/testing/workspace';
+import { Record, Schema } from 'effect';
 import { vi } from 'vitest';
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const STUB = { report: '.stub/report.json' } as const;
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const mode = (configuration: string, stated: Readonly<Record<string, unknown>> = {}) => ({ configuration, outputs: [], published: [], documents: [], packed: '', testFrameworks: [], ...stated });
-
-const node = (file: string, stated: Readonly<Record<string, unknown>> = {}) => ({
-    file,
-    name: parse(file).name,
-    projectType: 'library',
-    language: 'C#',
-    platform: 'AnyCPU',
-    frameworks: [],
-    test: false,
-    testHost: null,
-    benchmarks: [],
-    packable: false,
-    publishable: false,
-    versioned: false,
-    evaluated: mode('Debug'),
-    declared: [],
-    references: [],
-    inputs: [],
-    testInputs: [],
-    bases: [],
-    packages: [],
-    locks: [],
-    restored: [],
-    assetsFile: '',
-    testResults: '',
-    platforms: [],
-    implicit: [],
-    testPackages: [],
-    environment: [],
-    runtime: [],
-    releases: null,
-    ...stated,
-});
-
-const report = (nodes: readonly ReturnType<typeof node>[]) => ({ [STUB.report]: JSON.stringify({ nodes, solutions: {}, failures: [], evaluated: [], probed: [], variables: [] }) });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = workspaced.extend('serverless', { auto: true }, ({}) => {
-    vi.stubEnv('UseSharedCompilation', 'false');
-});
-
-const reported = it.extend('analyzer', { auto: true }, ({ workspace }) => {
-    const folder = join(workspace.root, '.stub', 'dotnet');
-    Workspace.prependPath(folder, { dotnet: `[ "$1" = --version ] && exec /bin/cat ${folder}/version\nexec /bin/cat ${STUB.report}` });
-    return { folder };
-});
+const test = it
+    .extend('serverless', { auto: true }, ({}) => {
+        vi.stubEnv('UseSharedCompilation', 'false');
+    })
+    .extend('analyzer', ({ workspace }) => {
+        const folder = join(workspace.root, '.stub', 'dotnet');
+        const report = '.stub/report.json';
+        Workspace.prependPath(folder, { dotnet: `[ "$1" = --version ] && exec /bin/cat ${folder}/version\nexec /bin/cat ${report}` });
+        return { folder, report };
+    })
+    .extend('report', ({ analyzer }) => (stated: Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, unknown> & { readonly evaluated?: Record.ReadonlyRecord<string, unknown> }>) => ({
+        [analyzer.report]: Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))({
+            nodes: Record.toEntries(stated).map(([file, { evaluated, ...node }]) => ({
+                file,
+                name: parse(file).name,
+                projectType: 'library',
+                language: 'C#',
+                platform: 'AnyCPU',
+                frameworks: [],
+                test: false,
+                testHost: null,
+                benchmarks: [],
+                packable: false,
+                publishable: false,
+                versioned: false,
+                evaluated: { configuration: 'Debug', outputs: [], published: [], documents: [], packed: '', testFrameworks: [], ...evaluated },
+                declared: [],
+                references: [],
+                inputs: [],
+                testInputs: [],
+                bases: [],
+                packages: [],
+                locks: [],
+                restored: [],
+                assetsFile: '',
+                testResults: '',
+                platforms: [],
+                implicit: [],
+                testPackages: [],
+                environment: [],
+                runtime: [],
+                releases: null,
+                ...node,
+            })),
+            solutions: {},
+            failures: [],
+            evaluated: [],
+            probed: [],
+            variables: [],
+        }),
+    }));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { it, mode, node, report, reported };
+export { test };

@@ -3,7 +3,7 @@ import plugin from '@rasm/nx-dotnet';
 import { buildDotnet } from '@rasm/nx-dotnet/executors/build';
 import { Array, Result } from 'effect';
 import { expect } from 'vitest';
-import { it } from '#/analyzer';
+import { test } from '#/analyzer';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -12,7 +12,7 @@ const project = (stated: string, references: readonly string[] = []) =>
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it('builds a project in a configuration its reference in a folder holding XML punctuation lacks, writing the build within the declared outputs of both, the intermediate folders alone outside them, and the reference in its own default', async ({ workspace }) => {
+test('builds a project in a configuration its reference in a folder holding XML punctuation lacks, writing the build within the declared outputs of both, the intermediate folders alone outside them, and the reference in its own default', async ({ workspace }) => {
     const folder = "libs/Core & Kit's";
     const graph = await workspace
         .write({
@@ -38,7 +38,7 @@ it('builds a project in a configuration its reference in a folder holding XML pu
     });
 });
 
-it('builds a reference in the configuration it shares with a project whose default configuration it lacks', async ({ workspace }) => {
+test('builds a reference in the configuration it shares with a project whose default configuration it lacks', async ({ workspace }) => {
     const graph = await workspace
         .write({
             'libs/Core/Core.csproj': project('    <Configurations>Debug;Release;Staging</Configurations>\n'),
@@ -57,7 +57,7 @@ it('builds a reference in the configuration it shares with a project whose defau
     expect({ success, built: new Set(built) }).toStrictEqual({ success: true, built: new Set(['apps/App/bin/Staging', 'libs/Core/bin/Staging']) });
 });
 
-it.for([
+test.for([
     { verb: 'publish', stated: '    <OutputType>Exe</OutputType>\n    <IsPublishable>true</IsPublishable>\n    <PublishDir>$(MSBuildProjectDirectory)/dist/</PublishDir>\n', source: 'return 0;\n', target: 'build', written: /^apps\/Tool\/dist\/Tool\.dll$/u },
     { verb: 'pack', stated: '    <IsPackable>true</IsPackable>\n    <Version>1.2.0</Version>\n', source: 'namespace Tool;\n\npublic static class Marker;\n', target: 'pack', written: /^apps\/Tool\/bin\/Debug\/Tool\.1\.2\.0\.nupkg$/u },
 ])('writes what dotnet $verb produces within the outputs $target declares', async ({ stated, source, target, written }, { workspace }) => {

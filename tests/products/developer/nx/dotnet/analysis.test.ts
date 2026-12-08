@@ -4,12 +4,17 @@ import { join } from 'node:path';
 import plugin from '@rasm/nx-dotnet';
 import { refused } from '@rasm/testing/errors';
 import { Workspace } from '@rasm/testing/workspace';
+import { Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { it } from '#/analyzer';
+import { test } from '#/analyzer';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const LIBRARY = '<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>\n    <TargetFramework>net10.0</TargetFramework>\n  </PropertyGroup>\n</Project>\n';
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const Json = Schema.fromJsonString(Schema.Unknown);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -22,7 +27,7 @@ const counted = (workspace: Workspace, folder: string) => {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('analysis cache', () => {
-    it('refuses an absent dotnet instead of selecting no .NET work when the graph is required', async ({ workspace, scratch }) => {
+    test('refuses an absent dotnet instead of selecting no .NET work when the graph is required', async ({ workspace, scratch }) => {
         vi.stubEnv('NX_DOTNET_REQUIRE_PROJECT_GRAPH', 'true');
         Workspace.replacePath(scratch('dotnet-required-'), {});
 
@@ -31,11 +36,11 @@ describe('analysis cache', () => {
         await expect(graph).rejects.toSatisfy(refused(/no MSBuild project: dotnet absent/u));
     });
 
-    it('reuses the analysis while no file the evaluation read changes, and analyzes again once global.json lands', async ({ workspace, scratch }) => {
+    test('reuses the analysis while no file the evaluation read changes, and analyzes again once global.json lands', async ({ workspace, scratch }) => {
         const shim = counted(workspace, scratch('dotnet-counted-'));
         const read = async () => {
             const { nodes } = await workspace.write({ 'apps/App/App.csproj': LIBRARY }).graph(plugin);
-            return Object.keys(nodes);
+            return Record.keys(nodes);
         };
         const reads = [await read(), await read()];
         const reused = shim.analyses();
@@ -46,7 +51,7 @@ describe('analysis cache', () => {
         expect([reads, reused, shim.analyses()]).toStrictEqual([[['App'], ['App'], ['App']], 1, 2]);
     });
 
-    it.for([
+    test.for([
         { kind: 'a Directory.Build.props MSBuild probes for', added: 'apps/Directory.Build.props', text: '<Project />\n' },
         { kind: 'an .editorconfig no evaluation probes for', added: 'apps/.editorconfig', text: 'root = false\n' },
     ])('analyzes again once $kind lands in a folder above the project, and hashes it in build', async ({ added, text }, { workspace, scratch }) => {
@@ -63,7 +68,7 @@ describe('analysis cache', () => {
         expect([before.includes(`{workspaceRoot}/${added}`), after.includes(`{workspaceRoot}/${added}`), shim.analyses()]).toStrictEqual([false, true, 2]);
     });
 
-    it('reuses the analysis after an edit to an .editorconfig above the project, and re-analyzes once it is removed', async ({ workspace, scratch }) => {
+    test('reuses the analysis after an edit to an .editorconfig above the project, and re-analyzes once it is removed', async ({ workspace, scratch }) => {
         const shim = counted(workspace, scratch('dotnet-counted-'));
         const read = async () => {
             const { nodes } = await workspace.graph(plugin);
@@ -82,7 +87,7 @@ describe('analysis cache', () => {
         expect([before.includes('{workspaceRoot}/apps/.editorconfig'), afterEdit.includes('{workspaceRoot}/apps/.editorconfig'), afterEditAnalyses, afterRemove.includes('{workspaceRoot}/apps/.editorconfig'), shim.analyses()]).toStrictEqual([true, true, 1, false, 2]);
     });
 
-    it('states in the graph an edit to a file the project imports, read on the next graph', async ({ workspace }) => {
+    test('states in the graph an edit to a file the project imports, read on the next graph', async ({ workspace }) => {
         const importing = '<Project Sdk="Microsoft.NET.Sdk">\n  <Import Project="../../build/Common.msbuild" />\n  <PropertyGroup>\n    <TargetFramework>net10.0</TargetFramework>\n  </PropertyGroup>\n</Project>\n';
         const before = await workspace.write({ 'apps/App/App.csproj': importing, 'build/Common.msbuild': '<Project />\n' }).graph(plugin);
 
@@ -91,7 +96,7 @@ describe('analysis cache', () => {
         expect([before.nodes['App']?.data.metadata?.['host'], after.nodes['App']?.data.metadata?.['host']]).toStrictEqual([undefined, 'rhino']);
     });
 
-    it('keeps no analysis MSBuild failed to evaluate, refusing the graph with its error on every read', async ({ workspace, scratch }) => {
+    test('keeps no analysis MSBuild failed to evaluate, refusing the graph with its error on every read', async ({ workspace, scratch }) => {
         const shim = counted(workspace, scratch('dotnet-counted-'));
         workspace.write({ 'apps/App/App.csproj': LIBRARY, 'apps/Bad/Bad.csproj': '<Project Sdk="Microsoft.NET.Sdk">\n' });
 
@@ -103,17 +108,17 @@ describe('analysis cache', () => {
 });
 
 describe('analyzer process', () => {
-    it('infers every project of another ecosystem and no MSBuild project where no folder of PATH holds dotnet, warning once', async ({ workspace, scratch }) => {
+    test('infers every project of another ecosystem and no MSBuild project where no folder of PATH holds dotnet, warning once', async ({ workspace, scratch }) => {
         vi.stubEnv('NX_DOTNET_REQUIRE_PROJECT_GRAPH', undefined);
         Workspace.replacePath(scratch('dotnet-absent-'), {});
         const logged = vi.spyOn(console, 'warn').mockReturnValue(undefined);
 
-        const graph = await workspace.write({ 'package.json': JSON.stringify({ name: '@fixture/root', workspaces: ['tools/*'] }), 'tools/web/package.json': JSON.stringify({ name: '@fixture/web' }), 'apps/App/App.csproj': LIBRARY, 'libs/Core/Core.csproj': LIBRARY }).graph(plugin);
+        const graph = await workspace.write({ 'package.json': Schema.encodeSync(Json)({ name: '@fixture/root', workspaces: ['tools/*'] }), 'tools/web/package.json': Schema.encodeSync(Json)({ name: '@fixture/web' }), 'apps/App/App.csproj': LIBRARY, 'libs/Core/Core.csproj': LIBRARY }).graph(plugin);
 
-        expect([Object.keys(graph.nodes).toSorted(), logged.mock.calls.filter((call) => call.join(' ').includes('no MSBuild project: dotnet absent')).length]).toStrictEqual([['@fixture/web'], 1]);
+        expect([Record.keys(graph.nodes).toSorted(), logged.mock.calls.filter((call) => call.join(' ').includes('no MSBuild project: dotnet absent')).length]).toStrictEqual([['@fixture/web'], 1]);
     });
 
-    it('refuses an analyzer running past NX_DOTNET_PROJECT_GRAPH_TIMEOUT seconds, naming the variable and no file, as one analysis reads them all', async ({ workspace, scratch }) => {
+    test('refuses an analyzer running past NX_DOTNET_PROJECT_GRAPH_TIMEOUT seconds, naming the variable and no file, as one analysis reads them all', async ({ workspace, scratch }) => {
         vi.stubEnv('NX_DOTNET_PROJECT_GRAPH_TIMEOUT', '1');
         Workspace.replacePath(scratch('dotnet-hanging-'), { dotnet: 'exec /bin/sleep 20' });
 
@@ -123,7 +128,7 @@ describe('analyzer process', () => {
         await expect(graph).rejects.toHaveProperty(['errors', 0, 'errors', 0, 0], null);
     });
 
-    it('refuses a report it cannot decode, naming the command that builds the analyzer', async ({ workspace, scratch }) => {
+    test('refuses a report it cannot decode, naming the command that builds the analyzer', async ({ workspace, scratch }) => {
         Workspace.replacePath(scratch('dotnet-garbled-'), { dotnet: 'echo Unhandled exception. System.IO.FileNotFoundException' });
 
         await expect(workspace.write({ 'apps/App/App.csproj': LIBRARY }).graph(plugin)).rejects.toSatisfy(refused(/MsbuildAnalyzer\.dll report unreadable, dotnet publish \S+\/analyzer\/MsbuildAnalyzer\.csproj --output \S+\/analyzer\/dist builds it: /u));

@@ -5,12 +5,13 @@ import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-dotnet';
 import { testDotnet } from '@rasm/nx-dotnet/executors/test';
 import { Workspace } from '@rasm/testing/workspace';
+import { Record, Schema } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { computeAffectedTasks } from 'nx/src/project-graph/affected/affected-tasks';
 import { calculateFileChanges } from 'nx/src/project-graph/file-utils';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { describe, expect, vi } from 'vitest';
-import { it as base } from '#/analyzer';
+import { test } from '#/analyzer';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -66,19 +67,18 @@ const DISCOVERY_FILES = {
     'apps/tool/Tool.csproj': project('<OutputType>Exe</OutputType>', ''),
 };
 
-const trx = (results: string, counters: string, outcome = 'Completed', info = '') =>
+const trx = ({ results = PASSED, counters = COUNTERS, outcome = 'Completed', info = '' }: Partial<Record.ReadonlyRecord<'results' | 'counters' | 'outcome' | 'info', string>> = {}) =>
     `<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010" id="714ca03d-b2d2-4572-a9e1-45ca2dec0726"><Results>${results}</Results><TestDefinitions><UnitTest id="${TEST_ID}"><Execution id="${EXECUTION_ID}" /></UnitTest></TestDefinitions><TestEntries><TestEntry ${IDS} /></TestEntries><ResultSummary outcome="${outcome}"><Counters ${counters} />${info}</ResultSummary></TestRun>`;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = base
+const it = test
     .extend('trxWorkspace', ({ workspace }) =>
         workspace.write({
-            'global.json': JSON.stringify({ test: { runner: 'Microsoft.Testing.Platform' } }),
+            'global.json': Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))({ test: { runner: 'Microsoft.Testing.Platform' } }),
             [PROJECT]: '<Project Sdk="Microsoft.NET.Sdk" />',
             [ASSETS]: '{}',
-        }),
-    )
+        }))
     .extend('discovered', { scope: 'file' }, async ({ fileWorkspace }) => ({ workspace: fileWorkspace, graph: await fileWorkspace.write(DISCOVERY_FILES).graph(plugin) }));
 
 describe('TRX report validation and restore skipping', () => {
@@ -86,7 +86,7 @@ describe('TRX report validation and restore skipping', () => {
         using fixture = mkdtempDisposableSync(join(tmpdir(), 'dotnet-skip-restore-'));
         const log = join(fixture.path, 'verbs.log');
         const sample = join(fixture.path, 'sample.trx');
-        writeFileSync(sample, trx(PASSED, COUNTERS));
+        writeFileSync(sample, trx());
         Workspace.prependPath(fixture.path, {
             dotnet: `echo "$1" >> '${log}'
 [ "$1" = restore ] && exit 0
@@ -108,23 +108,23 @@ cp '${sample}' "$2/application/net11.0_arm64/test.trx"`,
     it.for([
         { case: 'plain text', report: 'runner did not produce XML', error: /XML/u },
         { case: 'an empty report', report: '', error: /nonempty TRX/u },
-        { case: 'mismatched XML', report: trx(PASSED, COUNTERS).replace('</Results>', '</Other>'), error: /XML/u },
-        { case: 'an invalid XML character reference', report: trx(PASSED.replace('outcome=', 'testName="&#0;" outcome='), COUNTERS), error: /XML/u },
-        { case: 'a document type declaration', report: `<!DOCTYPE TestRun>${trx(PASSED, COUNTERS)}`, error: /document type/u },
-        { case: 'no tests', report: trx('', COUNTERS.replaceAll('="1"', '="0"')), error: /no tests/u },
-        { case: 'an incomplete report', report: trx('', COUNTERS), error: /1 passed.*0 results/u },
-        { case: 'an unlisted execution', report: trx(PASSED, COUNTERS).replace(`<TestEntry ${IDS} />`, ''), error: /definitions and entries/u },
-        { case: 'duplicate executions', report: trx(PASSED.repeat(2), COUNTERS.replaceAll('="1"', '="2"')), error: /definitions and entries/u },
-        { case: 'a skipped test', report: trx(PASSED.replace('Passed', 'NotExecuted'), COUNTERS), error: /NotExecuted/u },
-        { case: 'a warning', report: trx(PASSED, COUNTERS, 'Completed', '<RunInfos><RunInfo outcome="Warning"><Text>adapter warning</Text></RunInfo></RunInfos>'), error: /adapter warning/u },
-        { case: 'a missing warning counter', report: trx(PASSED, COUNTERS.replace('warning="0"', '')), error: /warning=missing/u },
-        { case: 'an aborted run', report: trx(PASSED, COUNTERS, 'Aborted'), error: /Aborted/u },
+        { case: 'mismatched XML', report: trx().replace('</Results>', '</Other>'), error: /XML/u },
+        { case: 'an invalid XML character reference', report: trx({ results: PASSED.replace('outcome=', 'testName="&#0;" outcome=') }), error: /XML/u },
+        { case: 'a document type declaration', report: `<!DOCTYPE TestRun>${trx()}`, error: /document type/u },
+        { case: 'no tests', report: trx({ results: '', counters: COUNTERS.replaceAll('="1"', '="0"') }), error: /no tests/u },
+        { case: 'an incomplete report', report: trx({ results: '' }), error: /1 passed.*0 results/u },
+        { case: 'an unlisted execution', report: trx().replace(`<TestEntry ${IDS} />`, ''), error: /definitions and entries/u },
+        { case: 'duplicate executions', report: trx({ results: PASSED.repeat(2), counters: COUNTERS.replaceAll('="1"', '="2"') }), error: /definitions and entries/u },
+        { case: 'a skipped test', report: trx({ results: PASSED.replace('Passed', 'NotExecuted') }), error: /NotExecuted/u },
+        { case: 'a warning', report: trx({ info: '<RunInfos><RunInfo outcome="Warning"><Text>adapter warning</Text></RunInfo></RunInfos>' }), error: /adapter warning/u },
+        { case: 'a missing warning counter', report: trx({ counters: COUNTERS.replace('warning="0"', '') }), error: /warning=missing/u },
+        { case: 'an aborted run', report: trx({ outcome: 'Aborted' }), error: /Aborted/u },
         { case: 'one missing framework report', report: undefined, error: /net11\.0/u },
-        { case: 'a report in another project’s folder', report: trx(PASSED, COUNTERS), projectName: 'different-project', error: /net11\.0/u },
+        { case: 'a report in another project’s folder', report: trx(), projectName: 'different-project', error: /net11\.0/u },
     ])('rejects $case after a successful process and a valid sibling report', async ({ report, projectName = 'application', error }, { trxWorkspace }) => {
         using fixture = mkdtempDisposableSync(join(tmpdir(), 'dotnet-reports-'));
         const [first, second] = [join(fixture.path, 'first.trx'), join(fixture.path, 'second.trx')];
-        writeFileSync(first, trx(PASSED, COUNTERS));
+        writeFileSync(first, trx());
         if (report !== undefined) {
             writeFileSync(second, report);
         }
@@ -148,7 +148,7 @@ fi`,
     it('does not let a duplicate VSTest result replace another framework’s report', async ({ trxWorkspace }) => {
         using fixture = mkdtempDisposableSync(join(tmpdir(), 'dotnet-reports-'));
         const sample = join(fixture.path, 'sample.trx');
-        writeFileSync(sample, trx(PASSED, COUNTERS));
+        writeFileSync(sample, trx());
         Workspace.prependPath(fixture.path, {
             dotnet: `
 [ "$1" = test ] || exit 0
@@ -200,7 +200,7 @@ describe('test host, benchmark, and affected discovery', () => {
             .graph(plugin);
         const { tasks, dependencies } = createTaskGraph(graph, {}, ['Installed'], ['test-host'], undefined, {});
 
-        expect({ edges: new Set(graph.dependencies['Installed']), tasks: new Set(Object.keys(tasks)), hostTest: new Set(dependencies['Installed:test-host']?.map(({ id }) => id)) }).toStrictEqual({
+        expect({ edges: new Set(graph.dependencies['Installed']), tasks: new Set(Record.keys(tasks)), hostTest: new Set(dependencies['Installed:test-host']?.map(({ id }) => id)) }).toStrictEqual({
             edges: new Set([
                 { source: 'Installed', target: 'Core', type: 'static' },
                 { source: 'Installed', target: 'Plugin', type: 'implicit' },
@@ -211,7 +211,7 @@ describe('test host, benchmark, and affected discovery', () => {
     });
 
     it('runs only executable benchmark projects as uncached Release benchmarks', ({ discovered: { graph } }) => {
-        const benchmarks = Object.values(graph.nodes).flatMap(({ name, data }) => (data.targets?.['bench'] === undefined ? [] : [{ name, target: data.targets['bench'] }]));
+        const benchmarks = Record.values(graph.nodes).flatMap(({ name, data }) => (data.targets?.['bench'] === undefined ? [] : [{ name, target: data.targets['bench'] }]));
 
         expect(benchmarks).toMatchObject([{ name: 'Run', target: { cache: false, options: { commands: [{ command: 'dotnet build Run.csproj --configuration Release -warnAsError', forwardAllArgs: false }, 'dotnet exec bin/Release/net11.0/Run.dll'] } } }]);
     });

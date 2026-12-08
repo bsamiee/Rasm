@@ -5,13 +5,17 @@ import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-dotnet';
 import { Effect, Schema } from 'effect';
 import { describe, expect } from 'vitest';
-import { it } from '#/analyzer';
+import { test } from '#/analyzer';
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const Json = Schema.fromJsonString(Schema.Unknown);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const project = (references: readonly string[]) => `<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>\n    <TargetFramework>net10.0</TargetFramework>\n  </PropertyGroup>\n  <ItemGroup>\n${references.map((reference) => `    <ProjectReference Include="${reference}" />\n`).join('')}  </ItemGroup>\n</Project>\n`;
 
-const locked = (version: string, contentHash: string) => JSON.stringify({ version: 2, dependencies: { 'net10.0': { Serilog: { type: 'Direct', requested: `[${version}, )`, resolved: version, contentHash } } } });
+const locked = (version: string, contentHash: string) => Schema.encodeSync(Json)({ version: 2, dependencies: { 'net10.0': { Serilog: { type: 'Direct', requested: `[${version}, )`, resolved: version, contentHash } } } });
 
 const catalog = (rows: readonly (readonly [id: string, version: string])[]) => `<Project>\n  <ItemGroup>\n${rows.map(([id, version]) => `    <PackageVersion Include="${id}" Version="${version}" />\n`).join('')}  </ItemGroup>\n</Project>\n`;
 
@@ -20,7 +24,7 @@ const nugetConfig = (feed: string) => `<configuration><packageSources><clear /><
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('project references', () => {
-    it('records a reference the project file states as static on that file, and one an import states as implicit', async ({ workspace }) => {
+    test('records a reference the project file states as static on that file, and one an import states as implicit', async ({ workspace }) => {
         const graph = await workspace
             .write({
                 'Directory.Build.props': '<Project>\n  <ItemGroup Condition="\'$(MSBuildProjectName)\' == \'App\'">\n    <ProjectReference Include="$(MSBuildThisFileDirectory)libs/Shared/Shared.csproj" />\n  </ItemGroup>\n</Project>\n',
@@ -38,13 +42,13 @@ describe('project references', () => {
         );
     });
 
-    it('links an NxImplicitDependency item to the project it names where another project sits in a folder of that name', async ({ workspace }) => {
+    test('links an NxImplicitDependency item to the project it names where another project sits in a folder of that name', async ({ workspace }) => {
         const graph = await workspace.write({ 'apps/App/App.csproj': project([]).replace('<ItemGroup>', '<ItemGroup>\n    <NxImplicitDependency Include="Core" />'), 'Core/Shell.csproj': project([]), 'libs/Core/Core.csproj': project([]) }).graph(plugin);
 
         expect(graph.dependencies['App']).toStrictEqual([{ source: 'App', target: 'Core', type: 'implicit' }]);
     });
 
-    it('infers both projects of a ProjectReference cycle with an edge each way', async ({ workspace }) => {
+    test('infers both projects of a ProjectReference cycle with an edge each way', async ({ workspace }) => {
         const graph = await workspace.write({ 'a/a.csproj': project(['../b/b.csproj']), 'b/b.csproj': project(['../a/a.csproj']) }).graph(plugin);
 
         expect([graph.dependencies['a'], graph.dependencies['b']]).toStrictEqual([[{ source: 'a', target: 'b', type: 'static' }], [{ source: 'b', target: 'a', type: 'static' }]]);
@@ -52,7 +56,7 @@ describe('project references', () => {
 });
 
 describe('locked packages', () => {
-    it('adds each package of the lock file as an external node, linked from the project for a direct one and from each package naming it as a dependency', async ({ workspace }) => {
+    test('adds each package of the lock file as an external node, linked from the project for a direct one and from each package naming it as a dependency', async ({ workspace }) => {
         const lock = {
             version: 2,
             dependencies: {
@@ -64,7 +68,7 @@ describe('locked packages', () => {
                 },
             },
         };
-        const graph = await workspace.write({ 'apps/App/App.csproj': project([]), 'apps/App/packages.lock.json': JSON.stringify(lock) }).graph(plugin);
+        const graph = await workspace.write({ 'apps/App/App.csproj': project([]), 'apps/App/packages.lock.json': Schema.encodeSync(Json)(lock) }).graph(plugin);
 
         expect({
             serilog: graph.externalNodes?.['nuget:Serilog@4.3.0'],
@@ -89,7 +93,7 @@ describe('locked packages', () => {
 });
 
 describe('central package versions', () => {
-    it.for([
+    test.for([
         { reference: '<ProjectReference Include="../../libs/Shared/Shared.csproj" />', lock: 'packages.lock.json', scope: 'a direct reference' },
         { reference: `<ProjectReference Include="../../libs/Shared/Shared.csproj" Condition="'$(SolutionName)' == 'First'" />`, lock: 'first.lock.json', scope: 'a solution-conditioned reference and lock path' },
     ])('hashes each solution restore only with its members and references, including $scope', async ({ reference, lock }, { workspace }) => {
@@ -116,7 +120,7 @@ describe('central package versions', () => {
         ).toStrictEqual([true, false]);
     });
 
-    it('hashes restore props, imports, NuGet configs, and solution targets into only the solution restore that reads them', async ({ workspace }) => {
+    test('hashes restore props, imports, NuGet configs, and solution targets into only the solution restore that reads them', async ({ workspace }) => {
         const files = ['apps/App/Directory.Build.props', 'apps/App/restore.xml', 'apps/App/NuGet.Config', 'solutions/First/Directory.Solution.props', 'solutions/First/restore-settings.xml', 'solutions/First/before.First.sln.targets'] as const;
         const graph = await workspace
             .write({
@@ -138,7 +142,7 @@ describe('central package versions', () => {
         expect(files.map((file) => [firstInputs.includes(`{workspaceRoot}/${file}`), secondInputs.includes(`{workspaceRoot}/${file}`)])).toStrictEqual(files.map(() => [true, false]));
     });
 
-    it('keeps native restore and catalog upgrade inputs scoped to the files each reads', async ({ workspace }) => {
+    test('keeps native restore and catalog upgrade inputs scoped to the files each reads', async ({ workspace }) => {
         const imported = 'solutions/First/restore-settings.xml';
         const member = 'apps/App/NuGet.Config';
         const solution = 'solutions/First/NuGet.Config';
@@ -172,7 +176,7 @@ describe('central package versions', () => {
         await expect(workspace.hashed({ graph: importedChange, project: 'First', target: 'check--dotnet' })).resolves.not.toBe(hash);
     });
 
-    it.for([
+    test.for([
         {
             edited: {
                 'Directory.Packages.props': catalog([

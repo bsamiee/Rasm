@@ -2,24 +2,28 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildDotnet } from '@rasm/nx-dotnet/executors/build';
 import { Workspace } from '@rasm/testing/workspace';
-import { Record } from 'effect';
+import { Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { it } from '#/analyzer';
+import { test } from '#/analyzer';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const DEBUG = ['build', '--configuration', 'Debug'] as const;
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+const Json = Schema.fromJsonString(Schema.Unknown);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const project = (references: readonly string[]) => `<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>\n    <TargetFramework>net10.0</TargetFramework>\n  </PropertyGroup>\n  <ItemGroup>\n${references.map((reference) => `    <ProjectReference Include="${reference}" />\n`).join('')}  </ItemGroup>\n</Project>\n`;
 
-const declared = (dependencies: Record.ReadonlyRecord<string, readonly string[]>) => Record.mapEntries(dependencies, (implicitDependencies, name) => [`${name}/project.json`, JSON.stringify({ name, implicitDependencies, targets: { build: { executor: '@rasm/nx-dotnet:build', dependsOn: ['^build'] } } })]);
+const declared = (dependencies: Record.ReadonlyRecord<string, readonly string[]>) => Record.mapEntries(dependencies, (implicitDependencies, name) => [`${name}/project.json`, Schema.encodeSync(Json)({ name, implicitDependencies, targets: { build: { executor: '@rasm/nx-dotnet:build', dependsOn: ['^build'] } } })]);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('one MSBuild run per batch', () => {
-    it('fails only the project compiling a warning in another project root', async ({ workspace }) => {
+    test('fails only the project compiling a warning in another project root', async ({ workspace }) => {
         const graph = await workspace
             .write({
                 'lib/lib.csproj': project([]),
@@ -41,7 +45,7 @@ describe('one MSBuild run per batch', () => {
         });
     });
 
-    it('reports each project from the binary log of the run, a failing one with its own compiler errors alone', async ({ workspace }) => {
+    test('reports each project from the binary log of the run, a failing one with its own compiler errors alone', async ({ workspace }) => {
         const graph = await workspace
             .write({
                 'lib/lib.csproj': project([]),
@@ -70,13 +74,13 @@ describe('one MSBuild run per batch', () => {
         });
     });
 
-    it('fails every project of a run whose restore fails, as no project of it reaches the target the run names', async ({ workspace }) => {
+    test('fails every project of a run whose restore fails, as no project of it reaches the target the run names', async ({ workspace }) => {
         const graph = await workspace
             .write({
                 'lib/lib.csproj': project([]),
                 'lib/Shapes.cs': 'namespace Lib;\n\npublic static class Shapes;\n',
                 'app/app.csproj': project(['../lib/lib.csproj']).replace('</PropertyGroup>', '  <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>\n    <RestoreLockedMode>true</RestoreLockedMode>\n  </PropertyGroup>'),
-                'app/packages.lock.json': JSON.stringify({ version: 2, dependencies: { 'net10.0': {} } }),
+                'app/packages.lock.json': Schema.encodeSync(Json)({ version: 2, dependencies: { 'net10.0': {} } }),
                 'app/Views.cs': 'namespace App;\n\npublic static class Views;\n',
                 ...declared({ lib: [], app: ['lib'] }),
             })
@@ -92,13 +96,13 @@ describe('one MSBuild run per batch', () => {
         });
     });
 
-    it('fails with the refusal of MSBuild where a forwarded switch ends the run before its binary log', async ({ workspace }) => {
+    test('fails with the refusal of MSBuild where a forwarded switch ends the run before its binary log', async ({ workspace }) => {
         const graph = await workspace.write({ 'lib/lib.csproj': project([]), ...declared({ lib: [] }) }).graph({});
 
         await expect(Array.fromAsync(buildDotnet({ project: 'lib/lib.csproj', command: DEBUG, __unparsed__: ['--unknown'] }, workspace.context({ graph, project: 'lib', target: 'build' })))).rejects.toThrow(/error MSB1001: .*\n.*--unknown/su);
     });
 
-    it('stamps each project with its own span from the binary log of the run, the referenced project ending before its referrer', async ({ workspace }) => {
+    test('stamps each project with its own span from the binary log of the run, the referenced project ending before its referrer', async ({ workspace }) => {
         const graph = await workspace.write({ 'lib/lib.csproj': project([]), 'lib/Shapes.cs': 'namespace Lib;\n\npublic static class Shapes;\n', 'app/app.csproj': project(['../lib/lib.csproj']), 'app/Views.cs': 'namespace App;\n\npublic static class Views;\n', ...declared({ lib: [], app: ['lib'] }) }).graph({});
         const before = vi.getRealSystemTime();
 
@@ -115,7 +119,7 @@ describe('one MSBuild run per batch', () => {
 });
 
 describe('batch order', () => {
-    it.for([
+    test.for([
         { label: 'topological', order: ['c', 'b', 'a', 'd'] },
         { label: 'reverse', order: ['a', 'b', 'c', 'd'] },
     ])('runs a batch only after the batches holding the tasks it depends on, in as many runs as the order needs ($label input)', async ({ order }, { workspace, scratch }) => {

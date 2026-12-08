@@ -7,7 +7,7 @@ import plugin from '@rasm/nx-dotnet';
 import DotnetVersionActions from '@rasm/nx-dotnet/version-actions';
 import { Workspace } from '@rasm/testing/workspace';
 import { describe, expect } from 'vitest';
-import { it } from '#/analyzer';
+import { test } from '#/analyzer';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -34,7 +34,7 @@ const evaluated = (workspace: Workspace) => execFileSync(...workspace.spawned('d
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('release of a packable project stating its Version', () => {
-    it('writes the version MSBuild then evaluates, and moves the unshipped rules of the project and its unreleased reference under the release', async ({ workspace }) => {
+    test('writes the version MSBuild then evaluates, and moves the unshipped rules of the project and its unreleased reference under the release', async ({ workspace }) => {
         const graph = await workspace.write(FILES).graph(plugin);
         const { actions, tree } = await released(workspace.root, graph);
 
@@ -57,7 +57,7 @@ describe('release of a packable project stating its Version', () => {
         });
     });
 
-    it('writes a prerelease version and leaves the unshipped rules in place', async ({ workspace }) => {
+    test('writes a prerelease version and leaves the unshipped rules in place', async ({ workspace }) => {
         const graph = await workspace.write(FILES).graph(plugin);
         const { actions, tree } = await released(workspace.root, graph);
 
@@ -69,30 +69,32 @@ describe('release of a packable project stating its Version', () => {
         expect([evaluated(workspace), read('libs/Lib/AnalyzerReleases.Shipped.md'), read('libs/Lib/AnalyzerReleases.Unshipped.md')]).toStrictEqual(['1.3.0-alpha.1', FILES['libs/Lib/AnalyzerReleases.Shipped.md'], FILES['libs/Lib/AnalyzerReleases.Unshipped.md']]);
     });
 
-    it('reads and writes the version of a project file opening with a byte order mark', async ({ workspace }) => {
+    test('reads and writes the version of a project file opening with a byte order mark', async ({ workspace }) => {
         const graph = await workspace.write({ ...FILES, 'libs/Lib/Lib.csproj': `\uFEFF${FILES['libs/Lib/Lib.csproj']}` }).graph(plugin);
         const { actions, tree } = await released(workspace.root, graph);
-        const { currentVersion } = await actions.readCurrentVersionFromSourceManifest(tree);
+
+        await expect(actions.readCurrentVersionFromSourceManifest(tree)).resolves.toHaveProperty('currentVersion', '1.2.0');
 
         await actions.updateProjectVersion(tree, '1.3.0');
         flushChanges(workspace.root, tree.listChanges());
 
-        expect([currentVersion, evaluated(workspace)]).toStrictEqual(['1.2.0', '1.3.0']);
+        expect(evaluated(workspace)).toBe('1.3.0');
     });
 
-    it('updates a Version property even when an XML comment inside it contains </Version>', async ({ workspace }) => {
+    test('updates a Version property even when an XML comment inside it contains </Version>', async ({ workspace }) => {
         const commented = FILES['libs/Lib/Lib.csproj'].replace('<Version>1.2.0</Version>', '<Version>1.2.0<!-- </Version> --></Version>');
         const graph = await workspace.write({ ...FILES, 'libs/Lib/Lib.csproj': commented }).graph(plugin);
         const { actions, tree } = await released(workspace.root, graph);
-        const { currentVersion } = await actions.readCurrentVersionFromSourceManifest(tree);
+
+        await expect(actions.readCurrentVersionFromSourceManifest(tree)).resolves.toHaveProperty('currentVersion', '1.2.0');
 
         await actions.updateProjectVersion(tree, '1.4.0');
         flushChanges(workspace.root, tree.listChanges());
 
-        expect([currentVersion, evaluated(workspace)]).toStrictEqual(['1.2.0', '1.4.0']);
+        expect(evaluated(workspace)).toBe('1.4.0');
     });
 
-    it('bumps a prerelease version by its prerelease number where a dependency was bumped', async ({ workspace }) => {
+    test('bumps a prerelease version by its prerelease number where a dependency was bumped', async ({ workspace }) => {
         const graph = await workspace.write(FILES).graph(plugin);
         const { actions } = await released(workspace.root, graph);
 
@@ -103,7 +105,7 @@ describe('release of a packable project stating its Version', () => {
 });
 
 describe('readCurrentVersionFromRegistry', () => {
-    it('reads the highest version any NuGet source lists, prereleases included', async ({ workspace, scratch }) => {
+    test('reads the highest version any NuGet source lists, prereleases included', async ({ workspace, scratch }) => {
         const tree = new FsTree(workspace.root, false);
         const actions = await Workspace.versionActions(DotnetVersionActions, { tree, graph: { nodes: { Lib: { name: 'Lib', type: 'lib', data: { root: 'libs/Lib' } } }, dependencies: {} }, project: 'Lib' });
         Workspace.replacePath(scratch('dotnet-search-'), {

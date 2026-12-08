@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import plugin from '@rasm/nx-dotnet';
 import { runCommands } from '@rasm/nx/executors/run';
 import { describe, expect } from 'vitest';
-import { it } from '#/analyzer';
+import { test } from '#/analyzer';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -14,18 +14,10 @@ const DEPENDENCY = 'namespace Nested;\n\nstatic class Dependency;\n';
 
 const project = (references: readonly string[]) => `<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>\n    <TargetFramework>net10.0</TargetFramework>\n  </PropertyGroup>\n  <ItemGroup>\n${references.map((reference) => `    <ProjectReference Include="${reference}" />\n`).join('')}  </ItemGroup>\n</Project>\n`;
 
-const linkedProject = (source: string) => ({
-    '.editorconfig': ACCESSIBILITY,
-    'a/a.csproj': project(['nested/nested.csproj']).replace('</ItemGroup>', '<Compile Remove="nested/**" /><Compile Include="../shared/Linked.cs" Link="Linked.cs" /></ItemGroup>'),
-    'a/nested/nested.csproj': project([]),
-    'a/nested/Dependency.cs': DEPENDENCY,
-    'shared/Linked.cs': source,
-});
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('format project', () => {
-    it('rejects an implicit out type in a nested project without editing the source', async ({ workspace }) => {
+    test('rejects an implicit out type in a nested project without editing the source', async ({ workspace }) => {
         const source = 'namespace App;\n\ninternal static class Values { internal static int Value => int.TryParse("1", out var value) ? value : 0; }\n';
         const graph = await workspace
             .write({
@@ -40,10 +32,18 @@ describe('format project', () => {
         expect(readFileSync(join(workspace.root, 'nested/app/Values.cs'), 'utf-8')).toBe(source);
     });
 
-    it('checks, fixes, and re-checks linked source without editing a nested referenced project while preparing formatTempDir', async ({ workspace }) => {
+    test('checks, fixes, and re-checks linked source without editing a nested referenced project while preparing formatTempDir', async ({ workspace }) => {
         const unformatted = 'namespace Shared;\n\nstatic class Linked;\n';
         const formatted = 'namespace Shared;\n\ninternal static class Linked;\n';
-        const graph = await workspace.write(linkedProject(unformatted)).graph(plugin, { formatTempDir: '.cache/dotnet-format' });
+        const graph = await workspace
+            .write({
+                '.editorconfig': ACCESSIBILITY,
+                'a/a.csproj': project(['nested/nested.csproj']).replace('</ItemGroup>', '<Compile Remove="nested/**" /><Compile Include="../shared/Linked.cs" Link="Linked.cs" /></ItemGroup>'),
+                'a/nested/nested.csproj': project([]),
+                'a/nested/Dependency.cs': DEPENDENCY,
+                'shared/Linked.cs': unformatted,
+            })
+            .graph(plugin, { formatTempDir: '.cache/dotnet-format' });
 
         await expect(workspace.execute(runCommands, { graph, project: 'a', target: 'check' })).rejects.toThrow(/exited 2/u);
 
@@ -69,7 +69,7 @@ describe('format project', () => {
         });
     });
 
-    it('checks source compiled only by the second target framework for multi-targeted projects', async ({ workspace }) => {
+    test('checks source compiled only by the second target framework for multi-targeted projects', async ({ workspace }) => {
         const graph = await workspace
             .write({
                 '.editorconfig': ACCESSIBILITY,

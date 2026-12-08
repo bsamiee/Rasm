@@ -1,22 +1,22 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { normalizePath } from '@nx/devkit';
 import plugin from '@rasm/nx-dotnet';
 import { testDotnet } from '@rasm/nx-dotnet/executors/test';
+import { Record } from 'effect';
 import { expect } from 'vitest';
-import { it as base } from '#/analyzer';
+import { test } from '#/analyzer';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const ROOT = join(import.meta.dirname, '../../../../..');
 const PROJECT = 'tests/application/application.csproj';
-const APP = '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFrameworks>net11.0;net10.0</TargetFrameworks></PropertyGroup><ItemGroup><GlobalPackageReference Remove="@(GlobalPackageReference)" /></ItemGroup></Project>';
 const FIXTURE = {
     'Directory.Build.props': '<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally><RollForward>Major</RollForward></PropertyGroup></Project>',
     'Directory.Build.targets': '<Project />',
-    ...Object.fromEntries(['global.json', 'Directory.Packages.props', 'tests/Directory.Build.props', 'tests/Directory.Build.targets'].map((file) => [file, readFileSync(join(ROOT, file), 'utf-8')])),
-    [PROJECT]: APP,
+    ...Record.fromEntries(['global.json', 'Directory.Packages.props', 'tests/Directory.Build.props', 'tests/Directory.Build.targets'].map((file) => [file, readFileSync(join(ROOT, file), 'utf-8')])),
+    [PROJECT]: '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFrameworks>net11.0;net10.0</TargetFrameworks></PropertyGroup><ItemGroup><GlobalPackageReference Remove="@(GlobalPackageReference)" /></ItemGroup></Project>',
     'tests/application/Tests.cs': `using Xunit;
 public sealed class Tests {
     [Fact] public void AlwaysRuns() {}
@@ -30,24 +30,21 @@ public sealed class Tests {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = base.extend('built', { scope: 'file' }, async ({ fileWorkspace }) => {
+const it = test.extend('built', { scope: 'file' }, async ({ fileWorkspace }) => {
     execFileSync(...fileWorkspace.write(FIXTURE).spawned('dotnet', ['build', PROJECT, '-c', 'Release'], { stdio: 'inherit' }));
     const graph = await fileWorkspace.graph(plugin);
     return { workspace: fileWorkspace, graph };
 });
 
-it.for([
-    { selected: '*AlwaysRuns', exit: 0 },
-    { selected: '*OnlyInEleven', exit: 9 },
-    { selected: '*Skipped', exit: 2 },
-    { selected: '*Warned', exit: 2 },
-])('enforces module policy for $selected, not just the aggregated test count', ({ selected, exit }, { built: { workspace } }) => {
-    const run = () => execFileSync(...workspace.spawned('dotnet', ['test', '--project', PROJECT, '--no-build', '-c', 'Release', '--filter-method', selected, '--', '--minimum-expected-tests', '1'], { stdio: 'pipe' }));
-    if (exit === 0) {
-        expect(run().toString()).toMatch(/succeeded: 2/u);
-    } else {
-        expect(run).toThrow(expect.objectContaining({ status: exit }));
-    }
+it.for<{ readonly selected: string; readonly exit: number; readonly printed: unknown }>([
+    { selected: '*AlwaysRuns', exit: 0, printed: expect.stringMatching(/succeeded: 2/u) },
+    { selected: '*OnlyInEleven', exit: 9, printed: expect.any(String) },
+    { selected: '*Skipped', exit: 2, printed: expect.any(String) },
+    { selected: '*Warned', exit: 2, printed: expect.any(String) },
+])('enforces module policy for $selected, not just the aggregated test count', ({ selected, exit, printed }, { built: { workspace } }) => {
+    const { status, stdout } = spawnSync(...workspace.spawned('dotnet', ['test', '--project', PROJECT, '--no-build', '-c', 'Release', '--filter-method', selected, '--', '--minimum-expected-tests', '1'], { encoding: 'utf-8' }));
+
+    expect({ status, stdout }).toStrictEqual({ status: exit, stdout: printed });
 });
 
 it('cleans passing run directories on repeated runs while keeping non-empty failing reports outside the test hash', async ({ built: { workspace, graph } }) => {

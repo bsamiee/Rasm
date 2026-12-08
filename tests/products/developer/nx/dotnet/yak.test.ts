@@ -11,7 +11,7 @@ import { Workspace } from '@rasm/testing/workspace';
 import { Effect, Option, Record, Schema } from 'effect';
 import { Yaml } from 'effect/encoding';
 import { describe, expect, vi } from 'vitest';
-import { mode, node, report, reported as it } from '#/analyzer';
+import { test } from '#/analyzer';
 
 vi.mock(import('node:process'), async (actual) => ({
     ...(await actual()),
@@ -35,24 +35,24 @@ const PublishOptions = Schema.Struct({ commands: Schema.Array(Schema.String), cr
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('Yak target inference', () => {
-    it.for([
+    test.for([
         { platforms: ['macOS'], expected: 'mac', metadataPlatforms: ['darwin'] },
         { platforms: ['Windows'], expected: 'win', metadataPlatforms: ['win32'] },
         { platforms: ['macOS', 'Windows', 'Linux'], expected: 'any', metadataPlatforms: undefined },
-    ])('derives Yak --platform ($expected) and metadata.platforms from MSBuild SupportedPlatform ($platforms)', async ({ platforms, expected, metadataPlatforms }, { workspace }) => {
+    ])('derives Yak --platform ($expected) and metadata.platforms from MSBuild SupportedPlatform ($platforms)', async ({ platforms, expected, metadataPlatforms }, { workspace, report }) => {
         host.platform = 'darwin';
         const graph = await workspace
             .write({
                 'apps/Arches/Arches.csproj': CSPROJ('0.1.0'),
                 'apps/Arches/manifest.yml': DERIVED_MANIFEST,
-                ...report([
-                    node('apps/Arches/Arches.csproj', {
+                ...report({
+                    'apps/Arches/Arches.csproj': {
                         publishable: true,
                         versioned: true,
                         platforms,
-                        evaluated: mode('Release', { outputs: ['out/bin'], published: ['out/publish'], packed: 'out/package' }),
-                    }),
-                ]),
+                        evaluated: { configuration: 'Release', outputs: ['out/bin'], published: ['out/publish'], packed: 'out/package' },
+                    },
+                }),
             })
             .graph(plugin);
         const target = graph.nodes['Arches']?.data.targets;
@@ -84,20 +84,20 @@ describe('Yak target inference', () => {
         });
     });
 
-    it('honors custom yakCredential, yakSource, yakOutputPath, and *TargetName options', async ({ workspace }) => {
+    test('honors custom yakCredential, yakSource, yakOutputPath, and *TargetName options', async ({ workspace, report }) => {
         host.platform = 'darwin';
         const graph = await workspace
             .write({
                 'apps/Arches/Arches.csproj': CSPROJ('0.1.0'),
                 'apps/Arches/manifest.yml': DERIVED_MANIFEST,
-                ...report([
-                    node('apps/Arches/Arches.csproj', {
+                ...report({
+                    'apps/Arches/Arches.csproj': {
                         publishable: true,
                         versioned: true,
                         platforms: ['macOS'],
-                        evaluated: mode('Release', { published: ['out/publish'] }),
-                    }),
-                ]),
+                        evaluated: { configuration: 'Release', published: ['out/publish'] },
+                    },
+                }),
             })
             .graph(plugin, {
                 packTargetName: 'bundle',
@@ -125,7 +125,7 @@ describe('Yak target inference', () => {
         await expect(workspace.graph(plugin, { yakCredential: 'BAD NAME' })).rejects.toSatisfy(refused(Schema.TaggedStruct('SchemaError', { stack: Schema.String.check(Schema.isPattern(/yakCredential/u)) })));
     });
 
-    it('matches the YAK_TOKEN credential configured in the release workflow', async ({ workspace }) => {
+    test('matches the YAK_TOKEN credential configured in the release workflow', async ({ workspace, report }) => {
         const workflow = Effect.fromResult(Yaml.parse(readFileSync(new URL('../../../../../.github/workflows/release.yml', import.meta.url), 'utf-8')));
         const { jobs } = await workflow.pipe(Effect.flatMap(Schema.decodeUnknownEffect(Workflow)), Effect.runPromise);
         const variables = new Set(
@@ -138,7 +138,7 @@ describe('Yak target inference', () => {
             .write({
                 'apps/Arches/Arches.csproj': CSPROJ('0.1.0'),
                 'apps/Arches/manifest.yml': DERIVED_MANIFEST,
-                ...report([node('apps/Arches/Arches.csproj', { publishable: true, versioned: true, platforms: ['macOS'] })]),
+                ...report({ 'apps/Arches/Arches.csproj': { publishable: true, versioned: true, platforms: ['macOS'] } }),
             })
             .graph(plugin);
         const credentials = Option.match(Schema.decodeUnknownOption(PublishOptions)(graph.nodes['Arches']?.data.targets?.['nx-release-publish']?.options), { onNone: () => [], onSome: (parsed) => parsed.credentials });
@@ -149,7 +149,7 @@ describe('Yak target inference', () => {
 });
 
 describe('yak-pack and yak-install executors', () => {
-    it('stages publish files excluding earlier .yak archives, forwards --platform, and replaces earlier archives in outputPath', async ({ workspace }) => {
+    test('stages publish files excluding earlier .yak archives, forwards --platform, and replaces earlier archives in outputPath', async ({ workspace, report }) => {
         host.platform = 'darwin';
         const log = join(workspace.root, 'yak.log');
         Workspace.prependPath(join(workspace.root, '.bin'), {
@@ -164,7 +164,7 @@ describe('yak-pack and yak-install executors', () => {
                 'out/publish/old-0.0.1-mac.yak': 'ignored stale archive in publish dir',
                 'out/package/arches-0.0.9-rh9_0-mac.yak': 'earlier archive',
                 'out/package/notes.txt': 'kept sibling',
-                ...report([node('apps/Arches/Arches.csproj', { publishable: true, versioned: true, platforms: ['macOS'], evaluated: mode('Release', { published: ['out/publish'], packed: 'out/package' }) })]),
+                ...report({ 'apps/Arches/Arches.csproj': { publishable: true, versioned: true, platforms: ['macOS'], evaluated: { configuration: 'Release', published: ['out/publish'], packed: 'out/package' } } }),
             })
             .graph(plugin);
 
@@ -183,7 +183,7 @@ describe('yak-pack and yak-install executors', () => {
         });
     });
 
-    it('replaces an earlier archive when source and outputPath are the same folder and omits --platform for any', async ({ workspace }) => {
+    test('replaces an earlier archive when source and outputPath are the same folder and omits --platform for any', async ({ workspace, report }) => {
         host.platform = 'darwin';
         const log = join(workspace.root, 'yak.log');
         Workspace.prependPath(join(workspace.root, '.bin'), {
@@ -194,7 +194,7 @@ describe('yak-pack and yak-install executors', () => {
                 'rhino/Marker.csproj': CSPROJ(),
                 'rhino/manifest.yml': LITERAL_MANIFEST('1.2.3'),
                 'rhino/marker-1.2.2-any-any.yak': 'earlier archive',
-                ...report([node('rhino/Marker.csproj', { evaluated: mode('Release', { outputs: ['rhino'], packed: 'rhino' }) })]),
+                ...report({ 'rhino/Marker.csproj': { evaluated: { configuration: 'Release', outputs: ['rhino'], packed: 'rhino' } } }),
             })
             .graph(plugin);
 
@@ -211,7 +211,7 @@ describe('yak-pack and yak-install executors', () => {
         });
     });
 
-    it('uninstalls before installing built .yak archives on darwin and refuses linux', async ({ workspace }) => {
+    test('uninstalls before installing built .yak archives on darwin and refuses linux', async ({ workspace, report }) => {
         host.platform = 'darwin';
         const log = join(workspace.root, 'install.log');
         Workspace.prependPath(join(workspace.root, '.bin'), { yak: `printf '%s\\n' "$*" >> '${log}'` });
@@ -220,7 +220,7 @@ describe('yak-pack and yak-install executors', () => {
                 'apps/Arches/Arches.csproj': CSPROJ('0.1.0'),
                 'apps/Arches/manifest.yml': DERIVED_MANIFEST,
                 'out/package/arches-0.1.0-rh9_0-mac.yak': 'archive bytes',
-                ...report([node('apps/Arches/Arches.csproj', { publishable: true, versioned: true, platforms: ['macOS'], evaluated: mode('Release', { published: ['out/publish'], packed: 'out/package' }) })]),
+                ...report({ 'apps/Arches/Arches.csproj': { publishable: true, versioned: true, platforms: ['macOS'], evaluated: { configuration: 'Release', published: ['out/publish'], packed: 'out/package' } } }),
             })
             .graph(plugin);
 
@@ -234,13 +234,13 @@ describe('yak-pack and yak-install executors', () => {
 });
 
 describe('DotnetVersionActions for Yak', () => {
-    it('updates .csproj while leaving derived manifest.yml ($version) untouched', async ({ workspace }) => {
+    test('updates .csproj while leaving derived manifest.yml ($version) untouched', async ({ workspace, report }) => {
         host.platform = 'darwin';
         const graph = await workspace
             .write({
                 'apps/Arches/Arches.csproj': CSPROJ('0.1.0'),
                 'apps/Arches/manifest.yml': DERIVED_MANIFEST,
-                ...report([node('apps/Arches/Arches.csproj', { publishable: true, versioned: true, platforms: ['macOS'] })]),
+                ...report({ 'apps/Arches/Arches.csproj': { publishable: true, versioned: true, platforms: ['macOS'] } }),
             })
             .graph(plugin);
         const tree = new FsTree(workspace.root, false);
@@ -255,13 +255,13 @@ describe('DotnetVersionActions for Yak', () => {
         expect(readFileSync(join(workspace.root, 'apps/Arches/manifest.yml'), 'utf-8')).toBe(DERIVED_MANIFEST);
     });
 
-    it('rewrites literal manifest.yml version preserving comments and refuses duplicate shadowing keys', async ({ workspace }) => {
+    test('rewrites literal manifest.yml version preserving comments and refuses duplicate shadowing keys', async ({ workspace, report }) => {
         host.platform = 'darwin';
         const graph = await workspace
             .write({
                 'rhino/Marker.csproj': CSPROJ(),
                 'rhino/manifest.yml': LITERAL_MANIFEST('1.0.0'),
-                ...report([node('rhino/Marker.csproj', { platforms: ['macOS'] })]),
+                ...report({ 'rhino/Marker.csproj': { platforms: ['macOS'] } }),
             })
             .graph(plugin);
         const tree = new FsTree(workspace.root, false);
@@ -282,13 +282,13 @@ describe('DotnetVersionActions for Yak', () => {
         expect(tree.read('rhino/manifest.yml', 'utf-8')).toBe(shadowed);
     });
 
-    it('reads published Yak distributions and max SemVer from the Yak HTTP API, returning null on 404 or missing file', async ({ workspace }) => {
+    test('reads published Yak distributions and max SemVer from the Yak HTTP API, returning null on 404 or missing file', async ({ workspace, report }) => {
         host.platform = 'darwin';
         const { port } = await listen(0, (request, response) => {
             if (request.url === '/versions/arches') {
                 response.writeHead(200, { 'content-type': 'application/json' });
                 response.end(
-                    JSON.stringify([
+                    Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))([
                         { version: '0.1.0', distributions: [{ filename: 'arches-0.1.0-rh9_0-mac.yak' }] },
                         { version: '0.2.0-alpha.2', distributions: [{ filename: 'arches-0.2.0-alpha.2-rh9_0-mac.yak' }] },
                     ]),
@@ -305,7 +305,7 @@ describe('DotnetVersionActions for Yak', () => {
                 'apps/Arches/manifest.yml': DERIVED_MANIFEST,
                 'apps/Missing/Missing.csproj': CSPROJ('0.1.0'),
                 'apps/Missing/manifest.yml': DERIVED_MANIFEST.replace('name: arches', 'name: missing'),
-                ...report([node('apps/Arches/Arches.csproj', { publishable: true, versioned: true, platforms: ['macOS'] }), node('apps/Missing/Missing.csproj', { publishable: true, versioned: true, platforms: ['macOS'] })]),
+                ...report({ 'apps/Arches/Arches.csproj': { publishable: true, versioned: true, platforms: ['macOS'] }, 'apps/Missing/Missing.csproj': { publishable: true, versioned: true, platforms: ['macOS'] } }),
             })
             .graph(plugin, { yakSource: `${source}///` });
         const tree = new FsTree(workspace.root, false);
