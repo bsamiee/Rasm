@@ -196,7 +196,7 @@ const siteAssets = (options: SiteAssetsOptions): Plugin => {
             );
             const themes = Record.map(colors, ({ fill }) => Theme.make({ color: fill }));
             const [renderer, family] = yield* Effect.all([Effect.provide(Renderer, Renderer.layer), Icon.fromDirectory(resolve(config.root, iconFile.dir), iconFile.name)]).pipe(Effect.mapError(failed));
-            const [light, adaptive] = yield* Effect.all([renderer.svg(family, { theme: themes.light }), Effect.when(renderer.adaptiveSvg(family, themes), Effect.succeed(hex.light.fill !== hex.dark.fill))]).pipe(Effect.mapError(failed));
+            const [light, adaptive] = yield* Effect.all([renderer.svg(family, { theme: themes.light }), Effect.when(renderer.svg(family, { theme: themes }), Effect.succeed(hex.light.fill !== hex.dark.fill))]).pipe(Effect.mapError(failed));
             const resizeOptions = { background: hex.light.background, fit: 'contain' as const };
             const unsized = manifest === undefined && { sizes: [] };
             const generated = yield* Effect.tryPromise({

@@ -80,7 +80,7 @@ const uxpConfig = ({ link, mark = fileURLToPath(import.meta.resolve('#/icons/mar
                         const tools = yield* Effect.all(
                             {
                                 frame: Effect.tryPromise({ try: () => import('@rasm/iconography/rendition/frame'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @rasm/iconography/rendition/frame') }),
-                                master: Effect.tryPromise({ try: () => import('@rasm/iconography/source/master'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @rasm/iconography/source/master') }),
+                                icon: Effect.tryPromise({ try: () => import('@rasm/iconography/source/icon'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @rasm/iconography/source/icon') }),
                                 renderer: Effect.tryPromise({ try: () => import('@rasm/iconography/rendition/renderer'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @rasm/iconography/rendition/renderer') }),
                                 theme: Effect.tryPromise({ try: () => import('@rasm/iconography/rendition/theme'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @rasm/iconography/rendition/theme') }),
                                 jsonc: Effect.tryPromise({ try: () => import('jsonc-parser'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load jsonc-parser') }),
@@ -117,9 +117,9 @@ const uxpConfig = ({ link, mark = fileURLToPath(import.meta.resolve('#/icons/mar
                             const files = yield* Effect.forEach(
                                 icons,
                                 Effect.fnUntraced(function* ({ species, stem, drawing }) {
-                                    const master = yield* tools.master.Master.fromFile(drawing);
+                                    const icon = yield* tools.icon.Icon.fromFiles(drawing);
                                     const variants = themes.flatMap(({ tone, theme }) => SCALES.map((factor) => ({ fileName: `icons/${stem}-${tone}@${factor}x.png`, theme, width: UxpManifest.iconSizes[species] * factor })));
-                                    return yield* Effect.forEach(variants, ({ fileName, theme, width }) => Effect.map(renderer.png(master, { theme, frame: tools.frame.Frame.cases.PixelGrid.make({ width }) }), (png) => ({ fileName, source: png })), { concurrency: 'unbounded' });
+                                    return yield* Effect.forEach(variants, ({ fileName, theme, width }) => Effect.map(renderer.png(icon, { theme, frame: tools.frame.Frame.cases.PixelGrid.make({ width }) }), (png) => ({ fileName, source: png })), { concurrency: 'unbounded' });
                                 }),
                                 { concurrency: 'unbounded' },
                             );

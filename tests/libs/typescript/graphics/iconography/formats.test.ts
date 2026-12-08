@@ -3,24 +3,25 @@ import { Icns } from '@rasm/iconography/containers/icns';
 import { Ico } from '@rasm/iconography/containers/ico';
 import { Frame } from '@rasm/iconography/rendition/frame';
 import { Renderer } from '@rasm/iconography/rendition/renderer';
+import { Icon } from '@rasm/iconography/source/icon';
 import { Master } from '@rasm/iconography/source/master';
 import { SpriteSheet } from '@rasm/iconography/sprite/sheet';
 import { SpriteSymbol } from '@rasm/iconography/sprite/symbol';
 import { Box } from '@rasm/vector/box';
-import { Effect, Layer, Predicate } from 'effect';
+import { Effect, Layer, Path, Predicate } from 'effect';
 import { Digest } from 'effect/crypto';
 import { decode } from 'fast-png';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(Layer.merge(Renderer.layer, Digest.layerWebCrypto), { excludeTestServices: true })('Containers', (live) => {
+layer(Layer.merge(Renderer.layer.pipe(Layer.provide(Path.layer)), Digest.layerWebCrypto), { excludeTestServices: true })('Containers', (live) => {
     live.effect(
         'round-trips PNG and 24/32-bit BMP-in-ICO, emits ICNS TOC, and rejects corrupt containers',
         Effect.fnUntraced(function* () {
             const [renderer, square, wide] = yield* Effect.all([
                 Renderer,
-                Master.parse('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="16" height="16"/></svg>'),
-                Master.parse('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 24" fill="currentColor"><rect width="48" height="24"/></svg>'),
+                Master.parse('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="16" height="16"/></svg>').pipe(Effect.map(Icon.of)),
+                Master.parse('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 24" fill="currentColor"><rect width="48" height="24"/></svg>').pipe(Effect.map(Icon.of)),
             ]);
             const [ico, wideIco] = yield* Effect.all([renderer.ico(square, { sizes: [16, 32, 256] }), renderer.ico(wide, { sizes: [16, 32] })]);
             const icoView = new DataView(ico.buffer, ico.byteOffset, ico.byteLength);

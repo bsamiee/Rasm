@@ -3,10 +3,11 @@ import { Color } from '@rasm/color/color';
 import { Frame } from '@rasm/iconography/rendition/frame';
 import { Renderer } from '@rasm/iconography/rendition/renderer';
 import { Theme } from '@rasm/iconography/rendition/theme';
+import { Icon } from '@rasm/iconography/source/icon';
 import { Master } from '@rasm/iconography/source/master';
 import { Box } from '@rasm/vector/box';
 import { spaces } from 'colorjs.io/fn';
-import { Effect, Layer, Option, Schema } from 'effect';
+import { Effect, Layer, Option, Path, Schema } from 'effect';
 import { Digest } from 'effect/crypto';
 import { decode } from 'fast-png';
 
@@ -57,17 +58,17 @@ describe('Theme & Frame', () => {
     );
 });
 
-layer(Layer.merge(Renderer.layer, Digest.layerWebCrypto), { excludeTestServices: true })('Renderer', (live) => {
+layer(Layer.merge(Renderer.layer.pipe(Layer.provide(Path.layer)), Digest.layerWebCrypto), { excludeTestServices: true })('Renderer', (live) => {
     live.effect(
         'measures, rasterizes straight RGBA/ARGB in-process via resvg-napi, scales DPI, and projects preserveAspectRatio',
         Effect.fnUntraced(function* () {
             const [renderer, accented, outline, physical, empty, parMaster] = yield* Effect.all([
                 Renderer,
-                Master.parse('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><rect width="12" height="24"/><rect class="accent" x="12" width="12" height="24"/></svg>'),
-                Master.parse('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="6" width="12" height="12"/></svg>'),
-                Master.parse('<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10" fill="currentColor"><rect width="10" height="10"/></svg>'),
-                Master.parse('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"/>'),
-                Master.parse('<svg xmlns="http://www.w3.org/2000/svg" width="48" height="24" viewBox="0 0 24 24" preserveAspectRatio="xMinYMin meet" fill="currentColor"><rect x="2" y="2" width="20" height="20"/></svg>'),
+                Master.parse('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><rect width="12" height="24"/><rect class="accent" x="12" width="12" height="24"/></svg>').pipe(Effect.map(Icon.of)),
+                Master.parse('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="6" width="12" height="12"/></svg>').pipe(Effect.map(Icon.of)),
+                Master.parse('<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10" fill="currentColor"><rect width="10" height="10"/></svg>').pipe(Effect.map(Icon.of)),
+                Master.parse('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"/>').pipe(Effect.map(Icon.of)),
+                Master.parse('<svg xmlns="http://www.w3.org/2000/svg" width="48" height="24" viewBox="0 0 24 24" preserveAspectRatio="xMinYMin meet" fill="currentColor"><rect x="2" y="2" width="20" height="20"/></svg>').pipe(Effect.map(Icon.of)),
             ]);
             const [emptyBox, outlineBox] = yield* Effect.all([renderer.measure(empty), renderer.measure(outline)]);
             assert.strictEqual(Option.isNone(emptyBox), true);
@@ -91,8 +92,8 @@ layer(Layer.merge(Renderer.layer, Digest.layerWebCrypto), { excludeTestServices:
             assert.deepStrictEqual([padded.width, padded.height, ...padded.at(0, 0)], [32, 32, 0xff, 0xff, 0xff, 0xff]);
 
             const [withBg, withZeroBg, emptyPng] = yield* Effect.all([
-                renderer.adaptiveSvg(outline, { light: blackTheme, dark: blackTheme }, { frame: Frame.cases.Contain.make({ width: 32, height: 32, background: white }) }),
-                renderer.adaptiveSvg(outline, { light: blackTheme, dark: blackTheme }, { frame: Frame.cases.Contain.make({ width: 32, height: 32, background: transparent }) }),
+                renderer.svg(outline, { theme: { light: blackTheme, dark: blackTheme }, frame: Frame.cases.Contain.make({ width: 32, height: 32, background: white }) }),
+                renderer.svg(outline, { theme: { light: blackTheme, dark: blackTheme }, frame: Frame.cases.Contain.make({ width: 32, height: 32, background: transparent }) }),
                 renderer.png(empty, { frame: Frame.cases.OpticalPad.make({ width: 24, padding: 1 / 12 }) }),
             ]);
             assert.strictEqual(withBg.match(/<rect\b/gu)?.length, 2);
@@ -106,12 +107,12 @@ layer(Layer.merge(Renderer.layer, Digest.layerWebCrypto), { excludeTestServices:
 
             const [vector, adaptive, rgba, argb] = yield* Effect.all([
                 renderer.svg(parMaster, { theme: lightTheme, optimize: true }),
-                renderer.adaptiveSvg(parMaster, { light: lightTheme, dark: darkTheme }, { frame: Frame.cases.OpticalPad.make({ width: 32, padding: 1 / 8 }), optimize: true }),
+                renderer.svg(parMaster, { theme: { light: lightTheme, dark: darkTheme }, frame: Frame.cases.OpticalPad.make({ width: 32, padding: 1 / 8 }), optimize: true }),
                 renderer.pixels(parMaster, { theme: lightTheme, frame: Frame.cases.Contain.make({ width: 8, height: 8 }) }),
                 renderer.pixels(parMaster, { theme: lightTheme, frame: Frame.cases.Contain.make({ width: 8, height: 8 }), order: 'argb' }),
             ]);
             assert.strictEqual(vector.includes('<svg') && !vector.includes('<image'), true);
-            assert.strictEqual(adaptive.includes('@media (prefers-color-scheme: dark)') && !adaptive.includes('preserveAspectRatio'), true);
+            assert.strictEqual(adaptive.includes('@media (prefers-color-scheme:dark)') && adaptive.includes('viewBox="-1.333 -1.333 26.667 26.667"'), true);
             const inkIdx = (4 * 8 + 2) * 4;
             const emptyIdx = (4 * 8 + 6) * 4;
             assert.deepStrictEqual([...rgba.data.subarray(inkIdx, inkIdx + 4)], [0x11, 0x22, 0x33, 0xff]);
