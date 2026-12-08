@@ -27,7 +27,6 @@ const plugin = createPlugin({
                     Effect.catchTag('SchemaError', UxpError.of({ _tag: 'Undecodable' }, file)),
                 );
                 const root = posix.dirname(file);
-                const input = context.input(root);
                 const name = context.readProjectName(root, id);
                 const outputPath = context.resolveOutput(context.options.outputPath, root, name);
                 const archive = `${id}.ccx`;
@@ -38,29 +37,8 @@ const plugin = createPlugin({
                             metadata: { host: 'adobe' },
                             release: { version: {} },
                             targets: [
-                                {
-                                    verb: 'pack',
-                                    release: true,
-                                    target: {
-                                        executor: context.nxExecutor('package'),
-                                        cache: true,
-                                        dependsOn: ['build', '^build'],
-                                        inputs: [input, `^${input}`, { dependentTasksOutputFiles: '**/*' }],
-                                        outputs: [posix.join('{workspaceRoot}', escapeGlob(outputPath), escapeGlob(archive))],
-                                        options: { outputPath, name: archive },
-                                        metadata: { description: 'Writes the Adobe UXP .ccx archive from build outputs or project sources' },
-                                    },
-                                },
-                                {
-                                    verb: 'install',
-                                    target: {
-                                        executor: context.executor('install'),
-                                        dependsOn: ['build', '^build'],
-                                        inputs: [{ dependentTasksOutputFiles: '**/*' }],
-                                        parallelism: false,
-                                        metadata: { description: 'Installs the unpacked Adobe UXP plugin build into the per-user UXP folder and PluginsInfo registry' },
-                                    },
-                                },
+                                context.pack(root, { name: archive, outputPath, dependsOn: ['build', '^build'], metadata: { description: 'Writes the Adobe UXP .ccx archive from build outputs or project sources' } }),
+                                context.install({ dependsOn: ['build', '^build'], metadata: { description: 'Installs the unpacked Adobe UXP plugin build into the per-user UXP folder and PluginsInfo registry' } }),
                                 {
                                     verb: 'serve',
                                     target: {

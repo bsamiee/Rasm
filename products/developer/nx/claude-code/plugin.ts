@@ -20,7 +20,7 @@ const plugin = createPlugin({
     options: Options,
     technology: 'claude-code',
     versionActions: true,
-    nodes: (_missed, { options, workspaceRoot, input, isProject, nxExecutor, readJson, readProjectName, resolveOutput }) =>
+    nodes: (_missed, { options, workspaceRoot, isProject, nxExecutor, readJson, readProjectName, resolveOutput, pack }) =>
         Effect.fnUntraced(function* (file) {
             const fs = yield* FileSystem.FileSystem;
             const root = posix.dirname(posix.dirname(file));
@@ -32,7 +32,7 @@ const plugin = createPlugin({
                 ),
                 fs.exists(join(workspaceRoot, marketplace)),
             ]);
-            const [projectName, archive, sourceInput] = [readProjectName(root, name), `${name}.zip`, input(root)];
+            const [projectName, archive] = [readProjectName(root, name), `${name}.zip`];
             const outputPath = resolveOutput(options.outputPath, root, projectName);
             return {
                 projects: {
@@ -41,23 +41,7 @@ const plugin = createPlugin({
                             ...(!isProject(root) && { name: projectName }),
                             ...(version !== undefined && { release: { version: { versionActionsOptions: { marketplace } } } }),
                             targets: [
-                                ...(version === undefined
-                                    ? []
-                                    : [
-                                          {
-                                              verb: 'pack',
-                                              release: true,
-                                              target: {
-                                                  executor: nxExecutor('package'),
-                                                  dependsOn: ['build{,--*}'],
-                                                  cache: true,
-                                                  inputs: [sourceInput, `^${sourceInput}`, { dependentTasksOutputFiles: '**/*' }],
-                                                  outputs: [posix.join('{workspaceRoot}', escapeGlob(outputPath), escapeGlob(archive))],
-                                                  options: { outputPath, name: archive },
-                                                  metadata: { description: `Packs ${name} into ${archive}`, help: { command: 'claude plugin validate --help', example: {} } },
-                                              },
-                                          },
-                                      ]),
+                                ...(version === undefined ? [] : [pack(root, { name: archive, outputPath, dependsOn: ['build{,--*}'], metadata: { description: `Packs ${name} into ${archive}`, help: { command: 'claude plugin validate --help', example: {} } } })]),
                                 {
                                     verb: 'install',
                                     target: {

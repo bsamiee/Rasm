@@ -78,7 +78,6 @@ const plugin = createPlugin({
                             const outputPath = context.resolveOutput(context.options.outputPath, root, context.isProject(root) ? undefined : folderName);
                             const [packTargetName, deployTargetName] = [context.targetName('pack'), context.targetName('deploy')];
                             const versionActionsOptions = Struct.pick(context.options, ['credential', 'publisher']);
-                            const sourceInput = context.input(root);
                             const packageName = requirements.find((member) => member.root === root)?.packageName;
                             const dependents = requirements
                                 .filter((member) => member.root !== root && Array.contains(member.names, packageName))
@@ -91,36 +90,12 @@ const plugin = createPlugin({
                                         ...(!context.isProject(root) && { name: folderName }),
                                         release: { version: { versionActionsOptions } },
                                         targets: [
-                                            {
-                                                verb: 'pack',
-                                                release: true,
-                                                target: {
-                                                    executor: context.nxExecutor('package'),
-                                                    cache: true,
-                                                    dependsOn: ['build'],
-                                                    inputs: [sourceInput, `^${sourceInput}`, { dependentTasksOutputFiles: '**/*' }],
-                                                    outputs: [posix.join('{workspaceRoot}', escapeGlob(outputPath), escapeGlob(archiveName))],
-                                                    options: { outputPath, name: archiveName },
-                                                    metadata: { description: 'Writes the Chrome extension ZIP archive from build outputs or project sources' },
-                                                } satisfies TargetConfiguration,
-                                            },
+                                            context.pack(root, { name: archiveName, outputPath, dependsOn: ['build'], metadata: { description: 'Writes the Chrome extension ZIP archive from build outputs or project sources' } }),
                                             {
                                                 verb: 'attach',
                                                 target: { dependsOn: ['...', ...mediaDependsOn], inputs: [{ dependentTasksOutputFiles: '**/[!.]*' }] } satisfies TargetConfiguration,
                                             },
-                                            {
-                                                verb: 'install',
-                                                target: {
-                                                    executor: context.executor('install'),
-                                                    dependsOn: ['build'],
-                                                    inputs: [{ dependentTasksOutputFiles: '**/*' }],
-                                                    parallelism: false,
-                                                    metadata: {
-                                                        description: 'Installs the unpacked Chrome extension build into the running Chrome via chrome-devtools and reloads it',
-                                                        help: { command: 'chrome-devtools --help', example: {} },
-                                                    },
-                                                } satisfies TargetConfiguration,
-                                            },
+                                            context.install({ dependsOn: ['build'], metadata: { description: 'Installs the unpacked Chrome extension build into the running Chrome via chrome-devtools and reloads it', help: { command: 'chrome-devtools --help', example: {} } } }),
                                             {
                                                 verb: 'deploy',
                                                 target: {

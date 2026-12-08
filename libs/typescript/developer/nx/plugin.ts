@@ -120,6 +120,8 @@ interface PluginContext<Options> extends CreateNodesContext {
     readonly unregistered: (root: string, extraSources?: readonly string[]) => NodeResult;
     readonly glob: (globs: readonly string[], exclude?: readonly string[]) => Effect.Effect<readonly (readonly string[])[], Cause.UnknownError>;
     readonly platformInput: typeof PLATFORM_INPUT;
+    readonly pack: (root: string, archive: { readonly name: string; readonly outputPath: string; readonly dependsOn: readonly string[]; readonly metadata: NonNullable<TargetConfiguration['metadata']> }) => TargetRow;
+    readonly install: (target: { readonly dependsOn: readonly string[]; readonly metadata: NonNullable<TargetConfiguration['metadata']> }) => TargetRow;
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -382,6 +384,7 @@ const createPlugin = <Options, Encoded>(
                         const dir = paths.normalizeRoot(root);
                         return Option.getOrElse(readDeclaredProjectName(dir), () => fallback ?? (dir === '.' ? basename(workspaceRoot) : posix.basename(dir)));
                     };
+                    const inputOf = (root: string) => ('production' in getNamedInputs(resolve(workspaceRoot, root), context) ? 'production' : 'default');
                     const pluginContext: PluginContext<Options> = {
                         ...context,
                         options,
@@ -392,7 +395,7 @@ const createPlugin = <Options, Encoded>(
                         nxExecutor: (name) => `${paths.library.name}:${name}`,
                         targetName: (verb, tool) => resolveTargetName(raw, verb, tool),
                         isProject,
-                        input: (root) => ('production' in getNamedInputs(resolve(workspaceRoot, root), context) ? 'production' : 'default'),
+                        input: inputOf,
                         relativize: (absolutePath) => paths.relativize(workspaceRoot, absolutePath),
                         readJson,
                         readDeclaredProjectName,
@@ -408,6 +411,20 @@ const createPlugin = <Options, Encoded>(
                         },
                         glob: (globs, exclude) => Effect.tryPromise({ try: () => multiGlobWithWorkspaceContext(workspaceRoot, [...globs], exclude === undefined ? undefined : [...exclude]), catch: (cause) => new Cause.UnknownError(cause, `workspace glob ${globs.join(' ')}`) }),
                         platformInput: PLATFORM_INPUT,
+                        pack: (root, { name, outputPath, dependsOn, metadata }) => ({
+                            verb: 'pack',
+                            release: true,
+                            target: {
+                                executor: `${paths.library.name}:package`,
+                                cache: true,
+                                dependsOn: [...dependsOn],
+                                inputs: [inputOf(root), `^${inputOf(root)}`, { dependentTasksOutputFiles: '**/*' }],
+                                outputs: [posix.join('{workspaceRoot}', escapeGlob(outputPath), escapeGlob(name))],
+                                options: { outputPath, name },
+                                metadata,
+                            },
+                        }),
+                        install: ({ dependsOn, metadata }) => ({ verb: 'install', target: { executor: `${pluginName}:install`, dependsOn: [...dependsOn], inputs: [{ dependentTasksOutputFiles: '**/*' }], parallelism: false, metadata } }),
                     };
                     const node = yield* settle(spec.nodes(missed, pluginContext));
                     const [readings, errors] = yield* Effect.partition(
