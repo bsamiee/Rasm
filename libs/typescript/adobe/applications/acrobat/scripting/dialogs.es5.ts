@@ -12,6 +12,7 @@ interface Seen {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isObject = (value: unknown): value is Host => (typeof value === 'object' || typeof value === 'function') && value !== null;
+const chain = (level: unknown): readonly Host[] => (isObject(level) && level !== Object.prototype ? [level].concat(chain(Object.getPrototypeOf(level))) : []);
 const at = (args: readonly unknown[], index: number, name: string): unknown => {
     const [first] = args;
     return args.length === 1 && isObject(first) && !Array.isArray(first) ? first[name] : args[index];
@@ -123,22 +124,19 @@ const OBJECTS: Readonly<Record<string, Row>> = {
 const suppressDialogs = (root: Host) => {
     const start = Number((new Error('suppressDialogs') as Error & { readonly lineNumber?: number }).lineNumber);
     const [reals, standIns]: readonly [unknown[], unknown[]] = [[], []];
-    const located = (error: unknown): unknown => {
-        const stack = isObject(error) ? error['stack'] : undefined;
-        const line = (typeof stack === 'string' ? stack.split('\n') : []).reduce<number | undefined>((found, frame) => {
-            const number = Number(/:(\d+)(?::\d+)?$/.exec(frame)?.[1]);
-            return found ?? (number < start ? number : undefined);
-        }, undefined);
-        if (isObject(error) && line !== undefined && error['line'] === undefined) {
-            error['line'] = line;
-        }
-        return error;
-    };
     const guarded = (run: () => unknown): unknown => {
         try {
             return run();
         } catch (error) {
-            throw located(error);
+            const stack = isObject(error) ? error['stack'] : undefined;
+            const line = (typeof stack === 'string' ? stack.split('\n') : []).reduce<number | undefined>((found, frame) => {
+                const number = Number(/:(\d+)(?::\d+)?$/.exec(frame)?.[1]);
+                return found ?? (number < start ? number : undefined);
+            }, undefined);
+            if (isObject(error) && line !== undefined && error['line'] === undefined) {
+                error['line'] = line;
+            }
+            throw error;
         }
     };
     const paired = (real: unknown, standIn: unknown): unknown => {
@@ -193,7 +191,6 @@ const suppressDialogs = (root: Host) => {
         if (typeof value === 'function') {
             return paired(value, callable(value, undefined, ''));
         }
-        const real = value;
         const made: Host = {};
         const define = (name: string) => {
             if (!Object.prototype.hasOwnProperty.call(made, name)) {
@@ -201,34 +198,32 @@ const suppressDialogs = (root: Host) => {
                     enumerable: true,
                     configurable: true,
                     get: () => {
-                        const read = guarded(() => real[name]);
-                        return typeof read === 'function' ? callable(read as Call, real, name) : wrap(read);
+                        const read = guarded(() => value[name]);
+                        return typeof read === 'function' ? callable(read as Call, value, name) : wrap(read);
                     },
                     set: (written: unknown) => {
                         guarded(() => {
-                            real[name] = toHost(written, { from: [], to: [] });
+                            value[name] = toHost(written, { from: [], to: [] });
                         });
                     },
                 });
             }
         };
-        paired(real, made);
-        for (const name in real) {
-            define(name);
-        }
-        for (let level: unknown = real; isObject(level) && level !== Object.prototype; level = Object.getPrototypeOf(level)) {
-            Object.getOwnPropertyNames(level).forEach(define);
-        }
-        Object.keys(rowsOf(real))
-            .filter((name) => name in real)
+        paired(value, made);
+        chain(value).forEach((level) => Object.getOwnPropertyNames(level).forEach(define));
+        Object.keys(rowsOf(value))
+            .filter((name) => name in value)
             .forEach(define);
         return made;
     };
-    const unwrap = (value: unknown): unknown => {
-        const held = standIns.indexOf(value);
-        return held === -1 ? value : reals[held];
+    return {
+        root: wrap(root),
+        wrap,
+        unwrap: (value: unknown): unknown => {
+            const held = standIns.indexOf(value);
+            return held === -1 ? value : reals[held];
+        },
     };
-    return { root: wrap(root), wrap, unwrap };
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
