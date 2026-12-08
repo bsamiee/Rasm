@@ -14,7 +14,7 @@ import { Machine } from '#/platform-stack';
 
 type Target = Data.TaggedEnum<{
     Cloudflare: object;
-    Container: { readonly host: keyof typeof Machine.hosts };
+    Container: { readonly host: { [K in keyof typeof Machine.hosts]: 'Apps' extends (typeof Machine.hosts)[K]['roles'][number]['_tag'] ? K : never }[keyof typeof Machine.hosts] };
 }>;
 interface Deployment {
     readonly targets: readonly Target[];
@@ -124,28 +124,18 @@ const hostingStacks = Effect.fnUntraced(function* (node: ProjectGraphProjectNode
         ),
     );
     const deployment = Option.getOrElse(Record.get(DEPLOYMENTS, app.name), (): Deployment => ({ targets: [], limits: DEFAULT_LIMITS }));
-    return yield* Option.match(released, {
-        onNone: () => Effect.succeed([containerStack({ app, limits: deployment.limits, node, environment: 'preview', host: Machine.local.host, owner: Option.some(Machine.local.owner) })]),
+    return Option.match(released, {
+        onNone: () => [containerStack({ app, limits: deployment.limits, node, environment: 'preview', host: Machine.local.host, owner: Option.some(Machine.local.owner) })],
         onSome: ({ production, rows }) => {
             const environment = production ? 'production' : 'preview';
             const configLayer = ConfigProvider.layerAdd(ConfigProvider.fromUnknown(rows), { asPrimary: true });
-            const apps = Record.filter(Machine.hosts, ({ roles }) => roles.some(Machine.Role.$is('Apps')));
-            const appHostNames = Array.match(Record.keys(apps), { onEmpty: () => 'none', onNonEmpty: (names) => names.join(', ') });
-            return Effect.forEach(
-                deployment.targets,
+            return deployment.targets.map(
                 Target.$match({
-                    Cloudflare: () =>
-                        Effect.succeed({
-                            stackName: `${app.resourceName(environment)}.cloudflare`,
-                            program: deployCloudflare({ app, environment, root: join(workspaceRoot, node.data.root) }).pipe(Effect.provide(configLayer)),
-                        }),
-                    Container: ({ host }) =>
-                        Record.has(apps, host)
-                            ? Effect.succeed({
-                                  ...containerStack({ app, limits: deployment.limits, node, environment, host, owner: Option.none() }),
-                                  program: containerStack({ app, limits: deployment.limits, node, environment, host, owner: Option.none() }).program.pipe(Effect.provide(configLayer)),
-                              })
-                            : new Cause.NoSuchElementError(`${app.name} deploys to ${host}, machines with role Apps are ${appHostNames}`),
+                    Cloudflare: () => ({ stackName: `${app.resourceName(environment)}.cloudflare`, program: deployCloudflare({ app, environment, root: join(workspaceRoot, node.data.root) }).pipe(Effect.provide(configLayer)) }),
+                    Container: ({ host }) => {
+                        const { stackName, program } = containerStack({ app, limits: deployment.limits, node, environment, host, owner: Option.none() });
+                        return { stackName, program: program.pipe(Effect.provide(configLayer)) };
+                    },
                 }),
             );
         },
