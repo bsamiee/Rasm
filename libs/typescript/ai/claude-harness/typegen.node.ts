@@ -5,15 +5,11 @@ import { spawn } from '@rasm/process/spawn';
 import { ProcessTree } from '@rasm/process/tree';
 import { Cause, Config, Effect, Fiber, FileSystem, Function, HashSet, Latch, Option, Path, Record, Result, Schema, Stream } from 'effect';
 import { type ChildProcessSpawner, CommandLine } from 'effect/process';
+import { Mod } from '#/mod.shared';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const MOD = {
-    'mod/.claude-plugin/plugin.json': '{ "name": "typegen" }',
-    'mod/hooks/hooks.json': '{ "modules": ["./register.js"] }',
-    'mod/hooks/register.js': 'export function register() {}\n',
-} as const;
-const DECLARATIONS = { 'claude-code': 'index.d.ts', 'claude-code-tools': 'tools.d.ts' } as const;
+const DECLARATIONS = { [Mod.module]: 'index.d.ts', 'claude-code-tools': 'tools.d.ts' } as const;
 const TERMINAL: Record.ReadonlyRecord<string, (argv: readonly [program: string, ...args: readonly string[]]) => Result.Result<readonly [program: string, ...args: readonly string[]], CommandLine.CommandLineError>> = {
     darwin: (argv) => Result.succeed(['script', '-e', '-q', '/dev/null', ...argv]),
     linux: (argv) => Result.map(CommandLine.join(argv), (line) => ['script', '-e', '-q', '-c', line, '/dev/null']),
@@ -29,21 +25,22 @@ const main = Effect.gen(function* () {
     const [fs, path, root] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Config.String('NX_WORKSPACE_ROOT')]);
     const terminal = yield* Effect.fromOption(Record.get(TERMINAL, process.platform), () => new Cause.NoSuchElementError(`unsupported platform: ${process.platform}`));
     const folder = yield* fs.makeTempDirectoryScoped({ prefix: 'claude-code-typegen-' }).pipe(Effect.flatMap(fs.realPath));
+    const mod = path.join(folder, 'mod');
     const trusted = yield* Schema.encodeEffect(Trusted)({ projects: { [folder]: { hasTrustDialogAccepted: true } } }).pipe(Effect.orDie);
     yield* Effect.forEach(
-        Record.toEntries({ ...MOD, '.claude.json': trusted }),
-        ([file, text]) => {
-            const at = path.join(folder, file);
-            return fs.makeDirectory(path.dirname(at), { recursive: true }).pipe(Effect.andThen(fs.writeFileString(at, text)));
-        },
+        Record.toEntries({
+            [path.join(mod, Mod.manifest)]: '{ "name": "typegen" }',
+            [path.join(mod, Mod.hooks)]: '{ "modules": ["./register.js"] }',
+            [path.join(mod, path.dirname(Mod.hooks), 'register.js')]: 'export function register() {}\n',
+            [path.join(folder, '.claude.json')]: trusted,
+        }),
+        ([file, text]) => fs.makeDirectory(path.dirname(file), { recursive: true }).pipe(Effect.andThen(fs.writeFileString(file, text))),
         { discard: true },
     );
-    const mod = path.join(folder, 'mod');
-    const manifest = path.join(mod, '.claude-plugin');
-    const declarations = Record.mapKeys(DECLARATIONS, (laid) => path.join('types', laid, 'index.d.ts'));
+    const declarations = Record.mapKeys(DECLARATIONS, (laid) => path.join(Mod.types, laid, 'index.d.ts'));
     const watching = yield* Latch.make();
     const watcher = yield* fs
-        .watch(manifest, {
+        .watch(mod, {
             recursive: true,
             onReady: () => {
                 Latch.openUnsafe(watching);
@@ -78,7 +75,7 @@ const main = Effect.gen(function* () {
     yield* Effect.fromOption(written, () => new Cause.NoSuchElementError(`session ended before writing: ${Record.keys(declarations).join(', ')}`));
     const into = path.join(root, '.artifacts', 'claude-code');
     yield* fs.makeDirectory(into, { recursive: true });
-    yield* Effect.forEach(Record.toEntries(declarations), ([laid, file]) => fs.copyFile(path.join(manifest, laid), path.join(into, file)), { discard: true });
+    yield* Effect.forEach(Record.toEntries(declarations), ([laid, file]) => fs.copyFile(path.join(mod, laid), path.join(into, file)), { discard: true });
     yield* Effect.logInfo(`declarations: ${into}`);
 }).pipe(Effect.scoped);
 

@@ -5,13 +5,16 @@
         "lib": ["esnext", "webworker"]
     },
     "include": ["**/*.ts"],
-    "exclude": ["dist", "**/*.node.ts"],
+    "exclude": ["dist", "**/*.shared.ts", "**/*.node.ts"],
     "references": [
         {
             "path": "../../system/process"
         },
         {
             "path": "../../system/shell"
+        },
+        {
+            "path": "./tsconfig.shared.json"
         }
     ],
     "nx": {

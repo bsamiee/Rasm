@@ -2246,6 +2246,9 @@ importers:
       '@rasm/shell':
         specifier: workspace:*
         version: link:../../../libs/typescript/system/shell
+      '@rasm/vite':
+        specifier: workspace:*
+        version: link:../../../libs/typescript/developer/vite
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)
@@ -2264,6 +2267,9 @@ importers:
       '@rasm/process':
         specifier: workspace:*
         version: link:../../../libs/typescript/system/process
+      '@rasm/vite':
+        specifier: workspace:*
+        version: link:../../../libs/typescript/developer/vite
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)
@@ -2282,6 +2288,9 @@ importers:
       '@rasm/mcp':
         specifier: workspace:*
         version: link:../../../libs/typescript/ai/mcp
+      '@rasm/vite':
+        specifier: workspace:*
+        version: link:../../../libs/typescript/developer/vite
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)

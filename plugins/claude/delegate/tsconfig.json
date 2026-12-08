@@ -6,6 +6,9 @@
     },
     "references": [
         {
+            "path": "../../../libs/typescript/developer/vite"
+        },
+        {
             "path": "../../../libs/typescript/system/shell"
         },
         {

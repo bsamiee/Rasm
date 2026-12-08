@@ -12,6 +12,7 @@
     "devDependencies": {
         "@rasm/claude-harness": "workspace:*",
         "@rasm/process": "workspace:*",
+        "@rasm/vite": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
         "vite": "catalog:"
