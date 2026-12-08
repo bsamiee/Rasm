@@ -76,7 +76,7 @@ const describe = Effect.fn('describe')(function* ({ within }: Parameters<Paramet
         catch: HostError.refused(area),
     });
 });
-const operate = Effect.fn('operate')(function* (payload: Parameters<Parameters<typeof InterfaceDescription.serve>[0]['operate']>[0]) {
+const operate = Effect.fn('operate')(function* (payload: typeof InterfaceDescription.Operation.Type) {
     const { app } = yield* InDesign;
     const { panels, menuActions } = app;
     const text = Formatter.format(payload.locator);
