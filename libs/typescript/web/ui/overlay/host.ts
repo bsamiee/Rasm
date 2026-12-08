@@ -57,13 +57,21 @@ const Check = {
 
 const Listing = { items: Schema.NonEmptyArray(Schema.Struct({ label: Schema.String, description: Schema.optionalKey(Schema.String), disabled: Schema.optionalKey(Schema.Boolean) })) };
 
+const Confirmation = Schema.Struct({ title: Schema.String, ...Alert });
+
+const Question = Schema.Struct({ title: Schema.String, ...Field, ...Check });
+
+const Choice = Schema.Struct({ title: Schema.String, ...Listing });
+
 const Entry = Validation.make({ value: {} });
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Settle extends Command.Service<Settle>()('@rasm/web-ui/overlay/host/Settle', { args: { outcome: Outcome } }) {}
 
-class Confirm extends Command.Service<Confirm>()('@rasm/web-ui/overlay/host/Confirm', { args: { title: Schema.String, ...Alert }, success: Schema.Boolean }) {
+class Confirm extends Command.Service<Confirm>()('@rasm/web-ui/overlay/host/Confirm', { args: Confirmation, success: Schema.Boolean }) {
+    static override readonly args = Confirmation;
+
     static readonly #Message = UiSchema.TaggedEnum({ Answered: { value: Confirm.success } });
 
     static readonly #content = Html.component({
@@ -86,11 +94,13 @@ class Confirm extends Command.Service<Confirm>()('@rasm/web-ui/overlay/host/Conf
         },
     });
 
-    static readonly open = ({ title, ...alert }: Command.ArgsOf<{ readonly title: typeof Schema.String } & typeof Alert>) =>
+    static readonly open = ({ title, ...alert }: Command.ArgsOf<typeof Confirmation>) =>
         Overlay.use((overlay) => overlay.open({ kind: Kind.cases.Alert.make({ title, ...(alert.body === undefined ? {} : { description: alert.body }) }), result: Confirm.success, content: Confirm.#content, props: alert, settle: answered })).pipe(Effect.map(Option.getOrElse(() => false)));
 }
 
-class Prompt extends Command.Service<Prompt>()('@rasm/web-ui/overlay/host/Prompt', { args: { title: Schema.String, ...Field, ...Check }, success: Schema.Option(Schema.String) }) {
+class Prompt extends Command.Service<Prompt>()('@rasm/web-ui/overlay/host/Prompt', { args: Question, success: Schema.Option(Schema.String) }) {
+    static override readonly args = Question;
+
     static readonly #Message = UiSchema.TaggedEnum({ Edited: { value: Schema.String }, Submitted: {}, Answered: { value: Prompt.success } });
 
     static readonly #content = Html.component({
@@ -133,11 +143,13 @@ class Prompt extends Command.Service<Prompt>()('@rasm/web-ui/overlay/host/Prompt
         },
     });
 
-    static readonly open = ({ title, required, rules, ...field }: Command.ArgsOf<{ readonly title: typeof Schema.String } & typeof Field & typeof Check>) =>
+    static readonly open = ({ title, required, rules, ...field }: Command.ArgsOf<typeof Question>) =>
         Overlay.use((overlay) => overlay.open({ kind: Kind.cases.Dialog.make({ title }), result: Prompt.success, content: Prompt.#content, props: { ...field, validation: Validation.make({ value: { required, rules } }) }, settle: answered })).pipe(Effect.map(Option.flatten));
 }
 
-class Choose extends Command.Service<Choose>()('@rasm/web-ui/overlay/host/Choose', { args: { title: Schema.String, ...Listing }, success: Schema.Option(Schema.Int) }) {
+class Choose extends Command.Service<Choose>()('@rasm/web-ui/overlay/host/Choose', { args: Choice, success: Schema.Option(Schema.Int) }) {
+    static override readonly args = Choice;
+
     static readonly #Message = UiSchema.TaggedEnum({ Answered: { value: Schema.Int } });
 
     static readonly #content = Html.component({
@@ -163,7 +175,7 @@ class Choose extends Command.Service<Choose>()('@rasm/web-ui/overlay/host/Choose
                 ),
     });
 
-    static readonly open = ({ title, ...listing }: Command.ArgsOf<{ readonly title: typeof Schema.String } & typeof Listing>) => Overlay.use((overlay) => overlay.open({ kind: Kind.cases.Dialog.make({ title }), result: Schema.Int, content: Choose.#content, props: listing, settle: answered }));
+    static readonly open = ({ title, ...listing }: Command.ArgsOf<typeof Choice>) => Overlay.use((overlay) => overlay.open({ kind: Kind.cases.Dialog.make({ title }), result: Schema.Int, content: Choose.#content, props: listing, settle: answered }));
 }
 
 class Overlay extends Context.Service<

@@ -48,16 +48,6 @@
         }
     }
 
-    [role='dialog'],
-    [role='alertdialog'] {
-        padding: var(--space-s);
-        color: var(--color-foreground);
-        background: var(--color-elevated);
-        border: 1px solid var(--color-control-border);
-        border-radius: var(--radius);
-        box-shadow: var(--shadow-3);
-    }
-
     [role='toolbar'] {
         display: inline flex;
         gap: var(--space-3xs);
@@ -66,10 +56,6 @@
         background: var(--color-panel);
         border: 1px solid var(--color-border);
         border-radius: var(--radius);
-    }
-
-    [role='presentation'][popover] {
-        background: var(--color-scrim);
     }
 
     [data-open],
@@ -99,37 +85,6 @@
         &[data-side='right'],
         &[data-side='inline-end'] {
             transform: translateX(calc(var(--space-3xs) * -1));
-        }
-    }
-
-    [data-confirm-dialog-actions],
-    [data-overlay-actions] {
-        display: flex;
-        gap: var(--space-2xs);
-        justify-content: flex-end;
-        margin-block-start: var(--space-s);
-    }
-
-    [data-overlay] {
-        [data-overlay-backdrop] {
-            position: fixed;
-            inset: 0;
-            background: var(--color-scrim);
-        }
-
-        [data-overlay-viewport] {
-            position: fixed;
-            inset: 0;
-            display: grid;
-            place-items: center;
-            padding: var(--space-s);
-        }
-
-        [data-overlay-popup] {
-            max-inline-size: min(100%, var(--measure));
-            max-block-size: 100%;
-            overflow: auto;
-            overscroll-behavior: contain;
         }
     }
 }
