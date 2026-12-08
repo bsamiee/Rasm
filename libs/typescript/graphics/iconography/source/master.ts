@@ -1,6 +1,7 @@
 import { Box } from '@rasm/vector/box';
+import { Length } from '@rasm/vector/length';
 import { Transform } from '@rasm/vector/transform';
-import { Array, Data, Effect, FileSystem, Filter, Function, flow, Match, Option, Order, Path, Predicate, pipe, Record, Result, Schema, Stream, String, Struct } from 'effect';
+import { Array, Data, Effect, FileSystem, Filter, Function, Match, Option, Order, Path, Predicate, pipe, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
 import { Xml } from 'effect/encoding';
 import { _collections, optimize, type PluginConfig } from 'svgo/browser';
@@ -19,7 +20,6 @@ type Declaration = { readonly property: string; readonly value: Value; readonly 
 const ENCODER = new TextEncoder();
 const CURRENT_COLOR = 'currentColor';
 const CURRENT: Identifier = { type: 'Identifier', name: CURRENT_COLOR };
-const UNITS = { '': Option.some(1), px: Option.some(1), in: Option.some(96), cm: Option.some(96 / 2.54), mm: Option.some(96 / 25.4), q: Option.some(96 / 101.6), pt: Option.some(96 / 72), pc: Option.some(96 / 6), '%': Option.none<number>() } as const;
 const EVENT_ATTRIBUTES = new Set(Array.getSomes(['animationEvent', 'documentEvent', 'documentElementEvent', 'globalEvent', 'graphicalEvent'].map((group) => Record.get(_collections.attrsGroups, group))).flatMap((attributes) => [...attributes]));
 const ACTIVE = { javascript: Function.constTrue, vbscript: Function.constTrue, data: ({ pathname }: URL) => Option.exists(Option.fromNullOr(MIMEType.parse(Array.headNonEmpty(String.split(pathname, ',')))), (media) => media.isHTML() || media.isXML()) } as const;
 const URI_ESCAPE = /[\t\r\n%#<>"{}|\\^`]/gu;
@@ -29,7 +29,7 @@ const URI_ESCAPE = /[\t\r\n%#<>"{}|\\^`]/gu;
 const Paint = Data.taggedEnum<Paint>();
 const PaintAttribute = Schema.Literals(['fill', 'stroke']);
 const Scheme = Schema.TemplateLiteralParser([Schema.Literals(Struct.keys(ACTIVE)), ':']);
-const Length = Schema.TemplateLiteralParser([Schema.Finite, Schema.Literals(Struct.keys(UNITS))]).check(Schema.makeFilter(([amount]) => amount > 0, { expected: 'a positive length' }));
+const Dimension = Length.Css.check(Schema.makeFilter(({ value }) => value > 0, { expected: 'a positive length' }));
 const ViewBox = Box.ViewBox.check(Schema.makeFilter((box) => !box.isEmpty, { expected: 'a viewBox of positive width and height' }));
 const Finding = Schema.TaggedUnion({
     ScriptElement: {},
@@ -89,18 +89,11 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
             );
         const [viewBox, width, height, preserveAspectRatio] = yield* Effect.all([
             decodeAttribute('viewBox', Schema.decodeUnknownResult(ViewBox)),
-            decodeAttribute('width', decodeLength),
-            decodeAttribute('height', decodeLength),
+            decodeAttribute('width', Schema.decodeUnknownResult(Dimension)),
+            decodeAttribute('height', Schema.decodeUnknownResult(Dimension)),
             decodeAttribute('preserveAspectRatio', Schema.decodeUnknownResult(Transform.PreserveAspectRatio)),
         ]);
-        const resolved = yield* Match.value({ viewBox: Option.getOrUndefined(viewBox), width: width.pipe(Option.flatten, Option.getOrUndefined), height: height.pipe(Option.flatten, Option.getOrUndefined) }).pipe(
-            Match.when({ width: Match.number, height: Match.number }, (given) => ({ size: { width: given.width, height: given.height }, viewBox: given.viewBox ?? Box.make({ x: 0, y: 0, width: given.width, height: given.height }) })),
-            Match.when({ viewBox: Match.defined, width: Match.number }, (given) => ({ size: { width: given.width, height: (given.width * given.viewBox.height) / given.viewBox.width }, viewBox: given.viewBox })),
-            Match.when({ viewBox: Match.defined, height: Match.number }, (given) => ({ size: { width: (given.height * given.viewBox.width) / given.viewBox.height, height: given.height }, viewBox: given.viewBox })),
-            Match.when({ viewBox: Match.defined }, (given) => ({ size: given.viewBox.size, viewBox: given.viewBox })),
-            Match.option,
-            Effect.fromOption(IconographyError.of({ _tag: 'Attribute', name: 'viewBox' }, subject)),
-        );
+        const size = yield* Effect.fromOption(Length.natural({ width, height, viewBox }), IconographyError.of({ _tag: 'Attribute', name: 'viewBox' }, subject));
         const elements = Master.descendants(root);
         const painted = elements.map((element) => ({
             element,
@@ -121,13 +114,13 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
         );
         const findings = [
             ...(Option.isNone(viewBox) ? [Finding.cases.MissingViewBox.make({})] : []),
-            ...(resolved.size.width === resolved.size.height ? [] : [Finding.cases.NonSquare.make(resolved.size)]),
+            ...(size.width === size.height ? [] : [Finding.cases.NonSquare.make(size)]),
             ...Option.toArray(
                 sourcePath.pipe(
                     Option.flatMap((file) => Schema.decodeUnknownOption(MasterFile.Name)(basename(file))),
                     Option.flatMap(Struct.get('size')),
-                    Option.filter((expected) => expected !== resolved.size.width),
-                    Option.map((expected) => Finding.cases.OpticalSize.make({ expected, received: resolved.size.width })),
+                    Option.filter((expected) => expected !== size.width),
+                    Option.map((expected) => Finding.cases.OpticalSize.make({ expected, received: size.width })),
                 ),
             ),
             ...(Array.isReadonlyArrayEmpty(classes) && paints.every(Paint.$is('Inert')) ? [Finding.cases.DefaultPaint.make({})] : []),
@@ -159,8 +152,8 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
         return Master.make({
             source,
             root,
-            viewBox: resolved.viewBox,
-            size: resolved.size,
+            viewBox: Option.getOrElse(viewBox, () => Box.make({ x: 0, y: 0, ...size })),
+            size,
             preserveAspectRatio,
             classes,
             usesCurrentColor: paints.some(Paint.$is('Current')),
@@ -247,13 +240,6 @@ const executableScheme = (value: string): Option.Option<string> =>
         Option.flatMap((url) => Schema.decodeUnknownOption(Scheme)(url.protocol).pipe(Option.filter(([scheme]) => ACTIVE[scheme](url)))),
         Option.map(([scheme]) => scheme),
     );
-
-const decodeLength = flow(
-    String.trim,
-    String.toLowerCase,
-    Schema.decodeUnknownResult(Length),
-    Result.map(([amount, unit]) => Option.map(UNITS[unit], (ratio) => amount * ratio)),
-);
 
 const runTransform = (master: Master, plugins: readonly PluginConfig[]) =>
     Effect.try({ try: () => optimize(master.source, { multipass: true, plugins: [...plugins] }).data, catch: IconographyError.of({ _tag: 'Optimize' }, Master.subject(master)) }).pipe(Effect.flatMap((source) => Master.parse(source, Struct.pick(master, ['sourcePath']))));
