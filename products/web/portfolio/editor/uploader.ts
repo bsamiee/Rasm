@@ -1,9 +1,8 @@
 import { MediaError } from '@rasm/media/errors';
-import { MediaUpload } from '@rasm/media/upload';
-import { ObjectStorage } from '@rasm/object-storage/storage';
-import { Array, type Cause, Effect, Match, Queue, Schema, Stream, Struct } from 'effect';
+import { uploadObject } from '@rasm/object-storage/upload';
+import { Array, Effect, Layer, Match, Schema, Stream, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
-import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
+import { FetchHttpClient } from 'effect/http';
 import { HttpApiClient } from 'effect/http-api';
 import { AtomRegistry } from 'effect/reactivity';
 import { Command } from 'effect/ui';
@@ -15,11 +14,10 @@ import { Composition, Placement } from '#/model/placement';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const stagedFiles = new Map<string, File>();
-const uploadArgs = Struct.pick(EditorState.UploadItem.fields, ['id', 'destination']);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const UploadEvent = Schema.TaggedUnion({
+const Event = Schema.TaggedUnion({
     Reading: { id: Schema.String },
     Prepared: { id: Schema.String, assetId: AssetId, compositionIds: Schema.Array(Composition.fields.id) },
     Progress: { id: Schema.String, uploaded: Schema.Finite, total: Schema.Finite },
@@ -39,9 +37,7 @@ const drop = (id: string): void => {
 };
 
 const clear = (ids: readonly string[]): void => {
-    for (const id of ids) {
-        stagedFiles.delete(id);
-    }
+    ids.forEach(drop);
 };
 
 const unreadableMessage = Match.type<string>().pipe(
@@ -50,91 +46,62 @@ const unreadableMessage = Match.type<string>().pipe(
     Match.orElse(() => 'Browser cannot read or resize image. Remove it and add new export'),
 );
 
-const describeMediaError = (type: string) =>
-    Match.type<MediaError['reason']>().pipe(
-        Match.tagsExhaustive({
-            Protected: () => 'PDF is password protected. Remove it and add unlocked export',
-            Unsupported: () => 'Browser cannot encode image. Add it in another browser',
-            Unreadable: () => unreadableMessage(type),
-            Missing: () => unreadableMessage(type),
-            Unavailable: () => 'Browser cannot read file. Retry or add it again',
-        }),
-    );
-
-const runUpload = ({ id, destination }: Command.ArgsOf<typeof uploadArgs>) =>
-    Stream.unwrap(
-        Effect.gen(function* () {
-            const events = yield* Effect.acquireRelease(Queue.make<typeof UploadEvent.Type, Cause.Done>(), Queue.shutdown);
-            const file = stagedFiles.get(id);
-            if (file === undefined) {
-                Queue.offerUnsafe(events, { _tag: 'Failed', id, message: 'File is no longer available. Remove it and add it again' });
-                Queue.endUnsafe(events);
-                return Stream.fromQueue(events);
-            }
-            const task = Effect.gen(function* () {
-                Queue.offerUnsafe(events, { _tag: 'Reading', id });
-                const { inspectFile } = yield* Effect.tryPromise({ try: () => import('#/editor/inspect-file'), catch: MediaError.of({ _tag: 'Unavailable' }, file.name) });
-                const [random, api, http] = yield* Effect.all([SecureRandom.SecureRandom, HttpApiClient.make(Api), HttpClient.HttpClient]);
-                const { asset, renditions } = yield* inspectFile(file, yield* random.uuidV7());
-                const { attempt, objects } = yield* api.assets.begin({ payload: asset });
-                yield* Effect.forEach(
-                    Array.zip(objects, renditions),
-                    Effect.fnUntraced(function* ([{ key }, rendition]) {
-                        const { url, headers } = yield* api.assets.sign({ payload: ObjectStorage.UploadRequest.cases.PutObject.make({ key }) });
-                        const body = yield* Effect.tryPromise({ try: () => rendition.bytes(), catch: MediaError.of({ _tag: 'Unreadable' }, `${file.name} rendition ${rendition.name}`) });
-                        yield* Effect.flatMap(http.execute(HttpClientRequest.put(url, { headers }).pipe(HttpClientRequest.bodyUint8Array(body, rendition.type))), HttpClientResponse.filterStatusOk).pipe(Effect.provideService(HttpClient.TracerPropagationEnabled, false));
-                    }),
-                    { concurrency: 'unbounded', discard: true },
-                );
-                const placements = destination._tag === 'Entry' && !Asset.guards.pdf(asset) ? Placement.fromAsset(asset) : [];
-                const ids = yield* Effect.forEach(placements, () => random.uuidV7());
-                const compositions = Array.zipWith(ids, placements, (compositionId, placement) => Composition.make({ id: Composition.fields.id.make(compositionId), items: [placement] }));
-                Queue.offerUnsafe(events, { _tag: 'Prepared', id, assetId: asset.id, compositionIds: compositions.map((item) => item.id) });
-                yield* MediaUpload.send({
-                    key: attempt,
-                    file,
-                    contentType: file.type,
-                    sign: (request) => api.assets.sign({ payload: request }),
-                    onEvent: (event) => {
-                        if (event._tag === 'Progress') {
-                            Queue.offerUnsafe(events, { _tag: 'Progress', id, uploaded: event.uploaded, total: event.total });
-                        }
-                    },
-                });
-                Queue.offerUnsafe(events, { _tag: 'Saving', id });
-                yield* api.assets.complete({ params: { id: asset.id, attempt } });
-                stagedFiles.delete(id);
-                Queue.offerUnsafe(events, { _tag: 'Completed', id, asset, compositions });
-            }).pipe(
-                Effect.catch((error) =>
-                    Effect.sync(() => {
-                        const message = Match.valueTags(error, {
-                            MediaError: ({ reason }) => describeMediaError(file.type)(reason),
-                            FileReadError: () => unreadableMessage(file.type),
-                            SchemaError: ({ message: text }) => `${text}. Remove it and add new export`,
-                            UploadRefused: ({ message: text }) => text,
-                            HttpClientError: () => 'Upload could not reach storage. Retry',
-                            Conflict: () => 'File already uploaded with other details. Remove it and add it again',
-                            Unauthorized: () => 'Session ended. Sign in again and retry',
-                            Forbidden: () => 'Session ended. Sign in again and retry',
-                            ServiceUnavailable: () => 'Server could not record upload. Retry',
-                        });
-                        Queue.offerUnsafe(events, { _tag: 'Failed', id, message });
-                    }),
-                ),
-                Effect.ensuring(Effect.sync(() => Queue.endUnsafe(events))),
-                Effect.provide([SecureRandom.layerWebCrypto, FetchHttpClient.layer, AtomRegistry.layer]),
-            );
-            yield* Effect.forkScoped(task);
-            return Stream.fromQueue(events);
-        }),
-    );
-
-const UploadFile = Command.make('Editor.UploadFile', { args: uploadArgs, stream: true }, runUpload);
+const UploadFile = Command.make('Editor.UploadFile', { args: Struct.pick(EditorState.UploadItem.fields, ['id', 'destination']), stream: true }, ({ id, destination }) => {
+    const file = stagedFiles.get(id);
+    return file === undefined
+        ? Stream.make(Event.cases.Failed.make({ id, message: 'File is no longer available. Remove it and add it again' }))
+        : Stream.unwrap(
+              Effect.gen(function* () {
+                  const { inspectFile } = yield* Effect.tryPromise({ try: () => import('#/editor/inspect-file'), catch: MediaError.of({ _tag: 'Unavailable' }, file.name) });
+                  const [random, api] = yield* Effect.all([SecureRandom.SecureRandom, HttpApiClient.make(Api)]);
+                  const sign = (payload: Parameters<typeof api.assets.sign>[0]['payload']) => api.assets.sign({ payload });
+                  const { asset, renditions } = yield* inspectFile(file, yield* random.uuidV7());
+                  const { attempt, objects } = yield* api.assets.begin({ payload: asset });
+                  yield* Effect.forEach(Array.zip(objects, renditions), ([{ key }, rendition]) => Stream.runDrain(uploadObject({ key, file: rendition, sign })), { concurrency: 'unbounded', discard: true });
+                  const placements = destination._tag === 'Entry' && !Asset.guards.pdf(asset) ? Placement.fromAsset(asset) : [];
+                  const ids = yield* Effect.forEach(placements, () => random.uuidV7());
+                  const compositions = Array.zipWith(ids, placements, (compositionId, placement) => Composition.make({ id: Composition.fields.id.make(compositionId), items: [placement] }));
+                  return Stream.make(Event.cases.Prepared.make({ id, assetId: asset.id, compositionIds: compositions.map(Struct.get('id')) })).pipe(
+                      Stream.concat(uploadObject({ key: attempt, file, sign, concurrency: 3 }).pipe(Stream.map((uploaded) => Event.cases.Progress.make({ id, uploaded, total: file.size })))),
+                      Stream.concat(Stream.make(Event.cases.Saving.make({ id }))),
+                      Stream.concat(Stream.fromEffect(api.assets.complete({ params: { id: asset.id, attempt } }).pipe(Effect.andThen(Effect.sync(() => drop(id))), Effect.as(Event.cases.Completed.make({ id, asset, compositions }))))),
+                  );
+              }),
+          ).pipe(
+              Stream.prepend([Event.cases.Reading.make({ id })]),
+              Stream.catch((error) =>
+                  Stream.make(
+                      Event.cases.Failed.make({
+                          id,
+                          message: Match.valueTags(error, {
+                              MediaError: ({ reason }) =>
+                                  ({
+                                      Protected: 'PDF is password protected. Remove it and add unlocked export',
+                                      Unsupported: 'Browser cannot encode image. Add it in another browser',
+                                      Unreadable: unreadableMessage(file.type),
+                                      Missing: unreadableMessage(file.type),
+                                      Unavailable: 'Browser cannot read file. Retry or add it again',
+                                  })[reason._tag],
+                              SchemaError: ({ message }) => `${message}. Remove it and add new export`,
+                              UploadRefused: ({ message }) => message,
+                              HttpClientError: () => 'Upload could not reach storage. Retry',
+                              StorageError: () => 'Storage did not confirm upload. Retry',
+                              XmlError: () => 'Storage answered upload in unreadable form. Retry',
+                              Conflict: () => 'File already uploaded with other details. Remove it and add it again',
+                              Unauthorized: () => 'Session ended. Sign in again and retry',
+                              Forbidden: () => 'Session ended. Sign in again and retry',
+                              ServiceUnavailable: () => 'Server could not record upload. Retry',
+                          }),
+                      }),
+                  ),
+              ),
+              Stream.provide(Layer.mergeAll(SecureRandom.layerWebCrypto, FetchHttpClient.layer, AtomRegistry.layer)),
+          );
+});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Uploader = { Event: UploadEvent, UploadFile, stash, drop, clear } as const;
+const Uploader = { Event, UploadFile, stash, drop, clear } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

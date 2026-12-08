@@ -2040,9 +2040,6 @@ importers:
 
   libs/typescript/web/media:
     dependencies:
-      '@rasm/object-storage':
-        specifier: workspace:*
-        version: link:../../data/object-storage
       '@use-gesture/vanilla':
         specifier: 'catalog:'
         version: 10.3.1

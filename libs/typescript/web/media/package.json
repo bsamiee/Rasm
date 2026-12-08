@@ -1,7 +1,7 @@
 {
     "name": "@rasm/media",
     "version": "0.1.0",
-    "description": "Headless browser media SDK: algebraic asset probing and renditions, resumable S3 multipart uploads, gesture viewports, and PDF.js engine",
+    "description": "Headless browser media SDK: algebraic asset probing and renditions, gesture viewports, and PDF.js engine",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -21,7 +21,6 @@
         "./asset": "./asset.ts",
         "./errors": "./errors.ts",
         "./pdf": "./pdf.ts",
-        "./upload": "./upload.ts",
         "./viewport": "./viewport.ts",
         "./vite": "./vite.ts",
         "./package.json": "./package.json"
@@ -34,7 +33,6 @@
             "./asset": "./dist/asset.js",
             "./errors": "./dist/errors.js",
             "./pdf": "./dist/pdf.js",
-            "./upload": "./dist/upload.js",
             "./viewport": "./dist/viewport.js",
             "./vite": "./dist/vite.js",
             "./package.json": "./package.json"
@@ -42,7 +40,6 @@
         "access": "public"
     },
     "dependencies": {
-        "@rasm/object-storage": "workspace:*",
         "@use-gesture/vanilla": "catalog:"
     },
     "devDependencies": {

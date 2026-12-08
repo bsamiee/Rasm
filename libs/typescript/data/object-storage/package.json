@@ -1,7 +1,7 @@
 {
     "name": "@rasm/object-storage",
     "version": "0.1.0",
-    "description": "Effect object storage service with S3, R2, GCS, Azure Blob, local directory, and memory providers, HTTP range serving, and presigned URLs",
+    "description": "Effect object storage service with S3, R2, GCS, Azure Blob, local directory, and memory providers, HTTP range serving, presigned URLs, and presigned browser uploads",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -26,6 +26,7 @@
         "./memory": "./providers/memory.ts",
         "./gcs": "./providers/gcs.ts",
         "./azure": "./providers/azure.ts",
+        "./upload": "./upload.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -41,6 +42,7 @@
             "./memory": "./dist/providers/memory.js",
             "./gcs": "./dist/providers/gcs.js",
             "./azure": "./dist/providers/azure.js",
+            "./upload": "./dist/upload.js",
             "./package.json": "./package.json"
         },
         "access": "public"

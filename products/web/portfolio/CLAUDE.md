@@ -104,9 +104,9 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 - ALWAYS map typed failures to owner copy stating what stayed kept and the next step
 - ALWAYS state consequences code cannot enforce (whole PDF public, captions burned in, keep tab open during uploads)
 
-[UPLOADS]: `@rasm/media/upload` (`MediaUpload`) owns direct S3 multipart uploads over Effect `HttpClient` and `effect/encoding` `Xml`:
+[UPLOADS]: `uploadObject` (`@rasm/object-storage/upload`) owns direct uploads to presigned bucket URLs over Effect `HttpClient` and `effect/encoding` `Xml`, streaming uploaded byte counts:
 - Preprocessing measures each file and renders image renditions through `MediaAsset`, decoding an `Asset` before beginning upload
-- Files up to 5 MiB run `PutObject`; larger files run multipart uploads (`UploadPart` retries via exponential jittered `Schedule`, `Abort` on failure)
+- Files up to one `ObjectStorage.multipart` part run `PutObject`; larger files run multipart uploads (`HttpClient.retryTransient` retries transient failures, `Abort` on failure)
 - Preprocessing failures name their remedy: unlocked export for protected PDFs, new export for refused files, or retry for failed loads
 - File destinations stay editable until processing starts; PDF sheets are chosen after upload, and successes insert compositions in queue order
 - Upload recovery lists incomplete uploads and removals, each with a `ConfirmDialog` discard action
