@@ -172,7 +172,11 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
     // --- [OPERATIONS]
 
     optimize(options?: { readonly floatPrecision?: number; readonly removeTitle?: boolean }) {
-        return runTransform(this, [{ name: 'preset-default', params: { ...(options?.floatPrecision === undefined ? {} : { floatPrecision: options.floatPrecision }), overrides: { inlineStyles: false, cleanupIds: false, removeUnknownsAndDefaults: { defaultAttrs: false } } } }, ...SCRIPTS, ...(options?.removeTitle === true ? ['removeTitle' as const] : [])]);
+        return runTransform(this, [
+            { name: 'preset-default', params: { ...(options?.floatPrecision === undefined ? {} : { floatPrecision: options.floatPrecision }), overrides: { inlineStyles: false, cleanupIds: false, removeUnknownsAndDefaults: { defaultAttrs: false } } } },
+            ...SCRIPTS,
+            ...(options?.removeTitle === true ? ['removeTitle' as const] : []),
+        ]);
     }
 
     normalize() {
