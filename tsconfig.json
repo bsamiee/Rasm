@@ -388,6 +388,9 @@
         },
         {
             "path": "./tests/libs/typescript/network/http"
+        },
+        {
+            "path": "./libs/typescript/web/extension"
         }
     ]
 }

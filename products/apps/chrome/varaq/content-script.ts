@@ -1,5 +1,5 @@
-import { Overlay } from '@rasm/web-ui/overlay';
-import { WebExtension } from '@rasm/web-ui/web-extension';
+import { ContentUi } from '@rasm/web-extension/content-ui';
+import { holdsModifier } from '@rasm/web-ui/interaction/modifier';
 import type { Message } from '#/message';
 import stylesheet from '#/overlay.css?inline';
 
@@ -15,7 +15,7 @@ const open = (key: string, held: boolean, zoom: number): Promise<void> | undefin
         if (event.key === 'Alt') {
             event.preventDefault();
         }
-        if (!WebExtension.holdsShortcut(event)) {
+        if (!holdsModifier(event)) {
             removeEventListener('keyup', released, true);
             browser.runtime.sendMessage<Message>({ _tag: 'Released', key }).catch(reportError);
         }
@@ -33,18 +33,13 @@ const open = (key: string, held: boolean, zoom: number): Promise<void> | undefin
     if (!top) {
         return undefined;
     }
-    const panel = Overlay.open({ tag: 'varaq-switcher', surface: 'div', mode: 'closed', css: stylesheet, host: WebExtension.host(zoom) });
+    const { surface, signal } = ContentUi.open({ tag: 'varaq-switcher', surface: 'div', mode: 'closed', css: stylesheet, zoom });
     const frame = document.createElement('iframe');
     const loaded = Promise.withResolvers<void>();
     const end = (): void => {
         closing.abort();
         browser.runtime.sendMessage<Message>({ _tag: 'Close', key }).catch(reportError);
     };
-    const observer = new MutationObserver(() => {
-        if (!frame.isConnected) {
-            end();
-        }
-    });
     const shown = (message: Message): void => {
         if (message._tag !== 'Show' || message.key !== key) {
             return;
@@ -53,24 +48,23 @@ const open = (key: string, held: boolean, zoom: number): Promise<void> | undefin
             end();
             return;
         }
-        panel.style.setProperty('--seed', message.seed);
-        panel.style.setProperty('--count', `${message.count}`);
-        if (panel.inert) {
-            panel.inert = false;
+        surface.style.setProperty('--seed', message.seed);
+        surface.style.setProperty('--count', `${message.count}`);
+        if (surface.inert) {
+            surface.inert = false;
             frame.focus();
         }
     };
     Object.assign(frame, { src: browser.runtime.getURL(`switcher.html#${key}`), title: browser.i18n.getMessage('switcher'), allow: 'keyboard-map', onload: () => loaded.resolve() } satisfies Partial<HTMLIFrameElement>);
     browser.runtime.onMessage.addListener(shown);
+    signal.addEventListener('abort', end, { signal: closing.signal });
     closing.signal.addEventListener('abort', () => {
         browser.runtime.onMessage.removeListener(shown);
-        observer.disconnect();
-        Overlay.close(panel);
+        ContentUi.close(surface);
         loaded.resolve();
     });
-    panel.inert = true;
-    panel.replaceChildren(frame);
-    [document, document.documentElement].forEach((parent) => observer.observe(parent, { childList: true }));
+    surface.inert = true;
+    surface.replaceChildren(frame);
     return loaded.promise;
 };
 

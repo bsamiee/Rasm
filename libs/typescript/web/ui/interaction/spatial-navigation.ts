@@ -1,5 +1,6 @@
 import { Array, Effect, Option, Order, Queue, Record, Stream } from 'effect';
 import { Mount } from 'effect/ui';
+import { holdsModifier } from '#/interaction/modifier';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -60,7 +61,7 @@ const SpatialNavigation = Mount.makeStream('SpatialNavigation', {}, (container: 
                         move: Record.get<string, Move>(moves, event.key),
                         at: Array.findFirstIndex(items, (node) => node === origin),
                     }).pipe(
-                        Option.filter(({ at }) => !(event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || items[at]?.matches(':read-write, select, input[type="range"], [role="slider"]') === true)),
+                        Option.filter(({ at }) => !(event.defaultPrevented || holdsModifier(event) || event.shiftKey || items[at]?.matches(':read-write, select, input[type="range"], [role="slider"]') === true)),
                         Option.flatMap(({ move, at }) =>
                             move(
                                 items.map((node) => node.getBoundingClientRect()),

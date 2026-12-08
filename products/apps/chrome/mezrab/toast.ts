@@ -1,11 +1,10 @@
-import { Overlay } from '@rasm/web-ui/overlay';
-import { WebExtension } from '@rasm/web-ui/web-extension';
+import { ContentUi } from '@rasm/web-extension/content-ui';
 import stylesheet from '#/toast.css?inline';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const toast = ({ text, zoom, share }: { readonly text: string; readonly zoom: number; readonly share?: { readonly url: string; readonly label: string; readonly glyph: string } }): boolean => {
-    const output = Overlay.open({ tag: 'mezrab-toast', surface: 'output', mode: 'open', css: stylesheet, host: WebExtension.host(zoom) });
+    const output = ContentUi.open({ tag: 'mezrab-toast', surface: 'output', mode: 'open', css: stylesheet, zoom }).surface;
     const label = output.querySelector('span') ?? document.createElement('span');
     const button = output.querySelector('button') ?? document.createElement('button');
     const data = { url: share?.url ?? location.href, ...(document.title === '' ? {} : { title: document.title }) };

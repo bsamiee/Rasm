@@ -14,6 +14,11 @@ Extensions sit in `products/apps/chrome/<name>/`, each file stating one part of 
 - `PRIVACY.md` — privacy policy the store item links, served by GitHub
 - `README.md` — behavior a user receives
 
+Extension code shares `@rasm/web-extension`:
+- `ContentUi` draws content-script UI as a manual popover in a shadow root, restores page focus on close, and releases itself once the page drops it
+- `Zoom.forward` in the service worker and `Zoom.follow` in the content UI hold that UI at Chrome's own size under page zoom
+- `localize` sets `lang` and `dir` from the extension's UI language and fills `data-message` elements from `_locales`
+
 Suites sit in `tests/products/apps/chrome/<name>/`, and `*.media.ts` files of a suite write store images:
 - `media(color, scenes)` of `@rasm/testing/media` takes 1 to 5 scenes and captures one 1280x800 `screenshot-<n>-<scene>.png` per scene
 - Promo tiles `small-promo-tile.png` and `marquee-promo-tile.png` draw `icons/mark.svg` and the built manifest's name on `config.brand`

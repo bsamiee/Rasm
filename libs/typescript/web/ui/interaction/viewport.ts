@@ -1,6 +1,7 @@
 import { Gesture } from '@use-gesture/vanilla';
 import { Boolean, Effect, Function, Number, Option, Queue, Record, Schema, Stream } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
+import { holdsModifier } from '#/interaction/modifier';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -47,7 +48,7 @@ const gestures = (node: HTMLElement) =>
                         ArrowDown: Action.Pan({ dx: 0, dy: -node.clientHeight * shift }),
                     };
                     Record.get(actions, event.key).pipe(
-                        Option.filter(() => !(event.altKey || event.ctrlKey || event.metaKey)),
+                        Option.filter(() => !holdsModifier(event)),
                         Option.match({
                             onNone: Function.constVoid,
                             onSome: (action) => {

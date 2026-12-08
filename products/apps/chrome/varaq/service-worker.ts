@@ -1,5 +1,5 @@
+import { Zoom } from '@rasm/web-extension/zoom';
 import { Encoder } from '@rasm/web-media/ingest/encoder';
-import { WebExtension } from '@rasm/web-ui/web-extension';
 import { Array, Clock, type Data, Effect, Function, Match, Option, Record, SynchronizedRef } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { delMany, entries, keys, set } from 'idb-keyval';
@@ -228,7 +228,7 @@ browser.tabs.onUpdated.addListener((_tabId, { status, url }, tab) => {
     }
 });
 
-browser.tabs.onZoomChange.addListener(WebExtension.forwardZoom);
+browser.tabs.onZoomChange.addListener(Zoom.forward);
 
 browser.tabs.onRemoved.addListener((tabId) => {
     run(Effect.promise(() => browser.storage.session.remove(`${tabId}`)));

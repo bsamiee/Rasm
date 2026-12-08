@@ -2160,6 +2160,15 @@ importers:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2)
 
+  libs/typescript/web/extension:
+    devDependencies:
+      '@types/chrome':
+        specifier: 'catalog:'
+        version: 0.3.10
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.1(patch_hash=a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2)
+
   libs/typescript/web/hosting:
     dependencies:
       '@opentelemetry/semantic-conventions':
@@ -2279,15 +2288,9 @@ importers:
       '@rasm/color':
         specifier: workspace:*
         version: link:../../graphics/color
-      '@types/chrome':
-        specifier: 'catalog:'
-        version: 0.3.10
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2)
-      vite:
-        specifier: 'catalog:'
-        version: 8.4.1(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2)
 
   plugins/claude/delegate:
     devDependencies:
@@ -2640,9 +2643,9 @@ importers:
       '@material-symbols/svg-400':
         specifier: 'catalog:'
         version: 0.50.0
-      '@rasm/web-ui':
+      '@rasm/web-extension':
         specifier: workspace:*
-        version: link:../../../../libs/typescript/web/ui
+        version: link:../../../../libs/typescript/web/extension
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2)
@@ -2671,6 +2674,9 @@ importers:
       '@rasm/search':
         specifier: workspace:*
         version: link:../../../../libs/typescript/data/search
+      '@rasm/web-extension':
+        specifier: workspace:*
+        version: link:../../../../libs/typescript/web/extension
       '@rasm/web-media':
         specifier: workspace:*
         version: link:../../../../libs/typescript/web/media

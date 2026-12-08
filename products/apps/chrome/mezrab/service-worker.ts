@@ -1,7 +1,7 @@
 import iosShare from '@material-symbols/svg-400/outlined/ios_share.svg';
 import shareElsewhere from '@material-symbols/svg-400/outlined/share.svg';
 import shareWindows from '@material-symbols/svg-400/outlined/share_windows.svg';
-import { WebExtension } from '@rasm/web-ui/web-extension';
+import { Zoom } from '@rasm/web-extension/zoom';
 import { Effect, Function } from 'effect';
 import type messages from '#/_locales/en/messages.json';
 import { toast } from '#/toast?injection';
@@ -17,7 +17,7 @@ const failed = (reason: keyof typeof BADGES) => (cause: unknown) => ({ reason, c
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-browser.tabs.onZoomChange.addListener(WebExtension.forwardZoom);
+browser.tabs.onZoomChange.addListener(Zoom.forward);
 
 browser.action.onClicked.addListener(({ id = browser.tabs.TAB_ID_NONE, url }) => {
     Effect.gen(function* () {

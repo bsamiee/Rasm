@@ -408,6 +408,7 @@
         {
             "files": [
                 "**/products/apps/chrome/**/*.ts",
+                "**/libs/typescript/web/extension/**/*.ts",
                 "**/libs/typescript/web/media/**/*.ts",
                 "**/libs/typescript/documents/pdf/pdfjs/viewer.ts",
                 "**/libs/typescript/web/ui/**/*.ts",

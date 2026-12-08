@@ -1,7 +1,7 @@
 {
     "name": "@rasm/web-ui",
     "version": "0.1.0",
-    "description": "Web UI design tokens, Shadow DOM overlays with their web extension host, Lucide and SVG sprite icons, schema forms, and accessible interactive patterns over effect/ui",
+    "description": "Web UI design tokens, Lucide and SVG sprite icons, schema forms, and accessible interactive patterns over effect/ui",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -11,7 +11,6 @@
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
-        "*.css",
         "styles/*.css"
     ],
     "type": "module",
@@ -19,44 +18,38 @@
         "./styles/*.css"
     ],
     "imports": {
-        "#/*": "./*.ts",
-        "#/*.css": "./*.css"
+        "#/*": "./*.ts"
     },
     "exports": {
         "./form": "./form.ts",
         "./icon": "./icon.ts",
         "./interaction/action-menu": "./interaction/action-menu.ts",
         "./interaction/confirm-dialog": "./interaction/confirm-dialog.ts",
+        "./interaction/modifier": "./interaction/modifier.ts",
         "./interaction/reorderable": "./interaction/reorderable.ts",
         "./interaction/spatial-navigation": "./interaction/spatial-navigation.ts",
         "./interaction/viewport": "./interaction/viewport.ts",
-        "./overlay": "./overlay.ts",
-        "./overlay.css": "./overlay.css",
         "./styles/kit.css": "./styles/kit.css",
         "./styles/reset.css": "./styles/reset.css",
         "./styles/tokens.css": "./styles/tokens.css",
-        "./web-extension": "./web-extension.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
         "imports": {
-            "#/*": "./dist/*.js",
-            "#/*.css": "./*.css"
+            "#/*": "./dist/*.js"
         },
         "exports": {
             "./form": "./dist/form.js",
             "./icon": "./dist/icon.js",
             "./interaction/action-menu": "./dist/interaction/action-menu.js",
             "./interaction/confirm-dialog": "./dist/interaction/confirm-dialog.js",
+            "./interaction/modifier": "./dist/interaction/modifier.js",
             "./interaction/reorderable": "./dist/interaction/reorderable.js",
             "./interaction/spatial-navigation": "./dist/interaction/spatial-navigation.js",
             "./interaction/viewport": "./dist/interaction/viewport.js",
-            "./overlay": "./dist/overlay.js",
-            "./overlay.css": "./overlay.css",
             "./styles/kit.css": "./styles/kit.css",
             "./styles/reset.css": "./styles/reset.css",
             "./styles/tokens.css": "./styles/tokens.css",
-            "./web-extension": "./dist/web-extension.js",
             "./package.json": "./package.json"
         },
         "access": "public"
@@ -69,9 +62,7 @@
     "devDependencies": {
         "@effect/platform-node": "catalog:",
         "@rasm/color": "workspace:*",
-        "@types/chrome": "catalog:",
-        "effect": "catalog:",
-        "vite": "catalog:"
+        "effect": "catalog:"
     },
     "peerDependencies": {
         "effect": "catalog:peers"

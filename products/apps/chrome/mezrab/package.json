@@ -11,7 +11,7 @@
     },
     "dependencies": {
         "@material-symbols/svg-400": "catalog:",
-        "@rasm/web-ui": "workspace:*",
+        "@rasm/web-extension": "workspace:*",
         "effect": "catalog:"
     },
     "devDependencies": {

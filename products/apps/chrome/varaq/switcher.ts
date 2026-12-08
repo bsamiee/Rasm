@@ -1,4 +1,5 @@
-import { WebExtension } from '@rasm/web-ui/web-extension';
+import { localize } from '@rasm/web-extension/localization';
+import { holdsModifier } from '@rasm/web-ui/interaction/modifier';
 import { Cause, Effect, Match, Option, Predicate, Queue, Record } from 'effect';
 import { Colors } from '#/colors';
 import type { Message } from '#/message';
@@ -38,7 +39,7 @@ const { cards, rest, query, counter, caption, template } = Effect.runSync(
 
 const hostname = ({ url = '' }: chrome.tabs.Tab): string => URL.parse(url)?.hostname ?? '';
 
-const favicon = ({ url = '' }: chrome.tabs.Tab): string => WebExtension.favicon(url, 64);
+const favicon = ({ url = '' }: chrome.tabs.Tab): string => browser.runtime.getURL(`/_favicon/?${new URLSearchParams({ pageUrl: url, size: '64' }).toString()}`);
 
 const write = (root: ParentNode, written: Readonly<Record<string, object>>): void => {
     Record.toEntries(written).forEach(([selector, properties]) => {
@@ -92,7 +93,7 @@ const filter = Effect.gen(function* () {
 // --- [ACTS]
 
 const pin = (event: KeyboardEvent | MouseEvent): void => {
-    query.readOnly &&= WebExtension.holdsShortcut(event);
+    query.readOnly &&= holdsModifier(event);
 };
 
 const dismiss: Act = Cause.done(undefined);
@@ -134,7 +135,7 @@ const cardOf = ({ target }: Event): Element | null => (target instanceof Element
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 if (globalThis.origin === location.origin) {
-    WebExtension.localize();
+    localize(document.documentElement);
     browser.runtime.onMessage.addListener((message: Message) => {
         Match.value(message).pipe(
             Match.when({ _tag: 'Opened', key: KEY }, ({ host, by, held }) =>
@@ -190,7 +191,7 @@ if (globalThis.origin === location.origin) {
                             }
                         },
                         onkeyup: (event) => {
-                            if (query.readOnly && !WebExtension.holdsShortcut(event)) {
+                            if (query.readOnly && !holdsModifier(event)) {
                                 event.preventDefault();
                                 Queue.offerUnsafe(acts, choose);
                             }

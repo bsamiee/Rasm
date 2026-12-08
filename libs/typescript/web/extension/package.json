@@ -1,0 +1,48 @@
+{
+    "name": "@rasm/web-extension",
+    "version": "0.1.0",
+    "description": "Browser extension content UI in a shadow root on the top layer, page zoom sync between service worker and content script, and page localization from extension messages",
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/bsamiee/Rasm.git",
+        "directory": "libs/typescript/web/extension"
+    },
+    "files": [
+        "dist/**/*.js",
+        "dist/**/*.d.ts"
+    ],
+    "type": "module",
+    "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "exports": {
+        "./content-ui": "./content-ui.ts",
+        "./localization": "./localization.ts",
+        "./zoom": "./zoom.ts",
+        "./package.json": "./package.json"
+    },
+    "publishConfig": {
+        "imports": {
+            "#/*": "./dist/*.js"
+        },
+        "exports": {
+            "./content-ui": "./dist/content-ui.js",
+            "./localization": "./dist/localization.js",
+            "./zoom": "./dist/zoom.js",
+            "./package.json": "./package.json"
+        },
+        "access": "public"
+    },
+    "devDependencies": {
+        "@types/chrome": "catalog:",
+        "effect": "catalog:"
+    },
+    "peerDependencies": {
+        "effect": "catalog:peers"
+    },
+    "engines": {
+        "node": ">=27.0.0-0"
+    }
+}

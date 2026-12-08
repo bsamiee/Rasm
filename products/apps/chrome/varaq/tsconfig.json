@@ -12,10 +12,13 @@
             "path": "../../../../libs/typescript/web/ui"
         },
         {
-            "path": "../../../../libs/typescript/data/search"
+            "path": "../../../../libs/typescript/web/media"
         },
         {
-            "path": "../../../../libs/typescript/web/media"
+            "path": "../../../../libs/typescript/web/extension"
+        },
+        {
+            "path": "../../../../libs/typescript/data/search"
         },
         {
             "path": "../../../../libs/typescript/developer/vite"
