@@ -342,7 +342,8 @@
         {
             "files": ["**/*.test.ts", "**/*.spec.ts", "**/tests/**/*.ts"],
             "rules": {
-                "effecttsgo/async-function": "off" // Test runners take async callbacks
+                "effecttsgo/async-function": "off", // Test runners take async callbacks
+                "effecttsgo/schema-sync": "off" // Synchronous test bodies decode fixtures synchronously, and the throw fails the test
             }
         },
         {
