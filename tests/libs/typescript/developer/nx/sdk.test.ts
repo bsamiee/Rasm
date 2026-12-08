@@ -1,6 +1,5 @@
 import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, readFileSync, statSync } from 'node:fs';
-import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import { execPath, env } from 'node:process';
 import { pathToFileURL } from 'node:url';
@@ -159,8 +158,8 @@ describe('worker evaluate pool', () => {
         });
         const worker = pathToFileURL(join(workspace.root, 'worker.mjs')).href;
 
-        const first = await Effect.runPromise(evaluate({ worker, reply: Reply, workspaceRoot: workspace.root, file: 'a/config.mjs' }));
-        const second = await Effect.runPromise(evaluate({ worker, reply: Reply, workspaceRoot: workspace.root, file: 'b/config.mjs' }));
+        const first = await Effect.runPromise(evaluate({ worker, reply: Reply, source: { workspaceRoot: workspace.root, file: 'a/config.mjs' } }));
+        const second = await Effect.runPromise(evaluate({ worker, reply: Reply, source: { workspaceRoot: workspace.root, file: 'b/config.mjs' } }));
 
         expect(first).toStrictEqual({ label: 'a', value: 1, loaded: ['a/config.mjs', 'a/data.json'] });
         expect(second).toStrictEqual({ label: 'b', value: 2, loaded: ['b/config.mjs', 'b/data.json'] });
@@ -184,9 +183,9 @@ describe('worker evaluate pool', () => {
         const worker = pathToFileURL(join(workspace.root, 'env-worker.mjs')).href;
 
         vi.stubEnv('RASM_WORKER_SYNC_TEST', 'first');
-        const first = await Effect.runPromise(evaluate({ worker, reply: Reply, workspaceRoot: workspace.root, file: 'a/config.mjs', task: { mutate: true } }));
+        const first = await Effect.runPromise(evaluate({ worker, reply: Reply, source: { workspaceRoot: workspace.root, file: 'a/config.mjs' }, task: { mutate: true } }));
         vi.stubEnv('RASM_WORKER_SYNC_TEST', 'second');
-        const second = await Effect.runPromise(evaluate({ worker, reply: Reply, workspaceRoot: workspace.root, file: 'a/config.mjs', task: { mutate: false } }));
+        const second = await Effect.runPromise(evaluate({ worker, reply: Reply, source: { workspaceRoot: workspace.root, file: 'a/config.mjs' }, task: { mutate: false } }));
 
         expect([first.label, second.label, env['RASM_WORKER_LEAK_TEST']]).toStrictEqual(['first:clean', 'second:clean', undefined]);
     });
@@ -198,54 +197,10 @@ describe('worker evaluate pool', () => {
         });
         const worker = pathToFileURL(join(workspace.root, 'stateful-worker.mjs')).href;
 
-        const firstFresh = await Effect.runPromise(evaluate({ worker, reply: Reply, workspaceRoot: workspace.root, file: 'a/config.mjs', fresh: true }));
-        const secondFresh = await Effect.runPromise(evaluate({ worker, reply: Reply, workspaceRoot: workspace.root, file: 'a/config.mjs', fresh: true }));
+        const firstFresh = await Effect.runPromise(evaluate({ worker, reply: Reply, source: { workspaceRoot: workspace.root, file: 'a/config.mjs' }, fresh: true }));
+        const secondFresh = await Effect.runPromise(evaluate({ worker, reply: Reply, source: { workspaceRoot: workspace.root, file: 'a/config.mjs' }, fresh: true }));
 
         expect([firstFresh.value, secondFresh.value]).toStrictEqual([1, 1]);
-    });
-
-    it('evicts idle pooled workers when fresh jobs arrive after saturating worker capacity', async ({ workspace }) => {
-        workspace.write({
-            'saturated-worker.mjs': ['let count = 0;', 'export function handle() {', '    count += 1;', '    return { label: `call:${count}`, value: count };', '}'].join('\n'),
-            'a/config.mjs': 'export default {};\n',
-        });
-        const worker = pathToFileURL(join(workspace.root, 'saturated-worker.mjs')).href;
-        const capacity = Math.max(1, availableParallelism());
-        const pooled = await Effect.runPromise(
-            Effect.all(
-                Array.from({ length: capacity + 4 }, () => evaluate({ worker, reply: Reply, workspaceRoot: workspace.root, file: 'a/config.mjs' })),
-                { concurrency: 'unbounded' },
-            ),
-        );
-        const fresh = await Effect.runPromise(
-            Effect.all(
-                Array.from({ length: capacity + 2 }, () => evaluate({ worker, reply: Reply, workspaceRoot: workspace.root, file: 'a/config.mjs', fresh: true })),
-                { concurrency: 'unbounded' },
-            ),
-        );
-        const resumed = await Effect.runPromise(Effect.all([evaluate({ worker, reply: Reply, workspaceRoot: workspace.root, file: 'a/config.mjs' }), evaluate({ worker, reply: Reply, workspaceRoot: workspace.root, file: 'a/config.mjs' })], { concurrency: 'unbounded' }));
-
-        expect([pooled.length, fresh.map((entry) => entry.value), resumed.length]).toStrictEqual([capacity + 4, Array.from({ length: capacity + 2 }, () => 1), 2]);
-    });
-
-    it('bounds per-module reusable concurrency so a second module is never starved behind a burst of reusable jobs', async ({ workspace }) => {
-        workspace.write({
-            'slow-worker.mjs': ['export async function handle({ delay }) {', '    await new Promise((resolve) => setTimeout(resolve, delay));', "    return { label: 'slow', value: 1 };", '}'].join('\n'),
-            'fast-worker.mjs': ['export function handle() {', "    return { label: 'fast', value: 2 };", '}'].join('\n'),
-            'a/config.mjs': 'export default {};\n',
-        });
-        const slow = pathToFileURL(join(workspace.root, 'slow-worker.mjs')).href;
-        const fast = pathToFileURL(join(workspace.root, 'fast-worker.mjs')).href;
-        const order: string[] = [];
-        const record = (label: string) =>
-            Effect.sync(() => {
-                order.push(label);
-            });
-        const slowJobs = Array.from({ length: 8 }, () => evaluate({ worker: slow, reply: Reply, workspaceRoot: workspace.root, file: 'a/config.mjs', task: { delay: 120 } }).pipe(Effect.andThen(record('slow'))));
-        const fastJob = evaluate({ worker: fast, reply: Reply, workspaceRoot: workspace.root, file: 'a/config.mjs' }).pipe(Effect.andThen(record('fast')));
-        await Effect.runPromise(Effect.all([...slowJobs, fastJob], { concurrency: 'unbounded' }));
-
-        expect(order.indexOf('fast')).toBeLessThan(order.length - 1);
     });
 
     it('computes tsconfig extends chain inputs and codegen dependencies lazily, including nested project subfolders', async ({ workspace }) => {

@@ -77,12 +77,12 @@ const recordUserEnv = (environment: Set<string | symbol>, keys: readonly (string
 const handle = Effect.fnUntraced(function* ({ entry, outputPath }: { readonly entry: string; readonly outputPath?: string }) {
     const pwEntry = yield* Effect.try({
         try: () => createRequire(entry).resolve('@playwright/test'),
-        catch: (cause) => new Cause.UnknownError(cause, `${entry} resolves no @playwright/test package`),
+        catch: (cause) => new Cause.UnknownError(cause, 'resolves no @playwright/test package'),
     });
     const pwRequire: (specifier: string) => unknown = createRequire(pwEntry);
     const modules = yield* Effect.try({
         try: (): readonly unknown[] => ['playwright/lib/common', 'playwright/lib/util', 'playwright/lib/runner'].map((specifier) => pwRequire(specifier)),
-        catch: (cause) => new Cause.UnknownError(cause, `${entry} could not load Playwright internal modules`),
+        catch: (cause) => new Cause.UnknownError(cause, 'could not load Playwright internal modules'),
     });
     const { configLoader, resolveReporterOutputPath, projectUtils } = yield* Schema.decodeUnknownEffect(Loader)(Object.assign({}, ...modules));
     const environment = new Set<string | symbol>();
@@ -117,14 +117,14 @@ const handle = Effect.fnUntraced(function* ({ entry, outputPath }: { readonly en
     );
     const full = yield* Effect.tryPromise({
         try: () => configLoader.loadConfigFromFile(entry),
-        catch: (cause) => new Cause.UnknownError(cause, `${entry} could not be loaded as a Playwright config`),
+        catch: (cause) => new Cause.UnknownError(cause, 'could not be loaded as a Playwright config'),
     });
     const { configDir, globalSetups, globalTeardowns, webServers, config, projects } = yield* Schema.decodeUnknownEffect(Full)(full);
     const walked = new Map<string, unknown>();
     const found = yield* Effect.forEach(projects, (project) =>
         Effect.tryPromise({
             try: () => projectUtils.collectFilesForProject(project, walked),
-            catch: (cause) => new Cause.UnknownError(cause, `${entry}: failed to collect test files for project ${project.project.name}`),
+            catch: (cause) => new Cause.UnknownError(cause, `failed to collect test files for project ${project.project.name}`),
         }),
     );
     const reports = config.reporter.map(([name, options]) => {

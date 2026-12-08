@@ -45,7 +45,19 @@ const plugin = createPlugin({
         return isProject(root)
             ? Effect.gen(function* () {
                   const outDir = UndefinedOr.map(options.outputPath, (template) => posix.relative(root, resolveOutput(template, root)) || '.');
-                  const resolved = yield* evaluate({ worker: import.meta.resolve('#/worker'), reply: Reply, workspaceRoot, file, task: { ...(outDir !== undefined && { outDir }) } });
+                  const resolve = (command: 'build' | 'serve') => evaluate({ worker: import.meta.resolve('#/worker'), reply: Reply, source: { workspaceRoot, file }, task: { command, ...(outDir !== undefined && { outDir }) } });
+                  const build = yield* resolve('build');
+                  const serve = build.buildable && !build.served ? yield* Effect.option(resolve('serve')) : Option.none();
+                  const loads = [build, ...Option.toArray(serve)];
+                  const resolved = {
+                      ...build,
+                      signals: loads.some(Struct.get('signals')),
+                      served: loads.some(Struct.get('served')),
+                      servers: Option.getOrElse(serve, () => build).servers,
+                      singleExecutable: loads.some(Struct.get('singleExecutable')),
+                      env: { ...build.env, files: Array.dedupe(loads.flatMap(({ env }) => env.files)), prefixes: Array.dedupe(loads.flatMap(({ env }) => env.prefixes)) },
+                      loaded: Array.dedupe(loads.flatMap(Struct.get('loaded'))),
+                  };
                   const { packages, installed } = evaluate.findPackages({ workspaceRoot, file, specifiers: ['vite'], loaded: resolved.loaded });
                   const sourceInput = input(root);
                   const configInput = yield* evaluate.configInputs({ workspaceRoot, root, input: sourceInput, loaded: resolved.loaded, packages });

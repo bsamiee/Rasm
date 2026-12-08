@@ -1,15 +1,17 @@
-import { EventEmitter } from 'node:events';
 import { existsSync, realpathSync } from 'node:fs';
-import { registerHooks } from 'node:module';
+import { createRequire, registerHooks } from 'node:module';
 import { availableParallelism } from 'node:os';
 import { isAbsolute, join, posix, relative, sep } from 'node:path';
 import { env } from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { isMainThread, parentPort, Worker } from 'node:worker_threads';
+import { Worker } from 'node:worker_threads';
+import { runMain } from '@effect/platform-node/NodeRuntime';
+import { layer } from '@effect/platform-node/NodeWorker';
 import { readJsonFile } from '@nx/devkit';
 import type { PackageJson } from '@nx/devkit/internal';
 import type { RawTsconfigJsonCache } from '@nx/js/internal';
-import { Array, Cause, Effect, Exit, Formatter, Function, Match, MutableRef, Number, Option, Predicate, Record, Result, Schema, Semaphore, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Context, Duration, Effect, Function, Layer, ManagedRuntime, Number, Option, Predicate, RcRef, Record, Result, Schema, Struct } from 'effect';
+import { Rpc, RpcClient, RpcGroup, RpcServer } from 'effect/rpc';
 import { findImports } from 'nx/src/native';
 import { paths } from '#/paths';
 
@@ -17,64 +19,68 @@ import { paths } from '#/paths';
 
 type ModuleEdge = readonly [url: string, specifier: string];
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const MAX_WORKERS = Number.clamp(Math.ceil(availableParallelism() / 2), { minimum: 2, maximum: 8 });
+type Reply = Record.ReadonlyRecord<string, unknown> & { readonly loaded?: readonly string[] };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class WorkerRequest extends Schema.Opaque<WorkerRequest>()(
-    Schema.Struct({
-        module: Schema.String,
-        task: Schema.Record(Schema.String, Schema.Unknown),
-        env: Schema.Record(Schema.String, Schema.UndefinedOr(Schema.String)),
+const Evaluations = RpcGroup.make(
+    Rpc.make('Evaluate', {
+        payload: {
+            worker: Schema.String,
+            env: Schema.Record(Schema.String, Schema.String),
+            source: Schema.optionalKey(Schema.Struct({ workspaceRoot: Schema.String, entry: Schema.String })),
+            task: Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
+        },
+        success: Schema.Struct({ value: Schema.fromJsonString(Schema.Unknown), loaded: Schema.Array(Schema.String) }),
+        error: Schema.ErrorInstance(),
     }),
-) {}
-
-const Answer = Schema.TaggedUnion({
-    Answered: { value: Schema.Unknown, loaded: Schema.Array(Schema.String) },
-    Failed: { error: Schema.instanceOf(Error) },
-});
+);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-const pool = {
-    slots: Semaphore.makeUnsafe(MAX_WORKERS),
-    lanes: new Map<string, Semaphore.Semaphore>(),
-    workers: new Map<Worker, Option.Option<string>>(),
-};
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const formatErrorMessage = (error: unknown): string =>
-    Match.value(error).pipe(
-        Match.when(Error.isError, (caught) =>
-            Option.fromUndefinedOr(caught.cause).pipe(
-                Option.match({
-                    onNone: () => caught.message,
-                    onSome: (cause) => {
-                        const nested = formatErrorMessage(cause);
-                        return caught.message.includes(nested) ? caught.message : `${caught.message}: ${nested}`;
-                    },
+class Evaluator extends Context.Service<Evaluator>()('@rasm/nx/worker/Evaluator', {
+    make: Effect.fnUntraced(function* (threads: ReadonlySet<Worker>) {
+        const held = yield* RcRef.make({
+            acquire: Effect.acquireRelease(
+                Effect.sync(() => {
+                    threads.forEach((thread) => {
+                        thread.ref();
+                    });
+                }),
+                () =>
+                    Effect.sync(() => {
+                        threads.forEach((thread) => {
+                            thread.unref();
+                        });
+                    }),
+            ),
+        });
+        const client = yield* RpcClient.make(Evaluations);
+        return (payload: Parameters<typeof client.Evaluate>[0]) => RcRef.get(held).pipe(Effect.andThen(client.Evaluate(payload)), Effect.scoped);
+    }),
+}) {
+    static readonly layer = (sizing: Parameters<typeof RpcClient.layerProtocolWorker>[0]) => {
+        const threads = new Set<Worker>();
+        return Layer.effect(Evaluator, Evaluator.make(threads)).pipe(
+            Layer.provide(RpcClient.layerProtocolWorker(sizing)),
+            Layer.provide(
+                layer(() => {
+                    const thread = new Worker(new URL(import.meta.url), { env: { ...env, NODE_OPTIONS: [...Array.fromNullishOr(env['NODE_OPTIONS']), '--disable-warning=ExperimentalWarning'].join(' ') } });
+                    threads.add(
+                        thread.once('exit', () => {
+                            threads.delete(thread);
+                        }),
+                    );
+                    return thread;
                 }),
             ),
-        ),
-        Match.orElse((other) => Formatter.format(other)),
-    );
+        );
+    };
+}
 
-const replaceEnv = (target: Record.ReadonlyRecord<string, string | undefined>) => {
-    Record.keys({ ...env }).forEach((key) => {
-        Reflect.deleteProperty(env, key);
-    });
-    Object.assign(env, Record.filter(target, Predicate.isString));
-};
+const pooled = ManagedRuntime.make(Evaluator.layer({ minSize: 1, maxSize: Number.clamp(Math.ceil(availableParallelism() / 2), { minimum: 2, maximum: 8 }), timeToLive: Duration.infinity }));
 
-const answer = (worker: Worker, label: string) => {
-    const failed = (cause: unknown) => new Cause.UnknownError(cause, label);
-    return Effect.raceFirst(Effect.tryPromise({ try: (signal) => EventEmitter.once(worker, 'message', { signal }), catch: failed }), Effect.flatMap(Effect.tryPromise({ try: (signal) => EventEmitter.once(worker, 'exit', { signal }), catch: failed }), failed)).pipe(Effect.map(([message]: unknown[]) => message));
-};
-
-const terminate = (thread: Worker) => Effect.promise(() => thread.terminate());
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const walkStaticGraph = (staticGraph: ReadonlyMap<string, ReadonlyMap<string, string>>, frontier: readonly string[], seen: ReadonlySet<string>): readonly ModuleEdge[] =>
     Array.match(frontier, {
@@ -86,44 +92,6 @@ const walkStaticGraph = (staticGraph: ReadonlyMap<string, ReadonlyMap<string, st
             return [...unique, ...walkStaticGraph(staticGraph, nextUrls, seen.union(new Set(nextUrls)))];
         },
     });
-
-const createCacheBuster = (param: string) => {
-    const realpath = UndefinedOr.liftThrowable((at: string) => realpathSync(at));
-    const [active, runs] = [MutableRef.make(Option.none<{ readonly root: string; readonly include: (real: string) => boolean }>()), MutableRef.make(0)];
-    const busts = (at: string) =>
-        active.pipe(
-            MutableRef.get,
-            Option.exists(({ root, include }) => {
-                const real = realpath(at) ?? at;
-                return paths.isContained(relative(root, real)) && include(real);
-            }),
-        );
-    registerHooks({
-        resolve: (specifier, context, nextResolve) => {
-            const resolved = nextResolve(specifier, context);
-            const url = new URL(resolved.url);
-            const local = resolved.format === 'builtin' || url.protocol !== 'file:' ? Option.none() : Option.liftThrowable(fileURLToPath)(url);
-            url.searchParams.set(param, `${MutableRef.get(runs)}`);
-            return Option.exists(local, busts) ? { ...resolved, url: url.href } : resolved;
-        },
-    });
-    return ({ workspaceRoot, cache = {}, include = (real) => !real.split(sep).includes('node_modules') }: { readonly workspaceRoot: string; readonly cache?: NodeJS.Dict<NodeJS.Module>; readonly include?: (real: string) => boolean }) =>
-        Effect.acquireRelease(
-            Effect.sync(() => {
-                MutableRef.incrementAndGet(runs);
-                MutableRef.set(active, Option.some({ root: realpath(workspaceRoot) ?? workspaceRoot, include }));
-                Record.keys({ ...cache })
-                    .filter(busts)
-                    .forEach((key) => {
-                        Reflect.deleteProperty(cache, key);
-                    });
-            }),
-            () =>
-                Effect.sync(() => {
-                    MutableRef.set(active, Option.none());
-                }),
-        );
-};
 
 const findPackages = ({ workspaceRoot, file, specifiers, loaded }: { readonly workspaceRoot: string; readonly file: string; readonly specifiers: readonly string[]; readonly loaded: readonly string[] }) => {
     const scanned = Array.isReadonlyArrayEmpty(loaded) ? [] : findImports({ [paths.library.name]: loaded.map((at) => join(workspaceRoot, at)) }).flatMap((imported) => [...imported.staticImportExpressions, ...imported.dynamicImportExpressions].map((specifier) => [specifier, imported.file] as const));
@@ -192,149 +160,99 @@ const configInputs = Effect.fnUntraced(function* ({
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const evaluate = Object.assign(
-    Effect.fnUntraced(function* <S extends Schema.Decoder<object>>({ worker, reply, workspaceRoot, file, task = {}, fresh = false }: { readonly worker: string; readonly reply: S; readonly workspaceRoot: string; readonly file: string; readonly task?: Record.ReadonlyRecord<string, unknown>; readonly fresh?: boolean }) {
-        const entry = join(workspaceRoot, file);
-        const leased = Effect.acquireRelease(
-            Effect.suspend(() => {
-                const parked = Array.filter(Array.fromIterable(pool.workers), ([, held]) => Option.isSome(held));
-                const reused = fresh
-                    ? Option.none()
-                    : Option.orElse(
-                          Array.findFirst(parked, ([, held]) => Option.contains(held, worker)),
-                          () => Array.head(parked),
-                      );
-                const evicted = Option.isSome(reused) ? [] : Array.take(parked, pool.workers.size + 1 - MAX_WORKERS).map(([idle]) => idle);
-                evicted.forEach((idle) => {
-                    pool.workers.delete(idle);
-                });
-                const thread = Option.match(reused, {
-                    onSome: ([held]) => held,
-                    onNone: () => {
-                        const spawned = new Worker(new URL(import.meta.url));
-                        const forget = () => {
-                            pool.workers.delete(spawned);
-                        };
-                        return spawned.on('error', forget).once('exit', forget);
-                    },
-                });
-                thread.ref();
-                pool.workers.set(thread, Option.none());
-                return Effect.as(Effect.forEach(evicted, terminate, { discard: true }), thread);
-            }),
-            (thread, exit) =>
-                fresh || Exit.isFailure(exit)
-                    ? terminate(thread)
-                    : Effect.sync(() => {
-                          thread.unref();
-                          pool.workers.set(thread, Option.some(worker));
-                      }),
-        );
-        const response = yield* Effect.gen(function* () {
-            const thread = yield* leased;
-            thread.postMessage({ module: worker, task: { entry, workspaceRoot, ...task }, env: { ...env } } satisfies WorkerRequest);
-            return yield* Effect.flatMap(answer(thread, entry), Schema.decodeUnknownEffect(Answer));
-        }).pipe(
-            Effect.scoped,
-            Semaphore.withPermit(pool.slots),
-            Semaphore.withPermits(
-                pool.lanes.getOrInsertComputed(worker, () => Semaphore.makeUnsafe(Number.clamp(Math.floor(MAX_WORKERS / 2), { minimum: 1, maximum: 3 }))),
-                fresh ? 0 : 1,
-            ),
-        );
-        const envelope = yield* Answer.match(response, { Answered: (answered) => Effect.succeed(answered), Failed: ({ error }) => Effect.fail(error) });
-        const decoded = yield* Schema.decodeUnknownEffect(reply)(envelope.value);
-        return { ...decoded, loaded: Array.dedupe([file, ...envelope.loaded.map((at) => paths.relativize(workspaceRoot, at))]).filter(paths.isWorkspacePath) };
+    Effect.fnUntraced(function* <S extends Schema.Decoder<object>>({
+        worker,
+        reply,
+        task = {},
+        fresh = false,
+        source,
+    }: {
+        readonly worker: string;
+        readonly reply: S;
+        readonly task?: Record.ReadonlyRecord<string, unknown>;
+        readonly fresh?: boolean;
+        readonly source?: { readonly workspaceRoot: string; readonly file: string };
+    }) {
+        const call = Evaluator.use((run) => run({ worker, env: Record.filter(env, Predicate.isString), task, ...(source !== undefined && { source: { workspaceRoot: source.workspaceRoot, entry: join(source.workspaceRoot, source.file) } }) }));
+        const answer = yield* fresh ? Effect.provide(call, Evaluator.layer({ size: 1 })) : Effect.provideContext(call, yield* pooled.contextEffect);
+        const decoded = yield* Schema.decodeUnknownEffect(reply)(answer.value);
+        return { ...decoded, loaded: source === undefined ? Array.empty<string>() : Array.dedupe([source.file, ...answer.loaded.map((at) => paths.relativize(source.workspaceRoot, at))]).filter(paths.isWorkspacePath) };
     }),
-    {
-        configInputs,
-        createCacheBuster,
-        env: (target: Record.ReadonlyRecord<string, string | undefined>) =>
-            Effect.acquireRelease(
-                Effect.sync(() => {
-                    const prior = { ...env };
-                    replaceEnv(target);
-                    return prior;
-                }),
-                (prior) =>
-                    Effect.sync(() => {
-                        replaceEnv(prior);
-                    }),
-            ),
-        findPackages,
-        once: Effect.fnUntraced(function* (url: URL, workerData: unknown, label: string) {
-            return yield* answer(yield* Effect.acquireDisposable(Effect.sync(() => new Worker(url, { workerData }))), label);
-        }, Effect.scoped),
-    },
+    { configInputs, findPackages },
 );
 
-Option.match(isMainThread ? Option.none() : Option.fromNullishOr(parentPort), {
-    onNone: Function.constVoid,
-    onSome: (channel) => {
-        const staticGraph = new Map<string, Map<string, string>>();
-        const active: { edges: ModuleEdge[] } = { edges: [] };
-        const fail = (error: unknown) => {
-            channel.postMessage(Answer.cases.Failed.make({ error: Object.assign(new Error(formatErrorMessage(error)), Error.isError(error) ? Struct.pick(error, ['name', 'stack']) : {}) }));
-        };
-        registerHooks({
-            resolve: (specifier, context, nextResolve) => {
-                const resolved = nextResolve(specifier, context);
-                active.edges.push([resolved.url, specifier]);
-                Option.match(Option.fromUndefinedOr(context.parentURL).pipe(Option.filter(() => !specifier.startsWith('file://') && !isAbsolute(specifier))), {
-                    onNone: Function.constVoid,
-                    onSome: (parentUrl) => {
-                        staticGraph.getOrInsertComputed(parentUrl, () => new Map()).set(resolved.url, specifier);
-                    },
-                });
-                return resolved;
-            },
-        });
-        channel.on('message', (message: unknown) => {
-            Effect.runCallback(
-                Effect.gen(function* () {
-                    const request = yield* Schema.decodeUnknownEffect(WorkerRequest)(message);
-                    const loaded = yield* Effect.promise(
-                        (): Promise<{
-                            readonly handle: (
-                                task: Record.ReadonlyRecord<string, unknown>,
-                                edges: () => readonly ModuleEdge[],
-                            ) => (Record.ReadonlyRecord<string, unknown> & { readonly loaded?: readonly string[] }) | Promise<Record.ReadonlyRecord<string, unknown> & { readonly loaded?: readonly string[] }> | Effect.Effect<Record.ReadonlyRecord<string, unknown> & { readonly loaded?: readonly string[] }, Error>;
-                        }> => import(request.module),
-                    );
-                    yield* evaluate.env(request.env);
-                    active.edges = [];
-                    const entryUrls = Predicate.isString(request.task['entry']) ? [pathToFileURL(request.task['entry']).href] : [];
-                    const edges = () => {
-                        const direct = Array.dedupeWith(
-                            active.edges.filter(([url]) => !entryUrls.includes(url)),
-                            ([left], [right]) => left === right,
-                        );
-                        const initialUrls = [...entryUrls, ...direct.map(([url]) => url)];
-                        return [...direct, ...walkStaticGraph(staticGraph, initialUrls, new Set(initialUrls))];
-                    };
-                    const failed = (cause: unknown) => new Cause.UnknownError(cause, Predicate.isString(request.task['entry']) ? request.task['entry'] : request.module);
-                    const reply = yield* Result.match(Result.try({ try: () => loaded.handle(request.task, edges), catch: failed }), {
-                        onFailure: Effect.fail,
-                        onSuccess: (outcome) => (Effect.isEffect(outcome) ? Effect.mapError(outcome, failed) : Effect.tryPromise({ try: () => Promise.resolve(outcome), catch: failed })),
-                    });
-                    return { value: Struct.omit(reply, ['loaded']), loaded: Array.dedupe([...(reply.loaded ?? []), ...Array.getSomes(edges().map(([url]) => Option.liftThrowable(fileURLToPath)(url)))]) };
-                }).pipe(Effect.scoped),
-                {
-                    onExit: Exit.match({
-                        onSuccess: ({ value, loaded }) => {
-                            Result.match(
-                                Result.try(() => channel.postMessage(Answer.cases.Answered.make({ value, loaded }))),
-                                { onSuccess: Function.constVoid, onFailure: fail },
-                            );
-                        },
-                        onFailure: (cause) => {
-                            cause.pipe(Cause.squash, fail);
-                        },
-                    }),
+if (import.meta.main) {
+    const staticGraph = new Map<string, Map<string, string>>();
+    const recording: { edges: ModuleEdge[]; run: number; root: Option.Option<string> } = { edges: [], run: 0, root: Option.none() };
+    const busts = (at: string) => Option.exists(recording.root, (root) => paths.isContained(relative(root, at)) && !at.split(sep).includes('.pnpm'));
+    const { cache } = createRequire(import.meta.url);
+    registerHooks({
+        resolve: (specifier, context, nextResolve) => {
+            const resolved = nextResolve(specifier, context);
+            const url = new URL(resolved.url);
+            recording.edges.push([resolved.url, specifier]);
+            Option.match(Option.fromUndefinedOr(context.parentURL).pipe(Option.filter(() => !specifier.startsWith('file://') && !isAbsolute(specifier))), {
+                onNone: Function.constVoid,
+                onSome: (parentUrl) => {
+                    staticGraph.getOrInsertComputed(parentUrl, () => new Map()).set(resolved.url, specifier);
                 },
-            );
-        });
-    },
-});
+            });
+            url.searchParams.set('evaluation', `${recording.run}`);
+            return resolved.format !== 'builtin' && url.protocol === 'file:' && Option.exists(Option.liftThrowable(fileURLToPath)(resolved.url), busts) ? { ...resolved, url: url.href } : resolved;
+        },
+    });
+    runMain(
+        RpcServer.layer(Evaluations, { disableFatalDefects: true }).pipe(
+            Layer.provide(
+                Evaluations.toLayer({
+                    Evaluate: ({ worker, env: stated, source, task }) => {
+                        const failed = (cause: unknown) => new Cause.UnknownError(cause, source?.entry ?? worker);
+                        return Effect.gen(function* () {
+                            const { handle } = yield* Effect.promise((): Promise<{ readonly handle: (task: Record.ReadonlyRecord<string, unknown>, edges: () => readonly ModuleEdge[]) => Reply | Promise<Reply> | Effect.Effect<Reply, Error> }> => import(worker));
+                            Record.keys({ ...env }).forEach((key) => {
+                                Reflect.deleteProperty(env, key);
+                            });
+                            Object.assign(env, stated);
+                            Object.assign(recording, { edges: [], run: recording.run + 1, root: Option.map(Option.fromUndefinedOr(source), ({ workspaceRoot }) => realpathSync(workspaceRoot)) });
+                            Record.keys({ ...cache })
+                                .filter(busts)
+                                .forEach((key) => {
+                                    Reflect.deleteProperty(cache, key);
+                                });
+                            const entryUrls = Array.fromNullishOr(source?.entry).map((at) => pathToFileURL(at).href);
+                            const edges = () => {
+                                const direct = Array.dedupeWith(
+                                    recording.edges.filter(([url]) => !entryUrls.includes(url)),
+                                    ([left], [right]) => left === right,
+                                );
+                                const initialUrls = [...entryUrls, ...direct.map(([url]) => url)];
+                                return [...direct, ...walkStaticGraph(staticGraph, initialUrls, new Set(initialUrls))];
+                            };
+                            const answered = yield* Effect.suspend(() => {
+                                const outcome = handle({ ...source, ...task }, edges);
+                                return Effect.isEffect(outcome) ? outcome : Effect.promise(() => Promise.resolve(outcome));
+                            }).pipe(
+                                Effect.ensuring(
+                                    Effect.sync(() => {
+                                        recording.root = Option.none();
+                                    }),
+                                ),
+                            );
+                            return { value: Struct.omit(answered, ['loaded']), loaded: Array.dedupe([...(answered.loaded ?? []), ...Array.getSomes(edges().map(([url]) => Option.liftThrowable(fileURLToPath)(url)))]) };
+                        }).pipe(
+                            Effect.scoped,
+                            Effect.mapError(failed),
+                            Effect.catchDefect((defect) => Effect.fail(failed(defect))),
+                        );
+                    },
+                }),
+            ),
+            Layer.provide(RpcServer.layerProtocolWorkerRunner),
+            Layer.provide(Layer.unwrap(Effect.promise(() => import('@effect/platform-node/NodeWorkerRunner')).pipe(Effect.map(Struct.get('layer'))))),
+            Layer.launch,
+        ),
+    );
+}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

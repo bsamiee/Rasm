@@ -1,7 +1,8 @@
 import { constants, cp } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { platform } from 'node:process';
-import { Array, Effect, FileSystem, Option, Record, Result } from 'effect';
+import { Array, Effect, FileSystem, Option, Record, Result, Schema } from 'effect';
+import { evaluate } from '#/worker';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -9,6 +10,10 @@ const PLATFORM_SWAPS: Record.ReadonlyRecord<string, { readonly library: string; 
     darwin: { library: 'libSystem.B.dylib', symbol: 'renameatx_np', atCwd: -2, flag: 2 },
     linux: { library: 'libc.so.6', symbol: 'renameat2', atCwd: -100, flag: 2 },
 };
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const Refused = Schema.Struct({ refused: Schema.Array(Schema.Tuple([Schema.String, Schema.String])) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -21,25 +26,20 @@ const install = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
             const at = join(yield* fs.makeTempDirectoryScoped({ directory: dirname(to), prefix: `.${basename(to)}-` }), basename(to));
             yield* Effect.promise(() => cp(from, at, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true, mode: constants.COPYFILE_FICLONE }));
             yield* prepare(at);
-            return { from: at, to, replaced: yield* fs.exists(to) };
+            return { pair: [at, to] as const, replaced: yield* fs.exists(to) };
         }),
         { concurrency: 'unbounded' },
     );
-    const [existing, fresh] = Array.partition(staged, (item) => (item.replaced ? Result.succeed(item) : Result.fail(item)));
-    const refused = yield* Record.get(PLATFORM_SWAPS, platform).pipe(
+    const [existing, fresh] = Array.partition(staged, ({ pair, replaced }) => (replaced ? Result.succeed(pair) : Result.fail(pair)));
+    const { refused } = yield* Record.get(PLATFORM_SWAPS, platform).pipe(
         Option.filter(() => Array.isReadonlyArrayNonEmpty(existing)),
         Option.match({
-            onNone: () => Effect.succeed(existing),
-            onSome: Effect.fnUntraced(function* ({ library, symbol, atCwd, flag }) {
-                const { DynamicLibrary } = yield* Effect.promise(() => import('node:ffi'));
-                const opened = yield* Effect.acquireDisposable(Effect.sync(() => new DynamicLibrary(library)));
-                const exchange = opened.getFunction(symbol, { arguments: ['int32', 'string', 'int32', 'string', 'uint32'], return: 'int32' });
-                return yield* Effect.filter(existing, ({ from, to }) => Effect.sync(() => exchange(atCwd, from, atCwd, to, flag) !== 0));
-            }),
+            onNone: () => Effect.succeed({ refused: existing }),
+            onSome: (swap) => evaluate({ worker: import.meta.resolve('#/exchange'), reply: Refused, task: { ...swap, pairs: existing } }),
         }),
     );
-    yield* Effect.forEach(refused, ({ from, to }) => fs.rename(to, `${from}.replaced`), { discard: true });
-    yield* Effect.forEach([...refused, ...fresh], ({ from, to }) => fs.rename(from, to), { discard: true });
+    yield* Effect.forEach(refused, ([from, to]) => fs.rename(to, `${from}.replaced`), { discard: true });
+    yield* Effect.forEach([...refused, ...fresh], ([from, to]) => fs.rename(from, to), { discard: true });
 }, Effect.scoped);
 
 // --- [EXPORTS] -------------------------------------------------------------------------

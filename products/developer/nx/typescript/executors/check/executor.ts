@@ -37,17 +37,19 @@ class CheckOptions extends Schema.Opaque<CheckOptions>()(
     }),
 ) {}
 
-const BatchResults = Schema.Array(
-    Schema.Struct({
-        task: Schema.String,
-        result: Schema.Struct({
-            success: Schema.Boolean,
-            terminalOutput: Schema.String,
-            startTime: Schema.Finite,
-            endTime: Schema.Finite,
+const BatchResults = Schema.Struct({
+    results: Schema.Array(
+        Schema.Struct({
+            task: Schema.String,
+            result: Schema.Struct({
+                success: Schema.Boolean,
+                terminalOutput: Schema.String,
+                startTime: Schema.Finite,
+                endTime: Schema.Finite,
+            }),
         }),
-    }),
-);
+    ),
+});
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -82,28 +84,26 @@ const checkTypescript = executor.batch(CheckOptions, (tasks, context) =>
                     { concurrency: availableParallelism() },
                 ),
                 Effect.when(
-                    evaluate
-                        .once(
-                            new URL(import.meta.resolve('#/executors/check/worker')),
-                            {
-                                taskGraph: {
-                                    roots: linted.map(Struct.get('id')),
-                                    tasks: Record.fromIterableWith(linted, ({ id, project }) => [id, { id, target: { project: project.name, target: context.targetName ?? 'check' }, projectRoot: project.data.root, overrides: {}, outputs: [], parallelism: true, cache: true }]),
-                                    dependencies: Record.fromIterableWith(linted, ({ id }) => [id, []]),
-                                    continuousDependencies: Record.fromIterableWith(linted, ({ id }) => [id, []]),
-                                },
-                                inputs: Record.fromIterableWith(linted, ({ id, options }) => [id, { ...options.oxlint, ...(options.__unparsed__.length > 0 && { __unparsed__: [...options.__unparsed__] }) }]),
-                                context,
+                    evaluate({
+                        worker: import.meta.resolve('#/executors/check/worker'),
+                        reply: BatchResults,
+                        task: {
+                            taskGraph: {
+                                roots: linted.map(Struct.get('id')),
+                                tasks: Record.fromIterableWith(linted, ({ id, project }) => [id, { id, target: { project: project.name, target: context.targetName ?? 'check' }, projectRoot: project.data.root, overrides: {}, outputs: [], parallelism: true, cache: true }]),
+                                dependencies: Record.fromIterableWith(linted, ({ id }) => [id, []]),
+                                continuousDependencies: Record.fromIterableWith(linted, ({ id }) => [id, []]),
                             },
-                            '@nx/oxlint worker execution failed',
-                        )
-                        .pipe(Effect.flatMap(Schema.decodeUnknownEffect(BatchResults))),
+                            inputs: Record.fromIterableWith(linted, ({ id, options }) => [id, { ...options.oxlint, ...(options.__unparsed__.length > 0 && { __unparsed__: [...options.__unparsed__] }) }]),
+                            context,
+                        },
+                    }),
                     Effect.succeed(Array.isReadonlyArrayNonEmpty(linted)),
                 ),
             ],
             { concurrency: 'unbounded' },
         );
-        const lint = new Map(Option.getOrElse(batches, Array.empty).map(({ task, result }) => [task, result]));
+        const lint = new Map(Option.match(batches, { onNone: Array.empty, onSome: Struct.get('results') }).map(({ task, result }) => [task, result]));
         return Array.zipWith(tasks, checked, ({ id }, { outcomes, startTime, endTime }) => {
             const result = Array.fromNullishOr(lint.get(id));
             return {

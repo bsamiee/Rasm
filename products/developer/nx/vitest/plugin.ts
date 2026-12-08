@@ -50,7 +50,7 @@ const plugin = createPlugin({
         return !isVitestFile && configFiles.some((other) => posix.dirname(other) === folder && posix.parse(other).name === 'vitest.config')
             ? { sources: [siblingVitest] }
             : Effect.gen(function* () {
-                  const evaluated = yield* evaluate({ worker: import.meta.resolve('#/worker'), reply: Reply, workspaceRoot, file, task: { pluginName } });
+                  const evaluated = yield* evaluate({ worker: import.meta.resolve('#/worker'), reply: Reply, source: { workspaceRoot, file }, task: { pluginName } });
                   const baseSources = [...evaluated.loaded.map(escapeGlob), ...(isVitestFile ? [] : [siblingVitest])];
                   return yield* Option.match(evaluated.suite, {
                       onNone: () =>

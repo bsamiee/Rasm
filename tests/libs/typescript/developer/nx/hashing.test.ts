@@ -7,7 +7,7 @@ import { DependencyType, parseJson, type TargetConfiguration } from '@nx/devkit'
 import manifest from '@rasm/nx/package.json' with { type: 'json' };
 import { createPlugin } from '@rasm/nx/plugin';
 import { it } from '@rasm/testing/nx';
-import { Cause, Effect, Formatter, MutableRef, Record, Schema, String } from 'effect';
+import { Cause, Effect, Formatter, MutableRef, Option, Record, Schema, String } from 'effect';
 import type { GraphJson } from 'nx/src/command-line/graph/graph';
 import { describe, expect, vi } from 'vitest';
 
@@ -502,19 +502,21 @@ describe('inferred projects', () => {
 
         expect(plugin.name).toBe('@rasm/test-nx');
         expect(web?.release).toStrictEqual({ version: { versionActions: '@rasm/test-nx/version-actions' } });
-        expect(Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown))(web?.metadata?.description)).toStrictEqual({
-            pluginName: '@rasm/test-nx',
-            ownExec: '@rasm/test-nx:serve',
-            nxExec: '@rasm/nx:run',
-            buildTarget: 'compile',
-            lintTarget: 'check--lint',
-            contained: [true, false, false],
-            ancestors: ['a/b', 'a', '.'],
-            projectName: 'web-app',
-            manifestPresent: true,
-            output: '.artifacts/out/web-app',
-            rootOutput: '.',
-        });
+        expect(Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))(web?.metadata?.description)).toStrictEqual(
+            Option.some({
+                pluginName: '@rasm/test-nx',
+                ownExec: '@rasm/test-nx:serve',
+                nxExec: '@rasm/nx:run',
+                buildTarget: 'compile',
+                lintTarget: 'check--lint',
+                contained: [true, false, false],
+                ancestors: ['a/b', 'a', '.'],
+                projectName: 'web-app',
+                manifestPresent: true,
+                output: '.artifacts/out/web-app',
+                rootOutput: '.',
+            }),
+        );
         expect(loose).toStrictEqual({});
     });
 
@@ -557,11 +559,13 @@ describe('inferred projects', () => {
         const after = await workspace.write({ 'package.json': '{ "name": "repo", "private": true, "workspaces": ["apps/*", "loose"] }' }).graph(plugin);
 
         expect(before.nodes['promoted-loose']).toBeUndefined();
-        expect(Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown))(after.nodes['promoted-loose']?.data.metadata?.description)).toStrictEqual({
-            rootName: 'repo',
-            projectOutput: 'dist',
-            leadingOutput: '.artifacts/out',
-            winAncestors: ['a/b', 'a', '.'],
-        });
+        expect(Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))(after.nodes['promoted-loose']?.data.metadata?.description)).toStrictEqual(
+            Option.some({
+                rootName: 'repo',
+                projectOutput: 'dist',
+                leadingOutput: '.artifacts/out',
+                winAncestors: ['a/b', 'a', '.'],
+            }),
+        );
     });
 });

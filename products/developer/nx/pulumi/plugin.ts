@@ -74,7 +74,7 @@ const inspectClosure = Effect.fnUntraced(function* ({
     readonly seedPackages: readonly string[];
     readonly task: Record.ReadonlyRecord<string, unknown>;
 }) {
-    const closure = yield* evaluate({ worker: import.meta.resolve('#/worker'), reply: ClosureReply, workspaceRoot, file: entry, task });
+    const closure = yield* evaluate({ worker: import.meta.resolve('#/worker'), reply: ClosureReply, source: { workspaceRoot, file: entry }, task });
     const found = evaluate.findPackages({ workspaceRoot, file: entry, specifiers: seedPackages, loaded: closure.loaded });
     const packages = Array.dedupe([...closure.packages, ...found.packages]);
     const config = yield* evaluate.configInputs({ workspaceRoot, root, input, loaded: closure.loaded, packages, codegen });

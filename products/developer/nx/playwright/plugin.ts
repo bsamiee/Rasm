@@ -81,7 +81,7 @@ const plugin = createPlugin({
                       Option.getOrUndefined,
                   );
                   const resolvedOutput = UndefinedOr.map(outputTemplate, (template) => resolveOutput(template, home));
-                  const resolved = yield* evaluate({ worker: import.meta.resolve('#/worker'), reply: Reply, workspaceRoot, file, task: { ...(resolvedOutput !== undefined && { outputPath: resolvedOutput }) }, fresh: true });
+                  const resolved = yield* evaluate({ worker: import.meta.resolve('#/worker'), reply: Reply, source: { workspaceRoot, file }, task: { ...(resolvedOutput !== undefined && { outputPath: resolvedOutput }) }, fresh: true });
                   const scripts = resolved.scripts.map(relativize).filter(paths.isContained);
                   const loadedWithScripts = Array.dedupe([...resolved.loaded, ...scripts]);
                   const { packages, installed } = evaluate.findPackages({ workspaceRoot, file, specifiers: ['@playwright/test', ...declaredPackages], loaded: loadedWithScripts });

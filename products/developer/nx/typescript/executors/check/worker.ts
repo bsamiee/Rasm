@@ -1,6 +1,5 @@
-import { parentPort, workerData } from 'node:worker_threads';
 import type { ExecutorContext, TaskGraph } from '@nx/devkit';
-import { Predicate, Record, Result, Schema } from 'effect';
+import { Cause, Effect, Predicate, Record, Schema } from 'effect';
 import { getExecutorInformation } from 'nx/src/command-line/run/executor-utils';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -13,8 +12,14 @@ const OxlintWorkerRequest = Schema.Struct({
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const port = parentPort ?? Result.getOrThrow(Result.fail(new Error('@nx/oxlint worker started without a parent message port')));
-const { taskGraph, inputs, context } = Result.getOrThrow(Schema.decodeUnknownResult(OxlintWorkerRequest)(workerData));
-const { batchImplementationFactory = Result.getOrThrow(Result.fail(new Error('@nx/oxlint declares no lint batchImplementation'))) } = getExecutorInformation('@nx/oxlint', 'lint', context.root, context.projectsConfigurations.projects);
-const produced = await batchImplementationFactory()(taskGraph, inputs, {}, context);
-port.postMessage(Symbol.asyncIterator in produced ? await Array.fromAsync(produced) : Record.collect(produced, (task, result) => ({ task, result })));
+const handle = Effect.fnUntraced(function* (request: unknown) {
+    const { taskGraph, inputs, context } = yield* Schema.decodeUnknownEffect(OxlintWorkerRequest)(request);
+    const { batchImplementationFactory } = getExecutorInformation('@nx/oxlint', 'lint', context.root, context.projectsConfigurations.projects);
+    const batch = yield* Effect.mapError(Effect.fromNullishOr(batchImplementationFactory), () => new Cause.NoSuchElementError('@nx/oxlint declares no lint batchImplementation'));
+    const produced = yield* Effect.promise(() => Promise.resolve(batch()(taskGraph, inputs, {}, context)));
+    return { results: Symbol.asyncIterator in produced ? yield* Effect.promise(() => Array.fromAsync(produced)) : Record.collect(produced, (task, result) => ({ task, result })) };
+});
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { handle };

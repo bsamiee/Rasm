@@ -3,7 +3,6 @@ import { dirname, parse, resolve } from 'node:path';
 import { env } from 'node:process';
 import { normalizePath } from '@nx/devkit';
 import { retryOnRequireEsmRace } from '@nx/devkit/internal';
-import { evaluate } from '@rasm/nx/worker';
 import { Array, Cause, Effect, Option, Predicate, Record, Schema, Struct } from 'effect';
 import type { configDefaults } from 'vitest/config';
 import type { resolveConfig, Vite } from 'vitest/node';
@@ -18,29 +17,23 @@ class ReporterOptions extends Schema.Opaque<ReporterOptions>()(
     }),
 ) {}
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-const bustCache = evaluate.createCacheBuster('nx-vitest-run');
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const handle = Effect.fnUntraced(function* ({ entry, workspaceRoot, pluginName }: { readonly entry: string; readonly workspaceRoot: string; readonly pluginName: string }) {
+const handle = Effect.fnUntraced(function* ({ entry, pluginName }: { readonly entry: string; readonly pluginName: string }) {
     Reflect.set(env, 'NODE_ENV', env['NODE_ENV'] ?? 'test');
     Reflect.set(env, 'TEST', 'true');
     Reflect.set(env, 'VITEST', 'true');
     const folder = dirname(entry);
-    const loader = createRequire(entry);
     const require: {
         (specifier: 'vite'): typeof Vite;
         (specifier: 'vitest/node'): { readonly resolveConfig: typeof resolveConfig };
         (specifier: 'vitest/config'): { readonly configDefaults: typeof configDefaults };
-    } = loader;
-    yield* bustCache({ workspaceRoot, cache: loader.cache });
+    } = createRequire(entry);
     return yield* Option.match(
         yield* Effect.when(
             Effect.tryPromise({
                 try: () => retryOnRequireEsmRace(() => require('vite').resolveConfig({ configFile: entry, configLoader: 'native', root: folder, logLevel: 'silent' }, 'serve', 'test')),
-                catch: (cause) => new Cause.UnknownError(cause, `${entry} could not be resolved with vite`),
+                catch: (cause) => new Cause.UnknownError(cause, 'could not be resolved with vite'),
             }),
             Effect.succeed(parse(entry).name === 'vite.config'),
         ).pipe(Effect.map(Option.filter((plain) => !Reflect.has(plain, 'test')))),
@@ -70,7 +63,7 @@ const handle = Effect.fnUntraced(function* ({ entry, workspaceRoot, pluginName }
                                 },
                             ),
                         ),
-                    catch: (cause) => new Cause.UnknownError(cause, `${entry} could not be resolved with vitest`),
+                    catch: (cause) => new Cause.UnknownError(cause, 'could not be resolved with vitest'),
                 });
                 const { root, attachmentsDir, outputFile, reporters, forceRerunTriggers, projects, resolvedProjects } = resolved.test;
                 const declared = resolvedProjects.filter(({ inline, viteConfig: { configFile } }) => inline === true || configFile === undefined || normalizePath(configFile) === normalizePath(entry));
