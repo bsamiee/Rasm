@@ -1,5 +1,5 @@
 import { Catalog } from '@rasm/database/catalog';
-import { Table } from '@rasm/database/table';
+import { Table } from '@rasm/database/schema/table';
 import { Cause, Effect, Schema } from 'effect';
 import { HttpApiError } from 'effect/http-api';
 import { type SqlClient, Statement } from 'effect/sql';

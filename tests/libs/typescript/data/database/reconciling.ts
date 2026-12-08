@@ -1,9 +1,9 @@
 import { assert, layer, type Vitest } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
-import { Column } from '@rasm/database/column';
-import type { Engine } from '@rasm/database/engine';
+import type { Engine } from '@rasm/database/dialects/engine';
 import { ReconciliationError } from '@rasm/database/errors';
-import { Table } from '@rasm/database/table';
+import { Column } from '@rasm/database/schema/column';
+import { Table } from '@rasm/database/schema/table';
 import { Array, DateTime, Effect, Function, type Layer, Record, Schema, SchemaAST, Struct } from 'effect';
 import { SqlClient, type SqlError } from 'effect/sql';
 

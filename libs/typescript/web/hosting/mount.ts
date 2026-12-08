@@ -1,4 +1,4 @@
-import type { Engine } from '@rasm/database/engine';
+import type { Engine } from '@rasm/database/dialects/engine';
 import { ResponsePolicy } from '@rasm/http/policy/response';
 import { Problem } from '@rasm/http/problem';
 import type { ObjectStorage } from '@rasm/object-storage/storage';

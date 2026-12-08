@@ -1,6 +1,6 @@
 import { D1Client } from '@effect/sql-d1';
-import { Engine } from '#/engine';
-import { sqliteDialect } from '#/sqlite/dialect';
+import { Engine } from '#/dialects/engine';
+import { sqliteDialect } from '#/dialects/sqlite/dialect';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

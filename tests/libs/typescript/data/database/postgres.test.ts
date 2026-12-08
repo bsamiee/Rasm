@@ -1,8 +1,8 @@
 import { PgClient } from '@effect/sql-pg';
 import { assert } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
-import { Pg } from '@rasm/database/pg';
-import { Table } from '@rasm/database/table';
+import { Pg } from '@rasm/database/dialects/postgres/pg';
+import { Table } from '@rasm/database/schema/table';
 import { containers } from '@rasm/testing/containers';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { Array, Cause, Config, Context, Deferred, Duration, Effect, Fiber, Function, Layer, Number, Option, Predicate, Redacted, Ref, Schedule, Schema, Stream, Struct } from 'effect';

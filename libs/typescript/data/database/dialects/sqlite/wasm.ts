@@ -1,7 +1,7 @@
 import { SqliteClient } from '@effect/sql-sqlite-wasm';
 import { Effect } from 'effect';
-import { Engine } from '#/engine';
-import { sqliteDialect } from '#/sqlite/dialect';
+import { Engine } from '#/dialects/engine';
+import { sqliteDialect } from '#/dialects/sqlite/dialect';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

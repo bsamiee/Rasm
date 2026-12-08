@@ -1,8 +1,8 @@
 import { assert, type Vitest } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
-import { Column } from '@rasm/database/column';
-import type { Engine } from '@rasm/database/engine';
-import { Table } from '@rasm/database/table';
+import type { Engine } from '@rasm/database/dialects/engine';
+import { Column } from '@rasm/database/schema/column';
+import { Table } from '@rasm/database/schema/table';
 import { Array, Effect, Schema, Struct } from 'effect';
 import { SqlClient } from 'effect/sql';
 import { Store } from '#/reconciling';

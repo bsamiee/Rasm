@@ -4,11 +4,11 @@ import { Array, Context, Duration, Effect, Equal, Equivalence, Exit, Filter, For
 import { SqlClient, type SqlConnection, type SqlError, SqlSchema, type Statement } from 'effect/sql';
 import { deparseSync, loadModule, parseSync } from 'pgsql-parser';
 import type { Catalog } from '#/catalog';
-import type { Column } from '#/column';
-import { Engine } from '#/engine';
+import { Engine } from '#/dialects/engine';
 import { ReconciliationError } from '#/errors';
-import { Reconciliation } from '#/reconciliation';
-import { Table } from '#/table';
+import type { Column } from '#/schema/column';
+import { Reconciliation } from '#/schema/reconciliation';
+import { Table } from '#/schema/table';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

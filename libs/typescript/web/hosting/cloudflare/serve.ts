@@ -31,7 +31,7 @@ const serve = Function.flow(
             const assets = configured === null ? undefined : yield* decode(configured === undefined ? Schema.UndefinedOr(RuntimeBinding.assets) : RuntimeBinding.assets, configured ?? WebApp.workerAssets.binding);
             return {
                 runtime: {
-                    sqlite: (variable: string) => Effect.all([decode(RuntimeBinding.sqlite, variable), Effect.promise(() => import('@rasm/database/d1'))], { concurrency: 'unbounded' }).pipe(Effect.map(([db, { D1 }]) => D1.layer({ db }))),
+                    sqlite: (variable: string) => Effect.all([decode(RuntimeBinding.sqlite, variable), Effect.promise(() => import('@rasm/database/dialects/sqlite/d1'))], { concurrency: 'unbounded' }).pipe(Effect.map(([db, { D1 }]) => D1.layer({ db }))),
                     bucket: (variable: string) =>
                         Effect.all(
                             [

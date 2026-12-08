@@ -1,7 +1,7 @@
 import { assert, describe, it } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
-import { SqliteDo } from '@rasm/database/sqlite-do';
-import { Table } from '@rasm/database/table';
+import { SqliteDo } from '@rasm/database/dialects/sqlite/durable-object';
+import { Table } from '@rasm/database/schema/table';
 import { runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { Cause, Config, Deferred, Effect, Fiber, type Layer, Option, Schema, Stream } from 'effect';

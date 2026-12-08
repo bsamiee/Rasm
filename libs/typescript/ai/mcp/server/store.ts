@@ -1,8 +1,8 @@
 import { join } from 'node:path';
 import { Catalog } from '@rasm/database/catalog';
-import { Column } from '@rasm/database/column';
-import { SqliteNode } from '@rasm/database/sqlite-node';
-import { Table } from '@rasm/database/table';
+import { SqliteNode } from '@rasm/database/dialects/sqlite/node';
+import { Column } from '@rasm/database/schema/column';
+import { Table } from '@rasm/database/schema/table';
 import { Array, Context, Effect, Layer, Option, Record, Redacted, Ref, Schema, Stream, Struct, TxRef, TxSubscriptionRef } from 'effect';
 import { Jwk } from 'effect/jose';
 import { SqlClient } from 'effect/sql';

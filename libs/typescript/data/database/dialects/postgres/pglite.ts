@@ -3,8 +3,8 @@ import { type QueryOptions, types } from '@electric-sql/pglite';
 import { pg_trgm } from '@electric-sql/pglite/contrib/pg_trgm';
 import { unaccent } from '@electric-sql/pglite/contrib/unaccent';
 import { DateTime, Function, Match, Number, Option, Predicate, Record, Schema } from 'effect';
-import { Engine } from '#/engine';
-import { postgresDialect } from '#/postgres/dialect';
+import { Engine } from '#/dialects/engine';
+import { postgresDialect } from '#/dialects/postgres/dialect';
 
 // --- [MODELS] --------------------------------------------------------------------------
 

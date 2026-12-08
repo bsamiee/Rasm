@@ -1,8 +1,8 @@
 import { type UserInfo, userInfo } from 'node:os';
 import { basename, extname, join } from 'node:path';
 import { Catalog } from '@rasm/database/catalog';
-import { SqliteNode } from '@rasm/database/sqlite-node';
-import { Table } from '@rasm/database/table';
+import { SqliteNode } from '@rasm/database/dialects/sqlite/node';
+import { Table } from '@rasm/database/schema/table';
 import { Array, Context, Data, DateTime, Duration, Effect, Equal, Filter, Function, HashMap, HashSet, Layer, Optic, Option, Order, Predicate, RcMap, Record, Result, Schema, SchemaGetter, SchemaIssue, Stream, String, Struct, SubscriptionRef, SynchronizedRef } from 'effect';
 import { SqlClient } from 'effect/sql';
 import { Action } from '#/action';

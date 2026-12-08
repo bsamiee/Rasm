@@ -1,7 +1,7 @@
 import { assert, layer } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
-import { Pglite } from '@rasm/database/pglite';
-import { Table } from '@rasm/database/table';
+import { Pglite } from '@rasm/database/dialects/postgres/pglite';
+import { Table } from '@rasm/database/schema/table';
 import { Array, Cause, Config, Deferred, Duration, Effect, Fiber, Function, Option, Predicate, Schema, Stream, Struct } from 'effect';
 import { SqlClient, SqlError } from 'effect/sql';
 import { Store } from '#/reconciling';

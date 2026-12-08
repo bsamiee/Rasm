@@ -1,5 +1,5 @@
 import { ATTR_ERROR_TYPE, ATTR_GEN_AI_OPERATION_NAME, ATTR_GEN_AI_PROMPT_NAME, ATTR_GEN_AI_TOOL_NAME, ATTR_MCP_METHOD_NAME, ATTR_MCP_RESOURCE_URI, ERROR_TYPE_VALUE_OTHER, GEN_AI_OPERATION_NAME_VALUE_EXECUTE_TOOL, METRIC_MCP_SERVER_OPERATION_DURATION } from '@opentelemetry/semantic-conventions/incubating';
-import { Column } from '@rasm/database/column';
+import { Column } from '@rasm/database/schema/column';
 import { OriginPolicy } from '@rasm/http/policy/origin';
 import { Query } from '@rasm/search/query';
 import { OperationMetrics } from '@rasm/telemetry/metrics/operation';

@@ -1,9 +1,9 @@
 import { Array, Data, Duration, Effect, Formatter, Function, Layer, Option, Order, Record, Struct } from 'effect';
 import { SqlClient, type Statement } from 'effect/sql';
-import { Column } from '#/column';
-import { Engine } from '#/engine';
-import { Reconciliation } from '#/reconciliation';
-import type { Table } from '#/table';
+import { Engine } from '#/dialects/engine';
+import { Column } from '#/schema/column';
+import { Reconciliation } from '#/schema/reconciliation';
+import type { Table } from '#/schema/table';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

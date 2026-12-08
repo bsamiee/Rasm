@@ -2,11 +2,11 @@ import { ClickhouseClient } from '@effect/sql-clickhouse';
 import { Array, Boolean, Context, Duration, Effect, Equal, Formatter, Function, HashSet, Match, Option, Order, Predicate, Record, Result, Schema, Struct } from 'effect';
 import { SqlClient, SqlSchema, Statement } from 'effect/sql';
 import type { Catalog } from '#/catalog';
-import { Column } from '#/column';
-import { Engine } from '#/engine';
+import { Engine } from '#/dialects/engine';
 import { ReconciliationError } from '#/errors';
-import { Reconciliation } from '#/reconciliation';
-import type { Table } from '#/table';
+import { Column } from '#/schema/column';
+import { Reconciliation } from '#/schema/reconciliation';
+import type { Table } from '#/schema/table';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

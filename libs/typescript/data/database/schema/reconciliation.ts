@@ -2,9 +2,9 @@ import { Array, type Cause, Duration, Effect, Equal, Filter, Function, Graph, Ha
 import { Digest } from 'effect/crypto';
 import { SqlClient, type SqlError, SqlSchema, type Statement } from 'effect/sql';
 import type { Catalog } from '#/catalog';
-import { Column } from '#/column';
 import { ReconciliationError } from '#/errors';
-import type { Table } from '#/table';
+import { Column } from '#/schema/column';
+import type { Table } from '#/schema/table';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

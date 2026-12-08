@@ -1,8 +1,8 @@
 import { assert, layer } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
-import { Engine } from '@rasm/database/engine';
-import { Libsql } from '@rasm/database/libsql';
-import { Table } from '@rasm/database/table';
+import { Engine } from '@rasm/database/dialects/engine';
+import { Libsql } from '@rasm/database/dialects/sqlite/libsql';
+import { Table } from '@rasm/database/schema/table';
 import { Config, Effect, Function, Predicate, Schema } from 'effect';
 import { SqlClient, SqlError } from 'effect/sql';
 import { Store } from '#/reconciling';

@@ -1,8 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { assert, layer, vi } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
-import { SqliteWasm } from '@rasm/database/sqlite-wasm';
-import { Table } from '@rasm/database/table';
+import { SqliteWasm } from '@rasm/database/dialects/sqlite/wasm';
+import { Table } from '@rasm/database/schema/table';
 import { Config, Effect, Function, Layer, Predicate, Schema } from 'effect';
 import { SqlError } from 'effect/sql';
 import { Store } from '#/reconciling';

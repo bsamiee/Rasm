@@ -1,4 +1,4 @@
-import { Engine } from '@rasm/database/engine';
+import { Engine } from '@rasm/database/dialects/engine';
 import { ObjectStorage } from '@rasm/object-storage/storage';
 import { Identity } from '@rasm/web-hosting/auth/identity';
 import { Array, ByteSize, Cause, Duration, Effect, Function, Option, Record, Schema, Struct } from 'effect';

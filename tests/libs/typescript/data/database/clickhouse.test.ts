@@ -1,9 +1,9 @@
 import { ClickhouseClient } from '@effect/sql-clickhouse';
 import { assert } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
-import { Clickhouse } from '@rasm/database/clickhouse';
-import { Column } from '@rasm/database/column';
-import { Table } from '@rasm/database/table';
+import { Clickhouse } from '@rasm/database/dialects/clickhouse';
+import { Column } from '@rasm/database/schema/column';
+import { Table } from '@rasm/database/schema/table';
 import { containers } from '@rasm/testing/containers';
 import { ClickHouseContainer, type StartedClickHouseContainer } from '@testcontainers/clickhouse';
 import { Array, BigDecimal, Context, DateTime, Duration, Effect, Layer, Number, Option, Predicate, Ref, Schema, Stream, Struct } from 'effect';

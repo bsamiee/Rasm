@@ -21,7 +21,7 @@ const serve = Function.flow(
                 runtime: {
                     sqlite: (variable: string) =>
                         Effect.map(
-                            Effect.promise(() => import('@rasm/database/sqlite-node')),
+                            Effect.promise(() => import('@rasm/database/dialects/sqlite/node')),
                             ({ SqliteNode }) => SqliteNode.layerConfig(Config.all({ filename: Config.NonEmptyString(variable) })).pipe(Layer.provide(Layer.succeed(FileSystem.FileSystem, fs))),
                         ),
                     bucket: (variable: string) => Effect.all([Config.NonEmptyString(variable), Effect.promise(() => import('@rasm/object-storage/s3'))]).pipe(Effect.map(([bucket, { S3 }]) => S3.env(bucket))),

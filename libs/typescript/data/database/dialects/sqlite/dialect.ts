@@ -2,11 +2,11 @@ import { Array, Context, Effect, Equal, Filter, Formatter, Function, Graph, Hash
 import { SqlClient, SqlSchema, type Statement } from 'effect/sql';
 import { type ColumnConstraint, type ForeignKeyTableConstraint, parseStmt, type TableConstraint, tokenize, tokenName, traverse } from 'sqlite3-parser';
 import type { Catalog } from '#/catalog';
-import type { Column } from '#/column';
-import { Engine } from '#/engine';
+import { Engine } from '#/dialects/engine';
 import { ReconciliationError } from '#/errors';
-import { Reconciliation } from '#/reconciliation';
-import { Table } from '#/table';
+import type { Column } from '#/schema/column';
+import { Reconciliation } from '#/schema/reconciliation';
+import { Table } from '#/schema/table';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

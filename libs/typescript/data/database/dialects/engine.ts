@@ -2,10 +2,10 @@ import { Array, type Cause, type Config, Context, Effect, Filter, Formatter, Lay
 import { Reactivity } from 'effect/reactivity';
 import { SqlClient, type SqlConnection, type SqlError, Statement } from 'effect/sql';
 import type { Catalog } from '#/catalog';
-import type { Column } from '#/column';
 import type { ReconciliationError } from '#/errors';
-import type { Reconciliation } from '#/reconciliation';
-import type { Table } from '#/table';
+import type { Column } from '#/schema/column';
+import type { Reconciliation } from '#/schema/reconciliation';
+import type { Table } from '#/schema/table';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -60,22 +60,22 @@ class Engine extends Context.Service<
             readonly insert: (context: RowContext, body: string, rows: readonly Record.ReadonlyRecord<string, unknown>[]) => Effect.Effect<readonly SqlConnection.Row[], SqlError.SqlError>;
         };
     }
->()('@rasm/database/engine') {
+>()('@rasm/database/dialects/engine') {
     // --- [CAPABILITIES]
 
     static readonly #capability =
         <Shape>() =>
         <const Key extends string>(key: Key) =>
             Context.Service<Key, Shape>(key);
-    static readonly Writes = Engine.#capability<Writes>()('@rasm/database/engine/Writes');
+    static readonly Writes = Engine.#capability<Writes>()('@rasm/database/dialects/engine/Writes');
     static readonly Search =
         Engine.#capability<
             (
                 context: RowContext,
                 request: { readonly searchable: Option.Option.Value<Table['search']>; readonly text: string; readonly pattern: string; readonly marks: Option.Option<{ readonly open: string; readonly close: string }>; readonly limit: number },
             ) => Effect.Effect<readonly SqlConnection.Row[], SqlError.SqlError | Schema.SchemaError | Cause.NoSuchElementError>
-        >()('@rasm/database/engine/Search');
-    static readonly Tenant = Engine.#capability<<A, E, R>(setting: string, value: Column['schema']['Encoded'], effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E | SqlError.SqlError, R>>()('@rasm/database/engine/Tenant');
+        >()('@rasm/database/dialects/engine/Search');
+    static readonly Tenant = Engine.#capability<<A, E, R>(setting: string, value: Column['schema']['Encoded'], effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E | SqlError.SqlError, R>>()('@rasm/database/dialects/engine/Tenant');
 
     // --- [CONSTRUCTORS]
 

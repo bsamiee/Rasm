@@ -1,8 +1,8 @@
 import { Array, type Cause, Context, Data, Duration, Effect, Equal, Filter, Formatter, Function, HashMap, HashSet, Option, Predicate, Record, RequestResolver, Result, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import { Reactivity } from 'effect/reactivity';
 import { SqlClient, type SqlConnection, type SqlError, SqlResolver, SqlSchema } from 'effect/sql';
-import { Column } from '#/column';
-import { Engine } from '#/engine';
+import { Engine } from '#/dialects/engine';
+import { Column } from '#/schema/column';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

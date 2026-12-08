@@ -2,7 +2,7 @@ import { pathToFileURL } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
-import { SqliteNode } from '@rasm/database/sqlite-node';
+import { SqliteNode } from '@rasm/database/dialects/sqlite/node';
 import { ApplicationFailure } from '@rasm/macos-automation/errors';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { Element } from '@rasm/macos-automation/interface/element';

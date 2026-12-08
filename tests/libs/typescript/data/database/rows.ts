@@ -1,8 +1,8 @@
 import { assert, type Vitest } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
-import { Column } from '@rasm/database/column';
-import { Engine } from '@rasm/database/engine';
-import { Table } from '@rasm/database/table';
+import { Engine } from '@rasm/database/dialects/engine';
+import { Column } from '@rasm/database/schema/column';
+import { Table } from '@rasm/database/schema/table';
 import { Array, BigDecimal, DateTime, Effect, Exit, Option, Order, Schema, Stream, Struct } from 'effect';
 import { SqlClient, SqlResolver } from 'effect/sql';
 import { Store } from '#/reconciling';
