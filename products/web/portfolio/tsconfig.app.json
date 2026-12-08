@@ -10,13 +10,16 @@
     "include": ["site", "editor", "media", "model"],
     "references": [
         {
+            "path": "../../../libs/typescript/web/ui"
+        },
+        {
             "path": "../../../libs/typescript/web/hosting/tsconfig.lib.json"
         },
         {
             "path": "../../../libs/typescript/observability/telemetry"
         },
         {
-            "path": "../../../libs/typescript/web/ui"
+            "path": "../../../libs/typescript/documents/pdf"
         },
         {
             "path": "../../../libs/typescript/data/object-storage/tsconfig.lib.json"
@@ -31,13 +34,13 @@
             "path": "../../../libs/typescript/developer/vite"
         },
         {
+            "path": "../../../tests/support/typescript"
+        },
+        {
             "path": "../../../libs/typescript/graphics/iconography"
         },
         {
             "path": "../../../libs/typescript/graphics/color"
-        },
-        {
-            "path": "../../../tests/support/typescript"
         }
     ],
     "nx": {

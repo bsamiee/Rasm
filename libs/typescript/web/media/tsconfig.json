@@ -2,8 +2,12 @@
     "extends": "../../../../tsconfig.base.json",
     "compilerOptions": {
         "lib": ["esnext", "dom"],
-        "types": ["node", "vite/client"]
+        "types": ["node"]
     },
     "include": ["**/*.ts"],
-    "references": []
+    "references": [
+        {
+            "path": "../../documents/pdf"
+        }
+    ]
 }

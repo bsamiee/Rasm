@@ -1,4 +1,5 @@
-import { Pdf } from '@rasm/media/pdf';
+import { PdfError } from '@rasm/pdf/errors';
+import { Pdf } from '@rasm/pdf/viewer';
 import { Icon } from '@rasm/web-ui/icon';
 import { Effect, Match, Record, Result, Schema, Stream, String } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
@@ -23,7 +24,7 @@ const ViewerEvent = Schema.TaggedUnion({
     ViewChanged: { snapshot: Pdf.Snapshot },
     FindUpdated: { matchesCount: Pdf.MatchesCount },
     PageFailed: {},
-    Failed: { reason: Schema.Literals(['Protected', 'Missing', 'Unreadable', 'Unsupported', 'Unavailable']), message: Schema.String },
+    Failed: { reason: PdfError.fields.reason, message: Schema.String },
 });
 
 const PdfSheetProps = Schema.Struct({ asset: PdfAsset, page: Sheet, expanded: Schema.Boolean });
@@ -31,7 +32,7 @@ const PdfSheetProps = Schema.Struct({ asset: PdfAsset, page: Sheet, expanded: Sc
 class PdfSheetModel extends Schema.Opaque<PdfSheetModel>()(
     Schema.Struct({
         status: Schema.Literals(['loading', 'ready', 'failed']),
-        reason: Schema.NullOr(Schema.Literals(['Protected', 'Missing', 'Unreadable', 'Unsupported', 'Unavailable', 'Render'])),
+        reason: Schema.NullOr(Schema.Union([PdfError.fields.reason, Schema.TaggedStruct('Render', {})])),
         errorMessage: Schema.String,
         attempt: Schema.Int,
         pageLabels: Schema.Array(Schema.String),
@@ -78,15 +79,12 @@ const MountPdf = Mount.makeStream('PdfSheet', { args: { url: Schema.String, page
                           gestures: false,
                       }),
             });
-            let lastActionSeq = initialArgs.actionSeq;
             yield* changes.pipe(
-                Stream.runForEach((next) => {
-                    if (next.actionSeq > lastActionSeq && next.action !== null) {
-                        lastActionSeq = next.actionSeq;
-                        return handle.dispatch(next.action);
-                    }
-                    return Effect.void;
-                }),
+                Stream.mapAccum(
+                    () => initialArgs.actionSeq,
+                    (seen, next) => (next.actionSeq > seen && next.action !== null ? [next.actionSeq, [next.action]] : [seen, []]),
+                ),
+                Stream.runForEach(handle.dispatch),
                 Effect.forkScoped,
             );
             return handle.events.pipe(
@@ -96,26 +94,13 @@ const MountPdf = Mount.makeStream('PdfSheet', { args: { url: Schema.String, page
                         ViewChanged: ({ snapshot }) => Result.succeed<typeof ViewerEvent.Type>({ _tag: 'ViewChanged', snapshot }),
                         FindUpdated: ({ matchesCount }) => Result.succeed<typeof ViewerEvent.Type>({ _tag: 'FindUpdated', matchesCount }),
                         PageRendered: ({ pageNumber, failed }) => (failed && pageNumber === initialArgs.page ? Result.succeed<typeof ViewerEvent.Type>({ _tag: 'PageFailed' }) : Result.failVoid),
-                        Failed: ({ reason, message }) => Result.succeed<typeof ViewerEvent.Type>({ _tag: 'Failed', reason: reason._tag, message }),
+                        Failed: ({ reason, message }) => Result.succeed<typeof ViewerEvent.Type>({ _tag: 'Failed', reason, message }),
                     }),
                 ),
             );
-        }).pipe(Effect.catchTag('MediaError', ({ reason, message }) => Effect.succeed(Stream.succeed<typeof ViewerEvent.Type>({ _tag: 'Failed', reason: reason._tag, message })))),
+        }).pipe(Effect.catchTag('PdfError', ({ reason, message }) => Effect.succeed(Stream.succeed<typeof ViewerEvent.Type>({ _tag: 'Failed', reason, message })))),
     ),
 );
-
-const failureMessage = (reason: Exclude<PdfSheetModel['reason'], null>): string =>
-    Match.value(reason).pipe(
-        Match.when('Protected', () => 'PDF is password protected'),
-        Match.when('Missing', () => 'PDF not found'),
-        Match.when('Unreadable', () => 'Browser cannot read PDF'),
-        Match.when('Unsupported', () => 'Browser cannot read PDF'),
-        Match.when('Render', () => 'Sheet failed to render'),
-        Match.when('Unavailable', () => 'PDF failed to load'),
-        Match.exhaustive,
-    );
-
-const matchStatus = (query: string, { current, total }: { readonly current: number; readonly total: number }): string => (query === '' ? 'Search text' : total === 0 ? 'No matches' : `${current} of ${total}`);
 
 const issue = (action: typeof Pdf.Action.Type) => PdfSheetMessage.IssuedAction({ action });
 
@@ -134,7 +119,7 @@ const PdfSheet = Html.component({
                 Ready: ({ pageLabels, snapshot }) => $.evolve({ status: 'ready' as const, reason: null, pageLabels, ...snapshot }),
                 ViewChanged: ({ snapshot }) => $.evolve(snapshot),
                 FindUpdated: ({ matchesCount }) => $.evolve({ matchesCount }),
-                PageFailed: () => $.evolve({ status: 'failed' as const, reason: 'Render' as const }),
+                PageFailed: () => $.evolve({ status: 'failed' as const, reason: { _tag: 'Render' as const } }),
                 Failed: ({ reason, message }) => $.evolve({ status: 'failed' as const, reason, errorMessage: message }),
             }),
         ClickedRetry: ($) => $.evolve({ status: 'loading' as const, reason: null, attempt: $.model.attempt + 1 }),
@@ -148,99 +133,118 @@ const PdfSheet = Html.component({
         const url = assetUrl(asset.id);
         const mount = MountPdf({ url, page: page.number, expanded, attempt: model.attempt, actionSeq: model.actionSeq, action: model.action }).pipe(Mount.map((event) => PdfSheetMessage.ReceivedEvent({ event })));
         if (!expanded) {
-            return h.div
-                .class('sheet-preview-host')
-                .children(
-                    model.status === 'loading' ? MediaStatus.loading(h) : undefined,
-                    model.status === 'failed' && model.reason !== null ? MediaStatus.failure(h, { asset, message: failureMessage(model.reason), onRetry: model.reason === 'Unavailable' ? PdfSheetMessage.ClickedRetry() : undefined }) : undefined,
-                    h.div.key(`preview-${asset.id}-${page.number}-${model.attempt}`).class('sheet-preview').attr('inert', '').onMount(mount).children(h.div.class('pdfViewer')),
-                );
+            return h.div.class('sheet-preview-host').children(
+                model.status === 'loading' ? MediaStatus.loading(h) : undefined,
+                model.status === 'failed' && model.reason !== null
+                    ? MediaStatus.failure(h, {
+                          asset,
+                          message: {
+                              Malformed: 'Browser cannot read PDF',
+                              Missing: 'PDF not found',
+                              Unavailable: 'PDF failed to load',
+                              PasswordRequired: 'PDF is password protected',
+                              PasswordRejected: 'PDF is password protected',
+                              Engine: 'Browser cannot read PDF',
+                              Exit: 'Browser cannot read PDF',
+                              Render: 'Sheet failed to render',
+                          }[model.reason._tag],
+                          onRetry: model.reason._tag === 'Unavailable' ? PdfSheetMessage.ClickedRetry() : undefined,
+                      })
+                    : undefined,
+                h.div.key(`preview-${asset.id}-${page.number}-${model.attempt}`).class('sheet-preview').attr('inert', '').onMount(mount).children(h.div.class('pdfViewer')),
+            );
         }
-        const iconBtn = (label: string, icon: IconNode, action: typeof Pdf.Action.Type, disabled = false) =>
+        const iconBtn = ({ label, icon, action, disabled = false }: { readonly label: string; readonly icon: IconNode; readonly action: typeof Pdf.Action.Type; readonly disabled?: boolean }) =>
             Button(h, { props: { disabled }, onPress: issue(action) })
                 .attr('aria-label', label)
                 .children(Icon(h, icon, { size: 16 }));
+        const failure = model.status === 'failed' ? h.p.attr('role', 'alert').children(model.errorMessage) : undefined;
         const controls =
-            model.status === 'loading'
-                ? undefined
-                : model.status === 'failed'
-                  ? h.p.attr('role', 'alert').children(model.errorMessage)
-                  : h.div.class('viewer-controls').children(
-                        Toolbar(h, {
-                            key: 'zoom-toolbar',
-                            props: { items: [{ value: 'zoom-out' }, { value: 'page-fit' }, { value: 'page-width' }, { value: 'zoom-in' }] },
-                            view: (tb) =>
-                                tb
-                                    .root(h.div)
-                                    .attr('aria-label', 'Zoom')
-                                    .children(
-                                        Button(h, { element: tb.button({ element: h.button.key('zoom-out'), value: 'zoom-out' }), onPress: issue({ _tag: 'StepScale', delta: -1 }) })
-                                            .attr('aria-label', 'Zoom out')
-                                            .children(Icon(h, Minus, { size: 16 })),
-                                        ...Record.collect(FIT_SCALES, (scale, label) => Toggle(h, { element: tb.button({ element: h.button.key(scale), value: scale }), props: { pressed: model.currentScaleValue === scale }, onToggle: () => issue({ _tag: 'SetScale', value: scale }) }).children(label)),
-                                        Button(h, { element: tb.button({ element: h.button.key('zoom-in'), value: 'zoom-in' }), onPress: issue({ _tag: 'StepScale', delta: 1 }) })
-                                            .attr('aria-label', 'Zoom in')
-                                            .children(Icon(h, Plus, { size: 16 })),
-                                    ),
-                        }),
-                        h.a.attrs({ href: `${url}#page=${model.currentPageNumber}`, rel: 'noreferrer', target: '_blank' }).children('Original', Icon(h, ArrowUpRight, { size: 16 })),
-                        h.div.attrs({ role: 'group', 'aria-label': 'Pages' }).children(
-                            iconBtn('Previous page', ChevronLeft, { _tag: 'StepPage', delta: -1 }, model.currentPageNumber <= 1),
-                            h.select
-                                .attr('aria-label', 'Page')
-                                .value(`${model.currentPageNumber}`)
-                                .on('change', ({ value }) => issue({ _tag: 'GoToPage', page: Number(value) }))
-                                .children(
-                                    model.pageLabels.map((label, index) =>
-                                        h.option
-                                            .key(`${index + 1}`)
-                                            .attr('value', `${index + 1}`)
-                                            .children(label),
-                                    ),
-                                ),
-                            iconBtn('Next page', ChevronRight, { _tag: 'StepPage', delta: 1 }, model.currentPageNumber >= model.pageLabels.length),
-                        ),
-                        h.details(
-                            h.summary('Tools'),
-                            Toolbar(h, {
-                                key: 'view-options-toolbar',
-                                props: { items: [{ value: 'pan' }, { value: 'rotate' }] },
-                                view: (tb) =>
-                                    tb
-                                        .root(h.div)
-                                        .attr('aria-label', 'View options')
-                                        .children(
-                                            Toggle(h, { element: tb.button({ element: h.button.key('pan'), value: 'pan' }), props: { pressed: model.pan }, onToggle: ({ pressed }) => PdfSheetMessage.ToggledPan({ pan: pressed }) }).children('Pan'),
-                                            Button(h, { element: tb.button({ element: h.button.key('rotate'), value: 'rotate' }), onPress: issue({ _tag: 'Rotate' }) }).children(Icon(h, RotateCw, { size: 16 }), 'Rotate view'),
-                                        ),
-                            }),
-                            h.p('Select text to copy. Drag with Pan on or press arrow keys on focused page to move'),
-                        ),
-                        h.details
-                            .open(model.findOpen)
-                            .on('toggle', ({ open }) => PdfSheetMessage.ToggledFind({ open }))
-                            .children(
-                                h.summary('Find'),
-                                h.div(
-                                    Field(h, {
-                                        key: 'pdf-find-field',
-                                        props: { filled: String.isNonEmpty(model.query) },
-                                        view: (field) =>
-                                            field.root(h.div).children(
-                                                field.label(h.label).children('Find in document'),
-                                                Input(h, { element: field.control(h.input), props: { value: model.query }, onUpdate: ({ value }) => PdfSheetMessage.UpdatedQuery({ query: value }) })
-                                                    .attr('type', 'search')
-                                                    .on('keydown', ({ key, shift }) => (key === 'Enter' ? issue({ _tag: 'Find', query: model.query, kind: 'again', findPrevious: shift }) : undefined), { preventDefault: true }),
-                                            ),
-                                    }),
-                                    Button(h, { props: { disabled: model.query === '' }, onPress: PdfSheetMessage.UpdatedQuery({ query: '' }) }).children('Clear'),
-                                    iconBtn('Previous match', ChevronLeft, { _tag: 'Find', query: model.query, kind: 'again', findPrevious: true }, model.matchesCount.total === 0),
-                                    iconBtn('Next match', ChevronRight, { _tag: 'Find', query: model.query, kind: 'again' }, model.matchesCount.total === 0),
-                                    h.output(matchStatus(model.query, model.matchesCount)),
-                                ),
-                            ),
-                    );
+            model.status === 'ready'
+                ? h.div.class('viewer-controls').children(
+                      Toolbar(h, {
+                          key: 'zoom-toolbar',
+                          props: { items: [{ value: 'zoom-out' }, { value: 'page-fit' }, { value: 'page-width' }, { value: 'zoom-in' }] },
+                          view: (tb) =>
+                              tb
+                                  .root(h.div)
+                                  .attr('aria-label', 'Zoom')
+                                  .children(
+                                      Button(h, { element: tb.button({ element: h.button.key('zoom-out'), value: 'zoom-out' }), onPress: issue({ _tag: 'StepScale', delta: -1 }) })
+                                          .attr('aria-label', 'Zoom out')
+                                          .children(Icon(h, Minus, { size: 16 })),
+                                      ...Record.collect(FIT_SCALES, (scale, label) => Toggle(h, { element: tb.button({ element: h.button.key(scale), value: scale }), props: { pressed: model.currentScaleValue === scale }, onToggle: () => issue({ _tag: 'SetScale', value: scale }) }).children(label)),
+                                      Button(h, { element: tb.button({ element: h.button.key('zoom-in'), value: 'zoom-in' }), onPress: issue({ _tag: 'StepScale', delta: 1 }) })
+                                          .attr('aria-label', 'Zoom in')
+                                          .children(Icon(h, Plus, { size: 16 })),
+                                  ),
+                      }),
+                      h.a.attrs({ href: `${url}#page=${model.currentPageNumber}`, rel: 'noreferrer', target: '_blank' }).children('Original', Icon(h, ArrowUpRight, { size: 16 })),
+                      h.div.attrs({ role: 'group', 'aria-label': 'Pages' }).children(
+                          iconBtn({ label: 'Previous page', icon: ChevronLeft, action: { _tag: 'StepPage', delta: -1 }, disabled: model.currentPageNumber <= 1 }),
+                          h.select
+                              .attr('aria-label', 'Page')
+                              .value(`${model.currentPageNumber}`)
+                              .on('change', ({ value }) => issue({ _tag: 'GoToPage', page: Number(value) }))
+                              .children(
+                                  model.pageLabels.map((label, index) =>
+                                      h.option
+                                          .key(`${index + 1}`)
+                                          .attr('value', `${index + 1}`)
+                                          .children(label),
+                                  ),
+                              ),
+                          iconBtn({ label: 'Next page', icon: ChevronRight, action: { _tag: 'StepPage', delta: 1 }, disabled: model.currentPageNumber >= model.pageLabels.length }),
+                      ),
+                      h.details(
+                          h.summary('Tools'),
+                          Toolbar(h, {
+                              key: 'view-options-toolbar',
+                              props: { items: [{ value: 'pan' }, { value: 'rotate' }] },
+                              view: (tb) =>
+                                  tb
+                                      .root(h.div)
+                                      .attr('aria-label', 'View options')
+                                      .children(
+                                          Toggle(h, { element: tb.button({ element: h.button.key('pan'), value: 'pan' }), props: { pressed: model.pan }, onToggle: ({ pressed }) => PdfSheetMessage.ToggledPan({ pan: pressed }) }).children('Pan'),
+                                          Button(h, { element: tb.button({ element: h.button.key('rotate'), value: 'rotate' }), onPress: issue({ _tag: 'Rotate' }) }).children(Icon(h, RotateCw, { size: 16 }), 'Rotate view'),
+                                      ),
+                          }),
+                          h.p('Select text to copy. Drag with Pan on or press arrow keys on focused page to move'),
+                      ),
+                      h.details
+                          .open(model.findOpen)
+                          .on('toggle', ({ open }) => PdfSheetMessage.ToggledFind({ open }))
+                          .children(
+                              h.summary('Find'),
+                              h.div(
+                                  Field(h, {
+                                      key: 'pdf-find-field',
+                                      props: { filled: String.isNonEmpty(model.query) },
+                                      view: (field) =>
+                                          field.root(h.div).children(
+                                              field.label(h.label).children('Find in document'),
+                                              Input(h, { element: field.control(h.input), props: { value: model.query }, onUpdate: ({ value }) => PdfSheetMessage.UpdatedQuery({ query: value }) })
+                                                  .attr('type', 'search')
+                                                  .on('keydown', ({ key, shift }) => (key === 'Enter' ? issue({ _tag: 'Find', query: model.query, kind: 'again', findPrevious: shift }) : undefined), { preventDefault: true }),
+                                          ),
+                                  }),
+                                  Button(h, { props: { disabled: model.query === '' }, onPress: PdfSheetMessage.UpdatedQuery({ query: '' }) }).children('Clear'),
+                                  iconBtn({ label: 'Previous match', icon: ChevronLeft, action: { _tag: 'Find', query: model.query, kind: 'again', findPrevious: true }, disabled: model.matchesCount.total === 0 }),
+                                  iconBtn({ label: 'Next match', icon: ChevronRight, action: { _tag: 'Find', query: model.query, kind: 'again' }, disabled: model.matchesCount.total === 0 }),
+                                  h.output(
+                                      Match.value({ query: model.query, ...model.matchesCount }).pipe(
+                                          Match.when({ query: '' }, () => 'Search text'),
+                                          Match.when({ total: 0 }, () => 'No matches'),
+                                          Match.orElse(({ current, total }) => `${current} of ${total}`),
+                                      ),
+                                  ),
+                              ),
+                          ),
+                  )
+                : undefined;
         return h.div.class('pdf-sheet').children(
+            failure,
             controls,
             h.div
                 .class('viewer-stage', 'sheet-scroller')

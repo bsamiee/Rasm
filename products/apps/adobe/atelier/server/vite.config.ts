@@ -1,9 +1,12 @@
-import { copyFile, glob, readFile } from 'node:fs/promises';
+import { copyFile } from 'node:fs/promises';
 import { findPackageJSON } from 'node:module';
 import { dirname, join, relative } from 'node:path';
 import process from 'node:process';
+import { layer } from '@effect/platform-node/NodeServices';
 import { checks } from '@rasm/vite/checks';
+import { emitFiles } from '@rasm/vite/emit-files';
 import { singleExecutable } from '@rasm/vite/single-executable';
+import { Effect } from 'effect';
 import Macros from 'unplugin-macros/vite';
 import { defineConfig, normalizePath, type Plugin, type Rolldown, withFilter } from 'vite';
 
@@ -23,8 +26,6 @@ const compilerLibDir = (): string => {
     const specifier = `@typescript/typescript-${process.platform}-${process.arch}`;
     return join(requirePackageDir(findPackageJSON(specifier, import.meta.resolve('@typescript/native/package.json')), specifier), 'lib');
 };
-const listFiles = (cwd: string, pattern: string): Promise<string[]> => Array.fromAsync(glob(pattern, { cwd }), (file) => join(cwd, file)).then((files) => files.toSorted());
-const readAsset = ([fileName, originalFileName]: readonly [string, string]) => readFile(originalFileName).then((source) => ({ type: 'asset' as const, fileName, originalFileName, source }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -35,20 +36,17 @@ const declarations: Plugin = {
     apply: 'build',
     sharedDuringBuild: true,
     buildStart(this: Rolldown.PluginContext): Promise<void> {
-        const root = compilerLibDir();
-        const vendorDirs = [
-            requirePackageDir(findPackageJSON('@types/photoshop', import.meta.url), '@types/photoshop'),
-            requirePackageDir(findPackageJSON('@adobe/premierepro', import.meta.url), '@adobe/premierepro'),
-            requirePackageDir(findPackageJSON('@adobe/cc-ext-uxp-types', import.meta.url), '@adobe/cc-ext-uxp-types'),
-            requirePackageDir(findPackageJSON('indesign-uxp-types', import.meta.url), 'indesign-uxp-types'),
-        ];
-        return Promise.all([Promise.all(vendorDirs.map((dir) => listFiles(dir, '**/{*.d.ts,package.json}'))), listFiles(root, '**/*.d.ts')])
-            .then(([declared, libraries]) => Promise.all([...declared.flat().map((file) => [normalizePath(relative(directory, file)), file] as const), ...libraries.map((file) => [normalizePath(join('typescript', relative(root, file))), file] as const)].map(readAsset)))
-            .then((assets) =>
-                assets.forEach((asset) => {
-                    this.emitFile(asset);
+        return Effect.forEach(
+            [
+                ...['@types/photoshop', '@adobe/premierepro', '@adobe/cc-ext-uxp-types', 'indesign-uxp-types'].map((specifier) => {
+                    const root = requirePackageDir(findPackageJSON(specifier, import.meta.url), specifier);
+                    return { root, include: ['**/*.d.ts', '**/package.json'], dest: normalizePath(relative(directory, root)) };
                 }),
-            );
+                { root: compilerLibDir(), include: ['**/*.d.ts'], dest: 'typescript' },
+            ],
+            (options) => emitFiles(this, options),
+            { concurrency: 'unbounded', discard: true },
+        ).pipe(Effect.provide(layer), Effect.runPromise);
     },
     writeBundle: ({ dir = directory }) => copyFile(join(compilerLibDir(), 'tsc.original'), join(dir, 'tsc')),
 };

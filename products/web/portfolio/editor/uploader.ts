@@ -1,5 +1,6 @@
 import { MediaError } from '@rasm/media/errors';
 import { uploadObject } from '@rasm/object-storage/upload';
+import { PdfError } from '@rasm/pdf/errors';
 import { Array, Effect, Layer, Match, Schema, Stream, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { FetchHttpClient } from 'effect/http';
@@ -76,12 +77,11 @@ const UploadFile = Command.make('Editor.UploadFile', { args: Struct.pick(EditorS
                           message: Match.valueTags(error, {
                               MediaError: ({ reason }) =>
                                   ({
-                                      Protected: 'PDF is password protected. Remove it and add unlocked export',
                                       Unsupported: 'Browser cannot encode image. Add it in another browser',
                                       Unreadable: unreadableMessage(file.type),
-                                      Missing: unreadableMessage(file.type),
                                       Unavailable: 'Browser cannot read file. Retry or add it again',
                                   })[reason._tag],
+                              PdfError: ({ reason }) => (PdfError.fields.reason.isAnyOf(['PasswordRequired', 'PasswordRejected'])(reason) ? 'PDF is password protected. Remove it and add unlocked export' : unreadableMessage(file.type)),
                               SchemaError: ({ message }) => `${message}. Remove it and add new export`,
                               UploadRefused: ({ message }) => message,
                               HttpClientError: () => 'Upload could not reach storage. Retry',

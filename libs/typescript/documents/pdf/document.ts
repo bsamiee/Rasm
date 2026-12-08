@@ -69,10 +69,14 @@ class PdfDocument extends Context.Service<PdfDocument>()('@rasm/pdf/document/Pdf
                             Effect.fnUntraced(function* (pageIndex) {
                                 const data = (yield* render(pageIndex, { dpi, colorspace: ColorSpace.DeviceCMYK })).getPixels();
                                 const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
-                                const plane = (offset: number) => Uint16Array.from({ length: data.length / 4 }, (_, pixel) => view.getUint8(pixel * 4 + offset));
                                 return {
                                     pageIndex,
-                                    channels: Record.map({ cyan: 0, magenta: 1, yellow: 2, black: 3 }, (offset) => coverage(plane(offset), 0)),
+                                    channels: Record.map({ cyan: 0, magenta: 1, yellow: 2, black: 3 }, (offset) =>
+                                        coverage(
+                                            Uint16Array.from({ length: data.length / 4 }, (_, pixel) => view.getUint8(pixel * 4 + offset)),
+                                            0,
+                                        ),
+                                    ),
                                     totalAreaCoverage: coverage(
                                         Uint16Array.from({ length: data.length / 4 }, (_, pixel) => view.getUint8(pixel * 4) + view.getUint8(pixel * 4 + 1) + view.getUint8(pixel * 4 + 2) + view.getUint8(pixel * 4 + 3)),
                                         limit * 2.55,

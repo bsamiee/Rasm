@@ -24,6 +24,7 @@ class Paper extends Schema.Class<Paper, { readonly brand: unique symbol }>('Pape
 }) {
     // --- [CONSTRUCTORS]
 
+    static readonly NonNegative = NonNegative;
     static readonly Bounds = Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite]);
 
     static readonly fromBounds = ([x0, y0, x1, y1]: PageBox): Paper => Paper.make({ x0: Number.min(x0, x1), y0: Number.min(y0, y1), x1: Number.max(x0, x1), y1: Number.max(y0, y1) });

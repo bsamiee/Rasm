@@ -5,7 +5,7 @@ import { getDocument, PasswordException, PDFDataRangeTransport, PDFWorker, Respo
 import type { DocumentInitParameters } from 'pdfjs-dist/types/src/display/api.js';
 import type { PDFViewerOptions } from 'pdfjs-dist/types/web/pdf_viewer.js';
 import { EventBus, PDFFindController, PDFLinkService, PDFViewer } from 'pdfjs-dist/web/pdf_viewer.mjs';
-import { MediaError } from '#/errors';
+import { PdfError } from '#/errors';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -31,7 +31,7 @@ const Event = Schema.TaggedUnion({
     ViewChanged: { snapshot: Snapshot },
     FindUpdated: { matchesCount: MatchesCount },
     PageRendered: { pageNumber: Schema.Int, failed: Schema.Boolean },
-    Failed: { reason: MediaError.fields.reason, message: Schema.String },
+    Failed: { reason: PdfError.fields.reason, message: Schema.String },
 });
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -58,25 +58,25 @@ const open = Effect.fn('Pdf.open')(function* (source: DocumentInitParameters, su
     return yield* Effect.tryPromise({
         try: () => task.promise,
         catch: Match.type<unknown>().pipe(
-            Match.when(Match.instanceOf(PasswordException), MediaError.of({ _tag: 'Protected' }, subject)),
-            Match.when((cause: unknown) => cause instanceof ResponseException && cause.missing === true, MediaError.of({ _tag: 'Missing' }, subject)),
-            Match.when(Match.instanceOf(ResponseException), MediaError.of({ _tag: 'Unavailable' }, subject)),
-            Match.orElse(MediaError.of({ _tag: 'Unreadable' }, subject)),
+            Match.when(Match.instanceOf(PasswordException), PdfError.of({ _tag: 'PasswordRequired' }, subject)),
+            Match.when((cause: unknown) => cause instanceof ResponseException && cause.missing === true, PdfError.of({ _tag: 'Missing' }, subject)),
+            Match.when(Match.instanceOf(ResponseException), PdfError.of({ _tag: 'Unavailable' }, subject)),
+            Match.orElse(PdfError.of({ _tag: 'Malformed' }, subject)),
         ),
     });
 });
 
 const pages = Effect.fn('Pdf.pages')(function* (file: File, { concurrency }: { readonly concurrency: Types.Concurrency }) {
-    const unreadable = MediaError.of({ _tag: 'Unreadable' }, file.name);
-    const fetches = yield* FiberSet.make<void, MediaError>();
+    const malformed = PdfError.of({ _tag: 'Malformed' }, file.name);
+    const fetches = yield* FiberSet.make<void, PdfError>();
     const fetchRange = yield* FiberSet.runtime(fetches)();
     const range: PDFDataRangeTransport = Object.assign(new PDFDataRangeTransport(file.size, null), {
-        requestDataRange: (begin: number, end: number) => fetchRange(Effect.tryPromise({ try: () => file.slice(begin, end).bytes(), catch: unreadable }).pipe(Effect.flatMap((chunk) => Effect.sync(() => range.onDataRange(begin, chunk))))),
+        requestDataRange: (begin: number, end: number) => fetchRange(Effect.tryPromise({ try: () => file.slice(begin, end).bytes(), catch: PdfError.of({ _tag: 'Unavailable' }, file.name) }).pipe(Effect.flatMap((chunk) => Effect.sync(() => range.onDataRange(begin, chunk))))),
     });
     const failed = fetches.pipe(FiberSet.join, Effect.andThen(Effect.interrupt));
     const document = yield* Effect.raceFirst(open({ range, disableAutoFetch: true, disableStream: true }, file.name), failed);
     const [labels, proxies] = yield* Effect.raceFirst(
-        Effect.all([Effect.tryPromise({ try: () => document.getPageLabels(), catch: unreadable }), Effect.forEach(Array.range(1, document.numPages), (number) => Effect.tryPromise({ try: () => document.getPage(number), catch: unreadable }), { concurrency })], { concurrency: 'unbounded' }),
+        Effect.all([Effect.tryPromise({ try: () => document.getPageLabels(), catch: malformed }), Effect.forEach(Array.range(1, document.numPages), (number) => Effect.tryPromise({ try: () => document.getPage(number), catch: malformed }), { concurrency })], { concurrency: 'unbounded' }),
         failed,
     );
     return Array.map(proxies, (page, index) => ({
@@ -105,7 +105,7 @@ const mount = Effect.fn('Pdf.mount')(function* (
     const { url, initialPage, initialScale = defaultScale, scrollMode, spreadMode, disableStream, disableAutoFetch, gestures = true, pan = false, pinchDrawingDelayMs, ...viewerOptions } = options;
     const updates = yield* Effect.acquireRelease(Queue.make<typeof Event.Type, Cause.Done>(), Queue.shutdown);
     const document = yield* open({ url, disableStream, disableAutoFetch }, url);
-    const labels = yield* Effect.tryPromise({ try: () => document.getPageLabels(), catch: MediaError.of({ _tag: 'Unreadable' }, 'PDF page labels') }).pipe(Effect.orElseSucceed(() => null));
+    const labels = yield* Effect.tryPromise({ try: () => document.getPageLabels(), catch: PdfError.of({ _tag: 'Malformed' }, 'PDF page labels') }).pipe(Effect.orElseSucceed(() => null));
     const pageLabels = Array.makeBy(document.numPages, (index) =>
         Array.get(labels ?? [], index).pipe(
             Option.filter(String.isNonEmpty),
@@ -151,7 +151,7 @@ const mount = Effect.fn('Pdf.mount')(function* (
                         resizeObserver.observe(container);
                         return Option.toArray(Schema.decodeUnknownOption(Snapshot)(viewer)).map((snapshot) => Event.cases.Ready.make({ pageLabels, snapshot }));
                     },
-                    catch: MediaError.of({ _tag: 'Unsupported' }, 'PDF viewer view'),
+                    catch: PdfError.of({ _tag: 'Engine', engine: 'pdfjs' }, 'PDF viewer view'),
                 }).pipe(Result.getOrElse(({ reason, message }) => [Event.cases.Failed.make({ reason, message })])),
             ),
         { signal },

@@ -62,9 +62,6 @@ const PROFILES = {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
-const NonNegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
-
 class Rules extends Schema.Opaque<Rules>()(
     Schema.Struct({
         requireTrimOrArtBox: Schema.Boolean,
@@ -76,11 +73,11 @@ class Rules extends Schema.Opaque<Rules>()(
         forbidUnflattenedWidgets: Schema.Boolean,
         warnAnnotations: Schema.Boolean,
         warnOverprint: Schema.Boolean,
-        minBleedPoints: NonNegative,
-        minImageDpi: NonNegative,
-        minBitmapDpi: NonNegative,
-        maxSpotColors: Schema.Option(Count),
-        minHairlinePoints: NonNegative,
+        minBleedPoints: Paper.NonNegative,
+        minImageDpi: Paper.NonNegative,
+        minBitmapDpi: Paper.NonNegative,
+        maxSpotColors: Schema.Option(Schema.Natural),
+        minHairlinePoints: Paper.NonNegative,
         structural: Schema.Option(Schema.Literals(Struct.keys(STRUCTURAL))),
         pageValidation: Schema.Option(Schema.Enum(ValidationProfile)),
         kuraLevel: Schema.Option(Schema.Literals([...LEVELS, ...CHECK_ONLY_LEVELS])),
@@ -93,7 +90,7 @@ class PreflightFinding extends Schema.Opaque<PreflightFinding>()(
         severity: Schema.Literals(['error', 'warning', 'info']),
         category: Schema.Literals(['boxes', 'bleed', 'fonts', 'images', 'color', 'transparency', 'hairlines', 'conformance', 'metadata', 'structure']),
         source: PdfError.fields.reason.cases.Engine.fields.engine,
-        page: Schema.optionalKey(Count),
+        page: Schema.optionalKey(Schema.Natural),
         message: Schema.String,
         guidance: Schema.optionalKey(Schema.String),
     }),
@@ -102,7 +99,7 @@ class PreflightFinding extends Schema.Opaque<PreflightFinding>()(
 class PdfPreflight extends Schema.Class<PdfPreflight, { readonly brand: unique symbol }>('PdfPreflight')({
     profile: Schema.Literals(Struct.keys(PROFILES)),
     rules: Rules,
-    pageCount: Count,
+    pageCount: Schema.Natural,
     engines: Schema.Array(PdfError.fields.reason.cases.Engine.fields.engine),
     findings: Schema.Array(PreflightFinding),
 }) {

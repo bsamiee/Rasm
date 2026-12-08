@@ -24,6 +24,8 @@
         "./paper": "./paper.ts",
         "./preflight": "./preflight.ts",
         "./separation": "./separation.ts",
+        "./viewer": "./viewer.ts",
+        "./vite": "./vite.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -37,11 +39,14 @@
             "./paper": "./dist/paper.js",
             "./preflight": "./dist/preflight.js",
             "./separation": "./dist/separation.js",
+            "./viewer": "./dist/viewer.js",
+            "./vite": "./dist/vite.js",
             "./package.json": "./package.json"
         },
         "access": "public"
     },
     "dependencies": {
+        "@use-gesture/vanilla": "catalog:",
         "@wasm-zoo/ghostscript": "catalog:",
         "kura-pdf": "catalog:",
         "kura-pdf-wasm": "catalog:",
@@ -52,11 +57,33 @@
         "printing-services": "catalog:"
     },
     "devDependencies": {
+        "@effect/platform-node": "catalog:",
+        "@rasm/vite": "workspace:*",
         "@types/node": "catalog:",
-        "effect": "catalog:"
+        "effect": "catalog:",
+        "pdfjs-dist": "catalog:",
+        "vite": "catalog:"
     },
     "peerDependencies": {
-        "effect": "catalog:peers"
+        "@effect/platform-node": "catalog:peers",
+        "@rasm/vite": "workspace:^",
+        "effect": "catalog:peers",
+        "pdfjs-dist": "catalog:peers",
+        "vite": "catalog:peers"
+    },
+    "peerDependenciesMeta": {
+        "@effect/platform-node": {
+            "optional": true
+        },
+        "@rasm/vite": {
+            "optional": true
+        },
+        "pdfjs-dist": {
+            "optional": true
+        },
+        "vite": {
+            "optional": true
+        }
     },
     "engines": {
         "node": ">=27.0.0-0"

@@ -1,6 +1,6 @@
 import { cloudflare } from '@cloudflare/vite-plugin';
 import { DevToolsVite } from '@effect/ui-devtools/node';
-import { pdfjs } from '@rasm/media/vite';
+import { pdfjs } from '@rasm/pdf/vite';
 import { checks } from '@rasm/vite/checks';
 import { emitFiles } from '@rasm/vite/emit-files';
 import { readySignal } from '@rasm/vite/ready-signal';
