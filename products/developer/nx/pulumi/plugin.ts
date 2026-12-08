@@ -1,6 +1,7 @@
 import { join, posix } from 'node:path';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
+import { Dependencies } from '@rasm/nx/dependencies';
 import { createPlugin } from '@rasm/nx/plugin';
 import { evaluate } from '@rasm/nx/worker';
 import { Array, Cause, Effect, FileSystem, Function, Match, Option, Order, Predicate, Record, Schema, String, Struct, UndefinedOr } from 'effect';
@@ -14,20 +15,14 @@ const RUN_CONFIGURATIONS = { release: { args: '--production' }, converged: { arg
 
 class Options extends Schema.Opaque<Options>()(Schema.Struct({})) {}
 
-const ProjectTargets = Schema.Struct({
-    targets: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
-});
-
 const PackageManifest = Schema.fromJsonString(
     Schema.Struct({
         name: Schema.optionalKey(Schema.String),
         bin: Schema.optionalKey(Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.String)])),
         main: Schema.optionalKey(Schema.String),
         exports: Schema.optionalKey(Schema.Unknown),
-        dependencies: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-        devDependencies: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+        ...Dependencies.fields,
         nx: Schema.Struct({
-            ...ProjectTargets.fields,
             metadata: Schema.Struct({
                 pulumi: Schema.Struct({
                     hosts: Schema.optionalKey(Schema.Struct({ config: Schema.NonEmptyString, buildTargetName: Schema.optionalKey(Schema.NonEmptyString) })),
@@ -81,7 +76,7 @@ const inspectClosure = Effect.fnUntraced(function* ({
     return { closure: { ...closure, packages }, config, installed: found.installed };
 });
 
-const stripDependentAndExternal = (inputs: readonly NonNullable<TargetConfiguration['inputs']>[number][]) => inputs.filter((item) => !(Predicate.isObject(item) && ('dependentTasksOutputFiles' in item || 'externalDependencies' in item)));
+const stripDependents = (inputs: readonly NonNullable<TargetConfiguration['inputs']>[number][]) => inputs.filter((item) => !(Predicate.isObject(item) && 'dependentTasksOutputFiles' in item));
 
 const programCommand = ({
     cwd,
@@ -114,7 +109,7 @@ const plugin = createPlugin({
     technology: 'pulumi',
     options: Options,
     nodes: Effect.fnUntraced(function* (missed, context) {
-        const { workspaceRoot, configFiles, isProject, input, targetName, readJson, readProjectName, glob } = context;
+        const { workspaceRoot, configFiles, isProject, input, targetName, readProjectName, readDeclaredTargets, glob } = context;
         const manifests = yield* Effect.forEach(
             configFiles
                 .toSorted(Order.String)
@@ -126,7 +121,7 @@ const plugin = createPlugin({
                     Effect.flatMap(Schema.decodeEffect(PackageManifest)),
                     Effect.mapBoth({
                         onFailure: (cause) => new Cause.UnknownError(cause, `${file} does not decode`),
-                        onSuccess: ({ name, bin, main, exports, dependencies, devDependencies, nx }) => ({
+                        onSuccess: ({ name, bin, main, exports, nx, ...declared }) => ({
                             file,
                             root,
                             packageName: Option.fromUndefinedOr(name).pipe(
@@ -135,9 +130,9 @@ const plugin = createPlugin({
                             ),
                             projectName: readProjectName(root),
                             commands: Predicate.isString(bin) ? [bin] : Record.values(bin ?? {}),
-                            deps: { ...dependencies, ...devDependencies },
+                            deps: Dependencies.names(declared, ['dependencies', 'devDependencies']),
                             exportEntry: UndefinedOr.map(resolveConditionTarget(Predicate.isObject(exports) && '.' in exports ? exports['.'] : exports) ?? main, (entry) => join(workspaceRoot, root, entry)),
-                            declaredTargets: { ...nx.targets, ...Option.getOrUndefined(readJson(posix.join(root, 'project.json'), ProjectTargets))?.targets },
+                            declaredTargets: readDeclaredTargets(root),
                             pulumi: nx.metadata.pulumi,
                         }),
                     }),
@@ -147,12 +142,12 @@ const plugin = createPlugin({
         const workspacePackages = Record.fromIterableWith(manifests, ({ packageName, root, exportEntry }) => [packageName, { root: join(workspaceRoot, root), entry: exportEntry }]);
         const programs = yield* Effect.forEach(
             manifests
-                .filter(({ deps, commands }) => '@pulumi/pulumi' in deps && commands.length === 1)
+                .filter(({ deps, commands }) => deps.includes('@pulumi/pulumi') && commands.length === 1)
                 .map((manifest) => ({
                     ...manifest,
                     entry: posix.join(manifest.root, manifest.commands[0] ?? ''),
                     compilers: Array.match(
-                        ['@typescript/native', '@effect/tsgo', 'typescript'].filter((name) => name in manifest.deps),
+                        ['@typescript/native', '@effect/tsgo', 'typescript'].filter((name) => manifest.deps.includes(name)),
                         { onEmpty: () => ['typescript'], onNonEmpty: Function.identity },
                     ),
                 })),
@@ -195,7 +190,7 @@ const plugin = createPlugin({
                           const [codegenName, installName, deployName, buildName] = [context.targetName('codegen'), context.targetName('install'), context.targetName('deploy'), context.targetName('build')];
                           const hasPackages = !Record.isEmptyRecord(program.packages);
                           const hasAssets = !Record.isEmptyRecord(program.assets);
-                          const baseInputs = [context.input(program.root), ...stripDependentAndExternal(program.config.inputs), ...(program.closure.packages.length > 0 ? [{ externalDependencies: [...program.closure.packages] }] : [])];
+                          const baseInputs = [context.input(program.root), ...stripDependents(program.config.inputs)];
                           const builds = [...(program.closure.needsSelfBuild ? [buildName] : []), ...(program.closure.needsDepBuild ? [`^${buildName}`] : [])];
                           const codegenDep = program.hasCodegen ? [codegenName] : [];
                           const runTarget = (args: readonly string[], dependsOn: NonNullable<TargetConfiguration['dependsOn']>, serial: boolean) => programCommand({ cwd: program.root, program, args, dependsOn: [...codegenDep, ...dependsOn], inputs: baseInputs, serial });
@@ -266,14 +261,12 @@ const plugin = createPlugin({
                               const buildName = program.hosts?.buildTargetName ?? context.targetName('build');
                               const programProjects = [program.projectName];
                               const programInput = context.input(program.root);
-                              const allExternal = Array.dedupe([...closure.packages, ...program.closure.packages]);
-                              const sharedInputs: NonNullable<TargetConfiguration['inputs']> = Array.dedupe([
+                              const sharedInputs = context.joinInputs([
                                   context.input(root),
-                                  ...stripDependentAndExternal(config.inputs),
+                                  ...stripDependents(config.inputs),
                                   { input: programInput, projects: programProjects },
                                   { input: programInput, projects: programProjects, dependencies: true },
-                                  ...stripDependentAndExternal(program.config.inputs).filter((item) => item !== `^${programInput}`),
-                                  ...(allExternal.length > 0 ? [{ externalDependencies: allExternal }] : []),
+                                  ...stripDependents(program.config.inputs).filter((item) => item !== `^${programInput}`),
                               ]);
                               const codegenDep = program.hasCodegen ? [{ projects: programProjects, target: codegenName }] : [];
                               const runTarget = (args: readonly string[], dependsOn: NonNullable<TargetConfiguration['dependsOn']>, serial: boolean) =>

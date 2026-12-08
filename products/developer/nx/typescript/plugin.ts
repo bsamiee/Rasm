@@ -85,11 +85,6 @@ const isPublishable = (manifest: PackageManifest | undefined): boolean => manife
 
 const typedDependsOn = ({ targetName }: createPlugin<Options>): string[] => ['codegen{,--*}', '^codegen{,--*}', `${targetName('typegen')}{,--*}`, `^${targetName('typegen')}{,--*}`, `^${targetName('build')}{,--*}`];
 
-const dedupeInputs = (inputs: NonNullable<TargetConfiguration['inputs']>): NonNullable<TargetConfiguration['inputs']> => {
-    const [external, kept] = Array.partition(inputs, (entry) => (Predicate.isObject(entry) && 'externalDependencies' in entry && Array.isArray(entry.externalDependencies) ? Result.succeed(entry.externalDependencies) : Result.fail(entry)));
-    return external.length > 0 ? [...Array.dedupe(kept), { externalDependencies: Array.dedupe(external.flat()) }] : Array.dedupe(kept);
-};
-
 const tscInputs = (program: { readonly sources: readonly string[]; readonly ignored: readonly string[] }, upstreamManifest: string): NonNullable<TargetConfiguration['inputs']> => [
     ...Array.difference(program.sources, Array.fromNullishOr(getRootTsConfigFileName())).map((at) => (program.ignored.includes(at) ? { fileset: paths.fileset(at), includeIgnored: true } : paths.fileset(at))),
     upstreamManifest,
@@ -131,12 +126,12 @@ const readCloudflareTarget = (file: string, { workspaceRoot, exec, relativize }:
     );
 };
 
-const makePublintTarget = ({ executor, targetName, exec }: createPlugin<Options>, packInputs: NonNullable<TargetConfiguration['inputs']>): TargetConfiguration => ({
+const makePublintTarget = ({ executor, targetName, exec, joinInputs }: createPlugin<Options>, packInputs: NonNullable<TargetConfiguration['inputs']>): TargetConfiguration => ({
     executor: executor('check'),
     options: { publint: true },
     dependsOn: ['codegen{,--*}', `${targetName('build')}{,--*}`],
     cache: true,
-    inputs: dedupeInputs([...packInputs, { externalDependencies: ['publint'] }]),
+    inputs: joinInputs([...packInputs, { externalDependencies: ['publint'] }]),
     metadata: {
         description: 'Lints the tarball npm publish packs against its package.json, failing on a warning',
         help: { command: `${exec()} publint run --help`, example: { args: ['--level', 'warning'] } },
@@ -151,7 +146,7 @@ const plugin = createPlugin({
     versionActions: '@nx/js/src/release/version-actions',
     options: Options,
     nodes: Effect.fnUntraced(function* (missed, context) {
-        const { workspaceRoot, isProject, relativize, glob, executor, nxExecutor, targetName, resolveOutput } = context;
+        const { workspaceRoot, isProject, relativize, glob, executor, nxExecutor, targetName, resolveOutput, joinInputs } = context;
         const manager = detectPackageManager(workspaceRoot);
         const base = join(workspaceRoot, MANIFEST);
         const roots = new Set([...new Set(context.configFiles.map(posix.dirname))].filter((root) => (root === '.' ? context.configFiles.includes(MANIFEST) : isProject(root))));
@@ -422,7 +417,7 @@ const plugin = createPlugin({
                                               options: { commands: program.commands, ...(program.cleared.length > 0 && { stale: program.cleared.map((at) => posix.relative(root, at)) }), cwd: root },
                                               dependsOn: depends,
                                               cache: true,
-                                              inputs: dedupeInputs([...inputs, { externalDependencies: [...compilerDeps] }]),
+                                              inputs: joinInputs([...inputs, { externalDependencies: [...compilerDeps] }]),
                                               outputs: Array.dedupe([...program.outputs, ...program.informed]).map((at) => posix.join('{workspaceRoot}', at)),
                                               ...synced,
                                               metadata: {
@@ -449,7 +444,7 @@ const plugin = createPlugin({
                                               },
                                               dependsOn: [...depends, ...(publint === undefined ? [] : [`${targetName('build')}{,--*}`])],
                                               cache: true,
-                                              inputs: dedupeInputs([...inputs, ...(emitting ? [] : [{ externalDependencies: [...compilerDeps] }]), ...Option.toArray(linted).flatMap(Struct.get('inputs')), ...(publint === undefined ? [] : [...packInputs, { externalDependencies: ['publint'] }])]),
+                                              inputs: joinInputs([...inputs, ...(emitting ? [] : [{ externalDependencies: [...compilerDeps] }]), ...Option.toArray(linted).flatMap(Struct.get('inputs')), ...(publint === undefined ? [] : [...packInputs, { externalDependencies: ['publint'] }])]),
                                               ...(!emitting && program.informed.length > 0 && { outputs: program.informed.map((at) => paths.fileset(at)) }),
                                               ...(!emitting && synced),
                                               metadata: {
@@ -469,7 +464,7 @@ const plugin = createPlugin({
                                         executor: '@nx/oxlint:lint',
                                         options: { fix: true, ...data.options },
                                         dependsOn: depends,
-                                        inputs: dedupeInputs([...inputs, ...data.inputs]),
+                                        inputs: joinInputs([...inputs, ...data.inputs]),
                                         metadata: { description: 'Applies oxlint fixes to files of the project folder', help: data.help },
                                     } satisfies TargetConfiguration,
                                 })),
@@ -592,7 +587,7 @@ const plugin = createPlugin({
                                               },
                                               dependsOn: [...(typed ? typedDependsOn(context) : []), ...knip.pipe(Option.as({ projects: ['*', ...foreign], target: 'codegen{,--*}' }), Option.toArray)],
                                               cache: true,
-                                              inputs: dedupeInputs([
+                                              inputs: joinInputs([
                                                   ...Option.toArray(rootOxlint).flatMap(Struct.get('inputs')),
                                                   ...Option.toArray(noEmit).flatMap((program) => [...tscInputs(program, upstreamManifest), { externalDependencies: [...compilerDeps] }]),
                                                   ...Option.toArray(knip).flatMap((found) => [
@@ -647,7 +642,7 @@ const plugin = createPlugin({
                                             cwd: '.',
                                         },
                                         dependsOn: typedDependsOn(context),
-                                        inputs: dedupeInputs(data.inputs),
+                                        inputs: joinInputs(data.inputs),
                                         metadata: { description: 'Applies oxlint fixes to files outside every other TypeScript project', help: data.help },
                                     } satisfies TargetConfiguration,
                                 })),

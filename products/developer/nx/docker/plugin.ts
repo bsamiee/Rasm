@@ -2,6 +2,7 @@ import { join, posix, resolve } from 'node:path';
 import { env } from 'node:process';
 import { detectPackageManager, escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { getLockFileName, readModulePackageJson } from '@nx/devkit/internal';
+import { Dependencies } from '@rasm/nx/dependencies';
 import { paths } from '@rasm/nx/paths';
 import { createPlugin } from '@rasm/nx/plugin';
 import { Array, Effect, Match, Option, Record, Schema, String, Struct } from 'effect';
@@ -10,8 +11,7 @@ import { Array, Effect, Match, Option, Record, Schema, String, Struct } from 'ef
 
 class PackageManifest extends Schema.Opaque<PackageManifest>()(
     Schema.Struct({
-        dependencies: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-        devDependencies: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+        ...Dependencies.fields,
         nx: Schema.optionalKey(
             Schema.Struct({
                 metadata: Schema.optionalKey(
@@ -101,7 +101,7 @@ const plugin = createPlugin({
                     (at) => {
                         const root = posix.dirname(at);
                         const parsed = context.readJson(at, PackageManifest);
-                        const names = Option.match(parsed, { onNone: Array.empty, onSome: (manifest) => Record.keys({ ...manifest.dependencies, ...manifest.devDependencies }) });
+                        const names = Option.match(parsed, { onNone: Array.empty, onSome: (manifest) => Dependencies.names(manifest, ['dependencies', 'devDependencies']) });
                         const resolved = names.flatMap((name) => Option.toArray(Option.liftThrowable(readModulePackageJson)(name, [join(context.workspaceRoot, root)])));
                         const tagged = Array.intersection(context.options.clients, [...names, ...resolved.flatMap(({ packageJson }) => Record.keys(packageJson.dependencies ?? {}))]).length > 0;
                         const dockerfiles = dockerfilesByRoot[root] ?? [];

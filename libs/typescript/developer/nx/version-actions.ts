@@ -5,6 +5,7 @@ import { run } from '@rasm/process/run';
 import { Array, Cause, Effect, FileSystem, Match, Option, Predicate, type Record, Result, Schema, SemVer, Struct } from 'effect';
 import { type AfterAllProjectsVersioned, type ResolveVersionForDependency, VersionActions } from 'nx/release';
 import type { BUMP_TYPE_REASON_TEXT } from 'nx/src/command-line/release/version/release-group-processor';
+import { Dependencies } from '#/dependencies';
 import { runtime } from '#/runtime';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -40,7 +41,6 @@ interface ActionsContext<Options, A, Failure> extends SourceContext<Options> {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ALL_DEPENDENCY_COLLECTIONS: readonly DependencyCollection[] = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'];
 const DEPENDENCY_REASONS: ReadonlySet<string> = new Set<keyof typeof BUMP_TYPE_REASON_TEXT>(['DEPENDENCY_WAS_BUMPED', 'DEPENDENCY_ACROSS_GROUPS_WAS_BUMPED', 'OTHER_PROJECT_IN_FIXED_GROUP_WAS_BUMPED_DUE_TO_DEPENDENCY']);
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -55,7 +55,7 @@ const preservedDependencyCollections = (setting: boolean | readonly DependencyCo
     new Set(
         Match.value(setting).pipe(
             Match.when(false, () => []),
-            Match.whenOr(true, undefined, () => ALL_DEPENDENCY_COLLECTIONS),
+            Match.whenOr(true, undefined, () => Struct.keys(Dependencies.fields)),
             Match.orElse((collections) => collections),
         ),
     );

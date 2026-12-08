@@ -1,7 +1,8 @@
 import { basename, join, posix } from 'node:path';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
+import { Dependencies } from '@rasm/nx/dependencies';
 import { createPlugin } from '@rasm/nx/plugin';
-import { Array, Effect, FileSystem, Option, Record, Result, Schema, Struct } from 'effect';
+import { Array, Effect, FileSystem, Option, Result, Schema, Struct } from 'effect';
 import { ChromeError } from '#/errors';
 import { Listing } from '#/listing';
 import { Manifest } from '#/manifest';
@@ -10,7 +11,7 @@ import { Manifest } from '#/manifest';
 
 const Inspected = Schema.fromJsonString(Schema.Union([Manifest, Schema.Struct({ manifest_version: Schema.optionalKey(Schema.Unknown.check(Schema.makeFilter((version) => version !== 3))) })]));
 
-const PackageSummary = Schema.Struct({ name: Schema.optionalKey(Schema.NonEmptyString), ...Struct.Record(['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'], Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({})))) });
+const PackageSummary = Schema.Struct({ name: Schema.optionalKey(Schema.NonEmptyString), ...Dependencies.fields });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -63,7 +64,7 @@ const plugin = createPlugin({
                     root,
                     projectName: readProjectName(root),
                     packageName: summary.pipe(Option.flatMapNullishOr(Struct.get('name')), Option.getOrUndefined),
-                    names: Option.match(summary, { onNone: Array.empty, onSome: (manifest) => Record.values(Struct.omit(manifest, ['name'])).flatMap(Record.keys) }),
+                    names: Option.match(summary, { onNone: Array.empty, onSome: Dependencies.names }),
                 };
             });
         return (file: string) =>

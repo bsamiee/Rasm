@@ -14,8 +14,6 @@ const ROOT_GLOBS = ['{.config/mise.toml,mise.toml}', '{.config/mise.*.lock,mise.
 
 const ProjectName = Schema.Struct({ name: Schema.NonEmptyString });
 const PackageName = Schema.Union([Schema.Struct({ nx: ProjectName }), ProjectName]);
-const ProjectTargets = Schema.Struct({ targets: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)) });
-const PackageTargets = Schema.Struct({ nx: Schema.optionalKey(ProjectTargets) });
 
 class Options extends Schema.Opaque<Options>()(Schema.Struct({ cleanTargetName: Schema.optionalKey(Schema.NonEmptyString) })) {}
 
@@ -29,7 +27,7 @@ const plugin = createPlugin({
     module: import.meta.url,
     glob: '**/{package,project}.json',
     options: Options,
-    nodes: Effect.fnUntraced(function* (missed, { configFiles, glob, readJson, isProject, unregistered, executor, nxExecutor, targetName, upgrade }) {
+    nodes: Effect.fnUntraced(function* (missed, { configFiles, glob, isProject, unregistered, executor, nxExecutor, targetName, upgrade, readDeclaredTargets }) {
         const rootFile = pickPrimary(configFiles, ['package.json', 'project.json']);
         const [miseFiles = [], lockFiles = [], hkFiles = [], workflows = [], actions = []] = Option.getOrElse(yield* Effect.when(glob(ROOT_GLOBS), Effect.succeed(rootFile !== undefined && missed.includes(rootFile))), () => []);
         const mise = UndefinedOr.map(pickPrimary(miseFiles, ['.config/mise.toml', 'mise.toml']), (config) => {
@@ -53,11 +51,7 @@ const plugin = createPlugin({
         const hasActions = workflows.length > 0 || actions.length > 0;
         return (file: string) => {
             const root = posix.dirname(file);
-            const readBridged = () =>
-                Record.filter(
-                    (posix.basename(file) === 'project.json' ? Option.getOrUndefined(readJson(file, ProjectTargets))?.targets : Option.getOrUndefined(readJson(file, PackageTargets))?.nx?.targets) ?? {},
-                    (target, name): target is TargetConfiguration => name.includes('--') && Predicate.isObject(target) && (target['executor'] !== undefined || target['command'] !== undefined || target['inputs'] !== undefined),
-                );
+            const readBridged = () => Record.filter(readDeclaredTargets(root), (target, name): target is TargetConfiguration => name.includes('--') && Predicate.isObject(target) && (target['executor'] !== undefined || target['command'] !== undefined || target['inputs'] !== undefined));
             return Match.value(file).pipe(
                 Match.when(
                     (at) => at !== rootFile && !isProject(root),

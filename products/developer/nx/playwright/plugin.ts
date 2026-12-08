@@ -1,5 +1,6 @@
 import { posix } from 'node:path';
 import { escapeGlob, normalizePath, type TargetConfiguration } from '@nx/devkit';
+import { Dependencies } from '@rasm/nx/dependencies';
 import { paths } from '@rasm/nx/paths';
 import { createPlugin } from '@rasm/nx/plugin';
 import { evaluate } from '@rasm/nx/worker';
@@ -18,11 +19,6 @@ class Options extends Schema.Opaque<Options>()(
         outputPath: Schema.optionalKey(Schema.String),
     }),
 ) {}
-
-const PackageManifest = Schema.Struct({
-    dependencies: Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
-    devDependencies: Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
-});
 
 class Target extends Schema.Opaque<Target>()(Schema.Struct({ project: Schema.String, target: Schema.String })) {}
 
@@ -66,10 +62,7 @@ const plugin = createPlugin({
             return isProject(home)
                 ? Effect.gen(function* () {
                       const manifest = posix.join(home, 'package.json');
-                      const declaredPackages = Option.match(readJson(manifest, PackageManifest), {
-                          onNone: Array.empty<string>,
-                          onSome: ({ dependencies, devDependencies }) => Record.keys({ ...dependencies, ...devDependencies }),
-                      });
+                      const declaredPackages = Option.match(readJson(manifest, Dependencies), { onNone: Array.empty<string>, onSome: (held) => Dependencies.names(held, ['dependencies', 'devDependencies']) });
                       const outputTemplate = Option.fromUndefinedOr(options.outputPath).pipe(
                           Option.map((raw) => normalizePath(raw).replace(/^(?:\{workspaceRoot\}\/+|\/+)/u, '')),
                           Option.filter(String.isNonEmpty),

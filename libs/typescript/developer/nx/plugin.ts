@@ -120,9 +120,11 @@ interface PluginContext<Options> extends CreateNodesContext {
     readonly readJson: <A>(file: string, schema: Schema.Decoder<A, never>) => Option.Option<A>;
     readonly readDeclaredProjectName: (root: string) => Option.Option<string>;
     readonly readProjectName: (root: string, fallback?: string) => string;
+    readonly readDeclaredTargets: (root: string) => Record.ReadonlyRecord<string, unknown>;
     readonly resolveOutput: (template: string, root: string, projectName?: string) => string;
     readonly unregistered: (root: string, extraSources?: readonly string[]) => NodeResult;
     readonly glob: (globs: readonly string[], exclude?: readonly string[]) => Effect.Effect<readonly (readonly string[])[], Cause.UnknownError>;
+    readonly joinInputs: (inputs: NonNullable<TargetConfiguration['inputs']>) => NonNullable<TargetConfiguration['inputs']>;
     readonly platformInput: typeof PLATFORM_INPUT;
     readonly pack: (root: string, archive: { readonly name: string; readonly outputPath: string; readonly dependsOn: readonly string[]; readonly metadata: NonNullable<TargetConfiguration['metadata']> }) => TargetRow;
     readonly install: (target: { readonly dependsOn: readonly string[]; readonly metadata: NonNullable<TargetConfiguration['metadata']> }) => TargetRow;
@@ -143,6 +145,10 @@ const PLATFORM_INPUT = { runtime: 'node -p process.platform+process.arch' } as c
 class ProjectName extends Schema.Opaque<ProjectName>()(Schema.Struct({ name: Schema.NonEmptyString })) {}
 
 const PackageName = Schema.Union([Schema.Struct({ nx: ProjectName }), ProjectName]);
+
+const DeclaredTargets = Schema.Struct({ targets: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) });
+
+const PackageTargets = Schema.Struct({ nx: DeclaredTargets.pipe(Schema.withDecodingDefaultKey(Effect.succeed({ targets: {} }))) });
 
 const TargetOverrides = Schema.Record(Schema.String, Schema.NonEmptyString);
 
@@ -409,6 +415,10 @@ const createPlugin = <Options, Encoded>(
                         readJson,
                         readDeclaredProjectName,
                         readProjectName,
+                        readDeclaredTargets: (root) => {
+                            const dir = paths.normalizeRoot(root);
+                            return { ...Option.match(readJson(posix.join(dir, 'package.json'), PackageTargets), { onNone: Record.empty, onSome: ({ nx }) => nx.targets }), ...Option.match(readJson(posix.join(dir, 'project.json'), DeclaredTargets), { onNone: Record.empty, onSome: Struct.get('targets') }) };
+                        },
                         resolveOutput: (template, root, projectName) => {
                             const dir = paths.normalizeRoot(root);
                             const interpolated = interpolate(normalizePath(template).replaceAll(/^\/+|\/+$/gu, ''), { workspaceRoot: '.', projectRoot: dir, projectName: projectName ?? readProjectName(dir) });
@@ -419,6 +429,11 @@ const createPlugin = <Options, Encoded>(
                             return { sources: Array.dedupe([...PROJECT_MANIFESTS.map((name) => escapeGlob(posix.join(dir, name))), ...paths.WORKSPACE_MANIFESTS, ...extraSources]) };
                         },
                         glob: (globs, exclude) => Effect.tryPromise({ try: () => multiGlobWithWorkspaceContext(workspaceRoot, [...globs], exclude === undefined ? undefined : [...exclude]), catch: (cause) => new Cause.UnknownError(cause, `workspace glob ${globs.join(' ')}`) }),
+                        joinInputs: (inputs) => {
+                            const [external, kept] = Array.partition(inputs, (entry) => (Predicate.hasProperty(entry, 'externalDependencies') && Array.isArray(entry.externalDependencies) ? Result.succeed(entry.externalDependencies) : Result.fail(entry)));
+                            const packages = Array.dedupe(external.flat());
+                            return [...Array.dedupe(kept), ...(packages.length > 0 ? [{ externalDependencies: packages }] : [])];
+                        },
                         platformInput: PLATFORM_INPUT,
                         pack: (root, { name, outputPath, dependsOn, metadata }) => ({
                             verb: 'pack',
