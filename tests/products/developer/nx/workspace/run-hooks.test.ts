@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { join } from 'node:path';
 import type { PostTasksExecutionContext, TaskResult } from '@nx/devkit';
 import plugin from '@rasm/nx-workspace';
 import { it } from '@rasm/testing/nx';
@@ -8,7 +8,7 @@ import { describe, expect, vi } from 'vitest';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const ended = (workspaceRoot: string, rows: readonly (readonly [task: string, status: TaskResult['status'], code: number, cache: boolean])[]): PostTasksExecutionContext => ({
+const ended = (workspaceRoot: string, rows: readonly (readonly [task: string, status: TaskResult['status'], code: number, cache: boolean, projectRoot?: string])[]): PostTasksExecutionContext => ({
     id: 'run-7f3a',
     workspaceRoot,
     nxJsonConfiguration: {},
@@ -16,9 +16,9 @@ const ended = (workspaceRoot: string, rows: readonly (readonly [task: string, st
     startTime: 1000,
     endTime: 61_000,
     taskResults: Record.fromEntries(
-        rows.map(([id, status, code, cache]): readonly [string, TaskResult] => {
+        rows.map(([id, status, code, cache, projectRoot]): readonly [string, TaskResult] => {
             const [project = '', target = '', configuration] = id.split(':');
-            return [id, { status, code, task: { id, target: { project, target, ...(configuration !== undefined && { configuration }) }, overrides: {}, outputs: [], cache } }];
+            return [id, { status, code, task: { id, target: { project, target, ...(configuration !== undefined && { configuration }) }, overrides: {}, outputs: [], cache, ...(projectRoot !== undefined && { projectRoot }) } }];
         }),
     ),
 });
@@ -52,10 +52,10 @@ describe('run hooks', () => {
     });
 
     it.for([
-        { case: 'root clean -c cache succeeds', rows: [['repo:clean:cache', 'success', 0, false]] as const, reset: true },
-        { case: 'root clean without cache succeeds', rows: [['repo:clean', 'success', 0, false]] as const, reset: false },
-        { case: 'a member clean -c cache succeeds', rows: [['lib:clean:cache', 'success', 0, false]] as const, reset: false },
-        { case: 'root clean -c cache fails', rows: [['repo:clean:cache', 'failure', 1, false]] as const, reset: false },
+        { case: 'root clean -c cache succeeds', rows: [['repo:clean:cache', 'success', 0, false, '.']] as const, reset: true },
+        { case: 'root clean without cache succeeds', rows: [['repo:clean', 'success', 0, false, '.']] as const, reset: false },
+        { case: 'a member clean -c cache succeeds', rows: [['lib:clean:cache', 'success', 0, false, 'libs/lib']] as const, reset: false },
+        { case: 'root clean -c cache fails', rows: [['repo:clean:cache', 'failure', 1, false, '.']] as const, reset: false },
     ])('spawns nx reset ($reset) when $case', async ({ rows, reset }, { workspace }) => {
         workspace.install(import.meta.resolve('nx/package.json')).write({ 'package.json': '{ "name": "repo", "private": true }', 'nx.json': '{}' });
         const dataDir = join(workspace.root, '.nx', 'workspace-data');
@@ -66,25 +66,6 @@ describe('run hooks', () => {
         vi.stubEnv('GITHUB_ACTIONS', 'false');
 
         await plugin.postTasksExecution?.({}, ended(workspace.root, rows));
-
-        expect(existsSync(marker)).toBe(!reset);
-    });
-
-    it.for([
-        { case: 'root package.json sets nx.name', manifest: '{ "name": "raw", "nx": { "name": "custom-root" }, "private": true }', project: () => 'custom-root', reset: true },
-        { case: 'member name matches shadowed package.json name when nx.name overrides root', manifest: '{ "name": "raw", "nx": { "name": "custom-root" }, "private": true }', project: () => 'raw', reset: false },
-        { case: 'root package.json sets null nx beside name', manifest: '{ "name": "repo", "nx": null, "private": true }', project: () => 'repo', reset: true },
-        { case: 'root package.json omits name and falls back to workspace basename', manifest: '{ "private": true }', project: (root: string) => basename(root), reset: true },
-    ])('spawns nx reset ($reset) when $case', async ({ manifest, project, reset }, { workspace }) => {
-        workspace.install(import.meta.resolve('nx/package.json')).write({ 'package.json': manifest, 'nx.json': '{}' });
-        const dataDir = join(workspace.root, '.nx', 'workspace-data');
-        const marker = join(dataDir, 'project-graph.json');
-        mkdirSync(dataDir, { recursive: true });
-        writeFileSync(marker, '{}');
-        vi.stubEnv('NX_WORKSPACE_DATA_DIRECTORY', dataDir);
-        vi.stubEnv('GITHUB_ACTIONS', 'false');
-
-        await plugin.postTasksExecution?.({}, ended(workspace.root, [[`${project(workspace.root)}:clean:cache`, 'success', 0, false]]));
 
         expect(existsSync(marker)).toBe(!reset);
     });

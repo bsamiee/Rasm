@@ -77,26 +77,26 @@ const plugin = createPlugin({
                             const folderName = root === '.' ? basename(context.workspaceRoot) : posix.basename(root);
                             const archiveName = `${folderName}.zip`;
                             const outputPath = context.resolveOutput(context.options.outputPath, root, context.isProject(root) ? undefined : folderName);
-                            const [packTargetName, deployTargetName] = [context.targetName('pack'), context.targetName('deploy')];
+                            const [buildTargetName, packTargetName, deployTargetName] = [context.targetName('build'), context.targetName('pack'), context.targetName('deploy')];
                             const versionActionsOptions = Struct.pick(context.options, ['credential', 'publisher']);
                             const packageName = requirements.find((member) => member.root === root)?.packageName;
                             const dependents = requirements
                                 .filter((member) => member.root !== root && Array.contains(member.names, packageName))
                                 .map(Struct.get('projectName'))
                                 .toSorted();
-                            const mediaDependsOn = Array.isReadonlyArrayNonEmpty(dependents) ? [{ projects: dependents, target: 'pack' }] : [];
+                            const mediaDependsOn = Array.isReadonlyArrayNonEmpty(dependents) ? [{ projects: dependents, target: packTargetName }] : [];
                             return {
                                 projects: {
                                     [root]: {
                                         ...(!context.isProject(root) && { name: folderName }),
                                         release: { version: { versionActionsOptions } },
                                         targets: [
-                                            context.pack(root, { name: archiveName, outputPath, dependsOn: ['build'], metadata: { description: 'Writes the Chrome extension ZIP archive from build outputs or project sources' } }),
+                                            context.pack(root, { name: archiveName, outputPath, dependsOn: [buildTargetName], metadata: { description: 'Writes the Chrome extension ZIP archive from build outputs or project sources' } }),
                                             {
                                                 verb: 'attach',
                                                 target: { dependsOn: ['...', ...mediaDependsOn], inputs: [{ dependentTasksOutputFiles: '**/[!.]*' }] } satisfies TargetConfiguration,
                                             },
-                                            context.install({ dependsOn: ['build'], metadata: { description: 'Installs the unpacked Chrome extension build into the running Chrome via chrome-devtools and reloads it', help: { command: 'chrome-devtools --help', example: {} } } }),
+                                            context.install({ dependsOn: [buildTargetName], metadata: { description: 'Installs the unpacked Chrome extension build into the running Chrome via chrome-devtools and reloads it', help: { command: 'chrome-devtools --help', example: {} } } }),
                                             {
                                                 verb: 'deploy',
                                                 target: {
@@ -116,19 +116,14 @@ const plugin = createPlugin({
                                                     metadata: { description: `Prints each change ${deployTargetName} makes over the packages and images on disk without running builds` },
                                                 } satisfies TargetConfiguration,
                                             },
-                                            {
-                                                name: 'nx-release-publish',
-                                                target: {
-                                                    executor: context.executor('publish'),
-                                                    dependsOn: [packTargetName],
-                                                    inputs: [{ dependentTasksOutputFiles: '**/[!.]*.zip' }],
-                                                    options: { ...versionActionsOptions, deployTarget: deployTargetName },
-                                                    metadata: {
-                                                        description: 'Uploads the Chrome extension archive to the Chrome Web Store API and submits it for review',
-                                                        help: { command: `${context.exec()} nx run --help`, example: { options: { dryRun: true } } },
-                                                    },
-                                                } satisfies TargetConfiguration,
-                                            },
+                                            context.publish({
+                                                executor: context.executor('publish'),
+                                                dependsOn: [packTargetName],
+                                                files: ['**/[!.]*.zip'],
+                                                options: { ...versionActionsOptions, deployTarget: deployTargetName },
+                                                description: 'Uploads the Chrome extension archive to the Chrome Web Store API and submits it for review',
+                                                help: `${context.exec()} nx run --help`,
+                                            }),
                                         ],
                                     },
                                 },

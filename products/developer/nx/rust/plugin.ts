@@ -439,20 +439,15 @@ const plugin = createPlugin({
                                                             ...(packed.length > 0 ? [{ name: targetName('pack'), release: true, target: cargoTarget('package', { cwd, packages: bundle, batchGroup: name, commands: [{ args: ['package', '--no-verify', '--locked'] }] }, { cache: true, outputs: packed }) }] : []),
                                                             ...(crate.publishable
                                                                 ? [
-                                                                      {
-                                                                          name: 'nx-release-publish',
-                                                                          target: {
-                                                                              executor: nxExecutor('release-publish'),
-                                                                              options: {
-                                                                                  cwd,
-                                                                                  commands: [['cargo', 'publish', '--package', quoteShellArg(name), ...registryFlags, '--locked'].join(' ')],
-                                                                                  preview: [['cargo', 'publish', ...Record.keys(bundle).flatMap((held) => ['--package', quoteShellArg(held)]), ...registryFlags, '--dry-run', '--locked'].join(' ')],
-                                                                                  credentials: [crate.credential],
-                                                                              },
-                                                                              inputs: SOURCES,
-                                                                              metadata: { help: { command: 'cargo publish --help', example: { options: { dryRun: true } } } },
+                                                                      context.publish({
+                                                                          options: {
+                                                                              cwd,
+                                                                              commands: [['cargo', 'publish', '--package', quoteShellArg(name), ...registryFlags, '--locked'].join(' ')],
+                                                                              preview: [['cargo', 'publish', ...Record.keys(bundle).flatMap((held) => ['--package', quoteShellArg(held)]), ...registryFlags, '--dry-run', '--locked'].join(' ')],
+                                                                              credentials: [crate.credential],
                                                                           },
-                                                                      },
+                                                                          help: 'cargo publish --help',
+                                                                      }),
                                                                   ]
                                                                 : []),
                                                             ...(root === cwd ? workspaceTargets(true) : []),

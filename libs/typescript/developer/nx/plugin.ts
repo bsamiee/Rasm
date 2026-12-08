@@ -118,7 +118,9 @@ interface PluginContext<Options> extends CreateNodesContext {
     readonly platformInput: typeof PLATFORM_INPUT;
     readonly pack: (root: string, archive: { readonly name: string; readonly outputPath: string; readonly dependsOn: readonly string[]; readonly metadata: NonNullable<TargetConfiguration['metadata']> }) => TargetRow;
     readonly install: (target: { readonly dependsOn: readonly string[]; readonly metadata: NonNullable<TargetConfiguration['metadata']> }) => TargetRow;
-    readonly publish: (target: Described & { readonly dependsOn: readonly string[]; readonly files: readonly string[]; readonly options: (typeof releasePublish)['options']['Encoded'] }) => TargetRow;
+    readonly publish: (
+        target: Described & { readonly dependsOn?: readonly string[]; readonly files?: readonly string[] } & ({ readonly executor?: never; readonly options: (typeof releasePublish)['options']['Encoded'] } | { readonly executor: string; readonly options: object }),
+    ) => Extract<TargetRow, { readonly name: string }>;
     readonly upgrade: (tool: string, target: Described & { readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly options: (typeof upgrade)['options']['Encoded'] }) => TargetRow;
 }
 
@@ -295,8 +297,8 @@ const createPlugin = <Options, Encoded>(
         readonly versionActions?: string | true;
         readonly dependencies?: boolean;
         readonly hooks?: {
-            readonly preTasksExecution?: (options: Options, context: Parameters<PreTasksExecution>[1]) => MaybeAsync<void>;
-            readonly postTasksExecution?: (options: Options, context: Parameters<PostTasksExecution>[1]) => MaybeAsync<void>;
+            readonly preTasksExecution?: (options: Options, context: Parameters<PreTasksExecution>[1] & Pick<PluginContext<Options>, 'targetName'>) => MaybeAsync<void>;
+            readonly postTasksExecution?: (options: Options, context: Parameters<PostTasksExecution>[1] & Pick<PluginContext<Options>, 'targetName'>) => MaybeAsync<void>;
         };
         readonly nodes: (missed: Array.NonEmptyReadonlyArray<string>, context: PluginContext<Options>) => MaybeAsync<(file: string) => MaybeAsync<NodeResult | undefined>>;
     },
@@ -323,8 +325,12 @@ const createPlugin = <Options, Encoded>(
               }
             : undefined;
 
-    const preTasksExecution: PreTasksExecution<Encoded & TargetNames> | undefined = spec.hooks?.preTasksExecution === undefined ? undefined : (raw, context) => Effect.runPromise(settle(spec.hooks?.preTasksExecution?.(decodeOptions(raw), context)));
-    const postTasksExecution: PostTasksExecution<Encoded & TargetNames> | undefined = spec.hooks?.postTasksExecution === undefined ? undefined : (raw, context) => Effect.runPromise(settle(spec.hooks?.postTasksExecution?.(decodeOptions(raw), context)));
+    const hook =
+        <Context>(run: (options: Options, context: Context & Pick<PluginContext<Options>, 'targetName'>) => MaybeAsync<void>) =>
+        (raw: (Encoded & TargetNames) | undefined, context: Context) =>
+            Effect.runPromise(settle(run(decodeOptions(raw), { ...context, targetName: (verb, tool) => resolveTargetName(raw, verb, tool) })));
+    const preTasksExecution: PreTasksExecution<Encoded & TargetNames> | undefined = spec.hooks?.preTasksExecution === undefined ? undefined : hook<Parameters<PreTasksExecution>[1]>(spec.hooks.preTasksExecution);
+    const postTasksExecution: PostTasksExecution<Encoded & TargetNames> | undefined = spec.hooks?.postTasksExecution === undefined ? undefined : hook<Parameters<PostTasksExecution>[1]>(spec.hooks.postTasksExecution);
 
     return {
         name: pluginName,
@@ -455,7 +461,11 @@ const createPlugin = <Options, Encoded>(
                             },
                         }),
                         install: ({ dependsOn, metadata }) => ({ verb: 'install', target: { executor: `${pluginName}:install`, dependsOn: [...dependsOn], inputs: [{ dependentTasksOutputFiles: '**/*' }], parallelism: false, metadata } }),
-                        publish: (row) => ({ ...Struct.pick(row, ['technology']), name: RELEASE_PUBLISH, target: { executor: `${paths.library.name}:release-publish`, dependsOn: [...row.dependsOn], inputs: row.files.map((glob) => ({ dependentTasksOutputFiles: glob })), options: row.options, metadata: describe(row) } }),
+                        publish: ({ executor = `${paths.library.name}:release-publish`, dependsOn, files, options, ...described }) => ({
+                            ...Struct.pick(described, ['technology']),
+                            name: RELEASE_PUBLISH,
+                            target: { executor, ...(dependsOn !== undefined && { dependsOn: [...dependsOn] }), ...(files !== undefined && { inputs: files.map((glob) => ({ dependentTasksOutputFiles: glob })) }), options, metadata: describe(described) },
+                        }),
                         upgrade: (tool, row) => ({ ...Struct.pick(row, ['technology']), verb: 'upgrade', tool, target: { executor: `${paths.library.name}:upgrade`, inputs: [...row.inputs], options: row.options, metadata: describe(row) } }),
                     };
                     const node = yield* settle(spec.nodes(missed, pluginContext));

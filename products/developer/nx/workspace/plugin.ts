@@ -1,7 +1,7 @@
-import { basename, join, posix } from 'node:path';
+import { posix } from 'node:path';
 import { execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
-import { escapeGlob, readJsonFile, type TargetConfiguration } from '@nx/devkit';
+import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { paths } from '@rasm/nx/paths';
 import { createPlugin } from '@rasm/nx/plugin';
 import { Array, Cause, Config, Console, Effect, Match, Option, Order, Predicate, Record, Schema, String, UndefinedOr } from 'effect';
@@ -9,13 +9,6 @@ import { Array, Cause, Config, Console, Effect, Match, Option, Order, Predicate,
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const ROOT_GLOBS = ['{.config/mise.toml,mise.toml}', '{.config/mise.*.lock,mise.*.lock}', '{.config/hk.pkl,hk.pkl}', '.github/workflows/*', '**/action.{yml,yaml}'];
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const ProjectName = Schema.Struct({ name: Schema.NonEmptyString });
-const PackageName = Schema.Union([Schema.Struct({ nx: ProjectName }), ProjectName]);
-
-class Options extends Schema.Opaque<Options>()(Schema.Struct({ cleanTargetName: Schema.optionalKey(Schema.NonEmptyString) })) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -26,7 +19,7 @@ const pickPrimary = (found: readonly string[], candidates: readonly string[]) =>
 const plugin = createPlugin({
     module: import.meta.url,
     glob: '**/{package,project}.json',
-    options: Options,
+    options: Schema.Struct({}),
     nodes: Effect.fnUntraced(function* (missed, { configFiles, glob, isProject, unregistered, executor, nxExecutor, targetName, toolTarget, toolGlob, upgrade, readDeclaredTargets }) {
         const rootFile = pickPrimary(configFiles, ['package.json', 'project.json']);
         const [miseFiles = [], lockFiles = [], hkFiles = [], workflows = [], actions = []] = Option.getOrElse(yield* Effect.when(glob(ROOT_GLOBS), Effect.succeed(rootFile !== undefined && missed.includes(rootFile))), () => []);
@@ -159,7 +152,7 @@ const plugin = createPlugin({
         };
     }),
     hooks: {
-        postTasksExecution: Effect.fnUntraced(function* (options, { taskResults, workspaceRoot }) {
+        postTasksExecution: Effect.fnUntraced(function* (_, { taskResults, workspaceRoot, targetName }) {
             const results = Record.values(taskResults);
             const annotated = yield* Config.withDefault(Config.Boolean('GITHUB_ACTIONS'), false);
             yield* Effect.forEach(
@@ -167,29 +160,11 @@ const plugin = createPlugin({
                 ({ task: { id }, status, code }) => Console.log(`::error title=${id.replaceAll(/[%\r\n:,]/gu, encodeURIComponent)}::${`${id} ended in ${status} with exit code ${code}`.replaceAll(/[%\r\n]/gu, encodeURIComponent)}`),
                 { discard: true },
             );
-            const cleaned = new Set(results.filter(({ status, task: { target } }) => status === 'success' && target.target === (options.cleanTargetName ?? 'clean') && target.configuration === 'cache').map(({ task: { target } }) => target.project));
             yield* Effect.when(
                 Effect.tryPromise({ try: () => import('@rasm/process/run'), catch: (cause) => new Cause.UnknownError(cause, 'Failed to load @rasm/process/run') }).pipe(
                     Effect.flatMap(({ run }) => run([execPath, fileURLToPath(import.meta.resolve('nx/bin/nx')), 'reset'], { cwd: workspaceRoot, stdout: 'inherit', stderr: 'inherit' })),
                 ),
-                Effect.sync(
-                    () =>
-                        cleaned.size > 0 &&
-                        !cleaned.isDisjointFrom(
-                            new Set(
-                                Option.liftThrowable(readJsonFile)(join(workspaceRoot, 'project.json')).pipe(
-                                    Option.flatMap(Schema.decodeUnknownOption(ProjectName)),
-                                    Option.orElse(() =>
-                                        Option.liftThrowable(readJsonFile)(join(workspaceRoot, 'package.json')).pipe(
-                                            Option.flatMap(Schema.decodeUnknownOption(PackageName)),
-                                            Option.map((decoded) => ('nx' in decoded ? decoded.nx : decoded)),
-                                        ),
-                                    ),
-                                    Option.match({ onNone: () => [basename(workspaceRoot), '.'], onSome: ({ name }) => [name] }),
-                                ),
-                            ),
-                        ),
-                ),
+                Effect.succeed(results.some(({ status, task: { target, projectRoot } }) => status === 'success' && projectRoot === '.' && target.target === targetName('clean') && target.configuration === 'cache')),
             );
         }),
     },
