@@ -1,5 +1,7 @@
-import { Array, Data, Effect, Equal, Match, Option, Order, pipe, Schema, Struct } from 'effect';
+import { languages } from '@rasm/hyphenation';
+import { Array, Data, Effect, Equal, Function, Match, Option, Order, pipe, Schema, Struct } from 'effect';
 import { LineBreak, LineBreakStrictness, LineBreakWordOption, LineSegmenter, Locale, LocaleFallbacker, LocaleFallbackPriority } from 'icu';
+import { createHyphenator } from 'justif/hyphenate/liang';
 import type { ParagraphStyle } from '#/style/paragraph';
 import { ScriptRun } from '#/text/script';
 import { Span } from '#/text/span';
@@ -28,61 +30,47 @@ const HYPHENS = {
     auto: { soft: true, patterns: true },
 } as const satisfies Record<ParagraphStyle['hyphens'], { readonly soft: boolean; readonly patterns: boolean }>;
 const HYPHENATES = { block: false, clustered: false, cursive: false, other: true } as const satisfies Record<ScriptRun['spacing'], boolean>;
-const HYPHENATORS = {
-    ca: () => import('justif/hyphenate/ca').then(({ hyphenateCa }) => hyphenateCa),
-    da: () => import('justif/hyphenate/da').then(({ hyphenateDa }) => hyphenateDa),
-    de: () => import('justif/hyphenate/de').then(({ hyphenateDe }) => hyphenateDe),
-    el: () => import('justif/hyphenate/el').then(({ hyphenateEl }) => hyphenateEl),
-    'en-GB': () => import('justif/hyphenate/en-gb').then(({ hyphenateEnGB }) => hyphenateEnGB),
-    'en-US': () => import('justif/hyphenate/en-us').then(({ hyphenateEnUS }) => hyphenateEnUS),
-    es: () => import('justif/hyphenate/es').then(({ hyphenateEs }) => hyphenateEs),
-    fi: () => import('justif/hyphenate/fi').then(({ hyphenateFi }) => hyphenateFi),
-    fr: () => import('justif/hyphenate/fr').then(({ hyphenateFr }) => hyphenateFr),
-    hr: () => import('justif/hyphenate/hr').then(({ hyphenateHr }) => hyphenateHr),
-    hu: () => import('justif/hyphenate/hu').then(({ hyphenateHu }) => hyphenateHu),
-    it: () => import('justif/hyphenate/it').then(({ hyphenateIt }) => hyphenateIt),
-    nb: () => import('justif/hyphenate/nb').then(({ hyphenateNb }) => hyphenateNb),
-    nl: () => import('justif/hyphenate/nl').then(({ hyphenateNl }) => hyphenateNl),
-    nn: () => import('justif/hyphenate/nn').then(({ hyphenateNn }) => hyphenateNn),
-    pl: () => import('justif/hyphenate/pl').then(({ hyphenatePl }) => hyphenatePl),
-    pt: () => import('justif/hyphenate/pt').then(({ hyphenatePt }) => hyphenatePt),
-    ru: () => import('justif/hyphenate/ru').then(({ hyphenateRu }) => hyphenateRu),
-    sk: () => import('justif/hyphenate/sk').then(({ hyphenateSk }) => hyphenateSk),
-    sl: () => import('justif/hyphenate/sl').then(({ hyphenateSl }) => hyphenateSl),
-    sv: () => import('justif/hyphenate/sv').then(({ hyphenateSv }) => hyphenateSv),
-    tr: () => import('justif/hyphenate/tr').then(({ hyphenateTr }) => hyphenateTr),
-    uk: () => import('justif/hyphenate/uk').then(({ hyphenateUk }) => hyphenateUk),
-};
+const HYPHENATOR = Function.memoize(createHyphenator);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Break = Data.taggedEnum<Break>();
-const Hyphenated = Schema.Literals(Struct.keys(HYPHENATORS));
+const Hyphenated = Schema.Literals(Struct.keys(languages));
 
 class Breaks extends Data.Class<{ readonly text: string; readonly breaks: readonly Break[] }> {
     static readonly Break = Break;
-    static readonly of = Effect.fn('Breaks.of')(function* (text: string, style: Pick<ParagraphStyle, 'lineBreak' | 'hyphens'>, languages: readonly { readonly span: Span; readonly language: Option.Option<string> }[]) {
-        const spans = languages.map(({ span, language }) => ({
+    static readonly of = Effect.fn('Breaks.of')(function* (text: string, style: Pick<ParagraphStyle, 'lineBreak' | 'hyphens'>, spans: readonly { readonly span: Span; readonly language: Option.Option<string> }[]) {
+        const keyed = spans.map(({ span, language }) => ({
             span,
             language,
             key: pipe(
                 language,
                 Option.filter(() => HYPHENS[style.hyphens].patterns),
-                Option.flatMap((tag) =>
-                    Option.fromUndefinedOr(
-                        [tag, new Intl.Locale(tag).maximize().baseName]
-                            .values()
-                            .flatMap((each) => Iterator.from(FALLBACK.fallbackForLocale(Locale.fromString(each))))
-                            .map((locale) => locale.toString())
-                            .find(Schema.is(Hyphenated)),
-                    ),
-                ),
+                Option.flatMap((tag) => {
+                    const locale = new Intl.Locale(tag);
+                    const maximized = locale.maximize();
+                    return Array.findFirst(
+                        [
+                            locale.toString(),
+                            ...[tag, maximized.baseName].flatMap((each) =>
+                                Iterator.from(FALLBACK.fallbackForLocale(Locale.fromString(each)))
+                                    .map((fallback) => fallback.toString())
+                                    .toArray(),
+                            ),
+                            ...Option.fromUndefinedOr(maximized.script).pipe(
+                                Option.map((script) => new Intl.Locale('mul', { script }).toString()),
+                                Option.toArray,
+                            ),
+                        ],
+                        Schema.is(Hyphenated),
+                    );
+                }),
             ),
         }));
-        const spanAt = (offset: number) => Array.findFirst(spans, ({ span }) => span.contains(offset));
+        const spanAt = (offset: number) => Array.findFirst(keyed, ({ span }) => span.contains(offset));
         const runs = ScriptRun.of(text).filter(({ spacing }) => APPLIED.strictness[style.lineBreak.strictness] && APPLIED.words[style.lineBreak.words] && HYPHENATES[spacing]);
         const options = { strictness: LineBreakStrictness[style.lineBreak.strictness], wordOption: LineBreakWordOption[style.lineBreak.words] };
-        const opportunities = Array.dedupeWith([Option.none<string>(), ...languages.map(Struct.get('language'))], Equal.equals)
+        const opportunities = Array.dedupeWith([Option.none<string>(), ...spans.map(Struct.get('language'))], Equal.equals)
             .flatMap((language) =>
                 Array.unfold(LineSegmenter.autoWithOptions(language.pipe(Option.map(Locale.fromString), Option.getOrNull), options).segment(text), (iterator) =>
                     Option.map(
@@ -102,7 +90,7 @@ class Breaks extends Data.Class<{ readonly text: string; readonly breaks: readon
                     Match.orElse(() => [Break.Opportunity({ offset })]),
                 ),
             );
-        const segmented = Words.of(text, languages);
+        const segmented = Words.of(text, spans);
         const words = runs
             .flatMap(({ span }) => segmented.within(span).filter(Words.Word.$is('Letter')))
             .map(({ span }) => ({ start: span.start, word: span.slice(text) }))
@@ -115,7 +103,7 @@ class Breaks extends Data.Class<{ readonly text: string; readonly breaks: readon
                     Option.toArray,
                 ),
             );
-        const hyphenators = yield* Effect.forEach(Array.dedupe(words.map(Struct.get('key'))), (key) => Effect.map(Effect.promise(HYPHENATORS[key]), (hyphenate) => ({ key, hyphenate })), { concurrency: 'unbounded' });
+        const hyphenators = yield* Effect.forEach(Array.dedupe(words.map(Struct.get('key'))), (key) => Effect.map(Effect.promise(languages[key]), ({ patterns }) => ({ key, hyphenate: HYPHENATOR(patterns) })), { concurrency: 'unbounded' });
         const points = hyphenators.flatMap(({ key, hyphenate }) =>
             words
                 .filter((word) => word.key === key)

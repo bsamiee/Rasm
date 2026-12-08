@@ -26,6 +26,8 @@ __pycache__/
 .cloudflare/
 dist/
 infra/sdks/
+libs/typescript/graphics/hyphenation/languages.ts
+libs/typescript/graphics/hyphenation/patterns/
 libs/typescript/macos/darwin/sdk.ts
 libs/typescript/system/shell/usage/
 

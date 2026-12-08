@@ -7,16 +7,19 @@
     "include": ["**/*.ts"],
     "references": [
         {
-            "path": "../color"
-        },
-        {
-            "path": "../../data/format"
+            "path": "../vector"
         },
         {
             "path": "../../data/search"
         },
         {
-            "path": "../vector"
+            "path": "../hyphenation"
+        },
+        {
+            "path": "../../data/format"
+        },
+        {
+            "path": "../color"
         }
     ]
 }

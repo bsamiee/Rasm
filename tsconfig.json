@@ -394,6 +394,9 @@
         },
         {
             "path": "./libs/typescript/data/quran"
+        },
+        {
+            "path": "./libs/typescript/graphics/hyphenation"
         }
     ]
 }

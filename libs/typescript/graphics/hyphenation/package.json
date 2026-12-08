@@ -1,0 +1,77 @@
+{
+    "name": "@rasm/hyphenation",
+    "version": "0.1.0",
+    "description": "Liang hyphenation patterns of every tex-hyphen language as justif pattern data, keyed by canonical BCP 47 tag and loaded per language on demand",
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/bsamiee/Rasm.git",
+        "directory": "libs/typescript/graphics/hyphenation"
+    },
+    "files": [
+        "dist/languages.js",
+        "dist/languages.d.ts",
+        "dist/patterns/*.js",
+        "dist/patterns/*.d.ts"
+    ],
+    "type": "module",
+    "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "exports": {
+        ".": "./languages.ts",
+        "./package.json": "./package.json"
+    },
+    "publishConfig": {
+        "imports": {
+            "#/*": "./dist/*.js"
+        },
+        "exports": {
+            ".": "./dist/languages.js",
+            "./package.json": "./package.json"
+        },
+        "access": "public"
+    },
+    "dependencies": {
+        "justif": "catalog:"
+    },
+    "devDependencies": {
+        "@effect/platform-node": "catalog:",
+        "@rasm/process": "workspace:*",
+        "@types/node": "catalog:",
+        "effect": "catalog:"
+    },
+    "engines": {
+        "node": ">=27.0.0-0"
+    },
+    "nx": {
+        "targets": {
+            "codegen": {
+                "command": "node codegen.ts",
+                "options": {
+                    "cwd": "{projectRoot}"
+                },
+                "cache": true,
+                "inputs": [
+                    "{projectRoot}/codegen.ts",
+                    {
+                        "runtime": "node --version"
+                    },
+                    {
+                        "externalDependencies": [
+                            "effect"
+                        ]
+                    }
+                ],
+                "outputs": [
+                    "{projectRoot}/languages.ts",
+                    "{projectRoot}/patterns"
+                ],
+                "metadata": {
+                    "description": "Checks out tex-hyphen's plain-text patterns, headers and code mappings at the pinned revision, and writes one justif pattern module per canonical language tag with the index of their loaders"
+                }
+            }
+        }
+    }
+}
