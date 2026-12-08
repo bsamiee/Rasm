@@ -1,21 +1,20 @@
 import { Array, Effect, Function, Option, Schema, SchemaGetter, SchemaIssue } from 'effect';
-import { CodePointMapData8, CodePointSetData, JoiningGroup, JoiningType, Script, ScriptWithExtensions } from 'icu';
+import { CodePointMapData8, CodePointSetData, GeneralCategoryGroup, JoiningGroup, JoiningType, Script, ScriptWithExtensions } from 'icu';
 import { ScriptRun } from '#/text/script';
 import { Span } from '#/text/span';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const LETTERS = /\p{L}/gu;
-const UNJOINED = new Set([JoiningType.NonJoining, JoiningType.Transparent]);
+const CODE_POINTS = /./gsu;
 const JOINS_FORWARD = new Set([JoiningType.DualJoining, JoiningType.LeftJoining, JoiningType.JoinCausing]);
 const JOINS_BACKWARD = new Set([JoiningType.DualJoining, JoiningType.RightJoining, JoiningType.JoinCausing]);
 const TYPES = CodePointMapData8.createJoiningType();
+const LETTERS = CodePointSetData.createGeneralCategoryGroup(GeneralCategoryGroup.letter());
 const EXTENDER = CodePointSetData.createExtender();
 const EXTENSIONS = new ScriptWithExtensions().asBorrowed;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const closeJoin = ({ offset, open }: { readonly offset: number; readonly open: Option.Option<number> }): Option.Option<Span> => Option.map(open, (start) => Span.make({ start, end: offset }));
 const codePoints = Function.memoize((type: JoiningType): readonly number[] =>
     Array.unfold(TYPES.iterRangesForValue(type.toIntegerValue()), (ranges) => {
         const next = ranges.next();
@@ -33,22 +32,27 @@ const Joining = {
         }),
     ),
     joins: (text: string, word: Span): readonly Span[] => {
-        const [ending, joins] = Array.mapAccum(word.slice(text), { offset: word.start, open: Option.none<number>(), previous: JoiningType.NonJoining }, (state, character) => {
+        const [, ends] = Array.mapAccum(word.slice(text), { offset: word.start, open: Option.none<number>(), previous: JoiningType.NonJoining }, (state, character) => {
             const type = JoiningType.forChar(character.codePointAt(0) ?? 0);
             const transparent = type === JoiningType.Transparent;
-            const continuing = Option.isSome(state.open) && (transparent || (JOINS_FORWARD.has(state.previous) && JOINS_BACKWARD.has(type)));
-            const next = { offset: state.offset + character.length, previous: transparent ? state.previous : type };
-            return continuing ? ([{ ...next, open: state.open }, Option.none<Span>()] as const) : ([{ ...next, open: UNJOINED.has(type) ? Option.none() : Option.some(state.offset) }, closeJoin(state)] as const);
+            const end = state.offset + character.length;
+            const open = Option.isSome(state.open) && (transparent || (JOINS_FORWARD.has(state.previous) && JOINS_BACKWARD.has(type))) ? state.open : Option.liftPredicate(state.offset, () => JOINS_FORWARD.has(type) || JOINS_BACKWARD.has(type));
+            return [{ offset: end, open, previous: transparent ? state.previous : type }, Option.map(open, (start) => [start, end] as const)] as const;
         });
-        return Array.getSomes([...joins, closeJoin(ending)]);
+        return new Map(Array.getSomes(ends))
+            .entries()
+            .map(([start, end]) => Span.make({ start, end }))
+            .toArray();
     },
     groups: (text: string): readonly { readonly offset: number; readonly group: JoiningGroup }[] =>
         text
-            .matchAll(LETTERS)
+            .matchAll(CODE_POINTS)
+            .filter((character) => LETTERS.contains(character[0].codePointAt(0) ?? 0))
             .map((letter) => ({ offset: letter.index, group: JoiningGroup.forChar(letter[0].codePointAt(0) ?? 0) }))
             .toArray(),
     letters: Function.memoize((type: JoiningType): readonly string[] =>
         codePoints(type)
+            .filter((codePoint) => LETTERS.contains(codePoint))
             .map((codePoint) => String.fromCodePoint(codePoint))
             .filter((letter) => ScriptRun.of(letter).some(({ spacing }) => spacing === 'cursive')),
     ),
