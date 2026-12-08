@@ -14,11 +14,10 @@ const type = avsc.Type.forSchema(
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+const isPrimitive = Schema.is(Schema.Union([Schema.Null, Schema.Boolean, Schema.Finite, Schema.String]));
 const Wire = Schema.Struct({ attribute: Schema.Record(Schema.String, Schema.Union([Schema.Null, Schema.Boolean, CloudEvent.Integer, CloudEvent.String, Schema.Uint8Array, Schema.DateTimeUtcFromString])), data: Schema.Unknown });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const isPrimitive = (value: unknown): value is boolean | number | string | null => value === null || Predicate.isBoolean(value) || Predicate.isString(value) || Number.isFinite(value);
 
 const toRecord = (value: unknown): Option.Option<{ readonly value: Record.ReadonlyRecord<string, unknown> }> =>
     Option.liftPredicate(value, Schema.is(Schema.JsonObject)).pipe(

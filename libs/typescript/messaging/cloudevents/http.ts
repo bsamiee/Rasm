@@ -83,10 +83,10 @@ const HttpBinding = {
 
     decode: <E>(message: HttpIncomingMessage.HttpIncomingMessage<E>, options?: DecodeOptions): Effect.Effect<CloudEvent, E | CloudEventError> =>
         ProtocolBinding.Mode.matchOrElse(ProtocolBinding.http.mode(message.headers), { Binary: () => Effect.flatMap(readBody(message, options?.maxBodySize), (bytes) => Effect.fromResult(ProtocolBinding.http.decode(message.headers, bytes))) }, () =>
-            structured(message, options?.formats ?? [EventFormat.json, EventFormat.protobuf], options?.maxBodySize),
+            structured(message, options?.formats ?? EventFormat.structured, options?.maxBodySize),
         ),
     decodeAny: <E>(message: HttpIncomingMessage.HttpIncomingMessage<E>, options?: DecodeOptions): Effect.Effect<readonly CloudEvent[], E | CloudEventError> =>
-        ProtocolBinding.Mode.matchOrElse(ProtocolBinding.http.mode(message.headers), { Batched: () => structured(message, options?.batchFormats ?? [EventFormat.jsonBatch, EventFormat.protobufBatch], options?.maxBodySize) }, () => Effect.map(HttpBinding.decode(message, options), Array.of)),
+        ProtocolBinding.Mode.matchOrElse(ProtocolBinding.http.mode(message.headers), { Batched: () => structured(message, options?.batchFormats ?? EventFormat.batched, options?.maxBodySize) }, () => Effect.map(HttpBinding.decode(message, options), Array.of)),
 
     route: <A, E, R>(path: HttpRouter.PathInput, handle: (event: CloudEvent) => Effect.Effect<A, E, R>, options?: DecodeOptions & Parameters<typeof HttpRouter.route>[3]) =>
         HttpRouter.route(

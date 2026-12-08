@@ -240,6 +240,10 @@ class EventFormat<A = CloudEvent, W extends string | Uint8Array = string | Uint8
         ),
     });
 
+    static readonly structured: readonly EventFormat[] = [EventFormat.json, EventFormat.protobuf];
+
+    static readonly batched: readonly EventFormat<readonly CloudEvent[]>[] = [EventFormat.jsonBatch, EventFormat.protobufBatch];
+
     static readonly decodeJsonStream = <E, R>(bytes: Stream.Stream<Uint8Array, E, R>, options?: JsonArray.DecodeOptions): Stream.Stream<CloudEvent, E | CloudEventError, R> =>
         bytes.pipe(
             Stream.pipeThroughChannel(JsonArray.decode<E>(options)),
@@ -256,9 +260,9 @@ class EventFormat<A = CloudEvent, W extends string | Uint8Array = string | Uint8
 
     // --- [WEBSOCKET]
 
-    static readonly #protocols = [EventFormat.json, EventFormat.protobuf].flatMap((format) => Option.toArray(format.subprotocol));
+    static readonly #protocols = EventFormat.structured.flatMap((format) => Option.toArray(format.subprotocol));
 
-    static readonly negotiate = (offered: string | readonly string[], supported: readonly EventFormat[] = [EventFormat.json, EventFormat.protobuf]): Option.Option<EventFormat> =>
+    static readonly negotiate = (offered: string | readonly string[], supported: readonly EventFormat[] = EventFormat.structured): Option.Option<EventFormat> =>
         Array.findFirst(Array.ensure(offered).flatMap(String.split(',')).map(String.trim), (candidate) => Array.findFirst(supported, (format) => Option.contains(format.subprotocol, candidate)));
     static readonly makeWebSocket = (url: string | Effect.Effect<string>, options?: Parameters<typeof Socket.makeWebSocket>[1]) => Socket.makeWebSocket(url, { protocols: EventFormat.#protocols, ...options });
     static readonly layerWebSocket = (url: string | Effect.Effect<string>, options?: Parameters<typeof Socket.layerWebSocket>[1]) => Socket.layerWebSocket(url, { protocols: EventFormat.#protocols, ...options });
