@@ -1,12 +1,12 @@
 import { basename, join, posix, resolve } from 'node:path';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
-import { quoteShellArg } from '@nx/devkit/internal';
 import { paths } from '@rasm/nx/paths';
 import { createPlugin } from '@rasm/nx/plugin';
 import { run } from '@rasm/process/run';
 import { inc, major, minor, minSatisfying, RANGE_PATTERN } from '@renovatebot/pep440';
 import { Array, Config, Effect, FileSystem, Function, Glob, Graph, identity, Option, Order, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 import { Ini, Toml } from 'effect/encoding';
+import { CommandLine } from 'effect/process';
 import which from 'which';
 import { PythonError } from '#/errors';
 
@@ -73,8 +73,8 @@ const outermostRoots = (roots: readonly string[]) => {
         .toArray();
 };
 
-const relativeProject = (from: string, to: string): string => posix.relative(from, to) || '.';
 const option = (name: string, value: string | undefined): readonly string[] => Array.fromNullishOr(value).flatMap((held) => [name, held]);
+const excluding = (at: string) => `!${paths.fileset(at, '**', '*')}`;
 
 const buildDependencyGraph = (resolution: Metadata['resolution'], follow: Predicate.Predicate<string> = Function.constTrue) => {
     const ids = Record.keys(resolution);
@@ -105,7 +105,6 @@ const plugin = createPlugin({
     versionActions: true,
     nodes: Effect.fnUntraced(function* (missed, context) {
         const fs = yield* FileSystem.FileSystem;
-        const { options } = context;
         const stated = yield* Config.option(Config.String('PIXI_WORKSPACE_MANIFEST').pipe(Config.orElse(() => Config.String('PIXI_PROJECT_MANIFEST')))).pipe(Effect.map(Option.filter(String.isNonEmpty)), Effect.map(Option.map((manifest) => context.relativize(resolve(context.workspaceRoot, manifest)))));
         const candidates = Option.match(stated, {
             onNone: () => [
@@ -122,11 +121,7 @@ const plugin = createPlugin({
             { concurrency: 'unbounded' },
         );
         const found = new Set(probed.flat());
-        const pixi = Option.map(
-            Array.findFirst(candidates, ({ lock }) => found.has(lock)),
-            ({ lock, manifests }) => ({ lock, manifest: manifests.find((at) => found.has(at)) ?? manifests[0] }),
-        );
-        const watch = Option.match(pixi, { onNone: () => candidates.map(Struct.get('lock')), onSome: ({ lock, manifest }) => [lock, manifest] }).map(escapeGlob);
+        const pixi = Array.findFirst(candidates, ({ lock }) => found.has(lock)).pipe(Option.map(({ lock, manifests }) => ({ lock, manifest: manifests.find((at) => found.has(at)) ?? manifests[0] })));
         const configRoots = context.configFiles.map(posix.dirname);
         const [shallowest = '.'] = Array.sortWith(configRoots, (at) => paths.ancestors(at).length, Order.Number);
         const loaded = yield* Effect.forEach(
@@ -157,7 +152,7 @@ const plugin = createPlugin({
                 const sources = [
                     escapeGlob(lock),
                     '**/uv.lock',
-                    ...watch,
+                    ...Option.match(pixi, { onNone: () => candidates.map(Struct.get('lock')), onSome: (held) => [held.lock, held.manifest] }).map(escapeGlob),
                     ...[...Array.cartesianWith(Array.dedupe([...roots, ...Record.values(locals)].flatMap(paths.ancestorsOrSelf)), Record.keys(PYTEST), posix.join), ...Array.cartesianWith(roots, ['project.json', 'package.json', BLENDER_MANIFEST, '__init__.py'], posix.join)].map(escapeGlob),
                 ];
                 const files = new Set((yield* context.glob(sources)).flat());
@@ -186,15 +181,13 @@ const plugin = createPlugin({
                 const owned = new Set([...Record.keys(locals), ...Record.values(resolution).flatMap(({ dependency_groups = [], optional_dependencies = [] }) => [...dependency_groups, ...optional_dependencies].map(Struct.get('id')))]);
                 const reachDeclared = buildDependencyGraph(resolution, (id) => owned.has(id));
                 const shared = projects.filter((member) => member.root === root).flatMap((member) => resolution[member.id]?.dependency_groups ?? []);
-                const leafRoots = members.map(Struct.get('root')).filter((at) => !projects.some((other) => other.root !== at && paths.ancestorsOrSelf(other.root).includes(at)));
                 const manifestInputs = tables
                     .keys()
                     .filter((at) => posix.basename(at) === MANIFEST)
                     .map((file) => paths.fileset(file))
                     .toArray();
-                const publishProject = quoteShellArg(root);
-                const publishIndex = option('--index', UndefinedOr.map(Option.getOrElse(Schema.decodeUnknownOption(Indexes)(read(posix.join(root, MANIFEST), ['tool', 'uv', 'index'])), Array.empty<Indexes[number]>).find((row) => row['publish-url'] !== undefined)?.name, quoteShellArg));
-                const siblings = new Set(projects.map(Struct.get('root')));
+                const leafRoots = members.map(Struct.get('root')).filter((at) => !projects.some((other) => other.root !== at && paths.ancestorsOrSelf(other.root).includes(at)));
+                const publishIndex = option('--index', Option.getOrElse(Schema.decodeUnknownOption(Indexes)(read(posix.join(root, MANIFEST), ['tool', 'uv', 'index'])), Array.empty<Indexes[number]>).find((row) => row['publish-url'] !== undefined)?.name);
                 return {
                     sources,
                     warnings: reply.pipe(Result.getFailure, Option.toArray).map(({ message }) => `no checker, test, or build target from ${lock}, uv lock rewrites it: ${message}`),
@@ -208,18 +201,16 @@ const plugin = createPlugin({
                             Option.flatMapNullishOr((settings) => settings.python_files ?? settings.ini_options?.python_files ?? settings.pytest?.python_files),
                             Option.match({ onNone: () => ['test_*.py', '*_test.py'], onSome: (held) => (Predicate.isString(held) ? held.split(/\s+/u).filter(String.isNonEmpty) : held) }),
                         );
-                        const manifest = project(member.id);
-                        const { classifiers = [], dynamic = [], scripts = {} } = manifest ?? {};
-                        const range = manifest?.['requires-python'];
+                        const { classifiers = [], dynamic = [], scripts = {}, version: declared, 'requires-python': range } = project(member.id) ?? {};
                         const packaged = source?.editable !== undefined;
-                        const versioned = packaged && manifest?.version !== undefined && !dynamic.includes('version');
+                        const versioned = packaged && declared !== undefined && !dynamic.includes('version');
                         const resolvePath = (template: string | undefined) => UndefinedOr.map(template, (at) => context.resolveOutput(at, member.root, member.name));
-                        const outputPath = resolvePath(options.outputPath);
-                        const environmentPath = resolvePath(options.environmentPath);
+                        const outputPath = resolvePath(context.options.outputPath);
+                        const environmentPath = resolvePath(context.options.environmentPath);
                         const base = files.has(posix.join(member.root, '__init__.py')) ? posix.dirname(member.root) : member.root;
                         const folder = outputPath ?? posix.join(root, 'dist');
                         const distribution = `${member.name.replaceAll('-', '_')}-${version}`;
-                        const exclusions = [folder, ...Array.fromNullishOr(environmentPath)].filter((at) => paths.ancestorsOrSelf(at).includes(member.root)).map((at) => `!${paths.fileset(at, '**', '*')}`);
+                        const exclusions = [folder, ...Array.fromNullishOr(environmentPath)].filter((at) => paths.ancestorsOrSelf(at).includes(member.root)).map(excluding);
                         const projectFiles = [posix.join('{projectRoot}', '**', '*'), ...exclusions];
                         const settingInputs = ['.python-version', '.python-versions', 'uv.toml'].map((file) => paths.fileset(root, file));
                         const pixiInputs = reach(entryIds)
@@ -258,8 +249,8 @@ const plugin = createPlugin({
                             const plugins = Array.fromNullishOr(group)
                                 .flatMap((held) => dependencies(held.id))
                                 .filter((id) => {
-                                    const declared = project(id);
-                                    return (matches.includes(STUBS) || !(declared?.classifiers ?? []).includes('Typing :: Stubs Only')) && Array.match(Record.keys(declared?.['entry-points'] ?? {}), { onEmpty: Function.constTrue, onNonEmpty: loads });
+                                    const declaring = project(id);
+                                    return (matches.includes(STUBS) || !(declaring?.classifiers ?? []).includes('Typing :: Stubs Only')) && Array.match(Record.keys(declaring?.['entry-points'] ?? {}), { onEmpty: Function.constTrue, onNonEmpty: loads });
                                 });
                             return Result.fromNullishOr((groupName === undefined && included) || group !== undefined ? { group: group?.name, selection: owner || shadowed ? ['--all-packages'] : ['--package', member.name], plugins: names(plugins).filter((name) => name !== nxName) } : undefined, Function.constVoid);
                         };
@@ -268,16 +259,12 @@ const plugin = createPlugin({
                             {
                                 cwd = base,
                                 folders = leaves,
-                                inputPaths = leaves,
-                                memberProjects = Array.empty<string>(),
-                                nestedExclusions = Array.empty<string>(),
                                 list = identity<readonly string[]>,
                                 matches = PYTHON,
                                 ignore = Array.empty<string>(),
                                 inputGlobs = PYTHON,
                                 configs = ['mypy.ini', '.mypy.ini', MANIFEST, 'setup.cfg'],
                                 variables = ['MYPYPATH'],
-                                env = Record.empty<string, string>(),
                                 resolves = true,
                                 locked = false,
                                 scoped = false,
@@ -289,59 +276,65 @@ const plugin = createPlugin({
                                 yield* Result.liftPredicate(folders, Array.isReadonlyArrayNonEmpty, Function.constVoid);
                                 const { group, selection, plugins } = yield* select(matches);
                                 const venv = UndefinedOr.map(environmentPath, (at) => posix.join(at, group ?? '.venv'));
-                                const entryEnv = { ...env, ...(venv !== undefined && { UV_PROJECT_ENVIRONMENT: posix.relative(root, venv) }) };
+                                const entryEnv = { ...(scoped && { UV_LOCKED: 'true' }), ...(venv !== undefined && { UV_PROJECT_ENVIRONMENT: posix.relative(root, venv) }) };
                                 const globs = Array.cartesianWith(folders, matches, (at, file) => posix.join(escapeGlob(at), '**', file));
                                 const ignored = Array.cartesianWith(folders, ignore, (at, file) => posix.join(escapeGlob(at), '**', file));
                                 return {
-                                    entry: {
-                                        command: [
-                                            'uv',
-                                            'run',
-                                            locked ? '--locked' : '--frozen',
-                                            '--no-active',
-                                            venv === undefined ? '--isolated' : '--exact',
-                                            '--project',
-                                            relativeProject(cwd, root),
-                                            ...selection,
-                                            '--all-extras',
-                                            '--no-default-groups',
-                                            ...option('--group', group),
-                                            ...command,
-                                            ...list(folders.map((at) => relativeProject(cwd, at))),
-                                        ],
-                                        cwd,
-                                        ...(Struct.keys(entryEnv).length > 0 && { env: entryEnv }),
-                                    },
-                                    inputs: [
-                                        ...Array.cartesianWith(inputPaths, inputGlobs, (at, pattern) => paths.fileset(at, '**', pattern)),
-                                        ...exclusions,
-                                        ...nestedExclusions.map((at) => `!${paths.fileset(at, '**', '*')}`),
-                                        ...Array.cartesianWith(
-                                            Array.dedupe([cwd, ...folders].flatMap(paths.ancestorsOrSelf)).filter((at) => !otherRoots.has(at)),
-                                            configs,
-                                            paths.fileset,
-                                        ),
-                                        ...variables.map((variable) => ({ env: variable })),
-                                        { runtime: `uv --color never python find --show-version --project ${quoteShellArg(root)}` },
-                                        UV_VERSION,
-                                        ...(locked ? locking : resolutionInputs),
-                                        ...(memberProjects.length > 0 ? [{ input: 'default', projects: [...memberProjects] }] : []),
-                                        ...(resolves ? [`^${namedInput}`] : []),
-                                        ...(resolves && plugins.length > 0
-                                            ? [
-                                                  { input: namedInput, projects: [...plugins] },
-                                                  { input: namedInput, projects: [...plugins], dependencies: true },
-                                              ]
-                                            : []),
-                                    ] satisfies NonNullable<TargetConfiguration['inputs']>,
                                     globs: [...globs, ...ignored],
-                                    applies: (hits: ReadonlyMap<string, readonly string[]>, outside: ReadonlySet<string>) => {
+                                    plan: (hits: ReadonlyMap<string, readonly string[]>, excluded: readonly string[]) => {
                                         const skipped = new Set(ignored.flatMap((pattern) => hits.get(pattern) ?? []));
-                                        return globs.flatMap((pattern) => hits.get(pattern) ?? []).some((file) => !skipped.has(file) && (!scoped || outside.isDisjointFrom(new Set(paths.ancestors(file)))));
+                                        const outside = new Set(excluded);
+                                        return Option.liftPredicate(
+                                            {
+                                                entry: {
+                                                    command: [
+                                                        'uv',
+                                                        'run',
+                                                        locked ? '--locked' : '--frozen',
+                                                        '--no-active',
+                                                        venv === undefined ? '--isolated' : '--exact',
+                                                        '--project',
+                                                        paths.relativize(cwd, root),
+                                                        ...selection,
+                                                        '--all-extras',
+                                                        '--no-default-groups',
+                                                        ...option('--group', group),
+                                                        ...command,
+                                                        ...list(folders.map((at) => paths.relativize(cwd, at))),
+                                                        ...(scoped ? excluded.flatMap((at) => ['--exclude', `./${Glob.escape(posix.relative(member.root, at)).replaceAll(' ', globalThis.String.raw`\ `)}/`]) : []),
+                                                    ],
+                                                    cwd,
+                                                    ...(Struct.keys(entryEnv).length > 0 && { env: entryEnv }),
+                                                },
+                                                inputs: [
+                                                    ...Array.cartesianWith(scoped ? [cwd] : folders, inputGlobs, (at, pattern) => paths.fileset(at, '**', pattern)),
+                                                    ...exclusions,
+                                                    ...(scoped ? outermostRoots([...otherRoots].filter((at) => paths.isContained(posix.relative(member.root, at)))).map(excluding) : []),
+                                                    ...Array.cartesianWith(
+                                                        Array.dedupe([cwd, ...folders].flatMap(paths.ancestorsOrSelf)).filter((at) => !otherRoots.has(at)),
+                                                        configs,
+                                                        paths.fileset,
+                                                    ),
+                                                    ...variables.map((variable) => ({ env: variable })),
+                                                    { runtime: CommandLine.display(['uv', '--color', 'never', 'python', 'find', '--show-version', '--project', root]) },
+                                                    UV_VERSION,
+                                                    ...(locked ? locking : resolutionInputs),
+                                                    ...(scoped && others.length > 0 ? [{ input: 'default', projects: Array.dedupe(others.map((other) => context.readProjectName(other.root, other.name))).toSorted() }] : []),
+                                                    ...(resolves ? [`^${namedInput}`] : []),
+                                                    ...(resolves && plugins.length > 0
+                                                        ? [
+                                                              { input: namedInput, projects: [...plugins] },
+                                                              { input: namedInput, projects: [...plugins], dependencies: true },
+                                                          ]
+                                                        : []),
+                                                    ...excluded.map(excluding),
+                                                ] satisfies NonNullable<TargetConfiguration['inputs']>,
+                                                help: { command: `uv run ${command.join(' ')} --help`, example: {} },
+                                                cacheable,
+                                            },
+                                            () => globs.flatMap((pattern) => hits.get(pattern) ?? []).some((file) => !skipped.has(file) && (!scoped || outside.isDisjointFrom(new Set(paths.ancestors(file))))),
+                                        );
                                     },
-                                    help: `uv run ${command.join(' ')} --help`,
-                                    scoped,
-                                    cacheable,
                                 };
                             });
                         const pytest = {
@@ -356,133 +349,156 @@ const plugin = createPlugin({
                             '-o',
                             UndefinedOr.map(environmentPath, (at) => `cache_dir=${posix.join('$NX_WORKSPACE_ROOT', at, '.pytest_cache')}`),
                         );
+                        const steps = Array.getSuccesses([
+                            check(['ty', 'check', '--error-on-warning', '--exclude-scripts'], {
+                                cwd: root,
+                                folders: owner ? [root, ...outermostRoots(projects.map(Struct.get('root')).filter((at) => !paths.isContained(posix.relative(root, at))))] : [],
+                                configs: ['ty.toml', MANIFEST],
+                                inputGlobs: [...PYTHON, MANIFEST, '.ignore', '.gitignore'],
+                                variables: ['TY_UV', 'TY_CONFIG_FILE'],
+                                locked: true,
+                                scoped: true,
+                            }),
+                            check(['mypy'], { list: (folders) => [...folders, ...python, ...option('--cache-dir', cache('mypy'))] }),
+                            check(['refurb'], { list: (folders) => [...option('--config-file', configuration('refurb')), ...python, ...folders, ...Array.fromNullishOr(cache('refurb')).flatMap((at) => ['--', '--cache-dir', at])] }),
+                            check(['vulture'], { list: (folders) => [...option('--config', configuration('vulture')), ...folders], matches: ['*.py'], inputGlobs: ['*.py'], configs: [MANIFEST], variables: [], resolves: false }),
+                        ]);
+                        const tasks = Record.getSuccesses({
+                            test: check(['pytest'], {
+                                ...pytest,
+                                list: (folders) => [
+                                    ...folders,
+                                    ...pytestCache,
+                                    ...folders.flatMap((at) => {
+                                        const directory = at.replaceAll(/[[?*]/gu, '[$&]');
+                                        return [`--ignore-glob=${posix.join(directory, BENCHMARKS)}`, `--ignore-glob=${posix.join(directory, '*', BENCHMARKS)}`];
+                                    }),
+                                ],
+                                matches: patterns,
+                                ignore: [BENCHMARKS],
+                                select: (globs) => Result.orElse(environment('pytest', globs, 'test'), () => environment('pytest', globs)),
+                            }),
+                            bench: check(['pytest', '-p', 'benchmark', '-o', `python_files=${BENCHMARKS}`, ...Array.fromNullishOr(resolvePath(context.options.benchmarkPath)).flatMap((at) => ['--benchmark-autosave', '--benchmark-storage', posix.relative(root, at)])], {
+                                ...pytest,
+                                list: (folders) => [...folders, ...pytestCache],
+                                matches: [BENCHMARKS],
+                                select: (globs) => environment('pytest-benchmark', globs, 'bench'),
+                                cacheable: false,
+                            }),
+                        });
                         return {
                             lock,
                             root: member.root,
-                            workspaceRoot: root,
-                            siblings,
-                            outputPath,
-                            environmentPath,
-                            dependencyRoots: Array.dedupe(
-                                extras(member.id)
-                                    .flatMap(dependencies)
-                                    .flatMap((id) => Array.fromNullishOr(locals[id])),
-                            ).filter((at) => at !== member.root),
-                            lockSteps: owner ? [{ entry: { command: ['uv', 'lock', '--check', '--project', '.'], cwd: member.root }, inputs: [...locking, UV_VERSION, { env: 'UV_PREVIEW_FEATURES' }] }] : [],
-                            steps: Array.getSuccesses([
-                                ...(owner
-                                    ? [
-                                          check(['ty', 'check', '--error-on-warning', '--exclude-scripts'], {
-                                              cwd: root,
-                                              folders: [root, ...outermostRoots(projects.map(Struct.get('root')).filter((at) => !paths.isContained(posix.relative(root, at))))],
-                                              inputPaths: [root],
-                                              memberProjects: Array.dedupe(others.map((other) => context.readProjectName(other.root, other.name))).toSorted(),
-                                              nestedExclusions: outermostRoots([...otherRoots].filter((at) => paths.isContained(posix.relative(member.root, at)))),
-                                              configs: ['ty.toml', MANIFEST],
-                                              inputGlobs: [...PYTHON, MANIFEST, '.ignore', '.gitignore'],
-                                              variables: ['TY_UV', 'TY_CONFIG_FILE'],
-                                              env: { UV_LOCKED: 'true' },
-                                              locked: true,
-                                              scoped: true,
-                                          }),
-                                      ]
-                                    : []),
-                                check(['mypy'], { list: (folders) => [...folders, ...python, ...option('--cache-dir', cache('mypy'))] }),
-                                check(['refurb'], { list: (folders) => [...option('--config-file', configuration('refurb')), ...python, ...folders, ...Array.fromNullishOr(cache('refurb')).flatMap((at) => ['--', '--cache-dir', at])] }),
-                                check(['vulture'], { list: (folders) => [...option('--config', configuration('vulture')), ...folders], matches: ['*.py'], inputGlobs: ['*.py'], configs: [MANIFEST], variables: [], resolves: false }),
-                            ]),
-                            tasks: Record.getSuccesses({
-                                test: check(['pytest'], {
-                                    ...pytest,
-                                    list: (folders) => [
-                                        ...folders,
-                                        ...pytestCache,
-                                        ...folders.flatMap((at) => {
-                                            const directory = at.replaceAll(/[[?*]/gu, '[$&]');
-                                            return [`--ignore-glob=${posix.join(directory, BENCHMARKS)}`, `--ignore-glob=${posix.join(directory, '*', BENCHMARKS)}`];
-                                        }),
+                            generated: [...Array.fromNullishOr(environmentPath), ...Array.fromNullishOr(outputPath)],
+                            globs: [...steps, ...Record.values(tasks)].flatMap(Struct.get('globs')),
+                            define: (everyone: readonly { readonly lock: string; readonly root: string; readonly generated: readonly string[] }[], hits: ReadonlyMap<string, readonly string[]>) => {
+                                const excluded = outermostRoots(
+                                    [...everyone.filter((other) => other.lock !== lock && !projects.some((sibling) => sibling.root === other.root)).map(Struct.get('root')), ...configRoots.filter((at) => at !== root), ...everyone.flatMap(Struct.get('generated'))].filter(
+                                        (at) => at !== member.root && paths.isContained(posix.relative(member.root, at)),
+                                    ),
+                                );
+                                const checked = Array.getSomes(steps.map((step) => step.plan(hits, excluded)));
+                                const planned = Record.getSomes(Record.map(tasks, (task) => task.plan(hits, excluded)));
+                                const checkSteps = [...(owner ? [{ entry: { command: ['uv', 'lock', '--check', '--project', '.'], cwd: member.root }, inputs: [...locking, UV_VERSION, { env: 'UV_PREVIEW_FEATURES' }] }] : []), ...checked];
+                                const cachePatterns = [
+                                    ...leaves.map((leaf) => posix.join(Glob.escape(leaf), '**', '__pycache__')),
+                                    ...(owner ? [Glob.escape(posix.join(member.root, '.venv'))] : []),
+                                    ...(checked.length + Struct.keys(planned).length > 0 && environmentPath !== undefined ? [Glob.escape(environmentPath)] : []),
+                                ];
+                                const clean = {
+                                    ...(member.root === shallowest && { commands: [Array.make('uv', '--project', '.', 'cache', 'prune')], cwd: member.root }),
+                                    ...(Option.isSome(rootPixi) && { cacheCommands: [Array.make('pixi', 'clean', '--manifest-path', rootPixi.value.manifest)] }),
+                                    ...(cachePatterns.length > 0 && { cachePatterns }),
+                                };
+                                const linked = Array.dedupe(
+                                    extras(member.id)
+                                        .flatMap(dependencies)
+                                        .flatMap((id) => Array.fromNullishOr(locals[id])),
+                                )
+                                    .filter((at) => at !== member.root && everyone.some((other) => other.root === at))
+                                    .map(paths.projectAt);
+                                return {
+                                    ...(member.named && { name: member.name }),
+                                    ...(Option.isSome(rootPixi) && { metadata: { technologies: ['python', 'pixi'] } }),
+                                    ...(versioned && { release: { version: { versionActionsOptions: { lock } } } }),
+                                    ...(linked.length > 0 && { implicitDependencies: linked }),
+                                    ...(Struct.keys(clean).length > 0 && { clean }),
+                                    targets: [
+                                        ...(checkSteps.length === 0
+                                            ? []
+                                            : [
+                                                  {
+                                                      verb: 'check',
+                                                      ...(member.root === '.' ? { tool: 'python' } : { merge: true }),
+                                                      target: {
+                                                          executor: context.nxExecutor('run'),
+                                                          cache: true,
+                                                          options: { commands: checkSteps.map(Struct.get('entry')), parallel: true },
+                                                          inputs: Array.dedupe(checkSteps.flatMap(Struct.get('inputs'))),
+                                                          metadata: { help: Option.match(Array.head(checked), { onNone: () => ({ command: 'uv lock --help', example: { args: ['--offline'] } }), onSome: Struct.get('help') }) },
+                                                      } satisfies TargetConfiguration,
+                                                  },
+                                              ]),
+                                        ...(owner ? [context.upgrade('uv', { options: { cwd: member.root, commands: [{ apply: ['uv', 'lock', '--upgrade', '--project', '.'], preview: ['uv', 'lock', '--upgrade', '--project', '.', '--dry-run'] }] }, inputs: locking, help: 'uv lock --help' })] : []),
+                                        ...Option.toArray(rootPixi).map((workspace) =>
+                                            context.upgrade('pixi', {
+                                                technology: 'pixi',
+                                                options: { cwd: '.', commands: [{ apply: ['pixi', 'update', '--manifest-path', workspace.manifest], preview: ['pixi', 'update', '--manifest-path', workspace.manifest, '--dry-run'] }] },
+                                                inputs: [paths.fileset(workspace.manifest), paths.fileset(workspace.lock)],
+                                                description: 'Moves Pixi packages to the newest release their requirement allows',
+                                                help: 'pixi update --help',
+                                            }),
+                                        ),
+                                        ...(packaged
+                                            ? [
+                                                  {
+                                                      verb: 'build',
+                                                      release: versioned,
+                                                      target: {
+                                                          executor: 'nx:run-commands',
+                                                          cache: true,
+                                                          options: { command: ['uv', 'build', '--project', '.', '--package', member.name, '--no-sources', ...Array.fromNullishOr(outputPath).flatMap((at) => ['--out-dir', posix.relative(root, at), '--clear', '--no-create-gitignore'])], cwd: root },
+                                                          inputs: [...projectFiles, paths.fileset(root, MANIFEST), ...settingInputs, ...pixiInputs, UV_VERSION],
+                                                          outputs: outputPath === undefined ? [`${distribution}.tar.gz`, `${distribution}-*.whl`, '.gitignore'].map((file) => paths.fileset(folder, file)) : [paths.fileset(outputPath)],
+                                                          metadata: { help: { command: 'uv build --help', example: { args: ['--wheel'] } } },
+                                                      } satisfies TargetConfiguration,
+                                                  },
+                                              ]
+                                            : []),
+                                        ...(packaged && !Record.isEmptyRecord(scripts)
+                                            ? [
+                                                  {
+                                                      verb: 'install',
+                                                      target: {
+                                                          command: `${CommandLine.display(['uv', '--color', 'never', 'export', '--project', paths.relativize(member.root, root), '--locked', '--package', member.name, '--no-default-groups', '--no-emit-local', '--no-hashes', '--quiet'])} | ${CommandLine.display(['uv', '--project', '.', 'tool', 'install', '--constraints', '-', ...names(reach([member.id])).flatMap((local) => ['--reinstall-package', local]), ...option('--python', range), '.'])}`,
+                                                          options: { cwd: member.root },
+                                                          inputs: [...projectFiles, ...resolutionInputs],
+                                                          metadata: { description: 'Installs the member scripts at the versions uv.lock pins', help: { command: 'uv tool install --help', example: { args: ['--editable'] } } },
+                                                      } satisfies TargetConfiguration,
+                                                  },
+                                              ]
+                                            : []),
+                                        ...(versioned && !dynamic.includes('classifiers') && !classifiers.some((classifier) => classifier.startsWith('Private ::'))
+                                            ? [
+                                                  context.publish({
+                                                      dependsOn: [context.targetName('build')],
+                                                      files: ['**/*.whl', '**/*.tar.gz'],
+                                                      options: {
+                                                          commands: [`${CommandLine.display(['uv', '--project', root, 'publish', ...publishIndex])} {args.file}`],
+                                                          preview: [`${CommandLine.display(['uv', '--project', root, 'publish', '--dry-run', ...publishIndex])} {args.file}`],
+                                                          credentials: ['ACTIONS_ID_TOKEN_REQUEST_URL'],
+                                                      },
+                                                      help: 'uv publish --help',
+                                                  }),
+                                              ]
+                                            : []),
+                                        ...Record.toEntries(planned).map(([verb, task]) => ({
+                                            verb,
+                                            target: { executor: 'nx:run-commands', cache: task.cacheable, options: task.entry, inputs: Array.dedupe(task.inputs), metadata: { help: task.help } } satisfies TargetConfiguration,
+                                        })),
                                     ],
-                                    matches: patterns,
-                                    ignore: [BENCHMARKS],
-                                    select: (globs) => Result.orElse(environment('pytest', globs, 'test'), () => environment('pytest', globs)),
-                                }),
-                                bench: check(['pytest', '-p', 'benchmark', '-o', `python_files=${BENCHMARKS}`, ...Array.fromNullishOr(resolvePath(options.benchmarkPath)).flatMap((at) => ['--benchmark-autosave', '--benchmark-storage', posix.relative(root, at)])], {
-                                    ...pytest,
-                                    list: (folders) => [...folders, ...pytestCache],
-                                    matches: [BENCHMARKS],
-                                    select: (globs) => environment('pytest-benchmark', globs, 'bench'),
-                                    cacheable: false,
-                                }),
-                            }),
-                            targets: [
-                                ...(owner ? [context.upgrade('uv', { options: { cwd: member.root, commands: [{ apply: ['uv', 'lock', '--upgrade', '--project', '.'], preview: ['uv', 'lock', '--upgrade', '--project', '.', '--dry-run'] }] }, inputs: locking, help: 'uv lock --help' })] : []),
-                                ...Option.toArray(rootPixi).map((workspace) =>
-                                    context.upgrade('pixi', {
-                                        technology: 'pixi',
-                                        options: { cwd: '.', commands: [{ apply: ['pixi', 'update', '--manifest-path', workspace.manifest], preview: ['pixi', 'update', '--manifest-path', workspace.manifest, '--dry-run'] }] },
-                                        inputs: [paths.fileset(workspace.manifest), paths.fileset(workspace.lock)],
-                                        description: 'Moves Pixi packages to the newest release their requirement allows',
-                                        help: 'pixi update --help',
-                                    }),
-                                ),
-                                ...(packaged
-                                    ? [
-                                          {
-                                              verb: 'build',
-                                              release: versioned,
-                                              target: {
-                                                  executor: 'nx:run-commands',
-                                                  cache: true,
-                                                  options: { command: ['uv', 'build', '--project', '.', '--package', member.name, '--no-sources', ...Array.fromNullishOr(outputPath).flatMap((at) => ['--out-dir', posix.relative(root, at), '--clear', '--no-create-gitignore'])], cwd: root },
-                                                  inputs: [...projectFiles, paths.fileset(root, MANIFEST), ...settingInputs, ...pixiInputs, UV_VERSION],
-                                                  outputs: outputPath === undefined ? [`${distribution}.tar.gz`, `${distribution}-*.whl`, '.gitignore'].map((file) => paths.fileset(folder, file)) : [paths.fileset(outputPath)],
-                                                  metadata: { help: { command: 'uv build --help', example: { args: ['--wheel'] } } },
-                                              } satisfies TargetConfiguration,
-                                          },
-                                      ]
-                                    : []),
-                                ...(packaged && !Record.isEmptyRecord(scripts)
-                                    ? [
-                                          {
-                                              verb: 'install',
-                                              target: {
-                                                  command: [
-                                                      'uv --color never export --project',
-                                                      quoteShellArg(relativeProject(member.root, root)),
-                                                      '--locked --package',
-                                                      quoteShellArg(member.name),
-                                                      '--no-default-groups --no-emit-local --no-hashes --quiet | uv --project . tool install --constraints -',
-                                                      ...names(reach([member.id])).map((local) => `--reinstall-package ${quoteShellArg(local)}`),
-                                                      ...option('--python', UndefinedOr.map(range, quoteShellArg)),
-                                                      '.',
-                                                  ].join(' '),
-                                                  options: { cwd: member.root },
-                                                  inputs: [...projectFiles, ...resolutionInputs],
-                                                  metadata: { description: 'Installs the member scripts at the versions uv.lock pins', help: { command: 'uv tool install --help', example: { args: ['--editable'] } } },
-                                              } satisfies TargetConfiguration,
-                                          },
-                                      ]
-                                    : []),
-                                ...(versioned && !dynamic.includes('classifiers') && !classifiers.some((classifier) => classifier.startsWith('Private ::'))
-                                    ? [
-                                          context.publish({
-                                              dependsOn: [context.targetName('build')],
-                                              files: ['**/*.whl', '**/*.tar.gz'],
-                                              options: {
-                                                  commands: [['uv', '--project', publishProject, 'publish', ...publishIndex, '{args.file}'].join(' ')],
-                                                  preview: [['uv', '--project', publishProject, 'publish', '--dry-run', ...publishIndex, '{args.file}'].join(' ')],
-                                                  credentials: ['ACTIONS_ID_TOKEN_REQUEST_URL'],
-                                              },
-                                              help: 'uv publish --help',
-                                          }),
-                                      ]
-                                    : []),
-                            ],
-                            name: member.name,
-                            named: member.named,
-                            versioned,
-                            pixi: rootPixi,
-                            cachePatterns: [...leaves.map((leaf) => posix.join(Glob.escape(leaf), '**', '__pycache__')), ...(owner ? [Glob.escape(posix.join(member.root, '.venv'))] : [])],
+                                };
+                            },
                         };
                     }),
                 };
@@ -490,91 +506,23 @@ const plugin = createPlugin({
             { concurrency: 'unbounded' },
         );
         const members = Array.getSuccesses(loaded).flatMap(Struct.get('members'));
-        const missedLocks = new Set<string>(missed);
-        const planned = members.filter((member) => missedLocks.has(member.lock));
-        const globs = Array.dedupe(planned.flatMap((member) => [...member.steps, ...Record.values(member.tasks)]).flatMap(Struct.get('globs')));
+        const planned = members.filter((member) => missed.includes(member.lock));
+        const globs = Array.dedupe(planned.flatMap(Struct.get('globs')));
         const hits = new Map(Iterator.zip([globs, globs.length === 0 ? [] : yield* context.glob(globs)]));
-        const memberRoots = new Set(members.map(Struct.get('root')));
-        const generated = members.flatMap((member) => [...Array.fromNullishOr(member.environmentPath), ...Array.fromNullishOr(member.outputPath)]);
-        const definitions = planned.map((member) => {
-            const excluded = outermostRoots(
-                [...members.filter((other) => other.lock !== member.lock && !member.siblings.has(other.root)).map(Struct.get('root')), ...configRoots.filter((at) => at !== member.workspaceRoot), ...generated].filter((at) => at !== member.root && paths.isContained(posix.relative(member.root, at))),
-            );
-            const outside = new Set(excluded);
-            const excludedInputs = excluded.map((at) => `!${paths.fileset(at, '**', '*')}`);
-            const steps = member.steps.filter((step) => step.applies(hits, outside));
-            const tasks = Record.filter(member.tasks, (task) => task.applies(hits, outside));
-            const checkSteps = [
-                ...member.lockSteps,
-                ...steps.map((step) => ({
-                    entry: { ...step.entry, command: [...step.entry.command, ...(step.scoped ? excluded.flatMap((at) => ['--exclude', `./${Glob.escape(posix.relative(member.root, at)).replaceAll(' ', globalThis.String.raw`\ `)}/`]) : [])] },
-                    inputs: [...step.inputs, ...excludedInputs],
-                })),
-            ];
-            const cachePatterns = [...member.cachePatterns, ...(steps.length + Struct.keys(tasks).length > 0 && member.environmentPath !== undefined ? [Glob.escape(member.environmentPath)] : [])];
-            const clean = {
-                ...(member.root === shallowest && { commands: [Array.make('uv', '--project', '.', 'cache', 'prune')], cwd: member.root }),
-                ...(Option.isSome(member.pixi) && { cacheCommands: [Array.make('pixi', 'clean', '--manifest-path', member.pixi.value.manifest)] }),
-                ...(cachePatterns.length > 0 && { cachePatterns }),
-            };
-            const linked = member.dependencyRoots.filter((at) => memberRoots.has(at)).map(paths.projectAt);
-            return {
-                lock: member.lock,
-                root: member.root,
-                definition: {
-                    ...(member.named && { name: member.name }),
-                    ...(Option.isSome(member.pixi) && { metadata: { technologies: ['python', 'pixi'] } }),
-                    ...(member.versioned && { release: { version: { versionActionsOptions: { lock: member.lock } } } }),
-                    ...(linked.length > 0 && { implicitDependencies: linked }),
-                    ...(Struct.keys(clean).length > 0 && { clean }),
-                    targets: [
-                        ...(checkSteps.length === 0
-                            ? []
-                            : [
-                                  {
-                                      verb: 'check',
-                                      ...(member.root === '.' ? { tool: 'python' } : { merge: true }),
-                                      target: {
-                                          executor: context.nxExecutor('run'),
-                                          cache: true,
-                                          options: { commands: checkSteps.map(Struct.get('entry')), parallel: true },
-                                          inputs: Array.dedupe(checkSteps.flatMap(Struct.get('inputs'))),
-                                          metadata: {
-                                              help: Option.match(Array.head(steps), {
-                                                  onNone: () => ({ command: 'uv lock --help', example: { args: ['--offline'] } }),
-                                                  onSome: (step) => ({ command: step.help, example: {} }),
-                                              }),
-                                          },
-                                      } satisfies TargetConfiguration,
-                                  },
-                              ]),
-                        ...member.targets,
-                        ...Record.toEntries(tasks).map(([verb, task]) => ({
-                            verb,
-                            target: { executor: 'nx:run-commands', cache: task.cacheable, options: task.entry, inputs: Array.dedupe([...task.inputs, ...excludedInputs]), metadata: { help: { command: task.help, example: {} } } } satisfies TargetConfiguration,
-                        })),
-                    ],
-                },
-            };
-        });
-        const byLock = new Map(
-            Array.zip(context.configFiles, loaded)
-                .filter(([lock]) => missedLocks.has(lock))
-                .map(
-                    ([lock, result]) =>
-                        [
-                            lock,
-                            Result.map(result, (workspace) => ({
-                                projects: Record.fromEntries(definitions.filter((entry) => entry.lock === lock).map((entry) => [entry.root, entry.definition] as const)),
-                                sources: workspace.sources,
-                                installed: Array.fromNullishOr(installed),
-                                environment: ['PATH', 'PIXI_WORKSPACE_MANIFEST', 'PIXI_PROJECT_MANIFEST'],
-                                warnings: workspace.warnings,
-                            })),
-                        ] as const,
+        const byLock = new Map(Array.zip(context.configFiles, loaded));
+        return (lock: string) =>
+            UndefinedOr.map(byLock.get(lock), (result) =>
+                result.pipe(
+                    Result.map(({ sources, warnings }) => ({
+                        projects: Record.fromEntries(planned.filter((member) => member.lock === lock).map((member) => [member.root, member.define(members, hits)] as const)),
+                        sources,
+                        installed: Array.fromNullishOr(installed),
+                        environment: ['PATH', 'PIXI_WORKSPACE_MANIFEST', 'PIXI_PROJECT_MANIFEST'],
+                        warnings,
+                    })),
+                    Effect.fromResult,
                 ),
-        );
-        return (lock: string) => UndefinedOr.map(byLock.get(lock), Effect.fromResult);
+            );
     }),
 });
 
