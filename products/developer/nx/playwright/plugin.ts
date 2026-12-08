@@ -61,8 +61,7 @@ const plugin = createPlugin({
             const home = posix.dirname(file);
             return isProject(home)
                 ? Effect.gen(function* () {
-                      const manifest = posix.join(home, 'package.json');
-                      const declaredPackages = Option.match(readJson(manifest, Dependencies), { onNone: Array.empty<string>, onSome: (held) => Dependencies.names(held, ['dependencies', 'devDependencies']) });
+                      const declaredPackages = Option.match(readJson(posix.join(home, 'package.json'), Dependencies), { onNone: Array.empty<string>, onSome: (held) => Dependencies.names(held, ['dependencies', 'devDependencies']) });
                       const outputTemplate = Option.fromUndefinedOr(options.outputPath).pipe(
                           Option.map((raw) => normalizePath(raw).replace(/^(?:\{workspaceRoot\}\/+|\/+)/u, '')),
                           Option.filter(String.isNonEmpty),
@@ -74,10 +73,6 @@ const plugin = createPlugin({
                       const loadedWithScripts = Array.dedupe([...resolved.loaded, ...scripts]);
                       const { packages, installed } = evaluate.findPackages({ workspaceRoot, file, specifiers: ['@playwright/test', ...declaredPackages], loaded: loadedWithScripts });
                       const [tasks, unparsed] = Array.partition(resolved.commands, (command) => Result.mapError(Schema.decodeUnknownResult(Target)(NX_RUN.exec(command)?.groups), () => command));
-                      const testName = targetName('test');
-                      const packName = targetName('pack');
-                      const buildName = targetName('build');
-                      const warnings = unparsed.filter((command) => NX_COMMAND.test(command)).map((command) => `${file}: webServer command "${command}" names no Nx task, so ${testName} waits for none`);
                       const suites = resolved.suites.map((suite) => ({
                           ...suite,
                           testDir: relativize(suite.testDir),
@@ -96,7 +91,8 @@ const plugin = createPlugin({
                       const reached = new Set(packed.flatMap(Struct.get('closure')));
                       const tested = packed.length > 0 ? suites.filter(({ name, default: selectable, files }) => selectable && files.length > 0 && !reached.has(name)) : suites;
                       const testedClosure = new Set(tested.flatMap(Struct.get('closure')));
-                      const packedFiles = new Set(suites.filter(({ name }) => reached.has(name)).flatMap(Struct.get('files')));
+                      const reachedSuites = suites.filter(({ name }) => reached.has(name));
+                      const packedFiles = new Set(reachedSuites.flatMap(Struct.get('files')));
                       const testedFiles = new Set(suites.filter(({ name }) => testedClosure.has(name)).flatMap(Struct.get('files')));
                       const command = (chosen: readonly Suite[], ...flags: readonly string[]) => ['playwright', 'test', '--forbid-only', ...(packed.length > 0 ? chosen.map(({ name }) => `--project=${name}`) : []), ...flags];
                       const configInput = yield* evaluate.configInputs({
@@ -109,7 +105,7 @@ const plugin = createPlugin({
                       });
                       const sharedDependsOn: NonNullable<TargetConfiguration['dependsOn']> = [
                           ...configInput.dependsOn,
-                          `^${buildName}`,
+                          `^${targetName('build')}`,
                           ...Record.collect(Array.groupBy(tasks, Struct.get('target')), (target, rows) => ({ projects: Array.dedupe(rows.map(Struct.get('project'))).toSorted(Order.String), target, waitFor: 'ready' as const })),
                       ];
                       const envInputs = Array.dedupe([...resolved.environment.filter((name) => name !== 'CI'), ...(resolved.hasWebServer ? ['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'no_proxy', 'all_proxy', 'NODE_EXTRA_CA_CERTS'] : [])]).map((name) => ({ env: name }));
@@ -132,7 +128,7 @@ const plugin = createPlugin({
                                             inputs: [...sharedInputs, ...[...packedFiles.difference(testedFiles)].map((at) => `!${paths.fileset(at)}`)],
                                             outputs: Array.dedupe([...outputFolders, ...(resolvedOutput === undefined ? tested.map(Struct.get('outputDir')).filter(paths.isContained).map(escapeGlob) : []), ...reported.filter(apart).map(escapeGlob)]).map((at) => posix.join('{workspaceRoot}', at)),
                                             metadata: {
-                                                description: `Runs every Playwright project a run without --project selects and ${packName} does not run, with the projects each depends on and its teardown, after builds of dependencies and once each reused webServer task is ready`,
+                                                description: `Runs every Playwright project a run without --project selects and ${targetName('pack')} does not run, with the projects each depends on and its teardown, after builds of dependencies and once each reused webServer task is ready`,
                                                 help,
                                             },
                                         } satisfies TargetConfiguration,
@@ -149,13 +145,7 @@ const plugin = createPlugin({
                                             dependsOn: sharedDependsOn,
                                             cache: true,
                                             inputs: [...sharedInputs, platformInput, ...[...testedFiles.difference(packedFiles)].map((at) => `!${paths.fileset(at)}`)],
-                                            outputs: Array.dedupe(
-                                                suites
-                                                    .filter(({ name }) => reached.has(name))
-                                                    .map(Struct.get('outputDir'))
-                                                    .filter(paths.isContained)
-                                                    .map((outputDir) => paths.fileset(outputDir)),
-                                            ),
+                                            outputs: Array.dedupe(reachedSuites.map(Struct.get('outputDir')).filter(paths.isContained)).map((outputDir) => paths.fileset(outputDir)),
                                             metadata: {
                                                 description: `Writes files of Playwright projects ${packed.map(({ name }) => name).join(', ')} into their outputDir, which playwright test empties first, with the projects each depends on and its teardown`,
                                                 help,
@@ -169,7 +159,7 @@ const plugin = createPlugin({
                       return {
                           projects: {
                               [home]: {
-                                  ...(targets.length > 0 && { targets }),
+                                  targets,
                                   ...(file === firstProjectConfig && {
                                       clean: {
                                           cacheCommands: [{ command: Array.make('playwright', 'clear-cache'), cwd: home }],
@@ -185,7 +175,7 @@ const plugin = createPlugin({
                           listings: Array.dedupe([...scanned, PLAYWRIGHT_CONFIG_GLOB, ...earlierManifests]),
                           installed,
                           environment: resolved.environment,
-                          warnings,
+                          warnings: unparsed.filter((line) => NX_COMMAND.test(line)).map((line) => `${file}: webServer command "${line}" names no Nx task, so ${targetName('test')} waits for none`),
                       };
                   })
                 : unregistered(home);

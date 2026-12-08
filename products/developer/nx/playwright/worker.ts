@@ -62,11 +62,9 @@ const ReporterOptions = Schema.Struct({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const toFilePath = UndefinedOr.liftThrowable(fileURLToPath);
-
 const recordUserEnv = (environment: Set<string | symbol>, keys: readonly (string | symbol)[]) => {
     const script = getCallSites().find(({ scriptName }) => scriptName !== '' && scriptName !== import.meta.url && !scriptName.startsWith('node:'))?.scriptName ?? '';
-    const caller = toFilePath(script) ?? script;
+    const caller = UndefinedOr.liftThrowable(fileURLToPath)(script) ?? script;
     (isAbsolute(caller) && !caller.split(/[/\\]/u).includes('node_modules') ? keys : []).forEach((key) => {
         environment.add(key);
     });
