@@ -5,7 +5,7 @@ import { SshReader, SshWriter } from '@peculiar/ssh';
 import { Array, ByteSize, Bytes, Context, Data, DateTime, Deferred, Effect, FileSystem, Function, HashMap, HashSet, Layer, Match, Option, Order, Path, PlatformError, Predicate, Record, Result, type Scope, Semaphore, Sink, Stream, Struct, SynchronizedRef, TxRef } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { SshError } from '#/errors';
-import { Mux } from '#/mux';
+import { Mux } from '#/protocol/mux';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

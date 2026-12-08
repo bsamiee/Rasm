@@ -11,8 +11,8 @@ import { Socket } from 'effect/socket';
 import { Destination } from '#/destination';
 import { SshError } from '#/errors';
 import { Forward } from '#/forward';
-import { Mux } from '#/mux';
-import { Sftp } from '#/sftp';
+import { Mux } from '#/protocol/mux';
+import { Sftp } from '#/protocol/sftp';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
