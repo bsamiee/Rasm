@@ -139,14 +139,9 @@ const make = Effect.fnUntraced(function* (config: { readonly fonts?: Fonts } = {
             const images = yield* Effect.forEach(Array.dedupe(sizes), (size) => png(icon, { ...options, frame: frame(size) }), { concurrency: 'unbounded' });
             return yield* Ico.encode(images, Master.subject(icon.largest));
         }),
-        icns: Effect.fn('Renderer.icns')(function* (icon: Icon, { types, frame = (size) => Frame.square(icon.select(size), size), ...options }: Omit<RenderOptions, 'frame'> & { readonly types?: Array.NonEmptyReadonlyArray<Icns['entries'][number]['type']>; readonly frame?: (size: number) => Frame } = {}) {
-            const entries = yield* Effect.forEach(
-                Map.groupBy(Array.dedupe(types ?? Record.keys(Icns.sizes)), (type) => Icns.sizes[type]),
-                ([size, group]) => Effect.map(png(icon, { ...options, frame: frame(size) }), (image) => group.map((type) => ({ type, png: image }))),
-                { concurrency: 'unbounded' },
-            );
-            const icns = yield* Effect.orDie(Schema.decodeUnknownEffect(Icns)({ entries: entries.flat() }));
-            return yield* icns.encode(Master.subject(icon.largest));
+        icns: Effect.fn('Renderer.icns')(function* (icon: Icon, { types, frame = (size) => Frame.square(icon.select(size), size), ...options }: Omit<RenderOptions, 'frame'> & { readonly types?: Array.NonEmptyReadonlyArray<keyof typeof Icns.types>; readonly frame?: (size: number) => Frame } = {}) {
+            const entries = yield* Effect.forEach(Map.groupBy(Array.dedupe(types ?? Record.keys(Icns.types)), Icns.pixels), ([size, group]) => Effect.map(png(icon, { ...options, frame: frame(size) }), (image) => group.map((type) => Icns.Entry.cases.Image.make({ type, png: image }))), { concurrency: 'unbounded' });
+            return yield* Icns.make({ entries: yield* Option.liftPredicate(entries.flat(), Array.isArrayNonEmpty).pipe(Effect.fromOption, Effect.orDie) }).encode(Master.subject(icon.largest));
         }),
         ink: Effect.fn('Renderer.ink')(function* (icon: Icon, { targetWidth, fonts: given }: { readonly targetWidth?: number; readonly fonts?: Fonts } = {}) {
             const master = icon.select(targetWidth);
