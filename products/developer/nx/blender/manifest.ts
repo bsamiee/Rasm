@@ -7,11 +7,11 @@ import { BlenderError } from '#/errors';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Manifest extends Schema.Class<Manifest>('Manifest')({
+class Manifest extends Schema.Class<Manifest, { readonly brand: unique symbol }>('Manifest')({
     id: Schema.NonEmptyString,
     version: Schema.NonEmptyString,
-    platforms: Schema.optionalKey(Schema.Array(Schema.String)),
-    build: Schema.optionalKey(Schema.Struct({ generated: Schema.optionalKey(Schema.Struct({ platforms: Schema.optionalKey(Schema.Array(Schema.String)) })) })),
+    platforms: Schema.String.pipe(Schema.Array, Schema.optionalKey),
+    build: Schema.optionalKey(Schema.Struct({ generated: Schema.optionalKey(Schema.Struct({ platforms: Schema.String.pipe(Schema.Array, Schema.optionalKey) })) })),
     document: Schema.Record(Schema.String, Schema.Unknown),
 }) {
     // --- [BUILDER]

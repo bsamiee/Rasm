@@ -255,7 +255,7 @@ describe('@rasm/nx-blender project inference', () => {
         const graph = await workspace
             .write({
                 'tools/blender_manifest.toml': MANIFEST('marker_tools'),
-                'tools/project.json': Schema.encodeSync(Schema.UnknownFromJsonString)({
+                'tools/project.json': Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))({
                     name: 'marker_tools',
                     targets: {
                         check: {

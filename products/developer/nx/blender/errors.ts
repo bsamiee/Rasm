@@ -11,7 +11,7 @@ class BlenderError extends Schema.TaggedError<BlenderError, { readonly brand: un
         Ambiguous: { archives: Schema.Array(Schema.String) },
         Missing: { path: Schema.String },
         Refused: { output: Schema.String },
-        Failed: { skipped: Schema.Number, failures: Schema.Number, errors: Schema.Number },
+        Failed: { skipped: Schema.Finite, failures: Schema.Finite, errors: Schema.Finite },
         Mismatch: { expected: Schema.String, actual: Schema.String },
     }),
     subject: Schema.String,
@@ -23,7 +23,7 @@ class BlenderError extends Schema.TaggedError<BlenderError, { readonly brand: un
             reason,
             subject,
             ...(cause !== undefined && { cause }),
-            message: [`${subject}: ${String.noCase(reason._tag)}`, ...Record.toEntries(Struct.omit(reason, ['_tag'])).map(([field, value]) => `${field}=${Array.ensure(value).join(', ')}`)].join(' '),
+            message: [`${subject}: ${String.noCase(reason._tag)}`, ...Record.toEntries(Struct.omit(reason, ['_tag'])).map(([field, value]) => [field, Array.ensure(value).join(', ')].join('='))].join(' '),
         });
 }
 

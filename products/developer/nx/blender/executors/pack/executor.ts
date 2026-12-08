@@ -64,7 +64,7 @@ const packBlender = executor(
             { concurrency: 'unbounded', discard: true },
         );
         const pyproject = yield* fs.readFileString(path.join(member, Pyproject.file)).pipe(
-            Effect.map(Option.some),
+            Effect.asSome,
             Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
         );
         const sources = yield* Option.match(pyproject, {
@@ -85,7 +85,7 @@ const packBlender = executor(
                         .map(({ url, hashes: { sha256 } }) => ({ url, sha256, file: decodeURIComponent(path.basename(new URL(url).pathname)) }))
                         .map((wheel) => [identifyWheel(path.basename(wheel.file, '.whl')), wheel]),
                 );
-                const owned = yield* Effect.tryPromise(() => createProjectFileMapUsingProjectGraph(projectGraph));
+                const owned = yield* Effect.promise(() => createProjectFileMapUsingProjectGraph(projectGraph));
                 yield* Effect.forEach(
                     (owned[project.name] ?? []).map(({ file }) => ({ file, relative: path.relative(path.dirname(manifest), file) })).filter(({ relative }) => paths.isContained(relative)),
                     ({ file, relative }) => Effect.flatMap(fs.realPath(path.join(root, file)), (from) => fs.copy(from, path.join(source, relative))),
@@ -116,7 +116,7 @@ const packBlender = executor(
                     Effect.when(Effect.succeed(Array.isReadonlyArrayNonEmpty(vendored))),
                 );
                 const records = yield* Effect.forEach(
-                    Option.getOrElse(split, () => Record.keys(PYTHON_PLATFORMS)),
+                    split.pipe(Option.getOrElse(() => Record.keys(PYTHON_PLATFORMS))),
                     Effect.fnUntraced(function* (platform) {
                         const target = yield* Effect.fromNullishOr(PYTHON_PLATFORMS[platform]).pipe(Effect.mapError(BlenderError.of({ _tag: 'Unsupported', platform }, manifest)));
                         const folder = path.join(work, platform);
@@ -149,10 +149,12 @@ const packBlender = executor(
                     { concurrency: 16, discard: true },
                 );
                 return yield* Effect.forEach(
-                    Option.match(split, {
-                        onNone: () => [{ fields: declared.document, bundle: selections }],
-                        onSome: (platforms) => platforms.map((platform) => ({ fields: { ...declared.document, platforms: [platform] }, bundle: selections.filter((each) => each.platform === platform) })),
-                    }),
+                    split.pipe(
+                        Option.match({
+                            onNone: () => [{ fields: declared.document, bundle: selections }],
+                            onSome: (platforms) => platforms.map((platform) => ({ fields: { ...declared.document, platforms: [platform] }, bundle: selections.filter((each) => each.platform === platform) })),
+                        }),
+                    ),
                     Effect.fnUntraced(function* ({ fields, bundle }) {
                         const stage = yield* fs.makeTempDirectoryScoped();
                         const copies = Array.dedupe(bundle.map(Struct.get('wheel'))).map(({ sha256, file }) => ({ from: path.join(store, `${sha256}.whl`), to: `./wheels/${file}` }));
@@ -165,7 +167,7 @@ const packBlender = executor(
                 );
             }),
         });
-        yield* Effect.forEach(sources, (source) => run(['uv', '--color', 'never', ...Manifest.builder, 'build', ...Option.toArray(Option.as(split, '--split-platforms')), '--source-dir', source, '--output-dir', output, ...__unparsed__], { cwd: root }), { concurrency: 'unbounded', discard: true });
+        yield* Effect.forEach(sources, (source) => run(['uv', '--color', 'never', ...Manifest.builder, 'build', ...split.pipe(Option.as('--split-platforms'), Option.toArray), '--source-dir', source, '--output-dir', output, ...__unparsed__], { cwd: root }), { concurrency: 'unbounded', discard: true });
     },
 );
 

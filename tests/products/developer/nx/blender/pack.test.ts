@@ -81,7 +81,9 @@ describe('@rasm/nx-blender:pack', () => {
         const linuxSha = createHash('sha256').update(linuxBytes).digest('hex');
         const macosSha = createHash('sha256').update(macosBytes).digest('hex');
         const served: Record.ReadonlyRecord<string, Buffer> = { '/demo-1.0.0-cp313-cp313-manylinux_2_28_x86_64.whl': linuxBytes, '/demo-1.0.0-cp313-cp313-macosx_11_0_arm64.whl': macosBytes };
-        const serve = vi.fn<RequestListener>((request, response) => Option.match(Option.fromUndefinedOr(served[request.url ?? '']), { onNone: () => response.writeHead(404).end(), onSome: (bytes) => response.end(bytes) }));
+        const serve = vi.fn<RequestListener>((request, response) => {
+            Option.match(Option.fromUndefinedOr(served[request.url ?? '']), { onNone: () => response.writeHead(404).end(), onSome: (bytes) => response.end(bytes) });
+        });
         const server = await listen(0, serve);
         const base = `http://127.0.0.1:${server.port}`;
         const pylock = ['requires-python = "==3.13.*"', '[[packages]]', 'name = "demo"', `wheels = [{ url = "${base}/demo-1.0.0-cp313-cp313-manylinux_2_28_x86_64.whl", hashes = { sha256 = "${linuxSha}" } }, { url = "${base}/demo-1.0.0-cp313-cp313-macosx_11_0_arm64.whl", hashes = { sha256 = "${macosSha}" } }]`].join(

@@ -29,6 +29,11 @@ class Options extends Schema.Opaque<Options>()(
     }),
 ) {}
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const locked = (workspace: string) => ['uv.lock', Pyproject.file].map((name) => `{workspaceRoot}/${escapeGlob(posix.join(workspace, name))}`);
+const help = (verb: string) => ({ command: `uv ${Manifest.builder.map(quoteShellArg).join(' ')} ${verb} --help`, example: {} });
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const plugin = createPlugin({
@@ -54,7 +59,7 @@ const plugin = createPlugin({
             const pyprojects = globbed.slice(0, dirs.length).flat();
             const [installed, listed, names] = yield* Effect.all(
                 [
-                    Effect.forEach(['uv', 'blender_ext.py'], (tool) => Effect.tryPromise(() => which(tool, { nothrow: true }))),
+                    Effect.forEach(['uv', 'blender_ext.py'], (tool) => Effect.promise(() => which(tool, { nothrow: true }))),
                     Effect.forEach(
                         roots,
                         (root) =>
@@ -103,7 +108,6 @@ const plugin = createPlugin({
             const isProbe = Array.isReadonlyArrayNonEmpty(prepared.cases.get(root) ?? []);
             const projectName = prepared.names.get(root) ?? declared.id;
             const ownerOf = (dir: string) => prepared.members.get(dir) ?? [dir, ...paths.ancestors(dir)].find((each) => prepared.roots.includes(each));
-            const locked = (workspace: string) => ['uv.lock', Pyproject.file].map((name) => `{workspaceRoot}/${escapeGlob(posix.join(workspace, name))}`);
             const owner = ownerOf(root);
             const ownerRef = `directory:${escapeGlob(root)}`;
             const packTarget = targetName('pack');
@@ -129,7 +133,6 @@ const plugin = createPlugin({
                         } satisfies TargetConfiguration,
                     }));
                 });
-            const help = (verb: string) => ({ command: `uv ${Manifest.builder.map(quoteShellArg).join(' ')} ${verb} --help`, example: {} });
             return {
                 projects: {
                     [root]: {

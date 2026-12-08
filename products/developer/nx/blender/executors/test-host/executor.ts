@@ -9,7 +9,7 @@ import { Manifest } from '#/manifest';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Totals = Schema.Struct({ tests: Schema.NumberFromString, skipped: Schema.NumberFromString, failures: Schema.NumberFromString, errors: Schema.NumberFromString });
+const Totals = Schema.Struct({ tests: Schema.FiniteFromString, skipped: Schema.FiniteFromString, failures: Schema.FiniteFromString, errors: Schema.FiniteFromString });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -61,12 +61,11 @@ const testBlenderHost = executor(
         yield* fs.glob('*/result.json', { root: artifacts }).pipe(Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => BlenderError.of({ _tag: 'Missing', path: path.join(artifacts, '*', 'result.json') }, subject)()));
         const undecodable = BlenderError.of({ _tag: 'Undecodable' }, report);
         const events = yield* fs.readFileString(report).pipe(
-            Effect.catchReason('PlatformError', 'NotFound', (cause) => Effect.fail(BlenderError.of({ _tag: 'Missing', path: report }, subject)(cause))),
+            Effect.catchReason('PlatformError', 'NotFound', (cause) => cause.pipe(BlenderError.of({ _tag: 'Missing', path: report }, subject), Effect.fail)),
             Effect.flatMap((text) => Stream.make(text).pipe(Stream.pipeThroughChannel(Xml.decodeString()), Stream.runCollect, Effect.mapError(undecodable))),
         );
         const [suite] = yield* Effect.forEach([['testsuites', 'testsuite'], ['testsuite']], (selector) => Stream.fromIterable(events).pipe(Stream.pipeThroughChannel(Xml.elements(selector)), Stream.runCollect)).pipe(
-            Effect.mapError(undecodable),
-            Effect.map(Array.flatten),
+            Effect.mapBoth({ onFailure: undecodable, onSuccess: Array.flatten }),
             Effect.filterOrFail(Predicate.isTupleOf(1), () => undecodable()),
         );
         yield* Schema.decodeUnknownEffect(Totals)(suite.attributes).pipe(
@@ -81,7 +80,7 @@ const testBlenderHost = executor(
                     .filter((child): child is Xml.Element => Predicate.isObject(child) && child.name === 'testcase')
                     .map(({ attributes: { name = '' } }) =>
                         Schema.decodeUnknownOption(Schema.TemplateLiteralParser([Schema.String, '[', Schema.String, ']']))(name).pipe(
-                            Option.map(([, , parameter]) => parameter),
+                            Option.map((parts) => parts[2]),
                             Option.getOrElse(() => name),
                         ),
                     )

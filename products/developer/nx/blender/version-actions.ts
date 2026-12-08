@@ -15,7 +15,7 @@ class Options extends Schema.Opaque<Options>()(
     }),
 ) {}
 
-const Listing = Schema.Struct({ data: Schema.Array(Schema.Struct({ id: Schema.String, version: Schema.String, platforms: Schema.optionalKey(Schema.Array(Schema.String)) })) });
+const Listing = Schema.Struct({ data: Schema.Array(Schema.Struct({ id: Schema.String, version: Schema.String, platforms: Schema.String.pipe(Schema.Array, Schema.optionalKey) })) });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

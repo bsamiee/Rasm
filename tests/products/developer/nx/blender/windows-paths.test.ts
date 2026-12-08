@@ -40,7 +40,7 @@ describe('@rasm/nx-blender under Windows path separators', () => {
 
         const leaking = Record.keys(
             Record.filter(
-                Record.map(graph.nodes, ({ data }) => Schema.encodeSync(Schema.UnknownFromJsonString)(data.targets)),
+                Record.map(graph.nodes, ({ data }) => Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))(data.targets)),
                 (serialized) => serialized.includes(workspace.root),
             ),
         );
