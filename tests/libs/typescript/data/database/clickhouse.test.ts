@@ -1,5 +1,5 @@
 import { ClickhouseClient } from '@effect/sql-clickhouse';
-import { assert, layer, type Vitest } from '@effect/vitest';
+import { assert } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
 import { Clickhouse } from '@rasm/database/clickhouse';
 import { Column } from '@rasm/database/column';
@@ -165,7 +165,9 @@ const surviving = Effect.fnUntraced(function* (ages: readonly number[]) {
     return Array.map(yield* sql`SELECT DISTINCT id FROM readings ORDER BY id`, Struct.get('id'));
 });
 
-const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Server.database> | Server>) => {
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+Store.layer(Server.layer, Server.database)('clickhouse', (it) => {
     Store.reconciling(it, store);
 
     it.effect(
@@ -297,8 +299,7 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Server.database> |
     it.effect.each(refusals)(
         'refuses $label',
         Effect.fnUntraced(function* ({ table, finding }) {
-            const refused = yield* Effect.flip(Catalog.reconcile(Store.declared([people, table])));
-            assert.deepStrictEqual({ refused: refused._tag === 'ReconciliationError' ? refused.findings : refused, tables: yield* store.tables }, { refused: [finding], tables: [] });
+            assert.deepStrictEqual({ refused: yield* Store.refusal([people, table]), tables: yield* store.tables }, { refused: [finding], tables: [] });
         }),
     );
 
@@ -392,8 +393,8 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Server.database> |
             );
             yield* Catalog.reconcile(Store.declared([metrics]));
             const inserted = yield* Table.insert(metrics, batch);
-            const infiniteError = yield* Effect.flip(Catalog.reconcile(Store.declared([infinite])));
-            const zeroError = yield* Effect.flip(Catalog.reconcile(Store.declared([zeroed])));
+            const infiniteRefusal = yield* Store.refusal([infinite]);
+            const zeroRefusal = yield* Store.refusal([zeroed]);
             assert.deepStrictEqual(
                 {
                     inserted,
@@ -411,8 +412,8 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Server.database> |
                     exists: yield* Table.exists(metrics, { count: { gt: 2 } }),
                     absent: yield* Table.exists(metrics, { count: { gt: 10 } }),
                     streamed: yield* Stream.runCollect(Table.stream(metrics, {}, { order: ['count'] })),
-                    infiniteRefusal: infiniteError._tag === 'ReconciliationError' ? infiniteError.findings : infiniteError,
-                    zeroRefusal: zeroError._tag === 'ReconciliationError' ? zeroError.findings : zeroError,
+                    infiniteRefusal,
+                    zeroRefusal,
                 },
                 {
                     inserted: batch,
@@ -436,8 +437,4 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Server.database> |
             );
         }),
     );
-};
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-layer(Server.layer, { excludeTestServices: true, concurrent: true })('clickhouse', (outer) => outer.layer(Server.database, { buildPerTest: true })(cases));
+});

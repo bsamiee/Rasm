@@ -7,13 +7,6 @@ import { Array, BigDecimal, DateTime, Effect, Exit, Option, Order, Schema, Strea
 import { SqlClient, SqlResolver } from 'effect/sql';
 import { Store } from '#/reconciling';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-interface Relational extends Store {
-    readonly unique: unknown;
-    readonly reference: unknown;
-}
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const volume = 3000;
@@ -64,7 +57,7 @@ const fragments = Table.make('fragments', notes.schema.fields, { search: { colum
 const featuredNoSearch = Array.make(parents, children, accounts, events, values);
 const featured = Array.make(parents, children, accounts, events, notes, fragments, values);
 const written = Array.make({ id: 1, title: 'Concrete shell', body: 'Thin vaults' }, { id: 2, title: 'Timber frame', body: 'Glulam beams' }, { id: 3, title: 'Café crème', body: 'Voûte mince' });
-const searches: readonly { readonly table: typeof notes; readonly text: string; readonly titles: readonly string[] }[] = [
+const searches = [
     { table: notes, text: 'vaults', titles: ['Concrete shell'] },
     { table: notes, text: '"vaults', titles: ['Concrete shell'] },
     { table: notes, text: 'cafe CREME', titles: ['Café crème'] },
@@ -81,11 +74,11 @@ const searches: readonly { readonly table: typeof notes; readonly text: string; 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const epoch = DateTime.makeUnsafe('2026-01-01T00:00:00.000Z');
-const event = (id: string, tenant: number, seconds: number, kind: 'view' | 'buy' = 'view', note: string | null = null) => ({ id, tenant, at: DateTime.add(epoch, { seconds }), kind, note });
-const account = (id: string, email: string, deleted: boolean) => ({ id, email, deletedAt: deleted ? epoch : null, profile: { plan: 'pro' } });
+const event = (id: string, tenant: number, seconds: number) => events.schema.make({ id, tenant, at: DateTime.add(epoch, { seconds }), kind: 'view', note: null });
+const account = (id: string, email: string, deletedAt: DateTime.Utc | null) => ({ id, email, deletedAt, profile: { plan: 'pro' } });
 const named = Effect.map((found: readonly { readonly id: string }[]) => found.map(Struct.get('id')));
-const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient | typeof Engine.Writes.Identifier>, store: Relational, options: { readonly exactReal?: boolean } = {}) => {
-    const exactReal = options.exactReal !== false;
+const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient | typeof Engine.Writes.Identifier>, store: Store & { readonly unique: unknown; readonly reference: unknown }, { exactReal = true }: { readonly exactReal?: boolean } = {}) => {
+    const tolerance = (ratio: number) => (exactReal ? 0 : Math.max(Number.MIN_VALUE, Math.abs(ratio) * Number.EPSILON));
     it.effect(
         'maps camelCase fields to snake_case columns in every statement form',
         Effect.fnUntraced(function* () {
@@ -185,17 +178,8 @@ const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient | typeof En
             yield* Catalog.reconcile(Store.declared([values]));
             const inserted = yield* Table.insert(values, batch);
             const selected = yield* Table.select(values, { id: Array.map(batch, Struct.get('id')) });
-            if (exactReal) {
-                const expected = yield* encoded(batch);
-                assert.deepStrictEqual({ inserted: yield* encoded(inserted), selected: yield* encoded(selected) }, { inserted: expected, selected: expected });
-                return;
-            }
-            const stripRatio = Array.map((row: (typeof batch)[number]) => ({ ...row, ratio: 0 }));
-            assert.deepStrictEqual(yield* encoded(inserted), yield* encoded(selected));
-            assert.deepStrictEqual(yield* encoded(stripRatio(selected)), yield* encoded(stripRatio(batch)));
-            for (const [actual, expected] of Array.zip(selected, batch)) {
-                assert.isAtMost(Math.abs(actual.ratio - expected.ratio), Math.max(Number.MIN_VALUE, Math.abs(expected.ratio) * Number.EPSILON));
-            }
+            const expected = yield* encoded(Array.zipWith(batch, selected, (row, { ratio }) => ({ ...row, ratio: Order.clamp(Order.Number)(ratio, { minimum: row.ratio - tolerance(row.ratio), maximum: row.ratio + tolerance(row.ratio) }) })));
+            assert.deepStrictEqual({ inserted: yield* encoded(inserted), selected: yield* encoded(selected) }, { inserted: expected, selected: expected });
         }),
         Store.sampled(store, 12),
     );
@@ -242,7 +226,7 @@ const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient | typeof En
             yield* Catalog.reconcile(Store.declared([events]));
             yield* Table.insert(events, [kept]);
             const ensured = yield* Table.ensure(events, [{ ...kept, kind: 'buy' }, added]);
-            const repeated = yield* Table.ensure(events, [event('c', 1, 3), event('c', 1, 4, 'buy')]);
+            const repeated = yield* Table.ensure(events, [event('c', 1, 3), { ...event('c', 1, 4), kind: 'buy' }]);
             const settled = yield* Table.select(events, { id: ['c'] });
             assert.deepStrictEqual({ ensured, repeated, once: settled.length, stored: yield* Table.select(events, { tenant: [0] }, { order: ['id'] }) }, { ensured: [kept, added], repeated: settled, once: 1, stored: [kept, added] });
         }),
@@ -250,9 +234,8 @@ const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient | typeof En
     it.effect(
         'selects by listed, excluded, and null values, ordered, limited, and newest per group',
         Effect.fnUntraced(function* () {
-            const batch = Array.make(event('a', 0, 1), event('b', 0, 2), event('c', 0, 3), event('d', 1, 4), event('e', 1, 5, 'buy', 'kept'), event('f', 2, 6));
             yield* Catalog.reconcile(Store.declared([events]));
-            yield* Table.insert(events, batch);
+            yield* Table.insert(events, [event('a', 0, 1), event('b', 0, 2), event('c', 0, 3), event('d', 1, 4), { ...event('e', 1, 5), kind: 'buy', note: 'kept' }, event('f', 2, 6)]);
             assert.deepStrictEqual(
                 yield* Effect.all({
                     listed: named(Table.select(events, { tenant: [0, 2], kind: ['view'] })),
@@ -359,8 +342,8 @@ const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient | typeof En
         'keeps one live account per email ignoring ASCII case and computes columns from JSON and predicates',
         Effect.fnUntraced(function* () {
             yield* Catalog.reconcile(Store.declared([accounts]));
-            yield* Table.insert(accounts, [account(ids[0], 'A@example.com', true), account(ids[1], 'a@example.com', false)]);
-            const duplicate = yield* Effect.flip(Table.insert(accounts, [account(ids[2], 'A@EXAMPLE.COM', false)]));
+            yield* Table.insert(accounts, [account(ids[0], 'A@example.com', epoch), account(ids[1], 'a@example.com', null)]);
+            const duplicate = yield* Effect.flip(Table.insert(accounts, [account(ids[2], 'A@EXAMPLE.COM', null)]));
             assert.deepStrictEqual(
                 { fault: store.fault(duplicate), stored: (yield* Table.select(accounts, { plan: ['pro'] }, { order: ['id'] })).map(Struct.pick(['email', 'plan', 'active'])) },
                 {

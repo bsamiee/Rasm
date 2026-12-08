@@ -1,6 +1,6 @@
 import { join } from 'node:path';
-import * as NodeServices from '@effect/platform-node/NodeServices';
-import { assert, layer } from '@effect/vitest';
+import { layer } from '@effect/platform-node/NodeServices';
+import { assert, it } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
 import { SqliteNode } from '@rasm/database/sqlite-node';
 import { Table } from '@rasm/database/table';
@@ -12,7 +12,7 @@ import { Sqlite } from '#/storage.sqlite';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const store: Relational = { tables: Sqlite.tables, fault: (error) => (SqlError.isSqlError(error) && Predicate.hasProperty(error.reason.cause, 'errcode') ? error.reason.cause.errcode : error), check: 275, unique: 2067, reference: 787, command: Function.identity, isolated: 4 };
+const store = { tables: Sqlite.tables, fault: (error: unknown) => (SqlError.isSqlError(error) && Predicate.hasProperty(error.reason.cause, 'errcode') ? error.reason.cause.errcode : error), check: 275, unique: 2067, reference: 787, command: Function.identity, isolated: 4 };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -20,13 +20,13 @@ const records = Table.make('_cf_records', { id: Schema.String });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(NodeServices.layer)), { buildPerTest: true, excludeTestServices: true })('sqlite', (it) => {
-    Store.reconciling(it, store);
-    Relational.rows(it, store);
-    Relational.searching(it);
-    Sqlite.storage(it, store);
+it.layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), { buildPerTest: true, excludeTestServices: true })('sqlite', (methods) => {
+    Store.reconciling(methods, store);
+    Relational.rows(methods, store);
+    Relational.searching(methods);
+    Sqlite.storage(methods, store);
 
-    it.effect(
+    methods.effect(
         'reopens a database file in a created folder with its rows and a table named under the prefix D1 reserves',
         Effect.fnUntraced(function* () {
             const folder = yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped());
@@ -55,10 +55,10 @@ layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(NodeServices
                     tableEqual: true,
                 },
             );
-        }, Effect.provide(NodeServices.layer)),
+        }, Effect.provide(layer)),
     );
 
-    it.effect(
+    methods.effect(
         'hashes equivalent catalogs identically regardless of table, column, or retired ordering',
         Effect.fnUntraced(function* () {
             const positive = Schema.BigIntFromString.check(Schema.isGreaterThanBigInt(0n), Schema.isLessThanBigInt(100n));
@@ -111,7 +111,7 @@ layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(NodeServices
         }),
     );
 
-    it.effect(
+    methods.effect(
         'opens URI and unnamed databases via SqliteNode.layerConfig and defers Table.watch invalidation until commit',
         Effect.fnUntraced(function* () {
             const sql = yield* SqlClient.SqlClient;
@@ -132,6 +132,6 @@ layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(NodeServices
             const tempOpened = yield* Table.insert(records, [{ id: 'tmp' }]).pipe(Effect.provide(Catalog.layer(catalog, SqliteNode.layerConfig(Config.all({ filename: Config.succeed('') })))));
             const uriOpened = yield* Table.insert(records, [{ id: 'uri' }]).pipe(Effect.provide(Catalog.layer(catalog, SqliteNode.layer({ filename: 'file:sqlite_node_uri?mode=memory&cache=shared' }))));
             assert.deepStrictEqual<unknown>({ rolled: rolled._tag, snapshots, tempOpened, uriOpened }, { rolled: 'IllegalArgumentError', snapshots: [[], [{ id: 'kept' }]], tempOpened: [{ id: 'tmp' }], uriOpened: [{ id: 'uri' }] });
-        }, Effect.provide(NodeServices.layer)),
+        }, Effect.provide(layer)),
     );
 });

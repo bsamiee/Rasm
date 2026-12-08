@@ -9,9 +9,9 @@ import { Relational } from '#/rows';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const store: Relational = {
+const store = {
     tables: SqlClient.SqlClient.use((sql) => Effect.map(sql`SELECT c.relname AS name FROM pg_class c WHERE c.relnamespace = current_schema()::regnamespace AND c.relkind = 'r' ORDER BY c.relname`, Array.map(Struct.get('name')))),
-    fault: (error) => (SqlError.isSqlError(error) && Predicate.hasProperty(error.reason.cause, 'code') ? error.reason.cause.code : error),
+    fault: (error: unknown) => (SqlError.isSqlError(error) && Predicate.hasProperty(error.reason.cause, 'code') ? error.reason.cause.code : error),
     check: '23514',
     unique: '23505',
     reference: '23503',

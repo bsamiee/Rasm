@@ -1,5 +1,5 @@
 import { PgClient } from '@effect/sql-pg';
-import { assert, layer, type Vitest } from '@effect/vitest';
+import { assert } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
 import { Pg } from '@rasm/database/pg';
 import { Table } from '@rasm/database/table';
@@ -12,9 +12,9 @@ import { Relational } from '#/rows';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const store: Relational = {
+const store = {
     tables: SqlClient.SqlClient.use((sql) => Effect.map(sql`SELECT c.relname AS name FROM pg_class c WHERE c.relnamespace = current_schema()::regnamespace AND c.relkind = 'r' ORDER BY c.relname`, Array.map(Struct.get('name')))),
-    fault: (error) => (SqlError.isSqlError(error) && Predicate.hasProperty(error.reason.cause, 'code') ? error.reason.cause.code : error),
+    fault: (error: unknown) => (SqlError.isSqlError(error) && Predicate.hasProperty(error.reason.cause, 'code') ? error.reason.cause.code : error),
     check: '23514',
     unique: '23505',
     reference: '23503',
@@ -128,7 +128,9 @@ const mapped = SqlSchema.findAll({
         ),
 })(undefined);
 
-const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database> | Postgres>) => {
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+Store.layer(Postgres.layer, Postgres.database)('postgres', (it) => {
     Store.reconciling(it, store);
     Relational.rows(it, store);
     Relational.searching(it);
@@ -137,18 +139,11 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
         'stores each schema kind in the PostgreSQL type that holds every value of it',
         Effect.fnUntraced(function* () {
             yield* Catalog.reconcile(Store.declared([Relational.values]));
-            assert.deepStrictEqual((yield* columns('values')).map(Struct.pick(['name', 'type', 'required'])), [
-                { name: 'id', type: 'uuid', required: 'true' },
-                { name: 'count', type: 'bigint', required: 'true' },
-                { name: 'amount', type: 'numeric', required: 'true' },
-                { name: 'body', type: 'jsonb', required: 'true' },
-                { name: 'bytes', type: 'bytea', required: 'true' },
-                { name: 'at', type: 'timestamp(3) with time zone', required: 'true' },
-                { name: 'flag', type: 'boolean', required: 'true' },
-                { name: 'ratio', type: 'double precision', required: 'true' },
-                { name: 'code', type: 'text', required: 'true' },
-                { name: 'note', type: 'text', required: 'false' },
-            ]);
+            const found = yield* columns('values');
+            assert.deepStrictEqual(
+                { types: found.map(Struct.get('type')), nullable: found.filter(({ required }) => required === 'false').map(Struct.get('name')) },
+                { types: ['uuid', 'bigint', 'numeric', 'jsonb', 'bytea', 'timestamp(3) with time zone', 'boolean', 'double precision', 'text', 'text'], nullable: ['note'] },
+            );
         }),
     );
 
@@ -180,13 +175,13 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
             const sql = yield* SqlClient.SqlClient;
             yield* Catalog.reconcile(Store.declared([indexed]));
             assert.deepStrictEqual(
-                yield* Effect.all({
-                    indexes: sql`SELECT am.amname AS method, (SELECT string_agg(o.opcname, ',' ORDER BY u.position) FROM unnest(x.indclass) WITH ORDINALITY u(oid, position) JOIN pg_opclass o ON o.oid = u.oid) AS classes, x.indisunique::text AS unique, x.indisvalid::text AS valid,
+                {
+                    indexes: yield* sql`SELECT am.amname AS method, (SELECT string_agg(o.opcname, ',' ORDER BY u.position) FROM unnest(x.indclass) WITH ORDINALITY u(oid, position) JOIN pg_opclass o ON o.oid = u.oid) AS classes, x.indisunique::text AS unique, x.indisvalid::text AS valid,
                             x.indnkeyatts::int AS keys, x.indnatts::int AS width, coalesce(pg_get_expr(x.indpred, x.indrelid), '') AS predicate
                             FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid JOIN pg_am am ON am.oid = i.relam WHERE x.indrelid = 'indexed'::regclass AND NOT x.indisprimary ORDER BY 1, 2, 3`,
-                    extensions,
-                    generated: Effect.map(columns('indexed'), (found) => found.filter(({ generated }) => generated !== '').map(Struct.pick(['name', 'generated']))),
-                }),
+                    extensions: yield* extensions,
+                    generated: (yield* columns('indexed')).filter(({ generated }) => generated !== '').map(Struct.pick(['name', 'generated'])),
+                },
                 {
                     indexes: [
                         { method: 'brin', classes: 'timestamptz_minmax_ops', unique: 'false', valid: 'true', keys: 1, width: 1, predicate: '' },
@@ -422,10 +417,10 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
             const sql = yield* SqlClient.SqlClient;
             yield* sql`CREATE TABLE legacy (id text NOT NULL PRIMARY KEY, lower text NOT NULL CHECK (lower(lower) = lower), state text NOT NULL CHECK (state IN ('lower', 'upper')))`;
             yield* sql`INSERT INTO legacy (id, lower, state) VALUES ('a', 'kept', 'lower')`;
-            const changed = yield* Effect.flip(Catalog.reconcile(Store.declared([restated])));
+            const changed = yield* Store.refusal([restated]);
             yield* Catalog.reconcile(Store.declared([slugged]));
             assert.deepStrictEqual(
-                { changed: changed._tag === 'ReconciliationError' ? changed.findings : changed, adopted: yield* Store.stored('legacy'), pending: yield* Store.pending(Store.declared([slugged])) },
+                { changed, adopted: yield* Store.stored('legacy'), pending: yield* Store.pending(Store.declared([slugged])) },
                 { changed: [{ table: 'legacy', columns: ['state'], reason: { _tag: 'Retype' } }], adopted: [{ id: 'a', slug: 'kept', state: 'lower' }], pending: { statements: [], concurrent: [] } },
             );
         }),
@@ -463,8 +458,4 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
             assert.deepStrictEqual({ rolled: rolled._tag, snapshots, streamed, resolved, infinite: infinite._tag, fromSingle, fromSingleConfig }, { rolled: 'IllegalArgumentError', snapshots: Option.some([[], kept]), streamed: kept, resolved: kept, infinite: 'SqlError', fromSingle: kept, fromSingleConfig: kept });
         }),
     );
-};
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-layer(Postgres.layer, { excludeTestServices: true, concurrent: true })('postgres', (outer) => outer.layer(Postgres.database, { buildPerTest: true })(cases));
+});

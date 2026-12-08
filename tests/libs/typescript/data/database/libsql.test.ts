@@ -12,9 +12,9 @@ import { Sqlite } from '#/storage.sqlite';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const failed = /(?<kind>CHECK|UNIQUE|FOREIGN KEY) constraint failed/u;
-const store: Relational = {
+const store = {
     tables: Sqlite.tables,
-    fault: (error) => (SqlError.isSqlError(error) && Predicate.hasProperty(error.reason.cause, 'message') && Predicate.isString(error.reason.cause.message) ? (failed.exec(error.reason.cause.message)?.groups?.['kind'] ?? error) : error),
+    fault: (error: unknown) => (SqlError.isSqlError(error) && Predicate.hasProperty(error.reason.cause, 'message') && Predicate.isString(error.reason.cause.message) ? (failed.exec(error.reason.cause.message)?.groups?.['kind'] ?? error) : error),
     check: 'CHECK',
     unique: 'UNIQUE',
     reference: 'FOREIGN KEY',

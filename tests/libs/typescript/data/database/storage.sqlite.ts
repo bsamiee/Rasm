@@ -84,8 +84,7 @@ const storage = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store:
     it.effect.each(activeRefusals)(
         'refuses $label',
         Effect.fnUntraced(function* ({ table, finding }) {
-            const refused = yield* Effect.flip(Catalog.reconcile(Store.declared([table])));
-            assert.deepStrictEqual({ refused: refused._tag === 'ReconciliationError' ? refused.findings : refused, tables: yield* store.tables }, { refused: [finding], tables: [] });
+            assert.deepStrictEqual({ refused: yield* Store.refusal([table]), tables: yield* store.tables }, { refused: [finding], tables: [] });
         }),
     );
     it.effect(
@@ -155,12 +154,12 @@ const storage = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store:
             yield* sql`INSERT INTO named_auto ("autoincrement") VALUES ('next')`;
             const sequenceRows = yield* sql`SELECT name FROM sqlite_schema WHERE name = 'sqlite_sequence'`;
             yield* sql`CREATE TABLE guarded_table (id TEXT NOT NULL PRIMARY KEY, length TEXT, extra TEXT, alias TEXT, CHECK (length(EXTRA) > 0), UNIQUE (Alias COLLATE NOCASE))`;
-            const refused = yield* Effect.flip(Catalog.reconcile(Store.declared([guarded])));
+            const refused = yield* Store.refusal([guarded]);
             assert.deepStrictEqual(
                 {
                     rebuilt: yield* Store.stored('named_auto'),
                     sequenceRows,
-                    refused: refused._tag === 'ReconciliationError' ? refused.findings : refused,
+                    refused,
                 },
                 {
                     rebuilt: [{ id: 1, autoincrement: 'next' }],

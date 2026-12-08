@@ -1,9 +1,10 @@
-import { assert, type Vitest } from '@effect/vitest';
+import { assert, layer, type Vitest } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
 import { Column } from '@rasm/database/column';
 import type { Engine } from '@rasm/database/engine';
+import { ReconciliationError } from '@rasm/database/errors';
 import { Table } from '@rasm/database/table';
-import { Array, DateTime, Effect, Record, Schema, SchemaAST, Struct } from 'effect';
+import { Array, DateTime, Effect, Function, type Layer, Record, Schema, SchemaAST, Struct } from 'effect';
 import { SqlClient, type SqlError } from 'effect/sql';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -173,8 +174,7 @@ const kinds = {
     state: Schema.Literals(['open', 'closed']),
     code: Schema.String.check(Schema.isBetweenCodePoints(1, 2)),
 } as const;
-class Sketch extends Schema.Opaque<Sketch>()(Schema.Struct({ columns: Schema.Array(Schema.Struct({ kind: Schema.Literals(Record.keys(kinds)), nullable: Schema.Boolean, indexed: Schema.Boolean })).check(Schema.isMaxLength(5)) })) {}
-const Sketches = Schema.NonEmptyArray(Sketch).check(Schema.isMaxLength(3));
+const Sketches = Schema.NonEmptyArray(Schema.Struct({ columns: Schema.Array(Schema.Struct({ kind: Schema.Literals(Record.keys(kinds)), nullable: Schema.Boolean, indexed: Schema.Boolean })).check(Schema.isMaxLength(5)) })).check(Schema.isMaxLength(3));
 const bounded = Table.make('bounded', {
     id: Schema.String,
     ratio: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
@@ -220,12 +220,7 @@ const stored = (table: string) => SqlClient.SqlClient.use((sql) => sql`SELECT * 
 const applied = ({ command }: Store, { declared: tables, retired, written = {} }: Step) =>
     SqlClient.SqlClient.use((sql) => Effect.tap(Catalog.reconcile(declared(tables, retired)), () => Effect.forEach(Record.toEntries(written), ([table, rows]) => command(sql`INSERT INTO ${sql(table)} ${sql.insert(rows)}`), { discard: true })));
 const pending = (catalog: Catalog) => Effect.map(Catalog.plan(catalog), Struct.pick(['statements', 'concurrent']));
-const findingsOf = (tables: Catalog['tables']) => Effect.flip(Catalog.reconcile(declared(tables))).pipe(Effect.map((error) => (error._tag === 'ReconciliationError' ? error.findings : error)));
-const generated = (shape: Array.NonEmptyReadonlyArray<Sketch>) =>
-    Array.map(shape, ({ columns }, table) => {
-        const fields: Parameters<typeof Table.make>[1] = { id: Schema.String, ...Record.fromEntries(columns.map(({ kind, nullable }, column) => [`c${column}`, nullable ? Schema.NullOr(kinds[kind]) : kinds[kind]])) };
-        return Table.make(`t${table}`, fields, { indexes: columns.flatMap(({ indexed }, column) => (indexed ? [{ columns: [`c${column}`] as const }] : [])) });
-    });
+const refusal = (tables: Catalog['tables']) => Effect.flip(Catalog.reconcile(declared(tables))).pipe(Effect.filterOrFail(Schema.is(ReconciliationError), Function.identity), Effect.map(Struct.get('findings')));
 const reconciling = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Store) => {
     it.effect.each(transitions)(
         '$label',
@@ -238,8 +233,7 @@ const reconciling = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, st
         'refuses $label and changes nothing',
         Effect.fnUntraced(function* ({ declared: tables, findings }) {
             yield* applied(store, seeded);
-            const refused = yield* Effect.flip(Catalog.reconcile(declared(tables)));
-            assert.deepStrictEqual({ refused: refused._tag === 'ReconciliationError' ? refused.findings : refused, tables: yield* store.tables, people: yield* stored('people') }, { refused: findings, tables: ['people', 'pets'], people: seeded.written.people });
+            assert.deepStrictEqual({ refused: yield* refusal(tables), tables: yield* store.tables, people: yield* stored('people') }, { refused: findings, tables: ['people', 'pets'], people: seeded.written.people });
         }),
     );
     it.effect.each(bounds)(
@@ -271,13 +265,12 @@ const reconciling = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, st
             const colliding = Table.make('colliding', { id: Schema.String, userId: Schema.String, user_id: Schema.String, first: Schema.String, second: Schema.String }, { renamed: { first: 'oldName', second: 'old_name' } });
             const doubled = Table.make('doubled', { id: Schema.String, a_b: Schema.String, a: Schema.String, b: Schema.String }, { indexes: [{ columns: ['a_b'] }, { columns: ['a', 'b'] }] });
             const mismatched = Table.make('mismatched', { id: Schema.String, first: Schema.String, second: Schema.String }, { references: [{ columns: ['first', 'second'], table: people }] });
-            const arity = yield* Effect.flip(Catalog.reconcile(declared([people, mismatched]))).pipe(Effect.map((error) => (error._tag === 'ReconciliationError' ? error.findings.filter(({ reason }) => reason._tag === 'Unsupported' && reason.refusal === 'referenceArity') : error)));
             assert.deepStrictEqual(
                 {
-                    duplicateTable: yield* findingsOf([people, alternate]),
-                    duplicateColumn: yield* findingsOf([colliding]),
-                    duplicateIndex: yield* findingsOf([doubled]),
-                    referenceArity: arity,
+                    duplicateTable: yield* refusal([people, alternate]),
+                    duplicateColumn: yield* refusal([colliding]),
+                    duplicateIndex: yield* refusal([doubled]),
+                    referenceArity: (yield* refusal([people, mismatched])).filter(({ reason }) => reason._tag === 'Unsupported' && reason.refusal === 'referenceArity'),
                     tables: yield* store.tables,
                 },
                 {
@@ -309,14 +302,31 @@ const reconciling = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, st
         'plans nothing after reconciling any generated catalog',
         { shape: Sketches },
         Effect.fnUntraced(function* ({ shape }) {
-            const catalog = declared(generated(shape));
+            const catalog = declared(
+                Array.map(shape, ({ columns }, table) =>
+                    Table.make(`t${table}`, Record.fromEntries([['id', Schema.String], ...columns.map(({ kind, nullable }, column) => [`c${column}`, nullable ? Schema.NullOr(kinds[kind]) : kinds[kind]] as const)]), {
+                        indexes: columns.flatMap(({ indexed }, column) => (indexed ? [{ columns: [`c${column}`] as const }] : [])),
+                    }),
+                ),
+            );
             yield* Catalog.reconcile(catalog);
             assert.deepStrictEqual({ pending: yield* pending(catalog), undeclared: yield* Catalog.reconcile(catalog) }, { pending: { statements: [], concurrent: [] }, undeclared: quiet });
         }),
         sampled(store, 12),
     );
 };
-const Store = { declared, pending, reconciling, sampled, stored };
+const Store = {
+    declared,
+    layer:
+        <Shared, Isolated, E1, E2>(shared: Layer.Layer<Shared, E1>, isolated: Layer.Layer<Isolated, E2, Shared>) =>
+        (name: string, cases: (it: Vitest.MethodsNonLive<Shared | Isolated>) => void) =>
+            layer(shared, { excludeTestServices: true, concurrent: true })(name, (outer) => outer.layer(isolated, { buildPerTest: true })(cases)),
+    pending,
+    reconciling,
+    refusal,
+    sampled,
+    stored,
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
