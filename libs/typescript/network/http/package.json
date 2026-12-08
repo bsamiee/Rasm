@@ -18,11 +18,14 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./content-security-policy": "./content-security-policy.ts",
         "./egress": "./egress.ts",
         "./errors": "./errors.ts",
         "./event-source": "./event-source.ts",
         "./message-signature": "./message-signature.ts",
         "./node": "./node.ts",
+        "./origin-policy": "./origin-policy.ts",
+        "./security-headers": "./security-headers.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -30,11 +33,14 @@
             "#/*": "./dist/*.js"
         },
         "exports": {
+            "./content-security-policy": "./dist/content-security-policy.js",
             "./egress": "./dist/egress.js",
             "./errors": "./dist/errors.js",
             "./event-source": "./dist/event-source.js",
             "./message-signature": "./dist/message-signature.js",
             "./node": "./dist/node.js",
+            "./origin-policy": "./dist/origin-policy.js",
+            "./security-headers": "./dist/security-headers.js",
             "./package.json": "./package.json"
         },
         "access": "public"
