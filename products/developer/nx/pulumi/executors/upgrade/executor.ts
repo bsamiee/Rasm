@@ -2,8 +2,8 @@ import { join, posix } from 'node:path';
 import { executor } from '@rasm/nx/executor';
 import { newest } from '@rasm/nx/newest';
 import { run } from '@rasm/process/run';
-import { Array, Cause, Console, DateTime, Effect, FileSystem, Record, Result, Schema, SemVer, String, Struct } from 'effect';
-import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
+import { Array, Cause, Console, DateTime, Effect, FileSystem, Option, Record, Result, Schema, SemVer, String, Struct } from 'effect';
+import { HttpClient, HttpClientResponse } from 'effect/http';
 import { applyEdits, modify } from 'jsonc-parser';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -43,15 +43,6 @@ const Listing = Schema.Struct({
 });
 const Pages = Listing.pipe(Schema.fromJsonString, Schema.Array);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const writeManifestMoves = Effect.fnUntraced(function* (manifestPath: string, moves: readonly { readonly path: readonly string[]; readonly edits: readonly (readonly [string | number, string])[] }[]) {
-    const fs = yield* FileSystem.FileSystem;
-    const text = yield* fs.readFileString(manifestPath);
-    const updatedText = moves.reduce((held, { path, edits: values }) => values.reduce((current, [key, value]) => applyEdits(current, modify(current, ['nx', 'metadata', 'pulumi', ...path, key], value, {})), held), text);
-    return yield* updatedText === text ? Effect.void : fs.writeFileString(manifestPath, updatedText);
-});
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const upgradePulumi = executor(Options, function* ({ dryRun }, { project, root }) {
@@ -60,10 +51,10 @@ const upgradePulumi = executor(Options, function* ({ dryRun }, { project, root }
     const initialText = yield* fs.readFileString(join(root, file));
     const parsed = yield* Schema.decodeEffect(ManifestMetadata)(initialText).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} does not decode`)));
     const { packages, assets } = parsed.nx?.metadata?.pulumi ?? { packages: {}, assets: {} };
-    const http = yield* Effect.map(HttpClient.HttpClient, HttpClient.filterStatusOk).pipe(Effect.provide(FetchHttpClient.layer));
+    const http = yield* Effect.map(HttpClient.HttpClient, HttpClient.filterStatusOk);
     const query = '{ versions: map(select(.draft | not) | { version: (.tag_name | ltrimstr("v")), discovered: .published_at, assets: [.assets[] | select(.digest) | { name, digest, url: .browser_download_url }] }) }';
     const github = [
-        ...Record.collect(packages, (name, { source, version: from }) => ({ path: ['packages', name], from, subject: `pulumi/pulumi-${source}`, edits: (to: string) => [['version', to] as const] })),
+        ...Record.collect(packages, (name, { source, version }) => ({ path: ['packages', name], from: version, subject: `pulumi/pulumi-${source}`, edits: (to: string) => [['version', to] as const] })),
         ...Record.collect(assets, (key, { url: [, subject, , from, , name] }) => ({
             path: ['assets', key],
             from,
@@ -98,12 +89,21 @@ const upgradePulumi = executor(Options, function* ({ dryRun }, { project, root }
     const [listings, failures] = Record.separate(yield* Effect.all(sources, { mode: 'result', concurrency: 16 }));
     const moves = pins.flatMap(({ path, subject, from, current, edits }) => {
         const versions = (listings[subject] ?? []).flatMap(Struct.get('versions'));
-        const releases = Array.filterMap(versions, ({ version, discovered: published, assets: files }) => SemVer.parse(version).pipe(Result.bindTo('version'), Result.map(Struct.assign({ published, edits: edits(version, files) })))).filter((release) => release.edits.length > 0);
+        const releases = Array.filterMap(versions, (release) => Result.map(SemVer.parse(release.version), (version) => ({ version, published: release.discovered, edits: edits(release.version, release.assets) }))).filter((release) => release.edits.length > 0);
         return Array.fromOption(newest(current, releases)).map((to) => ({ path, subject, from, ...to }));
     });
     yield* Effect.forEach(moves, ({ path, subject, from, version, published }) => Console.log([path.join('.'), subject, from, '->', SemVer.format(version), ...Array.fromNullishOr(published).map((at) => `published ${DateTime.formatIso(at)}`), 'in', file].join(' ')), { discard: true });
-    yield* !dryRun && moves.length > 0 ? writeManifestMoves(join(root, file), moves) : Effect.void;
-    return yield* Record.isEmptyRecord(failures) ? Effect.void : Effect.fail(Record.values(failures));
+    const held = yield* Effect.when(fs.readFileString(join(root, file)), Effect.succeed(!dryRun && Array.isReadonlyArrayNonEmpty(moves)));
+    yield* held.pipe(
+        Option.map((text) =>
+            fs.writeFileString(
+                join(root, file),
+                moves.reduce((written, { path, edits }) => edits.reduce((current, [key, value]) => applyEdits(current, modify(current, ['nx', 'metadata', 'pulumi', ...path, key], value, {})), written), text),
+            ),
+        ),
+        Effect.transposeOption,
+    );
+    yield* Effect.when(Effect.fail(Record.values(failures)), Effect.succeed(!Record.isEmptyRecord(failures)));
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
