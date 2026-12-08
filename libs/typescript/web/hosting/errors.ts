@@ -1,5 +1,6 @@
-import { Effect, ErrorReporter, type LogLevel, Record, Schema, String, Struct } from 'effect';
+import { Effect, ErrorReporter, type LogLevel, Option, Record, Schema, String, Struct } from 'effect';
 import { HttpServerRespondable, HttpStatus, ProblemDetails } from 'effect/http';
+import { message } from 'statuses';
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -44,7 +45,16 @@ class HostingError
 
     [HttpServerRespondable.symbol]() {
         const { status } = HostingError.#responses[this.reason._tag];
-        return Effect.succeed(ProblemDetails.toResponse({ type: ProblemDetails.blankType, status: HttpStatus.fromLiteral(status), title: String.noCase(status, { transform: String.capitalize }) }));
+        return Effect.succeed(
+            ProblemDetails.toResponse({
+                type: ProblemDetails.blankType,
+                status: HttpStatus.fromLiteral(status),
+                ...Option.fromUndefinedOr(message[HttpStatus.fromLiteral(status)]).pipe(
+                    Option.map((title) => ({ title })),
+                    Option.getOrUndefined,
+                ),
+            }),
+        );
     }
 }
 

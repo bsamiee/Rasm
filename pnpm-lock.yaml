@@ -330,6 +330,9 @@ catalogs:
     '@types/web-app-manifest':
       specifier: 1.0.9
       version: 1.0.9
+    '@types/whatwg-mimetype':
+      specifier: 5.0.0
+      version: 5.0.0
     '@types/which':
       specifier: 3.0.4
       version: 3.0.4
@@ -573,6 +576,9 @@ catalogs:
     standardwebhooks:
       specifier: 1.4.2
       version: 1.4.2
+    statuses:
+      specifier: 3.0.0
+      version: 3.0.0
     stripe:
       specifier: 23.3.0-alpha.2
       version: 23.3.0-alpha.2
@@ -645,6 +651,9 @@ catalogs:
     vitest:
       specifier: 5.2.0-beta.1
       version: 5.2.0-beta.1
+    whatwg-mimetype:
+      specifier: 5.0.0
+      version: 5.0.0
     which:
       specifier: 7.0.0
       version: 7.0.0
@@ -1866,6 +1875,12 @@ importers:
       '@rasm/telemetry':
         specifier: workspace:*
         version: link:../../observability/telemetry
+      statuses:
+        specifier: 'catalog:'
+        version: 3.0.0
+      whatwg-mimetype:
+        specifier: 'catalog:'
+        version: 5.0.0
     devDependencies:
       '@effect/platform-node':
         specifier: 'catalog:'
@@ -1873,6 +1888,9 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)
+      '@types/whatwg-mimetype':
+        specifier: 'catalog:'
+        version: 5.0.0
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2)
@@ -2040,6 +2058,9 @@ importers:
       '@opentelemetry/semantic-conventions':
         specifier: 'catalog:'
         version: 1.45.0
+      statuses:
+        specifier: 'catalog:'
+        version: 3.0.0
       structured-headers:
         specifier: 'catalog:'
         version: 2.1.1
@@ -8286,6 +8307,9 @@ packages:
   '@types/web@0.0.368':
     resolution: {integrity: sha512-002m3+xgOrXeJCuB2oRFRItsf3jem2QqPUv4yinJND8hddcnTa/Kdz5DRRMP4MGvqgywRLMsriM3YdVm2UU/HA==}
 
+  '@types/whatwg-mimetype@5.0.0':
+    resolution: {integrity: sha512-YYiBDCoqBgDIF2ByYn4qDb4RaXZ46cOQ6j2We1Ni3bikFNI7YFeL8jxSiYowWsriZrb1mw09CLZ+b+ZkIhsLVw==}
+
   '@types/which@3.0.4':
     resolution: {integrity: sha512-liyfuo/106JdlgSchJzXEQCVArk0CvevqPote8F8HgWgJ3dRCcTHgJIsLDuee0kxk/mhbInzIZk3QWSZJ8R+2w==}
 
@@ -11110,6 +11134,10 @@ packages:
   standardwebhooks@1.4.2:
     resolution: {integrity: sha512-o+vfJtMhDfyEYh9d8qdPcr4OWN7uhru7CARM+sGaGtvc4c8+Sc/tCCFIsixuZK+lGFexM1TRXY4rAKUe7QUHbA==}
 
+  statuses@3.0.0:
+    resolution: {integrity: sha512-JkSC3LHLaIe5/XmQPeeZV97aROrV/pOdoGtkvpeMXooPEWJ6v1dKKHbThwNeg+DsgQlXnywNF3K3Hrze+NH60A==}
+    engines: {node: '>=22'}
+
   std-env@4.3.0:
     resolution: {integrity: sha512-OtU/EgQ1kIm5KwqQpBC6ZEMXrZRui11w8zgfTWp8cdO9B8OaPsbA8bTHO2P+HNo1VlUTGMVBwPhydu6poeXiag==}
 
@@ -11682,6 +11710,10 @@ packages:
 
   webpack-virtual-modules@0.6.2:
     resolution: {integrity: sha512-66/V2i5hQanC51vBQKPH4aI8NMAcBW59FVBs+rC7eGHupMyfn34q7rZIE+ETlJ+XTevqfUhVVBgSUNSW2flEUQ==}
+
+  whatwg-mimetype@5.0.0:
+    resolution: {integrity: sha512-sXcNcHOC51uPGF0P/D4NVtrkjSU2fNsm9iog4ZvZJsL3rjoDAzXZhkm2MWt1y+PUdggKAYVoMAIYcs78wJ51Cw==}
+    engines: {node: '>=20'}
 
   which-typed-array@1.1.24:
     resolution: {integrity: sha512-wk4Mf4pR5mRP7eYuuTBCIQ9d0ud2Fv2jRLQpfgnRjbOxAFHmjKFValgTpitVKzJJS8ajnYQV2Du1SZ8j6b/EUQ==}
@@ -15459,6 +15491,8 @@ snapshots:
 
   '@types/web@0.0.368': {}
 
+  '@types/whatwg-mimetype@5.0.0': {}
+
   '@types/which@3.0.4': {}
 
   '@types/ws@8.18.2':
@@ -18401,6 +18435,8 @@ snapshots:
 
   standardwebhooks@1.4.2: {}
 
+  statuses@3.0.0: {}
+
   std-env@4.3.0: {}
 
   stream-browserify@3.0.0:
@@ -18946,6 +18982,8 @@ snapshots:
   web-vitals@6.2.3: {}
 
   webpack-virtual-modules@0.6.2: {}
+
+  whatwg-mimetype@5.0.0: {}
 
   which-typed-array@1.1.24:
     dependencies:

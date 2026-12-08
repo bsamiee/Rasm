@@ -1,6 +1,7 @@
 import { Duration, Effect, ErrorReporter, Function, Option, pipe, Record, Schema, String, Struct } from 'effect';
 import { Headers, HttpServerRespondable, HttpServerResponse, HttpStatus, ProblemDetails } from 'effect/http';
 import type { OpenRpc } from 'effect/rpc';
+import { message } from 'statuses';
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -33,7 +34,17 @@ class RpcError
             RateLimited: { code: -32_029, status: 'TooManyRequests' },
             Unavailable: { code: -32_053, status: 'ServiceUnavailable' },
         } as const satisfies Record<RpcError['reason']['_tag'], { readonly code: number; readonly status: HttpStatus.Literal }>,
-        ({ code, status }) => ({ code, response: ProblemDetails.toResponse({ type: ProblemDetails.blankType, status: HttpStatus.fromLiteral(status), title: String.noCase(status, { transform: String.capitalize }) }) }),
+        ({ code, status }) => ({
+            code,
+            response: ProblemDetails.toResponse({
+                type: ProblemDetails.blankType,
+                status: HttpStatus.fromLiteral(status),
+                ...Option.fromUndefinedOr(message[HttpStatus.fromLiteral(status)]).pipe(
+                    Option.map((title) => ({ title })),
+                    Option.getOrUndefined,
+                ),
+            }),
+        }),
     );
 
     static readonly openRpcErrors: readonly OpenRpc.OpenRPCError[] = Record.collect(RpcError.#byReason, (tag, { code }) => ({ code, message: String.noCase(tag, { transform: String.capitalize }) }));

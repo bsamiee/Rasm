@@ -58,6 +58,7 @@ catalog:
 
     '@decimalturn/toml-patch': 3.3.5 # TOML edits keeping layout and comments
     '@plist/parse': 1.1.0 # Binary, XML, and OpenStep property-list parser
+    '@types/whatwg-mimetype': 5.0.0
     '@types/yargs': 17.0.35
     ag-psd: 34.2.4 # Photoshop action descriptor reader for settings files
     acorn: 8.19.0 # JavaScript parser to ESTree syntax trees
@@ -72,6 +73,8 @@ catalog:
     plist: 5.1.2 # Property-list parser and builder
     sh-syntax: 0.8.7 # mvdan/sh shell parser compiled to WebAssembly, typed syntax trees of POSIX, Bash, mksh, Bats, and Zsh
     ssh-config: 5.3.2 # OpenSSH client configuration parser and writer
+    statuses: 3.0.0 # HTTP status codes and their reason phrases
+    whatwg-mimetype: 5.0.0 # WHATWG MIME type parser, the algorithm Node MIMEType implements, for runtimes with no node:util
     yaml: 3.0.0-2
     yargs: 19.0.0-alpha.0 # The command-line parser Nx registers its run options on
 

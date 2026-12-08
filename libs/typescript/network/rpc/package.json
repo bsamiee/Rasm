@@ -56,11 +56,14 @@
     "dependencies": {
         "@msgpack/msgpack": "catalog:",
         "@opentelemetry/semantic-conventions": "catalog:",
-        "@rasm/telemetry": "workspace:*"
+        "@rasm/telemetry": "workspace:*",
+        "statuses": "catalog:",
+        "whatwg-mimetype": "catalog:"
     },
     "devDependencies": {
         "@effect/platform-node": "catalog:",
         "@types/node": "catalog:",
+        "@types/whatwg-mimetype": "catalog:",
         "effect": "catalog:"
     },
     "peerDependencies": {

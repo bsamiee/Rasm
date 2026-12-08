@@ -67,6 +67,7 @@
     },
     "dependencies": {
         "@opentelemetry/semantic-conventions": "catalog:",
+        "statuses": "catalog:",
         "structured-headers": "catalog:"
     },
     "devDependencies": {

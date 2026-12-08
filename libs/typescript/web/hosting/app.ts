@@ -20,11 +20,7 @@ const ENV_VARIABLE = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$/u;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const PositiveDuration = Schema.Duration.check(
-    Schema.makeFilter((duration) => Duration.isFinite(duration) && Duration.isPositive(duration), {
-        expected: 'a finite positive duration',
-    }),
-);
+const PositiveDuration = Schema.Duration.check(Schema.makeIsBetween({ order: Duration.Order })({ minimum: Duration.zero, maximum: Duration.infinity, exclusiveMinimum: true, exclusiveMaximum: true }));
 const BucketAges = Schema.Record(Schema.String, PositiveDuration);
 
 class WebApp<const E extends Record.ReadonlyRecord<string, Binding> = Record.ReadonlyRecord<string, Binding>> extends Data.Class<{

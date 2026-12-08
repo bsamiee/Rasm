@@ -1,6 +1,7 @@
 import { Decoder, type DecoderOptions, Encoder, type EncoderOptions } from '@msgpack/msgpack';
-import { Array, Bytes, Cause, Function, Layer, MutableRef, Option, Predicate, Record, Result, Schema, SchemaTransformation, String } from 'effect';
+import { Array, Bytes, Cause, Function, Layer, MutableRef, Option, Predicate, Record, Result, Schema, SchemaTransformation } from 'effect';
 import { RpcSerialization } from 'effect/rpc';
+import { MIMEType } from 'whatwg-mimetype';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -137,7 +138,7 @@ const Serialization = {
             }, options?.maxFrameSize),
         });
     },
-    forContentType: (header: string): Option.Option<Layer.Layer<RpcSerialization.RpcSerialization>> => Record.get(BY_CONTENT_TYPE, String.toLowerCase(String.trim(String.split(header, ';')[0]))),
+    forContentType: (header: string): Option.Option<Layer.Layer<RpcSerialization.RpcSerialization>> => Option.fromNullOr(MIMEType.parse(header)).pipe(Option.flatMap(({ essence }) => Record.get(BY_CONTENT_TYPE, essence))),
 };
 
 const BY_CONTENT_TYPE = Record.set(
