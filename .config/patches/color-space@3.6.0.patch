@@ -127,3 +127,16 @@ index 8c9f241274c7dcf234592f79d462a4498151d875..1bee656fe1f1db7367e3f7d673895322
 +
  declare const hellwig2022: Hellwig2022Space;
  export default hellwig2022;
+diff --git a/types/lms.d.ts b/types/lms.d.ts
+index e71f523..208f973 100644
+--- a/types/lms.d.ts
++++ b/types/lms.d.ts
+@@ -4,6 +4,8 @@ import { ColorSpace, ScalarConvert3 } from './color-space.js';
+ export interface LmsSpace extends ColorSpace<'lms'> {
+ 	readonly name: 'lms';
+ 	readonly range: [[0, 100], [0, 105], [0, 110]];
++	/** XYZ → LMS matrices (row-major): Hunt-Pointer-Estévez, von Kries, Bradford, the CIECAM97s, CMCCAT2000, CIECAM02 and CAM16 adaptation transforms, and the Stockman & Sharpe 2000 cone fundamentals (CIE 170-1:2006). */
++	readonly matrix: { readonly [Name in 'HPE' | 'VONKRIES' | 'BFD' | 'CAT97' | 'CAT00' | 'CAT02' | 'CAT16' | 'SS2000']: readonly number[] };
+ 	readonly 'xyz': ScalarConvert3;
+ }
+ 
