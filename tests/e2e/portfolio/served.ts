@@ -35,7 +35,7 @@ const Cleared = Schema.Struct({ script: Schema.String });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const published = Effect.fnUntraced(function* (origin: string, { files, portfolio }: Published) {
+const publish = Effect.fnUntraced(function* (origin: string, { files, portfolio }: Published) {
     const client = HttpClient.filterStatusOk(yield* HttpClient.HttpClient);
     const owner = HttpClient.mapRequest(client, Function.flow(HttpClientRequest.prependUrl(origin), HttpClientRequest.setHeaders({ ...OWNER, ...SAME_ORIGIN })));
     yield* Effect.forEach(
@@ -53,7 +53,7 @@ const published = Effect.fnUntraced(function* (origin: string, { files, portfoli
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const served = Effect.gen(function* () {
+const serve = Effect.gen(function* () {
     const product = '@rasm/portfolio';
     const [fs, client, bundle] = yield* Effect.all([FileSystem.FileSystem, HttpClient.HttpClient, Effect.fromOption(outputPath('@rasm/nx-vite', product), () => new Cause.UnknownError(product, `nx.json states no Vite outputPath to run ${product} from`))]);
     const state = yield* fs.makeTempDirectoryScoped({ prefix: 'portfolio-' });
@@ -122,6 +122,8 @@ const served = Effect.gen(function* () {
 
 const platform = Layer.merge(layerNodeHttpOptions({ keepAlive: true }), layer);
 
+const Published = { GUEST, OWNER, SAME_ORIGIN, platform, publish, serve } as const;
+
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { GUEST, OWNER, type Published, platform, published, SAME_ORIGIN, served };
+export { Published };

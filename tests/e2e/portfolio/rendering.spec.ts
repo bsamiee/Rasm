@@ -1,8 +1,18 @@
 import { expect, type Page } from '@playwright/test';
-import { shown } from '#/fixtures';
-import { cases } from '#/rendering';
+import { portfolio } from '#/fixtures';
+import { cases, content } from '#/rendering';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+const shown = portfolio.extend<object, { readonly published: void }>({
+    published: [
+        ({ site: { reset, publish } }, use) =>
+            reset()
+                .then(() => publish(content))
+                .then(use),
+        { scope: 'worker', auto: true },
+    ],
+});
 
 const viewers = {
     visitor: shown.extend<{ readonly viewed: Page }>({ viewed: ({ page }, use) => use(page) }),
