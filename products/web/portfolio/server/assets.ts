@@ -17,6 +17,7 @@ class Release extends Schema.Opaque<Release>()(Schema.Struct({ assetId: assets.s
 const AssetRead = Schema.Struct({ id: assets.schema.fields.id, width: Schema.OptionFromNullOr(Schema.Int) });
 const AssetObject = Schema.Struct({ mime: Schema.String, name: Schema.OptionFromNullOr(Schema.String), published: Schema.BooleanFromBit, objectKey: Schema.String });
 const Released = Schema.Struct({ objects: Schema.fromJsonString(UploadAttempt.fields.objects) });
+const ReleasedKeys = Schema.String.pipe(Schema.Array, Schema.fromJsonString);
 const Declared = Schema.Struct({ key: Schema.NullOr(Schema.String), attempt: Schema.NullOr(Schema.String) });
 const DeclaredObject = Schema.Struct({ assetId: assets.schema.fields.id, attempt: Schema.String, key: Schema.String, size: Schema.Int, mime: Schema.String, uploadId: Schema.OptionFromNullOr(Schema.String) });
 
@@ -140,26 +141,41 @@ const releaseUploads = Effect.fn('releaseUploads')(
 );
 const finishRelease = Effect.fn('finishRelease')(
     (assetId: keyof Assets['Service'], keys: Array.NonEmptyReadonlyArray<string>) =>
-        SqlClient.SqlClient.use((sql) =>
-            Engine.atomic([
-                sql`UPDATE assets SET body = json_set(body, '$.uploads', json((
+        Effect.all([SqlClient.SqlClient, Effect.orDie(Schema.encodeEffect(ReleasedKeys)(keys))]).pipe(
+            Effect.flatMap(([sql, released]) =>
+                Engine.atomic([
+                    sql`UPDATE assets SET body = json_set(body, '$.uploads', json((
                     SELECT json_group_array(json(value)) FROM (
                         SELECT CASE WHEN u.value ->> '$.discard' = 1
-                            THEN json_set(u.value, '$.objects', json((SELECT json_group_array(json(o.value)) FROM json_each(u.value, '$.objects') o LEFT JOIN json_each(${JSON.stringify(keys)}) k ON k.value = o.value ->> '$.key' WHERE k.value IS NULL)))
+                            THEN json_set(u.value, '$.objects', json((SELECT json_group_array(json(o.value)) FROM json_each(u.value, '$.objects') o LEFT JOIN json_each(${released}) k ON k.value = o.value ->> '$.key' WHERE k.value IS NULL)))
                             ELSE u.value END AS value FROM json_each(uploads) u
                     ) WHERE value ->> '$.discard' = 0 OR json_array_length(value, '$.objects') > 0
                 ))) WHERE id = ${assetId}`,
-                sql`DELETE FROM assets WHERE id = ${assetId} AND NOT available AND json_array_length(uploads) = 0`,
-            ]),
+                    sql`DELETE FROM assets WHERE id = ${assetId} AND NOT available AND json_array_length(uploads) = 0`,
+                ]),
+            ),
         ),
     Effect.asVoid,
     Effect.catchTag('SqlError', unavailable),
 );
 const releaseObjects = Effect.fnUntraced(function* (release: Release) {
     const [storage, objects] = yield* Effect.all([ObjectStorage, releaseUploads(release)]);
-    const [released, failures] = yield* Effect.partition(objects, ({ key, uploadId }) => Option.match(uploadId, { onNone: () => Effect.void, onSome: (id) => storage.abortUpload(key, id) }).pipe(Effect.andThen(storage.delete(key)), Effect.as(key)), { concurrency: 'unbounded' });
-    yield* Array.isReadonlyArrayNonEmpty(released) ? finishRelease(release.assetId, released) : Effect.void;
-    return yield* Array.isReadonlyArrayNonEmpty(failures) ? Effect.andThen(Effect.logError('object delete failed', ...failures.map(Cause.fail)), HttpApiError.ServiceUnavailable.make()) : Effect.void;
+    const [released, failures] = yield* Effect.partition(
+        objects,
+        ({ key, uploadId }) =>
+            uploadId.pipe(
+                Option.map((id) => storage.abortUpload(key, id)),
+                Effect.transposeOption,
+                Effect.andThen(storage.delete(key)),
+                Effect.as(key),
+            ),
+        { concurrency: 'unbounded' },
+    );
+    yield* Option.liftPredicate(released, Array.isArrayNonEmpty).pipe(
+        Option.map((keys) => finishRelease(release.assetId, keys)),
+        Effect.transposeOption,
+    );
+    return yield* Effect.logError('object delete failed', ...failures.map(Cause.fail)).pipe(Effect.andThen(HttpApiError.ServiceUnavailable.make()), Effect.when(Effect.succeed(Array.isReadonlyArrayNonEmpty(failures))), Effect.asVoid);
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -184,7 +200,11 @@ const sign = HttpApiBuilder.handler(
         function* ({ payload }) {
             const unknown = () => UploadRefused.make({ reason: { _tag: 'Unknown', key: payload.key } });
             const object = yield* Effect.flatMap(declared({ key: payload.key, attempt: null }), (found) => Effect.fromOption(Array.head(found), unknown));
-            yield* 'uploadId' in payload && Option.isNone(object.uploadId) ? Effect.catchTag(attachUpload(object.assetId, payload.key, payload.uploadId), 'Conflict', unknown) : Effect.void;
+            yield* Option.some(payload).pipe(
+                Option.filter((held): held is Extract<typeof held, { readonly uploadId: unknown }> => 'uploadId' in held && Option.isNone(object.uploadId)),
+                Option.map((held) => Effect.catchTag(attachUpload(object.assetId, held.key, held.uploadId), 'Conflict', unknown)),
+                Effect.transposeOption,
+            );
             return yield* ObjectStorage.use((storage) => storage.sign(payload, { size: ByteSize.bytes(object.size), contentType: object.mime }));
         },
         Effect.catchTag(['SqlError', 'SchemaError', 'StorageError'], unavailable),
@@ -203,9 +223,15 @@ const complete = HttpApiBuilder.handler(
                 { concurrency: 'unbounded' },
             );
             const missing = held.filter(({ stat }) => Option.isNone(stat)).map(({ object }) => object.key);
-            yield* Array.isReadonlyArrayNonEmpty(missing) ? UploadRefused.make({ reason: { _tag: 'Missing', keys: missing } }) : Effect.void;
+            yield* Option.liftPredicate(missing, Array.isArrayNonEmpty).pipe(
+                Option.map((keys) => UploadRefused.make({ reason: { _tag: 'Missing', keys } })),
+                Effect.transposeOption,
+            );
             const differing = held.find(({ object, stat }) => Option.exists(stat, ({ size, contentType }) => ByteSize.toNumberUnsafe(size) !== object.size || contentType !== object.mime));
-            yield* differing === undefined ? Effect.void : UploadRefused.make({ reason: { _tag: 'Size', key: differing.object.key } });
+            yield* Option.fromUndefinedOr(differing).pipe(
+                Option.map(({ object }) => UploadRefused.make({ reason: { _tag: 'Size', key: object.key } })),
+                Effect.transposeOption,
+            );
             yield* completeUpload(id, attempt);
         },
         Effect.catchTag(['SqlError', 'SchemaError', 'StorageError'], unavailable),
@@ -217,7 +243,10 @@ const read = HttpApiBuilder.handler(
     'read',
     Effect.fn('read')(function* ({ params }) {
         const [storage, { objectKey, mime, name, published }] = yield* Effect.all([ObjectStorage, readAsset(params)]);
-        yield* published ? Effect.void : Effect.catchTag(Identity.requireAllowed, ['Unauthorized', 'Forbidden'], () => HttpApiError.NotFound.make());
+        yield* Effect.when(
+            Effect.catchTag(Identity.requireAllowed, ['Unauthorized', 'Forbidden'], () => HttpApiError.NotFound.make()),
+            Effect.succeed(!published),
+        );
         return yield* storage.serve({ key: objectKey, mime, ...Record.getSomes({ filename: name }), ...(published && { cacheControl: `private, max-age=${Duration.toSeconds(Duration.days(1))}` }) }, { disposition: 'inline', securityHeaders: () => ({ 'X-Content-Type-Options': 'nosniff' }) });
     }),
 );

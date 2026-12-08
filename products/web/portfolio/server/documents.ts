@@ -3,7 +3,7 @@ import { ResponsePolicy } from '@rasm/http/policy/response';
 import { ObjectStorage } from '@rasm/object-storage/storage';
 import { Identity } from '@rasm/web-hosting/auth/identity';
 import { Renderer } from '@rasm/web-hosting/html/renderer';
-import { Array, Effect, Match, Schema, SchemaGetter } from 'effect';
+import { Array, Effect, Match, Option, Schema, SchemaGetter } from 'effect';
 import { HttpEffect, HttpRouter } from 'effect/http';
 import { HttpApiBuilder, HttpApiSchema } from 'effect/http-api';
 import { AtomRegistry } from 'effect/reactivity';
@@ -94,9 +94,9 @@ const writeDocument = Effect.fn('writeDocument')(
     function* (request: Parameters<typeof storeDraft>[0]) {
         const stored = yield* storeDraft(request);
         return yield* Match.value(stored).pipe(
-            Match.when({ stored: true }, ({ revision: current }) => Effect.succeed(HttpApiSchema.withHeaders({ body: undefined, headers: { 'draft-etag': current } }))),
-            Match.when({ revision: request.revision }, ({ revision: current, unplaced }) => (Array.isReadonlyArrayNonEmpty(unplaced) ? PlacementConflict.make({ placements: unplaced }) : PreconditionFailed.make({ revision: current }))),
-            Match.orElse(({ revision: current }) => PreconditionFailed.make({ revision: current })),
+            Match.when({ stored: true }, ({ revision }) => Effect.succeed(HttpApiSchema.withHeaders({ body: undefined, headers: { 'draft-etag': revision } }))),
+            Match.when({ revision: request.revision }, ({ revision, unplaced }) => (Array.isReadonlyArrayNonEmpty(unplaced) ? PlacementConflict.make({ placements: unplaced }) : PreconditionFailed.make({ revision }))),
+            Match.orElse(({ revision }) => PreconditionFailed.make({ revision })),
         );
     },
     Effect.catchTag('NoSuchElementError', Effect.die),
@@ -105,40 +105,48 @@ const writeDocument = Effect.fn('writeDocument')(
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const documentGroup = HttpApiBuilder.group(Api, 'documents', (handlers) =>
-    handlers.handleAll({
-        draft: () => Effect.map(readDocument('draft'), ({ data, revision }) => HttpApiSchema.withHeaders({ body: data, headers: { 'draft-etag': revision } })),
-        save: ({ payload, headers }) => writeDocument({ body: payload, publish: false, revision: headers['if-match'] }),
-        publish: ({ payload, headers }) => writeDocument({ body: payload, publish: true, revision: headers['if-match'] }),
-    }),
-);
-const resolvePagePolicy = (session: Effect.Success<typeof Identity.session>) => {
-    if (!import.meta.env.PROD) {
-        return Effect.undefined;
-    }
-    if (session === 'allowed') {
-        return Effect.map(
-            ObjectStorage.use(({ endpoint }) => endpoint),
-            ({ origin }) => ResponsePolicy.make({ contentSecurity: ResponsePolicy.mergeContentSecurity(SITE_CSP, { 'connect-src': [origin] }) }),
-        );
-    }
-    return Effect.succeed(ResponsePolicy.make({ contentSecurity: SITE_CSP }));
-};
-const page = HttpRouter.add(
-    'GET',
-    '/',
-    Effect.fn('page')(
-        function* () {
-            const [{ data: published }, session] = yield* Effect.all([readDocument('published'), Identity.session], { concurrency: 'unbounded' });
-            const responses = yield* resolvePagePolicy(session);
-            return yield* Renderer.render(Site, { published, session }, { includeProps: true, ...(responses === undefined ? {} : { responses }) }).pipe(Effect.provide(AtomRegistry.layer));
-        },
-        Effect.catchTag('StorageError', unavailable),
-        HttpEffect.withPreResponseHandler((_, response) => Effect.succeed(ResponsePolicy.noStore(response))),
+const Documents = {
+    group: HttpApiBuilder.group(Api, 'documents', (handlers) =>
+        handlers.handleAll({
+            draft: () => Effect.map(readDocument('draft'), ({ data, revision }) => HttpApiSchema.withHeaders({ body: data, headers: { 'draft-etag': revision } })),
+            save: ({ payload, headers }) => writeDocument({ body: payload, publish: false, revision: headers['if-match'] }),
+            publish: ({ payload, headers }) => writeDocument({ body: payload, publish: true, revision: headers['if-match'] }),
+        }),
     ),
-);
-
-const Documents = { group: documentGroup, page } as const;
+    page: HttpRouter.add(
+        'GET',
+        '/',
+        Effect.fn('page')(
+            function* () {
+                const [{ data }, session] = yield* Effect.all([readDocument('published'), Identity.session], { concurrency: 'unbounded' });
+                const responses = yield* Option.liftPredicate(session, () => import.meta.env.PROD).pipe(
+                    Option.map((held) =>
+                        held === 'allowed'
+                            ? Effect.map(
+                                  ObjectStorage.use(({ endpoint }) => endpoint),
+                                  ({ origin }) => ResponsePolicy.make({ contentSecurity: ResponsePolicy.mergeContentSecurity(SITE_CSP, { 'connect-src': [origin] }) }),
+                              )
+                            : Effect.succeed(ResponsePolicy.make({ contentSecurity: SITE_CSP })),
+                    ),
+                    Effect.transposeOption,
+                );
+                return yield* Renderer.render(
+                    Site,
+                    { published: data, session },
+                    {
+                        includeProps: true,
+                        ...responses.pipe(
+                            Option.map((policy) => ({ responses: policy })),
+                            Option.getOrUndefined,
+                        ),
+                    },
+                ).pipe(Effect.provide(AtomRegistry.layer));
+            },
+            Effect.catchTag('StorageError', unavailable),
+            HttpEffect.withPreResponseHandler((_, response) => Effect.succeed(ResponsePolicy.noStore(response))),
+        ),
+    ),
+} as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
