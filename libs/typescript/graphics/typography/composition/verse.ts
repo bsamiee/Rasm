@@ -1,5 +1,4 @@
 import { Array, Effect, flow, Number, Order, Schema, Struct } from 'effect';
-import type { Justification } from '#/composition/justification';
 import { Line } from '#/composition/line';
 import { TextStyle } from '#/text/style';
 
@@ -14,7 +13,7 @@ class Verse extends Schema.Class<Verse, { readonly brand: unique symbol }>('Vers
         Columns: { gap: Length },
         Staggered: { indent: Length, sides: Schema.NonEmptyArray(Schema.Literals(['start', 'center', 'end'])).pipe(Schema.withConstructorDefault(Effect.succeed(['start', 'end'] as const))) },
     });
-    static readonly of = (hemistichs: Array.NonEmptyReadonlyArray<Array.NonEmptyReadonlyArray<Pick<Justification, 'face' | 'run' | 'settings'>>>, measure: number) => {
+    static readonly of = (hemistichs: Array.NonEmptyReadonlyArray<Parameters<typeof Line.natural>[0]>, measure: number) => {
         const widest = Array.max(Array.map(hemistichs, Line.natural), Order.Number);
         const alignment = TextStyle.fields.alignment.schema.cases.Justified.make({});
         const justified = Array.map(hemistichs, (runs) => Array.map(runs, (run) => ({ ...run, settings: TextStyle.make({ ...run.settings, alignment }) })));

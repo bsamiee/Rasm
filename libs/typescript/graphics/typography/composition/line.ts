@@ -1,17 +1,20 @@
 import { Box } from '@rasm/vector/box';
-import { Array, Function, Option, Result, Schema, Struct } from 'effect';
+import { Array, Function, Option, Record, Result, Schema, Struct } from 'effect';
 import { Justification } from '#/composition/justification';
+import { Face } from '#/font/face';
+import { Variations } from '#/font/variations';
 import { ShapedText } from '#/shaping/shaped-text';
+import { CharacterStyle } from '#/style/character';
 import { BidiInfo } from '#/text/bidi';
 import { Direction } from '#/text/direction';
-import { ScriptFamily } from '#/text/script-family';
+import { ScriptRun } from '#/text/script';
 import { Span } from '#/text/span';
 import { TextStyle } from '#/text/style';
 import { Words } from '#/text/words';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Styled = Pick<Justification, 'face' | 'run' | 'settings'>;
+type Styled = { readonly face: Face; readonly run: typeof ShapedText.Run.Type; readonly settings: TextStyle };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -25,11 +28,14 @@ class Line extends Schema.Class<Line, { readonly brand: unique symbol }>('Line')
     ...Struct.Record(['offset', 'slack'], Schema.Finite),
     addedWidths: Schema.Record(Justification.Mechanism, Schema.Finite),
 }) {
-    static readonly natural = (runs: Array.NonEmptyReadonlyArray<Styled>) => Justification.measureWidth(Array.map(itemize(runs).items, Struct.get('item')));
+    static readonly natural = (runs: Array.NonEmptyReadonlyArray<Styled>) => {
+        const { items, paragraph } = itemize(runs);
+        return Justification.measureWidth(Array.map(items, Struct.get('item')), paragraph);
+    };
     static readonly of = (runs: Array.NonEmptyReadonlyArray<Styled>, width: number, last = false): Line => {
-        const { text, direction, items } = itemize(runs);
+        const { text, direction, items, paragraph } = itemize(runs);
         const alignment = Array.headNonEmpty(runs).settings.resolveLineAlignment({ last, single: Words.of(text, []).words.length <= 1 });
-        const justified = Justification.justify(Array.map(items, Struct.get('item')), width, alignment === 'justified');
+        const justified = Justification.justify(Array.map(items, Struct.get('item')), paragraph, { width, justified: alignment === 'justified' });
         const slack = width - Math.sumPrecise(justified.runs.map(({ shaped }) => shaped.advance()));
         return Line.make({ runs: Array.zipWith(justified.runs, items, (run, { level }) => ({ ...run, level })), direction, offset: slack * Direction.toLeftFraction(direction, ALIGNMENT_OFFSET[alignment]), slack, addedWidths: justified.addedWidths });
     };
@@ -57,14 +63,20 @@ const itemize = (runs: Array.NonEmptyReadonlyArray<Styled>) => {
     const kerns = placed.flatMap(({ run, span, line }) => run.kerns.filter(({ index }) => span.contains(index)).map((row) => ({ ...row, index: row.index - span.start + line.start })));
     const overrides = Array.filterMap(placed, ({ run, line }) => Option.match(run.direction, { onNone: () => Result.failVoid, onSome: (overriding) => Result.succeed({ span: line, direction: overriding }) }));
     const bidi = BidiInfo.of(text, Array.headNonEmpty(runs).settings.direction, overrides);
-    const items = Array.flatMap(placed, ({ face, run, settings, span, line }) =>
-        Array.map(Array.match(bidi.runs(line, Span.of(text)), { onEmpty: () => Array.of({ span: line, level: bidi.baseLevel(), direction: bidi.base() }), onNonEmpty: Function.identity }), (cut) => {
-            const item = Span.make({ start: span.start + cut.span.start - line.start, end: span.start + cut.span.end - line.start });
-            const touching = kerns.filter(({ index, length }) => index - 1 < cut.span.end && cut.span.start < index + length).map((row) => ({ ...row, index: row.index - line.start + span.start }));
-            return { level: cut.level, item: { face, settings, run: { ...run, item: Option.some(item), direction: Option.some(cut.direction), kerns: touching }, scriptFamily: ScriptFamily.of(item.slice(run.text)) } };
-        }),
-    );
-    return { text, direction: bidi.base(), items };
+    const items = Array.flatMap(placed, ({ face, run, settings, span, line }) => {
+        const style = CharacterStyle.make({ ...settings.character(), variations: Record.fromIterableWith(face.axes, ({ tag, value }) => [tag, value]) });
+        const synthesis = Face.Synthesis.make({});
+        const styled = { face, font: Variations.font(face, style, synthesis), synthesis, style, words: Words.of(run.text, []) };
+        const cuts = Array.flatMap(Array.match(bidi.runs(line, Span.of(text)), { onEmpty: () => Array.of({ span: line, level: bidi.baseLevel(), direction: bidi.base() }), onNonEmpty: Function.identity }), ({ span: cut, level, direction }) =>
+            Array.map(Array.match(ScriptRun.of(text, cut), { onEmpty: () => Array.of(ScriptRun.make({ span: cut, code: 'Zyyy', spacing: 'other' })), onNonEmpty: Function.identity }), (script) => ({ level, direction, script })),
+        );
+        return Array.map(cuts, ({ level, direction, script }) => {
+            const item = Span.make({ start: span.start + script.span.start - line.start, end: span.start + script.span.end - line.start });
+            const touching = kerns.filter(({ index, length }) => index - 1 < script.span.end && script.span.start < index + length).map((row) => ({ ...row, index: row.index - line.start + span.start }));
+            return { level, item: { ...styled, script: ScriptRun.make({ ...script, span: item }), run: { ...run, item: Option.some(item), direction: Option.some(direction), kerns: touching } } };
+        });
+    });
+    return { text, direction: bidi.base(), items, paragraph: Array.headNonEmpty(runs).settings.paragraph() };
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

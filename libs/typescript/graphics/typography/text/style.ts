@@ -94,6 +94,19 @@ class TextStyle extends Schema.Class<TextStyle, { readonly brand: unique symbol 
     character() {
         return CharacterStyle.make({ features: this.features, marks: this.marks, numberingSystem: this.numberingSystem });
     }
+    paragraph() {
+        const { words, ...priority } = this.justification;
+        return ParagraphStyle.make({
+            direction: this.direction,
+            alignment: this.alignment,
+            spacing: this.spacing,
+            priority: ParagraphStyle.fields.priority.schema.make({ ...priority, word: words.latin ?? priority.word }),
+            kashida: Option.match(Option.liftPredicate(this.kashida, ParagraphStyle.fields.kashida.schema.elongated), {
+                onNone: () => this.kashida,
+                onSome: (elongated) => ({ ...elongated, words: Option.orElse(Option.fromUndefinedOr(words['perso-arabic']), () => elongated.words) }),
+            }),
+        });
+    }
     formatDigits(text: string) {
         return this.character().formatDigits(text);
     }
