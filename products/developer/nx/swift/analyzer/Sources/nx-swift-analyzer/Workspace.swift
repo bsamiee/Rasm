@@ -12,12 +12,16 @@ func document(_ path: FilePath) throws(AnalyzerError) -> XMLDocument {
     }
 }
 
-func values(_ xpath: String, in document: XMLDocument, at path: FilePath) throws(AnalyzerError) -> [String] {
+private func nodes(_ xpath: String, in document: XMLDocument, at path: FilePath) throws(AnalyzerError) -> [XMLNode] {
     do {
-        return try document.nodes(forXPath: xpath).compactMap(\.stringValue)
+        return try document.nodes(forXPath: xpath)
     } catch {
         throw AnalyzerError(subject: path.string, reason: .undecodable(error as NSError))
     }
+}
+
+private func values(_ xpath: String, in document: XMLDocument, at path: FilePath) throws(AnalyzerError) -> [String] {
+    try nodes(xpath, in: document, at: path).compactMap(\.stringValue)
 }
 
 func schemes(in container: FilePath, built: [String: Built]) throws(AnalyzerError) -> [(scheme: Scheme, references: [Reference])] {
@@ -32,33 +36,43 @@ func schemes(in container: FilePath, built: [String: Built]) throws(AnalyzerErro
         let file = shared.appending(entry)
         let parsed = try document(file)
         let place: (String) -> FilePath = { reference in joined(container.removingLastComponent(), String(reference.trimmingPrefix("\(WorkspaceLocation.container.rawValue):"))) }
-        let ids = try values("//BuildAction//BuildableReference/@BlueprintIdentifier", in: parsed, at: file)
-        let owners = try values("//BuildAction//BuildableReference/@ReferencedContainer", in: parsed, at: file).map { owner in place(owner).string }
+        let buildables = try nodes("//BuildAction//BuildableReference", in: parsed, at: file).compactMap { (node: XMLNode) -> (id: String?, owner: String, archiving: Bool)? in
+            guard let element = node as? XMLElement, let owner = element.attribute(forName: "ReferencedContainer")?.stringValue else { return nil }
+            let entry = element.parent as? XMLElement
+            return (
+                id: element.attribute(forName: "BlueprintIdentifier")?.stringValue,
+                owner: place(owner).string,
+                archiving: entry?.name == "BuildActionEntry" && entry?.attribute(forName: "buildForArchiving")?.stringValue == enabled,
+            )
+        }
         let plans = try values("//TestAction/TestPlans/TestPlanReference/@reference", in: parsed, at: file).map(place)
         let primary = Set(try values("//TestAction/TestPlans/TestPlanReference[@default='YES']/@reference", in: parsed, at: file).map(place))
         let testables = try values("//TestAction/Testables/TestableReference", in: parsed, at: file)
         let launch = try values("/Scheme/LaunchAction/@buildConfiguration", in: parsed, at: file).first
-        let archiving = "//BuildAction//BuildActionEntry[@buildForArchiving='YES']/BuildableReference"
-        let archived = zip(try values("\(archiving)/@BlueprintIdentifier", in: parsed, at: file), try values("\(archiving)/@ReferencedContainer", in: parsed, at: file))
-            .compactMap { id, owner in built[place(owner).string].map { held in (id: id, built: held) } }
+        let archived = buildables.compactMap { entry -> (id: String, built: Built)? in
+            guard entry.archiving, let id = entry.id, let held = built[entry.owner] else { return nil }
+            return (id, held)
+        }
         let configuration = try values("/Scheme/ArchiveAction/@buildConfiguration", in: parsed, at: file).first ?? archived.first?.built.configuration
         let archive = configuration.flatMap { chosen in
             let feeds = archived.compactMap { product in product.built.products[product.id]?[chosen] }
             return feeds.isEmpty ? nil : Archive(configuration: chosen, feed: feeds.compactMap(\.self).first)
         }
         let name = file.stem ?? entry
+        let missing = buildables.compactMap { entry -> Reference? in
+            guard let id = entry.id, let held = built[entry.owner], held.products[id] == nil else { return nil }
+            return Reference(owner: "scheme \(name)", setting: "BlueprintIdentifier \(id) in \(entry.owner)", path: nil)
+        }
         return (
             Scheme(
                 name: name,
-                containers: owners,
+                containers: buildables.map(\.owner),
                 plans: plans.compactMap { plan in plan.stem.map { stem in TestPlan(name: stem, default: primary.contains(plan)) } },
                 tests: !plans.isEmpty || !testables.isEmpty,
                 launch: launch,
                 archive: archive,
             ),
-            plans.map { plan in Reference(owner: "scheme \(name)", setting: "TestPlanReference", path: plan) }
-                + zip(ids, owners).filter { id, owner in built[owner].map { held in held.products[id] == nil } ?? false }
-                .map { id, owner in Reference(owner: "scheme \(name)", setting: "BlueprintIdentifier \(id) in \(owner)", path: nil) },
+            plans.map { plan in Reference(owner: "scheme \(name)", setting: "TestPlanReference", path: plan) } + missing,
         )
     }
 }

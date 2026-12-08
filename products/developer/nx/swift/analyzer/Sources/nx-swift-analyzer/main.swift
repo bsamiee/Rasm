@@ -6,7 +6,8 @@ import XcodeProjectFormat
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 func report(_ containers: [FilePath]) -> Report {
-    let formats = Dictionary(grouping: containers) { container in container.extension.flatMap(ContainerFormat.init(rawValue:)) }
+    let distinct: [FilePath] = Set(containers.map { container in container.lexicallyNormalized() }).sorted { left, right in left.string < right.string }
+    let formats = Dictionary(grouping: distinct) { container in container.extension.flatMap(ContainerFormat.init(rawValue:)) }
     let projects = formats[.xcodeproj, default: []]
         .map { container in (container, Result { () throws(AnalyzerError) in try analysis(container, decoded(container)) }) }
     let built = Dictionary(uniqueKeysWithValues: projects.compactMap { container, result in (try? result.get()).map { held in (container.string, held.built) } })
