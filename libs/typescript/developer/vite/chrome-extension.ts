@@ -1,6 +1,6 @@
 import { join, posix, resolve } from 'node:path';
 import { layer } from '@effect/platform-node/NodeServices';
-import { Array, Effect, FileSystem, Match, Option, Record, Schema, SchemaGetter, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, FileSystem, Option, Record, Schema, SchemaGetter, Struct, UndefinedOr } from 'effect';
 import { Digest } from 'effect/crypto';
 import { build, normalizePath, type Plugin, type UserConfig } from 'vite';
 import { checks } from '#/checks';
@@ -11,7 +11,6 @@ import { emitFiles } from '#/emit-files';
 const NAME = '@rasm/vite/chrome-extension';
 const LAYOUT = { manifest: 'manifest.json', locales: '_locales', messages: 'messages.json', icons: 'icons', mark: 'mark', package: 'package.json' } as const;
 const INJECTION = { query: /\?.*$/u, global: 'injected' };
-const STORE_ICON = { size: 128, artwork: 96 } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -30,12 +29,13 @@ const Resource = ManifestPath.pipe(
         encode: SchemaGetter.forbidden(() => 'a web-accessible resource encodes from its manifest text alone'),
     }),
 );
+const Icons = Schema.Record(Schema.String, ManifestPath).check(Schema.isMinProperties(1));
 const Manifest = Schema.fromJsonString(
     Schema.Struct({
         minimum_chrome_version: Schema.optionalKey(Schema.NonEmptyString),
-        icons: Schema.optionalKey(Schema.Record(Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThan(0)), ManifestPath).check(Schema.isMinProperties(1))),
+        icons: Schema.optionalKey(Icons),
         background: Schema.optionalKey(Schema.Struct({ service_worker: Worker, type: Schema.Literal('module') })),
-        action: Schema.optionalKey(Schema.Struct({ default_popup: Schema.optionalKey(Page) })),
+        action: Schema.optionalKey(Schema.Struct({ default_popup: Schema.optionalKey(Page), default_icon: Schema.optionalKey(Schema.Union([ManifestPath, Icons])) })),
         options_page: Schema.optionalKey(Page),
         options_ui: Schema.optionalKey(Schema.Struct({ page: Page })),
         side_panel: Schema.optionalKey(Schema.Struct({ default_path: Page })),
@@ -146,34 +146,21 @@ const chromeExtension = (): Plugin[] => [
                 ]).forEach((entry) => {
                     this.emitFile({ type: 'chunk', ...entry, id: join(root, entry.id) });
                 });
-                const icons = Option.map(Option.fromUndefinedOr(manifest.icons), (listed) =>
-                    Effect.gen({ self: this }, function* () {
-                        this.addWatchFile(join(root, LAYOUT.icons));
-                        this.addWatchFile(join(root, LAYOUT.package));
-                        const [{ Frame }, { Icon }, { Renderer }, { Theme }] = yield* Effect.promise(() => Promise.all([import('@rasm/iconography/rendition/frame'), import('@rasm/iconography/source/icon'), import('@rasm/iconography/rendition/renderer.node'), import('@rasm/iconography/rendition/theme')]));
-                        const [icon, { config }] = yield* Effect.all([Icon.fromDirectory(join(root, LAYOUT.icons), LAYOUT.mark), Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFileString(join(root, LAYOUT.package))).pipe(Effect.flatMap(Schema.decodeEffect(PackageBrand)))], { concurrency: 'unbounded' });
-                        const [theme, renderer] = yield* Effect.all([Schema.decodeEffect(Theme)({ color: config.brand }), Effect.provide(Renderer, Renderer.layer)]);
-                        yield* Effect.forEach(
-                            Record.toEntries(listed),
-                            ([size, fileName]) =>
-                                renderer
-                                    .png(icon, {
-                                        theme,
-                                        frame: Match.value(Number(size)).pipe(
-                                            Match.when(STORE_ICON.size, (width) => Frame.cases.OpticalPad.make({ width, padding: (width - STORE_ICON.artwork) / 2 / width })),
-                                            Match.orElse((width) => Frame.square(icon.select(width), width)),
-                                        ),
-                                    })
-                                    .pipe(
-                                        Effect.tap((source) =>
-                                            Effect.sync(() => {
-                                                this.emitFile({ type: 'asset', fileName, source });
-                                            }),
-                                        ),
-                                    ),
-                            { concurrency: 'unbounded', discard: true },
-                        );
-                    }).pipe(Effect.provide(Digest.layerWebCrypto)),
+                const icons = Option.map(
+                    Option.liftPredicate({ icons: manifest.icons ?? {}, action: manifest.action?.default_icon }, ({ icons: listed, action }) => action !== undefined || !Record.isEmptyRecord(listed)),
+                    (request) =>
+                        Effect.gen({ self: this }, function* () {
+                            this.addWatchFile(join(root, LAYOUT.icons));
+                            this.addWatchFile(join(root, LAYOUT.package));
+                            const [{ ChromeIcons }, { Icon }, { Renderer }, { Theme }] = yield* Effect.promise(() =>
+                                Promise.all([import('@rasm/iconography/platforms/chrome.node'), import('@rasm/iconography/source/icon'), import('@rasm/iconography/rendition/renderer.node'), import('@rasm/iconography/rendition/theme')]),
+                            );
+                            const [icon, { config }] = yield* Effect.all([Icon.fromDirectory(join(root, LAYOUT.icons), LAYOUT.mark), Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFileString(join(root, LAYOUT.package))).pipe(Effect.flatMap(Schema.decodeEffect(PackageBrand)))], { concurrency: 'unbounded' });
+                            const { files } = yield* ChromeIcons.build(icon, { ...request, theme: yield* Schema.decodeEffect(Theme)({ color: config.brand }) }).pipe(Effect.provide(Renderer.layer));
+                            Record.toEntries(files).forEach(([fileName, source]) => {
+                                this.emitFile({ type: 'asset', fileName, source });
+                            });
+                        }).pipe(Effect.provide(Digest.layerWebCrypto)),
                 );
                 yield* Effect.all([emitFiles(this, { root, include: [LAYOUT.manifest, posix.join(LAYOUT.locales, '*', LAYOUT.messages)] }), Effect.transposeOption(icons)], { concurrency: 'unbounded', discard: true });
             }).pipe(Effect.provide(layer), Effect.runPromise);
