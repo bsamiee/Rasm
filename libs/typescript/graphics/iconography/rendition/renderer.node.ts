@@ -13,6 +13,7 @@ import { IconographyError } from '#/errors';
 import { Frame } from '#/rendition/frame';
 import { Theme } from '#/rendition/theme';
 import type { Icon } from '#/source/icon';
+import { Ink } from '#/source/ink';
 import { Master } from '#/source/master';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -31,6 +32,8 @@ type Checks<F> = {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const INTRINSIC = Frame.cases.Intrinsic.make({});
+const BYTE = 8;
+const U8_MAX = 2 ** BYTE - 1;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -51,6 +54,7 @@ const make = Effect.fnUntraced(function* (config: { readonly fonts?: Fonts } = {
     const path = yield* Path.Path;
     const fallback = yield* Option.match(Option.fromUndefinedOr(config.fonts), { onNone: () => Effect.succeed<Inputs['fonts']>([]), onSome: load });
     const extents = new WeakMap<Master, WeakMap<Inputs['fonts'], Map<Theme | undefined, Map<number | undefined, ReturnType<typeof measure>>>>>();
+    const inks = new WeakMap<Master, WeakMap<Inputs['fonts'], Result.Result<Ink, IconographyError>>>();
     const fontsOf = (given: Fonts | undefined) => Option.match(Option.fromUndefinedOr(given), { onNone: () => Effect.succeed(fallback), onSome: load });
     const extentsOf = (master: Master, inputs: Inputs) =>
         Effect.suspend(() =>
@@ -144,6 +148,41 @@ const make = Effect.fnUntraced(function* (config: { readonly fonts?: Fonts } = {
             const icns = yield* Effect.orDie(Schema.decodeUnknownEffect(Icns)({ entries: entries.flat() }));
             return yield* icns.encode(Master.subject(icon.largest));
         }),
+        ink: Effect.fn('Renderer.ink')(function* (icon: Icon, { targetWidth, fonts: given }: { readonly targetWidth?: number; readonly fonts?: Fonts } = {}) {
+            const master = icon.select(targetWidth);
+            const fonts = yield* fontsOf(given);
+            const held = inks.getOrInsertComputed(master, () => new WeakMap());
+            return yield* Option.match(Option.fromUndefinedOr(held.get(fonts)), {
+                onSome: Effect.fromResult,
+                onNone: Effect.fnUntraced(
+                    function* () {
+                        const { colors } = yield* extentsOf(master, { theme: undefined, fonts, dpi: undefined });
+                        const vacant = (key: number): number => (colors.has(key) ? vacant(key + 1) : key);
+                        const current = vacant(0);
+                        const [, parts] = Array.mapAccum(master.classes.filter(Schema.is(Ink.Paint.cases.Part.fields.name)), current + 1, (from, name) => {
+                            const key = vacant(from);
+                            return [key + 1, { name, key }] as const;
+                        });
+                        const roles = new Map<number, typeof Ink.Paint.Type>([[current, Ink.Paint.cases.Current.make({})], ...parts.map(({ name, key }) => [key, Ink.Paint.cases.Part.make({ name })] as const)]);
+                        const sentinel = Theme.make({ color: colorOf(current), parts: Record.fromIterableWith(parts, ({ name, key }) => [name, { color: colorOf(key) }]) });
+                        const tree = yield* parseTree(master.source, optionsOf(master, { theme: sentinel, fonts, dpi: undefined }, path), Master.subject(master));
+                        return yield* Effect.fromResult(
+                            Ink.fromTree(
+                                tree,
+                                master,
+                                Match.type<usvg.Paint>().pipe(
+                                    Match.discriminator('type')('color', ({ value }) => Option.getOrElse(Option.fromUndefinedOr(roles.get(keyOf(value))), () => Ink.Paint.cases.Fixed.make({ color: colorOf(keyOf(value)) }))),
+                                    Match.orElse(({ type }) => Ink.Paint.cases.Server.make({ kind: type })),
+                                ),
+                            ),
+                        );
+                    },
+                    Effect.result,
+                    Effect.tap((result) => Effect.sync(() => held.set(fonts, result))),
+                    Effect.flatMap(Effect.fromResult),
+                ),
+            });
+        }, Effect.scoped),
         audit: Effect.fn('Renderer.audit')(function* <F>(icon: Icon, grid: Checks<F>) {
             const master = icon.select(grid.canvas.width);
             const tree = yield* parseTree(master.source, optionsOf(master, { theme: undefined, fonts: fallback, dpi: undefined }, path), Master.subject(master));
@@ -202,11 +241,38 @@ const inkOf = (tree: usvg.Tree): Option.Option<Box> => {
     return Option.fromNullOr(nodeExtent({ kind: 'group', value: root })).pipe(Option.map((extent) => Box.make(extent)));
 };
 
+const keyOf = ({ red, green, blue }: usvg.Color): number => (((red << BYTE) | green) << BYTE) | blue;
+
+const colorOf = (key: number): Color => Color.of(Color.gamuts.sRGB.space, [(key >>> (2 * BYTE)) / U8_MAX, ((key >>> BYTE) & U8_MAX) / U8_MAX, (key & U8_MAX) / U8_MAX]);
+
+const solids = (group: usvg.Group): readonly number[] =>
+    group.children().flatMap((node) =>
+        Match.value(node).pipe(
+            Match.discriminatorsExhaustive('kind')({
+                group: ({ value }) => solids(value),
+                image: () => [],
+                path: ({ value }) =>
+                    Array.getSomes(
+                        [value.fill(), value.stroke()].map((style) =>
+                            Option.flatMap(Option.fromNullOr(style), ({ paint }) =>
+                                Match.value(paint).pipe(
+                                    Match.discriminator('type')('color', ({ value: color }) => keyOf(color)),
+                                    Match.option,
+                                ),
+                            ),
+                        ),
+                    ),
+                text: ({ value }) => solids(value.flattened()),
+            }),
+        ),
+    );
+
 const measure = (source: string, options: ParseOptions, subject: string) =>
     Result.try({ try: () => parse(source, options), catch: IconographyError.of({ _tag: 'Render' }, subject) }).pipe(
         Result.flatMap((document) => {
             using tree = document.tree;
-            return Result.map(accept(document, subject), () => ({ canvas: sizeOf(tree), ink: inkOf(tree) }));
+            using root = tree.root();
+            return Result.map(accept(document, subject), () => ({ canvas: sizeOf(tree), ink: inkOf(tree), colors: new Set(solids(root)) }));
         }),
     );
 
