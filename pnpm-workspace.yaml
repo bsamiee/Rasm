@@ -67,6 +67,7 @@ catalog:
     chevrotain: 13.2.0
     detect-indent: 7.0.2 # Indentation a text states, for edits inserting in its style
     detect-newline: 4.0.1 # Line ending a text states, for edits inserting in its style
+    ipaddr.js: 2.5.0 # IANA special-purpose IPv4 and IPv6 address registry read as range names
     jsonc-parser: 4.0.0-next.2 # JSON edits keeping layout
     plist: 5.1.2 # Property-list parser and builder
     sh-syntax: 0.8.7 # mvdan/sh shell parser compiled to WebAssembly, typed syntax trees of POSIX, Bash, mksh, Bats, and Zsh

@@ -465,6 +465,9 @@ catalogs:
     indesign-uxp-types:
       specifier: 2.0.0
       version: 2.0.0
+    ipaddr.js:
+      specifier: 2.5.0
+      version: 2.5.0
     jscolorengine:
       specifier: 1.7.3
       version: 1.7.3
@@ -1790,6 +1793,22 @@ importers:
         specifier: 'catalog:'
         version: 2.1.1
     devDependencies:
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.1(patch_hash=a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2)
+
+  libs/typescript/network/http:
+    dependencies:
+      ipaddr.js:
+        specifier: 'catalog:'
+        version: 2.5.0
+    devDependencies:
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.2.1(effect@4.2.1(patch_hash=a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2))(redis@6.3.1(@opentelemetry/api@1.10.0))
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2)
@@ -9794,6 +9813,10 @@ packages:
   iobuffer@6.0.1:
     resolution: {integrity: sha512-SZWYkWNfjIXIBYSDpXDYIgshqtbOPsi4lviawAEceR1Kqk+sHDlcQjWrzNQsii80AyBY0q5c8HCTNjqo74ul+Q==}
 
+  ipaddr.js@2.5.0:
+    resolution: {integrity: sha512-aq+t5NAc+cS6rZQQVWC2x98CPqGtKKTMDd4Gaodv0wShnItdKg/51djkGJ1hqH+Oy0ivDftCbSLCQob8zso01w==}
+    engines: {node: '>= 10'}
+
   is-arguments@1.2.0:
     resolution: {integrity: sha512-7bVbi0huj/wrIAOzb8U1aszg9kdi3KN/CyU19CTI7tAoZYEZoL9yCDXpbXN+uPsuWnP02cyug1gleqq+TU+YCA==}
     engines: {node: '>= 0.4'}
@@ -16958,6 +16981,8 @@ snapshots:
   ini@2.0.0: {}
 
   iobuffer@6.0.1: {}
+
+  ipaddr.js@2.5.0: {}
 
   is-arguments@1.2.0:
     dependencies:

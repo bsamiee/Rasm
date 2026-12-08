@@ -1,0 +1,23 @@
+import { ErrorReporter, type LogLevel, Record, Schema, String, Struct } from 'effect';
+
+// --- [ERRORS] --------------------------------------------------------------------------
+
+class EgressError extends Schema.TaggedError<EgressError, { readonly brand: unique symbol }>()('EgressError', {
+    reason: Schema.TaggedUnion({
+        Protocol: { protocol: Schema.String },
+        Credentials: {},
+        Port: { port: Schema.Int },
+        Host: { host: Schema.String },
+        Address: { address: Schema.String },
+        Redirect: { location: Schema.String },
+    }),
+    subject: Schema.String,
+    message: Schema.String,
+}) {
+    static readonly of = (reason: EgressError['reason'], subject: string) => EgressError.make({ reason, subject, message: [subject, 'refused', String.toLowerCase(reason._tag), ...Record.values(Struct.omit(reason, ['_tag']))].join(' ') });
+    override readonly [ErrorReporter.severity]: LogLevel.Severity = 'Warn';
+}
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { EgressError };

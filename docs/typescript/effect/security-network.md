@@ -48,9 +48,11 @@ Post-quantum ML-DSA (FIPS 204) and `KeyFormat` rules:
 
 | [INDEX] | [MODULE]          | [ROLE]                                                                                        |
 | :-----: | :---------------- | :-------------------------------------------------------------------------------------------- |
-|  [01]   | `NetAddress`      | IPv4 and IPv6 parsing, canonicalization, and scope checks (replaces `ipaddr.js`, `netmask`)   |
+|  [01]   | `NetAddress`      | IPv4 and IPv6 parsing, canonicalization, and scope checks (replaces `netmask`)                |
 |  [02]   | `IpNetwork`       | CIDR subnet containment, prefix math, and overlap checks                                      |
 |  [03]   | `IpInterface`     | Host IP paired with network prefix length                                                     |
 |  [04]   | `Host`            | Domain name, IP literal, and `host:port` parsing                                              |
 |  [05]   | `Dns`             | DNS record query service (`A`, `AAAA`, `TXT`, `MX`, `SRV`, `CNAME`; implemented by `NodeDns`) |
 |  [06]   | `AddressResolver` | Hostname-to-address lookup service (implemented by `NodeAddressResolver`)                     |
+
+`ipaddr.js` `range()` names the IANA special-purpose registry rows `NetAddress` scope checks omit (documentation, benchmarking, CGNAT, 6to4, AS112)

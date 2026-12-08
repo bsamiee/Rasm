@@ -1,0 +1,60 @@
+{
+    "name": "@rasm/http",
+    "version": "0.1.0",
+    "description": "Effect HTTP protocol SDK: outbound request policy with a check at every redirect hop and connect-time refusal of private and reserved addresses, and a reconnecting EventSource stream",
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/bsamiee/Rasm.git",
+        "directory": "libs/typescript/network/http"
+    },
+    "files": [
+        "dist/**/*.js",
+        "dist/**/*.d.ts"
+    ],
+    "type": "module",
+    "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "exports": {
+        "./egress": "./egress.ts",
+        "./errors": "./errors.ts",
+        "./event-source": "./event-source.ts",
+        "./node": "./node.ts",
+        "./package.json": "./package.json"
+    },
+    "publishConfig": {
+        "imports": {
+            "#/*": "./dist/*.js"
+        },
+        "exports": {
+            "./egress": "./dist/egress.js",
+            "./errors": "./dist/errors.js",
+            "./event-source": "./dist/event-source.js",
+            "./node": "./dist/node.js",
+            "./package.json": "./package.json"
+        },
+        "access": "public"
+    },
+    "dependencies": {
+        "ipaddr.js": "catalog:"
+    },
+    "devDependencies": {
+        "@effect/platform-node": "catalog:",
+        "@types/node": "catalog:",
+        "effect": "catalog:"
+    },
+    "peerDependencies": {
+        "@effect/platform-node": "catalog:peers",
+        "effect": "catalog:peers"
+    },
+    "peerDependenciesMeta": {
+        "@effect/platform-node": {
+            "optional": true
+        }
+    },
+    "engines": {
+        "node": ">=27.0.0-0"
+    }
+}

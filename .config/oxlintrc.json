@@ -111,7 +111,6 @@
                     { "name": "grammy", "message": "Build Telegram bots through `@effect/chat-telegram` and `effect/chat`" },
                     { "name": "ignore", "message": "Match ignore patterns through `IgnoreFile` and `PathFilter` from `effect`" },
                     { "name": "ini", "message": "Parse INI through `Ini.parse` from `effect/encoding`" },
-                    { "name": "ipaddr.js", "message": "Parse and inspect IP addresses through `NetAddress` from `effect/net`" },
                     { "name": "json-pointer", "message": "Evaluate JSON Pointers through `JsonPointer` from `effect`" },
                     { "name": "json5", "message": "Parse JSON5 through `Json5.parse` from `effect/encoding`" },
                     { "name": "jsonc-parser", "importNames": ["parse", "parseTree"], "message": "Parse JSONC through `Jsonc.parse` from `effect/encoding`" },
