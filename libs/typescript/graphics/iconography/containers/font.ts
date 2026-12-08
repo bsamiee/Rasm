@@ -110,6 +110,7 @@ class IconFont extends Schema.Class<IconFont, { readonly brand: unique symbol }>
                     unitsPerEm,
                     ascender: Math.round(Number.ReducerMax.combineAll(icons.map(({ ink: { canvas } }) => (canvas.height * unitsPerEm) / canvas.width))),
                     descender: 0,
+                    createdTimestamp: Date.UTC(1904, 0) / 1000,
                     glyphs: [
                         new Glyph({ name: '.notdef', advanceWidth: unitsPerEm }),
                         ...characters.map((point) => new Glyph({ name: `uni${point.toString(16).toUpperCase().padStart(4, '0')}`, unicode: point, advanceWidth: 0 })),

@@ -1,0 +1,26 @@
+diff --git a/dist/opentype.js b/dist/opentype.js
+index 4dc6dea3bc470c5932364e0162bca66d614c8045..ed62b82ec26863f21bae74abca20197d5c63430e 100644
+--- a/dist/opentype.js
++++ b/dist/opentype.js
+@@ -7629,7 +7629,7 @@ var opentype = (() => {
+       { name: "flags", type: "USHORT", value: 0 },
+       { name: "unitsPerEm", type: "USHORT", value: 1e3 },
+       { name: "created", type: "LONGDATETIME", value: createdTimestamp },
+-      { name: "modified", type: "LONGDATETIME", value: timestamp },
++      { name: "modified", type: "LONGDATETIME", value: createdTimestamp },
+       { name: "xMin", type: "SHORT", value: 0 },
+       { name: "yMin", type: "SHORT", value: 0 },
+       { name: "xMax", type: "SHORT", value: 0 },
+diff --git a/dist/opentype.mjs b/dist/opentype.mjs
+index 53ed20eccb08a16519bbd40a866e0bdc3fa9f2d6..63df588bce130645544b24c6ff8053921de1688e 100644
+--- a/dist/opentype.mjs
++++ b/dist/opentype.mjs
+@@ -7597,7 +7597,7 @@ function makeHeadTable(options) {
+     { name: "flags", type: "USHORT", value: 0 },
+     { name: "unitsPerEm", type: "USHORT", value: 1e3 },
+     { name: "created", type: "LONGDATETIME", value: createdTimestamp },
+-    { name: "modified", type: "LONGDATETIME", value: timestamp },
++    { name: "modified", type: "LONGDATETIME", value: createdTimestamp },
+     { name: "xMin", type: "SHORT", value: 0 },
+     { name: "yMin", type: "SHORT", value: 0 },
+     { name: "xMax", type: "SHORT", value: 0 },

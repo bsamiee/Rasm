@@ -798,6 +798,7 @@ patchedDependencies:
   jscolorengine@1.7.3: 9894926e5e954657a46d9947eae45d7b96915c579e2ea257a82d190d55cec643
   kura-pdf-wasm@1.4.1: 3f0a49cdb83c16ed157e3c139e2438a1366863c360ccee02044c19507f142ac9
   mupdf@1.28.6: 5dae658db69b1203c67aede5a3366745d7e50f820c7c3a0ab87bfd71088669dc
+  opentype.js@2.0.0: 171fc692935c8cffbc65783ad8e5a6bf6e0ea730e2faa1136f11c7d672e2d88e
   ppu-paddle-ocr@6.9.0: 377167a32e085f6c4ee633149f189487bcfe325ffcc0e50ff0529b00782e57e9
   spectral.js@3.0.0: efbe6c73772ba6bbbe05bcbc572b8ee8f86f6492aeb559f94a37d014792bf800
 
@@ -1848,7 +1849,7 @@ importers:
         version: 3.0.2
       opentype.js:
         specifier: 'catalog:'
-        version: 2.0.0
+        version: 2.0.0(patch_hash=171fc692935c8cffbc65783ad8e5a6bf6e0ea730e2faa1136f11c7d672e2d88e)
       resvg-napi:
         specifier: 'catalog:'
         version: 0.15.1
@@ -18839,7 +18840,7 @@ snapshots:
       powershell-utils: 0.2.1
       wsl-utils: 1.0.1
 
-  opentype.js@2.0.0: {}
+  opentype.js@2.0.0(patch_hash=171fc692935c8cffbc65783ad8e5a6bf6e0ea730e2faa1136f11c7d672e2d88e): {}
 
   optionator@0.9.4:
     dependencies:
