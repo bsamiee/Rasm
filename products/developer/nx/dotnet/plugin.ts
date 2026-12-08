@@ -9,6 +9,7 @@ import { createPlugin } from '@rasm/nx/plugin';
 import { run } from '@rasm/process/run';
 import { Array, Cause, Config, Duration, Effect, FileSystem, flow, Function, Graph, Option, Predicate, Record, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 import { Yaml } from 'effect/encoding';
+import { CommandLine } from 'effect/process';
 import which from 'which';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -98,7 +99,6 @@ const CHECKSUM = format({ dir: dirname(ANALYZER), name: parse(ANALYZER).name, ex
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const formatExternalName = ({ id, version }: Node['packages'][number]) => `nuget:${id}@${version}`;
-const formatArgv = (argv: readonly string[]) => argv.map(quoteShellArg).join(' ');
 const reach = <N, E>(graph: Graph.DirectedGraph<N, E>, index: number) => graph.pipe(Graph.dfs({ start: [index] }), Graph.values, Array.fromIterable);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -112,7 +112,7 @@ const plugin = createPlugin({
     dependencies: true,
     nodes: Effect.fnUntraced(function* (_missed, context) {
         const fs = yield* FileSystem.FileSystem;
-        const publish = `${formatArgv(['dotnet', 'publish', context.relativize(SOURCE), '--output', context.relativize(dirname(ANALYZER))])} builds it`;
+        const publish = `${CommandLine.display(['dotnet', 'publish', context.relativize(SOURCE), '--output', context.relativize(dirname(ANALYZER))])} builds it`;
         const [dotnet, hasAnalyzer, editable] = yield* Effect.all(
             [
                 Effect.tryPromise({
@@ -178,7 +178,7 @@ const plugin = createPlugin({
                         env: ENVIRONMENT,
                         stdin: Stream.encodeText(Stream.make(context.configFiles.join('\n'))),
                         within: limit,
-                    }).pipe(Effect.catchTag('TimeoutError', (error) => new Cause.UnknownError(error, `${formatArgv(argv)} ran past ${Duration.format(limit)}, NX_DOTNET_PROJECT_GRAPH_TIMEOUT sets the limit in seconds`)));
+                    }).pipe(Effect.catchTag('TimeoutError', (error) => new Cause.UnknownError(error, `${CommandLine.display(argv)} ran past ${Duration.format(limit)}, NX_DOTNET_PROJECT_GRAPH_TIMEOUT sets the limit in seconds`)));
                     const report = yield* Schema.decodeEffect(Report)(stdout).pipe(Effect.catchTag('SchemaError', (error) => new Cause.UnknownError(error, `${context.relativize(ANALYZER)} report unreadable, ${publish}: ${error.message}`)));
                     const probed = Array.dedupe(report.probed.map((at) => context.relativize(at)).filter((at) => paths.isContained(at) && at !== '.'));
                     const manifests = Array.dedupe(report.nodes.map(({ file }) => posix.join(posix.dirname(file), 'manifest.yml')));
