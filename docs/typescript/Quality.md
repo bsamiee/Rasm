@@ -20,7 +20,7 @@ Each defect category belongs to one tool, reporting every finding as an error wi
 |  [10]   | `jscpd`                      | `.config/jscpd.json`          | Cross-file AST clone detection (210 nodes, 0.8 similarity)             |
 |  [11]   | `nx conformance`             | `tools/conformance`           | Graph boundaries, target conventions, task invariants, tsconfig rules  |
 |  [12]   | `vitest`                     | `5.2.0-beta.1`                | Unit, Effect, Workers, and Playwright browser test execution           |
-|  [13]   | `hk`                         | `.config/hk.pkl`              | Changed-file checks, formatting, and `commit-msg` scope validation     |
+|  [13]   | `hk`                         | `.config/hk.pkl`              | Changed-file format, `tsc`, oxlint, and `commit-msg` scope validation  |
 
 ## [02]-[COMPILER_AND_LINT]
 
@@ -75,6 +75,7 @@ Type checking and linting split responsibilities with zero duplicate runs:
 - `ui/` rules ban component/mount creation in render, `Effect.run*` in UI callbacks, DOM globals in pure `effect/ui`, and dynamic `html.raw`
 - `.oxfmtrc.json` configures `oxfmt` (`printWidth: 320`, `singleQuote: true`, `sortImports: { newlinesBetween: false }`) and ignores Markdown/TOML
 - `.config/hk.pkl` runs `oxfmt` directly after `ryl` and `stylelint`, inheriting `ignorePatterns` from `.oxfmtrc.json` without custom excludes
+- `.config/hk.pkl` runs `tsc --build` over the tsconfig programs owning changed files and type-aware oxlint on them, and consumers other programs own still report through `nx affected`
 
 ## [04]-[CSS_AND_BUNDLING]
 
