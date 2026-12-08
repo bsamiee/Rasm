@@ -201,10 +201,10 @@ class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: 
                         Match.value(error.code).pipe(
                             Match.when(
                                 (code) => code === 'PolicyViolation' && (member[1].get('alg') ?? this.algorithm) !== this.algorithm,
-                                () => mismatch('signature'),
+                                () => mismatch('signature', error),
                             ),
-                            Match.whenOr('MissingField', 'MalformedField', 'LabelRequired', 'LabelMismatch', 'DuplicateLabel', 'InvalidComponent', 'DuplicateComponent', 'UnsupportedFeature', 'PolicyViolation', () => unsigned('signature')),
-                            Match.whenOr('AlgorithmMismatch', 'VerificationFailed', 'ResolverFailed', () => mismatch('signature')),
+                            Match.whenOr('MissingField', 'MalformedField', 'LabelRequired', 'LabelMismatch', 'DuplicateLabel', 'InvalidComponent', 'DuplicateComponent', 'UnsupportedFeature', 'PolicyViolation', () => unsigned('signature', error)),
+                            Match.whenOr('AlgorithmMismatch', 'VerificationFailed', 'ResolverFailed', () => mismatch('signature', error)),
                             Match.exhaustive,
                         ),
                     ),
@@ -285,11 +285,11 @@ const requestOf = (request: HttpClientRequest.HttpClientRequest | HttpServerRequ
     fields: fieldsOf(request.headers),
 });
 
-const unsigned = (subject: string) => HttpSecurityError.of({ _tag: 'Unsigned' }, subject);
+const unsigned = (subject: string, cause?: unknown) => HttpSecurityError.of({ _tag: 'Unsigned' }, subject, cause);
 
-const mismatch = (subject: string) => HttpSecurityError.of({ _tag: 'Mismatch' }, subject);
+const mismatch = (subject: string, cause?: unknown) => HttpSecurityError.of({ _tag: 'Mismatch' }, subject, cause);
 
-const dictionaryOf = (headers: Headers.Headers, name: string) => Effect.fromOption(Headers.get(headers, name), () => unsigned(name)).pipe(Effect.flatMap((raw) => Effect.try({ try: () => parseDictionary(raw), catch: () => unsigned(name) })));
+const dictionaryOf = (headers: Headers.Headers, name: string) => Effect.fromOption(Headers.get(headers, name), () => unsigned(name)).pipe(Effect.flatMap((raw) => Effect.try({ try: () => parseDictionary(raw), catch: (cause) => unsigned(name, cause) })));
 
 const bridge = Effect.fnUntraced(function* <A, EEffect>(operation: (run: <B>(effect: Effect.Effect<B, EEffect>) => Promise<B>) => Promise<A>): Effect.fn.Return<A, EEffect | SignatureError> {
     const runExit = Effect.runPromiseExitWith(yield* Effect.context<never>());

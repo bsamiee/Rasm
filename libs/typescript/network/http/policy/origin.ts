@@ -62,7 +62,7 @@ const metadata = Effect.gen(function* () {
         Option.getOrElse(() => request.originalUrl),
         canonical,
     );
-    const decoded = yield* HttpServerRequest.schemaHeaders(FetchMetadata).pipe(Effect.mapError(() => HttpSecurityError.of({ _tag: 'Origin' }, target)));
+    const decoded = yield* HttpServerRequest.schemaHeaders(FetchMetadata).pipe(Effect.mapError((cause) => HttpSecurityError.of({ _tag: 'Origin' }, target, cause)));
     return { method: request.method, target, ...decoded };
 });
 

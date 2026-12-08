@@ -20,31 +20,34 @@ class HttpSecurityError
             Authority: { authority: Schema.String },
         }),
         subject: Schema.String,
+        cause: Schema.optionalKey(Schema.Defect()),
         message: Schema.String,
     })
     implements HttpServerRespondable.Respondable
 {
     // --- [CONSTRUCTORS]
 
-    static readonly of = (reason: HttpSecurityError['reason'], subject: string) => HttpSecurityError.make({ reason, subject, message: [subject, 'refused', String.toLowerCase(reason._tag), ...Record.values(Struct.omit(reason, ['_tag']))].join(' ') });
+    static readonly of = (reason: HttpSecurityError['reason'], subject: string, cause?: unknown) => HttpSecurityError.make({ reason, subject, ...(cause === undefined ? {} : { cause }), message: [subject, 'refused', String.toLowerCase(reason._tag), ...Record.values(Struct.omit(reason, ['_tag']))].join(' ') });
 
     // --- [REPORTING]
 
-    static readonly #statuses = {
-        Protocol: 'UnprocessableEntity',
-        Credentials: 'UnprocessableEntity',
-        Port: 'UnprocessableEntity',
-        Host: 'UnprocessableEntity',
-        Address: 'UnprocessableEntity',
-        Redirect: 'BadGateway',
-        Unsigned: 'Unauthorized',
-        Mismatch: 'Unauthorized',
-        Stale: 'Unauthorized',
-        Origin: 'Forbidden',
-        Authority: 'Forbidden',
-    } as const satisfies Record<HttpSecurityError['reason']['_tag'], HttpStatus.Literal>;
+    static readonly #responses = {
+        Protocol: { status: 'UnprocessableEntity', severity: 'Warn' },
+        Credentials: { status: 'UnprocessableEntity', severity: 'Warn' },
+        Port: { status: 'UnprocessableEntity', severity: 'Warn' },
+        Host: { status: 'UnprocessableEntity', severity: 'Warn' },
+        Address: { status: 'UnprocessableEntity', severity: 'Warn' },
+        Redirect: { status: 'BadGateway', severity: 'Warn' },
+        Unsigned: { status: 'Unauthorized', severity: 'Info' },
+        Mismatch: { status: 'Unauthorized', severity: 'Info' },
+        Stale: { status: 'Unauthorized', severity: 'Info' },
+        Origin: { status: 'Forbidden', severity: 'Warn' },
+        Authority: { status: 'Forbidden', severity: 'Warn' },
+    } as const satisfies Record<HttpSecurityError['reason']['_tag'], { readonly status: HttpStatus.Literal; readonly severity: LogLevel.Severity }>;
 
-    override readonly [ErrorReporter.severity]: LogLevel.Severity = 'Warn';
+    override get [ErrorReporter.severity]() {
+        return HttpSecurityError.#responses[this.reason._tag].severity;
+    }
 
     override get [ErrorReporter.attributes]() {
         return { reason: this.reason._tag, subject: this.subject };
@@ -53,7 +56,7 @@ class HttpSecurityError
     // --- [HTTP]
 
     [HttpServerRespondable.symbol]() {
-        return Effect.succeed(Problem.blank(HttpSecurityError.#statuses[this.reason._tag]));
+        return Effect.succeed(Problem.blank(HttpSecurityError.#responses[this.reason._tag].status));
     }
 }
 
