@@ -1,4 +1,4 @@
-import { Array, Effect, FileSystem, Option, Order, Path, Record, Result, Schema, Struct } from 'effect';
+import { Array, Effect, FileSystem, Order, Path, Record, Result, Schema, Struct } from 'effect';
 import { IconographyError } from '#/errors';
 import { MasterFile } from '#/source/file';
 import { Master } from '#/source/master';
@@ -8,8 +8,6 @@ import { Master } from '#/source/master';
 const CANONICAL = Order.Struct({ size: Order.Struct({ width: Order.Number, height: Order.Number }), digest: Order.String });
 
 // --- [MODELS] --------------------------------------------------------------------------
-
-const isMaster = Schema.is(Master);
 
 class Icon extends Schema.Class<Icon, { readonly brand: unique symbol }>('Icon')({
     masters: Schema.NonEmptyArray(Master).check(Schema.makeFilter((masters) => Array.window(masters, 2).every(([left, right]) => CANONICAL(left, right) <= 0), { expected: 'masters in canonical ascending size order' })),
@@ -51,25 +49,17 @@ class Icon extends Schema.Class<Icon, { readonly brand: unique symbol }>('Icon')
 
     // --- [OPERATIONS]
 
-    static readonly resolve = (source: Master | Icon, targetWidth?: number): Master => (isMaster(source) ? source : source.select(targetWidth));
-
-    select(targetWidth?: number): Master {
-        return Option.fromUndefinedOr(targetWidth).pipe(
-            Option.flatMap((limit) =>
-                Option.liftPredicate(
-                    this.masters.filter(({ size: { width } }) => width <= limit),
-                    Array.isArrayNonEmpty,
-                ).pipe(
-                    Option.map((fitting) =>
-                        Array.max(
-                            fitting,
-                            Order.mapInput(Order.Tuple([Order.Number, Order.Number]), ({ size: { width } }) => [Math.floor(limit / width) * width, width] as const),
-                        ),
+    select(targetWidth = Number.POSITIVE_INFINITY): Master {
+        return Array.match(
+            Array.takeWhile(this.masters, ({ size }) => size.width <= targetWidth),
+            {
+                onEmpty: () => this.smallest,
+                onNonEmpty: (fitting) =>
+                    Array.max(
+                        fitting,
+                        Order.mapInput(Order.Tuple([Order.Number, Order.Number]), ({ size: { width } }) => [Math.floor(targetWidth / width) * width, width] as const),
                     ),
-                    Option.orElseSome(() => this.smallest),
-                ),
-            ),
-            Option.getOrElse(() => this.largest),
+            },
         );
     }
 }
