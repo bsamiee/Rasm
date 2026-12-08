@@ -108,7 +108,8 @@
         "woff-lib": "catalog:"
     },
     "devDependencies": {
-        "effect": "catalog:"
+        "effect": "catalog:",
+        "parse5": "catalog:"
     },
     "peerDependencies": {
         "effect": "catalog:peers"
@@ -120,6 +121,33 @@
         "implicitDependencies": [
             "@rasm/harfbuzz",
             "@rasm/icu"
-        ]
+        ],
+        "targets": {
+            "codegen": {
+                "command": "set -eu\ncache=\"$NX_WORKSPACE_ROOT/.cache\"\nmkdir -p \"$cache\"\nscratch=$(mktemp \"$cache/operator-dictionary.XXXXXXXX\")\ntrap 'rm -f \"$scratch\"' EXIT\nnode codegen.ts > \"$scratch\"\nmv \"$scratch\" composition/operator-dictionary.ts",
+                "options": {
+                    "cwd": "{projectRoot}"
+                },
+                "cache": true,
+                "inputs": [
+                    "{projectRoot}/codegen.ts",
+                    {
+                        "runtime": "node --version"
+                    },
+                    {
+                        "externalDependencies": [
+                            "effect",
+                            "parse5"
+                        ]
+                    }
+                ],
+                "outputs": [
+                    "{projectRoot}/composition/operator-dictionary.ts"
+                ],
+                "metadata": {
+                    "description": "Reads MathML Core's operator dictionary, its Default category and the inline stretch-axis operators from the w3c/mathml-core tables at the pinned revision, and writes them as the OperatorDictionary module Formula reads"
+                }
+            }
+        }
     }
 }

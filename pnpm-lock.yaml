@@ -1947,6 +1947,9 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=81ad768bb7261b72be25fc4185812e4a52ced9fd4031da79b07f9ca379fcdb68)
+      parse5:
+        specifier: 'catalog:'
+        version: 8.1.1
 
   libs/typescript/graphics/vector:
     dependencies:

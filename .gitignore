@@ -28,6 +28,7 @@ dist/
 infra/sdks/
 libs/typescript/graphics/hyphenation/languages.ts
 libs/typescript/graphics/hyphenation/patterns/
+libs/typescript/graphics/typography/composition/operator-dictionary.ts
 libs/typescript/macos/darwin/sdk.ts
 libs/typescript/system/shell/usage/
 
