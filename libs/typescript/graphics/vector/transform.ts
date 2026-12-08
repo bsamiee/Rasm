@@ -1,7 +1,8 @@
 import { Array, Effect, Option, Result, Schema, SchemaIssue, SchemaParser, SchemaTransformation, Struct } from 'effect';
-import { applyToPoints, compose, fromDefinition, fromTransformAttribute, identity, inverse, scale, toSVG, translate } from 'transformation-matrix';
+import { applyToPoint, compose, fromDefinition, fromTransformAttribute, identity, inverse, scale, toSVG, translate } from 'transformation-matrix';
 import { Box } from '#/box';
 import { Point } from '#/point';
+import { Quad } from '#/quad';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -75,7 +76,7 @@ class Transform extends Schema.Class<Transform, { readonly brand: unique symbol 
         return Schema.decodeOption(Transform)(inverse(this));
     }
     applyBox(box: Box): Box {
-        return Option.getOrElse(Box.fromPoints(applyToPoints(this, Array.cartesianWith([box.minX, box.maxX], [box.minY, box.maxY], Point.of))), () => Box.zero);
+        return Box.fromPoints(Array.map(Quad.fromBox(box).corners(), (corner) => applyToPoint(this, corner))).value;
     }
 }
 

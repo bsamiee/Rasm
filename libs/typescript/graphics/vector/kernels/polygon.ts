@@ -1,5 +1,5 @@
 import { FillRule, InternalClipper, type Paths64, scalePaths64, scalePathsD } from 'clipper2-ts';
-import { Array, Number, Option, Result } from 'effect';
+import { Array, Number, Option, Result, Struct } from 'effect';
 import { Path } from '#/path';
 import { Point } from '#/point';
 
@@ -10,7 +10,7 @@ const fillRule = { nonzero: FillRule.NonZero, evenodd: FillRule.EvenOdd } as con
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const grid = (paths: readonly Path[]) => {
-    const reach = Number.sumAll(paths.map((path) => Option.match(path.bounds(), { onNone: () => 0, onSome: ({ minX, minY, maxX, maxY }) => Math.max(Math.abs(minX), Math.abs(minY), Math.abs(maxX), Math.abs(maxY)) })));
+    const reach = Number.sumAll(paths.map((path) => Option.match(path.bounds(), { onNone: () => 0, onSome: Struct.get('reach') })));
     const scale = reach > 0 ? 10 ** Math.floor(Math.log10(InternalClipper.maxCoordForSafeAreaProduct / reach)) : 1;
     return {
         scale,

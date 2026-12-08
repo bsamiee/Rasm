@@ -1,6 +1,10 @@
 import { Array, Function, Number, Option, Schema, SchemaTransformation, Struct } from 'effect';
 import { Point } from '#/point';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Extents = Pick<Box, 'minX' | 'minY' | 'maxX' | 'maxY'>;
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const EXTENTS = Struct.makeReducer({ minX: Number.ReducerMin, minY: Number.ReducerMin, maxX: Number.ReducerMax, maxY: Number.ReducerMax });
@@ -41,10 +45,18 @@ class Box extends Schema.Class<Box, { readonly brand: unique symbol }>('Box')({
     // --- [CONSTRUCTORS]
 
     static readonly zero = Box.make({ x: 0, y: 0, width: 0, height: 0 });
-    static readonly fromBounds = ({ minX, minY, maxX, maxY }: Pick<Box, 'minX' | 'minY' | 'maxX' | 'maxY'>): Box => Box.make({ x: Math.min(minX, maxX), y: Math.min(minY, maxY), width: Math.abs(maxX - minX), height: Math.abs(maxY - minY) });
-    static readonly fromPoints = (points: Iterable<Point>): Option.Option<Box> => Box.unionAll(Array.fromIterable(points).map(({ x, y }) => ({ minX: x, minY: y, maxX: x, maxY: y })));
+    static readonly fromBounds = ({ minX, minY, maxX, maxY }: Extents): Box => Box.make({ x: Math.min(minX, maxX), y: Math.min(minY, maxY), width: Math.abs(maxX - minX), height: Math.abs(maxY - minY) });
     static readonly centered = (box: Box, width: number, height = width): Box => Box.make({ x: box.x + (box.width - width) / 2, y: box.y + (box.height - height) / 2, width, height });
-    static readonly unionAll = (extents: Iterable<Pick<Box, 'minX' | 'minY' | 'maxX' | 'maxY'>>): Option.Option<Box> => Option.liftPredicate(EXTENTS.combineAll(extents), ({ minX }) => Number.Number.isFinite(minX)).pipe(Option.map(Box.fromBounds));
+    static fromPoints(points: Array.NonEmptyReadonlyArray<Point>): Option.Some<Box>;
+    static fromPoints(points: Iterable<Point>): Option.Option<Box>;
+    static fromPoints(points: Iterable<Point>): Option.Option<Box> {
+        return Box.unionAll(Array.fromIterable(points).map(({ x, y }) => ({ minX: x, minY: y, maxX: x, maxY: y })));
+    }
+    static unionAll(extents: Array.NonEmptyReadonlyArray<Extents>): Option.Some<Box>;
+    static unionAll(extents: Iterable<Extents>): Option.Option<Box>;
+    static unionAll(extents: Iterable<Extents>): Option.Option<Box> {
+        return Option.map(Option.liftPredicate(Array.fromIterable(extents), Array.isReadonlyArrayNonEmpty), (all) => Box.fromBounds(EXTENTS.combineAll(all)));
+    }
 
     // --- [BOUNDS]
 
@@ -71,6 +83,9 @@ class Box extends Schema.Class<Box, { readonly brand: unique symbol }>('Box')({
     }
     get isEmpty(): boolean {
         return this.width === 0 || this.height === 0;
+    }
+    get reach(): number {
+        return Math.max(Math.abs(this.minX), Math.abs(this.minY), Math.abs(this.maxX), Math.abs(this.maxY));
     }
 
     // --- [OPERATIONS]

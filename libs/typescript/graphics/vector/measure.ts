@@ -52,7 +52,7 @@ class ContourMeasure {
         this.index = index;
         this.closed = closed;
         this.length = total;
-        this.bounds = Array.reduce(Array.tailNonEmpty(boxes), Array.headNonEmpty(boxes), (box, next) => box.union(next));
+        this.bounds = Box.unionAll(boxes).value;
         this.#spans = spans;
         this.#tree = SpatialIndex.of(boxes);
     }

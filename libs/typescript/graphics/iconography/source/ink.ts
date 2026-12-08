@@ -87,7 +87,7 @@ class Ink extends Schema.Class<Ink, { readonly brand: unique symbol }>('Ink')({
                 centroid,
                 radius: Number.ReducerMax.combineAll(
                     outline.path
-                        .flatten(Number.ReducerMax.combineAll([bounds.minX, bounds.minY, bounds.maxX, bounds.maxY].map(Math.abs)) * BINARY32_UNIT_ROUNDOFF)
+                        .flatten(bounds.reach * BINARY32_UNIT_ROUNDOFF)
                         .toPolygons()
                         .flat()
                         .map((point) => Point.distance(centroid, point)),

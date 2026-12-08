@@ -1,6 +1,5 @@
-import { Array, Number, Schema, Struct } from 'effect';
+import { Array, Schema } from 'effect';
 import { Box } from '#/box';
-import { Path } from '#/path';
 import { Point } from '#/point';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -21,17 +20,11 @@ class Quad extends Schema.Class<Quad, { readonly brand: unique symbol }>('Quad')
         return [this.upperLeft, this.upperRight, this.lowerRight, this.lowerLeft];
     }
     bounds(): Box {
-        const corners = this.corners();
-        const xs = Array.map(corners, Struct.get('x'));
-        const ys = Array.map(corners, Struct.get('y'));
-        return Box.fromBounds({ minX: Array.min(xs, Number.Order), minY: Array.min(ys, Number.Order), maxX: Array.max(xs, Number.Order), maxY: Array.max(ys, Number.Order) });
+        return Box.fromPoints(this.corners()).value;
     }
     center(): Point {
         const corners = this.corners();
         return Point.scale(Array.reduce(corners, Point.zero, Point.add), 1 / corners.length);
-    }
-    toPath(): Path {
-        return Path.fromPolygons([this.corners()]);
     }
 }
 
