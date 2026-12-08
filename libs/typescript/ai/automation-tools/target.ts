@@ -284,9 +284,10 @@ const Target = Object.assign(Key, {
                                             onNone: () => server.release({ instance }).pipe(Effect.ignore({ log: 'Warn', message: `${instance}: release failed, observed until exit` }), Effect.andThen(SubscriptionRef.update(replies, HashMap.remove(instance)))),
                                             onSome: ({ row, mode, attempt }) =>
                                                 server.watch({ instance: row.instance, mode }).pipe(
-                                                    Effect.tapError((failure) => PubSub.publish(failed, { row, failure })),
                                                     Effect.result,
-                                                    Effect.flatMap((read) => SubscriptionRef.update(replies, HashMap.set(row.instance, { mode, attempt, read }))),
+                                                    Effect.tap((read) => SubscriptionRef.update(replies, HashMap.set(row.instance, { mode, attempt, read }))),
+                                                    Effect.flatMap(Effect.fromResult),
+                                                    Effect.catch((error) => failed.pipe(PubSub.publish({ row, failure: error }), Effect.asVoid)),
                                                 ),
                                         }),
                                     ),

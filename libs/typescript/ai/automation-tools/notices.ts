@@ -75,7 +75,7 @@ const Notices = {
                 );
                 const stalled = Option.flatMap(held, Struct.get('unresponsive'));
                 return changed.pipe(
-                    Option.map((event) => Schema.encodeEffect(Notice)({ application, ...event, unresponsiveSince: stalled })),
+                    Option.map((event) => Schema.encodeEffect(Notice)({ application, ...event, unresponsiveSince: Option.filter(stalled, () => Event.InstanceEvent.fields.change.isAnyOf(['status', 'reported', 'sampled'])(event.change)) })),
                     Effect.transposeOption,
                     Effect.orDie,
                     Effect.map((notice) => ({ ...observed, instance, before, changed, application, stalled, notice })),

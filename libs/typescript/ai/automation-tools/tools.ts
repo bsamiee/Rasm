@@ -211,7 +211,23 @@ const act = Tool.make('act', {
     }),
     failure: Schema.ErrorInstance(),
     dependencies: [Server.Handle],
-}).annotateMerge(Context.make(Tool.Destructive, true).pipe(Context.add(Tool.OpenWorld, false)));
+}).annotateMerge(
+    Context.make(Tool.Destructive, true).pipe(
+        Context.add(Tool.OpenWorld, false),
+        Context.add(Server.Instructions, [
+            `A failed step's reason names the next call: ${(
+                [
+                    { reasons: ['notOpen', 'absent', 'undelivered'], next: inspect.name },
+                    { reasons: ['noChangeSeen', 'unansweredMayHaveRun'], next: `${view.name} of front` },
+                    { reasons: ['noBackingStore', 'frontElsewhere'], next: `${applications.name} open with activate` },
+                    { reasons: ['alreadyRunning'], next: `${applications.name} open with new` },
+                ] satisfies readonly { readonly reasons: readonly (typeof ApplicationFailure.Reason.Type)[]; readonly next: string }[]
+            )
+                .map(({ reasons, next }) => `${EITHER.format(reasons)} -> ${next}`)
+                .join('; ')}.`,
+        ]),
+    ),
+);
 const diagnostics = Tool.make('diagnostics', {
     description: 'Reads newest log lines of this server, or of an application beside its crash and hang reports, samples, and unified log entries',
     parameters: Schema.Struct({
