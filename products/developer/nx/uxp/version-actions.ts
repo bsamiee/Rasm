@@ -1,5 +1,5 @@
 import { versionActions } from '@rasm/nx/version-actions';
-import { Effect, SemVer } from 'effect';
+import { Effect, Schema, SemVer } from 'effect';
 import { applyEdits, modify } from 'jsonc-parser';
 import { UxpError } from '#/errors';
 import { Manifest } from '#/manifest';
@@ -7,6 +7,7 @@ import { Manifest } from '#/manifest';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const UxpVersionActions: versionActions['Class'] = versionActions({
+    options: Schema.Struct({}),
     manifests: [Manifest.file],
     readVersion: ({ text, file }) => Effect.map(Manifest.decode(file)(text), ({ version }) => SemVer.format(version)),
     readRegistry: () => Effect.succeed({ currentVersion: null, logText: 'Adobe Developer Distribution has no read API' }),

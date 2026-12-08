@@ -313,10 +313,12 @@ describe(versionActions, () => {
         const tree = new FsTree(workspace.root, false);
         const graph = { nodes: { pkg: { name: 'pkg', type: 'lib' as const, data: { root: 'pkg' } } }, dependencies: {} };
         const MultiActions = versionActions({
+            options: Schema.Struct({}),
             manifests: ['first.json', 'second.json'],
             readVersion: ({ text }) => Schema.decodeEffect(Manifest)(text).pipe(Effect.map(({ version }) => version)),
         });
         const EmptyActions = versionActions({
+            options: Schema.Struct({}),
             manifests: null,
             readVersion: ({ text }) => Schema.decodeEffect(Manifest)(text).pipe(Effect.map(({ version }) => version)),
         });

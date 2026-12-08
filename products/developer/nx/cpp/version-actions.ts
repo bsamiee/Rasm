@@ -1,10 +1,11 @@
 import { versionActions } from '@rasm/nx/version-actions';
-import { Cause, Effect, Struct } from 'effect';
+import { Cause, Effect, Schema, Struct } from 'effect';
 import { CMakeLists } from '#/cmake-lists';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const CppVersionActions = versionActions({
+    options: Schema.Struct({}),
     manifests: [CMakeLists.filename],
     readVersion: (manifest) => Effect.map(new CMakeLists(manifest).version, Struct.get('value')),
     writeVersion: Effect.fnUntraced(function* (manifest, newVersion) {
