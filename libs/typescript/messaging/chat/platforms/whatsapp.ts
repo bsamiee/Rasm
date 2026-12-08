@@ -11,9 +11,9 @@ const windowDuration = Duration.hours(24);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class PersistedWindow extends Schema.Opaque<PersistedWindow>()(Schema.Struct({ lastInboundAt: Schema.DateTimeUtc })) {}
+class PersistedWindow extends Schema.Opaque<PersistedWindow>()(Schema.Struct({ lastInboundAt: Schema.DateTimeUtcFromString })) {}
 
-class PersistedIdentity extends Schema.Opaque<PersistedIdentity>()(Schema.Struct({ phone: Schema.optionalKey(Schema.String), userId: Schema.optionalKey(Schema.String), canonicalThread: ChatThread.ChatThread })) {}
+class PersistedIdentity extends Schema.Opaque<PersistedIdentity>()(Schema.Struct({ phone: Schema.optional(Schema.String), userId: Schema.optional(Schema.String), canonicalThread: ChatThread.ChatThread })) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -39,7 +39,7 @@ const WhatsApp = {
                 const clear = (thread: ChatThread.ChatThread) => store.remove(ChatThread.toString(thread));
                 return {
                     recordInbound: Effect.fnUntraced(function* (thread: ChatThread.ChatThread, timestamp?: DateTime.Utc) {
-                        yield* store.set(ChatThread.toString(thread), { lastInboundAt: DateTime.formatIso(timestamp ?? (yield* DateTime.now)) }, windowDuration);
+                        yield* store.set(ChatThread.toString(thread), { lastInboundAt: timestamp ?? (yield* DateTime.now) }, windowDuration);
                     }),
                     remaining,
                     isOpen,
@@ -94,7 +94,7 @@ const WhatsApp = {
                                     Option.map(({ phoneNumberId }) =>
                                         Effect.forEach(
                                             [changed.thread, ...[changed.previousUserId, changed.previousPhone].filter(Predicate.isNotUndefined).map((user) => WhatsAppChat.thread({ phoneNumberId, user }))],
-                                            (keyed) => store.set(ChatThread.toString(keyed), { ...(changed.phone === undefined ? {} : { phone: changed.phone }), ...(changed.userId === undefined ? {} : { userId: changed.userId }), canonicalThread: changed.thread }),
+                                            (keyed) => store.set(ChatThread.toString(keyed), { phone: changed.phone, userId: changed.userId, canonicalThread: changed.thread }),
                                             { discard: true },
                                         ),
                                     ),

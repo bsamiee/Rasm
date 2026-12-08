@@ -17,8 +17,8 @@ const make =
     <E, R>(handle: (event: ChatEvent.ChatEvent) => Effect.Effect<unknown, E, R>) =>
     (event: ChatEvent.ChatEvent): Effect.Effect<void, ChatHandler.NotAccepted, R> => {
         const attributes = { 'chat.platform': event.thread.platform, 'chat.event': event._tag };
-        return metrics.measure(Effect.asVoid(handle(event)), attributes).pipe(
-            Effect.withSpan('Chat.ingress', { attributes: { ...metrics.attributes, ...attributes } }, { captureStackTrace: false }),
+        return Effect.annotateCurrentSpan({ ...metrics.attributes, ...attributes }).pipe(
+            Effect.andThen(metrics.measure(Effect.asVoid(handle(event)), attributes)),
             Effect.catchCause((cause) => refuse(ChatEvent.dedupeKey(event), Cause.pretty(cause))),
         );
     };
@@ -29,7 +29,7 @@ const Ingress = {
     metrics,
     refuse,
     make,
-    layer: <E, R>({ handle, deliverSelf }: { readonly handle: (event: ChatEvent.ChatEvent) => Effect.Effect<unknown, E, R>; readonly deliverSelf?: boolean | undefined }) => ChatHandler.layer(make(handle), { deliverSelf }),
+    layer: <E, R>(handle: (event: ChatEvent.ChatEvent) => Effect.Effect<unknown, E, R>, options?: Parameters<typeof ChatHandler.layer>[1]) => ChatHandler.layer(make(handle), options),
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

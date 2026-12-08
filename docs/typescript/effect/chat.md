@@ -86,8 +86,8 @@ Adapter specifics and operational traps:
 | [INDEX] | [SUBPATH]              | [EXPORT]                                                                                   |
 | :-----: | :--------------------- | :----------------------------------------------------------------------------------------- |
 |  [01]   | `./errors`             | `ChatRuntimeError` (5 tagged reasons: store, tenant, expiry, window, capability)           |
-|  [02]   | `./ingress`            | `Ingress` (handler metrics, `Chat.ingress` span, refusal as `NotAccepted`)                 |
-|  [03]   | `./threads`            | `ThreadRunner` (per-thread `Semaphore(1)`, `StopRequested`, deferred command guard)        |
+|  [02]   | `./ingress`            | `Ingress` (handler metrics on the `ChatHandler.handle` span, refusal as `NotAccepted`)     |
+|  [03]   | `./threads`            | `ThreadRunner` (per-thread `Semaphore(1)`, stop latch, deferred command guard)             |
 |  [04]   | `./routing`            | `TenantRouter` (`LayerMap` isolated `Chat.layer` per `(platform, tenantId)`)               |
 |  [05]   | `./bridge`             | `Bridge` (`hydratePrompt`, `streamReply`, `degradeContent`, `Bridge.Approval`)             |
 |  [06]   | `./platforms/discord`  | `Discord` (Workers Ed25519 Interactions via `Scheme.discord`, shard watchdog, state store) |
