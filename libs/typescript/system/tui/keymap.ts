@@ -133,10 +133,14 @@ class KeyMap extends Context.Service<
                         key,
                         desc,
                         run: () => {
+                            const live = drawn();
                             enter((latest) => {
-                                Array.get(latest, index).pipe(Option.filter(drawn), Option.match({ onNone: Function.constVoid, onSome: ({ message }) => emit(message) }));
+                                Array.get(latest, index).pipe(
+                                    Option.filter(() => live),
+                                    Option.match({ onNone: Function.constVoid, onSome: ({ message }) => emit(message) }),
+                                );
                             });
-                            return drawn();
+                            return live;
                         },
                     })),
                 ),
