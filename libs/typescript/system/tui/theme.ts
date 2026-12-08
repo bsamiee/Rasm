@@ -19,6 +19,8 @@ type Ground = (typeof ColorScheme.Ground)['Type'];
 
 type Settings = Pick<NonNullable<Parameters<typeof ColorScheme.derive>[0]>, 'seeds' | 'variant' | 'contrast'> & { readonly mode?: ThemeMode | undefined };
 
+type Canvas = Data.TaggedEnum<{ Terminal: { readonly color: Color }; Painted: { readonly terminal: Color; readonly color: Color } }>;
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const CELL = { width: 6, height: 13 } as const;
@@ -45,10 +47,14 @@ const SYNTAX = {
 
 const Step = Schema.Literals(['inset', 'item', 'group']);
 
-class Theme extends Data.Class<{ readonly scheme: ColorScheme; readonly mode: ThemeMode; readonly terminal: Option.Option<Terminal>; readonly aspect: number; readonly syntax: Option.Option<SyntaxStyle>; readonly widthMethod: Option.Option<WidthMethod> }> {
+const Canvas = Data.taggedEnum<Canvas>();
+
+class Theme extends Data.Class<{ readonly scheme: ColorScheme; readonly mode: ThemeMode; readonly canvas: Canvas; readonly terminal: Option.Option<Terminal>; readonly aspect: number; readonly syntax: Option.Option<SyntaxStyle>; readonly widthMethod: Option.Option<WidthMethod> }> {
     // --- [SCHEMAS]
 
     static readonly Step = Step;
+
+    static readonly Canvas = Canvas;
 
     static readonly measure = 75;
 
@@ -66,7 +72,19 @@ class Theme extends Data.Class<{ readonly scheme: ColorScheme; readonly mode: Th
     }: Settings & { readonly terminal: Option.Option<Terminal>; readonly colors?: Pick<TerminalColors, 'defaultForeground' | 'defaultBackground'> | undefined; readonly aspect?: number | undefined }): Result.Result<Theme, ColorError> => {
         const background = Option.getOrElse(Theme.#reported(colors?.defaultBackground), () => Result.getOrThrow(Color.parse(rgbToHex(RGBA.fromInts(...DEFAULT_BACKGROUND_RGB)))));
         const resolved = mode ?? ColorScheme.mode(background, Option.getOrUndefined(Theme.#reported(colors?.defaultForeground)));
-        return Result.map(ColorScheme.derive({ ...scheme, seeds: { ...{ dark: { dark: background }, light: { light: background } }[resolved], ...seeds } }), (derived) => new Theme({ scheme: derived, mode: resolved, terminal, aspect, syntax: Option.none(), widthMethod: Option.none() }));
+        return Result.map(
+            ColorScheme.solve(resolved, { ...scheme, seeds: { ...{ dark: { dark: background }, light: { light: background } }[resolved], ...seeds } }),
+            (derived) =>
+                new Theme({
+                    scheme: derived,
+                    mode: resolved,
+                    canvas: derived.seeds[resolved].equals(background) ? Canvas.Terminal({ color: background }) : Canvas.Painted({ terminal: background, color: derived.seeds[resolved] }),
+                    terminal,
+                    aspect,
+                    syntax: Option.none(),
+                    widthMethod: Option.none(),
+                }),
+        );
     };
 
     static readonly detect = Effect.fnUntraced(function* (renderer: CliRenderer, settings: Settings = {}) {

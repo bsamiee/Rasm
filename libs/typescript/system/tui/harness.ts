@@ -20,6 +20,7 @@ import { Theme } from '#/theme';
 type Session = Pick<NonNullable<Parameters<typeof TuiHost.layer>[2]>, 'actions'> & {
     readonly theme?: NonNullable<Parameters<typeof Theme.detect>[1]> | undefined;
     readonly depth?: (typeof Terminal.Encoded)['depth'] | undefined;
+    readonly colors?: Parameters<typeof Theme.of>[0]['colors'];
 };
 
 type Stage = Session & { readonly width: number; readonly height: number } & NonNullable<Parameters<typeof TestHost.layer>[0]>;
@@ -30,11 +31,11 @@ const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const themed = ({ theme, depth }: Session) =>
+const themed = ({ theme, depth, colors }: Session) =>
     Option.fromUndefinedOr(depth).pipe(
         Option.map((bits) => Schema.decodeEffect(Terminal)({ depth: bits })),
         Effect.transposeOption,
-        Effect.flatMap((terminal) => Effect.fromResult(Theme.of({ ...theme, terminal }))),
+        Effect.flatMap((terminal) => Effect.fromResult(Theme.of({ ...theme, colors, terminal }))),
         Effect.orDie,
     );
 
@@ -53,13 +54,13 @@ const decoder = Effect.map(
             ),
 );
 
-const stage = Effect.fnUntraced(function* <Model, Msg, Events, Props, R>(start: Effect.Effect<OpenTuiPlay.OpenTuiPlay<Model, Msg, Events, Props>, Play.StepError, R>, { width, height, theme, depth, actions, ...scheduler }: Stage) {
+const stage = Effect.fnUntraced(function* <Model, Msg, Events, Props, R>(start: Effect.Effect<OpenTuiPlay.OpenTuiPlay<Model, Msg, Events, Props>, Play.StepError, R>, { width, height, theme, depth, colors, actions, ...scheduler }: Stage) {
     const decode = yield* decoder;
     const live = yield* keymap;
     const context = yield* Layer.build(
         Layer.mergeAll(
             Overlay.layer({ size: { width, height }, focused: () => null }),
-            themed({ theme, depth }).pipe(
+            themed({ theme, depth, colors }).pipe(
                 Effect.flatMap((value) => AtomRegistry.AtomRegistry.useSync((registry) => registry.set(Theme.atom, value))),
                 Layer.effectDiscard,
             ),
@@ -86,7 +87,7 @@ const TuiHarness = {
     mount: Effect.fnUntraced(function* <Name extends string, Props, Model, Msg, Events, R, V extends View.Elements, L, RP = never>(
         component: Component.Members<Name, Props, Model, Msg, Events, R, V, L> & OpenTuiHost.OpenTuiRoot<V>,
         props: Component.PropsInput<Props, never, RP>,
-        { theme, depth, actions, renderables, clipboard, ...options }: TestRendererOptions & NonNullable<Parameters<typeof TuiHost.layer>[2]> & Session = {},
+        { theme, depth, colors, actions, renderables, clipboard, ...options }: TestRendererOptions & NonNullable<Parameters<typeof TuiHost.layer>[2]> & Session = {},
     ) {
         const contents = new Map<OpenTui.ClipboardSelection, string>();
         const decode = yield* decoder;
@@ -95,7 +96,7 @@ const TuiHarness = {
             (opened) => Effect.promise(() => opened.dispose()),
         );
         const settle = Effect.promise(() => setup.flush());
-        const context = yield* Layer.build(TuiHost.layer(setup.renderer, themed({ theme, depth }), { actions, renderables, clipboard: clipboard ?? (() => TestOpenTuiEvents.makeClipboard(contents)) }));
+        const context = yield* Layer.build(TuiHost.layer(setup.renderer, themed({ theme, depth, colors }), { actions, renderables, clipboard: clipboard ?? (() => TestOpenTuiEvents.makeClipboard(contents)) }));
         const root = yield* Renderer.mount(component, props, setup.renderer.root).pipe(Effect.provideContext(context));
         yield* Renderer.mount(Overlay.Host, {}, setup.renderer.root).pipe(Effect.provideContext(context));
         yield* settle;
