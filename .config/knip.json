@@ -25,6 +25,15 @@
         "libs/typescript/graphics/harfbuzz": {
             "ignoreDependencies": ["@types/emscripten"]
         },
+        "plugins/claude/delegate": {
+            "entry": ["hooks/register.ts"]
+        },
+        "plugins/claude/dreamweave": {
+            "entry": ["hooks/register.ts"]
+        },
+        "plugins/claude/risman": {
+            "entry": ["hooks/register.ts"]
+        },
         "plugins/claude/sazandeh": {
             "entry": ["skills/*/templates/*.ts", "skills/*/scripts/*/hooks/register.js"]
         },

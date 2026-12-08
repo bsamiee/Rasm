@@ -6,9 +6,6 @@
         "skills/**"
     ],
     "type": "module",
-    "imports": {
-        "#/*": "./*.ts"
-    },
     "devDependencies": {
         "@rasm/claude-harness": "workspace:*",
         "@rasm/process": "workspace:*",
