@@ -51,7 +51,6 @@ type Laid = { readonly width: number; readonly ascent: number; readonly descent:
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const SCALE_DOWN = 0.71;
 const PAIRED = 0x3_20;
 const PROSE = ParagraphStyle.make({});
 const PAIRS = ['!!', '!=', '&&', '**', '*=', '++', '+=', '--', '-=', '->', '//', '/=', ':=', '<=', '<>', '==', '>=', '||'];
@@ -147,9 +146,9 @@ const SIDES = {
     }
 >;
 const AXES = {
-    horizontal: { place: (offset: number) => ({ x: offset, y: 0 }), width: ({ advance }: Record<'advance' | 'widest', number>) => advance },
-    vertical: { place: (offset: number) => ({ x: 0, y: offset }), width: ({ widest }: Record<'advance' | 'widest', number>) => widest },
-} as const satisfies Record<Axis, { place(offset: number): Pick<Glyph, 'x' | 'y'>; width(extents: Record<'advance' | 'widest', number>): number }>;
+    horizontal: { place: (offset: number) => ({ x: offset, y: 0 }) },
+    vertical: { place: (offset: number) => ({ x: 0, y: offset }) },
+} as const satisfies Record<Axis, { place(offset: number): Pick<Glyph, 'x' | 'y'> }>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -193,7 +192,7 @@ const read = (scope: Scope, name: Constant) => scope.table.constants[name] * sco
 const within = (scope: Scope, changes: Partial<Scope> = {}): Scope => ({ ...scope, form: 'infix', stretch: Option.none(), ...changes });
 const deeper = (scope: Scope, by: number, { sized = true, ...changes }: Partial<Scope> & { readonly sized?: boolean } = {}): Scope => {
     const depth = scope.depth + by;
-    const [script, scriptScript] = [scope.table.constants.SCRIPT_PERCENT_SCALE_DOWN / 100 || SCALE_DOWN, scope.table.constants.SCRIPT_SCRIPT_PERCENT_SCALE_DOWN / 100 || SCALE_DOWN ** 2];
+    const { SCRIPT_PERCENT_SCALE_DOWN: script, SCRIPT_SCRIPT_PERCENT_SCALE_DOWN: scriptScript } = scope.table.constants;
     const [factor, steps] = Match.value({ from: scope.depth, to: depth }).pipe(
         Match.when(
             ({ from, to }) => from === to,
@@ -207,7 +206,7 @@ const deeper = (scope: Scope, by: number, { sized = true, ...changes }: Partial<
         Match.when({ to: 1 }, () => [script, 1] as const),
         Match.orElse(() => [1, 0] as const),
     );
-    return within(scope, { depth, size: sized ? scope.size * factor * SCALE_DOWN ** (by - steps) : scope.size, mathStyle: 'compact', ...changes });
+    return within(scope, { depth, size: sized ? scope.size * factor * 0.71 ** (by - steps) : scope.size, mathStyle: 'compact', ...changes });
 };
 const blank = (width: number, ascent = 0, descent = 0): Laid => ({ width, ascent, descent, italic: 0, accent: width / 2, operator: Option.none(), glyphs: [], rules: [], missing: [] });
 const bar = (width: number, thickness: number): Laid => ({ ...blank(width, thickness), rules: [Box.make({ x: 0, y: 0, width, height: thickness })] });
@@ -242,23 +241,11 @@ const token = (scope: Scope, text: string, transform: CharacterStyle['transform'
     };
 };
 const stretched = (scope: Scope, glyph: number, { axis, size }: { readonly axis: Axis; readonly size: number }): Laid => {
-    const { face } = scope.table;
-    const { glyphs, advance, italicCorrection } = scope.table.stretch(glyph, axis, size / scope.size);
-    const placed = glyphs.map((part) => ({ glyph: part.glyph, size: scope.size, ...AXES[axis].place(part.offset * scope.size) }));
-    const inks = placed.flatMap((part) =>
-        Option.fromUndefinedOr(face.font.glyphExtents(part.glyph)).pipe(
-            Option.map(({ yBearing, height }) => ({ top: part.y + face.em(yBearing) * scope.size, bottom: part.y + face.em(yBearing + height) * scope.size })),
-            Option.toArray,
-        ),
-    );
+    const { glyphs, advance, ascent, descent, italicCorrection } = scope.table.stretch(glyph, axis, size / scope.size);
     return {
-        ...blank(
-            AXES[axis].width({ advance: advance * scope.size, widest: Math.max(0, ...placed.map((part) => face.em(face.font.glyphHAdvance(part.glyph)) * scope.size)) }),
-            Array.match(inks, { onEmpty: () => 0, onNonEmpty: (all) => Array.max(Array.map(all, Struct.get('top')), Order.Number) }),
-            Array.match(inks, { onEmpty: () => 0, onNonEmpty: (all) => -Array.min(Array.map(all, Struct.get('bottom')), Order.Number) }),
-        ),
+        ...blank(advance * scope.size, ascent * scope.size, descent * scope.size),
         italic: italicCorrection * scope.size,
-        glyphs: placed,
+        glyphs: glyphs.map((part) => ({ glyph: part.glyph, size: scope.size, ...AXES[axis].place(part.offset * scope.size) })),
     };
 };
 const row = (scope: Scope, elements: readonly Element[], root: boolean): Laid => {
@@ -389,7 +376,7 @@ const radical = (scope: Scope, base: Element, index: Option.Option<Element>): La
         onSome: (element) => {
             const degree = lay(element, deeper(inner, 2));
             const [before, after] = [Math.max(0, read(scope, 'RADICAL_KERN_BEFORE_DEGREE')), Math.max(-degree.width, read(scope, 'RADICAL_KERN_AFTER_DEGREE'))];
-            const raise = (scope.table.constants.RADICAL_DEGREE_BOTTOM_RAISE_PERCENT / 100) * (root.ascent + root.descent);
+            const raise = scope.table.constants.RADICAL_DEGREE_BOTTOM_RAISE_PERCENT * (root.ascent + root.descent);
             return assemble(
                 scope,
                 [

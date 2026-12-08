@@ -13,7 +13,21 @@ const AXES = {
 // --- [MODELS] --------------------------------------------------------------------------
 
 class MathTable extends Data.Class<{ readonly face: Face; readonly constants: Record.ReadonlyRecord<keyof typeof MathConstant, number> }> {
-    static readonly of = (face: Face) => Option.liftPredicate(face, ({ font }) => font.face.hasMath()).pipe(Option.map((math) => new MathTable({ face: math, constants: Record.map(MathConstant, (constant, name) => math.font.mathConstant(constant) / (name.includes('PERCENT') ? 1 : math.unitsPerEm)) })));
+    static readonly of = (face: Face) =>
+        Option.liftPredicate(face, ({ font }) => font.face.hasMath()).pipe(
+            Option.map((math) => {
+                const stated = Record.map(MathConstant, (constant) => math.font.mathConstant(constant));
+                return new MathTable({
+                    face: math,
+                    constants: {
+                        ...Record.map(stated, (units) => units / math.unitsPerEm),
+                        SCRIPT_PERCENT_SCALE_DOWN: stated.SCRIPT_PERCENT_SCALE_DOWN / 100 || 0.71,
+                        SCRIPT_SCRIPT_PERCENT_SCALE_DOWN: stated.SCRIPT_SCRIPT_PERCENT_SCALE_DOWN / 100 || 0.5041,
+                        RADICAL_DEGREE_BOTTOM_RAISE_PERCENT: stated.RADICAL_DEGREE_BOTTOM_RAISE_PERCENT / 100,
+                    },
+                });
+            }),
+        );
 
     italicCorrection(glyph: number) {
         return this.face.em(this.face.font.mathItalicsCorrection(glyph));
