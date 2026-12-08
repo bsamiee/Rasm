@@ -25,7 +25,7 @@ const OpenerRef = Html.ref('EditorOpener', 'button');
 
 class SiteModel extends Schema.Opaque<SiteModel>()(
     Schema.Struct({
-        editor: SiteState.EditorView,
+        editor: SiteState.DialogPhase,
         revised: Schema.NullOr(PortfolioData),
         preview: Schema.NullOr(PortfolioData),
         activeEntry: Schema.NullOr(Entry.fields.id),

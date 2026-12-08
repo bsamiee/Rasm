@@ -1,4 +1,3 @@
-import { uploadObject } from '@rasm/object-storage/upload';
 import { PdfError } from '@rasm/pdf/errors';
 import { MediaError } from '@rasm/web-media/errors';
 import { Metadata } from '@rasm/web-media/metadata';
@@ -28,7 +27,8 @@ const unreadableMessage = Match.type<string>().pipe(
 const UploadFile = Command.make('Editor.UploadFile', { args: Struct.pick(EditorState.UploadItem.fields, ['file', 'destination']), stream: true }, ({ file, destination }) =>
     Stream.unwrap(
         Effect.gen(function* () {
-            const { inspectFile } = yield* Effect.tryPromise({ try: () => import('#/editor/inspect-file'), catch: MediaError.of({ _tag: 'Unavailable' }, file.name) });
+            const unavailable = MediaError.of({ _tag: 'Unavailable' }, file.name);
+            const [{ inspectFile }, { uploadObject }] = yield* Effect.all([Effect.tryPromise({ try: () => import('#/editor/inspect-file'), catch: unavailable }), Effect.tryPromise({ try: () => import('@rasm/object-storage/upload'), catch: unavailable })], { concurrency: 'unbounded' });
             const [random, api] = yield* Effect.all([SecureRandom.SecureRandom, HttpApiClient.make(Api)]);
             const sign = (payload: Parameters<typeof api.assets.sign>[0]['payload']) => api.assets.sign({ payload });
             const { asset, original, renditions } = yield* inspectFile(file, yield* random.uuidV7());

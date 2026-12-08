@@ -10,7 +10,7 @@ const edit = { name: 'edit', value: 'true' } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const EditorView = Schema.Literals(['idle', 'open', 'closed']);
+const DialogPhase = Schema.Literals(['idle', 'open', 'closed']);
 
 const Shared = Schema.Struct({
     published: PortfolioData,
@@ -54,7 +54,7 @@ const Provider = Html.component({
     },
 });
 
-const SiteState = { edit, EditorView, Shared, SharedMessage, key, Provider } as const;
+const SiteState = { edit, DialogPhase, Shared, SharedMessage, key, Provider } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

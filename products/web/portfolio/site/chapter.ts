@@ -1,6 +1,6 @@
 import { Icon } from '@rasm/web-ui/icon';
 import { type Cause, Effect, Option, Predicate, Queue, Record, Schema, Stream, String } from 'effect';
-import { Mount, UiSchema } from 'effect/ui';
+import { Component, Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlMount } from 'effect/ui/html';
 import { Button, DialogTrigger, Toolbar } from 'effect/ui/kit';
 import EmblaCarousel from 'embla-carousel';
@@ -10,7 +10,7 @@ import { Labels } from '#/media/labels';
 import { MediaFigure } from '#/media/media-figure';
 import { Composition } from '#/model/placement';
 import { Entry } from '#/model/portfolio';
-import { Overview } from '#/site/overview';
+import { SiteState } from '#/site/state';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -49,7 +49,7 @@ const ChapterModel = Schema.Struct({
     canGoToNext: Schema.Boolean,
     near: Schema.Boolean,
     visible: Schema.Boolean,
-    overviewOpen: Schema.Boolean,
+    overview: SiteState.DialogPhase,
     actionSeq: Schema.Int,
     action: Schema.NullOr(CarouselAction),
 });
@@ -70,6 +70,8 @@ const ChapterEvents = UiSchema.TaggedEnum({
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const LazyOverview = Component.lazy('Overview', () => import('#/site/overview').then((module) => module.Overview));
 
 const allowDrag = (_api: unknown, { detail }: { readonly detail: Event }): boolean => !detail.composedPath().some((node) => node instanceof HTMLAnchorElement || node instanceof HTMLButtonElement || node instanceof HTMLVideoElement);
 
@@ -182,7 +184,7 @@ const Chapter = Html.component({
             canGoToNext: snap < $.props.entry.compositions.length - 1,
             near: false,
             visible: false,
-            overviewOpen: false,
+            overview: 'idle' as const,
             actionSeq: 0,
             action: null,
         };
@@ -207,11 +209,11 @@ const Chapter = Html.component({
             return snapshot.fromUser && composition !== $.props.selected ? next.emit(ChapterEvents.SelectedComposition({ project: $.props.entry.id, ...(composition === undefined ? {} : { composition }) })) : next;
         },
         IssuedCarousel: ($, { action }) => $.evolve({ actionSeq: $.model.actionSeq + 1, action }),
-        OpenedOverview: ($) => $.evolve({ overviewOpen: true }),
-        ClosedOverview: ($) => $.evolve({ overviewOpen: false }),
+        OpenedOverview: ($) => $.evolve({ overview: 'open' as const }),
+        ClosedOverview: ($) => $.evolve({ overview: 'closed' as const }),
         PickedOverviewSlide: ($, { slide }) =>
             $.evolve({
-                overviewOpen: false,
+                overview: 'closed' as const,
                 actionSeq: $.model.actionSeq + 1,
                 action: { _tag: 'GoTo' as const, slide, instant: $.props.reducedMotion },
             }),
@@ -260,7 +262,7 @@ const Chapter = Html.component({
                                                     .children(
                                                         DialogTrigger(h, {
                                                             element: toolbar.button({ element: h.button.class('overview-trigger').key('overview'), value: 'overview' }),
-                                                            props: { open: model.overviewOpen, popupId: overviewId },
+                                                            props: { open: model.overview === 'open', popupId: overviewId },
                                                             onPress: ChapterMessage.OpenedOverview(),
                                                         }).children(Icon(h, Grid2x2, { size: 16, strokeWidth: 1.5 }), 'Overview'),
                                                         Button(h, {
@@ -279,14 +281,17 @@ const Chapter = Html.component({
                                                             .children(Icon(h, ArrowRight, { size: 20, strokeWidth: 1.5 })),
                                                     ),
                                         }),
-                                        Overview(h, {
-                                            key: 'overview',
-                                            props: { open: model.overviewOpen, popupId: overviewId, title, compositions: entry.compositions, selected: model.selectedSnap },
-                                            onEmit: {
-                                                RequestedClose: () => ChapterMessage.ClosedOverview(),
-                                                Selected: ({ slide }) => ChapterMessage.PickedOverviewSlide({ slide }),
-                                            },
-                                        }),
+                                        model.overview === 'idle'
+                                            ? undefined
+                                            : LazyOverview(h, {
+                                                  key: 'overview',
+                                                  props: { open: model.overview === 'open', popupId: overviewId, title, compositions: entry.compositions, selected: model.selectedSnap },
+                                                  onEmit: {
+                                                      RequestedClose: () => ChapterMessage.ClosedOverview(),
+                                                      Selected: ({ slide }) => ChapterMessage.PickedOverviewSlide({ slide }),
+                                                  },
+                                                  fallback: (result) => (result._tag === 'Failure' ? h.p.attr('role', 'alert').children('Contact sheet failed to load') : h.output.class('sr-only').children('Opening contact sheet…')),
+                                              }),
                                         h.span
                                             .class('sr-only')
                                             .attrs({ 'aria-atomic': 'true', 'aria-live': 'polite' })
