@@ -3,10 +3,10 @@ import { Array, ByteSize, Effect, Option, Predicate, type Record, Result, type S
 import { Sse } from 'effect/encoding';
 import { Headers, HttpBody, HttpClient, type HttpClientError, HttpClientRequest, type HttpClientResponse, HttpIncomingMessage, HttpRouter, HttpServerError, type HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { MIMEType } from 'whatwg-mimetype';
-import { ProtocolBinding } from '#/binding';
+import { ProtocolBinding } from '#/binding/protocol';
 import { CloudEventError } from '#/errors';
 import type { CloudEvent } from '#/event';
-import { EventFormat } from '#/format';
+import { EventFormat } from '#/format/event';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

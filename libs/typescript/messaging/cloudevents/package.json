@@ -22,10 +22,11 @@
         "./event": "./event.ts",
         "./extension": "./extension.ts",
         "./catalog": "./catalog.ts",
-        "./format": "./format.ts",
-        "./avro": "./avro.ts",
-        "./binding": "./binding.ts",
-        "./http": "./http.ts",
+        "./format": "./format/event.ts",
+        "./avro": "./format/avro.ts",
+        "./binding": "./binding/protocol.ts",
+        "./http": "./binding/http.ts",
+        "./websocket": "./binding/websocket.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -37,10 +38,11 @@
             "./event": "./dist/event.js",
             "./extension": "./dist/extension.js",
             "./catalog": "./dist/catalog.js",
-            "./format": "./dist/format.js",
-            "./avro": "./dist/avro.js",
-            "./binding": "./dist/binding.js",
-            "./http": "./dist/http.js",
+            "./format": "./dist/format/event.js",
+            "./avro": "./dist/format/avro.js",
+            "./binding": "./dist/binding/protocol.js",
+            "./http": "./dist/binding/http.js",
+            "./websocket": "./dist/binding/websocket.js",
             "./package.json": "./package.json"
         },
         "access": "public"

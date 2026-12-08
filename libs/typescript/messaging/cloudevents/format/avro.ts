@@ -1,7 +1,7 @@
 import avsc from 'avsc';
 import { Function, Match, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
 import { CloudEvent } from '#/event';
-import { EventFormat } from '#/format';
+import { EventFormat } from '#/format/event';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

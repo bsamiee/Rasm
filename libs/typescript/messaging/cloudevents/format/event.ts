@@ -1,7 +1,6 @@
-import { Array, Channel, Data, DateTime, Effect, Function, Match, Option, Predicate, Record, Result, Schema, SchemaTransformation, Stream, String, Struct } from 'effect';
+import { Data, DateTime, Effect, Function, Match, Option, Predicate, Record, Result, Schema, SchemaTransformation, Stream, Struct } from 'effect';
 import { Base64, JsonArray } from 'effect/encoding';
 import { ProtobufDescriptor, ProtobufDescriptorProto, ProtobufMessage } from 'effect/protobuf';
-import { Socket } from 'effect/socket';
 import { CloudEventError } from '#/errors';
 import { CloudEvent } from '#/event';
 
@@ -257,35 +256,6 @@ class EventFormat<A = CloudEvent, W extends string | Uint8Array = string | Uint8
             Stream.pipeThroughChannel(JsonArray.encode<E | CloudEventError>()),
             Stream.catchTag('JsonArrayError', (error) => Stream.fail(CloudEventError.of({ _tag: 'Malformed' }, EventFormat.jsonBatch.mediaType)(error))),
         );
-
-    // --- [WEBSOCKET]
-
-    static readonly #protocols = EventFormat.structured.flatMap((format) => Option.toArray(format.subprotocol));
-
-    static readonly negotiate = (offered: string | readonly string[], supported: readonly EventFormat[] = EventFormat.structured): Option.Option<EventFormat> =>
-        Array.findFirst(Array.ensure(offered).flatMap(String.split(',')).map(String.trim), (candidate) => Array.findFirst(supported, (format) => Option.contains(format.subprotocol, candidate)));
-    static readonly makeWebSocket = (url: string | Effect.Effect<string>, options?: Parameters<typeof Socket.makeWebSocket>[1]) => Socket.makeWebSocket(url, { protocols: EventFormat.#protocols, ...options });
-    static readonly layerWebSocket = (url: string | Effect.Effect<string>, options?: Parameters<typeof Socket.layerWebSocket>[1]) => Socket.layerWebSocket(url, { protocols: EventFormat.#protocols, ...options });
-
-    stream(socket: Socket.Socket): Stream.Stream<A, Socket.SocketError | CloudEventError> {
-        return Stream.mapEffect(Socket.toStream(socket), Function.flow(this.decode, Effect.fromResult));
-    }
-
-    channel<IE = never>(socket: Socket.Socket): Channel.Channel<Array.NonEmptyReadonlyArray<A>, Socket.SocketError | CloudEventError | IE, void, Array.NonEmptyReadonlyArray<A | Socket.CloseEvent>, IE> {
-        return Channel.identity<Array.NonEmptyReadonlyArray<A | Socket.CloseEvent>, IE, unknown>().pipe(
-            Channel.mapEffect((chunk) => Effect.forEach(chunk, (item): Effect.Effect<W | Socket.CloseEvent, CloudEventError> => (Socket.isCloseEvent(item) ? Effect.succeed(item) : Effect.fromResult(this.encode(item))))),
-            Channel.pipeTo(Socket.toChannel<CloudEventError | IE>(socket)),
-            Channel.mapEffect(Effect.forEach(Function.flow(this.decode, Effect.fromResult))),
-        );
-    }
-
-    send(socket: Socket.Socket, values: Array.NonEmptyReadonlyArray<A>) {
-        return Effect.forEach(values, Function.flow(this.encode, Effect.fromResult)).pipe(
-            Effect.zipWith(socket.writer, (frames, writer) => writer.writeAll(frames)),
-            Effect.flatten,
-            Effect.scoped,
-        );
-    }
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------
