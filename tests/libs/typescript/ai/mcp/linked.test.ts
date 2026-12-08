@@ -1,7 +1,7 @@
 import { assert, describe, it } from '@effect/vitest';
 import { PeerTools } from '@rasm/mcp/peer-tools';
 import { Upstream } from '@rasm/mcp/upstream';
-import { Peer } from '@rasm/rpc/peer';
+import { Peer } from '@rasm/rpc/transport/peer';
 import { Array, Effect, Layer, Schema, Stream, Struct } from 'effect';
 import { Tool, Toolkit } from 'effect/ai';
 import { Rpc, RpcGroup, RpcTest } from 'effect/rpc';

@@ -18,7 +18,6 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./duplex": "./duplex.ts",
         "./endpoint": "./endpoint.ts",
         "./errors": "./errors.ts",
         "./middleware/auth": "./middleware/auth.ts",
@@ -26,10 +25,11 @@
         "./middleware/deadline": "./middleware/deadline.ts",
         "./middleware/rate-limit": "./middleware/rate-limit.ts",
         "./middleware/telemetry": "./middleware/telemetry.ts",
-        "./node": "./node.ts",
-        "./peer": "./peer.ts",
         "./serialization": "./serialization.ts",
-        "./subprocess": "./subprocess.ts",
+        "./transport/duplex": "./transport/duplex.ts",
+        "./transport/peer": "./transport/peer.ts",
+        "./transport/subprocess": "./transport/subprocess.ts",
+        "./transport/upgrade.node": "./transport/upgrade.node.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -37,7 +37,6 @@
             "#/*": "./dist/*.js"
         },
         "exports": {
-            "./duplex": "./dist/duplex.js",
             "./endpoint": "./dist/endpoint.js",
             "./errors": "./dist/errors.js",
             "./middleware/auth": "./dist/middleware/auth.js",
@@ -45,10 +44,11 @@
             "./middleware/deadline": "./dist/middleware/deadline.js",
             "./middleware/rate-limit": "./dist/middleware/rate-limit.js",
             "./middleware/telemetry": "./dist/middleware/telemetry.js",
-            "./node": "./dist/node.js",
-            "./peer": "./dist/peer.js",
             "./serialization": "./dist/serialization.js",
-            "./subprocess": "./dist/subprocess.js",
+            "./transport/duplex": "./dist/transport/duplex.js",
+            "./transport/peer": "./dist/transport/peer.js",
+            "./transport/subprocess": "./dist/transport/subprocess.js",
+            "./transport/upgrade.node": "./dist/transport/upgrade.node.js",
             "./package.json": "./package.json"
         },
         "access": "public"

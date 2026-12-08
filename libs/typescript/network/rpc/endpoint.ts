@@ -3,7 +3,7 @@ import { HttpRouter, HttpServerResponse } from 'effect/http';
 import { OpenRpc, Rpc, RpcClient, RpcGroup, RpcSerialization, RpcServer } from 'effect/rpc';
 import { Socket } from 'effect/socket';
 import { RpcError } from '#/errors';
-import { Subprocess } from '#/subprocess';
+import { Subprocess } from '#/transport/subprocess';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

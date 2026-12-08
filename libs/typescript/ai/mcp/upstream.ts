@@ -1,5 +1,5 @@
 import manifest from '@rasm/mcp/package.json' with { type: 'json' };
-import type { Peer } from '@rasm/rpc/peer';
+import type { Peer } from '@rasm/rpc/transport/peer';
 import { Unmatched } from '@rasm/search/errors';
 import { Array, Cause, Context, Data, Duration, Effect, Equal, FiberMap, Function, Match, Option, Predicate, pipe, Queue, RcRef, Record, Ref, Result, Schedule, Schema, Stream, Struct, Tuple } from 'effect';
 import { McpClient, McpClientError, McpProtocol, McpSchema, McpServer } from 'effect/ai';

@@ -1,5 +1,5 @@
 import { spawn } from '@rasm/process/spawn';
-import { Subprocess } from '@rasm/rpc/subprocess';
+import { Subprocess } from '@rasm/rpc/transport/subprocess';
 import { Array, Cause, Context, Deferred, type Duration, Effect, Fiber, Filter, Function, Layer, Number, Option, Path, Predicate, PubSub, Result, Schema, SchemaTransformation, Stream, Struct, SubscriptionRef } from 'effect';
 import { Rpc, RpcClient, type RpcClientError, RpcGroup, RpcSerialization } from 'effect/rpc';
 import { Socket } from 'effect/socket';

@@ -5,8 +5,8 @@ import type { HttpMiddleware, HttpServerResponse } from 'effect/http';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const NodeTransport = {
-    makeUpgradeHandler: Effect.fnUntraced(function* <R, E, App extends Effect.Effect<HttpServerResponse.HttpServerResponse, unknown, unknown> = Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>>(
+const Upgrade = {
+    makeHandler: Effect.fnUntraced(function* <R, E, App extends Effect.Effect<HttpServerResponse.HttpServerResponse, unknown, unknown> = Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>>(
         httpEffect: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>,
         {
             scope,
@@ -32,4 +32,4 @@ const NodeTransport = {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { NodeTransport };
+export { Upgrade };

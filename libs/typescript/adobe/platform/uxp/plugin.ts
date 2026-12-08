@@ -1,6 +1,6 @@
 import { HostError } from '@rasm/object-model/errors';
 import { HostObject } from '@rasm/object-model/host-object';
-import { Peer } from '@rasm/rpc/peer';
+import { Peer } from '@rasm/rpc/transport/peer';
 import { OtlpTelemetry } from '@rasm/telemetry/otlp';
 import fs from 'adobe:fs';
 import uxp, { entrypoints } from 'adobe:uxp';

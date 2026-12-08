@@ -14,7 +14,7 @@ import { Cli } from '@rasm/mcp/cli';
 import { PeerTools } from '@rasm/mcp/peer-tools';
 import { Upstream } from '@rasm/mcp/upstream';
 import { Specifier } from '@rasm/object-model/specifier';
-import { Peer } from '@rasm/rpc/peer';
+import { Peer } from '@rasm/rpc/transport/peer';
 import { Unmatched } from '@rasm/search/errors';
 import { NodeTelemetry } from '@rasm/telemetry/sdk/node';
 import { UxpPeer } from '@rasm/uxp/peer';
