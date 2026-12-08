@@ -75,7 +75,7 @@ const Rpcs = RpcGroup.make(
         stream: true,
     }),
     Rpc.make('Recognize', {
-        payload: { ...Id, options: Schema.Struct({ resolution: Raster.Options.fields.resolution, languages: Schema.Array(Text.Options.fields.locale.schema), tag: Schema.Boolean, pages: Index.pipe(Schema.Array, Schema.optionalKey) }) },
+        payload: { ...Id, options: Schema.Struct({ resolution: Raster.Options.fields.resolution, languages: Schema.Array(Text.Options.fields.locale.schema), pages: Index.pipe(Schema.Array, Schema.optionalKey) }) },
         success: Schema.Struct({ page: Index, words: Index }),
         error: Failure,
         stream: true,

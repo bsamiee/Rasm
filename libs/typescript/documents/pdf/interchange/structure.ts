@@ -2,7 +2,7 @@ import type { ContentOperation, Op } from '@libpdf/core';
 import { Box } from '@rasm/vector/primitives/box';
 import { Length } from '@rasm/vector/primitives/length';
 import { Transform } from '@rasm/vector/primitives/transform';
-import { Array, Cause, Effect, Equal, Match, Number, Optic, Option, Order, Predicate, Record, Result, Schema, SchemaIssue, Struct } from 'effect';
+import { Array, Cause, Effect, Equal, Match, Number, Optic, Option, Order, Predicate, Record, Result, Schema, SchemaIssue, String, Struct } from 'effect';
 import type { PDFDocument, PDFObject } from 'mupdf';
 import { Raster } from '#/content/raster';
 import { Text } from '#/content/text';
@@ -11,6 +11,7 @@ import { PdfError } from '#/errors';
 import { Role } from '#/interchange/role';
 import { Recognition } from '#/ocr/recognition';
 import { Recognizer } from '#/ocr/recognizer';
+import { TextLayer } from '#/ocr/text-layer';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -633,36 +634,48 @@ const autotag = Effect.fn('Structure.autotag')(function* (document: PDFDocument,
     const recognizer = yield* Recognizer;
     const roots = yield* read(document);
     const opener = (tag: string, mcid: number): Uint8Array => ops.beginMarkedContentProps(tag, PdfDict.of({ MCID: PdfNumber.of(mcid) })).toBytes();
-    const targets = (yield* Effect.forEach(
-        Document.indices(document),
-        Effect.fnUntraced(function* (index) {
-            const subject = `page ${index + 1} marked content`;
-            const buffer = yield* Document.acquire(() => new mupdf.Buffer(), subject);
-            const { bytes, operations } = yield* Effect.try({
-                try: () => {
-                    items(document.findPage(index).get('Contents')).forEach((stream) => {
-                        buffer.writeLine('');
-                        buffer.writeBuffer(stream.readStream());
-                    });
-                    const source = buffer.asUint8Array().slice();
-                    const parser = new ContentStreamParser(source);
-                    return {
-                        bytes: source,
-                        operations: Iterator.from(parser)
-                            .map((operation) => ({ operation, end: parser.tokenizer.position }))
-                            .toArray(),
-                    };
-                },
-                catch: PdfError.of(MALFORMED, subject),
-            });
-            const [walked, found] = Array.mapAccum(operations, { cursor: 0, depth: 0, sequence: 0, path: Option.none<number>(), tagged: false, unbalanced: false }, (walk: Walk, { operation, end }): readonly [Walk, Option.Option<Span>] => {
-                const [next, span] = Option.fromUndefinedOr(STEPS.get(operation.operator)).pipe(Option.match({ onNone: () => [walk, Option.none<Span>()] as const, onSome: (step) => step(walk, operation, end) }));
-                return [{ ...next, cursor: end }, span];
-            });
-            yield* Effect.when(PdfError.of(MALFORMED, subject)(), Effect.succeed(walked.unbalanced || walked.depth !== 0));
-            return { index, bytes, spans: walked.tagged ? [] : Array.getSomes(found) };
+    const parse = Effect.fnUntraced(function* (index: number) {
+        const subject = `page ${index + 1} marked content`;
+        const buffer = yield* Document.acquire(() => new mupdf.Buffer(), subject);
+        const { bytes, operations } = yield* Effect.try({
+            try: () => {
+                items(document.findPage(index).get('Contents')).forEach((stream) => {
+                    buffer.writeLine('');
+                    buffer.writeBuffer(stream.readStream());
+                });
+                const source = buffer.asUint8Array().slice();
+                const parser = new ContentStreamParser(source);
+                return {
+                    bytes: source,
+                    operations: Iterator.from(parser)
+                        .map((operation) => ({ operation, end: parser.tokenizer.position }))
+                        .toArray(),
+                };
+            },
+            catch: PdfError.of(MALFORMED, subject),
+        });
+        const [walked, found] = Array.mapAccum(operations, { cursor: 0, depth: 0, sequence: 0, path: Option.none<number>(), tagged: false, unbalanced: false }, (walk: Walk, { operation, end }): readonly [Walk, Option.Option<Span>] => {
+            const [next, span] = Option.fromUndefinedOr(STEPS.get(operation.operator)).pipe(Option.match({ onNone: () => [walk, Option.none<Span>()] as const, onSome: (step) => step(walk, operation, end) }));
+            return [{ ...next, cursor: end }, span];
+        });
+        yield* Effect.when(PdfError.of(MALFORMED, subject)(), Effect.succeed(walked.unbalanced || walked.depth !== 0));
+        return { index, bytes, spans: walked.tagged ? [] : Array.getSomes(found) };
+    }, Effect.scoped);
+    const geometric = (index: number) => Text.extract({ document, index }, { order: 'Geometric' });
+    const targets = yield* Effect.forEach(
+        (yield* Effect.forEach(Document.indices(document), parse)).filter(({ spans }) => Array.isArrayNonEmpty(spans)),
+        Effect.fnUntraced(function* ({ index, ...parsed }) {
+            const pixmap = yield* Raster.render({ document, index }, { resolution, colorSpace: 'RGB' });
+            const recognition = yield* Effect.flatMap(Raster.bitmap(pixmap), (bitmap) => recognizer.recognize(bitmap, { languages }));
+            const layout = yield* geometric(index);
+            const { words } = String.isNonEmpty(layout.text().trim()) ? { words: 0 } : yield* TextLayer.write(document, index, { recognition, resolution });
+            const [{ bytes, spans }, { blocks }] = words > 0 ? yield* Effect.all([parse(index), geometric(index)]) : [parsed, layout];
+            const scale = Length.to({ _tag: 'Absolute', value: 1 / resolution, unit: 'in' }, 'pt');
+            const { x, y } = Document.boundaries(yield* Document.page(document, index)).CropBox;
+            const placed = Transform.make({ a: scale, b: 0, c: 0, d: scale, e: x, f: y });
+            return { index, bytes, spans, blocks, recognition, regions: recognition.blocks.flatMap((block) => leaves(block).map((box) => ({ block, box: Option.map(box, (bounds) => placed.applyBox(bounds)) }))) };
         }, Effect.scoped),
-    )).filter(({ spans }) => Array.isArrayNonEmpty(spans));
+    );
     const units = targets.flatMap(({ index, spans }) => spans.map((_, local) => ({ index, local })));
     const measured = yield* Array.match(units, {
         onEmpty: () => Effect.succeed(new Map<number, Box>()),
@@ -701,26 +714,19 @@ const autotag = Effect.fn('Structure.autotag')(function* (document: PDFDocument,
         ),
         ({ index }) => index,
     );
-    const recognized = yield* Effect.forEach(
-        targets.flatMap((target) =>
+    const recognized = targets
+        .flatMap((target) =>
             Option.fromUndefinedOr(centers.get(target.index)).pipe(
                 Option.map((texts) => ({ target, texts })),
                 Option.toArray,
             ),
-        ),
-        Effect.fnUntraced(function* ({ target, texts }) {
-            const pixmap = yield* Raster.render({ document, index: target.index }, { resolution, colorSpace: 'RGB' });
-            const recognition = yield* Effect.flatMap(Raster.bitmap(pixmap), (bitmap) => recognizer.recognize(bitmap, { languages }));
-            const geometric = (yield* Text.extract({ document, index: target.index }, { order: 'Geometric' })).blocks;
-            const scale = Length.to({ _tag: 'Absolute', value: 1 / resolution, unit: 'in' }, 'pt');
-            const { x, y } = Document.boundaries(yield* Document.page(document, target.index)).CropBox;
-            const placed = Transform.make({ a: scale, b: 0, c: 0, d: scale, e: x, f: y });
-            const regions = recognition.blocks.flatMap((block) => leaves(block).map((box) => ({ block, box: Option.map(box, (bounds) => placed.applyBox(bounds)) })));
+        )
+        .map(({ target, texts }) => {
             const content = texts
                 .map((unit) => ({
                     ...unit,
-                    rank: Array.findFirstIndex(geometric, ({ bounds }) => bounds.containsPoint(unit.center)).pipe(Option.getOrElse(() => geometric.length)),
-                    region: Array.findFirst(regions, ({ box }) => Option.exists(box, (bounds) => bounds.containsPoint(unit.center))),
+                    rank: Array.findFirstIndex(target.blocks, ({ bounds }) => bounds.containsPoint(unit.center)).pipe(Option.getOrElse(() => target.blocks.length)),
+                    region: Array.findFirst(target.regions, ({ box }) => Option.exists(box, (bounds) => bounds.containsPoint(unit.center))),
                 }))
                 .filter(({ region }) => !Option.exists(region, ({ block }) => Recognition.Block.guards.Artifact(block)))
                 .map((unit, mcid) => ({ ...unit, mcid }));
@@ -728,8 +734,8 @@ const autotag = Effect.fn('Structure.autotag')(function* (document: PDFDocument,
             const owners = Map.groupBy(held, ({ region }) => region);
             const groups = Array.sortWith(
                 [
-                    ...recognition.blocks.flatMap((block) => {
-                        const owned = regions.filter((region) => region.block === block).map((region) => owners.get(region) ?? []);
+                    ...target.recognition.blocks.flatMap((block) => {
+                        const owned = target.regions.filter((region) => region.block === block).map((region) => owners.get(region) ?? []);
                         return Array.match(owned.flat(), {
                             onEmpty: () => [],
                             onNonEmpty: (all) => [
@@ -752,8 +758,7 @@ const autotag = Effect.fn('Structure.autotag')(function* (document: PDFDocument,
                 Order.Number,
             );
             return { target, content, groups };
-        }, Effect.scoped),
-    );
+        });
     const [, built] = Array.mapAccum(
         recognized.flatMap(({ target, groups }) => groups.map((group) => ({ ...group, index: target.index }))),
         roots.pipe(

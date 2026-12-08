@@ -74,8 +74,11 @@ class Recognition extends Schema.Class<Recognition, { readonly brand: unique sym
             .map((lines) => `${lines.map((line) => `${line.words.map(Struct.get('text')).join(' ')}\n`).join('')}\n`)
             .join('');
     }
+    lines(): readonly Line[] {
+        return this.blocks.flatMap(passages).flat();
+    }
     words(): readonly Word[] {
-        return this.blocks.flatMap(passages).flatMap((lines) => lines.flatMap(Struct.get('words')));
+        return this.lines().flatMap(Struct.get('words'));
     }
 }
 
