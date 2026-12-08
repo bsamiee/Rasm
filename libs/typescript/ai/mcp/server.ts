@@ -483,13 +483,12 @@ const openServerState = Effect.fnUntraced(function* ({
     });
     const store = yield* HandleStore.open({ scheme, folder: state });
     const sequence = yield* TxRef.make(store.sequence);
-    const interrupted = yield* Effect.forEach(
-        store.entries,
-        Effect.fnUntraced(function* ({ handle, body }: HandleStore['entries'][number]) {
-            const { row } = yield* RcMap.get(handles, handle);
-            yield* TxSubscriptionRef.update(row, (slot) => ({ ...slot, ...Struct.pick(body, COPIED_FIELDS), pending: body.state }));
-            return Array.map(body.running, (each) => ({ ...each, row }));
-        }, Effect.scoped),
+    const interrupted = yield* Effect.forEach(store.entries, ({ handle, body }) =>
+        RcMap.get(handles, handle).pipe(
+            Effect.tap(({ row }) => TxSubscriptionRef.update(row, (slot) => ({ ...slot, ...Struct.pick(body, COPIED_FIELDS), pending: body.state }))),
+            Effect.map(({ row }) => Array.map(body.running, (each) => ({ ...each, row }))),
+            Effect.scoped,
+        ),
     );
     yield* store.sync({
         live,
