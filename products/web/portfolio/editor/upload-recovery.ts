@@ -1,5 +1,6 @@
-import { ConfirmDialog } from '@rasm/web-ui/overlay/confirm-dialog';
+import type { Overlay } from '@rasm/web-ui/overlay/host';
 import { Array } from 'effect';
+import type { Command } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
 import { Button } from 'effect/ui/kit';
 import { RequestAlert } from '#/editor/request-alert';
@@ -25,7 +26,7 @@ const UploadRecovery = <Msg>(
         readonly discardError: typeof EditorState.DiscardUploadOutcome.cases.Failed.Type | null;
         readonly queued: readonly (typeof EditorState.UploadItem.Type)[];
         readonly onRefresh: Msg;
-        readonly onDiscard: (upload: typeof Api.Recovery.Type) => Msg;
+        readonly onDiscard: (prompt: Command.ArgsOf<typeof Overlay.Confirm.args>, upload: typeof Api.Recovery.Type) => Msg;
     },
 ) => {
     const { recovery, discarding, discardError, queued, onRefresh, onDiscard } = options;
@@ -51,20 +52,12 @@ const UploadRecovery = <Msg>(
                               uploads.map((upload) => {
                                   const active = queuedAssetIds.has(upload.id);
                                   const { label, description } = actions[upload.status];
+                                  const discard = Labels.confirm(label, Labels.joinDetails([upload.name, description]));
                                   return h.li.key(upload.id).children(
                                       h.span(upload.name),
-                                      ConfirmDialog(h, {
-                                          key: `discard-${upload.id}`,
-                                          props: {
-                                              ...Labels.confirmation,
-                                              description: Labels.joinDetails([upload.name, description]),
-                                              triggerLabel: label,
-                                              title: label,
-                                              confirmLabel: label,
-                                              disabled: discarding || active,
-                                          },
-                                          onEmit: { Confirmed: () => onDiscard(upload) },
-                                      }),
+                                      Button(h, { props: { disabled: discarding || active }, onPress: onDiscard(discard, upload) })
+                                          .class('button', 'button-ghost')
+                                          .children(discard.title),
                                       active ? h.p.class('hint').children('Retry or remove file in upload queue first') : undefined,
                                   );
                               }),

@@ -1,8 +1,8 @@
 import { Reorderable } from '@rasm/web-ui/collection/reorderable';
 import { Icon } from '@rasm/web-ui/icon';
-import { ConfirmDialog } from '@rasm/web-ui/overlay/confirm-dialog';
+import type { Overlay } from '@rasm/web-ui/overlay/host';
 import { Schema, String, Struct } from 'effect';
-import type { Renderer } from 'effect/ui';
+import type { Command, Renderer } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
 import { Button, Field, Input } from 'effect/ui/kit';
 import { Check, GripVertical } from 'lucide';
@@ -10,6 +10,10 @@ import { Choice } from '#/editor/choice';
 import type { EditorState } from '#/editor/state';
 import { Labels } from '#/media/labels';
 import { Entry } from '#/model/portfolio';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const entryRemoval = Labels.confirm('Remove entry');
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -23,7 +27,7 @@ const List = <Msg>(
         readonly isLocked: (keys: ReadonlySet<string>) => boolean;
         readonly onSelect: (id: Entry['id']) => Msg;
         readonly onReorder: (entries: readonly Entry[]) => Msg;
-        readonly onRemove: (keys: readonly string[]) => Msg;
+        readonly onRemove: (prompt: Command.ArgsOf<typeof Overlay.Confirm.args>, keys: readonly string[]) => Msg;
     },
 ) => {
     const { entries, last, isLocked, onSelect, onReorder, onRemove } = options;
@@ -33,21 +37,13 @@ const List = <Msg>(
         onEmit: { Reordered: ({ items }) => onReorder(items), Toggled: () => undefined },
         view: (list) => {
             const chosen = list.selected.map(Struct.get('id'));
-            const removal = `Remove ${Labels.format.count(chosen.length, { one: 'selected entry', other: 'selected entries' })}`;
+            const removal = Labels.confirm(`Remove ${Labels.format.count(chosen.length, { one: 'selected entry', other: 'selected entries' })}`);
             return h.div.class('reorderable-region').children(
                 chosen.length > 0
                     ? list.actions(h.div.class('actions')).children(
-                          ConfirmDialog(h, {
-                              key: 'bulk-remove-entries',
-                              props: {
-                                  ...Labels.confirmation,
-                                  triggerLabel: removal,
-                                  title: removal,
-                                  confirmLabel: removal,
-                                  disabled: isLocked(new Set(chosen)),
-                              },
-                              onEmit: { Confirmed: () => onRemove(chosen) },
-                          }),
+                          Button(h, { props: { disabled: isLocked(new Set(chosen)) }, onPress: onRemove(removal, chosen) })
+                              .class('button', 'button-ghost')
+                              .children(removal.title),
                       )
                     : undefined,
                 list.list(h.div.class('editor-sequence')).children(
@@ -61,17 +57,9 @@ const List = <Msg>(
                                         .class('entry-open')
                                         .attr('aria-pressed', `${last === item.id}`)
                                         .children(Labels.entryTitle(item), h.span.class('meta-line').children(Labels.format.count(item.compositions.length, { one: 'composition', other: 'compositions' }))),
-                                    ConfirmDialog(h, {
-                                        key: `remove-${item.id}`,
-                                        props: {
-                                            ...Labels.confirmation,
-                                            triggerLabel: 'Remove entry',
-                                            title: 'Remove entry',
-                                            confirmLabel: 'Remove entry',
-                                            disabled: isLocked(new Set([item.id])),
-                                        },
-                                        onEmit: { Confirmed: () => onRemove([item.id]) },
-                                    }),
+                                    Button(h, { props: { disabled: isLocked(new Set([item.id])) }, onPress: onRemove(entryRemoval, [item.id]) })
+                                        .class('button', 'button-ghost')
+                                        .children(entryRemoval.title),
                                 ),
                             ),
                         ),

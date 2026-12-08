@@ -7,13 +7,10 @@ import type { Composition, Entry } from '#/model/portfolio';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const format = new Format({ locales: 'en' });
-const confirmation = {
-    cancelLabel: 'Keep',
-    description: 'Source files stay in library. Published work changes on next publish',
-} as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const confirm = (title: string, body = 'Source files stay in library. Published work changes on next publish') => ({ title, body, accept: title, reject: 'Keep', destructive: true });
 const literalOptions = <const T extends string>(literals: readonly T[]) => literals.map((id) => ({ id, label: String.capitalize(id) }));
 const joinDetails = (parts: readonly (string | undefined)[]) => parts.filter(Predicate.isNotUndefined).join(' · ');
 const sheetLabel = ({ number, label }: Pick<typeof Asset.Sheet.Type, 'number' | 'label'>, total: number) => joinDetails([`Sheet ${number} of ${total}`, label]);
@@ -27,7 +24,7 @@ const compositionCaption = ({ items }: Composition) => Option.liftPredicate(form
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Labels = {
-    confirmation,
+    confirm,
     compositionCaption,
     compositionLabel,
     descriptionLabel,

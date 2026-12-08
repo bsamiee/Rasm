@@ -94,7 +94,7 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 
 ## [06]-[EDITOR]
 
-[STATE]: Editor components use `effect/ui/kit` (`Dialog`, `AlertDialog`, `Tabs`, `Toolbar`, `Form`, `Field`, `Input`, `Slider`, `Checkbox`, `CheckboxGroup`, `RadioGroup`, `Select`, `Menu`, `FileDrop`, `Progress`) and `@rasm/web-ui` (`icon`, `form`, `overlay/confirm-dialog`, `collection/action-menu`, `collection/reorderable`):
+[STATE]: Editor components use `effect/ui/kit` (`Dialog`, `AlertDialog`, `Tabs`, `Toolbar`, `Form`, `Field`, `Input`, `Slider`, `Checkbox`, `CheckboxGroup`, `RadioGroup`, `Select`, `Menu`, `FileDrop`, `Progress`) and `@rasm/web-ui` (`icon`, `form`, `overlay/host`, `collection/action-menu`, `collection/reorderable`):
 - Editor async operations in `editor/state.ts` run `HttpApiClient.make(Api)` inside `Command.make`, returning `Schema.TaggedUnion` outcomes
 - Draft edits are `Optic` modifications returning a new portfolio; identity against last saved or loaded snapshot marks unsaved work
 - Unions holding a draft portfolio build through `UiSchema.TaggedEnum` constructors, as schema `make` copies nested values
@@ -102,7 +102,7 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 - Draft and recovery loads each hold one `Remote` case (`Loading`, `Loaded`, `Failed`), and `busy` names the one running save, reload, or delete
 - `workspace` holds the entries panel as one `Workspace` case (list, entry with composition, or placement with file) and `tab` holds the active panel
 - Discard and upload mutations return `Schema.TaggedUnion` outcomes so the editor refreshes recovery state directly after completion
-- Precondition failures keep local edits and offer confirmed reload (`ConfirmDialog`) or overwrite of stored revision
+- Precondition failures keep local edits and offer reload or overwrite of stored revision, each confirmed through `Overlay.Confirm`
 - Pending uploads block publish and reload
 - ALWAYS map typed failures to owner copy stating what stayed kept and the next step
 - ALWAYS state consequences code cannot enforce (whole PDF public, captions burned in, keep tab open during uploads)
@@ -116,7 +116,7 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 - Upload items hold the picked `File` and one `UploadStatus` case (`Queued`, `Reading`, `Uploading`, `Saving`, `Done`, `Failed`)
 - Preprocessing failures name their remedy: unlocked export for protected PDFs, new export for refused files, or retry for failed loads
 - File destinations stay editable until processing starts; PDF sheets are chosen after upload, and successes insert compositions in queue order
-- Upload recovery lists incomplete uploads and removals, each with a `ConfirmDialog` discard action
+- Upload recovery lists incomplete uploads and removals, each with a discard action confirmed through `Overlay.Confirm`
 
 ## [07]-[HOSTING]
 

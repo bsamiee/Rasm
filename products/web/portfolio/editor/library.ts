@@ -1,8 +1,8 @@
 import { ActionMenu } from '@rasm/web-ui/collection/action-menu';
 import { Icon } from '@rasm/web-ui/icon';
-import { ConfirmDialog } from '@rasm/web-ui/overlay/confirm-dialog';
+import type { Overlay } from '@rasm/web-ui/overlay/host';
 import { Array, ByteSize, Option, Record, Schema } from 'effect';
-import type { Renderer } from 'effect/ui';
+import type { Command, Renderer } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
 import { Button } from 'effect/ui/kit';
 import { FileText, Film } from 'lucide';
@@ -11,6 +11,10 @@ import { MediaFigure } from '#/media/media-figure';
 import { Asset } from '#/model/asset';
 import { Placement } from '#/model/placement';
 import { Entry, Portfolio } from '#/model/portfolio';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const deletion = Labels.confirm('Delete file', 'Deletion is permanent');
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -32,7 +36,7 @@ const Library = <Msg>(
         readonly onChoose: (id: typeof Asset.Id.Type | null) => Msg;
         readonly onPlace: (entryId: Entry['id'], assetId: typeof Asset.Id.Type) => Msg;
         readonly onUseHero: (placement: typeof Placement.Type) => Msg;
-        readonly onDelete: (id: typeof Asset.Id.Type) => Msg;
+        readonly onDelete: (prompt: Command.ArgsOf<typeof Overlay.Confirm.args>, id: typeof Asset.Id.Type) => Msg;
     },
 ) => {
     const { assets, portfolio, published, chosenId, filesRef, detailRef, onChoose, onPlace, onUseHero, onDelete } = options;
@@ -116,18 +120,9 @@ const Library = <Msg>(
                         h.details.class('hint').children(
                             h.summary('Deletion'),
                             uses.length > 0 ? h.p('Remove its placements and publish before deleting') : undefined,
-                            ConfirmDialog(h, {
-                                key: `delete-${asset.id}`,
-                                props: {
-                                    ...Labels.confirmation,
-                                    description: 'Deletion is permanent',
-                                    triggerLabel: 'Delete file',
-                                    title: 'Delete file',
-                                    confirmLabel: 'Delete file',
-                                    disabled: uses.length > 0,
-                                },
-                                onEmit: { Confirmed: () => onDelete(asset.id) },
-                            }),
+                            Button(h, { props: { disabled: uses.length > 0 }, onPress: onDelete(deletion, asset.id) })
+                                .class('button', 'button-ghost')
+                                .children(deletion.title),
                         ),
                     );
                 },

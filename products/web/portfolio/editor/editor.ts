@@ -1,10 +1,10 @@
 import '#/editor/editor.css';
 import { ErrorSummary } from '@rasm/web-ui/form/error-summary';
 import { Icon } from '@rasm/web-ui/icon';
-import { ConfirmDialog } from '@rasm/web-ui/overlay/confirm-dialog';
+import { Overlay } from '@rasm/web-ui/overlay/host';
 import { Array, Effect, Match, Optic, Option, Predicate, Record, Schema, Stream, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
-import { Command, Mount, type Renderer, UiSchema } from 'effect/ui';
+import { Command, Component, Mount, type Renderer, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand } from 'effect/ui/html';
 import { Button, Dialog, FileDropRejectReason, Form, FormFocusInvalid, Tabs, Toolbar } from 'effect/ui/kit';
 import { ArrowLeft, X } from 'lucide';
@@ -29,6 +29,7 @@ import { SiteState } from '#/site/state';
 
 const FORM_ID = 'portfolio-draft-form';
 const UPLOADS_HINT_ID = 'portfolio-pending-uploads';
+const reload = Labels.confirm('Reload latest draft', 'Discards unsaved edits. Uploaded files stay in library. Edits stay if reload fails');
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -71,7 +72,20 @@ class EditorModel extends Schema.Opaque<EditorModel>()(
     }),
 ) {}
 
+const confirmed = {
+    ConfirmedReplaceDraft: { revision: Schema.Natural },
+    ConfirmedReloadDraft: {},
+    RemovedEntries: { keys: Schema.Array(Schema.String) },
+    UpdatedCompositions: { entry: Entry.fields.id, compositions: Composition.pipe(Schema.toType, Schema.Array) },
+    ConfirmedDeleteAsset: { id: Asset.Id },
+    ConfirmedDiscardUpload: { upload: Api.Recovery },
+};
+
+const Confirmed = UiSchema.TaggedEnum(confirmed);
+
 const EditorMessage = UiSchema.TaggedEnum({
+    ...confirmed,
+    Confirming: { prompt: Overlay.Confirm.args, action: Confirmed },
     OpenedDialog: {},
     RequestedClose: {},
     RetriedLoad: {},
@@ -79,8 +93,6 @@ const EditorMessage = UiSchema.TaggedEnum({
     CompletedReloadDraft: { outcome: EditorState.DraftLoad },
     ArmedSubmit: { publish: Schema.Boolean },
     SubmittedForm: {},
-    ConfirmedReplaceDraft: { revision: Schema.Natural },
-    ConfirmedReloadDraft: {},
     CompletedSaveDraft: { outcome: EditorState.SaveDraftOutcome },
     ClickedPreview: {},
     SelectedTab: { tab: EditorState.Tab },
@@ -91,25 +103,21 @@ const EditorMessage = UiSchema.TaggedEnum({
     AddedPlacedCompositions: { entry: Entry.fields.id, compositions: Composition.pipe(Schema.toType, Schema.Array) },
     CreatedEntry: { kind: Entry.fields.kind },
     ReorderedEntries: { entries: Entry.pipe(Schema.toType, Schema.Array) },
-    RemovedEntries: { keys: Schema.Array(Schema.String) },
     ToggledEntryDetails: { open: Schema.Boolean },
     UpdatedEntryField: { entry: Entry.fields.id, key: EditorState.EntryField, value: Schema.String },
     UpdatedEntryKind: { entry: Entry.fields.id, kind: Entry.fields.kind },
     ClearedEntryCover: { entry: Entry.fields.id },
     ToggledChoosingComposition: {},
     SelectedComposition: { entry: Entry.fields.id, composition: Composition.fields.id },
-    UpdatedCompositions: { entry: Entry.fields.id, compositions: Composition.pipe(Schema.toType, Schema.Array) },
     SetHero: { placement: Placement.pipe(Schema.toType, Schema.NullOr) },
     SetEntryCover: { entry: Entry.fields.id, placement: Schema.toType(Placement) },
     UpdatedProfileField: { name: EditorState.ProfileField, value: Schema.String },
     RequestedChooseHero: {},
     RequestedUploadForEntry: { entry: Entry.fields.id },
     ChoseLibraryAsset: { id: Schema.NullOr(Asset.Id) },
-    ConfirmedDeleteAsset: { id: Asset.Id },
     CompletedDeleteAsset: { outcome: EditorState.DeleteAssetOutcome },
     RefreshedRecovery: {},
     CompletedLoadRecovery: { outcome: EditorState.RecoveryLoad },
-    ConfirmedDiscardUpload: { upload: Api.Recovery },
     CompletedDiscardUpload: { outcome: EditorState.DiscardUploadOutcome },
     SetUploadDestination: { destination: EditorState.UploadDestination },
     SelectedUploadItem: { id: Schema.NullOr(Schema.String) },
@@ -161,7 +169,7 @@ const editDraft = (model: EditorModel, update: (draft: typeof EditorState.Draft.
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Editor = Html.component({
+const Panel = Html.component({
     name: 'Editor',
     props: EditorProps,
     model: EditorModel,
@@ -210,6 +218,7 @@ const Editor = Html.component({
             EditorState.DraftLoad.guards.Loaded($.model.document) && $.model.busy === null
                 ? $.evolve({ busy: 'saving' as const, pendingPublish: false, saveError: null }).run(saveDraftCommand({ ...Struct.pick($.model.document.draft, ['portfolio', 'assets', 'revision']), publish: $.model.pendingPublish && !$.model.uploads.some(EditorState.isPendingUpload) }))
                 : $.model,
+        Confirming: ($, { prompt, action }) => $.run(Overlay.Confirm.make(prompt).pipe(Command.map((accepted) => (accepted ? action : Component.noop)))),
         ConfirmedReplaceDraft: ($, { revision }) => (EditorState.DraftLoad.guards.Loaded($.model.document) && $.model.busy === null ? $.evolve({ busy: 'saving' as const, saveError: null }).run(saveDraftCommand({ ...Struct.pick($.model.document.draft, ['portfolio', 'assets']), revision, publish: false })) : $.model),
         ConfirmedReloadDraft: ($) => ($.model.busy !== null || $.model.uploads.some(EditorState.isPendingUpload) ? $.model : $.evolve({ busy: 'reloading' as const, reloadError: null }).run(Command.map(EditorState.LoadDraft.make({}), (outcome) => EditorMessage.CompletedReloadDraft({ outcome })))),
         CompletedSaveDraft: ($, { outcome }) =>
@@ -410,7 +419,7 @@ const Editor = Html.component({
                 isLocked: (keys) => model.uploads.some((item) => EditorState.isPendingUpload(item) && item.destination._tag === 'Entry' && keys.has(item.destination.id)),
                 onSelect: (id) => EditorMessage.OpenedEntry({ entry: id, composition: null }),
                 onReorder: (entries) => EditorMessage.ReorderedEntries({ entries }),
-                onRemove: (keys) => EditorMessage.RemovedEntries({ keys }),
+                onRemove: (prompt, keys) => EditorMessage.Confirming({ prompt, action: Confirmed.RemovedEntries({ keys }) }),
             }),
             Array.isReadonlyArrayEmpty(draft.portfolio.entries) ? h.p.class('panel-empty', 'hint').children('Create a project or study to add files') : undefined,
         ];
@@ -431,6 +440,7 @@ const Editor = Html.component({
                                 .popup(h.div.class('editor'))
                                 .onMount(MountUnsavedGuard({ dirty: pendingCount > 0 || (EditorState.DraftLoad.guards.Loaded(model.document) && model.document.draft.portfolio !== model.document.draft.saved) }))
                                 .children(
+                                    Overlay.Host(h, { key: 'overlay' }),
                                     h.header(
                                         dialog.title(h.h2).children('Portfolio editor', h.span.class('accent').children('.')),
                                         EditorState.DraftLoad.match(model.document, {
@@ -496,33 +506,17 @@ const Editor = Html.component({
                                                             EditorState.RequestError.matchOrElse(
                                                                 error,
                                                                 {
-                                                                    PreconditionFailed: ({ revision }) =>
-                                                                        h.div.class('actions').children(
-                                                                            ConfirmDialog(h, {
-                                                                                key: 'confirm-reload-draft',
-                                                                                props: {
-                                                                                    ...Labels.confirmation,
-                                                                                    description: 'Discards unsaved edits. Uploaded files stay in library. Edits stay if reload fails',
-                                                                                    triggerLabel: 'Reload latest draft',
-                                                                                    title: 'Reload latest draft',
-                                                                                    confirmLabel: 'Reload latest draft',
-                                                                                    disabled: working || pendingCount > 0,
-                                                                                },
-                                                                                onEmit: { Confirmed: () => EditorMessage.ConfirmedReloadDraft() },
-                                                                            }),
-                                                                            ConfirmDialog(h, {
-                                                                                key: `confirm-replace-${revision}`,
-                                                                                props: {
-                                                                                    ...Labels.confirmation,
-                                                                                    description: `Saves these edits over draft revision ${revision}. Published work changes on next publish`,
-                                                                                    triggerLabel: 'Replace newer draft',
-                                                                                    title: 'Replace newer draft',
-                                                                                    confirmLabel: 'Replace newer draft',
-                                                                                    disabled: working,
-                                                                                },
-                                                                                onEmit: { Confirmed: () => EditorMessage.ConfirmedReplaceDraft({ revision }) },
-                                                                            }),
-                                                                        ),
+                                                                    PreconditionFailed: ({ revision }) => {
+                                                                        const replacement = Labels.confirm('Replace newer draft', `Saves these edits over draft revision ${revision}. Published work changes on next publish`);
+                                                                        return h.div.class('actions').children(
+                                                                            Button(h, { props: { disabled: working || pendingCount > 0 }, onPress: EditorMessage.Confirming({ prompt: reload, action: Confirmed.ConfirmedReloadDraft() }) })
+                                                                                .class('button', 'button-ghost')
+                                                                                .children(reload.title),
+                                                                            Button(h, { props: { disabled: working }, onPress: EditorMessage.Confirming({ prompt: replacement, action: Confirmed.ConfirmedReplaceDraft({ revision }) }) })
+                                                                                .class('button', 'button-ghost')
+                                                                                .children(replacement.title),
+                                                                        );
+                                                                    },
                                                                 },
                                                                 () => undefined,
                                                             ),
@@ -625,6 +619,7 @@ const Editor = Html.component({
                                                                                                 onUpload: EditorMessage.RequestedUploadForEntry({ entry: entry.id }),
                                                                                                 onPlace: EditorMessage.OpenedPlace({ entry: entry.id, asset: null }),
                                                                                                 onUpdateCompositions: (compositions) => EditorMessage.UpdatedCompositions({ entry: entry.id, compositions }),
+                                                                                                onRemove: (prompt, compositions) => EditorMessage.Confirming({ prompt, action: Confirmed.UpdatedCompositions({ entry: entry.id, compositions }) }),
                                                                                                 onUseHero: (placement) => EditorMessage.SetHero({ placement }),
                                                                                                 onUseCover: (placement) => EditorMessage.SetEntryCover({ entry: entry.id, placement }),
                                                                                             }),
@@ -658,7 +653,7 @@ const Editor = Html.component({
                                                                     discardError: model.discardError,
                                                                     queued: model.uploads,
                                                                     onRefresh: EditorMessage.RefreshedRecovery(),
-                                                                    onDiscard: (upload) => EditorMessage.ConfirmedDiscardUpload({ upload }),
+                                                                    onDiscard: (prompt, upload) => EditorMessage.Confirming({ prompt, action: Confirmed.ConfirmedDiscardUpload({ upload }) }),
                                                                 }),
                                                                 Library(h, {
                                                                     assets: draft.assets,
@@ -670,7 +665,7 @@ const Editor = Html.component({
                                                                     onChoose: (id) => EditorMessage.ChoseLibraryAsset({ id }),
                                                                     onPlace: (entry, asset) => EditorMessage.OpenedPlace({ entry, asset }),
                                                                     onUseHero: (placement) => EditorMessage.SetHero({ placement }),
-                                                                    onDelete: (id) => EditorMessage.ConfirmedDeleteAsset({ id }),
+                                                                    onDelete: (prompt, id) => EditorMessage.Confirming({ prompt, action: Confirmed.ConfirmedDeleteAsset({ id }) }),
                                                                 }),
                                                             ),
                                                             tabs.panel({ element: h.div.class('editor-tabpanel'), value: 'profile' })?.children(
@@ -703,6 +698,8 @@ const Editor = Html.component({
         });
     },
 });
+
+const Editor = Component.provide(Panel, [Overlay.layer]);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

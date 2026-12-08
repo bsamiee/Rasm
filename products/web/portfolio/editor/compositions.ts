@@ -1,10 +1,10 @@
 import { ActionMenu } from '@rasm/web-ui/collection/action-menu';
 import { Reorderable } from '@rasm/web-ui/collection/reorderable';
 import { Icon } from '@rasm/web-ui/icon';
-import { ConfirmDialog } from '@rasm/web-ui/overlay/confirm-dialog';
+import type { Overlay } from '@rasm/web-ui/overlay/host';
 import { Array, Option, Schema, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
-import type { Renderer } from 'effect/ui';
+import type { Command, Renderer } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
 import { Button } from 'effect/ui/kit';
 import { Check, GripVertical } from 'lucide';
@@ -15,6 +15,10 @@ import { Labels } from '#/media/labels';
 import type { Asset } from '#/model/asset';
 import type { Placement } from '#/model/placement';
 import { Composition, type Entry } from '#/model/portfolio';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const compositionRemoval = Labels.confirm('Remove composition');
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -35,13 +39,15 @@ const Compositions = <Msg>(
         readonly onUpload: Msg;
         readonly onPlace: Msg;
         readonly onUpdateCompositions: (next: readonly Composition[]) => Msg;
+        readonly onRemove: (prompt: Command.ArgsOf<typeof Overlay.Confirm.args>, next: readonly Composition[]) => Msg;
         readonly onUseHero: (placement: typeof Placement.Type) => Msg;
         readonly onUseCover: (placement: typeof Placement.Type) => Msg;
     },
 ) => {
-    const { assets, entry, selected, choosing, editorRef, onToggleChoosing, onSelect, onUpload, onPlace, onUpdateCompositions, onUseHero, onUseCover } = options;
+    const { assets, entry, selected, choosing, editorRef, onToggleChoosing, onSelect, onUpload, onPlace, onUpdateCompositions, onRemove, onUseHero, onUseCover } = options;
     const item = Array.findFirst(entry.compositions, (candidate) => selected !== null && candidate.id === selected).pipe(Option.orElse(() => Array.head(entry.compositions)));
     const replaceItem = (targetId: Composition['id'], ...values: readonly Composition[]) => onUpdateCompositions(Array.flatMap(entry.compositions, (candidate) => (candidate.id === targetId ? values : [candidate])));
+    const remaining = (removed: ReadonlySet<Composition['id']>) => entry.compositions.filter((candidate) => !removed.has(candidate.id));
     return [
         h.div.class('actions').children(
             h.h3.class('sequence-heading').children('Sequence ', h.span(Labels.format.count(entry.compositions.length, { one: 'composition', other: 'compositions' }))),
@@ -59,20 +65,13 @@ const Compositions = <Msg>(
                 onEmit: { Reordered: ({ items }) => onUpdateCompositions(items), Toggled: () => undefined },
                 view: (list) => {
                     const chosen = new Set(list.selected.map(Struct.get('id')));
-                    const removal = `Remove ${Labels.format.count(chosen.size, { one: 'selected composition', other: 'selected compositions' })}`;
+                    const removal = Labels.confirm(`Remove ${Labels.format.count(chosen.size, { one: 'selected composition', other: 'selected compositions' })}`);
                     return h.div.attr('data-open', choosing ? '' : undefined).children(
                         chosen.size > 0
                             ? list.actions(h.div.class('actions')).children(
-                                  ConfirmDialog(h, {
-                                      key: 'bulk-remove-compositions',
-                                      props: {
-                                          ...Labels.confirmation,
-                                          triggerLabel: removal,
-                                          title: removal,
-                                          confirmLabel: removal,
-                                      },
-                                      onEmit: { Confirmed: () => onUpdateCompositions(entry.compositions.filter((candidate) => !chosen.has(candidate.id))) },
-                                  }),
+                                  Button(h, { onPress: onRemove(removal, remaining(chosen)) })
+                                      .class('button', 'button-ghost')
+                                      .children(removal.title),
                               )
                             : undefined,
                         list.list(h.div.class('editor-sequence')).children(
@@ -159,16 +158,9 @@ const Compositions = <Msg>(
                                               .class('button', 'button-outline')
                                               .children('Unpair'),
                                       ],
-                                ConfirmDialog(h, {
-                                    key: `remove-comp-${current.id}`,
-                                    props: {
-                                        ...Labels.confirmation,
-                                        triggerLabel: 'Remove composition',
-                                        title: 'Remove composition',
-                                        confirmLabel: 'Remove composition',
-                                    },
-                                    onEmit: { Confirmed: () => replaceItem(current.id) },
-                                }),
+                                Button(h, { onPress: onRemove(compositionRemoval, remaining(new Set([current.id]))) })
+                                    .class('button', 'button-ghost')
+                                    .children(compositionRemoval.title),
                             ),
                         );
                 },
