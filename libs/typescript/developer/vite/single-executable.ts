@@ -1,27 +1,21 @@
-import { Buffer } from 'node:buffer';
-import { once } from 'node:events';
 import { findPackageJSON } from 'node:module';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { execPath, platform } from 'node:process';
 import { pathToFileURL } from 'node:url';
-import { Worker } from 'node:worker_threads';
 import { layer } from '@effect/platform-node/NodeServices';
 import { run } from '@rasm/process/run';
-import { Array, Effect, FileSystem, Match, Order, Predicate, Record, Schema, Struct } from 'effect';
+import { Array, Effect, FileSystem, Match, Order, Record, Schema, Stream, Struct } from 'effect';
+import { Zip } from 'effect/encoding';
 import { normalizePath, type Plugin } from 'vite';
-import type { ArchiveRequest } from '#/archive-worker';
-import { BuildError } from '#/errors';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const ASSET_REFERENCE = /\bnew\s+URL\s*\(\s*(?:"(?<path>[^"]+)"|'(?<path>[^']+)'|`(?<path>[^`$]+)`)\s*,\s*import\.meta\.url\s*\)|\bjoin\s*\(\s*import\.meta\.dirname\s*,\s*(?:"(?<path>[^"]+)"|'(?<path>[^']+)'|`(?<path>[^`$]+)`)\s*\)/gu;
-const DISABLE_EXPERIMENTAL = '--disable-warning=ExperimentalWarning';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const PackageManifest = Schema.fromJsonString(Schema.Struct({ name: Schema.NonEmptyString }));
 const Json = Schema.fromJsonString(Schema.Unknown);
-const ArchiveReply = Schema.Tuple([Schema.Uint8Array]);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -67,19 +61,19 @@ const singleExecutable = (entry: string, name: string): Plugin => ({
             [manifest, ...referenced.values()].forEach((file) => {
                 this.addWatchFile(file);
             });
-            const [owner, assets] = yield* Effect.all([fs.readFileString(manifest).pipe(Effect.flatMap(Schema.decodeEffect(PackageManifest))), Effect.forEach(referenced, ([fileName, file]) => Effect.map(fs.readFile(file), (source) => ({ fileName, source, method: 'zstd' as const })), { concurrency: 'unbounded' })], {
-                concurrency: 'unbounded',
-            });
-            const entries = files.map((file) =>
-                Match.value(file).pipe(
-                    Match.discriminatorsExhaustive('type')({
-                        chunk: ({ fileName, code }) => ({ fileName, source: Buffer.from(code), method: 'store' as const }),
-                        asset: ({ fileName, source }) => ({ fileName, source: Predicate.isString(source) ? Buffer.from(source) : source, method: 'zstd' as const }),
-                    }),
+            const owner = yield* fs.readFileString(manifest).pipe(Effect.flatMap(Schema.decodeEffect(PackageManifest)));
+            const entries = [
+                ...files.map((file) =>
+                    Match.value(file).pipe(
+                        Match.discriminatorsExhaustive('type')({
+                            chunk: ({ fileName, code }) => Zip.file(fileName, code, { method: 'Store' }),
+                            asset: ({ fileName, source }) => Zip.file(fileName, source),
+                        }),
+                    ),
                 ),
-            );
-            const worker = yield* Effect.acquireDisposable(Effect.sync(() => new Worker(new URL(import.meta.resolve('#/archive-worker')), { execArgv: [DISABLE_EXPERIMENTAL], workerData: { name, entries: Array.sortWith([...entries, ...assets], Struct.get('fileName'), Order.String) } satisfies ArchiveRequest })));
-            const [archive] = yield* Effect.tryPromise({ try: (signal) => once(worker, 'message', { signal }), catch: BuildError.of({ _tag: 'Failed' }, `${name}.zip`) }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(ArchiveReply)));
+                ...referenced.entries().map(([fileName, file]) => Zip.fileStream(fileName, fs.stream(file))),
+            ];
+            const archive = yield* Stream.fromIterable(Array.sortWith(entries, ({ header }) => header.path, Order.String)).pipe(Stream.pipeThroughChannel(Zip.encode()), Stream.mkUint8Array);
             const sources = {
                 [`${name}.zip`]: archive,
                 'main.mjs': [
@@ -98,19 +92,19 @@ const singleExecutable = (entry: string, name: string): Plugin => ({
                     output: name,
                     useVfs: true,
                     vfsArchive: `${name}.zip`,
-                    execArgv: [DISABLE_EXPERIMENTAL, '--report-compact', '--report-exclude-env', '--report-filename=stderr', '--report-on-fatalerror', '--report-uncaught-exception'],
+                    execArgv: ['--disable-warning=ExperimentalWarning', '--report-compact', '--report-exclude-env', '--report-filename=stderr', '--report-on-fatalerror', '--report-uncaught-exception'],
                     execArgvExtension: 'none',
                 }),
             };
             Record.toEntries(sources).forEach(([fileName, source]) => {
                 this.emitFile({ type: 'asset', fileName, source });
             });
-        }).pipe(Effect.scoped, Effect.provide(layer), Effect.runPromise);
+        }).pipe(Effect.provide(layer), Effect.runPromise);
     },
     writeBundle({ dir }) {
         return Effect.gen(function* () {
             const cwd = yield* Effect.fromNullishOr(dir);
-            yield* run([execPath, DISABLE_EXPERIMENTAL, '--build-sea', 'sea.json'], { cwd });
+            yield* run([execPath, '--build-sea', 'sea.json'], { cwd });
             yield* Effect.when(run(['strip', '-x', name], { cwd }).pipe(Effect.andThen(run(['codesign', '--force', '--sign', '-', name], { cwd }))), Effect.succeed(platform === 'darwin'));
         }).pipe(Effect.provide(layer), Effect.runPromise);
     },

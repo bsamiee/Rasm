@@ -5,7 +5,6 @@ import { Digest } from 'effect/crypto';
 import { build, normalizePath, type UserConfig, type UserConfigFnPromise } from 'vite';
 import { checks } from '#/checks';
 import { emitFiles } from '#/emit-files';
-import { BuildError } from '#/errors';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -70,21 +69,19 @@ const chrome = (directory: string): UserConfigFnPromise =>
                             filter: { id: /^\0.*\?injection$/u },
                             handler(id) {
                                 const entry = id.slice(1).replace(INJECTION.query, '');
-                                return Effect.tryPromise({
-                                    try: () =>
-                                        build({
-                                            configFile: false,
-                                            root: this.environment.config.root,
-                                            logLevel: 'warn',
-                                            plugins: [checks()],
-                                            build: { write: false, target: this.environment.config.build.target, sourcemap: false, assetsInlineLimit: () => true, lib: { entry, formats: ['iife'], name: INJECTION.global }, rolldownOptions: { output: { codeSplitting: false, exports: 'named' } } },
-                                        }),
-                                    catch: BuildError.of({ _tag: 'Failed' }, entry),
-                                }).pipe(
+                                return Effect.promise(() =>
+                                    build({
+                                        configFile: false,
+                                        root: this.environment.config.root,
+                                        logLevel: 'warn',
+                                        plugins: [checks()],
+                                        build: { write: false, target: this.environment.config.build.target, sourcemap: false, assetsInlineLimit: () => true, lib: { entry, formats: ['iife'], name: INJECTION.global }, rolldownOptions: { output: { codeSplitting: false, exports: 'named' } } },
+                                    }),
+                                ).pipe(
                                     Effect.flatMap((built) => Effect.fromOption(Array.findFirst(Array.ensure(built), (result) => 'output' in result))),
                                     Effect.filterOrFail(
                                         ({ output }) => output.length === 1,
-                                        ({ output }) => BuildError.of({ _tag: 'Unsupported', value: `outputs ${output.map(Struct.get('fileName')).join(', ')}` }, entry)(),
+                                        ({ output }) => this.error(`injection ${entry} built ${output.map(Struct.get('fileName')).join(', ')}, where it takes one output`),
                                     ),
                                     Effect.map(({ output }) => output[0]),
                                     Effect.tap(({ moduleIds }) =>
@@ -119,10 +116,7 @@ const chrome = (directory: string): UserConfigFnPromise =>
                                     Effect.gen({ self: this }, function* () {
                                         this.addWatchFile(join(root, 'package.json'));
                                         this.addWatchFile(join(root, 'icons'));
-                                        const [{ Frame }, { Icon }, { Renderer }, { Theme }] = yield* Effect.tryPromise({
-                                            try: () => Promise.all([import('@rasm/iconography/frame'), import('@rasm/iconography/icon'), import('@rasm/iconography/node/renderer'), import('@rasm/iconography/theme')]),
-                                            catch: BuildError.of({ _tag: 'Failed' }, '@rasm/iconography'),
-                                        });
+                                        const [{ Frame }, { Icon }, { Renderer }, { Theme }] = yield* Effect.promise(() => Promise.all([import('@rasm/iconography/frame'), import('@rasm/iconography/icon'), import('@rasm/iconography/node/renderer'), import('@rasm/iconography/theme')]));
                                         const [icon, { config }] = yield* Effect.all([Icon.fromDirectory(join(root, 'icons'), 'mark'), fs.readFileString(join(root, 'package.json')).pipe(Effect.flatMap(Schema.decodeEffect(PackageBrand)))], { concurrency: 'unbounded' });
                                         return { Frame, icon, theme: yield* Schema.decodeEffect(Theme)({ color: config.brand }), renderer: yield* Effect.provide(Renderer, Renderer.layer) };
                                     }),

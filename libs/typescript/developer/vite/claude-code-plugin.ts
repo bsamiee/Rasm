@@ -2,11 +2,10 @@ import { Buffer } from 'node:buffer';
 import { basename, dirname, join, posix, resolve } from 'node:path';
 import { layer, type NodeServices } from '@effect/platform-node/NodeServices';
 import { run } from '@rasm/process/run';
-import { Array, ByteSize, Effect, FileSystem, Path, Predicate, Record, Schema, Struct } from 'effect';
+import { Array, ByteSize, Effect, FileSystem, Option, Path, Predicate, Record, Schema, Struct } from 'effect';
 import { normalizePath, type UserConfig, type UserConfigFnPromise } from 'vite';
 import { checks } from '#/checks';
 import { emitFiles } from '#/emit-files';
-import { BuildError } from '#/errors';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -86,20 +85,25 @@ const claudeCodePlugin = (directory: string): UserConfigFnPromise =>
                                     .filter(Predicate.isString),
                             );
                             return Effect.forEach(wasm, (file) => emitFiles(this, { root: dirname(file), include: [basename(file)], dest: HOOKS }), { concurrency: 'unbounded' }).pipe(
-                                Effect.map((emitted) => [...chunks.map(({ fileName, code }) => ({ fileName, size: ByteSize.bytes(Buffer.byteLength(code)), limit: LIMITS.module })), ...emitted.flat().map(({ fileName, source }) => ({ fileName, size: ByteSize.bytes(source.byteLength), limit: LIMITS.wasm }))]),
-                                Effect.flatMap(Effect.forEach(({ fileName, size, limit }) => Effect.when(BuildError.of({ _tag: 'Oversized', limit: ByteSize.format(limit) }, fileName)(), Effect.succeed(ByteSize.isGreaterThan(size, limit))), { discard: true })),
+                                Effect.map((emitted) =>
+                                    [...chunks.map(({ fileName, code }) => ({ fileName, size: ByteSize.bytes(Buffer.byteLength(code)), limit: LIMITS.module })), ...emitted.flat().map(({ fileName, source }) => ({ fileName, size: ByteSize.bytes(source.byteLength), limit: LIMITS.wasm }))]
+                                        .filter(({ size, limit }) => ByteSize.isGreaterThan(size, limit))
+                                        .map(({ fileName, size, limit }) => `${fileName} is ${ByteSize.format(size)}, over the ${ByteSize.format(limit)} limit`),
+                                ),
+                                Effect.flatMap((oversized) => Effect.sync(() => this.error(oversized.join('; '))).pipe(Effect.when(Effect.succeed(Array.isReadonlyArrayNonEmpty(oversized))))),
+                                Effect.asVoid,
                                 Effect.runPromiseWith(context),
                             );
                         },
                         writeBundle({ dir }, bundle) {
-                            return Effect.gen(function* () {
+                            return Effect.gen({ self: this }, function* () {
                                 const outDir = yield* Effect.fromNullishOr(dir);
                                 const [hooks, plugin] = yield* Effect.all([fs.readFileString(hooksPath).pipe(Effect.flatMap(Schema.decodeEffect(HooksManifest))), fs.readFileString(join(root, MANIFESTS.plugin))], { concurrency: 'unbounded' });
                                 const { types } = yield* Schema.decodeEffect(PluginManifest)(plugin);
                                 const manifests = {
                                     [MANIFESTS.hooks]: yield* Schema.encodeEffect(HooksManifest)({ ...hooks, modules: Array.map(hooks.modules, (module) => `./${stem(module)}.js`) }),
                                     [MANIFESTS.plugin]: plugin,
-                                    ...(types !== undefined && { [posix.normalize(types)]: yield* Effect.fromOption(path.resolveWithin(root, types), BuildError.of({ _tag: 'Unsupported', value: 'path outside the plugin root' }, types)).pipe(Effect.flatMap(fs.readFileString)) }),
+                                    ...(types !== undefined && { [posix.normalize(types)]: yield* fs.readFileString(Option.getOrElse(path.resolveWithin(root, types), () => this.error(`types ${types} resolves outside the plugin root ${root}`))) }),
                                 };
                                 yield* Effect.forEach(
                                     Record.toEntries(manifests),

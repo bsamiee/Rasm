@@ -1,7 +1,6 @@
 import { dirname, relative, resolve } from 'node:path';
 import { Array, Function, Match, Option, Predicate, Record } from 'effect';
 import { normalizePath, type Plugin, searchForWorkspaceRoot } from 'vite';
-import { BuildError } from '#/errors';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -44,7 +43,7 @@ const checks = (): Plugin => ({
     config: () => ({ build: { rolldownOptions: { checks: { circularDependency: true }, experimental: { lazyBarrel: true, importAttributes: true } } } }),
     outputOptions(options) {
         return Match.value(options.sourcemap).pipe(
-            Match.when('hidden', () => this.error(BuildError.of({ _tag: 'Unsupported', value: 'sourcemap hidden' }, this.environment.name)())),
+            Match.when('hidden', () => this.error(`unsupported sourcemap hidden in the ${this.environment.name} environment`)),
             Match.when(Predicate.isTruthy, () => ({
                 ...options,
                 sourcemapExcludeSources: options.sourcemapExcludeSources ?? true,
