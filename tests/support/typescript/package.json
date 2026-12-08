@@ -13,8 +13,11 @@
         "./axe": "./axe.ts",
         "./containers": "./containers.ts",
         "./errors": "./errors.ts",
+        "./extension": "./extension.ts",
         "./html-validate": "./html-validate.ts",
+        "./media": "./media.ts",
         "./nx": "./nx.ts",
+        "./output-path": "./output-path.ts",
         "./path": "./path.ts",
         "./playwright": "./playwright.ts",
         "./server": "./server.ts",
@@ -22,7 +25,6 @@
         "./package.json": "./package.json"
     },
     "dependencies": {
-        "@axe-core/playwright": "catalog:",
         "@effect/platform-node": "catalog:",
         "@fontsource-variable/google-sans-flex": "catalog:",
         "@typescript/native": "catalog:",

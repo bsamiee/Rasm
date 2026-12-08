@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page, type Route } from '@playwright/test';
-import { type Extension, loaded } from '@rasm/testing/playwright';
+import { Extension } from '@rasm/testing/extension';
 import { Effect, Exit, Scope } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -40,7 +40,7 @@ const isolate = ({ page, extension }: { readonly page: Page; readonly extension:
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = loaded.extend<{
+const it = Extension.test.extend<{
     readonly open: (path: string, body: string, headers?: Record<string, string>) => Promise<void>;
     readonly copied: () => Promise<string>;
     readonly toast: Locator;

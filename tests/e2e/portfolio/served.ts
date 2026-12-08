@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { layerNodeHttpOptions } from '@effect/platform-node/NodeHttpClient';
 import { layer } from '@effect/platform-node/NodeServices';
 import { ObjectStorage } from '@rasm/object-storage/storage';
-import { routed } from '@rasm/testing/playwright';
+import { outputPath } from '@rasm/testing/output-path';
 import { WebApp } from '@rasm/web-hosting/app';
 import { Identity } from '@rasm/web-hosting/auth/identity';
 import { Cause, Effect, FileSystem, Function, Layer, Schedule, Schema } from 'effect';
@@ -55,7 +55,7 @@ const published = Effect.fnUntraced(function* (origin: string, { files, portfoli
 
 const served = Effect.gen(function* () {
     const product = '@rasm/portfolio';
-    const [fs, client, bundle] = yield* Effect.all([FileSystem.FileSystem, HttpClient.HttpClient, Effect.fromOption(routed('@rasm/nx-vite', product), () => new Cause.UnknownError(product, `nx.json states no Vite outputPath to run ${product} from`))]);
+    const [fs, client, bundle] = yield* Effect.all([FileSystem.FileSystem, HttpClient.HttpClient, Effect.fromOption(outputPath('@rasm/nx-vite', product), () => new Cause.UnknownError(product, `nx.json states no Vite outputPath to run ${product} from`))]);
     const state = yield* fs.makeTempDirectoryScoped({ prefix: 'portfolio-' });
     const emulated: ConstructorParameters<typeof Miniflare>[0] = {
         host: '127.0.0.1',

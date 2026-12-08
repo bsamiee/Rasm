@@ -1,5 +1,5 @@
 import { assert, it } from '@effect/vitest';
-import { HtmlValidation } from '@rasm/testing/html-validate';
+import { assertValidHtml } from '@rasm/testing/html-validate';
 import { Renderer } from '@rasm/web-hosting/html/renderer';
 import { Security } from '@rasm/web-hosting/http/security';
 import { Array, Effect, Option, pipe, Record, Schema, String } from 'effect';
@@ -57,7 +57,7 @@ it.effect(
     Effect.fnUntraced(function* () {
         const { headers, html } = yield* renderPage({ title: '</script><script>alert(1)</script>', sheet: 'Sheet A-101' });
         const head = html.slice(html.indexOf('<head>'), html.indexOf('</head>'));
-        yield* HtmlValidation.assertValid(html);
+        yield* assertValidHtml(html);
         assert.deepStrictEqual(
             {
                 type: headers.get('content-type'),

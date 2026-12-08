@@ -48,7 +48,7 @@ describe('Site browser accessibility and interactions', () => {
             Effect.gen(function* () {
                 for (const item of [SiteCases.visitor, SiteCases.signedIn, SiteCases.empty, SiteCases.storedBlanks]) {
                     const container = yield* mountCase(item);
-                    yield* Accessibility.assertAccessible(container);
+                    yield* Accessibility.assert(container);
                     container.remove();
                 }
             }),

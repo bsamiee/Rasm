@@ -1,5 +1,4 @@
 import { type Page, test } from '@playwright/test';
-import { resource } from '@rasm/testing/playwright';
 import { Effect } from 'effect';
 import { content } from '#/rendering';
 import { OWNER, type Published, platform, published, served } from '#/served';
@@ -7,7 +6,15 @@ import { OWNER, type Published, platform, published, served } from '#/served';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const site = test.extend<{ readonly owner: Page }, { readonly site: { readonly origin: string; readonly publish: (shown: Published) => Promise<void>; readonly reset: () => Promise<void> } }>({
-    site: [resource(Effect.map(Effect.provide(served, platform), ({ origin, reset }) => ({ origin, publish: (shown: Published) => published(origin, shown).pipe(Effect.provide(platform), Effect.runPromise), reset: () => Effect.runPromise(reset) }))), { scope: 'worker' }],
+    site: [
+        ({}, use) =>
+            Effect.provide(served, platform).pipe(
+                Effect.flatMap(({ origin, reset }) => Effect.promise(() => use({ origin, publish: (shown: Published) => published(origin, shown).pipe(Effect.provide(platform), Effect.runPromise), reset: () => Effect.runPromise(reset) }))),
+                Effect.scoped,
+                Effect.runPromise,
+            ),
+        { scope: 'worker' },
+    ],
     baseURL: ({ site: { origin } }, use) => use(origin),
     owner: ({ browser, baseURL }, use) =>
         Effect.acquireDisposable(Effect.promise(() => browser.newContext({ extraHTTPHeaders: OWNER, ...(baseURL !== undefined && { baseURL }) }))).pipe(

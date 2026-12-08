@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@effect/vitest';
-import { HtmlValidation } from '@rasm/testing/html-validate';
+import { assertValidHtml } from '@rasm/testing/html-validate';
 import { Effect, Option, Schema } from 'effect';
 import { AtomRegistry } from 'effect/reactivity';
 import { HtmlServer } from 'effect/ui/html';
@@ -39,7 +39,7 @@ describe('Site SSR and state transitions', () => {
 
                 expect(failures).toStrictEqual([]);
 
-                yield* HtmlValidation.assertValid(documentHtml);
+                yield* assertValidHtml(documentHtml);
             }
         }),
     );

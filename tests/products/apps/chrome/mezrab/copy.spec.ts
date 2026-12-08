@@ -1,7 +1,7 @@
 import process from 'node:process';
 import { type BrowserContext, expect, type Page } from '@playwright/test';
 import messages from '@rasm/mezrab/_locales/en/messages.json' with { type: 'json' };
-import type { Extension } from '@rasm/testing/playwright';
+import type { Extension } from '@rasm/testing/extension';
 import { it } from '#/fixtures';
 
 // --- [TYPES] ---------------------------------------------------------------------------

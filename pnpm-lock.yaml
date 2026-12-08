@@ -3101,6 +3101,9 @@ importers:
 
   tests/e2e/portfolio:
     devDependencies:
+      '@axe-core/playwright':
+        specifier: 'catalog:'
+        version: 4.14.2-ff3a772.0.sha-ff3a772(playwright-core@1.66.0-alpha-2026-12-06)
       '@effect/platform-node':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1(patch_hash=a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2))(redis@6.3.1(@opentelemetry/api@1.10.0))
@@ -4493,9 +4496,6 @@ importers:
 
   tests/support/typescript:
     dependencies:
-      '@axe-core/playwright':
-        specifier: 'catalog:'
-        version: 4.14.2-ff3a772.0.sha-ff3a772(playwright-core@1.66.0-alpha-2026-12-06)
       '@effect/platform-node':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1(patch_hash=a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2))(redis@6.3.1(@opentelemetry/api@1.10.0))

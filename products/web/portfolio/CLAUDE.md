@@ -131,7 +131,7 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 - `siteAssets` (`@rasm/web-hosting/vite/site-assets`) reads `icons/mark.svg` and `site/theme.css` to emit ICO, touch icon, SVG, and theme meta
 - `server/documents.ts` serves production CSP merging storage origin into `connect-src` for allowed sessions via `Security.csp.merge`
 - `Renderer.render` sets `script-src` nonces; `style-src-elem` nonces apply only when `styleNonce: true` (`documents.ts` uses `'unsafe-inline'`)
-- Suites verify SSR (`HtmlValidation`) and WCAG 2.2 AA accessibility (`Accessibility`)
+- Suites verify SSR (`assertValidHtml`) and WCAG 2.2 AA accessibility (`Accessibility`)
 - UI suites use `TestHost` and `Locator` (`effect/ui/testing`) with `HtmlPlay`, `HtmlLocator`, and `BrowserCase` (`effect/ui/html/testing`)
 
 [IDENTITY]: Handlers read signed-in users via `Identity` (`@rasm/web-hosting/auth/identity`), and views read `Session` (`@rasm/web-hosting/auth/session`):

@@ -1,5 +1,6 @@
 import { type BrowserContext, expect, type Frame, type Page } from '@playwright/test';
-import { type Extension, hosted, media } from '@rasm/testing/playwright';
+import type { Extension } from '@rasm/testing/extension';
+import { media } from '@rasm/testing/media';
 import varaq from '@rasm/varaq/package.json' with { type: 'json' };
 import { Array, Effect } from 'effect';
 
@@ -84,7 +85,7 @@ const MOVING = "browser.dom.openOrClosedShadowRoot(document.querySelector('varaq
 const address = ({ host }: (typeof SITES)[number]) => `https://${host}.example/`;
 
 const markup = ({ title, color, css, body }: (typeof SITES)[number]) =>
-    `<!doctype html><html lang="en"><meta charset="utf-8"><title>${title}</title><link rel="icon" href="data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="${color}"/><circle cx="16" cy="16" r="7" fill="white"/></svg>`)}"><link rel="stylesheet" href="${hosted(import.meta.resolve('@fontsource-variable/inter'))}"><style>:root { color-scheme: light; font: 17px / 1.6 'Inter Variable' } body { margin: 0; min-height: 100vh } ${css}</style>${body}`;
+    `<!doctype html><html lang="en"><meta charset="utf-8"><title>${title}</title><link rel="icon" href="data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="${color}"/><circle cx="16" cy="16" r="7" fill="white"/></svg>`)}"><link rel="stylesheet" href="${media.hosted(import.meta.resolve('@fontsource-variable/inter'))}"><style>:root { color-scheme: light; font: 17px / 1.6 'Inter Variable' } body { margin: 0; min-height: 100vh } ${css}</style>${body}`;
 
 const serve = (context: BrowserContext, site: (typeof SITES)[number]) => Effect.promise(() => context.route(address(site), (route) => route.fulfill({ contentType: 'text/html', body: markup(site) })));
 

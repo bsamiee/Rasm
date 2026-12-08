@@ -11,6 +11,7 @@
         "./served": "./served.ts"
     },
     "devDependencies": {
+        "@axe-core/playwright": "catalog:",
         "@effect/platform-node": "catalog:",
         "@playwright/test": "catalog:",
         "@rasm/object-storage": "workspace:*",

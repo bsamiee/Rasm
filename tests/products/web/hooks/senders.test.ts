@@ -7,7 +7,7 @@ import { layer as services } from '@effect/platform-node/NodeServices';
 import { PgClient } from '@effect/sql-pg';
 import { assert, layer } from '@effect/vitest';
 import { containers } from '@rasm/testing/containers';
-import { routed } from '@rasm/testing/playwright';
+import { outputPath } from '@rasm/testing/output-path';
 import { WebApp } from '@rasm/web-hosting/app';
 import { PostgreSqlContainer } from '@testcontainers/postgresql';
 import { Cause, DateTime, Effect, Layer, Redacted, Schedule, Schema } from 'effect';
@@ -40,7 +40,7 @@ const added = Effect.fnUntraced(function* <A, E, R>(post: Effect.Effect<A, E, R>
 
 const receiver = Layer.unwrap(
     Effect.gen(function* () {
-        const bundle = yield* Effect.fromOption(routed('@rasm/nx-vite', '@rasm/hooks'), () => new Cause.UnknownError('@rasm/hooks', 'nx.json states no Vite outputPath to run @rasm/hooks from'));
+        const bundle = yield* Effect.fromOption(outputPath('@rasm/nx-vite', '@rasm/hooks'), () => new Cause.UnknownError('@rasm/hooks', 'nx.json states no Vite outputPath to run @rasm/hooks from'));
         const [database, port] = yield* Effect.all([
             Effect.acquireDisposable(Effect.promise(() => new PostgreSqlContainer(containers.postgres).start())),
             Effect.sync(() => {
