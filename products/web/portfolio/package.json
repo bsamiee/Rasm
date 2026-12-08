@@ -43,7 +43,6 @@
         "@types/validator": "catalog:",
         "@vitest/browser-playwright": "catalog:",
         "cf": "catalog:",
-        "lightningcss": "catalog:",
         "mime-types": "catalog:",
         "miniflare": "catalog:",
         "vite": "catalog:",
