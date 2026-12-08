@@ -1,3 +1,5 @@
+import { Color } from '@rasm/color/color';
+import { Raster } from '@rasm/color/raster';
 import { Box } from '@rasm/vector/box';
 import { Transform } from '@rasm/vector/transform';
 import { Array, Context, Effect, Layer, Match, Option, Path, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
@@ -9,7 +11,6 @@ import { Icns } from '#/containers/icns';
 import { Ico } from '#/containers/ico';
 import { IconographyError } from '#/errors';
 import { Frame } from '#/rendition/frame';
-import { Raster } from '#/rendition/raster';
 import { Theme } from '#/rendition/theme';
 import type { Icon } from '#/source/icon';
 import { Master } from '#/source/master';
@@ -124,10 +125,10 @@ const make = Effect.fnUntraced(function* (config: { readonly fonts?: Fonts } = {
             return minified ? yield* Effect.try({ try: () => optimize(vector, { multipass: true, plugins: [{ name: 'preset-default', params: { overrides: { inlineStyles: false } } }, 'removeScripts'] }).data, catch: IconographyError.of({ _tag: 'Optimize' }, subject) }) : vector;
         }, Effect.scoped),
         png,
-        pixels: Effect.fn('Renderer.pixels')(function* (icon: Icon, { order, ...options }: RenderOptions & { readonly order?: typeof Raster.Encoded.order } = {}) {
-            const decoded = yield* Option.fromUndefinedOr(order).pipe(Option.map(Schema.decodeEffect(Raster.fields.order)), Effect.transposeOption);
+        pixels: Effect.fn('Renderer.pixels')(function* (icon: Icon, { order, ...options }: RenderOptions & { readonly order?: typeof Raster.Channels.cases.Straight.Encoded.order } = {}) {
+            const decoded = yield* Option.fromUndefinedOr(order).pipe(Option.map(Schema.decodeEffect(Raster.Channels.cases.Straight.fields.order)), Effect.transposeOption);
             const { width, height, data } = yield* rasterize(icon, options, (tree, signal) => renderRawAsync(tree, { signal }));
-            const raster = Raster.fromImageData({ width, height, data: bytesOf(data) });
+            const raster = Raster.make({ width, height, space: Color.gamuts.sRGB.space, channels: Raster.Channels.cases.Straight.make({ order: ['r', 'g', 'b', 'a'] }), data: bytesOf(data) });
             return Option.match(decoded, { onNone: () => raster, onSome: (reordered) => raster.reorder(reordered) });
         }),
         ico: Effect.fn('Renderer.ico')(function* (icon: Icon, { sizes, frame = (size) => Frame.square(icon.select(size), size), ...options }: Omit<RenderOptions, 'frame'> & { readonly sizes: Array.NonEmptyReadonlyArray<number>; readonly frame?: (size: number) => Frame }) {

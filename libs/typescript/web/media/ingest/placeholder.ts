@@ -1,27 +1,18 @@
 import { Color } from '@rasm/color/color';
-import { Array, Record, Result } from 'effect';
+import { Raster } from '@rasm/color/raster';
+import { Result } from 'effect';
 import { rgbaToThumbHash } from 'thumbhash';
 import { MediaError } from '#/errors';
 import { Placeholder } from '#/placeholder';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const encodePlaceholder = ({ width, height, data, colorSpace }: ImageData): Result.Result<Placeholder, MediaError> =>
+const encodePlaceholder = (image: ImageData): Result.Result<Placeholder, MediaError> =>
     Result.gen(function* () {
-        const { space } = yield* Result.fromOption(
-            Array.findFirst(Record.values(Color.gamuts), (gamut) => gamut.space.cssId === colorSpace),
-            MediaError.of({ _tag: 'Unsupported' }, colorSpace),
-        );
-        const maximum = 2 ** (8 * data.BYTES_PER_ELEMENT) - 1;
-        const rgba =
-            space === Color.gamuts.sRGB.space
-                ? data
-                : Array.chunksOf(data, 4).flatMap(([red, green = 0, blue = 0, alpha = 0]) => [
-                      ...Color.of(space, [red / maximum, green / maximum, blue / maximum])
-                          .toGamut({ space: Color.gamuts.sRGB.space })
-                          .coords.map((channel) => (channel ?? 0) * maximum),
-                      alpha,
-                  ]);
+        const raster = yield* Result.mapError(Raster.fromImageData(image), (cause) => MediaError.of({ _tag: 'Unsupported' }, cause.subject)(cause));
+        const { width, height, data } = raster.to(Color.gamuts.sRGB.space);
+        const ratio = Raster.scale(Uint8ClampedArray.of()) / Raster.scale(data);
+        const rgba = Uint8ClampedArray.from(data, (sample) => sample * ratio);
         return Placeholder.make({ hash: yield* Result.try({ try: () => rgbaToThumbHash(width, height, rgba), catch: MediaError.of({ _tag: 'Unsupported' }, Placeholder.identifier) }) });
     });
 

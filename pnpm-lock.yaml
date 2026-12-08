@@ -4196,6 +4196,9 @@ importers:
       '@playwright/test':
         specifier: 'catalog:'
         version: 1.66.0-alpha-2026-12-06
+      '@rasm/color':
+        specifier: workspace:*
+        version: link:../../../../../libs/typescript/graphics/color
       '@rasm/mezrab':
         specifier: workspace:*
         version: link:../../../../../products/apps/chrome/mezrab

@@ -1,6 +1,7 @@
 import { expect } from '@playwright/test';
+import { Color } from '@rasm/color/color';
 import messages from '@rasm/mezrab/_locales/en/messages.json' with { type: 'json' };
-import { Array, Function, Order } from 'effect';
+import { Array, Effect, Function, Order } from 'effect';
 import { it } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -20,23 +21,13 @@ const hexes = (element: Element, { pseudo, properties }: { readonly pseudo: stri
         return `#${Uint8Array.from(context?.getImageData(0, 0, 1, 1).data ?? []).toHex()}`;
     });
 
-const channels = (hex: string) =>
-    Uint8Array.fromHex(hex.slice(1))
-        .values()
-        .map((level) => level / 255)
-        .toArray();
-
-const luminance = (levels: readonly number[]) => {
-    const [red = Number.NaN, green = Number.NaN, blue = Number.NaN] = levels.map((level) => (level <= 0.04045 ? level / 12.92 : ((level + 0.055) / 1.055) ** 2.4));
-    return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
-};
-
-const contrast = (top: string, fill: string) => {
-    const [ground, [red = Number.NaN, green = Number.NaN, blue = Number.NaN, alpha = Number.NaN]] = [channels(fill), channels(top)];
-    const seen = [red, green, blue].map((level, index) => level * alpha + (ground[index] ?? Number.NaN) * (1 - alpha));
-    const [light = Number.NaN, dark = Number.NaN] = [luminance(seen), luminance(ground)].toSorted(Order.flip(Order.Number));
-    return (light + 0.05) / (dark + 0.05);
-};
+const contrast = (top: string, fill: string) =>
+    Effect.runSync(
+        Effect.gen(function* () {
+            const ink = yield* Effect.fromResult(Color.parse(top));
+            return ink.contrast(yield* Effect.fromResult(Color.parse(fill)));
+        }),
+    );
 
 const onScreen = (element: Element) => [element.getBoundingClientRect().height, element.getBoundingClientRect().width].map((length) => Math.round(length * devicePixelRatio));
 
@@ -151,8 +142,8 @@ SCHEMES.forEach((scheme) =>
         const [ring = ''] = await button.evaluate(hexes, RING);
         expect(await button.evaluate((element) => getComputedStyle(element, '::before').outlineStyle)).not.toBe('none');
         expect(fill, 'an opaque fill').toMatch(/^#[\da-f]{6}ff$/u);
-        expect(contrast(text, fill), `text ${text} on fill ${fill}`).toBeGreaterThanOrEqual(4.5);
-        expect(contrast(ring, fill), `ring ${ring} on fill ${fill}`).toBeGreaterThanOrEqual(3);
+        expect(contrast(text, fill), `text ${text} on fill ${fill}`).toBeGreaterThanOrEqual(Color.levels.text.WCAG21);
+        expect(contrast(ring, fill), `ring ${ring} on fill ${fill}`).toBeGreaterThanOrEqual(Color.levels.ui.WCAG21);
     }),
 );
 

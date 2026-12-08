@@ -4,6 +4,7 @@ import { Color } from '@rasm/color/color';
 import { IccProfile } from '@rasm/color/icc/profile';
 import { IccTransform } from '@rasm/color/icc/transform';
 import { Palette } from '@rasm/color/palette';
+import { Raster } from '@rasm/color/raster';
 import { ColorScheme } from '@rasm/color/scheme';
 import conformance from 'color-space/conformance.json' with { type: 'json' };
 import { spaces } from 'colorjs.io/fn';
@@ -288,13 +289,16 @@ describe('@rasm/color', () => {
             assert.closeTo(converted[1] ?? Number.NaN, 0, 0.01, 'ICC P3->sRGB G');
             assert.closeTo(converted[2] ?? Number.NaN, 0, 0.01, 'ICC P3->sRGB B');
 
-            const rgbaInput = new Uint8Array([234, 51, 35, 180]);
-            const rgbaOutput = yield* Effect.fromResult(p3ToSrgb.convertBuffer(rgbaInput, IccTransform.Alpha.Straight()));
-            assert.strictEqual(rgbaOutput.length, 4);
-            assert.isAtLeast(rgbaOutput[0] ?? 0, 250);
-            assert.isAtMost(rgbaOutput[1] ?? 255, 8);
-            assert.isAtMost(rgbaOutput[2] ?? 255, 8);
-            assert.strictEqual(rgbaOutput[3], 180);
+            const rgbaInput = Raster.make({ width: 1, height: 1, space: spaces.P3, channels: Raster.Channels.cases.Straight.make({ order: ['r', 'g', 'b', 'a'] }), data: new Uint8Array([234, 51, 35, 180]) });
+            const rgbaOutput = yield* Effect.fromResult(p3ToSrgb.convertBuffer(rgbaInput));
+            assert.instanceOf(rgbaOutput, Raster);
+            assert.strictEqual(rgbaOutput.space, spaces.sRGB);
+            assert.deepStrictEqual(rgbaOutput.channels, rgbaInput.channels);
+            assert.strictEqual(rgbaOutput.data.length, 4);
+            assert.isAtLeast(rgbaOutput.data[0] ?? 0, 250);
+            assert.isAtMost(rgbaOutput.data[1] ?? 255, 8);
+            assert.isAtMost(rgbaOutput.data[2] ?? 255, 8);
+            assert.strictEqual(rgbaOutput.data[3], 180);
 
             const proofTransform = yield* Effect.fromResult(IccTransform.create([decoded, srgb, decoded], { intent: 'relative', proofingIntent: 'relative', BPC: true }));
             const proofedP3Red = yield* Effect.fromResult(proofTransform.convertColor([1, 0, 0]));

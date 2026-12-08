@@ -10,6 +10,7 @@
         "@fontsource-variable/inter": "catalog:",
         "@fontsource-variable/source-serif-4": "catalog:",
         "@playwright/test": "catalog:",
+        "@rasm/color": "workspace:*",
         "@rasm/mezrab": "workspace:*",
         "@rasm/testing": "workspace:*",
         "@types/chrome": "catalog:",

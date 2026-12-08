@@ -27,10 +27,11 @@ import {
     transformEncoder,
 } from '@solana/codecs';
 import { deltaEOK } from '@texel/color';
-import { type ColorSpace, type RGBColorSpace, spaces } from 'colorjs.io/fn';
+import { type ColorSpace, spaces, to } from 'colorjs.io/fn';
 import { Array, Bytes, Effect, Formatter, Match, Number, Option, Order, Predicate, Record, Result, Schema, SchemaGetter, String, Struct, pipe } from 'effect';
 import { Color } from '#/color';
 import { ColorError } from '#/errors';
+import type { Raster } from '#/raster';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -129,25 +130,11 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
             }).map((rotation) => Swatch.make({ name: DEGREES.format(rotation), value: { _tag: 'Color', color: seed.withOklch({ hue: (hue) => hue + rotation }).to(seed.space) } })),
         });
 
-    static readonly fromPixels = (pixels: Uint8Array | Uint8ClampedArray | Uint16Array, { channels, count, space = spaces.sRGB }: { readonly channels: 3 | 4; readonly count: number; readonly space?: RGBColorSpace }) =>
+    static readonly fromPixels = (raster: Raster, { count }: { readonly count: number }) =>
         Result.gen(function* () {
-            yield* Result.liftPredicate(
-                pixels.length % channels,
-                (partial) => partial === 0,
-                () => ColorError.of({ _tag: 'Codec' }, 'pixels')(),
-            );
-            const levels = 2 ** (8 * pixels.BYTES_PER_ELEMENT);
-            const maximum = levels - 1;
-            const points = pixels
-                .keys()
-                .reduce((held, index) => {
-                    const key = ((pixels[index] ?? 0) * levels + (pixels[index + 1] ?? 0)) * levels + (pixels[index + 2] ?? 0);
-                    return index % channels === 0 ? held.set(key, (held.get(key) ?? 0) + (channels === 4 ? (pixels[index + 3] ?? 0) / maximum : 1)) : held;
-                }, new Map<number, number>())
-                .entries()
-                .filter(([, weight]) => weight > 0)
-                .map(([key, weight]) => ({ weight, lab: space.to(spaces.OKLab, [Math.floor(key / levels ** 2) / maximum, (Math.floor(key / levels) % levels) / maximum, (key % levels) / maximum]).map((coord) => coord ?? 0) }))
-                .toArray();
+            const points = Record.values(Array.groupBy(raster.toPlain(), ({ coords }) => coords.join(',')))
+                .map((group) => ({ weight: Number.sumAll(group.map(({ alpha }) => alpha ?? 1)), lab: to(Array.headNonEmpty(group), spaces.OKLab).coords.map((coord) => coord ?? 0) }))
+                .filter(({ weight }) => weight > 0);
             const present = yield* Array.match(points, { onEmpty: () => Result.fail(ColorError.of({ _tag: 'Range', expected: 1, received: 0 }, 'pixels')()), onNonEmpty: Result.succeed });
             const heaviest = Array.max(
                 present,
