@@ -31,7 +31,7 @@ const TextPath = {
                             pen: start + pen.x,
                             advance: xAdvance,
                             offset: Point.of(xOffset, yOffset),
-                            scale: Point.of(run.shaped.size * scale, run.shaped.size),
+                            scale: Point.scale(scale, run.shaped.size),
                             character: graphemes.find((grapheme) => grapheme.contains(cluster)) ?? run.shaped.span,
                         }));
                     },

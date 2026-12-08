@@ -31,7 +31,7 @@ class Caret extends Data.Class<{ readonly positions: Array.NonEmptyReadonlyArray
                                             ? Array.findFirst(cell, (glyph) =>
                                                   Option.liftPredicate(
                                                       Array.sortWith(
-                                                          face.layout.ligatureCarets(font, glyph.glyph).map((caret) => glyph.pen.x + glyph.xOffset + caret * shaped.size * glyph.scale),
+                                                          face.layout.ligatureCarets(font, glyph.glyph).map((caret) => glyph.pen.x + glyph.xOffset + caret * shaped.size * glyph.scale.x),
                                                           (caret) => Math.abs(caret - first),
                                                           Order.Number,
                                                       ),

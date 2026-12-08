@@ -1,5 +1,5 @@
 import { Array, Function, Number, Option, Record, Schema, SchemaGetter, Struct } from 'effect';
-import { Direction, type Face, Feature, type FeatureNameIds, type Font } from 'harfbuzzjs';
+import { Direction, type Face, Feature, type FeatureNameIds, type Font, otTagsFromScriptAndLanguage } from 'harfbuzzjs';
 import type { Names } from '#/font/names';
 import type { Tables } from '#/font/tables';
 import type { ShapedText } from '#/shaping/shaped-text';
@@ -117,6 +117,15 @@ class Layout extends Schema.Class<Layout, { readonly brand: unique symbol }>('La
     }
     covers(tag: string, glyph: number) {
         return this.substitutions.get(tag)?.coverage.has(glyph) ?? false;
+    }
+    supports(tag: string, script: string) {
+        return Array.match(
+            this.languageSystems.filter((system) => system.table === 'GSUB' && Option.isNone(system.language)),
+            {
+                onEmpty: () => this.features.some((feature) => feature.tag === tag),
+                onNonEmpty: (systems) => Array.findFirst([...otTagsFromScriptAndLanguage(script, '').scriptTags, 'DFLT', 'dflt', 'latn'], (candidate) => Array.findFirst(systems, (system) => system.script === candidate)).pipe(Option.exists((system) => system.features.includes(tag))),
+            },
+        );
     }
     variants(tag: string, glyph: number): readonly number[] {
         return this.substitutions.get(tag)?.alternates.get(glyph) ?? [];

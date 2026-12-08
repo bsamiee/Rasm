@@ -45,7 +45,8 @@ const OUTLINES = Function.memoize((font: Font) => {
 });
 const Outline = {
     glyph: ({ font }: Pick<Face, 'font'>, glyph: number): Path => OUTLINES(font)(glyph),
-    text: (glyphs: ReturnType<ShapedText['placed']>, size: number, face: Pick<Face, 'font'>): Path => Path.concat(...glyphs.map((placed) => Outline.glyph(face, placed.glyph).map(({ x, y }) => Point.of(placed.pen.x + placed.xOffset + x * size * placed.scale, placed.pen.y + placed.yOffset + y * size)))),
+    text: (glyphs: ReturnType<ShapedText['placed']>, size: number, face: Pick<Face, 'font'>): Path =>
+        Path.concat(...glyphs.map((placed) => Outline.glyph(face, placed.glyph).map(({ x, y }) => Point.of(placed.pen.x + placed.xOffset + x * size * placed.scale.x, placed.pen.y + placed.yOffset + y * size * placed.scale.y)))),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -90,7 +90,7 @@ const Variations = {
     resolve,
     font: (face: Face, style: CharacterStyle, synthesis: typeof Face.Synthesis.Type) => {
         const font = face.instance(resolve(face, style), synthesis);
-        return { font, em: (units: number) => face.em(units), metrics: face.metrics.at(font) };
+        return { font, em: (units: number) => face.em(units), metrics: face.metrics.at(font), layout: face.layout };
     },
     name,
 } as const;
