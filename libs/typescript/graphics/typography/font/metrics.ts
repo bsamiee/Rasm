@@ -2,7 +2,6 @@ import { Option, Predicate, Record, Schema, Struct } from 'effect';
 import type { Font } from 'harfbuzzjs';
 import { MetricsTag, StyleTag } from 'harfbuzzjs/constants';
 import type { Tables } from '#/font/tables';
-import type { ShapedText } from '#/shaping/shaped-text';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -12,7 +11,7 @@ const Shift = Schema.Struct(Struct.Record(['size', 'offset'], Schema.Struct(Stru
 class Metrics extends Schema.Class<Metrics, { readonly brand: unique symbol }>('Metrics')({
     extents: Schema.Struct({ horizontal: Extents, win: Schema.OptionFromOptionalKey(Extents.mapFields(Struct.omit(['lineGap']))), vertical: Schema.OptionFromOptionalKey(Extents) }),
     ...Struct.Record(['xHeight', 'capHeight'], Schema.OptionFromOptionalKey(Schema.Finite)),
-    ...Struct.Record(['underline', 'strikeout'], Schema.OptionFromOptionalKey(Stroke)),
+    ...Struct.Record(['underline', 'strikeout'], Stroke),
     ...Struct.Record(['superscript', 'subscript'], Schema.OptionFromOptionalKey(Shift)),
     bounds: Schema.Struct(Struct.Record(['minX', 'minY', 'maxX', 'maxY'], Schema.Finite)),
     italicAngle: Schema.Finite,
@@ -25,8 +24,10 @@ class Metrics extends Schema.Class<Metrics, { readonly brand: unique symbol }>('
     static readonly #read = (font: Font, bounds: Metrics['bounds']) => {
         const em = (units: number) => units / font.face.upem;
         const metric = (tag: MetricsTag) => Option.map(Option.fromUndefinedOr(font.getMetricPosition(tag)), em);
-        const drawn = Option.filter(({ thickness }: Stroke) => thickness !== 0);
-        const stroke = ([offset, width]: readonly [MetricsTag, MetricsTag]) => Option.zipWith(metric(offset), metric(width), (position, thickness) => ({ position: position - thickness / 2, thickness })).pipe(drawn);
+        const stroke = ([offset, width]: readonly [MetricsTag, MetricsTag]) => {
+            const thickness = em(font.getMetricPositionWithFallback(width));
+            return { position: em(font.getMetricPositionWithFallback(offset)) - thickness / 2, thickness };
+        };
         const shift = (position: 'SUPERSCRIPT' | 'SUBSCRIPT') => Option.all(Record.map({ size: 'SIZE', offset: 'OFFSET' } as const, (part) => Option.all(Record.map({ x: 'X', y: 'Y' } as const, (axis) => metric(MetricsTag[`${position}_EM_${axis}_${part}`])))));
         return Metrics.make({
             extents: {
@@ -49,9 +50,6 @@ class Metrics extends Schema.Class<Metrics, { readonly brand: unique symbol }>('
     }
     edges() {
         return { over: Option.getOrElse(Option.firstSomeOf([Option.as(this.capHeight, 'cap' as const), Option.as(this.xHeight, 'ex' as const)]), () => 'text' as const), under: 'alphabetic' as const };
-    }
-    underlined(shaped: Pick<ShapedText, 'extents'>) {
-        return Option.map(this.underline, (stroke) => Option.match(shaped.extents(), { onNone: () => stroke, onSome: ({ minY }) => ({ ...stroke, position: Math.min(stroke.position, minY - stroke.thickness - stroke.thickness / 2) }) }));
     }
     scripted(position: 'superscript' | 'subscript', size: number) {
         return Option.map(this[position], (placement) => ({ size: size * placement.size.y, shift: size * placement.offset.y * { superscript: 1, subscript: -1 }[position] }));
