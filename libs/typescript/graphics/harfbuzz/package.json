@@ -1,7 +1,7 @@
 {
     "name": "@rasm/harfbuzz",
     "version": "0.1.0",
-    "description": "HarfBuzz compiled to WebAssembly as the harfbuzzjs module, with the AAT, legacy, and vertical layout its HB_TINY build leaves out",
+    "description": "HarfBuzz compiled to WebAssembly as the harfbuzzjs module, with the AAT, legacy, vertical, style, and bitmap support, unassigned code points, and shaping caches its HB_TINY build leaves out",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -40,17 +40,8 @@
             "codegen": {
                 "executor": "nx:run-commands",
                 "options": {
-                    "commands": [
-                        "git clean -dffxq -- .cache/harfbuzzjs dist",
-                        "git -c advice.detachedHead=false clone --quiet --depth 1 --revision 3f162fa2c6ba68b40839fe2c11502a26632e20df --recurse-submodules --shallow-submodules https://github.com/harfbuzz/harfbuzzjs.git .cache/harfbuzzjs",
-                        "cat config-override.h >> .cache/harfbuzzjs/config-override.h",
-                        "mkdir dist",
-                        "make --jobs --directory .cache/harfbuzzjs --old-file dist harfbuzz HARFBUZZ_TARGET=../../dist/harfbuzz.js",
-                        "tsdown --config .cache/harfbuzzjs/tsdown.config.ts --out-dir ../../dist",
-                        "git clean -dffxq -- .cache"
-                    ],
-                    "cwd": "{projectRoot}",
-                    "parallel": false
+                    "command": "mkdir -p .cache && work=$(mktemp -d .cache/harfbuzzjs.XXXXXX) && trap 'rm -rf \"$work\"' EXIT && git -c advice.detachedHead=false clone --quiet --depth 1 --revision 2c6aa35a4140e067767e0e72970a553af1c9dc39 --recurse-submodules --shallow-submodules https://github.com/harfbuzz/harfbuzzjs.git \"$work/harfbuzzjs\" && cat config-override.h >> \"$work/harfbuzzjs/config-override.h\" && mkdir \"$work/dist\" && make --jobs --directory \"$work/harfbuzzjs\" --old-file dist harfbuzz HARFBUZZ_TARGET=\"$PWD/$work/dist/harfbuzz.js\" && tsdown --config \"$work/harfbuzzjs/tsdown.config.ts\" --out-dir \"$PWD/$work/dist\" && rm -rf dist && mv \"$work/dist\" dist",
+                    "cwd": "{projectRoot}"
                 },
                 "cache": true,
                 "inputs": [
@@ -71,7 +62,7 @@
                     "{projectRoot}/dist"
                 ],
                 "metadata": {
-                    "description": "Builds harfbuzzjs with Emscripten, config-override.h appended to its own, into dist"
+                    "description": "Builds harfbuzzjs with Emscripten, config-override.h appended to its own, in a checkout private to the run, and moves the result into dist"
                 }
             },
             "clean": {
@@ -79,11 +70,11 @@
                 "options": {
                     "patterns": [
                         "...",
-                        "{projectRoot}/.cache/harfbuzzjs"
+                        "{projectRoot}/.cache"
                     ]
                 },
                 "metadata": {
-                    "description": "Removes the harfbuzzjs build and its checkout"
+                    "description": "Removes the harfbuzzjs build and any checkout an interrupted build left"
                 }
             }
         }
