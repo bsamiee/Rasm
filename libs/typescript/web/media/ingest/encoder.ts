@@ -4,7 +4,7 @@ import { Rendition } from '#/rendition';
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Encoder extends Context.Service<Encoder, Partial<Record.ReadonlyRecord<typeof Rendition.Format.Type, Effect.Effect<(pixels: ImageData, options: Pick<ImageEncodeOptions, 'quality'>) => Promise<ArrayBuffer>, MediaError>>>>()('@rasm/web-media/ingest/encoder/Encoder') {
+class Encoder extends Context.Service<Encoder, Partial<Record.ReadonlyRecord<typeof Rendition.Format.Type, Effect.Effect<(pixels: ImageData, options: Pick<ImageEncodeOptions, 'quality'>) => Promise<ArrayBuffer>, MediaError>>>>()('@rasm/web-media/ingest/encoder') {
     static readonly decode = (source: ImageBitmapSource, subject: string, options?: ImageBitmapOptions): Effect.Effect<ImageBitmap, MediaError, Scope.Scope> =>
         Effect.acquireRelease(Effect.tryPromise({ try: () => createImageBitmap(source, options), catch: MediaError.of({ _tag: 'Unreadable' }, subject) }), (opened) => Effect.sync(() => opened.close()));
     static readonly formats: Effect.Effect<ReadonlySet<typeof Rendition.Format.Type>> = Effect.filter(
