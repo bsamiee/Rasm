@@ -73,11 +73,7 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
             ...lengths,
             ...Record.values(times).flat(),
             ...Record.collect(motion, (family, { easing }) => ({ prop: `--ease-${family}`, value: easing })),
-            ...this.type.steps.flatMap(({ step, clamp, leading, tracking }) => [
-                { prop: `--text-${step}`, value: clamp },
-                { prop: `--leading-${step}`, value: `${leading}` },
-                { prop: `--tracking-${step}`, value: `${tracking}em` },
-            ]),
+            ...this.type.steps().flatMap(({ step, clamp, leading, tracking }) => Record.collect({ text: clamp, leading: leading.clamp, tracking: tracking.clamp }, (token, value) => ({ prop: `--${token}-${step}`, value }))),
             ...Record.collect(this.fonts, (role, stack) => ({ prop: `--font-${role}`, value: Theme.#stack(stack).map(Theme.#family).join(', ') })),
             ...Array.makeBy(this.elevation.levels, (index) => {
                 const offset = this.elevation.strength * this.elevation.ratio ** index;

@@ -7,7 +7,21 @@ import { Duration } from 'effect';
 
 const theme = Theme.make({
     color: ColorScheme.default,
-    type: TypeScale.make({ width: { min: 320, max: 1440 }, size: { min: 16, max: 18 }, ratio: { min: 1.2, max: 1.25 }, range: { negative: 2, positive: 5 }, relativeTo: 'viewport-width', leading: { smallest: 1.5, largest: 1.1 }, tracking: { smallest: 0, largest: -0.02 } }),
+    type: TypeScale.make({
+        width: { min: 320, max: 1440 },
+        size: { min: 16, max: 18 },
+        ratio: { min: 1.2, max: 1.25 },
+        range: { negative: 2, positive: 5 },
+        relativeTo: 'viewport-width',
+        leading: [
+            { size: 11, ratio: 1.5 },
+            { size: 55, ratio: 1.1 },
+        ],
+        tracking: [
+            { size: 11, em: 0 },
+            { size: 55, em: -0.02 },
+        ],
+    }),
     fonts: { body: { families: ['system-ui', 'sans-serif'] }, heading: { families: ['system-ui', 'sans-serif'] }, code: { families: ['ui-monospace', 'SFMono-Regular', 'Consolas', 'monospace'] } },
     space: { ratio: 1.5, steps: { negative: 3, positive: 3 } },
     radius: 0,
