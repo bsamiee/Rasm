@@ -1,0 +1,40 @@
+diff --git a/src/gamut.js b/src/gamut.js
+index 00656f3697cf9ef32b397f809ca71af5c9126a1e..c52eb8aa5dc0ed6a1946a6aa342070c4790a4e0e 100644
+--- a/src/gamut.js
++++ b/src/gamut.js
+@@ -43,13 +43,11 @@ export const MapToCuspL = (_, cusp) => cusp[0];
+  * @type {GamutMapMethod}
+  * @category mapping
+  */
+-export const MapToAdaptiveGray = (oklch, cusp) => {
+-  const Ld = oklch[0] - cusp[0];
+-  const k = 2 * (Ld > 0 ? 1 - cusp[0] : cusp[0]);
+-  const e1 = 0.5 * k + Math.abs(Ld) + (DEFAULT_ALPHA * oklch[1]) / k;
++export const MapToAdaptiveGray = (oklch) => {
++  const Ld = oklch[0] - 0.5;
++  const e1 = 0.5 + Math.abs(Ld) + DEFAULT_ALPHA * oklch[1];
+   return (
+-    cusp[0] +
+-    0.5 * (Math.sign(Ld) * (e1 - Math.sqrt(e1 * e1 - 2 * k * Math.abs(Ld))))
++    0.5 * (1 + Math.sign(Ld) * (e1 - Math.sqrt(e1 * e1 - 2.0 * Math.abs(Ld))))
+   );
+ };
+ /**
+@@ -57,11 +55,13 @@ export const MapToAdaptiveGray = (oklch, cusp) => {
+  * @type {GamutMapMethod}
+  * @category mapping
+  */
+-export const MapToAdaptiveCuspL = (oklch) => {
+-  const Ld = oklch[0] - 0.5;
+-  const e1 = 0.5 + Math.abs(Ld) + DEFAULT_ALPHA * oklch[1];
++export const MapToAdaptiveCuspL = (oklch, cusp) => {
++  const Ld = oklch[0] - cusp[0];
++  const k = 2 * (Ld > 0 ? 1 - cusp[0] : cusp[0]);
++  const e1 = 0.5 * k + Math.abs(Ld) + (DEFAULT_ALPHA * oklch[1]) / k;
+   return (
+-    0.5 * (1 + Math.sign(Ld) * (e1 - Math.sqrt(e1 * e1 - 2.0 * Math.abs(Ld))))
++    cusp[0] +
++    0.5 * (Math.sign(Ld) * (e1 - Math.sqrt(e1 * e1 - 2 * k * Math.abs(Ld))))
+   );
+ };
+ 

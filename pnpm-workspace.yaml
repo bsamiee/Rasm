@@ -24,6 +24,7 @@ storeDir: .cache/pnpm/store
 patchedDependencies:
     '@effect/platform-node-shared@4.2.1': .config/patches/@effect__platform-node-shared@4.2.1.patch # `ENAMETOOLONG` mapped to the `BadResource` reason `ENOTDIR` and `ELOOP` take, until `handleErrnoException` maps it in a release
     '@leeoniya/ufuzzy@1.0.19': .config/patches/@leeoniya__ufuzzy@1.0.19.patch # Number unions in place of ambient const enums `isolatedModules` refuses, until the package declares `IntraMode` and `BoundMode` as values
+    '@texel/color@1.1.11': .config/patches/@texel__color@1.1.11.patch # `MapToAdaptiveGray` adapting around L 0.5 and `MapToAdaptiveCuspL` around the cusp lightness, as their names and Ottosson's gamut_clip_adaptive_L0_0_5 and gamut_clip_adaptive_L0_L_cusp state, until a release stops swapping the two bodies
     '@types/node@26.6.11': .config/patches/@types__node@26.6.11.patch # `ListenOptions.fd`, `DynamicLibrary` `functions` and `toFunction`, number arguments for 64-bit FFI types, and `ZipFile` disposal, until the declarations reach Node 27
     clipper2-ts@3.0.0: .config/patches/clipper2-ts@3.0.0.patch # `InternalClipper` value read without the deprecation the `UInt128Struct` type namespace merged into it, until the declarations tag only the namespace member
     colorjs.io@0.7.1: .config/patches/colorjs.io@0.7.1.patch # `ColorSpace` `hueId` and `hueIndex` getters, until the package's `ColorSpace.d.ts` declares the getters its source defines
