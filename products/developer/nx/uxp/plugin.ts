@@ -1,6 +1,7 @@
 import { join, posix } from 'node:path';
 import { escapeGlob } from '@nx/devkit';
 import { createPlugin } from '@rasm/nx/plugin';
+import { UxpManifest } from '@rasm/uxp/manifest';
 import { Effect, FileSystem, Predicate, Schema } from 'effect';
 import { UxpError } from '#/errors';
 import { Manifest } from '#/manifest';
@@ -13,7 +14,7 @@ const Json = Schema.fromJsonString(Schema.Unknown);
 
 const plugin = createPlugin({
     module: import.meta.url,
-    glob: `**/${Manifest.file}`,
+    glob: `**/${UxpManifest.file}`,
     options: Schema.Struct({ outputPath: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('{projectRoot}'))) }),
     technology: 'uxp',
     versionActions: true,

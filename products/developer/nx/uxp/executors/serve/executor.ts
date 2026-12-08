@@ -2,6 +2,7 @@ import { once } from 'node:events';
 import { basename } from 'node:path';
 import process from 'node:process';
 import { executor } from '@rasm/nx/executor';
+import { UxpManifest } from '@rasm/uxp/manifest';
 import { Deferred, Effect, FiberMap, FileSystem, Function, HashMap, Latch, Number, Option, Path, Predicate, type Record, Ref, Schema, SchemaGetter, Stream, String, Struct } from 'effect';
 import { Host, NetAddress } from 'effect/net';
 import { Socket } from 'effect/socket';
@@ -134,7 +135,7 @@ const serveUxp = executor(
                             Effect.ensuring(closed),
                         ),
                         fs.watch(folder).pipe(
-                            Stream.filter((event) => event._tag !== 'Remove' && basename(event.path) === Manifest.file),
+                            Stream.filter((event) => event._tag !== 'Remove' && basename(event.path) === UxpManifest.file),
                             Stream.mapEffect(() => current),
                             Stream.runForEach(
                                 Effect.forEach(

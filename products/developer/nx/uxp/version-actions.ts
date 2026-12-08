@@ -1,4 +1,5 @@
 import { versionActions } from '@rasm/nx/version-actions';
+import { UxpManifest } from '@rasm/uxp/manifest';
 import { Effect, Schema, SemVer } from 'effect';
 import { applyEdits, modify } from 'jsonc-parser';
 import { UxpError } from '#/errors';
@@ -8,7 +9,7 @@ import { Manifest } from '#/manifest';
 
 const UxpVersionActions: versionActions['Class'] = versionActions({
     options: Schema.Struct({}),
-    manifests: [Manifest.file],
+    manifests: [UxpManifest.file],
     decode: ({ text, file }) => Manifest.decode(file)(text),
 })({
     readVersion: ({ manifest }) => manifest.version.pipe(SemVer.format, Effect.succeed),

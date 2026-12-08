@@ -14,7 +14,6 @@ class Manifest extends Schema.Class<Manifest, { readonly brand: unique symbol }>
     manifestVersion: Schema.Literals([4, ...UxpManifest.fields.manifestVersion.literals]),
     host: Schema.Union([Host, Schema.NonEmptyArray(Host)]),
 }) {
-    static readonly file = UxpManifest.file;
     static readonly #json = Schema.decodeEffect(Schema.fromJsonString(Manifest));
     static readonly decode = (file: string) => flow(Manifest.#json, Effect.mapError(UxpError.of({ _tag: 'Undecodable' }, file)));
     static readonly locate = Effect.fnUntraced(function* ({ root, project, projectGraph, files }: Pick<ExecutorContext, 'root' | 'projectGraph'> & { readonly project: ProjectGraphProjectNode; readonly files: Effect.Effect<readonly string[], Cause.NoSuchElementError> }) {
@@ -24,7 +23,7 @@ class Manifest extends Schema.Class<Manifest, { readonly brand: unique symbol }>
             Effect.map(Array.map(normalizePath)),
         );
         const found = yield* Effect.filterMapEffect(
-            sources.filter((file) => posix.basename(file) === Manifest.file),
+            sources.filter((file) => posix.basename(file) === UxpManifest.file),
             (file) =>
                 fs.readFileString(path.join(root, file)).pipe(
                     Effect.flatMap(Manifest.decode(file)),
@@ -32,7 +31,7 @@ class Manifest extends Schema.Class<Manifest, { readonly brand: unique symbol }>
                     Effect.result,
                 ),
             { concurrency: 'unbounded' },
-        ).pipe(Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => UxpError.of({ _tag: 'Missing', file: Manifest.file }, project.name)()));
+        ).pipe(Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => UxpError.of({ _tag: 'Missing', file: UxpManifest.file }, project.name)()));
         return Array.map(found, ({ manifest, folder }) => ({
             manifest,
             folder: path.join(root, folder),
