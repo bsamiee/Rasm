@@ -62,7 +62,7 @@ const Hyphenated = Schema.Literals(Struct.keys(HYPHENATORS));
 class Breaks extends Data.Class<{ readonly text: string; readonly breaks: readonly Break[] }> {
     static readonly Break = Break;
     static readonly of = Effect.fn('Breaks.of')(function* (text: string, style: Pick<ParagraphStyle, 'lineBreak' | 'hyphens'>, languages: readonly { readonly span: Span; readonly language: Option.Option<string> }[]) {
-        const keyed = languages.map(({ span, language }) => ({
+        const spans = languages.map(({ span, language }) => ({
             span,
             language,
             key: pipe(
@@ -79,17 +79,17 @@ class Breaks extends Data.Class<{ readonly text: string; readonly breaks: readon
                 ),
             ),
         }));
-        const owner = (offset: number) => Array.findFirst(keyed, ({ span }) => span.contains(offset));
+        const spanAt = (offset: number) => Array.findFirst(spans, ({ span }) => span.contains(offset));
         const runs = ScriptRun.of(text).filter(({ spacing }) => APPLIED.strictness[style.lineBreak.strictness] && APPLIED.words[style.lineBreak.words] && HYPHENATES[spacing]);
         const options = { strictness: LineBreakStrictness[style.lineBreak.strictness], wordOption: LineBreakWordOption[style.lineBreak.words] };
-        const opportunities = [Option.none<string>(), ...Array.dedupe(Array.getSomes(languages.map(Struct.get('language')))).map((tag) => Option.some(tag))]
+        const opportunities = Array.dedupeWith([Option.none<string>(), ...languages.map(Struct.get('language'))], Equal.equals)
             .flatMap((language) =>
                 Array.unfold(LineSegmenter.autoWithOptions(Option.getOrNull(Option.map(language, (tag) => Locale.fromString(tag))), options).segment(text), (iterator) =>
                     Option.map(
                         Option.liftPredicate(iterator.next(), (offset) => offset >= 0),
                         (offset) => [offset, iterator] as const,
                     ),
-                ).filter((offset) => offset > 0 && Equal.equals(Option.flatMap(owner(offset - 1), Struct.get('language')), language)),
+                ).filter((offset) => offset > 0 && Equal.equals(Option.flatMap(spanAt(offset - 1), Struct.get('language')), language)),
             )
             .toSorted(Order.Number)
             .flatMap((offset) =>
@@ -113,7 +113,7 @@ class Breaks extends Data.Class<{ readonly text: string; readonly breaks: readon
             .filter(({ word }) => !word.includes(SOFT_HYPHEN))
             .flatMap((word) =>
                 pipe(
-                    owner(word.start),
+                    spanAt(word.start),
                     Option.flatMap(Struct.get('key')),
                     Option.map((key) => ({ ...word, key })),
                     Option.toArray,
