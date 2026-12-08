@@ -1,4 +1,4 @@
-import { booleanOpD, ClipType, EndType, FillRule, inflatePathsD, JoinType, minkowskiSumD, rectClipD, rectClipLinesD } from 'clipper2-ts';
+import { booleanOpD, ClipType, EndType, FillRule, inflatePathsD, JoinType, minkowskiSumD, rectClipD, rectClipLinesD, unionD } from 'clipper2-ts';
 import { Array, Data, Function, Match, Number, Option, Order, pipe, Predicate, Result, Schema, String, Struct, Tuple } from 'effect';
 import { area, bezierBezierIntersection, bezierSelfIntersection, closestPointOnBezier, curvature, evalDeCasteljau, fromTo, getBoundingBox, getTAtLength, isReallyPoint, maxAbsCoordinate, rotate90, rotateNeg90, splitByDeviationFromStraightLine, totalLength, unitNormal, unitTangent } from 'flo-bezier3';
 import { get2ndMomentOfInertia, getCentroidOfWeightedPoints, getProdMomentOfInertia, getShapeArea, getShapeCentroid, isLoopInLoop, reverseShapeOrientation, type SimplifyOptions, simplifyPaths } from 'flo-boolean';
@@ -18,7 +18,7 @@ type Command = Contour['segments'][number] | Data.TaggedEnum<{ Move: { readonly 
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ENDPOINT_EPSILON = 1e-9;
+const SELF_INTERSECTION_ERROR = 4 * Number.Number.EPSILON;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -162,27 +162,26 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
     containsPoint(point: Point, options?: Pick<PointInPathOptions, 'fillRule'>): boolean {
         return Option.exists(this.bounds(), ({ width, height }) => isPointInPath(toPathArray(this), point, { ...options, tolerance: Number.clamp(Math.max(width, height) * 1e-3, { minimum: 1e-9, maximum: 0.1 }) }));
     }
-    intersections(other: Path = this) {
-        const boxed = (path: Path) => indexedCurves(path).map((curve) => ({ ...curve, box: Option.getOrElse(Box.fromPoints(getBoundingBox(curve.points).map(Point.fromTuple)), () => Box.zero) }));
-        const left = boxed(this);
-        const right = other === this ? left : boxed(other);
+    intersections(other: Path) {
+        const right = boxedCurves(other);
         const index = SpatialIndex.of(right.map(Struct.get('box')));
-        return left.flatMap((a, i) =>
-            Array.getSomes(index.search(a.box, (j) => left !== right || j >= i).map((j) => Array.get(right, j))).flatMap((b) => {
-                const sameContour = left === right && a.contourIndex === b.contourIndex;
-                const hits =
-                    a === b
-                        ? Option.liftPredicate(bezierSelfIntersection(a.points), Predicate.isTupleOf(2)).pipe(
-                              Option.filter(([t1, t2]) => !(a.closed && a.orderCount === 1 && Math.min(t1, t2) <= ENDPOINT_EPSILON && Math.max(t1, t2) >= 1 - ENDPOINT_EPSILON)),
-                              Option.map(([t1, t2]) => ({ p: evalDeCasteljau(a.points, t1), t1, t2 })),
-                              Option.toArray,
-                          )
-                        : bezierBezierIntersection(a.points, b.points).filter(
-                              ({ kind, t1, t2 }) => kind !== 6 && !(sameContour && b.orderIndex === a.orderIndex + 1 && t1 >= 1 - ENDPOINT_EPSILON && t2 <= ENDPOINT_EPSILON) && !(sameContour && a.closed && a.orderIndex === 0 && b.orderIndex === a.orderCount - 1 && t1 <= ENDPOINT_EPSILON && t2 >= 1 - ENDPOINT_EPSILON),
-                          );
-                return hits.map(({ p, t1, t2 }) => ({ point: Point.fromTuple(p), t1, t2, contourIndex1: a.contourIndex, segmentIndex1: a.segmentIndex, contourIndex2: b.contourIndex, segmentIndex2: b.segmentIndex }));
-            }),
-        );
+        return boxedCurves(this).flatMap((a) => Array.getSomes(index.search(a.box).map((j) => Array.get(right, j))).flatMap((b) => bezierBezierIntersection(a.points, b.points).map((hit) => crossing(a, b, hit))));
+    }
+    selfIntersections() {
+        const curves = boxedCurves(this);
+        const index = SpatialIndex.of(curves.map(Struct.get('box')));
+        return curves.flatMap((a, i) => [
+            ...Option.liftPredicate(bezierSelfIntersection(a.points), Predicate.isTupleOf(2)).pipe(
+                Option.filter(([t1, t2]) => !(a.closed && a.orderCount === 1 && Math.min(t1, t2) <= SELF_INTERSECTION_ERROR && Math.max(t1, t2) >= 1 - SELF_INTERSECTION_ERROR)),
+                Option.map(([t1, t2]) => crossing(a, a, { p: evalDeCasteljau(a.points, t1), t1, t2 })),
+                Option.toArray,
+            ),
+            ...Array.getSomes(index.search(a.box, (j) => j > i).map((j) => Array.get(curves, j))).flatMap((b) =>
+                bezierBezierIntersection(a.points, b.points)
+                    .filter(({ kind, t1, t2 }) => !(kind === 4 && a.contourIndex === b.contourIndex && ((b.orderIndex === a.orderIndex + 1 && t1 === 1 && t2 === 0) || (a.closed && a.orderIndex === 0 && b.orderIndex === a.orderCount - 1 && t1 === 0 && t2 === 1))))
+                    .map((hit) => crossing(a, b, hit)),
+            ),
+        ]);
     }
     moments() {
         const loops = this.toBeziers(true)
@@ -229,22 +228,24 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
     reversed(): Path {
         return fromPathArray(reversePath(toPathArray(this)));
     }
-    slice(startDistance: number, endDistance: number): Path {
+    slice(...ranges: readonly (readonly [start: number, end: number])[]): Path {
         const [total, spans] = arcSpans(this);
-        const rangeStart = Number.clamp(startDistance, { minimum: 0, maximum: total });
-        const rangeEnd = Number.clamp(endDistance, { minimum: 0, maximum: total });
-        const pieces = spans
-            .filter(({ start, end }) => rangeEnd > rangeStart && end > rangeStart && start < rangeEnd)
-            .map(({ contourIndex, points, start, length }) => {
-                const t0 = Number.clamp(getTAtLength(points, Math.max(0, rangeStart - start)), { minimum: 0, maximum: 1 });
-                const t1 = Number.clamp(getTAtLength(points, Math.min(length, rangeEnd - start)), { minimum: t0, maximum: 1 });
-                return { contourIndex, piece: fromTo(points, t0, t1) };
-            });
         return Path.fromBeziers(
-            Map.groupBy(pieces, Struct.get('contourIndex'))
-                .values()
-                .map((group) => group.map(Struct.get('piece')))
-                .toArray(),
+            ranges.flatMap(([from, to]) => {
+                const rangeStart = Number.clamp(from, { minimum: 0, maximum: total });
+                const rangeEnd = Number.clamp(to, { minimum: 0, maximum: total });
+                const pieces = spans
+                    .filter(({ start, end }) => rangeEnd > rangeStart && end > rangeStart && start < rangeEnd)
+                    .map(({ contourIndex, points, start, length }) => {
+                        const t0 = Number.clamp(getTAtLength(points, Math.max(0, rangeStart - start)), { minimum: 0, maximum: 1 });
+                        const t1 = Number.clamp(getTAtLength(points, Math.min(length, rangeEnd - start)), { minimum: t0, maximum: 1 });
+                        return { contourIndex, piece: fromTo(points, t0, t1) };
+                    });
+                return Map.groupBy(pieces, Struct.get('contourIndex'))
+                    .values()
+                    .map((group) => group.map(Struct.get('piece')))
+                    .toArray();
+            }),
             false,
         );
     }
@@ -287,7 +288,7 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
                 [Tuple.make(this, reverseShapeOrientation), Tuple.make(clip, orientClip)].flatMap(([path, orient]) => simplifyGroups(path.toBeziers(true), { forceOrientationNegative: true }).flat().map(orient)),
                 { ...options, booleanOp },
             )
-                .filter(([outer]) => outer !== undefined && getShapeArea(outer) > 0)
+                .filter((group) => Math.sumPrecise(group.map(getShapeArea)) > 0)
                 .flat(),
         );
     }
@@ -303,10 +304,8 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
         const { precision, rings } = polygons([pattern, this], options);
         const targets = rings(this, closed ? 3 : 2);
         return Path.fromPolygons(
-            booleanOpD(
-                ClipType.Union,
+            unionD(
                 Array.cartesian(rings(pattern).closed, closed ? targets.closed : [...targets.closed, ...targets.open]).flatMap(([ring, target]) => operation(ring, target, closed, precision)),
-                null,
                 FillRule.NonZero,
                 precision,
             ),
@@ -376,6 +375,18 @@ const indexedCurves = (path: Path) =>
             .filter(({ points }) => !isReallyPoint(points));
         return curves.map((curve, orderIndex) => ({ ...curve, contourIndex, orderIndex, orderCount: curves.length, closed: contour.closed }));
     });
+
+const boxedCurves = (path: Path) => indexedCurves(path).map((curve) => ({ ...curve, box: Option.getOrElse(Box.fromPoints(getBoundingBox(curve.points).map(Point.fromTuple)), () => Box.zero) }));
+
+const crossing = (a: ReturnType<typeof boxedCurves>[number], b: ReturnType<typeof boxedCurves>[number], { p, t1, t2 }: { readonly p: readonly number[]; readonly t1: number; readonly t2: number }) => ({
+    point: Point.fromTuple(p),
+    t1,
+    t2,
+    contourIndex1: a.contourIndex,
+    segmentIndex1: a.segmentIndex,
+    contourIndex2: b.contourIndex,
+    segmentIndex2: b.segmentIndex,
+});
 
 const arcSpans = (path: Path) =>
     Array.mapAccum(indexedCurves(path), 0, (start, curve) => {

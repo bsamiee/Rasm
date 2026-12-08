@@ -5,6 +5,7 @@ import { Point } from '#/point';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const EXTENTS = Struct.makeReducer({ minX: Number.ReducerMin, minY: Number.ReducerMin, maxX: Number.ReducerMax, maxY: Number.ReducerMax });
+const OVERLAP = Struct.makeReducer({ minX: Number.ReducerMax, minY: Number.ReducerMax, maxX: Number.ReducerMin, maxY: Number.ReducerMin });
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -76,7 +77,7 @@ class Box extends Schema.Class<Box, { readonly brand: unique symbol }>('Box')({
         return Box.fromBounds(EXTENTS.combine(this, other));
     }
     intersect(other: Box): Option.Option<Box> {
-        return Option.liftPredicate(other, (candidate) => this.intersects(candidate)).pipe(Option.map((candidate) => Box.fromBounds(Struct.makeReducer({ minX: Number.ReducerMax, minY: Number.ReducerMax, maxX: Number.ReducerMin, maxY: Number.ReducerMin }).combine(this, candidate))));
+        return Option.liftPredicate(other, (candidate) => this.intersects(candidate)).pipe(Option.map((candidate) => Box.fromBounds(OVERLAP.combine(this, candidate))));
     }
     pad(horizontal: number, vertical = horizontal): Box {
         return Box.centered(this, Math.max(0, this.width + 2 * horizontal), Math.max(0, this.height + 2 * vertical));

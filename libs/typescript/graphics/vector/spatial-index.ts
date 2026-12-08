@@ -1,8 +1,12 @@
-import { Array, Option, Result } from 'effect';
+import { Array, Function, Option, Result, Schema } from 'effect';
 import Flatbush from 'flatbush';
 import { Box } from '#/box';
 import { VectorError } from '#/errors';
 import type { Point } from '#/point';
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const isNatural = Schema.is(Schema.Natural);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -31,16 +35,10 @@ class SpatialIndex {
         );
 
     static readonly fromBuffer = (buffer: ArrayBufferLike, byteOffset = 0): Result.Result<SpatialIndex, VectorError> =>
-        Result.try({
-            try: () =>
-                new SpatialIndex(
-                    Option.liftPredicate(buffer, ({ byteLength }) => byteLength > 0 || byteOffset > 0).pipe(
-                        Option.map((data) => Flatbush.from(data, byteOffset)),
-                        Option.getOrUndefined,
-                    ),
-                ),
-            catch: VectorError.of('InvalidBuffer', 'spatial index buffer'),
-        });
+        Result.liftPredicate(byteOffset, (offset) => isNatural(offset) && offset <= buffer.byteLength, Function.identity).pipe(
+            Result.flatMap((offset) => Result.try(() => new SpatialIndex(offset === buffer.byteLength ? undefined : Flatbush.from(buffer, offset)))),
+            Result.mapError(VectorError.of('InvalidBuffer', 'spatial index buffer')),
+        );
 
     // --- [PROPERTIES]
 

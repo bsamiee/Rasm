@@ -1,5 +1,5 @@
-import { booleanOpD, ClipType, EndType, FillRule, inflatePathsD, JoinType } from 'clipper2-ts';
-import { Array, Effect, Number, Option, Schema, Tuple } from 'effect';
+import { EndType, FillRule, inflatePathsD, JoinType, unionD } from 'clipper2-ts';
+import { Array, Effect, Number, Schema, Tuple } from 'effect';
 import { Box } from '#/box';
 import { Path } from '#/path';
 import type { Point } from '#/point';
@@ -25,27 +25,29 @@ class Stroke extends Schema.Class<Stroke, { readonly brand: unique symbol }>('St
         const cycle = Math.sumPrecise(pattern);
         const phase = ((this.dashOffset % cycle) + cycle) % cycle;
         const [, dashes] = Array.mapAccum(Array.chunksOf(pattern, 2), -phase, (start, [dash, gap = 0]) => [start + dash + gap, Tuple.make(start, start + dash)]);
-        const singles = path.contours.map((contour) => Path.make({ contours: [contour] }));
-        const total = Number.ReducerMax.combineAll([0, ...singles.map((single) => single.length())]);
-        return cycle > 0 && Number.Number.isFinite(cycle) && total > 0 && Number.Number.isFinite(total) && total + cycle > total
-            ? Path.make({ contours: singles.flatMap((single) => Array.makeBy(Math.ceil((single.length() + phase) / cycle), (round) => dashes.flatMap(([from, to]) => single.slice(round * cycle + from, round * cycle + to).contours)).flat()) })
+        return cycle > 0 && Number.Number.isFinite(cycle)
+            ? Path.make({
+                  contours: path.contours.flatMap((contour) => {
+                      const single = Path.make({ contours: [contour] });
+                      const length = single.length();
+                      return length + cycle > length ? single.slice(...Array.makeBy(Math.ceil((length + phase) / cycle), (round) => dashes.map(([from, to]) => Tuple.make(round * cycle + from, round * cycle + to))).flat()).contours : [contour];
+                  }),
+              })
             : path;
     }
     expand(path: Path): Path {
         const { precision, rings } = polygons([path], { pad: this.width, minFeature: this.width / 2, tolerance: this.tolerance, precision: this.precision });
         const { closed, open } = rings(this.width > 0 ? this.dash(path) : Path.empty, 2);
         return Path.fromPolygons(
-            booleanOpD(
-                ClipType.Union,
+            unionD(
                 [Tuple.make(closed, EndType.Joined), Tuple.make(open, this.cap)].flatMap(([paths, end]) => inflatePathsD(paths, this.width / 2, this.join, end, this.miterLimit, precision, this.arcTolerance)),
-                null,
                 FillRule.NonZero,
                 precision,
             ),
         );
     }
     contains(path: Path, point: Point): boolean {
-        return Option.exists(this.dash(path).closestPoint(point), ({ distance }) => distance <= this.width / 2);
+        return this.expand(path).containsPoint(point);
     }
 }
 
