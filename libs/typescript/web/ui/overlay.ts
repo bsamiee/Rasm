@@ -6,6 +6,7 @@ import reset from '#/overlay.css?inline';
 interface Host {
     readonly resolveShadowRoot: (element: Element) => ShadowRoot | null;
     readonly attributes?: (() => Record.ReadonlyRecord<string, boolean | string | undefined>) | undefined;
+    readonly follow?: ((surface: HTMLElement, signal: AbortSignal) => void) | undefined;
 }
 
 interface Options<K extends keyof HTMLElementTagNameMap> {
@@ -22,10 +23,6 @@ const sheets = new Map<string, CSSStyleSheet>();
 const controllers = new WeakMap<Element, AbortController>();
 const restoreTargets = new WeakMap<Element, Option.Option<EventTarget>>();
 const dom: Host = { resolveShadowRoot: (element) => element.shadowRoot };
-const webExtension: Host = {
-    resolveShadowRoot: (element) => (element instanceof HTMLElement ? browser.dom.openOrClosedShadowRoot(element) : null),
-    attributes: () => ({ lang: browser.i18n.getUILanguage(), dir: browser.i18n.getMessage('@@bidi_dir'), 'data-incognito': browser.extension.inIncognitoContext }),
-};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -41,7 +38,7 @@ const deepActive = (root: DocumentOrShadowRoot, resolveShadowRoot: Host['resolve
         ),
     );
 
-const open = <K extends keyof HTMLElementTagNameMap>({ tag, surface, mode, css, host: { resolveShadowRoot, attributes } = dom }: Options<K>): HTMLElementTagNameMap[K] => {
+const open = <K extends keyof HTMLElementTagNameMap>({ tag, surface, mode, css, host: { resolveShadowRoot, attributes, follow } = dom }: Options<K>): HTMLElementTagNameMap[K] => {
     const host = document.querySelector<HTMLElement>(tag) ?? document.createElement(tag);
     const root = resolveShadowRoot(host) ?? host.attachShadow({ mode });
     const element = root.querySelector(surface) ?? document.createElement(surface);
@@ -66,6 +63,7 @@ const open = <K extends keyof HTMLElementTagNameMap>({ tag, surface, mode, css, 
             Match.orElse((text) => element.setAttribute(name, text)),
         );
     });
+    follow?.(element, signal);
     ['toggle', 'transitionend', 'transitioncancel'].forEach((name) => {
         element.addEventListener(
             name,
@@ -116,28 +114,29 @@ const open = <K extends keyof HTMLElementTagNameMap>({ tag, surface, mode, css, 
     return element;
 };
 
+const close = (element: HTMLElement): void => {
+    Match.value(element.getRootNode()).pipe(
+        Match.when(
+            () => element.isConnected && element.matches(':popover-open'),
+            () => element.hidePopover(),
+        ),
+        Match.when(Match.instanceOf(ShadowRoot), (shadow) => {
+            controllers.get(shadow.host)?.abort();
+            shadow.host.remove();
+        }),
+        Match.option,
+    );
+};
+
 const mount = <K extends keyof HTMLElementTagNameMap>(options: Options<K>): Effect.Effect<HTMLElementTagNameMap[K], never, Scope.Scope> =>
     Effect.acquireRelease(
         Effect.sync(() => open(options)),
-        (element) =>
-            Effect.sync(() => {
-                Match.value(element.getRootNode()).pipe(
-                    Match.when(
-                        () => element.isConnected && element.matches(':popover-open'),
-                        () => element.hidePopover(),
-                    ),
-                    Match.when(Match.instanceOf(ShadowRoot), (shadow) => {
-                        controllers.get(shadow.host)?.abort();
-                        shadow.host.remove();
-                    }),
-                    Match.option,
-                );
-            }),
+        (element) => Effect.sync(() => close(element)),
     );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Overlay = { dom, webExtension, open, mount } as const;
+const Overlay = { dom, open, close, mount } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

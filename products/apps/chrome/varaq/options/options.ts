@@ -1,10 +1,10 @@
+import { WebExtension } from '@rasm/web-ui/web-extension';
 import { Record } from 'effect';
 import { Colors } from '#/colors';
-import { localize } from '#/locale';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-localize();
+WebExtension.localize();
 
 document.addEventListener('change', ({ target }) => {
     if (target instanceof HTMLInputElement) {

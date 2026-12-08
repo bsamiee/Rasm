@@ -1,23 +1,16 @@
 import { Overlay } from '@rasm/web-ui/overlay';
+import { WebExtension } from '@rasm/web-ui/web-extension';
 import stylesheet from '#/toast.css?inline';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const toast = ({ text, zoom, share }: { readonly text: string; readonly zoom: number; readonly share?: { readonly url: string; readonly label: string; readonly glyph: string } }): boolean => {
-    const output = Overlay.open({ tag: 'mezrab-toast', surface: 'output', mode: 'open', css: stylesheet, host: Overlay.webExtension });
+    const output = Overlay.open({ tag: 'mezrab-toast', surface: 'output', mode: 'open', css: stylesheet, host: WebExtension.host(zoom) });
     const label = output.querySelector('span') ?? document.createElement('span');
     const button = output.querySelector('button') ?? document.createElement('button');
     const data = { url: share?.url ?? location.href, ...(document.title === '' ? {} : { title: document.title }) };
     const offer = share !== undefined && 'share' in navigator && 'canShare' in navigator && navigator.canShare(data) ? share : undefined;
     const hide = (): void => output.hidePopover();
-    const zoomed = (factor: number): void => output.style.setProperty('--page-zoom', `${factor}`);
-    zoomed(zoom);
-    browser.runtime.onMessage.addListener(zoomed);
-    output.addEventListener('toggle', ({ newState }) => {
-        if (newState === 'closed') {
-            browser.runtime.onMessage.removeListener(zoomed);
-        }
-    });
     label.textContent = text;
     if (offer !== undefined) {
         button.style.setProperty('--glyph', `url("${offer.glyph}")`);

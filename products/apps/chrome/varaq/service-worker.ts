@@ -1,4 +1,5 @@
 import { Rendition } from '@rasm/web-media/rendition';
+import { WebExtension } from '@rasm/web-ui/web-extension';
 import { Array, Clock, type Data, Effect, Function, Match, Option, Record, SynchronizedRef } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { delMany, entries, keys, set } from 'idb-keyval';
@@ -118,7 +119,14 @@ const pressed = (by: number, held: boolean, tab: chrome.tabs.Tab | undefined): v
                         return [Effect.void, Option.some({ ...pending.value, by: pending.value.by + by })] as const;
                     }
                     const opened: Opened = { _tag: 'Opened', key: SecureRandom.uuidV4Unsafe(), host, by, held };
-                    yield* Effect.forkDetach(Effect.promise(() => browser.scripting.executeScript({ target: { tabId: host, allFrames: true }, func: open, args: [opened.key, held], injectImmediately: true })).pipe(Effect.ignoreCause, Effect.andThen(release(opened.key))), { startImmediately: true });
+                    yield* Effect.forkDetach(
+                        Effect.promise(() => browser.tabs.getZoom(host)).pipe(
+                            Effect.flatMap((zoom) => Effect.promise(() => browser.scripting.executeScript({ target: { tabId: host, allFrames: true }, func: open, args: [opened.key, held, zoom], injectImmediately: true }))),
+                            Effect.ignoreCause,
+                            Effect.andThen(release(opened.key)),
+                        ),
+                        { startImmediately: true },
+                    );
                     const [stepped, focused] = yield* Effect.all(
                         [
                             Effect.promise(() =>
@@ -219,6 +227,8 @@ browser.tabs.onUpdated.addListener((_tabId, { status, url }, tab) => {
         run(capture(tab));
     }
 });
+
+browser.tabs.onZoomChange.addListener(WebExtension.forwardZoom);
 
 browser.tabs.onRemoved.addListener((tabId) => {
     run(Effect.promise(() => browser.storage.session.remove(`${tabId}`)));

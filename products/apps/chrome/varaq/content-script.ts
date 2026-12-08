@@ -1,10 +1,11 @@
 import { Overlay } from '@rasm/web-ui/overlay';
+import { WebExtension } from '@rasm/web-ui/web-extension';
 import type { Message } from '#/message';
 import stylesheet from '#/overlay.css?inline';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const open = (key: string, held: boolean): Promise<void> | undefined => {
+const open = (key: string, held: boolean, zoom: number): Promise<void> | undefined => {
     const top = globalThis.top === globalThis.self;
     if (!document.hasFocus() || (top && browser.runtime.onMessage.hasListeners())) {
         return undefined;
@@ -32,7 +33,7 @@ const open = (key: string, held: boolean): Promise<void> | undefined => {
     if (!top) {
         return undefined;
     }
-    const panel = Overlay.open({ tag: 'varaq-switcher', surface: 'div', mode: 'closed', css: stylesheet, host: Overlay.webExtension });
+    const panel = Overlay.open({ tag: 'varaq-switcher', surface: 'div', mode: 'closed', css: stylesheet, host: WebExtension.host(zoom) });
     const frame = document.createElement('iframe');
     const loaded = Promise.withResolvers<void>();
     const end = (): void => {
@@ -52,7 +53,6 @@ const open = (key: string, held: boolean): Promise<void> | undefined => {
             end();
             return;
         }
-        panel.style.setProperty('--page-zoom', `${message.zoom}`);
         panel.style.setProperty('--seed', message.seed);
         panel.style.setProperty('--count', `${message.count}`);
         if (panel.inert) {
@@ -65,7 +65,7 @@ const open = (key: string, held: boolean): Promise<void> | undefined => {
     closing.signal.addEventListener('abort', () => {
         browser.runtime.onMessage.removeListener(shown);
         observer.disconnect();
-        panel.hidePopover();
+        Overlay.close(panel);
         loaded.resolve();
     });
     panel.inert = true;

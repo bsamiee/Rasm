@@ -1,6 +1,6 @@
+import { WebExtension } from '@rasm/web-ui/web-extension';
 import { Cause, Effect, Match, Option, Predicate, Queue, Record } from 'effect';
 import { Colors } from '#/colors';
-import { localize } from '#/locale';
 import type { Message } from '#/message';
 import { Tabs } from '#/tabs';
 
@@ -131,7 +131,7 @@ const cardOf = ({ target }: Event): Element | null => (target instanceof Element
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 if (globalThis.origin === location.origin) {
-    localize();
+    WebExtension.localize();
     browser.runtime.onMessage.addListener((message: Message) => {
         Match.value(message).pipe(
             Match.when({ _tag: 'Opened', key: KEY }, ({ host, by, held }) =>
@@ -141,12 +141,7 @@ if (globalThis.origin === location.origin) {
                             respond(true);
                         }
                     });
-                    const [tabs, [zoom, { accent, seed }, groups], layout] = yield* Effect.all([Tabs.recent(host), Effect.promise(() => Promise.all([browser.tabs.getZoom(host), browser.storage.sync.get<typeof Colors>(Colors), browser.tabGroups.query({})])), keyboardLayout], { concurrency: 'unbounded' });
-                    const show = (factor: number) =>
-                        Queue.offerUnsafe(
-                            acts,
-                            Effect.promise(() => browser.tabs.sendMessage<Message>(host, { _tag: 'Show', key: KEY, zoom: factor, seed, count: tabs.length }, { frameId: 0 })),
-                        );
+                    const [tabs, [{ accent, seed }, groups], layout] = yield* Effect.all([Tabs.recent(host), Effect.promise(() => Promise.all([browser.storage.sync.get<typeof Colors>(Colors), browser.tabGroups.query({})])), keyboardLayout], { concurrency: 'unbounded' });
                     tabs.flatMap((one) => {
                         const group = groups.find(({ id }) => id === one.groupId);
                         const card = document.importNode(template.content, true);
@@ -219,12 +214,10 @@ if (globalThis.origin === location.origin) {
                             Queue.offerUnsafe(acts, filter);
                         },
                     } satisfies Partial<Document>);
-                    browser.tabs.onZoomChange.addListener(({ tabId, newZoomFactor }) => {
-                        if (tabId === host) {
-                            show(newZoomFactor);
-                        }
-                    });
-                    show(zoom);
+                    Queue.offerUnsafe(
+                        acts,
+                        Effect.promise(() => browser.tabs.sendMessage<Message>(host, { _tag: 'Show', key: KEY, seed, count: tabs.length }, { frameId: 0 })),
+                    );
                     const { value } = yield* Queue.take(acts).pipe(
                         Effect.flatMap((act) => Effect.catchDefect(act, Effect.logWarning)),
                         Effect.forever,
