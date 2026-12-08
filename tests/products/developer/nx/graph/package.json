@@ -43,7 +43,7 @@
                 "cache": false,
                 "parallelism": false,
                 "options": {
-                    "command": "node {projectRoot}/benchmark.ts --budgets {projectRoot}/budgets.json"
+                    "command": "node {projectRoot}/harness.ts --budgets {projectRoot}/budgets.json"
                 }
             }
         }

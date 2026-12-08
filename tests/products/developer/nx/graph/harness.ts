@@ -13,8 +13,8 @@ import { readNxJson } from 'nx/src/config/nx-json';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { PerformanceAnalysis } from 'nx/src/tasks-runner/life-cycles/performance-analysis';
 import { getThreadPoolSize } from 'nx/src/tasks-runner/task-orchestrator';
+import { Probe } from '#/invalidation';
 import manifest from '#/package.json' with { type: 'json' };
-import { Probe } from '#/probe';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

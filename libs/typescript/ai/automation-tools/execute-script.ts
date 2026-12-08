@@ -1,9 +1,7 @@
-import { Report } from '@rasm/agent-report';
-import type { Action } from '@rasm/macos-automation/action';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { ToolCall } from '@rasm/mcp/tool-call';
 import { Unmatched } from '@rasm/search/errors';
-import { Context, Effect, Formatter, Option, Predicate, Result, type Schema, Struct, UndefinedOr } from 'effect';
+import { Context, Effect, Option, Struct } from 'effect';
 import type { Tool } from 'effect/ai';
 import { Target } from '#/target';
 import type { Tools } from '#/tools';
@@ -12,7 +10,7 @@ import type { Tools } from '#/tools';
 
 const Script = Context.Reference<{
     readonly description: string;
-    readonly run: (aim: Effect.Success<typeof Target.current>, code: string) => Effect.Effect<{ readonly result: Option.Option<Schema.Json>; readonly written?: typeof Action.Written.Type; readonly released?: Error }, Error, AutomationClient>;
+    readonly run: (aim: Effect.Success<typeof Target.current>, code: string) => Effect.Effect<Tool.Success<typeof Tools.execute_script>, Error, AutomationClient>;
 }>('@rasm/automation-tools/execute-script/Script', {
     defaultValue: () => ({
         description: 'code is the direct parameter of the script command in the target dictionary',
@@ -34,16 +32,7 @@ const ExecuteScript = {
         const aim = yield* Target.current;
         const [script, { returnEarly }] = yield* Effect.all([Script, ToolCall]);
         yield* returnEarly(yield* Target.ends);
-        const { result, written, released } = yield* script.run(aim, code);
-        return Report.of({
-            result: result.pipe(
-                Option.filter(Predicate.isNotNull),
-                Option.map((value) => (Predicate.isString(value) ? value : Formatter.format(value))),
-                Option.getOrUndefined,
-            ),
-            written: UndefinedOr.map(written, (read) => Result.match(read, { onFailure: ({ message }) => message, onSuccess: (urls) => urls.map(Target.path) })),
-            cleanup: UndefinedOr.map(released, ({ message }) => message),
-        });
+        return yield* script.run(aim, code);
     }, Effect.scoped),
 };
 

@@ -15,16 +15,7 @@
             "path": "../../macos/automation"
         },
         {
-            "path": "../../data/format"
-        },
-        {
             "path": "../../data/database"
-        },
-        {
-            "path": "../../macos/darwin"
-        },
-        {
-            "path": "../protocol/report"
         }
     ]
 }

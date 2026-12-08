@@ -6,12 +6,12 @@ import type { ProjectGraph } from '@nx/devkit';
 import { Workspace } from '@rasm/testing/workspace';
 import { Array, Effect, Formatter, Option, Result, Schema } from 'effect';
 import { expect, it } from 'vitest';
-import { Benchmark } from '#/benchmark';
 import budgets from '#/budgets.json' with { type: 'json' };
+import { Benchmark } from '#/harness';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const SCRIPT = fileURLToPath(import.meta.resolve('#/benchmark'));
+const HARNESS = fileURLToPath(import.meta.resolve('#/harness'));
 const REMOVE = "require('node:fs').rmSync(process.env.NX_WORKSPACE_DATA_DIRECTORY, { recursive: true, force: true })";
 
 const PROFILES: Parameters<typeof Benchmark.timings>[0] = [
@@ -220,7 +220,7 @@ it('discovers every batched suite and renders every summary table', () => {
 });
 
 it('prints CLI help with exit 0 when invoked directly under Node', () => {
-    const output = execFileSync(...Workspace.spawned(execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, '--help'], { cwd: dirname(SCRIPT), encoding: 'utf-8', stdio: ['ignore', 'pipe', 'pipe'] }));
+    const output = execFileSync(...Workspace.spawned(execPath, ['--disable-warning=ExperimentalWarning', HARNESS, '--help'], { cwd: dirname(HARNESS), encoding: 'utf-8', stdio: ['ignore', 'pipe', 'pipe'] }));
 
     expect(['nx-bench', '--suite', '--deterministic-only'].filter((needle) => !output.includes(needle))).toStrictEqual([]);
 });
