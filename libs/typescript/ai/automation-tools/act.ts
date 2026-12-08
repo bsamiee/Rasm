@@ -4,7 +4,7 @@ import type { Capture } from '@rasm/macos-automation/capture';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { Element } from '@rasm/macos-automation/element';
 import type { Event } from '@rasm/macos-automation/event';
-import type { InterfaceDescription } from '@rasm/macos-automation/interface/description';
+import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map';
 import { Server } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/tool-call';
@@ -57,7 +57,7 @@ const read = Effect.fnUntraced(function* (target: Current) {
 });
 const resolve = (target: Current, state: Instance['state'], { index, step }: { readonly index: number; readonly step: typeof Step.Type }) => {
     const { instance } = target.live;
-    const plain = { index, opener: false, proving: Option.none<Omit<Parameters<InterfaceMap['prove']>[0], 'outcome'>>(), operation: Option.none<Parameters<Parameters<typeof InterfaceDescription.serve>[0]['operate']>[0]>() };
+    const plain = { index, opener: false, proving: Option.none<Omit<Parameters<InterfaceMap['prove']>[0], 'outcome'>>(), operation: Option.none<typeof InterfaceDescription.Operation.Type>() };
     const entry = (sent: typeof Action.Step.Type, stated: Partial<typeof plain> = {}) => ({ ...plain, ...stated, step: sent });
     const prepareTarget = Effect.fnUntraced(function* (at: number | string) {
         const node = yield* InterfaceIndex.reach(target, at);
@@ -95,8 +95,13 @@ const resolve = (target: Current, state: Instance['state'], { index, step }: { r
                 const path = rest.map((each) => each.at);
                 const [refs, samples] = Array.partition(path, (each) => (Predicate.isNumber(each) ? Result.succeed(each) : Result.fail(each)));
                 const windows = Array.dedupe([first, ...rest].flatMap((each) => each.windows));
-                const canvasOperation = (pointing.button ?? 'left') === 'left' && pointing.by === undefined && pointing.edge === undefined && (pointing.count ?? 1) === 1;
-                const operation = !canvasOperation || Predicate.isNumber(pointer) || Array.isReadonlyArrayNonEmpty(refs) ? Option.none() : Option.map(canvas, ({ locator }) => ({ _tag, locator, input: { ...pointing, pointer, path: samples } }));
+                const operation =
+                    Predicate.isNumber(pointer) || Array.isReadonlyArrayNonEmpty(refs)
+                        ? Option.none()
+                        : canvas.pipe(
+                              Option.map(({ locator }) => ({ _tag, locator, input: { ...pointing, pointer, path: samples } })),
+                              Option.filter(Schema.is(InterfaceDescription.Operation.cases.pointer)),
+                          );
                 return [...[first, ...rest].flatMap(({ opening }) => opening), entry({ _tag, ...pointing, pointer, path, ...(Array.isReadonlyArrayEmpty(windows) ? {} : { windows }) }, { operation })];
             }),
             press: Effect.fnUntraced(function* (pressed: Extract<typeof Step.Type, { readonly _tag: 'press' }>) {

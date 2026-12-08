@@ -39,7 +39,10 @@ const Control = Element.cases.control.mapFields((fields) => ({
 const Container = Element.cases.container.mapFields((fields) => ({ ...Struct.pick(fields, ['kind', 'title']), locator: Locator, parent: Schema.optionalKey(Locator), controls: Schema.Array(Control) }));
 const Pointer = Element.Pointer.mapFields(Struct.omit(['cursor', 'draggingFrame']));
 const PointerJson = Schema.toCodecJson(Pointer);
-const Operation = Schema.TaggedUnion({ pointer: { locator: Locator, input: Action.Input }, press: { locator: Locator, to: Schema.optionalKey(Element.Value) } });
+const Operation = Schema.TaggedUnion({
+    pointer: { locator: Locator, input: Action.Input.check(Schema.makeFilter(({ button = 'left', by, edge, count = 1 }) => button === 'left' && by === undefined && edge === undefined && count === 1, { expected: 'left press or drag' })) },
+    press: { locator: Locator, to: Schema.optionalKey(Element.Value) },
+});
 class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
     Schema.Struct({ containers: Schema.Array(Container), pointer: Schema.optionalKey(Pointer) }).check(
         Schema.makeFilter(
@@ -61,6 +64,7 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
     // --- [CONTRACT]
 
     static readonly Locator = Locator;
+    static readonly Operation = Operation;
     static readonly Rpcs = RpcGroup.make(
         Rpc.make('describe', { payload: { within: Schema.optionalKey(Locator) }, success: InterfaceDescription, error: ApplicationFailure.Thrown }),
         Rpc.make('operate', { payload: Operation, success: Schema.Union([Action.Route.cases.source, Schema.Void]), error: ApplicationFailure.Thrown }),
@@ -125,9 +129,6 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
                 pointer: Effect.fnUntraced(function* ({ locator, input }: typeof Operation.cases.pointer.Type) {
                     if (canvas === undefined || !Equal.equals(locator, CANVAS)) {
                         return yield* Unmatched.of({ subject: 'canvas', query: Option.some(formatLocator(locator)), candidates: canvas === undefined ? [] : [formatLocator(CANVAS)] });
-                    }
-                    if ((input.button ?? 'left') !== 'left' || input.by !== undefined || input.edge !== undefined || (input.count ?? 1) !== 1) {
-                        return yield* new Cause.IllegalArgumentError(`canvas accepts left press or drag only, received ${Formatter.format(Struct.pick(input, ['button', 'by', 'edge', 'count']))}`);
                     }
                     const held = Option.getOrUndefined(yield* canvas.view);
                     if (held === undefined) {
