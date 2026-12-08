@@ -1,10 +1,11 @@
-import { Array, Equal, Function, Match, Number, Option, Order, Predicate, Struct, Tuple } from 'effect';
+import { Path } from '@rasm/vector/path';
+import { Array, Equal, Function, Match, Number, Option, Order, Predicate, Struct } from 'effect';
 import { Feature } from 'harfbuzzjs';
 import type { JoiningGroup } from 'icu';
 import type { Justification } from '#/composition/justification';
 import type { Face } from '#/font/face';
 import { Layout } from '#/font/layout';
-import { Profile } from '#/kerning/profile';
+import { Outline } from '#/shaping/outline';
 import { ShapedText } from '#/shaping/shaped-text';
 import { Joining } from '#/text/joining';
 import { ScriptFamily } from '#/text/script-family';
@@ -29,11 +30,12 @@ const tatweelAdvance = (face: Face) => Option.filter(face.advance(TATWEEL), Numb
 const nuqtaWidth = (face: Face) =>
     Option.flatMap(face.glyph(0x6_28), (glyph) =>
         Option.liftPredicate(
-            Profile.traceOutline(face.font, glyph)
-                .map((contour) => Array.match(contour.map(Tuple.get(0)), { onEmpty: () => 0, onNonEmpty: (points) => Array.max(points, Order.Number) - Array.min(points, Order.Number) }))
+            Outline.glyph(face, glyph)
+                .contours.flatMap((contour) => Option.toArray(Path.make({ contours: [contour] }).bounds()))
+                .map(Struct.get('width'))
                 .filter(Number.isGreaterThan(0)),
             Array.isArrayNonEmpty,
-        ).pipe(Option.map((widths) => face.em(Array.min(widths, Order.Number)))),
+        ).pipe(Option.map((widths) => Array.min(widths, Order.Number))),
     );
 const elongationOf = (settings: Pick<TextStyle, 'kashida'>) => Option.liftPredicate(settings.kashida, TextStyle.fields.kashida.schema.elongated);
 const matchesGroups = (groups: Elongation['places'][number]['before']) => (group: JoiningGroup) => Option.match(groups, { onNone: Function.constTrue, onSome: (set) => set.groups.includes(group.value) !== set.except });

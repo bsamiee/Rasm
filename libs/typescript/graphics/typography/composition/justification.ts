@@ -134,7 +134,7 @@ class Justification extends Data.Class<
                           ] as const);
                 });
                 const added = { ...justification.added, word: measured.word - justification.base.word, letter: measured.letter, glyph: measured.glyph - justification.base.glyph };
-                return { shaped: ShapedText.make({ text: shaped.text, span: shaped.span, glyphs, missing: shaped.missing }), ratios: { word: divideOr(measured.word, justification.base.word, spacing.word.desired), letter: divideOr(slot, base.space, spacing.letter.desired), glyph: widening }, added };
+                return { shaped: ShapedText.make({ text: shaped.text, span: shaped.span, size: shaped.size, glyphs, missing: shaped.missing }), ratios: { word: divideOr(measured.word, justification.base.word, spacing.word.desired), letter: divideOr(slot, base.space, spacing.letter.desired), glyph: widening }, added };
             },
         );
         return {
@@ -148,7 +148,7 @@ class Justification extends Data.Class<
         const shaped =
             scales.size === 0
                 ? raw
-                : ShapedText.make({ text: raw.text, span: raw.span, glyphs: raw.glyphs.map((glyph) => Option.match(Option.fromUndefinedOr(scales.get(glyph.cluster)), { onNone: () => glyph, onSome: (scale) => ({ ...rescaled(glyph, scale), xAdvance: glyph.xAdvance * scale }) })), missing: raw.missing });
+                : ShapedText.make({ text: raw.text, span: raw.span, size: raw.size, glyphs: raw.glyphs.map((glyph) => Option.match(Option.fromUndefinedOr(scales.get(glyph.cluster)), { onNone: () => glyph, onSome: (scale) => ({ ...rescaled(glyph, scale), xAdvance: glyph.xAdvance * scale }) })), missing: raw.missing });
         return new Justification({ ...this, run, scales, shaped, base: bases({ face: this.face, scriptFamily: this.scriptFamily, run }, shaped) });
     }
     applyFeature(feature: Feature, limit: number) {

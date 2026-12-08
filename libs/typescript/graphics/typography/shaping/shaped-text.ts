@@ -45,6 +45,7 @@ class Run extends Schema.Opaque<Run>()(
 class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbol }>('ShapedText')({
     text: Schema.String,
     span: Span,
+    size: CharacterStyle.fields.size,
     glyphs: Schema.Array(
         Schema.Struct({
             ...Struct.Record(['glyph', 'cluster'], Schema.Int),
@@ -133,7 +134,7 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
                 },
             }),
         );
-        return ShapedText.make({ text, span, glyphs, missing: Array.dedupe(characters.filter(({ cluster }) => unmapped.has(cluster)).map(({ codepoint }) => String.fromCodePoint(codepoint))) });
+        return ShapedText.make({ text, span, size: style.size, glyphs, missing: Array.dedupe(characters.filter(({ cluster }) => unmapped.has(cluster)).map(({ codepoint }) => String.fromCodePoint(codepoint))) });
     };
     static readonly measureKerning = (face: Pick<Face, 'font' | 'em'>, run: Run, style = UNSTYLED) => {
         const kerned = position(face, run, style);
