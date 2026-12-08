@@ -56,8 +56,8 @@
     "dependencies": {
         "@msgpack/msgpack": "catalog:",
         "@opentelemetry/semantic-conventions": "catalog:",
+        "@rasm/http": "workspace:*",
         "@rasm/telemetry": "workspace:*",
-        "statuses": "catalog:",
         "whatwg-mimetype": "catalog:"
     },
     "devDependencies": {

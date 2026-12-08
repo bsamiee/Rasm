@@ -1,7 +1,7 @@
-import { MIMEType } from 'node:util';
 import { Duration, Effect, Match, Option, Record, Ref, Result, Schedule, Stream, String } from 'effect';
 import { Sse } from 'effect/encoding';
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from 'effect/http';
+import { MIMEType } from 'whatwg-mimetype';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -25,7 +25,7 @@ const EventSource = {
                 return Match.value({
                     status: response.status,
                     eventStream: Option.fromNullishOr(response.headers['content-type']).pipe(
-                        Option.flatMap(Option.liftThrowable((type: string) => new MIMEType(type).essence)),
+                        Option.flatMapNullishOr((type) => MIMEType.parse(type)?.essence),
                         Option.exists((essence) => essence === 'text/event-stream'),
                     ),
                 }).pipe(

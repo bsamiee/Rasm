@@ -1,7 +1,7 @@
+import { Problem } from '@rasm/http/problem';
 import { Duration, Effect, ErrorReporter, Function, Option, pipe, Record, Schema, String, Struct } from 'effect';
-import { Headers, HttpServerRespondable, HttpServerResponse, HttpStatus, ProblemDetails } from 'effect/http';
+import { Headers, HttpServerRespondable, HttpServerResponse, HttpStatus } from 'effect/http';
 import type { OpenRpc } from 'effect/rpc';
-import { message } from 'statuses';
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -24,28 +24,15 @@ class RpcError
 {
     // --- [DESCRIPTORS]
 
-    static readonly #byReason = Record.map(
-        {
-            Unauthorized: { code: -32_001, status: 'Unauthorized' },
-            Forbidden: { code: -32_003, status: 'Forbidden' },
-            NotFound: { code: -32_004, status: 'NotFound' },
-            InvalidArgument: { code: -32_602, status: 'BadRequest' },
-            DeadlineExceeded: { code: -32_054, status: 'GatewayTimeout' },
-            RateLimited: { code: -32_029, status: 'TooManyRequests' },
-            Unavailable: { code: -32_053, status: 'ServiceUnavailable' },
-        } as const satisfies Record<RpcError['reason']['_tag'], { readonly code: number; readonly status: HttpStatus.Literal }>,
-        ({ code, status }) => ({
-            code,
-            response: ProblemDetails.toResponse({
-                type: ProblemDetails.blankType,
-                status: HttpStatus.fromLiteral(status),
-                ...Option.fromUndefinedOr(message[HttpStatus.fromLiteral(status)]).pipe(
-                    Option.map((title) => ({ title })),
-                    Option.getOrUndefined,
-                ),
-            }),
-        }),
-    );
+    static readonly #byReason = {
+        Unauthorized: { code: -32_001, status: 'Unauthorized' },
+        Forbidden: { code: -32_003, status: 'Forbidden' },
+        NotFound: { code: -32_004, status: 'NotFound' },
+        InvalidArgument: { code: -32_602, status: 'BadRequest' },
+        DeadlineExceeded: { code: -32_054, status: 'GatewayTimeout' },
+        RateLimited: { code: -32_029, status: 'TooManyRequests' },
+        Unavailable: { code: -32_053, status: 'ServiceUnavailable' },
+    } as const satisfies Record<RpcError['reason']['_tag'], { readonly code: number; readonly status: HttpStatus.Literal }>;
 
     static readonly openRpcErrors: readonly OpenRpc.OpenRPCError[] = Record.collect(RpcError.#byReason, (tag, { code }) => ({ code, message: String.noCase(tag, { transform: String.capitalize }) }));
 
@@ -76,11 +63,16 @@ class RpcError
     // --- [HTTP]
 
     get status(): number {
-        return RpcError.#byReason[this.reason._tag].response.status;
+        return HttpStatus.fromLiteral(RpcError.#byReason[this.reason._tag].status);
     }
 
     [HttpServerRespondable.symbol](): Effect.Effect<HttpServerResponse.HttpServerResponse> {
-        const { response } = RpcError.#byReason[this.reason._tag];
+        const response = Problem.blank(RpcError.#byReason[this.reason._tag].status, {
+            ...Option.fromUndefinedOr(RpcError.fields.reason.matchOrElse(this.reason, { Unauthorized: Struct.get('detail'), Forbidden: Struct.get('detail'), InvalidArgument: Struct.get('detail'), Unavailable: Struct.get('detail') }, Function.constUndefined)).pipe(
+                Option.map((detail) => ({ detail })),
+                Option.getOrUndefined,
+            ),
+        });
         return pipe(
             RpcError.fields.reason.matchOrElse(this.reason, { RateLimited: Struct.get('retryAfter'), Unavailable: Struct.get('retryAfter') }, Function.constUndefined),
             Option.fromUndefinedOr,

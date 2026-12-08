@@ -1,6 +1,6 @@
-import { STATUS_CODES } from 'node:http';
-import { Effect, ErrorReporter, type LogLevel, Option, Record, Schema, String, Struct } from 'effect';
-import { HttpServerRespondable, HttpStatus, ProblemDetails } from 'effect/http';
+import { Effect, ErrorReporter, type LogLevel, Record, Schema, String, Struct } from 'effect';
+import { HttpServerRespondable, type HttpStatus } from 'effect/http';
+import { Problem } from '#/problem';
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -53,17 +53,7 @@ class HttpSecurityError
     // --- [HTTP]
 
     [HttpServerRespondable.symbol]() {
-        const status = HttpStatus.fromLiteral(HttpSecurityError.#statuses[this.reason._tag]);
-        return Effect.succeed(
-            ProblemDetails.toResponse({
-                type: ProblemDetails.blankType,
-                status,
-                ...Option.fromUndefinedOr(STATUS_CODES[status]).pipe(
-                    Option.map((title) => ({ title })),
-                    Option.getOrUndefined,
-                ),
-            }),
-        );
+        return Effect.succeed(Problem.blank(HttpSecurityError.#statuses[this.reason._tag]));
     }
 }
 

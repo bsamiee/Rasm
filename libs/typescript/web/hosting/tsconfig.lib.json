@@ -8,19 +8,22 @@
     "exclude": ["dist", "cloudflare/serve.ts", "cloudflare/worker.ts"],
     "references": [
         {
+            "path": "../../network/http"
+        },
+        {
             "path": "../../observability/telemetry"
         },
         {
             "path": "../../data/object-storage/tsconfig.lib.json"
         },
         {
-            "path": "../../graphics/color"
-        },
-        {
             "path": "../../graphics/iconography"
         },
         {
             "path": "../../data/database"
+        },
+        {
+            "path": "../../graphics/color"
         }
     ]
 }

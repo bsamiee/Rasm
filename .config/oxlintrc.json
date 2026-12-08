@@ -353,6 +353,7 @@
                 "**/libs/typescript/graphics/color/**/*.ts",
                 "**/libs/typescript/graphics/vector/**/*.ts",
                 "**/libs/typescript/messaging/**/*.ts",
+                "**/libs/typescript/network/http/**/*.ts",
                 "**/libs/typescript/network/rpc/**/*.ts",
                 "**/libs/typescript/web/hosting/**/*.ts",
                 "**/libs/typescript/web/media/**/*.ts",

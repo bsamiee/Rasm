@@ -17,7 +17,7 @@ class OriginPolicy extends Schema.Class<OriginPolicy, { readonly brand: unique s
 
     // --- [RULES]
 
-    get crossOrigin(): Effect.Effect<void, HttpSecurityError, HttpServerRequest.HttpServerRequest> {
+    crossOrigin(): Effect.Effect<void, HttpSecurityError, HttpServerRequest.HttpServerRequest> {
         return Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) => {
             const { origin, 'sec-fetch-site': site } = request.headers;
             const target = targetOf(request);
@@ -27,7 +27,7 @@ class OriginPolicy extends Schema.Class<OriginPolicy, { readonly brand: unique s
         });
     }
 
-    get upgrade(): Effect.Effect<void, HttpSecurityError, HttpServerRequest.HttpServerRequest> {
+    upgrade(): Effect.Effect<void, HttpSecurityError, HttpServerRequest.HttpServerRequest> {
         return Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) => {
             const { origin } = request.headers;
             const target = targetOf(request);
@@ -36,7 +36,7 @@ class OriginPolicy extends Schema.Class<OriginPolicy, { readonly brand: unique s
         });
     }
 
-    get authority(): Effect.Effect<void, HttpSecurityError, HttpServerRequest.HttpServerRequest> {
+    authority(): Effect.Effect<void, HttpSecurityError, HttpServerRequest.HttpServerRequest> {
         return Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) => {
             const allowed = this.#hosts === undefined || Option.exists(HttpServerRequest.toURL(request), ({ host, hostname }) => this.#hosts?.has(host) === true || this.#hosts?.has(hostname) === true);
             return HttpSecurityError.of({ _tag: 'Authority', authority: request.headers['host'] ?? 'absent' }, request.originalUrl).pipe(Effect.when(Effect.succeed(!allowed)), Effect.asVoid);

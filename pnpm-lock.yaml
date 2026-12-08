@@ -1853,9 +1853,15 @@ importers:
       ipaddr.js:
         specifier: 'catalog:'
         version: 2.5.0
+      statuses:
+        specifier: 'catalog:'
+        version: 3.0.0
       structured-headers:
         specifier: 'catalog:'
         version: 2.1.1
+      whatwg-mimetype:
+        specifier: 'catalog:'
+        version: 5.0.0
     devDependencies:
       '@effect/platform-node':
         specifier: 'catalog:'
@@ -1863,6 +1869,9 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)
+      '@types/whatwg-mimetype':
+        specifier: 'catalog:'
+        version: 5.0.0
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2)
@@ -1875,12 +1884,12 @@ importers:
       '@opentelemetry/semantic-conventions':
         specifier: 'catalog:'
         version: 1.45.0
+      '@rasm/http':
+        specifier: workspace:*
+        version: link:../http
       '@rasm/telemetry':
         specifier: workspace:*
         version: link:../../observability/telemetry
-      statuses:
-        specifier: 'catalog:'
-        version: 3.0.0
       whatwg-mimetype:
         specifier: 'catalog:'
         version: 5.0.0
@@ -2061,9 +2070,9 @@ importers:
       '@opentelemetry/semantic-conventions':
         specifier: 'catalog:'
         version: 1.45.0
-      statuses:
-        specifier: 'catalog:'
-        version: 3.0.0
+      '@rasm/http':
+        specifier: workspace:*
+        version: link:../../network/http
       structured-headers:
         specifier: 'catalog:'
         version: 2.1.1
@@ -3869,6 +3878,9 @@ importers:
 
   tests/libs/typescript/network/http:
     devDependencies:
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.2.1(effect@4.2.1(patch_hash=a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2))(redis@6.3.1(@opentelemetry/api@1.10.0))
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1(patch_hash=a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2))(vitest@5.2.0-beta.1)

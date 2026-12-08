@@ -18,14 +18,14 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./content-security-policy": "./content-security-policy.ts",
-        "./egress": "./egress.ts",
         "./errors": "./errors.ts",
         "./event-source": "./event-source.ts",
         "./message-signature": "./message-signature.ts",
-        "./node": "./node.ts",
-        "./origin-policy": "./origin-policy.ts",
-        "./security-headers": "./security-headers.ts",
+        "./policy/egress": "./policy/egress.ts",
+        "./policy/egress.node": "./policy/egress.node.ts",
+        "./policy/origin": "./policy/origin.ts",
+        "./policy/response": "./policy/response.ts",
+        "./problem": "./problem.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -33,14 +33,14 @@
             "#/*": "./dist/*.js"
         },
         "exports": {
-            "./content-security-policy": "./dist/content-security-policy.js",
-            "./egress": "./dist/egress.js",
             "./errors": "./dist/errors.js",
             "./event-source": "./dist/event-source.js",
             "./message-signature": "./dist/message-signature.js",
-            "./node": "./dist/node.js",
-            "./origin-policy": "./dist/origin-policy.js",
-            "./security-headers": "./dist/security-headers.js",
+            "./policy/egress": "./dist/policy/egress.js",
+            "./policy/egress.node": "./dist/policy/egress.node.js",
+            "./policy/origin": "./dist/policy/origin.js",
+            "./policy/response": "./dist/policy/response.js",
+            "./problem": "./dist/problem.js",
             "./package.json": "./package.json"
         },
         "access": "public"
@@ -48,11 +48,14 @@
     "dependencies": {
         "http-message-sig": "catalog:",
         "ipaddr.js": "catalog:",
-        "structured-headers": "catalog:"
+        "statuses": "catalog:",
+        "structured-headers": "catalog:",
+        "whatwg-mimetype": "catalog:"
     },
     "devDependencies": {
         "@effect/platform-node": "catalog:",
         "@types/node": "catalog:",
+        "@types/whatwg-mimetype": "catalog:",
         "effect": "catalog:"
     },
     "peerDependencies": {

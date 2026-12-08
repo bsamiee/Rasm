@@ -8,6 +8,9 @@
     "references": [
         {
             "path": "../../observability/telemetry"
+        },
+        {
+            "path": "../http"
         }
     ]
 }

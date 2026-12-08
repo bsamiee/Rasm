@@ -1,6 +1,6 @@
-import { Effect, ErrorReporter, type LogLevel, Option, Record, Schema, String, Struct } from 'effect';
-import { HttpServerRespondable, HttpStatus, ProblemDetails } from 'effect/http';
-import { message } from 'statuses';
+import { Problem } from '@rasm/http/problem';
+import { Effect, ErrorReporter, type LogLevel, Record, Schema, String, Struct } from 'effect';
+import { HttpServerRespondable, type HttpStatus } from 'effect/http';
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -45,16 +45,7 @@ class HostingError
 
     [HttpServerRespondable.symbol]() {
         const { status } = HostingError.#responses[this.reason._tag];
-        return Effect.succeed(
-            ProblemDetails.toResponse({
-                type: ProblemDetails.blankType,
-                status: HttpStatus.fromLiteral(status),
-                ...Option.fromUndefinedOr(message[HttpStatus.fromLiteral(status)]).pipe(
-                    Option.map((title) => ({ title })),
-                    Option.getOrUndefined,
-                ),
-            }),
-        );
+        return Effect.succeed(Problem.blank(status));
     }
 }
 

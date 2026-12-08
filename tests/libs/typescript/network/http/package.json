@@ -4,6 +4,7 @@
     "description": "@rasm/http egress policy suites",
     "type": "module",
     "devDependencies": {
+        "@effect/platform-node": "catalog:",
         "@effect/vitest": "catalog:",
         "@rasm/http": "workspace:*",
         "@types/node": "catalog:",
