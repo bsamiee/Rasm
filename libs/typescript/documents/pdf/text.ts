@@ -3,21 +3,29 @@ import { Direction } from '@rasm/typography/text/direction';
 import { Span } from '@rasm/typography/text/span';
 import { Box } from '@rasm/vector/box';
 import { Point } from '@rasm/vector/point';
+import { Quad } from '@rasm/vector/quad';
 import { DOMParser, type Element, onWarningStopParsing } from '@xmldom/xmldom';
-import { Array, Effect, Equivalence, Number, Option, Order, Predicate, Record, Schema, SchemaGetter, SchemaTransformation, Stream, String, Struct } from 'effect';
+import { Array, type Cause, Effect, Equal, Equivalence, Filter, Function, Number, Option, Order, Predicate, pipe, Record, Schema, SchemaGetter, SchemaTransformation, Stream, String, Struct } from 'effect';
 import type { PDFDocument } from 'mupdf';
 import { Document } from '#/document';
 import { PdfError } from '#/errors';
+import { Role } from '#/role';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Format = 'html' | 'xhtml' | 'text' | 'csv';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const STEXT = {
-    character: { Strikeout: 1, Underline: 2, Synthetic: 4, Bold: 8, Filled: 16, Stroked: 32, Clipped: 64, UnicodeIsCid: 128, UnicodeIsGid: 256, SyntheticLarge: 512 },
+    character: { Strikeout: 1, Underline: 2, Synthetic: 4, Bold: 8, Filled: 16, Stroked: 32, Clipped: 64, UnicodeIsCid: 128, UnicodeIsGid: 256, SyntheticLarge: 512, Highlight: 1024 },
     joined: 1,
     visual: 3,
 } as const;
 const MARK = /\p{M}/u;
 const SPACE = /\s+/u;
+const AXIS = { rows: ({ minY, maxY }: Box) => ({ start: minY, end: maxY }), columns: ({ minX, maxX }: Box) => ({ start: minX, end: maxX }) } as const;
+const COLUMNS = { LTR: (parts) => parts, RTL: (parts) => Array.reverse(parts) } as const satisfies Record<Direction, <A>(parts: readonly A[]) => readonly A[]>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -31,16 +39,6 @@ const Bounds = Schema.TemplateLiteralParser([Schema.Finite, ' ', Schema.Finite, 
     ),
 );
 
-class Quad extends Schema.Opaque<Quad>()(Schema.Struct({ upperLeft: Point, upperRight: Point, lowerLeft: Point, lowerRight: Point })) {
-    static readonly bounds = (quad: Quad): Box => {
-        const corners = [quad.upperLeft, quad.upperRight, quad.lowerLeft, quad.lowerRight] as const;
-        const xs = Array.map(corners, Struct.get('x'));
-        const ys = Array.map(corners, Struct.get('y'));
-        return Box.fromBounds({ minX: Array.min(xs, Number.Order), minY: Array.min(ys, Number.Order), maxX: Array.max(xs, Number.Order), maxY: Array.max(ys, Number.Order) });
-    };
-    static readonly along = ({ upperLeft, lowerRight }: Quad, baseline: Point): number => ((upperLeft.x + lowerRight.x) * baseline.x + (upperLeft.y + lowerRight.y) * baseline.y) / 2;
-}
-
 const Unit = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 
 class Color extends Schema.Opaque<Color>()(Schema.Struct({ red: Unit, green: Unit, blue: Unit, alpha: Unit })) {
@@ -49,14 +47,22 @@ class Color extends Schema.Opaque<Color>()(Schema.Struct({ red: Unit, green: Uni
 
 class Character extends Schema.Opaque<Character>()(Schema.Struct({ text: Schema.String, quad: Quad, origin: Point, flags: Schema.Array(Schema.Literals(Struct.keys(STEXT.character))) })) {}
 
+class Word extends Schema.Opaque<Word>()(Schema.Struct({ text: Schema.String, quads: Schema.NonEmptyArray(Quad), characters: Schema.NonEmptyArray(Character) })) {}
+
+const Segmenter = Schema.String.pipe(
+    Schema.decodeTo(Schema.instanceOf(Intl.Segmenter).check(Schema.makeFilter((segmenter) => segmenter.resolvedOptions().granularity === 'word')), SchemaTransformation.transform({ decode: (locale) => new Intl.Segmenter(locale, { granularity: 'word' }), encode: (segmenter) => segmenter.resolvedOptions().locale })),
+);
+
 const Writing = Schema.Literals(['Horizontal', 'Vertical']);
 
 const Justification = Schema.Literals(['Unknown', 'Left', 'Center', 'Right', 'Full']);
 
+const ReadingOrder = Schema.Literals(['Content', 'Structure', 'Geometric']);
+
 const HexNumber = Schema.String.check(Schema.isPattern(/^#?[\da-f]+$/u)).pipe(Schema.decodeTo(Schema.Int, SchemaTransformation.transform({ decode: (text) => Number.Number.parseInt(text.replace('#', ''), 16), encode: (value) => value.toString(16) })));
 
 const Positions = Schema.String.pipe(
-    Schema.decodeTo(Schema.Array(Schema.FiniteFromString), {
+    Schema.decodeTo(Schema.Array(Schema.FiniteFromString).pipe(Schema.refine(Array.isReadonlyArrayNonEmpty)), {
         decode: SchemaGetter.transform((text: string) => text.split(' ').filter(String.isNonEmpty)),
         encode: SchemaGetter.transform((values: readonly string[]) => values.join(' ')),
     }),
@@ -124,8 +130,9 @@ class Line extends Schema.Class<Line, { readonly brand: unique symbol }>('Line')
     baseline: Point,
     joined: Schema.Boolean,
     runs: Schema.Array(Run),
+    segmenter: Segmenter,
 }) {
-    static readonly fromStext = ({ bbox, wmode, dir, flags, children }: StextLine, base: Option.Option<Direction>): Line => {
+    static readonly fromStext = ({ bbox, wmode, dir, flags, children }: StextLine, base: Option.Option<Direction>, segmenter: Intl.Segmenter): Line => {
         const stream = Array.flatMap(children, ({ name, size, children: characters }) => Array.map(characters, (character) => ({ ...character, font: { name, size } })));
         const content = stream.some(({ bidi }) => bidi === STEXT.visual)
             ? Array.flatMap(
@@ -136,7 +143,7 @@ class Line extends Schema.Class<Line, { readonly brand: unique symbol }>('Line')
         const clusters = Array.map(
             Array.sortWith(
                 Array.groupWith(content, (next) => MARK.test(next.c)),
-                (cluster) => Quad.along(Array.headNonEmpty(cluster).quad, dir),
+                (cluster) => Point.dot(Array.headNonEmpty(cluster).quad.center(), dir),
                 Order.Number,
             ),
             (cluster) => ({ cluster, text: cluster.map(Struct.get('c')).join('') }),
@@ -157,10 +164,11 @@ class Line extends Schema.Class<Line, { readonly brand: unique symbol }>('Line')
                     direction,
                     font,
                     color: Color.of({ rgb: color, alpha }),
-                    bounds: Array.reduce(Array.tailNonEmpty(group), Quad.bounds(quad), (box, character) => box.union(Quad.bounds(character.quad))),
+                    bounds: Array.reduce(Array.tailNonEmpty(group), quad.bounds(), (box, character) => box.union(character.quad.bounds())),
                     characters: Array.map(group, (character) => ({ text: character.c, quad: character.quad, origin: Point.of(character.x, character.y), flags: Struct.keys(STEXT.character).filter((flag) => (character.flags & STEXT.character[flag]) !== 0) })),
                 });
             }),
+            segmenter,
         });
     };
 
@@ -170,50 +178,85 @@ class Line extends Schema.Class<Line, { readonly brand: unique symbol }>('Line')
     flow(): readonly Character[] {
         return Array.dropRight(this.runs.flatMap(Struct.get('characters')), this.joined ? 1 : 0);
     }
+    quad(characters: Array.NonEmptyReadonlyArray<Character>): Quad {
+        const ordered = Array.sortWith(characters, (character) => Point.dot(character.quad.center(), this.baseline), Order.Number);
+        const first = Array.headNonEmpty(ordered).quad;
+        const last = Array.lastNonEmpty(ordered).quad;
+        return Quad.make({ upperLeft: first.upperLeft, upperRight: last.upperRight, lowerLeft: first.lowerLeft, lowerRight: last.lowerRight });
+    }
+    words(): readonly Word[] {
+        const [, spans] = Array.mapAccum(this.runs.flatMap(Struct.get('characters')), 0, (start, character) => [start + character.text.length, { character, start, end: start + character.text.length }] as const);
+        return Iterator.from(this.segmenter.segment(this.text()))
+            .filter(({ isWordLike }) => isWordLike === true)
+            .flatMap(({ segment, index }) => {
+                const characters = spans.filter(({ start, end }) => start < index + segment.length && end > index).map(Struct.get('character'));
+                return Array.isReadonlyArrayNonEmpty(characters) ? [{ text: segment, quads: Array.of(this.quad(characters)), characters }] : [];
+            })
+            .toArray();
+    }
 }
 
-const Structure = Schema.Array(Schema.Struct({ index: Schema.Int, bounds: Box, role: Schema.Option(Schema.Struct({ raw: Schema.String, standard: Schema.String })) }));
+const Structure = Schema.Array(Schema.Struct({ index: Schema.Int, bounds: Box, role: Schema.Option(Schema.Struct({ name: Schema.String, type: Role })) }));
 
-const Boundary = Schema.Struct({ position: Schema.Finite, uncertainty: Schema.Finite });
+class Boundary extends Schema.Opaque<Boundary>()(Schema.Struct({ position: Schema.Finite, uncertainty: Schema.Finite })) {}
+
+const Index = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+
+const Extent = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
+
+class Cell extends Schema.Opaque<Cell>()(Schema.Struct({ row: Index, column: Index, rowSpan: Extent, columnSpan: Extent, header: Schema.Boolean, bounds: Box, lines: Schema.Array(Line) })) {}
 
 const Block = Schema.TaggedUnion({
     Text: { bounds: Box, justification: Justification, lines: Schema.Array(Line), structure: Structure },
     Image: { bounds: Box, structure: Structure },
     Vector: { bounds: Box, stroked: Schema.Boolean, rectangle: Schema.Boolean, continues: Schema.Boolean, highlight: Schema.Boolean, strikeout: Schema.Boolean, underline: Schema.Boolean, color: Color, structure: Structure },
-    Grid: { columns: Schema.Array(Boundary), rows: Schema.Array(Boundary), structure: Structure },
+    Table: { bounds: Box, columns: Schema.NonEmptyArray(Boundary), rows: Schema.NonEmptyArray(Boundary), cells: Schema.Array(Cell), structure: Structure },
 });
+
+const passages = Block.matchOrElse({ Text: ({ lines }): readonly (readonly Line[])[] => [lines], Table: ({ cells }) => cells.map(Struct.get('lines')) }, (): readonly (readonly Line[])[] => []);
 
 const StextNode = Schema.TaggedUnion({
     page: { children: Schema.Array(Schema.Unknown) },
-    struct: { idx: Schema.FiniteFromString, bbox: Bounds, raw: Schema.optionalKey(Schema.String), std: Schema.optionalKey(Schema.String), children: Schema.Array(Schema.Unknown) },
+    struct: {
+        idx: Schema.FiniteFromString,
+        bbox: Bounds,
+        raw: Schema.optionalKey(Schema.String),
+        std: Schema.optionalKey(Schema.Union([Schema.Literals(['NonDtruct']).pipe(Schema.decodeTo(Role.cases.Standard, SchemaTransformation.transform({ decode: (): typeof Role.cases.Standard.Encoded => ({ _tag: 'Standard', type: 'NonStruct' }), encode: () => 'NonDtruct' as const }))), Role.Name])),
+        children: Schema.Array(Schema.Unknown),
+    },
     block: { bbox: Bounds, justify: Schema.Literals(['unknown', 'left', 'center', 'right', 'full']).transform(Justification.literals), children: Schema.Array(StextLine) },
     image: { bbox: Bounds },
     vector: { bbox: Bounds, stroke: Bit, rectangle: Bit, continues: Bit, mark: Bit, s: Bit, u: Bit, argb: HexNumber },
-    grid: { xpos: Positions, xuncertainty: Positions, ypos: Positions, yuncertainty: Positions },
 });
+
+class Grid extends Schema.Opaque<Grid>()(Schema.TaggedStruct('grid', { xpos: Positions, xuncertainty: Positions, ypos: Positions, yuncertainty: Positions })) {}
+
+const StextTree = Schema.Union([StextNode, Grid]);
 
 class Matching extends Schema.Opaque<Matching>()(Schema.Struct({ ignoreCase: Schema.optionalKey(Schema.Boolean), ignoreDiacritics: Schema.optionalKey(Schema.Boolean) })) {}
 
 class Layout extends Schema.Class<Layout, { readonly brand: unique symbol }>('Layout')({ blocks: Schema.Array(Block) }) {
     static readonly Block = Block;
-    static readonly Quad = Quad;
 
     text(): string {
         return this.blocks
-            .filter(Block.guards.Text)
-            .map(({ lines }) => `${lines.map((line) => `${line.flow().map(Struct.get('text')).join('')}${line.joined ? '' : '\n'}`).join('')}\n`)
+            .flatMap(passages)
+            .map((lines) => `${lines.map((line) => `${line.flow().map(Struct.get('text')).join('')}${line.joined ? '' : '\n'}`).join('')}\n`)
             .join('');
+    }
+    words(): readonly Word[] {
+        return this.blocks.flatMap(passages).flatMap((lines) => lines.flatMap((line) => line.words()));
     }
     search(query: string | RegExp, { ignoreCase = false, ignoreDiacritics = false }: Matching = {}): readonly Array.NonEmptyReadonlyArray<Quad>[] {
         const marks = new RegExp(MARK, 'gu');
         const fold = (text: string) => (ignoreDiacritics ? text.normalize('NFD').replaceAll(marks, '') : text);
         const { source, flags } = Predicate.isRegExp(query) ? query : { source: fold(query).trim().split(SPACE).map(RegExp.escape).join(SPACE.source), flags: 'u' };
         const pattern = new RegExp(source, Array.dedupe([...flags, 'g', ...(ignoreCase ? ['i'] : [])]).join(''));
-        return this.blocks.filter(Block.guards.Text).flatMap(({ lines }) => {
+        return this.blocks.flatMap(passages).flatMap((lines) => {
             const [, units] = Array.mapAccum(
                 lines.flatMap((line) =>
                     Array.append(
-                        Array.map(line.flow(), (character) => ({ text: fold(character.text), place: Option.some({ quad: character.quad, line, along: Quad.along(character.quad, line.baseline) }) })),
+                        Array.map(line.flow(), (character) => ({ text: fold(character.text), place: Option.some({ character, line }) })),
                         { text: line.joined ? '' : '\n', place: Option.none() },
                     ),
                 ),
@@ -226,23 +269,17 @@ class Layout extends Schema.Class<Layout, { readonly brand: unique symbol }>('La
                 .map((places) =>
                     Array.map(
                         Array.groupWith(places, (next, head) => next.line === head.line),
-                        (group) => {
-                            const ordered = Array.sortWith(group, Struct.get('along'), Order.Number);
-                            const first = Array.headNonEmpty(ordered).quad;
-                            const last = Array.lastNonEmpty(ordered).quad;
-                            return { upperLeft: first.upperLeft, upperRight: last.upperRight, lowerLeft: first.lowerLeft, lowerRight: last.lowerRight };
-                        },
+                        (group) => Array.headNonEmpty(group).line.quad(Array.map(group, Struct.get('character'))),
                     ),
                 );
         });
     }
 }
 
-class Options extends Schema.Opaque<Options>()(
+class StextOptions extends Schema.Opaque<StextOptions>()(
     Schema.Struct({
-        direction: Schema.optionalKey(Direction),
         clipRect: Schema.optionalKey(Box),
-        ...Record.fromIterableWith(
+        ...Struct.Record(
             [
                 'preserveImages',
                 'preserveLigatures',
@@ -259,80 +296,227 @@ class Options extends Schema.Opaque<Options>()(
                 'accurateSideBearings',
                 'collectStyles',
                 'clip',
-                'structured',
                 'vectors',
                 'lazyVectors',
                 'fuzzyVectors',
                 'segment',
                 'tableHunt',
-            ] as const,
-            (flag) => [flag, Schema.optionalKey(Schema.Boolean)],
+            ],
+            Schema.optionalKey(Schema.Boolean),
         ),
+    }),
+) {}
+
+class Options extends Schema.Opaque<Options>()(
+    Schema.Struct({
+        ...StextOptions.fields,
+        direction: Schema.optionalKey(Direction),
+        order: Schema.optionalKey(ReadingOrder),
+        locale: Schema.optionalKey(Schema.instanceOf(Intl.Locale)),
     }),
 ) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const node = (element: Element): Readonly<Record<string, unknown>> => ({
-    ...Record.fromEntries(Array.map(Array.fromIterable(element.attributes), ({ name, value }) => [name, value] as const)),
-    _tag: element.tagName,
-    children: Array.map(Array.fromIterable(element.children), node),
+const encoded = (xml: Element): Readonly<Record<string, unknown>> => ({
+    ...Record.fromEntries(Array.map(Array.fromIterable(xml.attributes), ({ name, value }) => [name, value] as const)),
+    _tag: xml.tagName,
+    children: Array.map(Array.fromIterable(xml.children), encoded),
 });
 
-const blocks = (nodes: readonly unknown[], structure: typeof Structure.Type, base: Option.Option<Direction>): Effect.Effect<readonly (typeof Block.Type)[], Schema.SchemaError> =>
-    Effect.forEach(nodes, (encoded) =>
-        Effect.flatMap(
-            Schema.decodeUnknownEffect(StextNode)(encoded),
-            StextNode.match({
-                page: ({ children }) => blocks(children, structure, base),
-                struct: ({ idx, bbox, raw, std, children }) => blocks(children, [...structure, { index: idx, bounds: bbox, role: Option.all({ raw: Option.fromUndefinedOr(raw), standard: Option.fromUndefinedOr(std) }) }], base),
-                block: ({ bbox, justify, children }) => Effect.succeed([Block.cases.Text.make({ bounds: bbox, justification: justify, lines: children.map((line) => Line.fromStext(line, base)), structure })]),
-                image: ({ bbox }) => Effect.succeed([Block.cases.Image.make({ bounds: bbox, structure })]),
-                vector: ({ bbox, stroke, rectangle, continues, mark, s, u, argb }) => Effect.succeed([Block.cases.Vector.make({ bounds: bbox, stroked: stroke, rectangle, continues, highlight: mark, strikeout: s, underline: u, color: Color.of({ rgb: argb & 0xff_ff_ff, alpha: argb >>> 24 }), structure })]),
-                grid: ({ xpos, xuncertainty, ypos, yuncertainty }) =>
-                    Effect.succeed([
-                        Block.cases.Grid.make({
-                            columns: Array.zipWith(xpos, xuncertainty, (position, uncertainty) => ({ position, uncertainty })),
-                            rows: Array.zipWith(ypos, yuncertainty, (position, uncertainty) => ({ position, uncertainty })),
-                            structure,
-                        }),
-                    ]),
-            }),
-        ),
-    ).pipe(Effect.map(Array.flatten));
+const decoded = (children: readonly unknown[]): Effect.Effect<readonly (typeof StextTree.Type)[], Schema.SchemaError> => Effect.forEach(children, (child) => Schema.decodeUnknownEffect(StextTree)(child));
 
-const extract = Effect.fn('Text.extract')(function* (document: PDFDocument, index: number, { direction, clipRect, ...flags }: Options = {}) {
-    const subject = `page ${index + 1} structured text`;
+const entry = ({ idx, bbox, raw, std }: typeof StextNode.cases.struct.Type): (typeof Structure.Type)[number] => ({ index: idx, bounds: bbox, role: Option.all({ name: Option.fromUndefinedOr(raw), type: Option.fromUndefinedOr(std) }) });
+
+const standard =
+    (type: (typeof Role.cases.Standard.Type)['type']) =>
+    (role: Role): boolean =>
+        Equal.equals(role, Role.cases.Standard.make({ type }));
+
+const structOf =
+    (type: (typeof Role.cases.Standard.Type)['type']) =>
+    (child: typeof StextTree.Type): child is typeof StextNode.cases.struct.Type =>
+        StextNode.guards.struct(child) && Option.exists(Option.fromUndefinedOr(child.std), standard(type));
+
+const nearest = (boundaries: Array.NonEmptyReadonlyArray<Boundary>, position: number): number =>
+    Array.min(
+        Array.map(boundaries, (boundary, index) => ({ index, distance: Math.abs(boundary.position - position) })),
+        Order.mapInput(Order.Number, Struct.get('distance')),
+    ).index;
+
+const assemble = (tree: readonly (typeof StextTree.Type)[], structure: typeof Structure.Type, line: (stext: StextLine) => Line): Effect.Effect<readonly (typeof Block.Type)[], Schema.SchemaError> => {
+    const [grids, nodes] = Array.partition(tree, Filter.tagged('grid'));
+    return Option.match(Array.head(grids), {
+        onNone: () =>
+            Effect.forEach(
+                nodes,
+                StextNode.match({
+                    page: ({ children }) => Effect.flatMap(decoded(children), (held) => assemble(held, structure, line)),
+                    struct: (struct) => Effect.flatMap(decoded(struct.children), (held) => assemble(held, [...structure, entry(struct)], line)),
+                    block: ({ bbox, justify, children }) => Effect.succeed([Block.cases.Text.make({ bounds: bbox, justification: justify, lines: children.map(line), structure })]),
+                    image: ({ bbox }) => Effect.succeed([Block.cases.Image.make({ bounds: bbox, structure })]),
+                    vector: ({ bbox, stroke, rectangle, continues, mark, s, u, argb }) => Effect.succeed([Block.cases.Vector.make({ bounds: bbox, stroked: stroke, rectangle, continues, highlight: mark, strikeout: s, underline: u, color: Color.of({ rgb: argb & 0xff_ff_ff, alpha: argb >>> 24 }), structure })]),
+                }),
+            ).pipe(Effect.map(Array.flatten)),
+        onSome: Effect.fnUntraced(function* ({ xpos, xuncertainty, ypos, yuncertainty }) {
+            const columns = Array.zipWith(xpos, xuncertainty, (position, uncertainty) => ({ position, uncertainty }));
+            const rows = Array.zipWith(ypos, yuncertainty, (position, uncertainty) => ({ position, uncertainty }));
+            const [trs, loose] = Array.partition(nodes, Filter.fromPredicate(structOf('TR')));
+            const placed = yield* Effect.forEach(trs, (tr) =>
+                Effect.flatMap(decoded(tr.children), (held) => {
+                    const [tds, rest] = Array.partition(held, Filter.fromPredicate(structOf('TD')));
+                    return Effect.all({
+                        cells: Effect.forEach(tds, (td) =>
+                            decoded(td.children).pipe(
+                                Effect.flatMap((within) => assemble(within, [...structure, entry(tr), entry(td)], line)),
+                                Effect.map((within) => {
+                                    const [texts, spilled] = Array.partition(within, Filter.tagged('Text'));
+                                    const row = nearest(rows, td.bbox.minY);
+                                    const column = nearest(columns, td.bbox.minX);
+                                    return {
+                                        cell: Cell.make({
+                                            row,
+                                            column,
+                                            rowSpan: nearest(rows, td.bbox.maxY) - row,
+                                            columnSpan: nearest(columns, td.bbox.maxX) - column,
+                                            header: texts.some(({ structure: path }) => path.some(({ role }) => Option.exists(role, ({ type }) => standard('TH')(type)))),
+                                            bounds: td.bbox,
+                                            lines: texts.flatMap(Struct.get('lines')),
+                                        }),
+                                        spilled,
+                                    };
+                                }),
+                            ),
+                        ),
+                        spilled: assemble(rest, [...structure, entry(tr)], line),
+                    });
+                }),
+            );
+            const spilled = yield* assemble(loose, structure, line);
+            return [
+                Block.cases.Table.make({
+                    bounds: Box.fromBounds({ minX: Array.headNonEmpty(columns).position, minY: Array.headNonEmpty(rows).position, maxX: Array.lastNonEmpty(columns).position, maxY: Array.lastNonEmpty(rows).position }),
+                    columns,
+                    rows,
+                    cells: placed.flatMap(({ cells }) => cells.map(Struct.get('cell'))),
+                    structure,
+                }),
+                ...placed.flatMap(({ cells, spilled: held }) => [...cells.flatMap(Struct.get('spilled')), ...held]),
+                ...spilled,
+            ];
+        }),
+    });
+};
+
+const bands = (blocks: readonly (typeof Block.Type)[], extent: (box: Box) => { readonly start: number; readonly end: number }): readonly (readonly (typeof Block.Type)[])[] => {
+    const [, banded] = Array.mapAccum(
+        Array.sortWith(blocks, (block) => extent(block.bounds).start, Order.Number),
+        { end: Number.Number.NEGATIVE_INFINITY, band: 0 },
+        (state, block) => {
+            const { start, end } = extent(block.bounds);
+            const band = start > state.end ? state.band + 1 : state.band;
+            return [
+                { end: Math.max(state.end, end), band },
+                { block, band },
+            ] as const;
+        },
+    );
+    return Array.isReadonlyArrayNonEmpty(banded) ? Array.groupWith(banded, (next, head) => next.band === head.band).map(Array.map(Struct.get('block'))) : [];
+};
+
+const cut = (blocks: readonly (typeof Block.Type)[], direction: Direction): readonly (typeof Block.Type)[] =>
+    pipe(
+        [bands(blocks, AXIS.rows), COLUMNS[direction](bands(blocks, AXIS.columns))],
+        Array.findFirst((parts) => parts.length > 1),
+        Option.match({ onNone: () => blocks, onSome: (parts) => parts.flatMap((part) => cut(part, direction)) }),
+    );
+
+const READING = {
+    Content: { structured: false, arrange: Function.identity },
+    Structure: { structured: true, arrange: Function.identity },
+    Geometric: {
+        structured: false,
+        arrange: (blocks, base) =>
+            cut(
+                blocks,
+                Option.getOrElse(base, () =>
+                    BidiInfo.of(
+                        blocks
+                            .flatMap(passages)
+                            .flatMap((lines) => lines.map((line) => line.text()))
+                            .join(' '),
+                        Option.none(),
+                    ).base(),
+                ),
+            ),
+    },
+} as const satisfies Record<typeof ReadingOrder.Type, { readonly structured: boolean; readonly arrange: (blocks: readonly (typeof Block.Type)[], base: Option.Option<Direction>) => readonly (typeof Block.Type)[] }>;
+
+const written = Effect.fnUntraced(function* (document: PDFDocument, format: Format | 'stext', { pages, clipRect, ...flags }: StextOptions & { readonly structured?: boolean; readonly pages: readonly number[] }) {
+    const subject = `${format} writer`;
     const mupdf = yield* Document.mupdf;
-    const page = yield* Document.page(document, index);
     const buffer = yield* Document.acquire(() => new mupdf.Buffer(), subject);
-    const writer = yield* Document.acquire(() => new mupdf.DocumentWriter(buffer, 'stext', { ...Record.mapKeys(flags, String.kebabCase), ...Record.getSomes({ 'clip-rect': Option.map(Option.fromUndefinedOr(clipRect), ({ minX, minY, maxX, maxY }) => [minX, minY, maxX, maxY].join(':')) }) }), subject);
-    const device = yield* Document.acquire(() => writer.beginPage(page.getBounds()), subject);
-    const xml = yield* Effect.try({
+    const writer = yield* Effect.acquireRelease(
+        Effect.try({
+            try: () => new mupdf.DocumentWriter(buffer, format, { ...Record.mapKeys(flags, String.kebabCase), ...Record.getSomes({ 'clip-rect': Option.map(Option.fromUndefinedOr(clipRect), ({ minX, minY, maxX, maxY }) => [minX, minY, maxX, maxY].join(':')) }) }),
+            catch: PdfError.of({ _tag: 'Unsupported', engine: 'mupdf' }, subject),
+        }),
+        (opened) => Effect.sync(() => opened.destroy()),
+    );
+    yield* Effect.forEach(
+        pages,
+        (index) =>
+            Effect.gen(function* () {
+                const page = yield* Document.page(document, index);
+                const device = yield* Document.acquire(() => writer.beginPage(page.getBounds()), `page ${index + 1} ${format}`);
+                yield* Effect.try({
+                    try: () => {
+                        page.run(device, mupdf.Matrix.identity);
+                        writer.endPage();
+                    },
+                    catch: PdfError.of({ _tag: 'Engine', engine: 'mupdf' }, `page ${index + 1} ${format}`),
+                });
+            }).pipe(Effect.scoped),
+        { discard: true },
+    );
+    return yield* Effect.try({
         try: () => {
-            page.run(device, mupdf.Matrix.identity);
-            writer.endPage();
             writer.close();
             return buffer.asString();
         },
         catch: PdfError.of({ _tag: 'Engine', engine: 'mupdf' }, subject),
     });
-    const pages = yield* Effect.try({
-        try: () => Array.map(Array.fromIterable(new DOMParser({ onError: onWarningStopParsing }).parseFromString(xml, 'text/xml').getElementsByTagName('page')), node),
-        catch: PdfError.of({ _tag: 'Malformed' }, subject),
-    });
-    return yield* blocks(pages, [], Option.fromUndefinedOr(direction)).pipe(Effect.mapBoth({ onFailure: PdfError.of({ _tag: 'Malformed' }, subject), onSuccess: (decoded) => Layout.make({ blocks: decoded }) }));
 }, Effect.scoped);
 
-const search = (document: PDFDocument, query: string | RegExp, { pages, ...options }: Options & Matching & { readonly pages?: readonly number[] } = {}) =>
-    Stream.fromIterable(pages ?? Document.indices(document)).pipe(
-        Stream.mapEffect((index) => Effect.map(extract(document, index, Struct.omit(options, Struct.keys(Matching.fields))), (layout) => layout.search(query, Struct.pick(options, Struct.keys(Matching.fields))).map((quads) => ({ page: index, quads })))),
+const extract = Effect.fn('Text.extract')(function* (document: PDFDocument, index: number, { direction, order = 'Content', locale, ...flags }: Options = {}) {
+    const subject = `page ${index + 1} stext`;
+    const reading = READING[order];
+    const xml = yield* written(document, 'stext', { ...flags, structured: reading.structured, pages: [index] });
+    const tree = yield* Effect.try({
+        try: () => Array.map(Array.fromIterable(new DOMParser({ onError: onWarningStopParsing }).parseFromString(xml, 'text/xml').getElementsByTagName('page')), encoded),
+        catch: PdfError.of({ _tag: 'Malformed' }, subject),
+    });
+    const base = Option.fromUndefinedOr(direction);
+    const segmenter = new Intl.Segmenter(locale, { granularity: 'word' });
+    return yield* Effect.flatMap(decoded(tree), (held) => assemble(held, [], (stext) => Line.fromStext(stext, base, segmenter))).pipe(Effect.mapBoth({ onFailure: PdfError.of({ _tag: 'Malformed' }, subject), onSuccess: (arranged) => Layout.make({ blocks: reading.arrange(arranged, base) }) }));
+});
+
+const pages = (document: PDFDocument, { pages: selected, ...options }: Options & { readonly pages?: readonly number[] } = {}): Stream.Stream<{ readonly page: number; readonly layout: Layout }, PdfError | Cause.NoSuchElementError> =>
+    Stream.fromIterable(selected ?? Document.indices(document)).pipe(Stream.mapEffect((page) => Effect.map(extract(document, page, options), (layout) => ({ page, layout }))));
+
+const search = (document: PDFDocument, query: string | RegExp, options: Options & Matching & { readonly pages?: readonly number[] } = {}) =>
+    pages(document, Struct.omit(options, Struct.keys(Matching.fields))).pipe(
+        Stream.map(({ page, layout }) => layout.search(query, Struct.pick(options, Struct.keys(Matching.fields))).map((quads) => ({ page, quads }))),
         Stream.flattenIterable,
     );
 
+const write = Effect.fn('Text.write')(function* (document: PDFDocument, format: Format, { pages: selected = Document.indices(document), ...flags }: StextOptions & { readonly pages?: readonly number[] } = {}) {
+    return yield* written(document, format, { ...flags, pages: selected });
+});
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Text = { Options, Layout, extract, search } as const;
+const Text = { Options, Layout, extract, pages, search, write } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
