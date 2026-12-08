@@ -1,17 +1,15 @@
 {
-    "schemaVersion": 1,
-    "deterministic": {
-        "maxFalseInvalidations": 0,
-        "maxReadmeAffectedTasks": 0,
-        "minSingleLeafCacheHitRatePct": 95,
-        "maxOxlintBatchInvocations": 1
-    },
-    "timing": {
-        "maxRegressionMultiplier": 1.15,
-        "nxShowProjectsWarmMaxSeconds": 0.9,
-        "nxShowProjectsColdMaxSeconds": 5.5,
-        "nxShowProjectsColdMaxRssBytes": 2915000000,
-        "nxAffectedWarmMaxSeconds": 1.0,
-        "checkOxlintSample20MaxSeconds": 4.6
+    "regressionMultiplier": 1.15,
+    "bounds": {
+        "cacheInvalidation.totalFalseInvalidations": { "max": 0 },
+        "cacheInvalidation.readmeAffectedTasks": { "max": 0 },
+        "cacheInvalidation.minLeafCacheHitRatePct": { "min": 95 },
+        "batch.oxlintFull.batchInvocations": { "min": 1, "max": 1 },
+        "batch.oxlintSample20.batchInvocations": { "min": 1, "max": 1 },
+        "batch.oxlintSample20.wallSeconds": { "max": 4.6 },
+        "nxShowProjects.warm.wallSeconds": { "max": 0.9 },
+        "nxShowProjects.cold.wallSeconds": { "max": 5.5 },
+        "nxShowProjects.cold.maxRssBytes": { "max": 2915000000 },
+        "affected.wallSeconds": { "max": 1.0 }
     }
 }

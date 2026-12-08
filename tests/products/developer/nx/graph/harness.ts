@@ -1,835 +1,446 @@
-import { cpus, platform, release, totalmem } from 'node:os';
-import { dirname, resolve } from 'node:path';
-import process, { env, execPath, version as nodeVersion } from 'node:process';
+import { availableParallelism, cpus, platform, release, totalmem } from 'node:os';
+import { dirname } from 'node:path';
+import { execPath, version } from 'node:process';
 import { fileURLToPath } from 'node:url';
-import { createProjectGraphAsync, type NxJsonConfiguration, type ProjectGraph, workspaceRoot } from '@nx/devkit';
-import { runtime } from '@rasm/nx/runtime';
-import { Array, Cause, Console, DateTime, Effect, FileSystem, Function, Number as EffectNumber, Option, Order, Path, pipe, Predicate, Record, Result, Schema, Stream, String as EffectString, Struct } from 'effect';
+import { runMain } from '@effect/platform-node/NodeRuntime';
+import { layer } from '@effect/platform-node/NodeServices';
+import { createProjectFileMapUsingProjectGraph, createProjectGraphAsync, type NxJsonConfiguration, type ProjectGraph, workspaceRoot } from '@nx/devkit';
+import { run } from '@rasm/process/run';
+import { Array, Cause, Console, DateTime, Effect, FileSystem, Formatter, Number, Option, Order, Path, Predicate, Record, Schema, Struct } from 'effect';
 import { Command, Flag } from 'effect/cli';
-import { ChildProcess, CommandLine } from 'effect/process';
+import { CommandLine } from 'effect/process';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
-import type { TaskResult } from 'nx/src/tasks-runner/life-cycle';
-import { PerformanceAnalysis, type TaskTiming } from 'nx/src/tasks-runner/life-cycles/performance-analysis';
+import { PerformanceAnalysis } from 'nx/src/tasks-runner/life-cycles/performance-analysis';
 import { getThreadPoolSize } from 'nx/src/tasks-runner/task-orchestrator';
-import defaultBudgets from '#/budgets.json' with { type: 'json' };
-import { invalidation } from '#/invalidation';
-import packageJson from '#/package.json' with { type: 'json' };
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-interface BatchSuite {
-    readonly id: string;
-    readonly executor: string;
-    readonly target: string;
-    readonly projects: readonly string[];
-}
+import { Probe } from '#/invalidation';
+import manifest from '#/package.json' with { type: 'json' };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const NX_BENCH_ENV = { NX_DAEMON: 'false', NX_TUI: 'false', NX_NO_CLOUD: 'true' } as const;
-const RUN_COUNTS = {
-    graphWarm: { warmup: 2, minRuns: 10 },
-    graphCold: { warmup: 1, minRuns: 5 },
-    affected: { warmup: 1, minRuns: 5 },
-    batch: { warmup: 1, minRuns: 3 },
-} as const;
+const NX = fileURLToPath(import.meta.resolve('nx/bin/nx'));
+const NX_ENV = { NX_DAEMON: 'false', NX_TUI: 'false', NX_NO_CLOUD: 'true' };
+const SHOW = ['show', 'projects', '--json'];
+const RUNS = { warm: { warmup: 2, minRuns: 10 }, cold: { warmup: 1, minRuns: 5 }, affected: { warmup: 1, minRuns: 5 }, batch: { warmup: 1, minRuns: 3 } };
+const SECONDS = new Intl.NumberFormat(undefined, { style: 'unit', unit: 'second', unitDisplay: 'narrow', maximumFractionDigits: 3 });
+const DECIMAL = new Intl.NumberFormat(undefined, { maximumFractionDigits: 3 });
 
-const BATCH_EXECUTORS: readonly { readonly id: string; readonly executors: readonly string[]; readonly targets: readonly string[]; readonly limit?: number; readonly excludeSelf?: boolean; readonly excludeHosted?: boolean }[] = [
-    { id: 'rust:cargo:check', executors: ['@rasm/nx-rust:cargo', '@rasm/nx-cargo:cargo'], targets: ['check', 'check--clippy'] },
-    { id: 'dotnet:build', executors: ['@rasm/nx-dotnet:build'], targets: ['build', 'build--dotnet'] },
-    { id: 'vitest:test', executors: ['@rasm/nx-vitest:test'], targets: ['test', 'test--vitest'], limit: 12, excludeSelf: true, excludeHosted: true },
-];
+const SUITES: Record.ReadonlyRecord<string, { readonly executors: readonly string[]; readonly targets: readonly string[]; readonly limit?: number }> = {
+    'typescript:check:sample20': { executors: ['@rasm/nx-typescript:check'], targets: ['check', 'check--oxlint'], limit: 20 },
+    'typescript:check:full': { executors: ['@rasm/nx-typescript:check'], targets: ['check', 'check--oxlint'] },
+    'rust:cargo:check': { executors: ['@rasm/nx-rust:cargo', '@rasm/nx-cargo:cargo'], targets: ['check', 'check--clippy'] },
+    'dotnet:build': { executors: ['@rasm/nx-dotnet:build'], targets: ['build', 'build--dotnet'] },
+    'vitest:test': { executors: ['@rasm/nx-vitest:test'], targets: ['test', 'test--vitest'], limit: 12 },
+};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const TaskStatus = Schema.Literals(['success', 'failure', 'skipped', 'local-cache-kept-existing', 'local-cache', 'remote-cache', 'stopped']);
+const Summary = Schema.Struct({ count: Schema.Int, mean: Schema.Finite, stddev: Schema.NullOr(Schema.Finite), median: Schema.Finite, min: Schema.Finite, max: Schema.Finite });
 
-class ProfileEntry extends Schema.Opaque<ProfileEntry>()(
-    Schema.Struct({
-        name: Schema.String,
-        durationMs: Schema.Finite,
-        source: Schema.Literals(['js', 'native']),
-        startTime: Schema.optionalKey(Schema.Finite),
-    }),
-) {}
+const Hyperfine = Schema.fromJsonString(Schema.Struct({ results: Schema.NonEmptyArray(Schema.Struct({ summary: Schema.Struct({ time_wall_clock: Summary, time_user: Schema.optionalKey(Summary), time_system: Schema.optionalKey(Summary), memory_peak_resident: Schema.optionalKey(Summary) }) })) }));
 
-class ProfileReport extends Schema.Opaque<ProfileReport>()(
+const Profile = Schema.fromJsonString(
     Schema.Struct({
-        pid: Schema.Int,
         role: Schema.Literals(['main', 'plugin-worker', 'task-worker', 'daemon']),
-        command: Schema.String,
-        timestamp: Schema.String,
         wallClockMs: Schema.Finite,
-        entries: Schema.Array(ProfileEntry),
+        entries: Schema.Array(Schema.Struct({ name: Schema.String, durationMs: Schema.Finite, source: Schema.Literals(['js', 'native']) })),
         gc: Schema.optionalKey(Schema.Struct({ totalMs: Schema.Finite, majorMs: Schema.Finite, count: Schema.Int })),
-        eventLoopDelay: Schema.optionalKey(Schema.Struct({ p50Ms: Schema.NullOr(Schema.Finite), p99Ms: Schema.NullOr(Schema.Finite), maxMs: Schema.NullOr(Schema.Finite) })),
+        eventLoopDelay: Schema.optionalKey(Schema.Struct({ p99Ms: Schema.NullOr(Schema.Finite) })),
     }),
-) {}
+);
 
-const ProfileReportJson = Schema.fromJsonString(ProfileReport);
-
-const TaskTraceSpan = Schema.Struct({
+const Span = Schema.Struct({
     name: Schema.String,
     ph: Schema.Literal('X'),
     ts: Schema.Finite,
     dur: Schema.Finite,
-    tid: Schema.Int,
     args: Schema.Struct({
         target: Schema.Struct({ project: Schema.String, target: Schema.String, configuration: Schema.optionalKey(Schema.String) }),
-        status: TaskStatus,
+        status: Schema.Literals(['success', 'failure', 'skipped', 'local-cache-kept-existing', 'local-cache', 'remote-cache', 'stopped']),
     }),
 });
 
-const TraceJson = Schema.Unknown.pipe(Schema.Array, Schema.fromJsonString);
-
-const HyperfineSummary = Schema.Struct({
-    count: Schema.Int,
-    mean: Schema.Finite,
-    stddev: Schema.NullOr(Schema.Finite),
-    median: Schema.Finite,
-    min: Schema.Finite,
-    max: Schema.Finite,
+const Timed = Schema.Struct({
+    time_wall_clock: Schema.Struct({ mean: Schema.Finite }),
+    memory_peak_resident: Schema.optionalKey(Schema.Struct({ max: Schema.Finite })),
+    timingsMs: Schema.optionalKey(Schema.Struct({ batchInvocations: Schema.Int })),
+    projects: Schema.String.pipe(Schema.Array, Schema.optionalKey),
 });
-
-const HyperfineReport = Schema.fromJsonString(
-    Schema.Struct({
-        schema_version: Schema.Literal(2),
-        results: Schema.NonEmptyArray(
-            Schema.Struct({
-                command: Schema.String,
-                summary: Schema.Struct({
-                    time_wall_clock: HyperfineSummary,
-                    time_user: Schema.optionalKey(HyperfineSummary),
-                    time_system: Schema.optionalKey(HyperfineSummary),
-                    memory_peak_resident: Schema.optionalKey(HyperfineSummary),
-                }),
-            }),
-        ),
-    }),
-);
-
-class ProfileTimings extends Schema.Opaque<ProfileTimings>()(
-    Schema.Struct({
-        jsWallClockMs: Schema.Finite,
-        codeLoading: Schema.Finite,
-        loadDefaultNxPlugins: Schema.Finite,
-        loadSpecifiedNxPlugins: Schema.Finite,
-        createProjectGraphAsync: Schema.Finite,
-        retrieveProjectConfigurations: Schema.Finite,
-        buildProjectConfigs: Schema.Finite,
-        createNodesMerge: Schema.Finite,
-        createDependencies: Schema.Finite,
-        writeCache: Schema.Finite,
-        hashMultipleTasks: Schema.Finite,
-        taskOrchestratorRunBatch: Schema.Finite,
-        taskExecution: Schema.Finite,
-        batchInvocations: Schema.Int,
-        gcTotalMs: Schema.Finite,
-        gcMajorMs: Schema.Finite,
-        gcCount: Schema.Int,
-        eldP99Ms: Schema.Finite,
-        pluginsLoad: Schema.Record(Schema.String, Schema.Finite),
-        pluginsCreateNodes: Schema.Record(Schema.String, Schema.Finite),
-        nativeSpans: Schema.Record(Schema.String, Schema.Finite),
-    }),
-) {}
-
-class GraphRunMetrics extends Schema.Opaque<GraphRunMetrics>()(
-    Schema.Struct({
-        command: Schema.String,
-        wallSeconds: Schema.Finite,
-        medianSeconds: Schema.Finite,
-        minSeconds: Schema.Finite,
-        maxSeconds: Schema.Finite,
-        stddevSeconds: Schema.Finite,
-        runs: Schema.Int,
-        userSeconds: Schema.Finite,
-        sysSeconds: Schema.Finite,
-        maxRssBytes: Schema.Int,
-        timingsMs: ProfileTimings,
-    }),
-) {}
-
-class AffectedMetrics extends Schema.Opaque<AffectedMetrics>()(
-    Schema.Struct({
-        probeFile: Schema.String,
-        warmWallSeconds: Schema.Finite,
-        medianSeconds: Schema.Finite,
-        minSeconds: Schema.Finite,
-        maxSeconds: Schema.Finite,
-        runs: Schema.Int,
-        timingsMs: ProfileTimings,
-    }),
-) {}
-
-class BatchMetrics extends Schema.Opaque<BatchMetrics>()(
-    Schema.Struct({
-        id: Schema.String,
-        executor: Schema.String,
-        target: Schema.String,
-        projects: Schema.Array(Schema.String),
-        projectCount: Schema.Int,
-        wallSeconds: Schema.Finite,
-        medianSeconds: Schema.Finite,
-        tasksPerSecond: Schema.Finite,
-        batchInvocations: Schema.Int,
-        batchCollapseRatio: Schema.Finite,
-        taskOrchestratorRunBatchMs: Schema.Finite,
-        hashMultipleTasksMs: Schema.Finite,
-        maxRssBytes: Schema.Int,
-        criticalPathMs: Schema.optionalKey(Schema.Finite),
-        coordinatorOverheadMs: Schema.optionalKey(Schema.Finite),
-        unbatchedWallSeconds: Schema.optionalKey(Schema.Finite),
-        batchSpeedupRatio: Schema.optionalKey(Schema.Finite),
-    }),
-) {}
-
-class Budgets extends Schema.Opaque<Budgets>()(
-    Schema.Struct({
-        schemaVersion: Schema.Int,
-        deterministic: Schema.Struct({
-            maxFalseInvalidations: Schema.Int,
-            maxReadmeAffectedTasks: Schema.Int,
-            minSingleLeafCacheHitRatePct: Schema.Finite,
-            maxOxlintBatchInvocations: Schema.Int,
-        }),
-        timing: Schema.Struct({
-            maxRegressionMultiplier: Schema.Finite,
-            nxShowProjectsWarmMaxSeconds: Schema.Finite,
-            nxShowProjectsColdMaxSeconds: Schema.Finite,
-            nxShowProjectsColdMaxRssBytes: Schema.Int,
-            nxAffectedWarmMaxSeconds: Schema.Finite,
-            checkOxlintSample20MaxSeconds: Schema.Finite,
-        }),
-    }),
-) {}
-
-const BudgetsJson = Schema.fromJsonString(Budgets);
 
 class Baseline extends Schema.Opaque<Baseline>()(
     Schema.Struct({
-        nxShowProjects: Schema.optionalKey(
-            Schema.Struct({
-                warm: Schema.optionalKey(Schema.Struct({ wallSeconds: Schema.Finite })),
-                cold: Schema.optionalKey(Schema.Struct({ wallSeconds: Schema.Finite, maxRssBytes: Schema.optionalKey(Schema.Int) })),
-            }),
-        ),
-        affected: Schema.optionalKey(Schema.Struct({ warmWallSeconds: Schema.Finite })),
-        checkOxlintSample20: Schema.optionalKey(Schema.Struct({ projects: Schema.String.pipe(Schema.Array, Schema.optionalKey), wallSeconds: Schema.Finite })),
-        batchExecutors: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({ wallSeconds: Schema.Finite }))),
+        nxShowProjects: Schema.optional(Schema.Struct({ warm: Timed, cold: Timed })),
+        affected: Schema.optional(Timed),
+        cacheInvalidation: Schema.optional(Schema.Struct({ totalFalseInvalidations: Schema.Int, readmeAffectedTasks: Schema.Int, minLeafCacheHitRatePct: Schema.Finite })),
+        batchExecutors: Schema.optional(Schema.Record(Schema.String, Timed)),
     }),
 ) {}
 
-const BaselineJson = Schema.fromJsonString(Baseline);
+const METRICS = {
+    'cacheInvalidation.totalFalseInvalidations': { tier: 'deterministic', unit: 'count', read: ({ cacheInvalidation }) => cacheInvalidation?.totalFalseInvalidations },
+    'cacheInvalidation.readmeAffectedTasks': { tier: 'deterministic', unit: 'count', read: ({ cacheInvalidation }) => cacheInvalidation?.readmeAffectedTasks },
+    'cacheInvalidation.minLeafCacheHitRatePct': { tier: 'deterministic', unit: '%', read: ({ cacheInvalidation }) => cacheInvalidation?.minLeafCacheHitRatePct },
+    'batch.oxlintFull.batchInvocations': { tier: 'deterministic', unit: 'count', read: ({ batchExecutors }) => batchExecutors?.['typescript:check:full']?.timingsMs?.batchInvocations },
+    'batch.oxlintSample20.batchInvocations': { tier: 'deterministic', unit: 'count', read: ({ batchExecutors }) => batchExecutors?.['typescript:check:sample20']?.timingsMs?.batchInvocations },
+    'batch.oxlintSample20.wallSeconds': { tier: 'timing', unit: 's', read: ({ batchExecutors }) => batchExecutors?.['typescript:check:sample20']?.time_wall_clock.mean },
+    'nxShowProjects.warm.wallSeconds': { tier: 'timing', unit: 's', read: ({ nxShowProjects }) => nxShowProjects?.warm.time_wall_clock.mean },
+    'nxShowProjects.cold.wallSeconds': { tier: 'timing', unit: 's', read: ({ nxShowProjects }) => nxShowProjects?.cold.time_wall_clock.mean },
+    'nxShowProjects.cold.maxRssBytes': { tier: 'timing', unit: 'bytes', read: ({ nxShowProjects }) => nxShowProjects?.cold.memory_peak_resident?.max },
+    'affected.wallSeconds': { tier: 'timing', unit: 's', read: ({ affected }) => affected?.time_wall_clock.mean },
+} satisfies Record.ReadonlyRecord<string, { readonly tier: 'deterministic' | 'timing'; readonly unit: string; readonly read: (report: Baseline) => number | undefined }>;
 
-class Comparison extends Schema.Opaque<Comparison>()(
+class Budgets extends Schema.Opaque<Budgets>()(
     Schema.Struct({
-        metric: Schema.String,
-        tier: Schema.Literals(['deterministic', 'timing']),
-        unit: Schema.String,
-        current: Schema.Finite,
-        baseline: Schema.optionalKey(Schema.Finite),
-        budget: Schema.Finite,
-        direction: Schema.Literals(['max', 'min']),
-        deltaPct: Schema.optionalKey(Schema.Finite),
-        status: Schema.Literals(['pass', 'warn', 'fail']),
+        regressionMultiplier: Schema.Finite,
+        bounds: Schema.Record(Schema.Literals(Record.keys(METRICS)), Schema.Struct({ min: Schema.optionalKey(Schema.Finite), max: Schema.optionalKey(Schema.Finite) })),
     }),
 ) {}
-
-class BenchmarkReport extends Schema.Opaque<BenchmarkReport>()(
-    Schema.Struct({
-        schemaVersion: Schema.Int,
-        capturedAt: Schema.String,
-        git: Schema.Struct({ head: Schema.String }),
-        machine: Schema.Struct({
-            platform: Schema.String,
-            release: Schema.String,
-            nodeVersion: Schema.String,
-            cpuModel: Schema.String,
-            cpuCores: Schema.Int,
-            totalMemoryBytes: Schema.Int,
-        }),
-        projectGraph: Schema.Struct({ projects: Schema.Int, edges: Schema.Int, uniqueTargets: Schema.Int, targetInstances: Schema.Int }),
-        nxShowProjects: Schema.optionalKey(Schema.Struct({ warm: Schema.revealCodec(GraphRunMetrics), cold: Schema.revealCodec(GraphRunMetrics) })),
-        affected: AffectedMetrics.pipe(Schema.revealCodec, Schema.optionalKey),
-        cacheInvalidation: invalidation.InvalidationSummary.pipe(Schema.revealCodec, Schema.optionalKey),
-        checkOxlintSample20: Schema.optionalKey(Schema.Struct({ projects: Schema.Array(Schema.String), wallSeconds: Schema.Finite, maxRssBytes: Schema.Int })),
-        batchExecutors: Schema.Record(Schema.String, Schema.revealCodec(BatchMetrics)),
-        comparisons: Comparison.pipe(Schema.revealCodec, Schema.Array),
-        gatePassed: Schema.Boolean,
-    }),
-) {}
-
-const BenchmarkReportJson = Schema.fromJsonString(BenchmarkReport, { space: 4 });
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-const NX = fileURLToPath(import.meta.resolve('nx/bin/nx'));
-const DEFAULT_BUDGETS = Result.getOrThrow(Schema.decodeResult(Budgets)(defaultBudgets));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const round = (value: number, digits = 2): number => {
-    const scale = 10 ** digits;
-    return Math.round(value * scale) / scale;
+const sums = (entries: readonly { readonly name: string; readonly durationMs: number }[]) => Record.map(Array.groupBy(entries, Struct.get('name')), (rows) => Number.round(Number.sumAll(rows.map(Struct.get('durationMs'))), 2));
+const peak = (values: readonly number[]) => Number.round(Array.reduce(values, 0, Number.max), 2);
+const scripts = (profiles: readonly (typeof Profile.Type)[]) => profiles.flatMap(Struct.get('entries')).filter(({ source }) => source === 'js');
+
+const plugins = (profiles: readonly (typeof Profile.Type)[], pattern: RegExp) => {
+    const renamed = profiles.flatMap(({ role, entries }) => entries.filter(({ source, name }) => source === 'js' && pattern.test(name)).map(({ name, durationMs }) => ({ role, name: name.replace(pattern, '$<plugin>'), durationMs })));
+    return { ...sums(renamed.filter(({ role }) => role !== 'main')), ...sums(renamed.filter(({ role }) => role === 'main')) };
 };
 
-const sumByName = (entries: readonly ProfileEntry[]): ReadonlyMap<string, number> => new Map(Record.toEntries(Array.groupBy(entries, Struct.get('name'))).map(([name, rows]) => [name, round(EffectNumber.sumAll(rows.map(Struct.get('durationMs'))))] as const));
-
-const groupPluginSpans = (entries: readonly ProfileEntry[], extract: (name: string) => Option.Option<string>): Record<string, number> =>
-    pipe(
-        entries,
-        Array.filterMap((entry) =>
-            entry.source === 'js'
-                ? Option.match(extract(entry.name), {
-                      onNone: () => Result.failVoid,
-                      onSome: (key) => Result.succeed([key, entry.durationMs] as const),
-                  })
-                : Result.failVoid,
+const timings = (profiles: readonly (typeof Profile.Type)[]) => {
+    const main = profiles.filter(({ role }) => role === 'main');
+    const owned = Array.isReadonlyArrayNonEmpty(main) ? main : profiles;
+    const spans = sums(scripts(owned));
+    const everywhere = sums(scripts(profiles));
+    const gc = profiles.flatMap((profile) => Array.fromNullishOr(profile.gc));
+    return {
+        jsWallClockMs: peak(owned.map(Struct.get('wallClockMs'))),
+        codeLoading: spans['code-loading'] ?? 0,
+        loadDefaultNxPlugins: spans['loadDefaultNxPlugins'] ?? 0,
+        loadSpecifiedNxPlugins: spans['loadSpecifiedNxPlugins'] ?? 0,
+        createProjectGraphAsync: spans['createProjectGraphAsync'] ?? 0,
+        retrieveProjectConfigurations: spans['createProjectGraphAsync >> retrieve-project-configurations'] ?? 0,
+        buildProjectConfigs: spans['build-project-configs'] ?? 0,
+        createNodesMerge: spans['createNodes:merge'] ?? 0,
+        createDependencies: spans['createDependencies'] ?? 0,
+        writeCache: spans['write cache'] ?? 0,
+        hashMultipleTasks: everywhere['hashMultipleTasks'] ?? 0,
+        taskOrchestratorRunBatch: everywhere['TaskOrchestrator-run-batch'] ?? 0,
+        taskExecution: peak(
+            scripts(owned)
+                .filter(({ name }) => name === 'task-execution')
+                .map(Struct.get('durationMs')),
         ),
-        Array.groupBy(([key]) => key),
-        Record.map((rows) => round(EffectNumber.sumAll(rows.map(([, duration]) => duration)))),
-    );
-
-const parseProfileReports = (reports: readonly ProfileReport[]): ProfileTimings => {
-    const mainReports = reports.filter(({ role }) => role === 'main');
-    const allEntries = reports.flatMap(Struct.get('entries'));
-    const mainEntries = mainReports.flatMap(Struct.get('entries'));
-    const workerEntries = reports.filter(({ role }) => role !== 'main').flatMap(Struct.get('entries'));
-    const jsSource = (mainEntries.length > 0 ? mainEntries : allEntries).filter(({ source }) => source === 'js');
-    const jsSums = sumByName(jsSource);
-    const allJsEntries = allEntries.filter(({ source }) => source === 'js');
-    const allJsSums = sumByName(allJsEntries);
-    const batchEntries = allJsEntries.filter(({ name }) => name === 'TaskOrchestrator-run-batch');
-    const taskExecutions = jsSource.filter(({ name }) => name === 'task-execution').map(Struct.get('durationMs'));
-    const gcReports = Array.getSomes(reports.map(({ gc }) => Option.fromUndefinedOr(gc)));
-    const eldValues = Array.filter(
-        reports.map(({ eventLoopDelay }) => eventLoopDelay?.p99Ms),
-        Predicate.isNumber,
-    );
-    const wallClocks = (mainReports.length > 0 ? mainReports : reports).map(Struct.get('wallClockMs'));
-    const pluginSpans = (extract: (name: string) => Option.Option<string>) => ({ ...groupPluginSpans(workerEntries, extract), ...groupPluginSpans(mainEntries, extract) });
-    return {
-        jsWallClockMs: wallClocks.length === 0 ? 0 : round(Math.max(...wallClocks)),
-        codeLoading: jsSums.get('code-loading') ?? 0,
-        loadDefaultNxPlugins: jsSums.get('loadDefaultNxPlugins') ?? 0,
-        loadSpecifiedNxPlugins: jsSums.get('loadSpecifiedNxPlugins') ?? 0,
-        createProjectGraphAsync: jsSums.get('createProjectGraphAsync') ?? 0,
-        retrieveProjectConfigurations: jsSums.get('createProjectGraphAsync >> retrieve-project-configurations') ?? 0,
-        buildProjectConfigs: jsSums.get('build-project-configs') ?? 0,
-        createNodesMerge: jsSums.get('createNodes:merge') ?? 0,
-        createDependencies: jsSums.get('createDependencies') ?? 0,
-        writeCache: jsSums.get('write cache') ?? 0,
-        hashMultipleTasks: allJsSums.get('hashMultipleTasks') ?? 0,
-        taskOrchestratorRunBatch: round(EffectNumber.sumAll(batchEntries.map(Struct.get('durationMs')))),
-        taskExecution: taskExecutions.length === 0 ? 0 : round(Math.max(...taskExecutions)),
-        batchInvocations: batchEntries.length,
-        gcTotalMs: round(EffectNumber.sumAll(gcReports.map(Struct.get('totalMs')))),
-        gcMajorMs: round(EffectNumber.sumAll(gcReports.map(Struct.get('majorMs')))),
-        gcCount: EffectNumber.sumAll(gcReports.map(Struct.get('count'))),
-        eldP99Ms: eldValues.length === 0 ? 0 : round(Math.max(...eldValues)),
-        pluginsLoad: pluginSpans((name) => (name.startsWith('Load Nx Plugin: ') ? Option.some(name.slice('Load Nx Plugin: '.length)) : Option.none())),
-        pluginsCreateNodes: pluginSpans((name) => (name.endsWith(':createNodes') ? Option.some(name.slice(0, -':createNodes'.length)) : Option.none())),
-        nativeSpans: Record.fromEntries(sumByName(allEntries.filter(({ source }) => source === 'native'))),
+        batchInvocations: scripts(profiles).filter(({ name }) => name === 'TaskOrchestrator-run-batch').length,
+        gcTotalMs: Number.round(Number.sumAll(gc.map(Struct.get('totalMs'))), 2),
+        gcMajorMs: Number.round(Number.sumAll(gc.map(Struct.get('majorMs'))), 2),
+        gcCount: Number.sumAll(gc.map(Struct.get('count'))),
+        eldP99Ms: peak(profiles.flatMap(({ eventLoopDelay }) => Array.fromNullishOr(eventLoopDelay?.p99Ms))),
+        pluginsLoad: plugins(profiles, /^Load Nx Plugin: (?<plugin>.+)$/u),
+        pluginsCreateNodes: plugins(profiles, /^(?<plugin>.+):createNodes$/u),
+        nativeSpans: sums(profiles.flatMap(Struct.get('entries')).filter(({ source }) => source === 'native')),
     };
 };
 
-const decodeTaskTraceSpan = Schema.decodeUnknownOption(TaskTraceSpan);
+const trace = (events: readonly unknown[], graph: ProjectGraph, nxJson: NxJsonConfiguration = {}) =>
+    Option.liftPredicate(
+        events.flatMap((event) => Option.toArray(Schema.decodeUnknownOption(Span)(event))),
+        Array.isReadonlyArrayNonEmpty,
+    ).pipe(
+        Option.flatMapNullishOr((spans) => {
+            const configured = spans.map(({ args }) => args.target).filter(({ project, target }) => graph.nodes[project]?.data.targets?.[target]?.executor !== undefined);
+            const configurations = Array.dedupe(configured.map(Struct.get('configuration')));
+            const taskGraph = createTaskGraph(graph, {}, Array.dedupe(configured.map(Struct.get('project'))), Array.dedupe(configured.map(Struct.get('target'))), configurations.length === 1 ? configurations[0] : undefined, {});
+            return new PerformanceAnalysis(
+                new Map(spans.map(({ name, ts, dur }) => [name, { startTime: ts / 1000, endTime: (ts + dur) / 1000, continuous: false }] as const)),
+                new Map(spans.map(({ name, args }) => [name, args.status] as const)),
+                taskGraph,
+                new Map(),
+                getThreadPoolSize({ lifeCycle: {}, ...Struct.pick(nxJson, ['parallel']) }, taskGraph).discrete,
+                { skipNxCache: true, nxJson },
+            ).summary();
+        }),
+        Option.map(({ criticalPathDuration, coordinatorOverhead }) => ({ criticalPathMs: Number.round(criticalPathDuration, 2), coordinatorOverheadMs: Number.round(coordinatorOverhead, 2) })),
+    );
 
-const analyzeTaskTrace = (rawEvents: readonly unknown[], projectGraph: ProjectGraph, nxJson?: NxJsonConfiguration): Option.Option<{ readonly criticalPathMs: number; readonly coordinatorOverheadMs: number }> => {
-    const spans = Array.getSomes(rawEvents.map((event) => decodeTaskTraceSpan(event)));
-    if (spans.length === 0) {
-        return Option.none();
-    }
-    const timings = new Map<string, TaskTiming>(spans.map((span) => [span.name, { startTime: span.ts / 1000, endTime: (span.ts + span.dur) / 1000, continuous: false }]));
-    const statuses = new Map<string, TaskResult['status']>(spans.map((span) => [span.name, span.args.status]));
-    const configuredSpans = spans.filter(({ args: { target } }) => projectGraph.nodes[target.project]?.data.targets?.[target.target]?.executor !== undefined);
-    const projects = Array.dedupe(configuredSpans.map(({ args }) => args.target.project));
-    const targets = Array.dedupe(configuredSpans.map(({ args }) => args.target.target));
-    const configurations = Array.dedupe(configuredSpans.map(({ args }) => args.target.configuration));
-    const configuration = configurations.length === 1 ? configurations[0] : undefined;
-    const taskGraph = createTaskGraph(projectGraph, {}, projects, targets, configuration, {});
-    const { discrete: parallel } = getThreadPoolSize(nxJson?.parallel === undefined ? { lifeCycle: {} } : { lifeCycle: {}, parallel: nxJson.parallel }, taskGraph);
-    const summary = new PerformanceAnalysis(timings, statuses, taskGraph, new Map(), parallel, { skipNxCache: true, ...(nxJson !== undefined && { nxJson }) }).summary();
-    return summary === null ? Option.none() : Option.some({ criticalPathMs: round(summary.criticalPathDuration), coordinatorOverheadMs: round(summary.coordinatorOverhead) });
-};
+const prepare = (words: readonly string[], host: NodeJS.Platform = platform()) => Effect.fromResult(CommandLine.join(words, { format: host === 'win32' ? 'windows' : 'posix' })).pipe(Effect.map((command) => (host === 'win32' ? `"${command}"` : command)));
 
-const effectiveMax = (goalMax: number, baselineValue: number | undefined, multiplier: number) => (baselineValue === undefined || baselineValue <= 0 ? goalMax : round(Math.min(goalMax, baselineValue * multiplier), 3));
-
-const checkMetric = ({
-    metric,
-    tier,
-    unit,
-    current,
-    budget,
-    direction,
-    minFloor,
-    baseline,
-    deterministicOnly,
-}: Omit<Comparison, 'baseline' | 'deltaPct' | 'status'> & {
-    readonly minFloor?: number;
-    readonly baseline?: Comparison['baseline'];
-    readonly deterministicOnly: boolean;
-}): Comparison => {
-    const passed = (direction === 'max' ? current <= budget : current >= budget) && (minFloor === undefined || current >= minFloor);
-    const failureStatus = tier === 'timing' && deterministicOnly ? 'warn' : 'fail';
-    const status = passed ? 'pass' : failureStatus;
-    const deltaPct = baseline === undefined || baseline === 0 ? undefined : round(((current - baseline) / baseline) * 100);
-    return { metric, tier, unit, current, ...(baseline !== undefined && { baseline }), budget, direction, ...(deltaPct !== undefined && { deltaPct }), status };
-};
-
-const evaluateBudgets = (
-    report: Pick<BenchmarkReport, 'nxShowProjects' | 'affected' | 'cacheInvalidation' | 'batchExecutors'>,
-    budgets: Budgets,
-    baselineOpt: Option.Option<Baseline>,
-    { deterministicOnly }: { readonly deterministicOnly: boolean },
-): { readonly comparisons: readonly Comparison[]; readonly gatePassed: boolean } => {
-    const base = Option.getOrUndefined(baselineOpt);
-    const mult = budgets.timing.maxRegressionMultiplier;
-    const oxlintSample = report.batchExecutors['typescript:check:sample20'];
-    const oxlintFull = report.batchExecutors['typescript:check:full'];
-    const timing = (metric: string, unit: string, current: number, goalMax: number, baseline?: number) => checkMetric({ metric, tier: 'timing', unit, current, budget: effectiveMax(goalMax, baseline, mult), direction: 'max', baseline, deterministicOnly });
-    const comparisons: readonly Comparison[] = [
-        ...(report.cacheInvalidation === undefined
-            ? []
-            : [
-                  checkMetric({ metric: 'cacheInvalidation.totalFalseInvalidations', tier: 'deterministic', unit: 'count', current: report.cacheInvalidation.totalFalseInvalidations, budget: budgets.deterministic.maxFalseInvalidations, direction: 'max', deterministicOnly }),
-                  checkMetric({ metric: 'cacheInvalidation.readmeAffectedTasks', tier: 'deterministic', unit: 'count', current: report.cacheInvalidation.readmeAffectedTasks, budget: budgets.deterministic.maxReadmeAffectedTasks, direction: 'max', deterministicOnly }),
-                  checkMetric({ metric: 'cacheInvalidation.minLeafCacheHitRatePct', tier: 'deterministic', unit: '%', current: report.cacheInvalidation.minLeafCacheHitRatePct, budget: budgets.deterministic.minSingleLeafCacheHitRatePct, direction: 'min', deterministicOnly }),
-              ]),
-        ...(oxlintFull === undefined ? [] : [checkMetric({ metric: 'batch.oxlintFull.batchInvocations', tier: 'deterministic', unit: 'count', current: oxlintFull.batchInvocations, budget: budgets.deterministic.maxOxlintBatchInvocations, direction: 'max', minFloor: 1, deterministicOnly })]),
-        ...(oxlintSample === undefined
-            ? []
-            : [
-                  checkMetric({ metric: 'batch.oxlintSample20.batchInvocations', tier: 'deterministic', unit: 'count', current: oxlintSample.batchInvocations, budget: budgets.deterministic.maxOxlintBatchInvocations, direction: 'max', minFloor: 1, deterministicOnly }),
-                  timing('batch.oxlintSample20.wallSeconds', 's', oxlintSample.wallSeconds, budgets.timing.checkOxlintSample20MaxSeconds, base?.checkOxlintSample20?.wallSeconds ?? base?.batchExecutors?.['typescript:check:sample20']?.wallSeconds),
-              ]),
-        ...(report.nxShowProjects === undefined
-            ? []
-            : [
-                  timing('nxShowProjects.warm.wallSeconds', 's', report.nxShowProjects.warm.wallSeconds, budgets.timing.nxShowProjectsWarmMaxSeconds, base?.nxShowProjects?.warm?.wallSeconds),
-                  timing('nxShowProjects.cold.wallSeconds', 's', report.nxShowProjects.cold.wallSeconds, budgets.timing.nxShowProjectsColdMaxSeconds, base?.nxShowProjects?.cold?.wallSeconds),
-                  timing('nxShowProjects.cold.maxRssBytes', 'bytes', report.nxShowProjects.cold.maxRssBytes, budgets.timing.nxShowProjectsColdMaxRssBytes, base?.nxShowProjects?.cold?.maxRssBytes),
-              ]),
-        ...(report.affected === undefined ? [] : [timing('affected.warmWallSeconds', 's', report.affected.warmWallSeconds, budgets.timing.nxAffectedWarmMaxSeconds, base?.affected?.warmWallSeconds)]),
-    ];
-    return { comparisons, gatePassed: comparisons.every(({ status }) => status !== 'fail') };
-};
-
-const findDominantMatches = (projectGraph: ProjectGraph, executors: readonly string[], preferredTargets: readonly string[]) => {
-    const matches = Record.keys(projectGraph.nodes)
-        .toSorted(Order.String)
-        .flatMap((project) => {
-            const targets = projectGraph.nodes[project]?.data.targets ?? {};
-            const target = preferredTargets.find((name) => {
-                const candidate = targets[name]?.executor;
-                return candidate !== undefined && executors.includes(candidate);
+const suites = (graph: ProjectGraph, baseline: Option.Option<Baseline>) => {
+    const rows = Record.toEntries(graph.nodes)
+        .toSorted(Order.mapInput(Order.String, ([project]) => project))
+        .flatMap(([project, { data }]) => Record.collect(data.targets ?? {}, (target, { executor }) => (executor === undefined ? [] : [{ project, data, target, executor }])).flat());
+    return Record.toEntries(SUITES).flatMap(([id, { executors, targets, limit = Infinity }]) => {
+        const prior = new Set(
+            baseline.pipe(
+                Option.filter(() => limit < Infinity),
+                Option.flatMapNullishOr(({ batchExecutors }) => batchExecutors?.[id]?.projects),
+                Option.getOrElse(Array.empty<string>),
+            ),
+        );
+        const preferred = Array.dedupeWith(
+            rows
+                .filter(({ project, data, target, executor }) => targets.includes(target) && executors.includes(executor) && !(target.startsWith('test') && (project === manifest.name || data.tags?.includes('docker') === true || data.metadata?.['host'] !== undefined)))
+                .toSorted(Order.mapInput(Order.Number, ({ target }) => targets.indexOf(target))),
+            (left, right) => left.project === right.project,
+        );
+        return Record.values(Array.groupBy(preferred, Struct.get('target')))
+            .toSorted(
+                Order.combine(
+                    Order.mapInput(Order.flip(Order.Number), (group) => group.length),
+                    Order.mapInput(Order.String, (group) => Array.headNonEmpty(group).target),
+                ),
+            )
+            .slice(0, 1)
+            .map((group) => {
+                const held = new Set(group.map(Struct.get('project')));
+                const kept = prior.intersection(held);
+                return { id, ...Struct.pick(Array.headNonEmpty(group), ['executor', 'target']), projects: (kept.size > 0 ? kept : held).values().take(limit).toArray().toSorted(Order.String) };
             });
-            const executor = target === undefined ? undefined : targets[target]?.executor;
-            return target === undefined || executor === undefined ? [] : [{ project, target, executor }];
-        });
-    const grouped = Record.values(Array.groupBy(matches, Struct.get('target'))).toSorted((left, right) => right.length - left.length || Order.String(left[0].target, right[0].target));
-    return grouped[0] ?? [];
-};
-
-const selectBatchSamples = (projectGraph: ProjectGraph, baseline: Option.Option<Baseline>): readonly BatchSuite[] => {
-    const tsMatches = findDominantMatches(projectGraph, ['@rasm/nx-typescript:check'], ['check', 'check--oxlint']);
-    const tsProjects = new Set(tsMatches.map(Struct.get('project')));
-    const matchedBaseline = (Option.getOrUndefined(baseline)?.checkOxlintSample20?.projects ?? []).filter((name) => tsProjects.has(name));
-    const sample20 = (matchedBaseline.length > 0 ? matchedBaseline : tsMatches.slice(0, 20).map(Struct.get('project'))).toSorted(Order.String);
-    const [tsHead] = tsMatches;
-    const extra = BATCH_EXECUTORS.flatMap(({ id, executors, targets, limit, excludeSelf, excludeHosted }) => {
-        const matched = findDominantMatches(projectGraph, executors, targets).filter(({ project }) => {
-            if (excludeSelf === true && project === packageJson.name) {
-                return false;
-            }
-            if (excludeHosted === true) {
-                const data = projectGraph.nodes[project]?.data;
-                if (data?.tags?.includes('docker') === true || data?.metadata?.['host'] !== undefined) {
-                    return false;
-                }
-            }
-            return true;
-        });
-        const [head] = matched;
-        if (head === undefined) {
-            return [];
-        }
-        const selected = limit === undefined ? matched : matched.slice(0, limit);
-        return [{ id, executor: head.executor, target: head.target, projects: selected.map(Struct.get('project')) }];
     });
-    if (tsHead === undefined) {
-        return extra;
-    }
-    return [...(sample20.length > 0 ? [{ id: 'typescript:check:sample20', executor: tsHead.executor, target: tsHead.target, projects: sample20 }] : []), { id: 'typescript:check:full', executor: tsHead.executor, target: tsHead.target, projects: tsMatches.map(Struct.get('project')) }, ...extra];
 };
 
-const formatMiB = (bytes: number) => `${round(bytes / (1024 * 1024))} MiB`;
-
-const markdownTable = (heading: string, headers: readonly string[], align: readonly string[], rows: readonly (readonly (string | number)[])[]): readonly string[] => (rows.length === 0 ? [] : [heading, '', `| ${headers.join(' | ')} |`, `| ${align.join(' | ')} |`, ...rows.map((cells) => `| ${cells.join(' | ')} |`), '']);
-
-const renderMarkdownSummary = (report: BenchmarkReport): string => {
-    const graphSection =
-        report.nxShowProjects === undefined
-            ? []
-            : [
-                  ...markdownTable(
-                      '## Project Graph (`nx show projects`)',
-                      ['Mode', 'Mean (s)', 'Median (s)', 'Min..Max (s)', 'Peak RSS', 'JS Wall (ms)', 'GC (ms)', 'ELD p99 (ms)'],
-                      ['---', '---:', '---:', '---', '---:', '---:', '---:', '---:'],
-                      [['warm', report.nxShowProjects.warm] as const, ['cold', report.nxShowProjects.cold] as const].map(([label, row]) => [
-                          label,
-                          `${row.wallSeconds}s`,
-                          `${row.medianSeconds}s`,
-                          `${row.minSeconds}..${row.maxSeconds}s`,
-                          formatMiB(row.maxRssBytes),
-                          row.timingsMs.jsWallClockMs,
-                          row.timingsMs.gcTotalMs,
-                          row.timingsMs.eldP99Ms,
-                      ]),
-                  ),
-                  ...markdownTable(
-                      '### Top Plugin `createNodes` (Cold)',
-                      ['Plugin', 'Cold `createNodes` (ms)', 'Warm `createNodes` (ms)', 'Load (ms)'],
-                      ['---', '---:', '---:', '---:'],
-                      Record.toEntries(report.nxShowProjects.cold.timingsMs.pluginsCreateNodes)
-                          .toSorted(([, left], [, right]) => right - left)
-                          .map(([plugin, coldMs]) => [`\`${plugin}\``, coldMs, report.nxShowProjects?.warm.timingsMs.pluginsCreateNodes[plugin] ?? 0, report.nxShowProjects?.cold.timingsMs.pluginsLoad[plugin] ?? 0]),
-                  ),
-              ];
-    const affectedSection =
-        report.affected === undefined
-            ? []
-            : markdownTable(
-                  '## Affected Calculation Latency (`nx show projects --affected`)',
-                  ['Probe File', 'Mean (s)', 'Median (s)', 'Min..Max (s)', 'Runs'],
-                  ['---', '---:', '---:', '---', '---:'],
-                  [[`\`${report.affected.probeFile}\``, `${report.affected.warmWallSeconds}s`, `${report.affected.medianSeconds}s`, `${report.affected.minSeconds}..${report.affected.maxSeconds}s`, report.affected.runs]],
-              );
-    const invalidationSection =
-        report.cacheInvalidation === undefined
-            ? []
-            : markdownTable(
-                  '## Cache Hit-Rate & False-Invalidation Matrix',
-                  ['Ecosystem', 'Kind', 'Probe File', 'Affected / Total', 'Cache Hit %', 'False Invalidations'],
-                  ['---', '---', '---', '---:', '---:', '---:'],
-                  report.cacheInvalidation.results.map(({ probe, affectedTasks, totalTasks, cacheHitRatePct, falseInvalidations }) => [probe.ecosystem, probe.kind, `\`${probe.file}\``, `${affectedTasks}/${totalTasks}`, `${cacheHitRatePct}%`, falseInvalidations.length]),
-              );
-    const batchSection = markdownTable(
-        '## Batched Executor Throughput',
-        ['Suite', 'Executor', 'Projects', 'Wall (s)', 'Tasks/s', 'Batches', 'Collapse', 'Critical Path', 'Speedup', 'Peak RSS'],
-        ['---', '---', '---:', '---:', '---:', '---:', '---:', '---:', '---:', '---:'],
-        Record.values(report.batchExecutors).map((row) => [
-            `\`${row.id}\``,
-            `\`${row.executor}\``,
-            row.projectCount,
-            `${row.wallSeconds}s`,
-            row.tasksPerSecond,
-            row.batchInvocations,
-            `${row.batchCollapseRatio}x`,
-            row.criticalPathMs === undefined ? '—' : `${row.criticalPathMs} ms`,
-            row.batchSpeedupRatio === undefined ? '—' : `${row.batchSpeedupRatio}x`,
-            formatMiB(row.maxRssBytes),
-        ]),
-    );
-    const gateSection = markdownTable(
-        '## Regression Gate',
-        ['Metric', 'Tier', 'Current', 'Baseline', 'Budget', 'Delta', 'Status'],
-        ['---', '---', '---:', '---:', '---:', '---:', ':---:'],
-        report.comparisons.map((row) => [
-            `\`${row.metric}\``,
-            row.tier,
-            `${row.current} ${row.unit}`,
-            row.baseline === undefined ? '—' : `${row.baseline} ${row.unit}`,
-            `${row.direction === 'max' ? '<=' : '>='} ${row.budget} ${row.unit}`,
-            row.deltaPct === undefined ? '—' : `${row.deltaPct >= 0 ? '+' : ''}${row.deltaPct}%`,
-            row.status.toUpperCase(),
-        ]),
-    );
-    return [
-        `# Nx Workspace Benchmark Report (\`${report.git.head.slice(0, 9)}\`)`,
-        '',
-        `- **Graph**: ${report.projectGraph.projects} projects, ${report.projectGraph.edges} edges, ${report.projectGraph.uniqueTargets} unique targets (${report.projectGraph.targetInstances} instances)`,
-        `- **Machine**: ${report.machine.platform} ${report.machine.release}, Node ${report.machine.nodeVersion}, ${report.machine.cpuCores} cores (${report.machine.cpuModel}), ${formatMiB(report.machine.totalMemoryBytes)} RAM`,
-        `- **Gate**: **${report.gatePassed ? 'PASS' : 'FAIL'}**`,
-        '',
-        ...graphSection,
-        ...affectedSection,
-        ...invalidationSection,
-        ...batchSection,
-        ...gateSection,
-    ].join('\n');
-};
-
-const runCaptured = Effect.fnUntraced(function* (argv: Array.NonEmptyReadonlyArray<string>, cwd: string, extraEnv: Readonly<Record<string, string>> = {}) {
-    const handle = yield* ChildProcess.make(argv[0], argv.slice(1), { cwd, env: { ...env, ...extraEnv }, stdin: 'ignore', detached: false });
-    const [stdout, stderr, exitCode] = yield* Effect.all([handle.stdout.pipe(Stream.decodeText, Stream.mkString), handle.stderr.pipe(Stream.decodeText, Stream.mkString), handle.exitCode], { concurrency: 'unbounded' });
-    return { stdout, stderr, exitCode };
-}, Effect.scoped);
-
-const quoteCommand = (words: readonly string[], format: CommandLine.Format = 'posix') => Effect.fromResult(CommandLine.join(words, { format })).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `Failed to quote command: ${words.join(' ')}`)));
-
-const formatPrepareCommand = (words: readonly string[], targetPlatform: NodeJS.Platform = platform()) => (targetPlatform === 'win32' ? quoteCommand(words, 'windows').pipe(Effect.map((command) => `"${command}"`)) : quoteCommand(words, 'posix'));
-
-const runHyperfine = Effect.fnUntraced(function* (nxArgs: readonly string[], { warmup, minRuns }: { readonly warmup: number; readonly minRuns: number }, extraEnv: Readonly<Record<string, string>>, prepareCommand?: string) {
-    const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-    const jsonOut = path.join(yield* fs.makeTempDirectoryScoped({ prefix: 'nx-bench-hf-' }), 'hyperfine.json');
-    const targetCmd = yield* quoteCommand([execPath, NX, ...nxArgs], 'posix');
-    const argv = Array.make('hyperfine', '--style=none', '--warmup', String(warmup), '--min-runs', String(minRuns), '--export-json', jsonOut, ...(prepareCommand === undefined ? [] : ['--prepare', prepareCommand]), targetCmd);
-    const { stderr, exitCode } = yield* runCaptured(argv, workspaceRoot, { ...NX_BENCH_ENV, ...extraEnv });
-    if (exitCode !== 0) {
-        return yield* new Cause.UnknownError(stderr, `hyperfine failed (${exitCode}) on nx ${nxArgs.join(' ')}`);
-    }
-    return Array.headNonEmpty((yield* fs.readFileString(jsonOut).pipe(Effect.flatMap(Schema.decodeEffect(HyperfineReport)))).results);
-}, Effect.scoped);
-
-const runProfiledPass = Effect.fnUntraced(function* (nxArgs: readonly string[], extraEnv: Readonly<Record<string, string>>, projectGraph?: ProjectGraph, nxJson?: NxJsonConfiguration) {
-    const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-    const workDir = yield* fs.makeTempDirectoryScoped({ prefix: 'nx-bench-prof-' });
-    const profileDir = path.join(workDir, 'perf');
-    const traceFile = projectGraph === undefined ? undefined : path.join(workDir, 'trace.json');
-    const { stderr, exitCode } = yield* runCaptured([execPath, NX, ...nxArgs], workspaceRoot, {
-        ...NX_BENCH_ENV,
-        NX_PERF_LOGGING: profileDir,
-        ...(traceFile !== undefined && { NX_PROFILE: traceFile }),
-        ...extraEnv,
-    });
-    if (exitCode !== 0) {
-        return yield* new Cause.UnknownError(stderr, `Profiled nx ${nxArgs.join(' ')} exited ${exitCode}`);
-    }
-    const entries = yield* fs.readDirectory(profileDir).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>())));
-    const reports = yield* Effect.forEach(
-        entries.filter((name) => name.endsWith('.json')),
-        (name) => fs.readFileString(path.join(profileDir, name)).pipe(Effect.flatMap(Schema.decodeEffect(ProfileReportJson))),
-        { concurrency: 'unbounded' },
-    );
-    const traceAnalysis =
-        traceFile === undefined || projectGraph === undefined
-            ? Option.none()
-            : yield* fs.readFileString(traceFile).pipe(
-                  Effect.flatMap(Schema.decodeEffect(TraceJson)),
-                  Effect.map((events) => analyzeTaskTrace(events, projectGraph, nxJson)),
-                  Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
-              );
-    return { timingsMs: parseProfileReports(reports), traceAnalysis };
-}, Effect.scoped);
-
-const benchmarkGraphMode = Effect.fnUntraced(function* (cold: boolean) {
-    const fs = yield* FileSystem.FileSystem;
-    const nxArgs = ['show', 'projects', '--json'] as const;
-    const coldDataDir = cold ? yield* fs.makeTempDirectoryScoped({ prefix: 'nx-bench-cold-' }) : undefined;
-    const extraEnv = coldDataDir === undefined ? {} : { NX_WORKSPACE_DATA_DIRECTORY: coldDataDir };
-    const prepareCmd = coldDataDir === undefined ? undefined : yield* formatPrepareCommand([execPath, '-e', "require('node:fs').rmSync(process.env.NX_WORKSPACE_DATA_DIRECTORY, { recursive: true, force: true })"]);
-    const hf = yield* runHyperfine(nxArgs, cold ? RUN_COUNTS.graphCold : RUN_COUNTS.graphWarm, extraEnv, prepareCmd);
-    if (coldDataDir !== undefined) {
-        yield* fs.remove(coldDataDir, { recursive: true, force: true });
-    }
-    const { timingsMs } = yield* runProfiledPass(nxArgs, extraEnv);
-    const wall = hf.summary.time_wall_clock;
-    return {
-        command: `NX_DAEMON=false pnpm nx ${nxArgs.join(' ')}`,
-        wallSeconds: round(wall.mean, 3),
-        medianSeconds: round(wall.median, 3),
-        minSeconds: round(wall.min, 3),
-        maxSeconds: round(wall.max, 3),
-        stddevSeconds: round(wall.stddev ?? 0, 3),
-        runs: wall.count,
-        userSeconds: round(hf.summary.time_user?.mean ?? 0, 3),
-        sysSeconds: round(hf.summary.time_system?.mean ?? 0, 3),
-        maxRssBytes: Math.round(hf.summary.memory_peak_resident?.max ?? 0),
-        timingsMs,
-    } satisfies GraphRunMetrics;
-}, Effect.scoped);
-
-const benchmarkAffectedLatency = Effect.fnUntraced(function* (probeFile: string) {
-    const nxArgs = ['show', 'projects', '--affected', `--files=${probeFile}`, '--json'] as const;
-    const hf = yield* runHyperfine(nxArgs, RUN_COUNTS.affected, {});
-    const { timingsMs } = yield* runProfiledPass(nxArgs, {});
-    const wall = hf.summary.time_wall_clock;
-    return {
-        probeFile,
-        warmWallSeconds: round(wall.mean, 3),
-        medianSeconds: round(wall.median, 3),
-        minSeconds: round(wall.min, 3),
-        maxSeconds: round(wall.max, 3),
-        runs: wall.count,
-        timingsMs,
-    } satisfies AffectedMetrics;
-});
-
-const warmBatchPrerequisites = Effect.fnUntraced(function* (spec: BatchSuite, projectGraph: ProjectGraph) {
-    if (spec.target === 'build' || spec.target.startsWith('build--')) {
-        return;
-    }
-    const taskGraph = createTaskGraph(projectGraph, {}, [...spec.projects], [spec.target], undefined, {});
-    const selectedIds = new Set(spec.projects.map((project) => `${project}:${spec.target}`));
-    const prereqs = Record.values(taskGraph.tasks).filter(({ id, target }) => !selectedIds.has(id) && projectGraph.nodes[target.project]?.data.targets?.[target.target]?.executor !== spec.executor);
-    const byTarget = Record.toEntries(Array.groupBy(prereqs, ({ target }) => target.target)).toSorted(([left], [right]) => Order.String(left, right));
-    yield* Effect.forEach(
-        byTarget,
-        Effect.fnUntraced(function* ([target, tasks]) {
-            const projects = Array.dedupe(tasks.map(({ target: { project } }) => project)).toSorted(Order.String);
-            const { stderr, exitCode } = yield* runCaptured([execPath, NX, 'run-many', `--targets=${target}`, `--projects=${projects.join(',')}`], workspaceRoot, { ...NX_BENCH_ENV, NX_BATCH_MODE: 'true' });
-            if (exitCode !== 0) {
-                return yield* new Cause.UnknownError(stderr, `Prerequisite warm-up failed (${exitCode}) on ${target} before ${spec.id}`);
-            }
-        }),
-        { discard: true },
-    );
-});
-
-const benchmarkBatchSuite = Effect.fnUntraced(function* (spec: BatchSuite, projectGraph: ProjectGraph, nxJson: NxJsonConfiguration, compareUnbatched: boolean) {
-    yield* warmBatchPrerequisites(spec, projectGraph);
-    const nxArgs = ['run-many', `--targets=${spec.target}`, `--projects=${spec.projects.join(',')}`, '--skip-nx-cache', '--exclude-task-dependencies'] as const;
-    const hf = yield* runHyperfine(nxArgs, RUN_COUNTS.batch, { NX_BATCH_MODE: 'true' });
-    const { timingsMs, traceAnalysis } = yield* runProfiledPass(nxArgs, { NX_BATCH_MODE: 'true' }, projectGraph, nxJson);
-    const unbatched = compareUnbatched && spec.id === 'typescript:check:sample20' ? Option.some(yield* runHyperfine(nxArgs, RUN_COUNTS.batch, { NX_BATCH_MODE: 'false' })) : Option.none();
-    const wall = hf.summary.time_wall_clock;
-    return {
-        id: spec.id,
-        executor: spec.executor,
-        target: spec.target,
-        projects: [...spec.projects],
-        projectCount: spec.projects.length,
-        wallSeconds: round(wall.mean, 3),
-        medianSeconds: round(wall.median, 3),
-        tasksPerSecond: wall.mean > 0 ? round(spec.projects.length / wall.mean) : 0,
-        batchInvocations: timingsMs.batchInvocations,
-        batchCollapseRatio: timingsMs.batchInvocations > 0 ? round(spec.projects.length / timingsMs.batchInvocations) : 0,
-        taskOrchestratorRunBatchMs: timingsMs.taskOrchestratorRunBatch,
-        hashMultipleTasksMs: timingsMs.hashMultipleTasks,
-        maxRssBytes: Math.round(hf.summary.memory_peak_resident?.max ?? 0),
-        ...Option.match(traceAnalysis, { onNone: () => ({}), onSome: Function.identity }),
-        ...Option.match(unbatched, {
-            onNone: () => ({}),
-            onSome: (slow) => ({
-                unbatchedWallSeconds: round(slow.summary.time_wall_clock.mean, 3),
-                batchSpeedupRatio: wall.mean > 0 ? round(slow.summary.time_wall_clock.mean / wall.mean) : 1,
+const gate = ({ report, budgets, baseline, deterministicOnly }: { readonly report: Baseline; readonly budgets: Budgets; readonly baseline: Option.Option<Baseline>; readonly deterministicOnly: boolean }) =>
+    Record.toEntries(METRICS).flatMap(([metric, { tier, unit, read }]) =>
+        Option.fromUndefinedOr(read(report)).pipe(
+            Option.map((current) => {
+                const prior = baseline.pipe(
+                    Option.flatMapNullishOr(read),
+                    Option.filter((value) => tier === 'timing' && value > 0),
+                    Option.getOrUndefined,
+                );
+                const { min = -Infinity, max = Infinity } = budgets.bounds[metric];
+                const ceiling = Number.round(Number.min(max, (prior ?? Infinity) * budgets.regressionMultiplier), 3);
+                const failure = tier === 'timing' && deterministicOnly ? 'warn' : 'fail';
+                return { metric, tier, unit, current, baseline: prior, ...budgets.bounds[metric], ...(ceiling < Infinity && { max: ceiling }), status: Number.between(current, { minimum: min, maximum: ceiling }) ? 'pass' : failure };
             }),
-        }),
-    } satisfies BatchMetrics;
-});
+            Option.toArray,
+        ),
+    );
 
-const loadOptionalJson = Effect.fnUntraced(function* <A>(pathOpt: Option.Option<string>, codec: Schema.Codec<A, string>) {
-    if (Option.isNone(pathOpt)) {
-        return Option.none<A>();
-    }
+const measure = Effect.fnUntraced(function* ({
+    args,
+    runs,
+    variables = {},
+    prepared,
+    traced,
+}: {
+    readonly args: readonly string[];
+    readonly runs: { readonly warmup: number; readonly minRuns: number };
+    readonly variables?: Record.ReadonlyRecord<string, string>;
+    readonly prepared?: string;
+    readonly traced?: { readonly graph: ProjectGraph; readonly nxJson: NxJsonConfiguration };
+}) {
     const fs = yield* FileSystem.FileSystem;
-    return Option.some(yield* fs.readFileString(resolve(workspaceRoot, pathOpt.value)).pipe(Effect.flatMap(Schema.decodeEffect(codec))));
-});
+    const path = yield* Path.Path;
+    const work = yield* fs.makeTempDirectoryScoped({ prefix: 'nx-bench-' });
+    const [perf, events, exported] = [path.join(work, 'perf'), path.join(work, 'trace.json'), path.join(work, 'hyperfine.json')];
+    const command = [execPath, NX, ...args] as const;
+    yield* run(command, { env: { ...NX_ENV, ...variables, NX_PERF_LOGGING: perf, ...(traced !== undefined && { NX_PROFILE: events }) } });
+    const profiles = yield* fs.readDirectory(perf).pipe(
+        Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>())),
+        Effect.flatMap(Effect.forEach((name) => fs.readFileString(path.join(perf, name)).pipe(Effect.flatMap(Schema.decodeEffect(Profile))), { concurrency: 'unbounded' })),
+    );
+    const critical = yield* Option.fromUndefinedOr(traced).pipe(
+        Option.map(({ graph, nxJson }) =>
+            fs.readFileString(events).pipe(
+                Effect.flatMap(Schema.decodeEffect(Schema.Unknown.pipe(Schema.Array, Schema.fromJsonString))),
+                Effect.map((decoded) => trace(decoded, graph, nxJson)),
+                Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
+            ),
+        ),
+        Effect.transposeOption,
+        Effect.map(Option.flatten),
+    );
+    yield* run(['hyperfine', '--style=none', '-N', '--warmup', `${runs.warmup}`, '--min-runs', `${runs.minRuns}`, '--export-json', exported, ...Array.fromNullishOr(prepared).flatMap((script) => ['--prepare', script]), yield* Effect.fromResult(CommandLine.join(command))], { env: { ...NX_ENV, ...variables } });
+    const { summary } = Array.headNonEmpty((yield* fs.readFileString(exported).pipe(Effect.flatMap(Schema.decodeEffect(Hyperfine)))).results);
+    return { ...summary, timingsMs: timings(profiles), ...Option.getOrUndefined(critical) };
+}, Effect.scoped);
 
-const writeFileCreatingParent = Effect.fnUntraced(function* (targetPath: string, content: string) {
+const report = Effect.fnUntraced(function* ({ suite, baseline, budgets, compareUnbatched, deterministicOnly }: Command.Command.Config.Infer<typeof flags>) {
     const fs = yield* FileSystem.FileSystem;
-    const resolved = resolve(workspaceRoot, targetPath);
-    yield* fs.makeDirectory(dirname(resolved), { recursive: true });
-    yield* fs.writeFileString(resolved, content);
-});
-
-const runHarness = Effect.fnUntraced(function* (options: Command.Command.Config.Infer<typeof flags>) {
-    const budgets = Option.getOrElse(yield* loadOptionalJson(options.budgets, BudgetsJson), () => DEFAULT_BUDGETS);
-    const baseline = yield* loadOptionalJson(options.compare, BaselineJson);
-    const [head, now, projectGraph] = yield* Effect.all(
-        [
-            runCaptured(['git', 'rev-parse', 'HEAD'], workspaceRoot).pipe(Effect.map(({ stdout, exitCode }) => (exitCode === 0 ? EffectString.trim(stdout) : 'unknown'))),
-            DateTime.now,
-            Effect.tryPromise({ try: () => createProjectGraphAsync({ exitOnError: false }), catch: (cause) => new Cause.UnknownError(cause, `Failed to construct project graph for ${workspaceRoot}`) }),
-        ],
+    const [head, now, graph] = yield* Effect.all(
+        [run(['git', 'rev-parse', 'HEAD']).pipe(Effect.map(({ stdout }) => stdout.trim())), DateTime.now, Effect.tryPromise({ try: () => createProjectGraphAsync({ exitOnError: false }), catch: (cause) => new Cause.UnknownError(cause, `Failed to construct project graph for ${workspaceRoot}`) })],
         { concurrency: 'unbounded' },
     );
-
     const nxJson = readNxJson(workspaceRoot);
-    const nxShowProjects = options.suite === 'all' || options.suite === 'graph' ? { warm: yield* benchmarkGraphMode(false), cold: yield* benchmarkGraphMode(true) } : undefined;
-    const cacheInvalidation = options.suite === 'all' || options.suite === 'affected' ? yield* invalidation.evaluateWorkspace(workspaceRoot, projectGraph, nxJson) : undefined;
-    const affected = cacheInvalidation === undefined ? undefined : yield* benchmarkAffectedLatency(cacheInvalidation.results.find(({ probe }) => probe.kind === 'leaf-source')?.probe.file ?? 'package.json');
-    const batchResults = options.suite === 'all' || options.suite === 'batch' ? yield* Effect.forEach(selectBatchSamples(projectGraph, baseline), (spec) => benchmarkBatchSuite(spec, projectGraph, nxJson, options.compareUnbatched)) : [];
-    const batchExecutors = Record.fromEntries(batchResults.map((entry) => [entry.id, entry] as const));
-    const sample20 = batchExecutors['typescript:check:sample20'];
-
-    const { comparisons, gatePassed } = evaluateBudgets(
-        {
-            ...(nxShowProjects !== undefined && { nxShowProjects }),
-            ...(affected !== undefined && { affected }),
-            ...(cacheInvalidation !== undefined && { cacheInvalidation }),
-            batchExecutors,
-        },
-        budgets,
-        baseline,
-        { deterministicOnly: options.deterministicOnly },
+    const selected = (name: typeof suite) => Effect.succeed(suite === 'all' || suite === name);
+    const nxShowProjects = yield* Effect.all({
+        warm: measure({ args: SHOW, runs: RUNS.warm }),
+        cold: Effect.all({ directory: fs.makeTempDirectoryScoped({ prefix: 'nx-bench-cold-' }), prepared: prepare([execPath, '-e', "require('node:fs').rmSync(process.env.NX_WORKSPACE_DATA_DIRECTORY, { recursive: true, force: true })"]) }).pipe(
+            Effect.flatMap(({ directory, prepared }) => measure({ args: SHOW, runs: RUNS.cold, variables: { NX_WORKSPACE_DATA_DIRECTORY: directory }, prepared })),
+        ),
+    }).pipe(Effect.when(selected('graph')));
+    const cacheInvalidation = yield* Effect.tryPromise({ try: () => createProjectFileMapUsingProjectGraph(graph), catch: (cause) => new Cause.UnknownError(cause, `Failed to enumerate workspace files for ${workspaceRoot}`) }).pipe(
+        Effect.flatMap((files) => Probe.evaluate(graph, nxJson, Probe.select(graph, files))),
+        Effect.when(selected('affected')),
     );
-    const nodes = Record.values(projectGraph.nodes);
-    const allTargets = nodes.flatMap(({ data }) => Record.keys(data.targets ?? {}));
-    const cpuList = cpus();
-    const report: BenchmarkReport = {
-        schemaVersion: 1,
+    const affected = yield* cacheInvalidation.pipe(
+        Option.map(({ results }) => {
+            const probeFile = Array.findFirst(results, ({ probe }) => Predicate.isTagged(probe, 'LeafSource')).pipe(
+                Option.map(({ probe }) => probe.file),
+                Option.getOrElse(() => 'package.json'),
+            );
+            return Effect.map(measure({ args: ['show', 'projects', '--affected', `--files=${probeFile}`, '--json'], runs: RUNS.affected }), (measured) => ({ probeFile, ...measured }));
+        }),
+        Effect.transposeOption,
+    );
+    const batchExecutors = yield* Effect.forEach(
+        suites(graph, baseline),
+        Effect.fnUntraced(function* ({ id, executor, target, projects }) {
+            const args = ['run-many', `--targets=${target}`, `--projects=${projects.join(',')}`, '--skip-nx-cache', '--exclude-task-dependencies'];
+            const prerequisites = Record.values(createTaskGraph(graph, {}, [...projects], [target], undefined, {}).tasks)
+                .filter((task) => !(task.target.target === target && projects.includes(task.target.project)) && graph.nodes[task.target.project]?.data.targets?.[task.target.target]?.executor !== executor)
+                .map(Struct.get('target'));
+            yield* Effect.forEach(
+                Record.toEntries(Array.groupBy(prerequisites, Struct.get('target'))).toSorted(Order.mapInput(Order.String, ([name]) => name)),
+                ([name, held]) =>
+                    run(
+                        [
+                            execPath,
+                            NX,
+                            'run-many',
+                            `--targets=${name}`,
+                            `--projects=${Array.dedupe(held.map(Struct.get('project')))
+                                .toSorted(Order.String)
+                                .join(',')}`,
+                        ],
+                        { env: { ...NX_ENV, NX_BATCH_MODE: 'true' } },
+                    ),
+                { discard: true },
+            ).pipe(Effect.when(Effect.succeed(!target.startsWith('build'))));
+            const measured = yield* measure({ args, runs: RUNS.batch, variables: { NX_BATCH_MODE: 'true' }, traced: { graph, nxJson } });
+            const unbatched = yield* measure({ args, runs: RUNS.batch, variables: { NX_BATCH_MODE: 'false' } }).pipe(Effect.when(Effect.succeed(compareUnbatched && id === 'typescript:check:sample20')));
+            return [id, { executor, target, projects, ...measured, unbatched: Option.getOrUndefined(unbatched) }] as const;
+        }),
+    ).pipe(Effect.map(Record.fromEntries), Effect.when(selected('batch')));
+    const measured = { nxShowProjects: Option.getOrUndefined(nxShowProjects), affected: Option.getOrUndefined(affected), cacheInvalidation: Option.getOrUndefined(cacheInvalidation), batchExecutors: Option.getOrUndefined(batchExecutors) };
+    const targets = Record.values(graph.nodes).flatMap(({ data }) => Record.keys(data.targets ?? {}));
+    return {
         capturedAt: DateTime.formatIso(now),
-        git: { head },
-        machine: { platform: platform(), release: release(), nodeVersion, cpuModel: cpuList[0]?.model ?? 'unknown', cpuCores: cpuList.length, totalMemoryBytes: totalmem() },
-        projectGraph: { projects: nodes.length, edges: EffectNumber.sumAll(Record.values(projectGraph.dependencies).map((list) => list.length)), uniqueTargets: new Set(allTargets).size, targetInstances: allTargets.length },
-        ...(nxShowProjects !== undefined && { nxShowProjects }),
-        ...(affected !== undefined && { affected }),
-        ...(cacheInvalidation !== undefined && { cacheInvalidation }),
-        ...(sample20 !== undefined && { checkOxlintSample20: { projects: sample20.projects, wallSeconds: sample20.wallSeconds, maxRssBytes: sample20.maxRssBytes } }),
-        batchExecutors,
-        comparisons,
-        gatePassed,
+        head,
+        machine: { platform: platform(), release: release(), nodeVersion: version, cpuModel: cpus()[0]?.model ?? 'unknown', cpuCores: availableParallelism(), totalMemoryBytes: totalmem() },
+        projectGraph: { projects: Record.size(graph.nodes), edges: Number.sumAll(Record.values(graph.dependencies).map(Struct.get('length'))), uniqueTargets: new Set(targets).size, targetInstances: targets.length },
+        ...measured,
+        comparisons: gate({ report: measured, budgets, baseline, deterministicOnly }),
     };
+}, Effect.scoped);
 
-    const jsonText = `${yield* Schema.encodeEffect(BenchmarkReportJson)(report)}\n`;
-    const markdownText = renderMarkdownSummary(report);
-    yield* Effect.forEach(Array.getSomes([Option.map(options.out, (at) => [at, jsonText] as const), Option.map(options.updateBaseline, (at) => [at, jsonText] as const), Option.map(options.markdown, (at) => [at, `${markdownText}\n`] as const)]), ([targetPath, content]) => writeFileCreatingParent(targetPath, content), {
-        discard: true,
-    });
-    yield* Console.log(markdownText);
-    if (options.gate && !gatePassed) {
-        const failed = comparisons.filter(({ status }) => status === 'fail').map(({ metric, current, budget, unit }) => `${metric}=${current}${unit} (budget ${budget}${unit})`);
-        return yield* new Cause.UnknownError(failed, `Nx benchmark regression gate failed: ${failed.join(', ')}`);
-    }
-});
+const table = (heading: string, columns: Record.ReadonlyRecord<string, string>, rows: readonly (readonly (string | number)[])[]) =>
+    Array.match(rows, { onEmpty: () => [], onNonEmpty: (held) => [heading, '', `| ${Record.keys(columns).join(' | ')} |`, `| ${Record.values(columns).join(' | ')} |`, ...held.map((cells) => `| ${cells.join(' | ')} |`), ''] });
+const cell = (value: Option.Option<number>, unit: string) => Option.match(value, { onNone: () => '—', onSome: (held) => `${DECIMAL.format(held)}${unit}` });
+const over = (numerator: number | undefined, denominator: number | undefined) => Option.flatMap(Option.all([Option.fromUndefinedOr(numerator), Option.fromUndefinedOr(denominator)]), ([held, by]) => Number.divide(held, by));
+const mib = (bytes: number | undefined) => cell(over(bytes, 1024 ** 2), ' MiB');
+
+const markdown = ({ head, machine, projectGraph, nxShowProjects, affected, cacheInvalidation, batchExecutors, comparisons }: Effect.Success<ReturnType<typeof report>>) =>
+    [
+        `# Nx Workspace Benchmark Report (\`${head.slice(0, 9)}\`)`,
+        '',
+        `- **Graph**: ${projectGraph.projects} projects, ${projectGraph.edges} edges, ${projectGraph.uniqueTargets} unique targets (${projectGraph.targetInstances} instances)`,
+        `- **Machine**: ${machine.platform} ${machine.release}, Node ${machine.nodeVersion}, ${machine.cpuCores} cores (${machine.cpuModel}), ${mib(machine.totalMemoryBytes)} RAM`,
+        `- **Gate**: **${comparisons.every(({ status }) => status !== 'fail') ? 'PASS' : 'FAIL'}**`,
+        '',
+        ...table(
+            '## Project Graph (`nx show projects`)',
+            { Mode: '---', Mean: '---:', Median: '---:', Range: '---', 'Peak RSS': '---:', 'JS Wall (ms)': '---:', 'GC (ms)': '---:', 'ELD p99 (ms)': '---:' },
+            Array.fromNullishOr(nxShowProjects)
+                .flatMap(Record.toEntries)
+                .map(([mode, { time_wall_clock, memory_peak_resident, timingsMs }]) => [
+                    mode,
+                    SECONDS.format(time_wall_clock.mean),
+                    SECONDS.format(time_wall_clock.median),
+                    SECONDS.formatRange(time_wall_clock.min, time_wall_clock.max),
+                    mib(memory_peak_resident?.max),
+                    timingsMs.jsWallClockMs,
+                    timingsMs.gcTotalMs,
+                    timingsMs.eldP99Ms,
+                ]),
+        ),
+        ...table(
+            '### Top Plugin `createNodes` (Cold)',
+            { Plugin: '---', 'Cold `createNodes` (ms)': '---:', 'Warm `createNodes` (ms)': '---:', 'Load (ms)': '---:' },
+            Record.toEntries(nxShowProjects?.cold.timingsMs.pluginsCreateNodes ?? {})
+                .toSorted(Order.mapInput(Order.flip(Order.Number), ([, milliseconds]) => milliseconds))
+                .map(([plugin, milliseconds]) => [`\`${plugin}\``, milliseconds, nxShowProjects?.warm.timingsMs.pluginsCreateNodes[plugin] ?? 0, nxShowProjects?.cold.timingsMs.pluginsLoad[plugin] ?? 0]),
+        ),
+        ...table(
+            '## Affected Calculation Latency (`nx show projects --affected`)',
+            { 'Probe File': '---', Mean: '---:', Median: '---:', Range: '---', Runs: '---:' },
+            Array.fromNullishOr(affected).map(({ probeFile, time_wall_clock }) => [`\`${probeFile}\``, SECONDS.format(time_wall_clock.mean), SECONDS.format(time_wall_clock.median), SECONDS.formatRange(time_wall_clock.min, time_wall_clock.max), time_wall_clock.count]),
+        ),
+        ...table(
+            '## Cache Hit-Rate & False-Invalidation Matrix',
+            { Ecosystem: '---', Probe: '---', File: '---', 'Affected / Total': '---:', 'Cache Hit %': '---:', 'False Invalidations': '---:' },
+            (cacheInvalidation?.results ?? []).map(({ probe, affectedTasks, totalTasks, cacheHitRatePct, falseInvalidations }) => [Predicate.isTagged(probe, 'Readme') ? '—' : probe.ecosystem, probe._tag, `\`${probe.file}\``, `${affectedTasks}/${totalTasks}`, `${cacheHitRatePct}%`, falseInvalidations.length]),
+        ),
+        ...table(
+            '## Batched Executor Throughput',
+            { Suite: '---', Executor: '---', Projects: '---:', Wall: '---:', 'Tasks/s': '---:', Batches: '---:', Collapse: '---:', 'Critical Path': '---:', Speedup: '---:', 'Peak RSS': '---:' },
+            Record.toEntries(batchExecutors ?? {}).map(([id, row]) => [
+                `\`${id}\``,
+                `\`${row.executor}\``,
+                row.projects.length,
+                SECONDS.format(row.time_wall_clock.mean),
+                cell(over(row.projects.length, row.time_wall_clock.mean), ''),
+                row.timingsMs.batchInvocations,
+                cell(over(row.projects.length, row.timingsMs.batchInvocations), 'x'),
+                cell(Option.fromUndefinedOr(row.criticalPathMs), ' ms'),
+                cell(over(row.unbatched?.time_wall_clock.mean, row.time_wall_clock.mean), 'x'),
+                mib(row.memory_peak_resident?.max),
+            ]),
+        ),
+        ...table(
+            '## Regression Gate',
+            { Metric: '---', Tier: '---', Current: '---:', Baseline: '---:', Budget: '---:', Delta: '---:', Status: ':---:' },
+            comparisons.map(({ metric, tier, unit, current, baseline, min, max, status }) => [
+                `\`${metric}\``,
+                tier,
+                `${DECIMAL.format(current)} ${unit}`,
+                cell(Option.fromUndefinedOr(baseline), ` ${unit}`),
+                [...Array.fromNullishOr(min).map((value) => `>= ${DECIMAL.format(value)} ${unit}`), ...Array.fromNullishOr(max).map((value) => `<= ${DECIMAL.format(value)} ${unit}`)].join(', '),
+                cell(
+                    Option.map(over(current, baseline), (value) => (value - 1) * 100),
+                    '%',
+                ),
+                status.toUpperCase(),
+            ]),
+        ),
+    ].join('\n');
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const flags = {
     suite: Flag.Literals('suite', ['all', 'graph', 'affected', 'batch']).pipe(Flag.withDefault('all'), Flag.withDescription('Benchmark suite to execute: all, graph, affected, or batch')),
-    compare: Flag.optional(Flag.Path('compare')).pipe(Flag.withDescription('Path to baseline.json to compute deltas and tighten regression budgets')),
-    budgets: Flag.optional(Flag.Path('budgets')).pipe(Flag.withDescription('Path to budgets.json overriding the committed workspace regression budgets')),
-    out: Flag.optional(Flag.Path('out')).pipe(Flag.withDescription('Output path for the structured JSON benchmark report')),
-    markdown: Flag.optional(Flag.Path('markdown')).pipe(Flag.withDescription('Output path for the Markdown summary table (e.g. $GITHUB_STEP_SUMMARY)')),
-    updateBaseline: Flag.optional(Flag.Path('update-baseline')).pipe(Flag.withDescription('Write this run as the new baseline JSON at the given path')),
+    baseline: Flag.FileSchema('baseline', Baseline).pipe(Flag.optional, Flag.withDescription('Earlier JSON report to compute deltas from and tighten timing budgets against')),
+    budgets: Flag.FileSchema('budgets', Budgets).pipe(Flag.withDescription('JSON budgets file stating the bound of every metric and the regression multiplier')),
+    out: Flag.Path('out').pipe(Flag.optional, Flag.withDescription('Output path for the JSON report, readable as a later --baseline')),
+    markdown: Flag.Path('markdown').pipe(Flag.optional, Flag.withDescription('Output path for the Markdown summary (e.g. $GITHUB_STEP_SUMMARY)')),
     compareUnbatched: Flag.Boolean('compare-unbatched').pipe(Flag.withDefault(false), Flag.withDescription('Also time NX_BATCH_MODE=false on the Oxlint sample to measure batch speedup')),
     gate: Flag.Boolean('gate').pipe(Flag.withDefault(false), Flag.withDescription('Exit non-zero when any active regression budget fails')),
-    deterministicOnly: Flag.Boolean('deterministic-only').pipe(Flag.withDefault(false), Flag.withDescription('Fail --gate only on deterministic invariants and report timing/RSS breaches as warnings')),
+    deterministicOnly: Flag.Boolean('deterministic-only').pipe(Flag.withDefault(false), Flag.withDescription('Fail --gate only on deterministic invariants and report timing and RSS breaches as warnings')),
 };
 
-const cli = Command.make('nx-bench', flags, runHarness).pipe(Command.withDescription('Measures Nx graph creation, affected calculation, cache invalidation accuracy, and batched executor throughput'));
+const Benchmark = { Hyperfine, timings, trace, prepare, suites, gate, markdown };
 
 if (import.meta.main) {
-    Command.run(cli, { version: '0.1.0' }).pipe(
-        Effect.tapCause((cause) =>
-            Effect.sync(() => {
-                process.stderr.write(`${Cause.pretty(cause)}\n`);
-                process.exitCode = 1;
-            }),
-        ),
-        Effect.ignore,
-        Effect.scoped,
-        Effect.provide(runtime.layer),
-        Effect.runFork,
-    );
+    Command.make(
+        'nx-bench',
+        flags,
+        Effect.fnUntraced(function* (options) {
+            const fs = yield* FileSystem.FileSystem;
+            const measured = yield* report(options);
+            const summary = markdown(measured);
+            yield* Effect.forEach(
+                Array.getSomes([Option.map(options.out, (path) => ({ path, content: Formatter.formatJson(measured, { space: 4 }) })), Option.map(options.markdown, (path) => ({ path, content: summary }))]),
+                ({ path, content }) => Effect.andThen(fs.makeDirectory(dirname(path), { recursive: true }), fs.writeFileString(path, `${content}\n`)),
+                { discard: true },
+            );
+            yield* Console.log(summary);
+            const failed = measured.comparisons.filter(({ status }) => status === 'fail');
+            yield* Effect.when(new Cause.UnknownError(failed, `Nx benchmark regression gate failed: ${failed.map(({ metric, current, unit }) => `${metric}=${current}${unit}`).join(', ')}`), Effect.succeed(options.gate && Array.isReadonlyArrayNonEmpty(failed)));
+        }),
+    ).pipe(Command.withDescription('Measures Nx graph creation, affected calculation, cache invalidation accuracy, and batched executor throughput'), Command.run({ version: '0.1.0' }), Effect.provide(layer), runMain());
 }
-
-const harness = {
-    DEFAULT_BUDGETS,
-    ProfileReport,
-    HyperfineReport,
-    parseProfileReports,
-    analyzeTaskTrace,
-    evaluateBudgets,
-    selectBatchSamples,
-    formatPrepareCommand,
-    renderMarkdownSummary,
-} as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { harness };
+export { Benchmark };

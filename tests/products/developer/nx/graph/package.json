@@ -8,8 +8,10 @@
         "#/*.json": "./*.json"
     },
     "devDependencies": {
+        "@effect/platform-node": "catalog:",
         "@nx/devkit": "catalog:",
         "@rasm/nx": "workspace:*",
+        "@rasm/process": "workspace:*",
         "@rasm/testing": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
@@ -41,8 +43,7 @@
                 "cache": false,
                 "parallelism": false,
                 "options": {
-                    "command": "node harness.ts",
-                    "cwd": "{projectRoot}"
+                    "command": "node {projectRoot}/harness.ts --budgets {projectRoot}/budgets.json"
                 }
             }
         }

@@ -8,7 +8,7 @@ import { it } from '@rasm/testing/nx';
 import { Workspace } from '@rasm/testing/workspace';
 import { Result, Schema } from 'effect';
 import { nxProjectGraph } from 'nx/src/project-graph/nx-deps-cache';
-import { describe, expect } from 'vitest';
+import { expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -73,40 +73,34 @@ registerHooks({
 });
 syncBuiltinESMExports();
 `)}`;
+const NX = fileURLToPath(import.meta.resolve('nx/bin/nx'));
+const OWNERS = {
+    GRAPH_PLUGINS: [join(workspaceRoot, 'products/developer/nx'), dirname(fileURLToPath(import.meta.resolve('@rasm/nx/package.json')))].join(delimiter),
+    GRAPH_NX: dirname(fileURLToPath(import.meta.resolve('nx/package.json'))),
+};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Event = Schema.fromJsonString(Schema.Struct({ kind: Schema.String, what: Schema.String, at: Schema.String, owned: Schema.Boolean }));
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-const NX = fileURLToPath(import.meta.resolve('nx/bin/nx'));
-const OWNERS = {
-    GRAPH_PLUGINS: [join(workspaceRoot, 'products/developer/nx'), dirname(fileURLToPath(import.meta.resolve('@rasm/nx/package.json')))].join(delimiter),
-    GRAPH_NX: dirname(fileURLToPath(import.meta.resolve('nx/package.json'))),
-} as const;
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('warm workspace graph', () => {
-    it('starts no process or thread, reads or writes no files, and imports no heavy runtime from plugin code once warm', ({ scratch }) => {
-        const trace = join(scratch('nx-graph-'), 'trace.jsonl');
-        const graph = () =>
-            execFileSync(
-                ...Workspace.spawned(execPath, [NX, 'show', 'projects', '--json'], {
-                    cwd: workspaceRoot,
-                    env: { ...env, ...OWNERS, NX_DAEMON: 'false', NODE_OPTIONS: `--import=${TRACER}`, GRAPH_TRACE: trace },
-                    stdio: ['ignore', 'pipe', 'pipe'],
-                }),
-            );
-        graph();
-        writeFileSync(trace, '');
+it('starts no process or thread, reads or writes no files, and imports no heavy runtime from plugin code once warm', ({ scratch }) => {
+    const trace = join(scratch('nx-graph-'), 'trace.jsonl');
+    const graph = () =>
+        execFileSync(
+            ...Workspace.spawned(execPath, [NX, 'show', 'projects', '--json'], {
+                cwd: workspaceRoot,
+                env: { ...env, ...OWNERS, NX_DAEMON: 'false', NODE_OPTIONS: `--import=${TRACER}`, GRAPH_TRACE: trace },
+                stdio: ['ignore', 'pipe', 'pipe'],
+            }),
+        );
+    graph();
+    writeFileSync(trace, '');
 
-        graph();
+    graph();
 
-        const raw = readFileSync(trace, 'utf-8').trim();
-        const events = raw === '' ? [] : Result.getOrThrow(Schema.decodeResult(Schema.Array(Event))(raw.split('\n')));
+    const events = Result.getOrThrow(Schema.decodeResult(Schema.Array(Event))(readFileSync(trace, 'utf-8').split('\n').filter(Boolean)));
 
-        expect([events.some(({ what }) => what.startsWith(nxProjectGraph)), events.filter(({ owned }) => owned)]).toStrictEqual([true, []]);
-    });
+    expect([events.some(({ what }) => what.startsWith(nxProjectGraph)), events.filter(({ owned }) => owned)]).toStrictEqual([true, []]);
 });
