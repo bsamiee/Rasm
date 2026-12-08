@@ -360,7 +360,7 @@
                 "**/libs/typescript/web/media/**/*.ts",
                 "**/libs/typescript/web/ui/**/*.ts"
             ],
-            "excludeFiles": ["**/node/**", "**/vite/**", "**/vite.ts", "**/testing/**", "**/cloudflare/deploy.ts", "**/staging.ts", "**/*.node.ts", "**/*.test.ts"],
+            "excludeFiles": ["**/node/**", "**/vite/**", "**/vite.ts", "**/testing/**", "**/*.node.ts", "**/*.test.ts"],
             "rules": {
                 "import/no-nodejs-modules": "error" // Isomorphic libraries run across Node, browsers, Workers, and UXP, where `node:` built-ins resolve on Node alone
             }

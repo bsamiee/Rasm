@@ -4,7 +4,7 @@ import { Array, Effect, FileSystem, Formatter, Layer, Option, Path, Predicate, R
 import { defaultClientConditions, defaultServerConditions, type EnvironmentOptions, type Plugin, type Rolldown, type UserConfig } from 'vite';
 import { WebApp } from '#/app';
 import { HostingError } from '#/errors';
-import { stageAssetTree } from '#/staging';
+import { stageAssetTree } from '#/staging.node';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

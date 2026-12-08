@@ -30,7 +30,7 @@ import { WebApp } from '#/app';
 import { Identity } from '#/auth/identity';
 import { Session } from '#/auth/session';
 import { HostingError } from '#/errors';
-import { stageAssetTree } from '#/staging';
+import { stageAssetTree } from '#/staging.node';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

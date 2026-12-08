@@ -4,7 +4,7 @@ import { getOutputsForTargetAndConfiguration, type ProjectGraphProjectNode, work
 import { all, getOrganization, getProject, secret, StackReference } from '@pulumi/pulumi';
 import { WebApp } from '@rasm/web-hosting/app';
 import { Identity } from '@rasm/web-hosting/auth/identity';
-import { deployCloudflare } from '@rasm/web-hosting/cloudflare/deploy';
+import { deployCloudflare } from '@rasm/web-hosting/cloudflare/deploy.node';
 import { planContainer } from '@rasm/web-hosting/node/container';
 import { Array, ByteSize, Cause, Config, ConfigProvider, Data, Effect, Option, Record, Redacted, Schema, Struct } from 'effect';
 import manifest from '#/package.json' with { type: 'json' };
