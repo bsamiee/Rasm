@@ -1,4 +1,4 @@
-import { AVRO_TYPE, DualSchemaIdDeserializer, MAGIC_BYTE_V0, PrefixSchemaIdSerializer, SchemaId, type SchemaIdDeserializerFunc, type SchemaIdSerializerFunc, SerdeType } from '@confluentinc/schemaregistry';
+import { AVRO_TYPE, DualSchemaIdDeserializer, type JSON_TYPE, MAGIC_BYTE_V0, PrefixSchemaIdSerializer, type PROTOBUF_TYPE, SchemaId, type SchemaIdDeserializerFunc, type SchemaIdSerializerFunc, SerdeType } from '@confluentinc/schemaregistry';
 import { Array, Bytes, identity, Match, Option, Predicate, Result, Schema, String } from 'effect';
 import { SchemaBinary } from 'effect/encoding';
 import { SchemaRegistryError } from '#/errors';
@@ -46,7 +46,11 @@ const encodeConfluent = (
         Result.mapError(SchemaRegistryError.of({ _tag: 'Serialization' }, topic)),
     );
 
-const decodeConfluent = (topic: string, payload: Parameters<SchemaIdDeserializerFunc>[2], { headers = {}, serdeType = SerdeType.VALUE, schemaType = AVRO_TYPE }: { readonly headers?: Record<string, unknown>; readonly serdeType?: SerdeType; readonly schemaType?: string } = {}) => {
+const decodeConfluent = (
+    topic: string,
+    payload: Parameters<SchemaIdDeserializerFunc>[2],
+    { headers = {}, serdeType = SerdeType.VALUE, schemaType = AVRO_TYPE }: { readonly headers?: Record<string, unknown>; readonly serdeType?: SerdeType; readonly schemaType?: typeof AVRO_TYPE | typeof JSON_TYPE | typeof PROTOBUF_TYPE } = {},
+) => {
     const schemaId = new SchemaId(schemaType);
     return Result.try(() => payload.subarray(DualSchemaIdDeserializer(topic, serdeType, payload, schemaId, headers))).pipe(
         Result.flatMap((rest) => Result.map(Schema.decodeResult(ConfluentId)(schemaId), () => ({ schemaId, payload: rest }))),

@@ -51,7 +51,7 @@ class SchemaRegistry extends Context.Service<SchemaRegistry>()('@rasm/schema-reg
                         createAxiosDefaults: {
                             adapter: 'fetch',
                             env: {
-                                fetch: (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+                                fetch: (input, init) => {
                                     const request = new Request(input, init);
                                     return Effect.runPromiseWith(context)(
                                         Effect.promise(() => request.bytes()).pipe(
