@@ -158,7 +158,7 @@ const plugin = createPlugin({
                                 stamps: [record, join(reply.reply, reply.index), join(reply.folder, 'CMakeCache.txt'), ...Array.fromNullishOr(reply.failed), ...manifest.pipe(Option.map(Struct.get('configuration')), Option.toArray)],
                                 globs: Array.dedupe(
                                     (reply.files.globsDependent ?? [])
-                                        .filter(({ relative, paths }) => Array.isReadonlyArrayEmpty(paths) || paths.some((path) => inputs.includes(reply.source(join(...Array.fromNullishOr(relative), path)))))
+                                        .filter((glob) => Array.isReadonlyArrayEmpty(glob.paths) || glob.paths.some((path) => inputs.includes(reply.source(join(...Array.fromNullishOr(glob.relative), path)))))
                                         .map(({ expression, recurse }) => reply.source(recurse === true ? join(dirname(expression), '**', basename(expression)) : expression)),
                                 ).filter((at) => paths.isContained(at) && !paths.ancestors(at).includes(folder)),
                                 edges: linked.flatMap(({ from, other, at }): readonly RawProjectGraphDependency[] => {
