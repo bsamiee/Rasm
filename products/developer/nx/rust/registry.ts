@@ -1,10 +1,11 @@
+import { posix } from 'node:path';
 import { run } from '@rasm/process/run';
 import { Array, Effect, Function, Match, flow, Order, Schema, SemVer, String, Struct } from 'effect';
 import { HttpClient, HttpClientResponse } from 'effect/http';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Index = Schema.fromJsonString(Schema.String.check(Schema.isStartingWith('sparse+')));
+const Index = Schema.fromJsonString(Schema.TemplateLiteralParser(['sparse+', Schema.URLFromString]));
 
 const Release = Schema.Struct({
     version: Schema.SemVerFromString,
@@ -16,17 +17,23 @@ const Release = Schema.Struct({
 
 const readReleases = Effect.fnUntraced(function* (name: string, { registry, cwd }: { readonly registry?: string | undefined; readonly cwd: string }) {
     const index =
-        registry === undefined ? 'sparse+https://index.crates.io/' : yield* run(['cargo', '-Zunstable-options', 'config', 'get', '--format', 'json-value', `registries.${registry}.index`], { cwd, env: { RUSTC_BOOTSTRAP: '1' } }).pipe(Effect.map(Struct.get('stdout')), Effect.flatMap(Schema.decodeEffect(Index)));
+        registry === undefined
+            ? new URL('https://index.crates.io/')
+            : yield* run(['cargo', '-Zunstable-options', 'config', 'get', '--format', 'json-value', `registries.${registry}.index`], { cwd, env: { RUSTC_BOOTSTRAP: '1' } }).pipe(
+                  Effect.map(Struct.get('stdout')),
+                  Effect.flatMap(Schema.decodeEffect(Index)),
+                  Effect.map(([, url]) => url),
+              );
     const lower = name.toLowerCase();
     const shard = Match.value(lower.length).pipe(
         Match.when(
             (length) => length < 3,
-            (length) => [length],
+            (length) => [`${length}`],
         ),
-        Match.when(3, () => [3, lower.slice(0, 1)]),
+        Match.when(3, () => ['3', lower.slice(0, 1)]),
         Match.orElse(() => [lower.slice(0, 2), lower.slice(2, 4)]),
     );
-    const response = yield* HttpClient.get([index.replaceAll(/^sparse\+|\/+$/gu, ''), ...shard, lower].join('/'));
+    const response = yield* HttpClient.get(new URL(posix.join(index.pathname, ...shard, lower), index));
     const unlisted = Function.constant(Effect.succeed(''));
     const text = yield* HttpClientResponse.matchStatus(response, {
         404: unlisted,

@@ -17,7 +17,7 @@ class Manifest extends Schema.Class<Manifest, { readonly brand: unique symbol }>
     // --- [BUILDER]
 
     static readonly file = 'blender_manifest.toml';
-    static readonly store = 'https://extensions.blender.org';
+    static readonly store = Schema.URLFromString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('https://extensions.blender.org')));
     static readonly #python = ['run', '--no-project', 'python', '-c'];
     static readonly #builder = "shutil.which('blender_ext.py', os.F_OK)";
     static readonly builder = [...Manifest.#python, `import os, runpy, shutil, sys; sys.argv[0] = ${Manifest.#builder}; runpy.run_path(sys.argv[0], run_name='__main__')`];

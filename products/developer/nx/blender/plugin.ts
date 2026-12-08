@@ -24,7 +24,8 @@ const CASES = `{${Record.keys(MODES).join(',')}}_*.py`;
 class Options extends Schema.Opaque<Options>()(
     Schema.Struct({
         ...Struct.Record(['wheelStore', 'testSupport', 'artifactsPath'], Schema.optionalKey(Schema.NonEmptyString)),
-        ...Record.map({ outputPath: '{projectRoot}', storeUrl: Manifest.store, credential: 'BLENDER_EXTENSIONS_TOKEN', testsRoot: 'tests' }, (fallback) => Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed(fallback)))),
+        ...Record.map({ outputPath: '{projectRoot}', credential: 'BLENDER_EXTENSIONS_TOKEN', testsRoot: 'tests' }, (fallback) => Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed(fallback)))),
+        storeUrl: Manifest.store,
         suites: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyString).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
     }),
 ) {}
@@ -129,7 +130,7 @@ const plugin = createPlugin({
                     [root]: {
                         name: projectName,
                         ...(Array.isReadonlyArrayNonEmpty(platforms) && { metadata: { platforms } }),
-                        ...(!isProbe && { release: { version: { versionActionsOptions: { manifest: Manifest.file, storeUrl: options.storeUrl } } } }),
+                        ...(!isProbe && { release: { version: { versionActionsOptions: { manifest: Manifest.file, storeUrl: options.storeUrl.href } } } }),
                         targets: [
                             {
                                 verb: 'pack',
@@ -137,7 +138,7 @@ const plugin = createPlugin({
                                 target: {
                                     executor: executor('pack'),
                                     cache: true,
-                                    ...(names.has(root) && { dependsOn: ['^build'] }),
+                                    ...(names.has(root) && { dependsOn: [`^${targetName('build')}`] }),
                                     inputs: [{ dependentTasksOutputFiles: '**/*.whl', transitive: true }, ...inputs],
                                     outputs: [paths.fileset(outputPath, '*.zip')],
                                     options: { outputPath, manifest: file, ...(owner !== undefined && { workspace: owner }), ...(options.wheelStore !== undefined && { wheelStore: options.wheelStore }) },
@@ -174,11 +175,11 @@ const plugin = createPlugin({
                                           files: [ARCHIVE_OUTPUTS],
                                           options: {
                                               commands: [
-                                                  `curl --fail-with-body -X POST --variable %${options.credential} --expand-header 'Authorization: bearer {{${options.credential}}}' -F version_file=@{args.file} ${quoteShellArg(`${options.storeUrl.replace(/\/+$/u, '')}/api/v1/extensions/${encodeURIComponent(declared.id)}/versions/upload/`)}`,
+                                                  `curl --fail-with-body -X POST --variable %${options.credential} --expand-header 'Authorization: bearer {{${options.credential}}}' -F version_file=@{args.file} ${quoteShellArg(new URL(`api/v1/extensions/${encodeURIComponent(declared.id)}/versions/upload/`, options.storeUrl).href)}`,
                                               ],
                                               credentials: [options.credential],
                                           },
-                                          description: `Publishes packed ${declared.id} archives to ${options.storeUrl}`,
+                                          description: `Publishes packed ${declared.id} archives to ${options.storeUrl.href}`,
                                           help: `${exec()} nx run --help`,
                                       }),
                                   ]),

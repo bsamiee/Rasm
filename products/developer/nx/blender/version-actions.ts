@@ -11,7 +11,7 @@ import { Manifest } from '#/manifest';
 class Options extends Schema.Opaque<Options>()(
     Schema.Struct({
         manifest: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed(Manifest.file))),
-        storeUrl: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed(Manifest.store))),
+        storeUrl: Manifest.store,
     }),
 ) {}
 
@@ -41,18 +41,17 @@ const BlenderVersionActions: versionActions['Class'] = versionActions({
             onNone: () => Effect.succeed(manifest),
             onSome: (archive) => Manifest.extract(resolve(tree.root, archive)),
         });
-        const base = options.storeUrl.replace(/\/+$/u, '');
-        const { data } = yield* HttpClient.get(`${base}/api/v1/extensions/`).pipe(Effect.flatMap(HttpClientResponse.filterStatusOk), Effect.flatMap(HttpClientResponse.schemaBodyJson(Listing)));
+        const { data } = yield* HttpClient.get(new URL('api/v1/extensions/', options.storeUrl)).pipe(Effect.flatMap(HttpClientResponse.filterStatusOk), Effect.flatMap(HttpClientResponse.schemaBodyJson(Listing)));
         return Array.match(
             data.filter((entry) => entry.id === manifest.id),
             {
-                onEmpty: () => ({ currentVersion: null, logText: `${options.storeUrl} holds no extension ${manifest.id}, its first version uploads by hand at ${base}/submit/` }),
+                onEmpty: () => ({ currentVersion: null, logText: `${options.storeUrl.href} holds no extension ${manifest.id}, its first version uploads by hand at ${new URL('submit/', options.storeUrl).href}` }),
                 onNonEmpty: (entries) => ({
                     currentVersion: Option.liftPredicate(entries.filter(({ platforms = [] }) => Array.isReadonlyArrayEmpty(platforms) || (Array.isReadonlyArrayNonEmpty(supported) && supported.every((each) => platforms.includes(each)))).map(Struct.get('version')), Array.isArrayNonEmpty).pipe(
                         Option.map(Array.max((left: string, right: string) => Result.match(Result.all([SemVer.parse(left), SemVer.parse(right)]), { onFailure: () => Order.String(left, right), onSuccess: (pair) => SemVer.Order(...pair) }))),
                         Option.getOrNull,
                     ),
-                    logText: `${options.storeUrl} lists ${entries.map((entry) => [entry.version, ...(entry.platforms ?? [])].join(' ')).join(', ')}`,
+                    logText: `${options.storeUrl.href} lists ${entries.map((entry) => [entry.version, ...(entry.platforms ?? [])].join(' ')).join(', ')}`,
                 }),
             },
         );
