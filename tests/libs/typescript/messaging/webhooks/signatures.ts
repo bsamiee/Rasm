@@ -6,15 +6,16 @@ import { Sender } from '@rasm/webhooks/sender';
 import { HttpSignature } from '@rasm/webhooks/signing/http-signature';
 import { Scheme } from '@rasm/webhooks/signing/scheme';
 import { TwilioSignature } from '@rasm/webhooks/signing/twilio';
-import { Bytes, Cause, DateTime, Duration, Effect, Function, Option, Record, Redacted, Schema } from 'effect';
-import { Mac, Signature } from 'effect/crypto';
+import { Bytes, Cause, DateTime, Duration, Effect, Function, type Layer, Option, Record, Redacted, Schema } from 'effect';
+import { type Digest, Mac, type SecureRandom, Signature } from 'effect/crypto';
 import { Hex } from 'effect/encoding';
 import { Headers } from 'effect/http';
 import { TestClock } from 'effect/testing';
-import { type Crypto, encoder, invalidUtf8Json, makePair, makeReceiver, makeSender, outcome, standard, tolerance, vectors } from '#/fixtures';
+import { Fixture } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+const { encoder, invalidUtf8Json, makePair, makeReceiver, makeSender, outcome, tolerance, vectors } = Fixture;
 const standardwebhooks = await import('standardwebhooks');
 const svix = await import('svix');
 const { default: Stripe } = await import('stripe');
@@ -27,11 +28,11 @@ const tail = /.{4}$/u;
 const references = {
     standardwebhooks: {
         scheme: Scheme.standard,
-        secret: standard.secret,
+        secret: vectors.standard.secret,
         exchange: Effect.fnUntraced(function* (ours: Headers.Headers, now: DateTime.Utc) {
-            const reference = new standardwebhooks.Webhook(standard.secret);
-            const accepted = yield* Effect.as(Effect.try({ try: () => reference.verify(standard.body, { ...ours }), catch: (cause) => new Cause.UnknownError(cause, 'standardwebhooks reference') }), true);
-            return { accepted, theirs: { 'webhook-id': standard.id, 'webhook-timestamp': `${DateTime.toEpochSeconds(now)}`, 'webhook-signature': reference.sign(standard.id, DateTime.toDate(now), standard.body) } };
+            const reference = new standardwebhooks.Webhook(vectors.standard.secret);
+            const accepted = yield* Effect.as(Effect.try({ try: () => reference.verify(vectors.standard.body, { ...ours }), catch: (cause) => new Cause.UnknownError(cause, 'standardwebhooks reference') }), true);
+            return { accepted, theirs: { 'webhook-id': vectors.standard.id, 'webhook-timestamp': `${DateTime.toEpochSeconds(now)}`, 'webhook-signature': reference.sign(vectors.standard.id, DateTime.toDate(now), vectors.standard.body) } };
         }),
     },
     svix: {
@@ -39,8 +40,8 @@ const references = {
         secret: vectors.svix.secret,
         exchange: Effect.fnUntraced(function* (ours: Headers.Headers, now: DateTime.Utc) {
             const reference = new svix.Webhook(vectors.svix.secret);
-            const accepted = yield* Effect.as(Effect.try({ try: () => reference.verify(standard.body, { ...ours }), catch: (cause) => new Cause.UnknownError(cause, 'svix reference') }), true);
-            return { accepted, theirs: { 'svix-id': standard.id, 'svix-timestamp': `${DateTime.toEpochSeconds(now)}`, 'svix-signature': reference.sign(standard.id, DateTime.toDate(now), standard.body) } };
+            const accepted = yield* Effect.as(Effect.try({ try: () => reference.verify(vectors.standard.body, { ...ours }), catch: (cause) => new Cause.UnknownError(cause, 'svix reference') }), true);
+            return { accepted, theirs: { 'svix-id': vectors.standard.id, 'svix-timestamp': `${DateTime.toEpochSeconds(now)}`, 'svix-signature': reference.sign(vectors.standard.id, DateTime.toDate(now), vectors.standard.body) } };
         }),
     },
     stripe: {
@@ -48,8 +49,8 @@ const references = {
         secret: vectors.stripe.secret,
         exchange: Effect.fnUntraced(function* (ours: Headers.Headers, now: DateTime.Utc) {
             const header = yield* Effect.fromOption(Headers.get(ours, Scheme.stripe.signatureHeader));
-            const accepted = yield* Effect.as(Effect.tryPromise({ try: () => Stripe.webhooks.constructEventAsync(standard.body, header, vectors.stripe.secret), catch: (cause) => new Cause.UnknownError(cause, 'stripe reference') }), true);
-            return { accepted, theirs: { [Scheme.stripe.signatureHeader]: yield* Effect.promise(() => Stripe.webhooks.generateTestHeaderStringAsync({ payload: standard.body, secret: vectors.stripe.secret, timestamp: DateTime.toEpochSeconds(now) })) } };
+            const accepted = yield* Effect.as(Effect.tryPromise({ try: () => Stripe.webhooks.constructEventAsync(vectors.standard.body, header, vectors.stripe.secret), catch: (cause) => new Cause.UnknownError(cause, 'stripe reference') }), true);
+            return { accepted, theirs: { [Scheme.stripe.signatureHeader]: yield* Effect.promise(() => Stripe.webhooks.generateTestHeaderStringAsync({ payload: vectors.standard.body, secret: vectors.stripe.secret, timestamp: DateTime.toEpochSeconds(now) })) } };
         }),
     },
     '@octokit/webhooks-methods': {
@@ -57,13 +58,13 @@ const references = {
         secret: vectors.octokit.secret,
         exchange: Effect.fnUntraced(function* (ours: Headers.Headers) {
             const header = yield* Effect.fromOption(Headers.get(ours, Scheme.github.signatureHeader));
-            const [accepted, signed] = yield* Effect.all([Effect.promise(() => octokit.verify(vectors.octokit.secret, standard.body, header)), Effect.promise(() => octokit.sign(vectors.octokit.secret, standard.body))]);
+            const [accepted, signed] = yield* Effect.all([Effect.promise(() => octokit.verify(vectors.octokit.secret, vectors.standard.body, header)), Effect.promise(() => octokit.sign(vectors.octokit.secret, vectors.standard.body))]);
             return { accepted, theirs: { [Scheme.github.signatureHeader]: signed } };
         }),
     },
 };
 
-const signatures = (crypto: Crypto) => {
+const signatures = (crypto: Layer.Layer<Mac.Mac | Signature.Signature | Digest.Digest | SecureRandom.SecureRandom>) => {
     it.effect.each(Record.keys(vectors))(
         'signs the known-answer vector of scheme row %s, verifies it among other signatures, and refuses tampered inputs',
         Effect.fnUntraced(function* (row) {
@@ -125,18 +126,18 @@ const signatures = (crypto: Crypto) => {
     it.effect(
         'signs and verifies slack, shopify, linear, and discord schemes across WebCrypto and NodeCrypto',
         Effect.fnUntraced(function* () {
-            const body = encoder.encode(standard.body);
-            yield* Duration.seconds(standard.at).pipe(Duration.toMillis, TestClock.setTime);
+            const body = encoder.encode(vectors.standard.body);
+            yield* Duration.seconds(vectors.standard.at).pipe(Duration.toMillis, TestClock.setTime);
             const [slack, shopify, linear] = yield* Effect.all([makePair(Scheme.slack, 'slack_signing_secret'), makePair(Scheme.shopify, 'shopify_secret'), makePair(Scheme.linear, 'linear_secret')]);
-            const slackHeaders = yield* slack.sender.sign(standard.id, body);
-            const shopifyHeaders = yield* shopify.sender.sign(standard.id, body);
-            const linearHeaders = yield* linear.sender.sign(standard.id, body);
+            const slackHeaders = yield* slack.sender.sign(vectors.standard.id, body);
+            const shopifyHeaders = yield* shopify.sender.sign(vectors.standard.id, body);
+            const linearHeaders = yield* linear.sender.sign(vectors.standard.id, body);
             const sigService = yield* Signature.Signature;
             const generated = yield* sigService.generateKeyPair(Signature.ed25519);
             const discordPubHex = Hex.encode(yield* Signature.toBytes(generated.publicKey));
             const discordEndpoint = Endpoint.make({ protocol: Scheme.discord, payload: Schema.Json, tolerance });
             const [discordSender, discordReceiver] = yield* Effect.all([Sender.make({ endpoint: discordEndpoint, secrets: [generated.privateKey], destination: Destination.permissive }), Receiver.make({ endpoint: discordEndpoint, secrets: [Redacted.make(discordPubHex)] })]);
-            const discordHeaders = yield* discordSender.sign(standard.id, body);
+            const discordHeaders = yield* discordSender.sign(vectors.standard.id, body);
             const results = yield* Effect.all([
                 outcome(slack.receiver.verify(slackHeaders, body)),
                 outcome(shopify.receiver.verify(shopifyHeaders, body)),
@@ -154,9 +155,9 @@ const signatures = (crypto: Crypto) => {
     it.effect(
         'signs and verifies bearer, cloudflare, cloudflareStream, doppler, gitlab, paddle, pulumi, and vercel schemes across Node and workerd',
         Effect.fnUntraced(function* () {
-            const body = encoder.encode(standard.body);
+            const body = encoder.encode(vectors.standard.body);
             const url = 'https://hooks.example.com/in?access_token=bearer-secret-token';
-            yield* Duration.seconds(standard.at).pipe(Duration.toMillis, TestClock.setTime);
+            yield* Duration.seconds(vectors.standard.at).pipe(Duration.toMillis, TestClock.setTime);
             const [bearer, cloudflare, cloudflareStream, doppler, gitlab, paddle, pulumi, vercel] = yield* Effect.all([
                 makePair(Scheme.bearer, 'bearer-secret-token'),
                 makePair(Scheme.cloudflare, 'cf-secret'),
@@ -168,14 +169,14 @@ const signatures = (crypto: Crypto) => {
                 makePair(Scheme.vercel, 'vercel-secret'),
             ]);
             const [bearerHeaders, cfHeaders, cfStreamHeaders, dopplerHeaders, gitlabHeaders, paddleHeaders, pulumiHeaders, vercelHeaders] = yield* Effect.all([
-                bearer.sender.sign(standard.id, body),
-                cloudflare.sender.sign(standard.id, body),
-                cloudflareStream.sender.sign(standard.id, body),
-                doppler.sender.sign(standard.id, body),
-                gitlab.sender.sign(standard.id, body),
-                paddle.sender.sign(standard.id, body),
-                pulumi.sender.sign(standard.id, body),
-                vercel.sender.sign(standard.id, body),
+                bearer.sender.sign(vectors.standard.id, body),
+                cloudflare.sender.sign(vectors.standard.id, body),
+                cloudflareStream.sender.sign(vectors.standard.id, body),
+                doppler.sender.sign(vectors.standard.id, body),
+                gitlab.sender.sign(vectors.standard.id, body),
+                paddle.sender.sign(vectors.standard.id, body),
+                pulumi.sender.sign(vectors.standard.id, body),
+                vercel.sender.sign(vectors.standard.id, body),
             ]);
             const results = yield* Effect.all([
                 outcome(bearer.receiver.verify(bearerHeaders, body)),
@@ -220,7 +221,7 @@ const signatures = (crypto: Crypto) => {
                 Sender.make({ endpoint: jsonEndpoint, secrets: [secret], destination: Destination.permissive }),
                 Receiver.make({ endpoint: jsonEndpoint, secrets: [secret] }),
             ]);
-            const formHeaders = yield* formSender.sign(standard.id, formBody, { method: 'POST', url: formUrl, headers: Headers.fromInput({ 'content-type': 'application/x-www-form-urlencoded; charset=utf-8' }) });
+            const formHeaders = yield* formSender.sign(vectors.standard.id, formBody, { method: 'POST', url: formUrl, headers: Headers.fromInput({ 'content-type': 'application/x-www-form-urlencoded; charset=utf-8' }) });
             const loadedSha1 = yield* TwilioSignature.sha1.loadKey(secret);
             const now = yield* DateTime.now;
             const formVerified = yield* TwilioSignature.sha1.verifyMessage([loadedSha1], {
@@ -233,22 +234,22 @@ const signatures = (crypto: Crypto) => {
             });
             const repeatedForm = encoder.encode('b=2&a=3&a=1&a=3');
             const canonicalForm = encoder.encode('a=1&a=3&b=2');
-            const repeatedHeaders = yield* formSender.sign(standard.id, repeatedForm, { method: 'POST', url: formUrl, headers: Headers.fromInput({ 'content-type': 'application/x-www-form-urlencoded' }) });
+            const repeatedHeaders = yield* formSender.sign(vectors.standard.id, repeatedForm, { method: 'POST', url: formUrl, headers: Headers.fromInput({ 'content-type': 'application/x-www-form-urlencoded' }) });
             const [repeatedMatch, badFormUtf8] = yield* Effect.all([
                 outcome(TwilioSignature.sha1.verifyMessage([loadedSha1], { method: 'POST', url: formUrl, headers: Headers.set(repeatedHeaders, 'content-type', 'application/x-www-form-urlencoded'), body: canonicalForm, now, tolerance })),
                 outcome(TwilioSignature.sha1.verifyMessage([loadedSha1], { method: 'POST', url: formUrl, headers: Headers.set(formHeaders, 'content-type', 'application/x-www-form-urlencoded'), body: invalidUtf8Json, now, tolerance })),
             ]);
             const formTampered = yield* outcome(formReceiver.verify(Headers.set(formHeaders, 'content-type', 'application/x-www-form-urlencoded'), encoder.encode('To=%2B1&Body=Tampered'), { method: 'POST', url: formUrl }));
-            const getHeaders = yield* formSender.sign(standard.id, new Uint8Array(), { method: 'GET', url: formUrl, headers: Headers.empty });
+            const getHeaders = yield* formSender.sign(vectors.standard.id, new Uint8Array(), { method: 'GET', url: formUrl, headers: Headers.empty });
             const getVerified = yield* outcome(TwilioSignature.sha1.verifyMessage([loadedSha1], { method: 'GET', url: formUrl, headers: getHeaders, body: new Uint8Array(), now, tolerance }));
-            const jsonBody = encoder.encode(standard.body);
+            const jsonBody = encoder.encode(vectors.standard.body);
             const digestHex = 'ae858931f67887e8150d6f96c9fe03062c1df36b4464c4ddc8e002c084d5d198';
             const jsonUrl = `https://hooks.example.com/twilio/events?bodySHA256=${digestHex}`;
             const relativeJsonUrl = `/twilio/events?bodySHA256=${digestHex}`;
             const duplicateDigestUrl = `${jsonUrl}&bodySHA256=${digestHex}`;
             const [jsonHeaders, relativeHeaders] = yield* Effect.all([
-                jsonSender.sign(standard.id, jsonBody, { method: 'POST', url: jsonUrl, headers: Headers.fromInput({ 'content-type': 'application/json' }) }),
-                jsonSender.sign(standard.id, jsonBody, { method: 'POST', url: relativeJsonUrl, headers: Headers.fromInput({ 'content-type': 'application/json' }) }),
+                jsonSender.sign(vectors.standard.id, jsonBody, { method: 'POST', url: jsonUrl, headers: Headers.fromInput({ 'content-type': 'application/json' }) }),
+                jsonSender.sign(vectors.standard.id, jsonBody, { method: 'POST', url: relativeJsonUrl, headers: Headers.fromInput({ 'content-type': 'application/json' }) }),
             ]);
             const jsonResults = yield* Effect.all([
                 outcome(jsonReceiver.verify(Headers.set(jsonHeaders, 'content-type', 'application/json'), jsonBody, { method: 'POST', url: jsonUrl })),
@@ -260,8 +261,8 @@ const signatures = (crypto: Crypto) => {
             const sha256Key = yield* Mac.key(Mac.hmacSha256, encoder.encode('twilio-auth-token'));
             const signRefusals = yield* Effect.all([
                 Effect.match(TwilioSignature.sha1.loadKey(sha256Key), { onSuccess: Function.constant('loaded'), onFailure: ({ _tag }) => _tag }),
-                Effect.match(jsonSender.sign(standard.id, jsonBody, { method: 'POST', url: 'https://hooks.example.com/twilio/events', headers: Headers.fromInput({ 'content-type': 'application/json' }) }), { onSuccess: Function.constant('signed'), onFailure: ({ _tag }) => _tag }),
-                Effect.match(jsonSender.sign(standard.id, encoder.encode('{"other":1}'), { method: 'POST', url: jsonUrl, headers: Headers.fromInput({ 'content-type': 'application/json' }) }), { onSuccess: Function.constant('signed'), onFailure: ({ _tag }) => _tag }),
+                Effect.match(jsonSender.sign(vectors.standard.id, jsonBody, { method: 'POST', url: 'https://hooks.example.com/twilio/events', headers: Headers.fromInput({ 'content-type': 'application/json' }) }), { onSuccess: Function.constant('signed'), onFailure: ({ _tag }) => _tag }),
+                Effect.match(jsonSender.sign(vectors.standard.id, encoder.encode('{"other":1}'), { method: 'POST', url: jsonUrl, headers: Headers.fromInput({ 'content-type': 'application/json' }) }), { onSuccess: Function.constant('signed'), onFailure: ({ _tag }) => _tag }),
             ]);
             assert.strictEqual(Option.isNone(formVerified.id), true);
             assert.deepStrictEqual([repeatedMatch, badFormUtf8, formTampered, getVerified], ['verified', 'Mismatch', 'Mismatch', 'verified']);
@@ -278,17 +279,17 @@ const signatures = (crypto: Crypto) => {
             const { privateKey, publicKey } = yield* Scheme.generateKeyPair();
             const generatedSecret = yield* Scheme.generateSecret();
             const now = yield* DateTime.now;
-            const body = encoder.encode(standard.body);
+            const body = encoder.encode(vectors.standard.body);
             const endpoint = Endpoint.make({ protocol: scheme, payload: Schema.Json, tolerance });
             const [sender, receiver] = yield* Effect.all([Sender.make({ endpoint, secrets: [privateKey], destination: Destination.permissive }), Receiver.make({ endpoint, secrets: [Redacted.make(publicKey)] })]);
-            const ours = yield* sender.sign(standard.id, body);
+            const ours = yield* sender.sign(vectors.standard.id, body);
             const refVerifier = new standardwebhooks.WebhookAsymmetric(endpointId, [publicKey]);
             const refSigner = new standardwebhooks.WebhookAsymmetricSigner(Redacted.value(privateKey));
-            const refVerified = refVerifier.verify(standard.body, { ...ours });
-            const refSig = refSigner.sign(endpointId, standard.id, DateTime.toDate(now), standard.body);
+            const refVerified = refVerifier.verify(vectors.standard.body, { ...ours });
+            const refSig = refSigner.sign(endpointId, vectors.standard.id, DateTime.toDate(now), vectors.standard.body);
             const fromRef = yield* receiver.verify(
                 Headers.fromInput({
-                    'webhook-id': standard.id,
+                    'webhook-id': vectors.standard.id,
                     'webhook-timestamp': `${DateTime.toEpochSeconds(now)}`,
                     'webhook-signature': refSig,
                 }),
@@ -310,8 +311,8 @@ const signatures = (crypto: Crypto) => {
         'signs and verifies RFC 9421 HttpSignature across ed25519, ecdsa-p256, rsa-v1_5-sha256, and hmac-sha256 with Content-Digest and staleness checks on Node and workerd',
         Effect.fnUntraced(function* () {
             const url = 'https://hooks.example.com/rfc9421';
-            const body = encoder.encode(standard.body);
-            yield* Duration.seconds(standard.at).pipe(Duration.toMillis, TestClock.setTime);
+            const body = encoder.encode(vectors.standard.body);
+            yield* Duration.seconds(vectors.standard.at).pipe(Duration.toMillis, TestClock.setTime);
             const sigService = yield* Signature.Signature;
             const [edPair, ecPair, rsaPair] = yield* Effect.all([sigService.generateKeyPair(Signature.ed25519), sigService.generateKeyPair(Signature.ecdsaP256), sigService.generateKeyPair(Signature.rsaPkcs1v15Sha256)]);
             const edEndpoint = Endpoint.make({ protocol: HttpSignature.ed25519, payload: Schema.Json, tolerance });
@@ -329,10 +330,10 @@ const signatures = (crypto: Crypto) => {
                 Receiver.make({ endpoint: hmacEndpoint, secrets: [{ keyid: 'hm-1', key: Redacted.make('rfc9421-shared-secret') }] }),
             ]);
             const [edHeaders, ecHeaders, rsaHeaders, hmacHeaders] = yield* Effect.all([
-                edSender.sign(standard.id, body, { method: 'POST', url }),
-                ecSender.sign(standard.id, body, { method: 'POST', url }),
-                rsaSender.sign(standard.id, body, { method: 'POST', url }),
-                hmacSender.sign(standard.id, body, { method: 'POST', url }),
+                edSender.sign(vectors.standard.id, body, { method: 'POST', url }),
+                ecSender.sign(vectors.standard.id, body, { method: 'POST', url }),
+                rsaSender.sign(vectors.standard.id, body, { method: 'POST', url }),
+                hmacSender.sign(vectors.standard.id, body, { method: 'POST', url }),
             ]);
             const results = yield* Effect.all([
                 outcome(edReceiver.verify(edHeaders, body, { method: 'POST', url })),
@@ -357,8 +358,8 @@ const signatures = (crypto: Crypto) => {
             const { scheme, secret, exchange } = references[name];
             const { sender, receiver } = yield* makePair(scheme, secret);
             const now = yield* DateTime.now;
-            const bytes = encoder.encode(standard.body);
-            const { accepted, theirs } = yield* exchange(yield* sender.sign(standard.id, bytes), now);
+            const bytes = encoder.encode(vectors.standard.body);
+            const { accepted, theirs } = yield* exchange(yield* sender.sign(vectors.standard.id, bytes), now);
             const { event } = yield* receiver.verify(Headers.fromInput(theirs), bytes);
             assert.deepStrictEqual([accepted, event], [true, { test: 2_432_232_314 }]);
         }, Effect.provide(crypto)),

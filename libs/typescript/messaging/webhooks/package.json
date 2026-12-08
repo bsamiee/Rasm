@@ -18,7 +18,7 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./error": "./error.ts",
+        "./errors": "./errors.ts",
         "./destination": "./destination.ts",
         "./signing/scheme": "./signing/scheme.ts",
         "./signing/http-signature": "./signing/http-signature.ts",
@@ -42,7 +42,7 @@
             "#/*": "./dist/*.js"
         },
         "exports": {
-            "./error": "./dist/error.js",
+            "./errors": "./dist/errors.js",
             "./destination": "./dist/destination.js",
             "./signing/scheme": "./dist/signing/scheme.js",
             "./signing/http-signature": "./dist/signing/http-signature.js",

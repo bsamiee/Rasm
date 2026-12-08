@@ -1,55 +1,44 @@
 import { METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES, METRIC_MESSAGING_PROCESS_DURATION } from '@opentelemetry/semantic-conventions/incubating';
-import { type Array, type Cause, DateTime, Duration, Effect, Function, type Layer, Number, Option, Predicate, type Schema, type Scope, String, TxHashSet, type Types } from 'effect';
+import { Array, type Cause, DateTime, Duration, Effect, Function, type Layer, Number, Option, Order, Predicate, Schema, type Scope, String, type Types } from 'effect';
 import { type CryptoError, Digest } from 'effect/crypto';
 import { Headers, HttpEffect, type HttpMiddleware, HttpRouter, type HttpServerError, HttpServerRequest, HttpServerResponse } from 'effect/http';
-import { type PersistedQueue, Persistence } from 'effect/persistence';
+import type { PersistedQueue, Persistence } from 'effect/persistence';
+import { Deduplication } from '#/deduplication';
 import { Delivery } from '#/delivery';
 import type { Endpoint } from '#/endpoint';
-import { WebhookError } from '#/error';
+import { WebhookError } from '#/errors';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type VerifyInput = Parameters<Endpoint['protocol']['verifyMessage']>[1];
-type RouteOptions = NonNullable<Parameters<typeof HttpRouter.route>[3]>;
-type ReceiveError = CryptoError.CryptoError | HttpServerError.HttpServerError | Schema.SchemaError | WebhookError;
 type DeduplicationError<D> = [D] extends [undefined] ? never : Persistence.PersistenceError;
 type DeduplicationServices<D> = [D] extends [undefined] ? never : Persistence.BackingPersistence | Scope.Scope;
 type QueueServices<Payload extends Schema.Top, RH, RDL, Q> = [Q] extends [undefined] ? never : PersistedQueue.PersistedQueueFactory | Scope.Scope | Payload['EncodingServices'] | Payload['DecodingServices'] | RH | RDL;
 type MountRoute<Payload extends Schema.Top, EH, RH, EResolve, RResolve, D, Q> = HttpRouter.Route<
-    ([Q] extends [undefined] ? EH : PersistedQueue.PersistedQueueError) | EResolve | DeduplicationError<D> | ReceiveError,
+    ([Q] extends [undefined] ? EH : PersistedQueue.PersistedQueueError) | EResolve | DeduplicationError<D> | CryptoError.CryptoError | HttpServerError.HttpServerError | Schema.SchemaError | WebhookError,
     Exclude<([Q] extends [undefined] ? RH : Payload['EncodingServices']) | RResolve | Payload['DecodingServices'], HttpRouter.Provided>
 >;
 type VerifyingProtocol<KeyInput, Key, ELoad, RLoad> = Endpoint['protocol'] & {
     loadKey(input: KeyInput): Effect.Effect<Key, ELoad, RLoad>;
-    verifyMessage(keys: Array.NonEmptyReadonlyArray<Types.NoInfer<Key>>, input: VerifyInput): ReturnType<Endpoint['protocol']['verifyMessage']>;
-    readonly challengeResponse?: ((this: Endpoint['protocol'], keys: Array.NonEmptyReadonlyArray<Types.NoInfer<Key>>, headers: Headers.Headers) => Effect.Effect<Option.Option<Headers.Headers>, CryptoError.CryptoError>) | undefined;
+    verifyMessage(keys: Array.NonEmptyReadonlyArray<Types.NoInfer<Key>>, input: Parameters<Endpoint['protocol']['verifyMessage']>[1]): ReturnType<Endpoint['protocol']['verifyMessage']>;
+    readonly challengeResponse?: ((keys: Array.NonEmptyReadonlyArray<Types.NoInfer<Key>>, headers: Headers.Headers) => Effect.Effect<Option.Option<Headers.Headers>, CryptoError.CryptoError>) | undefined;
 };
 type QueueOptions<A, E, EDL, RDL> = Omit<Parameters<typeof PersistedQueue.make>[0], 'schema'> & {
     readonly concurrency?: number | undefined;
     readonly onDeadLetter?: ((delivery: VerifiedDelivery<A>, cause: Cause.Cause<Types.NoInfer<E>>, attempts: number) => Effect.Effect<unknown, EDL, RDL>) | undefined;
 };
-type MountOptions<
-    Payload extends Schema.Top,
-    EH,
-    RH,
-    EDL = never,
-    RDL = never,
-    D extends DeduplicationOptions | undefined = DeduplicationOptions | undefined,
-    A extends AbuseProtectionOptions | undefined = AbuseProtectionOptions | undefined,
-    Q extends QueueOptions<Payload['Type'], EH, EDL, RDL> | undefined = QueueOptions<Payload['Type'], EH, EDL, RDL> | undefined,
-> = ReceiverOptions<D, A> &
-    RouteOptions & {
+type MountOptions<Payload extends Schema.Top, EH, RH, EDL, RDL, D extends DeduplicationOptions | undefined, A extends AbuseProtectionOptions | undefined, Q extends QueueOptions<Payload['Type'], EH, EDL, RDL> | undefined> = ReceiverOptions<D, A> &
+    NonNullable<Parameters<typeof HttpRouter.route>[3]> & {
         readonly path: HttpRouter.PathInput;
         readonly handle: (delivery: VerifiedDelivery<Payload['Type']>, attempts: number) => Effect.Effect<unknown, EH, RH>;
         readonly queue?: Q;
     };
+type DeduplicationOptions = Parameters<typeof Deduplication.make>[0];
+type Secrets<KeyInput, ESec, RSec> =
+    | { readonly secrets: Array.NonEmptyReadonlyArray<Types.NoInfer<KeyInput>> | Effect.Effect<Array.NonEmptyReadonlyArray<Types.NoInfer<KeyInput>>, ESec, RSec>; readonly resolveSecrets?: undefined }
+    | { readonly secrets?: undefined; readonly resolveSecrets: (headers: Headers.Headers) => Effect.Effect<Array.NonEmptyReadonlyArray<Types.NoInfer<KeyInput>>, ESec, RSec> };
 interface VerifiedDelivery<A> {
     readonly id: string;
     readonly event: A;
-}
-interface DeduplicationOptions {
-    readonly storeId: string;
-    readonly ttl?: Duration.Input | undefined;
 }
 interface AbuseProtectionOptions {
     readonly allowedOrigins: '*' | Array.NonEmptyReadonlyArray<string>;
@@ -61,16 +50,12 @@ interface ReceiverOptions<D extends DeduplicationOptions | undefined = Deduplica
     readonly deduplicate?: D;
     readonly abuseProtection?: A;
 }
-interface DynamicSecrets<KeyInput, ESec, RSec> {
-    readonly secrets?: undefined;
-    readonly resolveSecrets: (headers: Headers.Headers) => Effect.Effect<Array.NonEmptyReadonlyArray<Types.NoInfer<KeyInput>>, ESec, RSec>;
-}
 interface ReceiverConfig<EResolve, RResolve, EDeduplication> {
-    readonly verifySignature: (input: VerifyInput) => Effect.Effect<Effect.Success<ReturnType<Endpoint['protocol']['verifyMessage']>>, EResolve | CryptoError.CryptoError | WebhookError, RResolve>;
-    readonly respondChallenge: ((headers: Headers.Headers) => Effect.Effect<Option.Option<Headers.Headers>, EResolve | CryptoError.CryptoError, RResolve>) | undefined;
+    readonly verifySignature: (input: Parameters<Endpoint['protocol']['verifyMessage']>[1]) => Effect.Effect<Effect.Success<ReturnType<Endpoint['protocol']['verifyMessage']>>, EResolve | CryptoError.CryptoError | WebhookError, RResolve>;
+    readonly respondChallenge: (headers: Headers.Headers) => Effect.Effect<Option.Option<Headers.Headers>, EResolve | CryptoError.CryptoError, RResolve>;
     readonly digest: Digest.Digest['Service'];
     readonly requireContentType: boolean;
-    readonly deduplication: { readonly runOnce: <A, E, R>(id: string, work: Effect.Effect<A, E, R>) => Effect.Effect<Option.Option<A>, E | EDeduplication, R> } | undefined;
+    readonly runOnce: <A, E, R>(id: string, work: Effect.Effect<A, E, R>) => Effect.Effect<Option.Option<A>, E | EDeduplication, R>;
     readonly abuseProtection: { readonly allowedOrigins: '*' | ReadonlySet<string>; readonly allowedRate: '*' | number | undefined; readonly requireOriginHeader: boolean } | undefined;
 }
 
@@ -79,50 +64,58 @@ interface ReceiverConfig<EResolve, RResolve, EDeduplication> {
 class Receiver<S extends Schema.Top = Schema.Top, EResolve = never, RResolve = never, EDeduplication = never> {
     // --- [METRICS]
 
-    static readonly #delivery = new Delivery('Webhook.verify', 'receive', { name: METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES, description: 'Number of webhook deliveries received' }, { name: METRIC_MESSAGING_PROCESS_DURATION, description: 'Duration of webhook verification and decoding in seconds' });
-    static readonly metrics = { consumedMessages: Receiver.#delivery.metrics.count, processDuration: Receiver.#delivery.metrics.duration };
+    static readonly delivery = Delivery.make({
+        operation: 'receive',
+        span: 'Webhook.verify',
+        count: { name: METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES, description: 'Number of webhook deliveries received' },
+        duration: { name: METRIC_MESSAGING_PROCESS_DURATION, description: 'Duration of webhook verification and decoding in seconds' },
+    });
 
     // --- [CONSTRUCTORS]
 
-    static make<KeyInput, Key, ELoad, RLoad, Payload extends Schema.Top, D extends DeduplicationOptions | undefined = undefined, A extends AbuseProtectionOptions | undefined = undefined>(
+    static make<KeyInput, Key, ELoad, RLoad, Payload extends Schema.Top, ESec = never, RSec = never, D extends DeduplicationOptions | undefined = undefined, A extends AbuseProtectionOptions | undefined = undefined>(
         options: ReceiverOptions<D, A> & {
             readonly endpoint: Endpoint<VerifyingProtocol<KeyInput, Key, ELoad, RLoad>, Payload>;
-            readonly secrets: Array.NonEmptyReadonlyArray<Types.NoInfer<KeyInput>>;
+            readonly secrets: Array.NonEmptyReadonlyArray<Types.NoInfer<KeyInput>> | Effect.Effect<Array.NonEmptyReadonlyArray<Types.NoInfer<KeyInput>>, ESec, RSec>;
             readonly resolveSecrets?: undefined;
         },
-    ): Effect.Effect<Receiver<Payload, never, never, DeduplicationError<D>>, ELoad | ([D | A] extends [undefined] ? never : Cause.IllegalArgumentError), RLoad | Digest.Digest | DeduplicationServices<D>>;
+    ): Effect.Effect<Receiver<Payload, never, never, DeduplicationError<D>>, Types.NoInfer<ESec> | ELoad | ([D | A] extends [undefined] ? never : Cause.IllegalArgumentError), Types.NoInfer<RSec> | RLoad | Digest.Digest | DeduplicationServices<D>>;
     static make<KeyInput, Key, ELoad, RLoad, Payload extends Schema.Top, ESec, RSec, D extends DeduplicationOptions | undefined = undefined, A extends AbuseProtectionOptions | undefined = undefined>(
-        options: ReceiverOptions<D, A> & { readonly endpoint: Endpoint<VerifyingProtocol<KeyInput, Key, ELoad, RLoad>, Payload> } & DynamicSecrets<KeyInput, ESec, RSec>,
+        options: ReceiverOptions<D, A> & { readonly endpoint: Endpoint<VerifyingProtocol<KeyInput, Key, ELoad, RLoad>, Payload>; readonly secrets?: undefined; readonly resolveSecrets: (headers: Headers.Headers) => Effect.Effect<Array.NonEmptyReadonlyArray<Types.NoInfer<KeyInput>>, ESec, RSec> },
     ): Effect.Effect<Receiver<Payload, ESec | ELoad, RSec | RLoad, DeduplicationError<D>>, [D | A] extends [undefined] ? never : Cause.IllegalArgumentError, Digest.Digest | DeduplicationServices<D>>;
-    static make<KeyInput, Key, ELoad, RLoad, Payload extends Schema.Top, ESec = never, RSec = never>(
-        options: ReceiverOptions & { readonly endpoint: Endpoint<VerifyingProtocol<KeyInput, Key, ELoad, RLoad>, Payload> } & ({ readonly secrets: Array.NonEmptyReadonlyArray<KeyInput>; readonly resolveSecrets?: undefined } | DynamicSecrets<KeyInput, ESec, RSec>),
-    ) {
+    static make<KeyInput, Key, ELoad, RLoad, Payload extends Schema.Top, ESec, RSec>(
+        options: ReceiverOptions & { readonly endpoint: Endpoint<VerifyingProtocol<KeyInput, Key, ELoad, RLoad>, Payload> } & Secrets<KeyInput, ESec, RSec>,
+    ): Effect.Effect<Receiver<Payload, ESec | ELoad, RSec | RLoad, Persistence.PersistenceError>, ESec | ELoad | Cause.IllegalArgumentError, RSec | RLoad | Digest.Digest | Persistence.BackingPersistence | Scope.Scope>;
+    static make<KeyInput, Key, ELoad, RLoad, Payload extends Schema.Top, ESec, RSec>({ endpoint, deduplicate, abuseProtection, requireContentType = true, ...options }: ReceiverOptions & { readonly endpoint: Endpoint<VerifyingProtocol<KeyInput, Key, ELoad, RLoad>, Payload> } & Secrets<KeyInput, ESec, RSec>) {
         return Effect.gen(function* () {
-            const abuse = options.abuseProtection;
-            const abuseProtection =
-                abuse === undefined
-                    ? undefined
-                    : {
-                          allowedOrigins: abuse.allowedOrigins === '*' ? abuse.allowedOrigins : new Set(yield* Effect.forEach(abuse.allowedOrigins, (origin) => Delivery.validateOriginDomain('abuseProtection.allowedOrigins', origin))),
-                          allowedRate: abuse.allowedRate === undefined || abuse.allowedRate === '*' ? abuse.allowedRate : yield* Delivery.validatePositiveInteger('abuseProtection.allowedRate', abuse.allowedRate),
-                          requireOriginHeader: abuse.requireOriginHeader ?? true,
-                      };
-            const { protocol } = options.endpoint;
+            const checkedAbuseProtection = yield* Option.fromUndefinedOr(abuseProtection).pipe(
+                Option.map(
+                    Effect.fnUntraced(function* ({ allowedOrigins, allowedRate, requireOriginHeader = true }: AbuseProtectionOptions) {
+                        return {
+                            allowedOrigins: allowedOrigins === '*' ? allowedOrigins : new Set(yield* Effect.forEach(allowedOrigins, (origin) => Delivery.validateOriginDomain('abuseProtection.allowedOrigins', origin))),
+                            allowedRate: Predicate.isNumber(allowedRate) ? yield* Delivery.validatePositiveInteger('abuseProtection.allowedRate', allowedRate) : allowedRate,
+                            requireOriginHeader,
+                        };
+                    }),
+                ),
+                Effect.transposeOption,
+            );
+            const { protocol } = endpoint;
             const load = (secret: KeyInput) => protocol.loadKey(secret);
             const resolveKeys: (headers: Headers.Headers) => Effect.Effect<Array.NonEmptyReadonlyArray<Key>, ESec | ELoad, RSec | RLoad> =
-                options.secrets === undefined ? (headers) => Effect.flatMap(options.resolveSecrets(headers), Effect.forEach(load)) : Function.constant(Effect.succeed(yield* Effect.forEach(options.secrets, load)));
-            const challenge = protocol.challengeResponse;
-            const { deduplicate } = options;
-            const ttl = yield* Delivery.validateNonNegativeDuration('deduplicate.ttl', deduplicate?.ttl, Duration.hours(24));
-            const expires = Duration.isFinite(ttl) ? ttl : undefined;
-            const deduplication = deduplicate === undefined ? undefined : yield* buildAtomicDeduplication(deduplicate.storeId, expires);
-            return new Receiver<Payload, ESec | ELoad, RSec | RLoad, Persistence.PersistenceError>(options.endpoint, {
+                options.secrets === undefined ? (headers) => Effect.flatMap(options.resolveSecrets(headers), Effect.forEach(load)) : Function.constant(Effect.succeed(yield* Effect.forEach(Effect.isEffect(options.secrets) ? yield* options.secrets : options.secrets, load)));
+            const deduplication = yield* Option.fromUndefinedOr(deduplicate).pipe(Option.map(Deduplication.make), Effect.transposeOption);
+            return new Receiver<Payload, ESec | ELoad, RSec | RLoad, Persistence.PersistenceError>(endpoint, {
                 verifySignature: (input) => Effect.flatMap(resolveKeys(input.headers), (keys) => protocol.verifyMessage(keys, input)),
-                respondChallenge: challenge === undefined ? undefined : (headers) => Effect.flatMap(resolveKeys(headers), (keys) => challenge.call(protocol, keys, headers)),
+                respondChallenge: (headers) =>
+                    Option.match(Option.fromUndefinedOr(protocol.challengeResponse), {
+                        onNone: () => Effect.succeedNone,
+                        onSome: (challenge) => Effect.flatMap(resolveKeys(headers), (keys) => challenge(keys, headers)),
+                    }),
                 digest: yield* Digest.Digest,
-                requireContentType: options.requireContentType ?? true,
-                deduplication,
-                abuseProtection,
+                requireContentType,
+                runOnce: (id, work) => Option.match(deduplication, { onNone: () => Effect.asSome(work), onSome: (store) => store.runOnce(id, work) }),
+                abuseProtection: Option.getOrUndefined(checkedAbuseProtection),
             });
         });
     }
@@ -161,18 +154,14 @@ class Receiver<S extends Schema.Top = Schema.Top, EResolve = never, RResolve = n
     ): Effect.Effect<MountRoute<Payload, EH, RH, never, never, D, Q>, ESec | ELoad | ([D | A | Q] extends [undefined] ? never : Cause.IllegalArgumentError), RSec | RLoad | Digest.Digest | DeduplicationServices<D> | QueueServices<Payload, RH, RDL, Q>>;
     static mount<KeyInput, Key, ELoad, RLoad, Payload extends Schema.Top, EH, RH, ESec, RSec, EDL = never, RDL = never, D extends DeduplicationOptions | undefined = undefined, A extends AbuseProtectionOptions | undefined = undefined, Q extends QueueOptions<Payload['Type'], EH, EDL, RDL> | undefined = undefined>(
         endpoint: Endpoint<VerifyingProtocol<KeyInput, Key, ELoad, RLoad>, Payload>,
-        options: MountOptions<Payload, EH, RH, EDL, RDL, D, A, Q> & DynamicSecrets<KeyInput, ESec, RSec>,
+        options: MountOptions<Payload, EH, RH, EDL, RDL, D, A, Q> & { readonly secrets?: undefined; readonly resolveSecrets: (headers: Headers.Headers) => Effect.Effect<Array.NonEmptyReadonlyArray<Types.NoInfer<KeyInput>>, ESec, RSec> },
     ): Effect.Effect<MountRoute<Payload, EH, RH, ESec | ELoad, RSec | RLoad, D, Q>, [D | A | Q] extends [undefined] ? never : Cause.IllegalArgumentError, Digest.Digest | DeduplicationServices<D> | QueueServices<Payload, RH, RDL, Q>>;
     static mount<KeyInput, Key, ELoad, RLoad, Payload extends Schema.Top, EH, RH, ESec = never, RSec = never, EDL = never, RDL = never>(
         endpoint: Endpoint<VerifyingProtocol<KeyInput, Key, ELoad, RLoad>, Payload>,
-        options: MountOptions<Payload, EH, RH, EDL, RDL> & ({ readonly secrets: Array.NonEmptyReadonlyArray<KeyInput> | Effect.Effect<Array.NonEmptyReadonlyArray<KeyInput>, ESec, RSec>; readonly resolveSecrets?: undefined } | DynamicSecrets<KeyInput, ESec, RSec>),
+        { path, handle, queue, uninterruptible, redactedParams, ...options }: MountOptions<Payload, EH, RH, EDL, RDL, DeduplicationOptions | undefined, AbuseProtectionOptions | undefined, QueueOptions<Payload['Type'], EH, EDL, RDL> | undefined> & Secrets<KeyInput, ESec, RSec>,
     ) {
         return Effect.gen(function* () {
-            const { path, handle, queue, uninterruptible, redactedParams, requireContentType, deduplicate, abuseProtection } = options;
-            const receiver: Receiver<Payload, ESec | ELoad, RSec | RLoad, Persistence.PersistenceError> =
-                options.secrets === undefined
-                    ? yield* Receiver.make({ endpoint, resolveSecrets: options.resolveSecrets, requireContentType, deduplicate, abuseProtection })
-                    : yield* Receiver.make({ endpoint, secrets: Effect.isEffect(options.secrets) ? yield* options.secrets : options.secrets, requireContentType, deduplicate, abuseProtection });
+            const receiver = yield* Receiver.make({ ...options, endpoint });
             const handler: (delivery: VerifiedDelivery<Payload['Type']>) => Effect.Effect<unknown, EH | PersistedQueue.PersistedQueueError | Schema.SchemaError, RH | Payload['DecodingServices'] | Payload['EncodingServices']> =
                 queue === undefined ? (delivery) => handle(delivery, 1) : yield* receiver.queue(queue, handle);
             return receiver.route(path, handler, { uninterruptible, redactedParams });
@@ -194,63 +183,111 @@ class Receiver<S extends Schema.Top = Schema.Top, EResolve = never, RResolve = n
     // --- [OPERATIONS]
 
     verify(headers: Headers.Headers, body: Uint8Array, request?: { readonly method?: string | undefined; readonly url?: string | undefined }) {
-        return Effect.map(this.#verify(headers, body, request), ({ id, event }) => ({ id, event }));
+        return Receiver.delivery.measure(
+            Effect.gen({ self: this }, function* () {
+                const now = yield* DateTime.now;
+                const verified = yield* this.#config.verifySignature({ method: request?.method ?? 'POST', url: request?.url ?? Delivery.defaultUrl, headers, body, now, tolerance: this.endpoint.tolerance });
+                const event = yield* this.endpoint.decode(body);
+                yield* this.endpoint.timestampOf(event).pipe(
+                    Option.map(DateTime.distance(now)),
+                    Option.map(Duration.abs),
+                    Option.filter(Duration.isGreaterThan(this.endpoint.tolerance)),
+                    Option.map((skew) => WebhookError.of({ _tag: 'Stale', skew }, this.endpoint.protocol.signatureHeader)()),
+                    Effect.transposeOption,
+                );
+                const id =
+                    verified.id.pipe(
+                        Option.orElse(() => this.endpoint.deliveryIdOf(event)),
+                        Option.getOrUndefined,
+                    ) ?? (yield* this.#config.digest.digestHex(Digest.sha256, body));
+                return { id, event, queryAuth: verified.queryAuth === true };
+            }),
+        );
     }
 
-    receive<A, E, R>(accept: (delivery: VerifiedDelivery<S['Type']>) => Effect.Effect<A, E, R>): Effect.Effect<HttpServerResponse.HttpServerResponse, E | EDeduplication | EResolve | ReceiveError, R | RResolve | S['DecodingServices'] | HttpServerRequest.HttpServerRequest> {
+    receive<A, E, R>(
+        accept: (delivery: VerifiedDelivery<S['Type']>) => Effect.Effect<A, E, R>,
+    ): Effect.Effect<HttpServerResponse.HttpServerResponse, E | EDeduplication | EResolve | CryptoError.CryptoError | HttpServerError.HttpServerError | Schema.SchemaError | WebhookError, R | RResolve | S['DecodingServices'] | HttpServerRequest.HttpServerRequest> {
         return Effect.gen({ self: this }, function* () {
             const incoming = yield* HttpServerRequest.HttpServerRequest;
-            const { abuseProtection: policy } = this.#config;
-            return yield* incoming.method === 'POST' || (policy !== undefined && incoming.method === 'OPTIONS') ? this.#receiveAllowed(incoming, accept) : Effect.succeed(HttpServerResponse.empty({ status: 405, headers: { allow: policy === undefined ? 'POST' : 'POST, OPTIONS' } }));
-        });
-    }
-
-    #receiveAllowed<A, E, R>(incoming: HttpServerRequest.HttpServerRequest, accept: (delivery: VerifiedDelivery<S['Type']>) => Effect.Effect<A, E, R>): Effect.Effect<HttpServerResponse.HttpServerResponse, E | EDeduplication | EResolve | ReceiveError, R | RResolve | S['DecodingServices']> {
-        return Effect.gen({ self: this }, function* () {
-            const preflight = yield* this.#checkAbuse(incoming);
-            return yield* Option.match(preflight, {
-                onSome: Effect.succeed,
-                onNone: () => this.#receivePostPreflight(incoming, accept),
-            });
-        });
-    }
-
-    #receivePostPreflight<A, E, R>(incoming: HttpServerRequest.HttpServerRequest, accept: (delivery: VerifiedDelivery<S['Type']>) => Effect.Effect<A, E, R>): Effect.Effect<HttpServerResponse.HttpServerResponse, E | EDeduplication | EResolve | ReceiveError, R | RResolve | S['DecodingServices']> {
-        return Effect.gen({ self: this }, function* () {
-            const { respondChallenge, requireContentType, deduplication } = this.#config;
-            const challenge = respondChallenge !== undefined && Option.exists(Headers.get(incoming.headers, 'webhook-challenge'), String.isNonEmpty) ? yield* respondChallenge(incoming.headers) : Option.none<Headers.Headers>();
-            return yield* Option.match(challenge, {
-                onSome: (headers) => Effect.succeed(HttpServerResponse.empty({ status: 204, headers })),
-                onNone: () =>
-                    Effect.gen({ self: this }, function* () {
-                        const contentType = Headers.get(incoming.headers, 'content-type');
-                        const unsupportedType = requireContentType && !Option.exists(contentType, (value) => this.endpoint.matchesContentType(value));
-                        yield* unsupportedType ? WebhookError.of({ _tag: 'UnsupportedMediaType', received: contentType, expected: this.endpoint.contentType }, 'content-type')() : Effect.void;
-                        const url = Option.getOrUndefined(HttpServerRequest.toURL(incoming.url === incoming.originalUrl ? incoming : incoming.modify({ url: incoming.originalUrl })))?.href ?? incoming.originalUrl;
-                        const delivery = yield* this.#verify(incoming.headers, new Uint8Array(yield* Effect.provideService(incoming.arrayBuffer, HttpServerRequest.MaxBodySize, this.endpoint.maxBodySize)), { method: incoming.method, url });
-                        const finish = (response: HttpServerResponse.HttpServerResponse) => (delivery.queryAuth && Number.between({ minimum: 200, maximum: 299 })(response.status) ? HttpServerResponse.setHeader(response, 'cache-control', 'private') : response);
-                        return yield* Option.match(this.endpoint.handshakeOf(delivery.event), {
-                            onSome: (response) => response.pipe(finish, Effect.succeed),
-                            onNone: () => {
-                                const dispatch = accept({ id: delivery.id, event: delivery.event }).pipe(Effect.map(toServerResponse));
-                                return deduplication === undefined ? Effect.map(dispatch, finish) : deduplication.runOnce(delivery.id, dispatch).pipe(Effect.map(Option.getOrElse(emptyServerResponse)), Effect.map(finish));
+            const { abuseProtection, respondChallenge, requireContentType, runOnce } = this.#config;
+            const preflight = abuseProtection !== undefined && incoming.method === 'OPTIONS';
+            const origin = Headers.get(incoming.headers, 'webhook-request-origin');
+            const allowedOrigin = Option.flatMap(origin, Delivery.parseOriginDomain).pipe(
+                Option.filter((domain) => abuseProtection?.allowedOrigins === '*' || abuseProtection?.allowedOrigins.has(domain) === true),
+                Option.map((domain) => (abuseProtection?.allowedOrigins === '*' ? '*' : domain)),
+            );
+            const contentType = Headers.get(incoming.headers, 'content-type');
+            yield* HttpServerResponse.empty({ status: 405, headers: { allow: abuseProtection === undefined ? 'POST' : 'POST, OPTIONS' } }).pipe(Effect.fail, Effect.when(Effect.succeed(incoming.method !== 'POST' && !preflight)));
+            yield* Effect.when(WebhookError.of({ _tag: 'DisallowedOrigin', origin }, 'webhook-request-origin')(), Effect.succeed(abuseProtection !== undefined && Option.isNone(allowedOrigin) && (preflight || abuseProtection.requireOriginHeader || Option.isSome(origin))));
+            yield* allowedOrigin.pipe(
+                Option.filter(() => preflight),
+                Option.map((allowed) =>
+                    Effect.fail(
+                        HttpServerResponse.empty({
+                            status: 200,
+                            headers: {
+                                allow: 'POST, OPTIONS',
+                                'webhook-allowed-origin': allowed,
+                                'webhook-allowed-rate': Array.match(
+                                    Array.getSomes([
+                                        Headers.get(incoming.headers, 'webhook-request-rate').pipe(
+                                            Option.flatMap(Delivery.parsePositiveInteger),
+                                            Option.filter(() => abuseProtection?.allowedRate !== '*'),
+                                        ),
+                                        Option.liftPredicate(abuseProtection?.allowedRate, Predicate.isNumber),
+                                    ]),
+                                    {
+                                        onEmpty: () => '*',
+                                        onNonEmpty: (rates) => `${Array.min(rates, Order.Number)}`,
+                                    },
+                                ),
                             },
-                        });
-                    }),
+                        }),
+                    ),
+                ),
+                Effect.transposeOption,
+            );
+            yield* Effect.suspend(() => respondChallenge(incoming.headers)).pipe(
+                Effect.flatMap((challenged) =>
+                    challenged.pipe(
+                        Option.map((headers) => Effect.fail(HttpServerResponse.empty({ status: 204, headers }))),
+                        Effect.transposeOption,
+                    ),
+                ),
+                Effect.when(Headers.get(incoming.headers, 'webhook-challenge').pipe(Option.exists(String.isNonEmpty), Effect.succeed)),
+            );
+            yield* Effect.when(WebhookError.of({ _tag: 'UnsupportedMediaType', received: contentType, expected: this.endpoint.contentType }, 'content-type')(), Effect.succeed(requireContentType && !Option.exists(contentType, (value) => this.endpoint.matchesContentType(value))));
+            const delivery = yield* this.verify(incoming.headers, new Uint8Array(yield* Effect.provideService(incoming.arrayBuffer, HttpServerRequest.MaxBodySize, this.endpoint.maxBodySize)), {
+                method: incoming.method,
+                url: Option.getOrUndefined(HttpServerRequest.toURL(incoming.modify({ url: incoming.originalUrl })))?.href ?? incoming.originalUrl,
             });
-        });
+            const response = yield* Option.match(this.endpoint.handshakeOf(delivery.event), {
+                onSome: Effect.succeed,
+                onNone: () =>
+                    runOnce(delivery.id, Effect.map(accept({ id: delivery.id, event: delivery.event }), Option.liftPredicate(HttpServerResponse.isHttpServerResponse))).pipe(
+                        Effect.map((result) =>
+                            result.pipe(
+                                Option.flatten,
+                                Option.getOrElse(() => HttpServerResponse.empty()),
+                            ),
+                        ),
+                    ),
+            });
+            return delivery.queryAuth && Number.between({ minimum: 200, maximum: 299 })(response.status) ? HttpServerResponse.setHeader(response, 'cache-control', 'private') : response;
+        }).pipe(Effect.catchIf(HttpServerResponse.isHttpServerResponse, Effect.succeed));
     }
 
     queue<E, R, EDL = never, RDL = never>(options: QueueOptions<S['Type'], E, EDL, RDL>, handle: (delivery: VerifiedDelivery<S['Type']>, attempts: number) => Effect.Effect<unknown, E, R>) {
         return Effect.map(
-            Receiver.#delivery.startWorkers(this.endpoint.payload, (event, id) => ({ id, event }), handle, options),
+            Receiver.delivery.startWorkers({ ...options, fields: { event: Schema.revealCodec<S['Type'], S['Encoded'], S['DecodingServices'], S['EncodingServices']>(this.endpoint.payload) }, handle }),
             (persisted) =>
                 ({ id, event }: VerifiedDelivery<S['Type']>, offer?: Omit<NonNullable<Parameters<PersistedQueue.PersistedQueue<never>['offer']>[1]>, 'id'>) =>
-                    persisted.offer(event, { ...offer, id }),
+                    persisted.offer({ event }, { ...offer, id }),
         );
     }
 
-    route<A, E, R>(path: HttpRouter.PathInput, accept: (delivery: VerifiedDelivery<S['Type']>) => Effect.Effect<A, E, R>, options?: RouteOptions) {
+    route<A, E, R>(path: HttpRouter.PathInput, accept: (delivery: VerifiedDelivery<S['Type']>) => Effect.Effect<A, E, R>, options?: Parameters<typeof HttpRouter.route>[3]) {
         return HttpRouter.route(this.#config.abuseProtection === undefined ? 'POST' : '*', path, this.receive(accept), options);
     }
 
@@ -259,79 +296,7 @@ class Receiver<S extends Schema.Top = Schema.Top, EResolve = never, RResolve = n
         type Provided = Exclude<R | RResolve | S['DecodingServices'], HttpServerRequest.HttpServerRequest | Scope.Scope>;
         return Effect.map(Effect.context<Provided>(), (context) => HttpEffect.toWebHandlerWith<Provided, Effect.Services<typeof effect>, never>(context)(effect, options?.middleware));
     }
-
-    #checkAbuse(incoming: HttpServerRequest.HttpServerRequest): Effect.Effect<Option.Option<HttpServerResponse.HttpServerResponse>, WebhookError> {
-        return Option.fromUndefinedOr(this.#config.abuseProtection).pipe(
-            Option.match({
-                onNone: () => Effect.succeedNone,
-                onSome: (policy) => {
-                    const rawOrigin = Headers.get(incoming.headers, 'webhook-request-origin');
-                    const parsedOrigin = Option.flatMap(rawOrigin, Delivery.parseOriginDomain);
-                    const { allowedOrigins } = policy;
-                    const allowedOrigin = allowedOrigins === '*' ? Option.as(parsedOrigin, '*') : Option.filter(parsedOrigin, (origin) => allowedOrigins.has(origin));
-                    return Option.match(allowedOrigin, {
-                        onNone: () => (incoming.method === 'OPTIONS' || policy.requireOriginHeader || Option.isSome(rawOrigin) ? WebhookError.of({ _tag: 'DisallowedOrigin', origin: rawOrigin }, 'webhook-request-origin')() : Effect.succeedNone),
-                        onSome: (origin) => (incoming.method === 'OPTIONS' ? buildPreflightResponse(incoming.headers, origin, policy.allowedRate) : Effect.succeedNone),
-                    });
-                },
-            }),
-        );
-    }
-
-    #verify(headers: Headers.Headers, body: Uint8Array, request?: { readonly method?: string | undefined; readonly url?: string | undefined }) {
-        return Receiver.#delivery.measure(
-            Effect.gen({ self: this }, function* () {
-                const now = yield* DateTime.now;
-                const verified = yield* this.#config.verifySignature({
-                    method: request?.method ?? 'POST',
-                    url: request?.url ?? Delivery.defaultUrl,
-                    headers,
-                    body,
-                    now,
-                    tolerance: this.endpoint.tolerance,
-                });
-                const event = yield* this.endpoint.decode(body);
-                const stale = this.endpoint.timestampOf(event).pipe(Option.map(DateTime.distance(now)), Option.map(Duration.abs), Option.filter(Duration.isGreaterThan(this.endpoint.tolerance)));
-                yield* Option.match(stale, { onNone: () => Effect.void, onSome: (skew) => WebhookError.of({ _tag: 'Stale', skew }, this.endpoint.protocol.signatureHeader)() });
-                const id = Option.getOrUndefined(verified.id) ?? Option.getOrUndefined(this.endpoint.deliveryIdOf(event)) ?? (yield* this.#config.digest.digestHex(Digest.sha256, body));
-                return { id, event, queryAuth: verified.queryAuth === true };
-            }),
-        );
-    }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const buildPreflightResponse = (headers: Headers.Headers, origin: string, limit: number | '*' | undefined) => {
-    const allowedRate = limit === '*' ? '*' : `${Headers.get(headers, 'webhook-request-rate').pipe(Option.flatMap(Delivery.parsePositiveInteger), Option.match({ onNone: () => limit ?? '*', onSome: (rate) => Math.min(rate, limit ?? globalThis.Number.POSITIVE_INFINITY) }))}`;
-    return Effect.succeedSome(HttpServerResponse.empty({ status: 200, headers: { allow: 'POST, OPTIONS', 'webhook-allowed-origin': origin, 'webhook-allowed-rate': allowedRate } }));
-};
-
-const emptyServerResponse = () => HttpServerResponse.empty();
-
-const toServerResponse = (result: unknown) => (HttpServerResponse.isHttpServerResponse(result) ? result : HttpServerResponse.empty());
-
-const buildAtomicDeduplication = Effect.fnUntraced(function* (storeId: string, expires: Duration.Duration | undefined) {
-    const store = yield* (yield* Persistence.BackingPersistence).make(storeId);
-    const inFlight = yield* TxHashSet.empty<string>();
-    const tryClaim = (id: string) =>
-        TxHashSet.has(inFlight, id).pipe(
-            Effect.flatMap((active) => (active ? Effect.succeed(false) : TxHashSet.add(inFlight, id).pipe(Effect.as(true)))),
-            Effect.tx,
-        );
-    const executeAndMark = Effect.fnUntraced(function* <A, E, R>(id: string, work: Effect.Effect<A, E, R>) {
-        const result = yield* work;
-        yield* store.set(id, { seen: true }, expires);
-        return Option.some(result);
-    });
-    const runIfUnseen = <A, E, R>(id: string, work: Effect.Effect<A, E, R>) => Effect.flatMap(store.get(id), (existing) => (Predicate.isNotUndefined(existing) ? Effect.succeedNone : executeAndMark(id, work)));
-    const runOnce = <A, E, R>(id: string, work: Effect.Effect<A, E, R>): Effect.Effect<Option.Option<A>, E | Persistence.PersistenceError, R> =>
-        Effect.acquireRelease(tryClaim(id), (claimed) => (claimed ? TxHashSet.remove(inFlight, id).pipe(Effect.asVoid) : Effect.void)).pipe(
-            Effect.flatMap((claimed) => (claimed ? runIfUnseen(id, work) : Effect.succeedNone)),
-            Effect.scoped,
-        );
-    return { runOnce } as const;
-});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

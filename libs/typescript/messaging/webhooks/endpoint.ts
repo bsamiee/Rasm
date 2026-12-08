@@ -1,7 +1,7 @@
-import { type Array, ByteSize, Cause, Data, type DateTime, Duration, Effect, Option, Predicate, Schema, type SchemaAST, SchemaGetter, SchemaIssue, String } from 'effect';
+import { type Array, ByteSize, Cause, Data, type DateTime, Duration, Effect, Option, Predicate, Result, Schema, type SchemaAST, SchemaGetter, SchemaIssue, String } from 'effect';
 import { type CryptoError, SecureRandom } from 'effect/crypto';
 import type { Headers, HttpServerResponse } from 'effect/http';
-import type { WebhookError } from '#/error';
+import type { WebhookError } from '#/errors';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -18,8 +18,8 @@ interface Protocol {
     loadKey(input: never): Effect.Effect<{ readonly canSign: boolean }, unknown, unknown>;
     signMessage(keys: Array.NonEmptyReadonlyArray<never>, input: MessageInput & { readonly id: string }): Effect.Effect<Headers.Headers, unknown>;
     verifyMessage(keys: Array.NonEmptyReadonlyArray<never>, input: MessageInput & { readonly tolerance: Duration.Duration }): Effect.Effect<{ readonly id: Option.Option<string>; readonly queryAuth?: boolean | undefined }, CryptoError.CryptoError | WebhookError>;
-    readonly challengeResponse?: ((this: Protocol, keys: Array.NonEmptyReadonlyArray<never>, headers: Headers.Headers) => Effect.Effect<Option.Option<Headers.Headers>, CryptoError.CryptoError>) | undefined;
-    readonly verifyChallengeKeys?: ((this: Protocol, keys: Array.NonEmptyReadonlyArray<never>, challenge: string, header: string) => Effect.Effect<void, CryptoError.CryptoError | Cause.IllegalArgumentError | WebhookError>) | undefined;
+    readonly challengeResponse?: ((keys: Array.NonEmptyReadonlyArray<never>, headers: Headers.Headers) => Effect.Effect<Option.Option<Headers.Headers>, CryptoError.CryptoError>) | undefined;
+    readonly verifyChallengeKeys?: ((keys: Array.NonEmptyReadonlyArray<never>, challenge: string, header: string) => Effect.Effect<void, CryptoError.CryptoError | Cause.IllegalArgumentError | WebhookError>) | undefined;
 }
 
 interface EndpointFields<P extends Protocol, S extends Schema.Top> {
@@ -35,9 +35,7 @@ interface EndpointFields<P extends Protocol, S extends Schema.Top> {
     readonly handshake: ((event: S['Type']) => HttpServerResponse.HttpServerResponse | undefined) | undefined;
 }
 
-type EndpointOptions<S extends Schema.Top> = {
-    readonly [K in Exclude<keyof EndpointFields<Protocol, S>, 'protocol' | 'payload' | 'tolerance' | 'maxBodySize'>]?: EndpointFields<Protocol, S>[K] | undefined;
-} & {
+type EndpointOptions<S extends Schema.Top> = { readonly [K in Exclude<keyof EndpointFields<Protocol, S>, 'protocol' | 'payload' | 'tolerance' | 'maxBodySize'>]?: EndpointFields<Protocol, S>[K] | undefined } & {
     readonly tolerance?: Duration.Input | undefined;
     readonly maxBodySize?: ByteSize.Input | undefined;
 };
@@ -46,37 +44,41 @@ type EndpointOptions<S extends Schema.Top> = {
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
-const mediaTypePattern = /^[!#$%&'*+\-.^_`|~0-9a-z]+\/[!#$%&'*+\-.^_`|~0-9a-z]+$/u;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 class Endpoint<out P extends Protocol = Protocol, S extends Schema.Top = Schema.Top> extends Data.Class<EndpointFields<P, S>> {
     // --- [CONSTRUCTORS]
 
-    static readonly make = <Proto extends Protocol, Payload extends Schema.Top>(options: EndpointOptions<Payload> & Pick<EndpointFields<Proto, Payload>, 'protocol' | 'payload'>) => {
-        const rawTolerance = Duration.fromInputUnsafe(options.tolerance ?? Duration.minutes(5));
-        const tolerance = Option.liftPredicate(rawTolerance, Predicate.not(Duration.isNegative)).pipe(
-            Option.getOrElse((): never => {
-                throw new Cause.IllegalArgumentError(`tolerance must be non-negative, received ${Duration.format(rawTolerance)}`);
-            }),
+    static readonly make = <Proto extends Protocol, Payload extends Schema.Top>({ tolerance = Duration.minutes(5), maxBodySize = ByteSize.mebibytes(1), contentType = 'application/json', idPrefix = 'msg_', ...fields }: EndpointOptions<Payload> & Pick<EndpointFields<Proto, Payload>, 'protocol' | 'payload'>) =>
+        Result.all({
+            tolerance: Result.liftPredicate(Duration.fromInputUnsafe(tolerance), Predicate.not(Duration.isNegative), (value) => new Cause.IllegalArgumentError(`tolerance must be non-negative, received ${Duration.format(value)}`)),
+            essence: Result.liftPredicate(
+                mediaTypeEssence(contentType),
+                (essence) => /^[!#$%&'*+\-.^_`|~0-9a-z]+\/[!#$%&'*+\-.^_`|~0-9a-z]+$/u.test(essence),
+                () => new Cause.IllegalArgumentError(`contentType must be a valid media type, received "${contentType}"`),
+            ),
+        }).pipe(
+            Result.map(
+                (checked) =>
+                    new Endpoint<Proto, Payload>({
+                        eventType: undefined,
+                        deliveryId: undefined,
+                        timestamp: undefined,
+                        handshake: undefined,
+                        ...fields,
+                        tolerance: checked.tolerance,
+                        maxBodySize: ByteSize.fromInputUnsafe(maxBodySize),
+                        contentType: String.trim(contentType).replace(/^[^;]*/u, () => checked.essence),
+                        idPrefix,
+                    }),
+            ),
+            Result.getOrThrow,
         );
-        const [rawType, ...params] = String.split(String.trim(options.contentType ?? 'application/json'), ';');
-        const essence = Option.liftPredicate(String.toLowerCase(String.trim(rawType)), (value) => mediaTypePattern.test(value)).pipe(
-            Option.getOrElse((): never => {
-                throw new Cause.IllegalArgumentError(`contentType must be a valid media type, received "${options.contentType}"`);
-            }),
-        );
-        const maxBodySize = options.maxBodySize === undefined ? ByteSize.mebibytes(1) : ByteSize.fromInputUnsafe(options.maxBodySize);
-        const { protocol, payload, idPrefix = 'msg_', eventType, deliveryId, timestamp, handshake } = options;
-        return new Endpoint<Proto, Payload>({ protocol, payload, tolerance, maxBodySize, contentType: [essence, ...params].join(';'), idPrefix, eventType, deliveryId, timestamp, handshake });
-    };
 
     // --- [OPERATIONS]
 
     readonly #codec = utf8.pipe(Schema.decodeTo(this.payload.pipe(Schema.toCodecJson, Schema.fromJsonString)));
-    readonly #decode = Schema.decodeEffect(this.#codec);
-    readonly #encode = Schema.encodeEffect(this.#codec);
-    readonly #mediaType = mediaTypeEssence(this.contentType);
 
     with({ tolerance = this.tolerance, maxBodySize = this.maxBodySize, contentType = this.contentType, idPrefix = this.idPrefix, ...callbacks }: EndpointOptions<S>) {
         return Endpoint.make({ ...this, ...callbacks, tolerance, maxBodySize, contentType, idPrefix });
@@ -87,11 +89,11 @@ class Endpoint<out P extends Protocol = Protocol, S extends Schema.Top = Schema.
     }
 
     decode(bytes: Uint8Array, options?: SchemaAST.ParseOptions) {
-        return this.#decode(bytes, options);
+        return Schema.decodeEffect(this.#codec)(bytes, options);
     }
 
     encode(event: S['Type'], options?: SchemaAST.ParseOptions) {
-        return this.#encode(event, options);
+        return Schema.encodeEffect(this.#codec)(event, options);
     }
 
     eventTypeOf(event: S['Type']) {
@@ -111,14 +113,14 @@ class Endpoint<out P extends Protocol = Protocol, S extends Schema.Top = Schema.
     }
 
     matchesContentType(header: string) {
-        return mediaTypeEssence(header) === this.#mediaType;
+        return mediaTypeEssence(header) === mediaTypeEssence(this.contentType);
     }
 
     generateId() {
-        return Effect.gen({ self: this }, function* () {
-            const uuid = yield* Option.match(yield* Effect.serviceOption(SecureRandom.SecureRandom), { onSome: (service) => service.uuidV7(), onNone: () => Effect.sync(() => SecureRandom.uuidV7Unsafe()) });
-            return `${this.idPrefix}${uuid}`;
-        });
+        return Effect.serviceOption(SecureRandom.SecureRandom).pipe(
+            Effect.flatMap(Option.match({ onSome: (random) => random.uuidV7(), onNone: () => Effect.sync(() => SecureRandom.uuidV7Unsafe()) })),
+            Effect.map((uuid) => `${this.idPrefix}${uuid}`),
+        );
     }
 
     jsonSchema(options?: Schema.ToJsonSchemaOptions) {

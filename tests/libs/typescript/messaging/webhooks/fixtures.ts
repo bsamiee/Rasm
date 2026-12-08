@@ -1,15 +1,11 @@
 import { Destination } from '@rasm/webhooks/destination';
 import { Endpoint } from '@rasm/webhooks/endpoint';
-import type { WebhookError } from '@rasm/webhooks/error';
+import type { WebhookError } from '@rasm/webhooks/errors';
 import { Receiver } from '@rasm/webhooks/receiver';
 import { Sender } from '@rasm/webhooks/sender';
 import { Scheme } from '@rasm/webhooks/signing/scheme';
-import { Array, Duration, Effect, Function, type Layer, Redacted, Schema } from 'effect';
-import type { CryptoError, Digest, Mac, SecureRandom, Signature } from 'effect/crypto';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Crypto = Layer.Layer<Mac.Mac | Signature.Signature | Digest.Digest | SecureRandom.SecureRandom>;
+import { Array, Duration, Effect, Function, Redacted, Schema } from 'effect';
+import type { CryptoError } from 'effect/crypto';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -51,7 +47,7 @@ const vectors = {
         bytes: encoder.encode('{"email":"test@example.com","username":"test_user"}'),
         signed: 'v1,tZ1I4/hDygAJgO5TYxiSd6Sd0kDW6hPenDe+bTa3Kkw=',
     },
-    ed25519: { ...standard, secret: pair.private, foreign: pair.foreign, bytes: encoder.encode(standard.body), signed: 'v1a,fldxM4gAKugP6nnt1hdz3sgGfZ6d99nzrMFnZOELIxbzEHoVmAb2ADpkJK7zgPePmPsle0zV9jSeGlHFG2NVAw==' },
+    ed25519: { ...standard, secret: pair.private, public: pair.public, foreign: pair.foreign, bytes: encoder.encode(standard.body), signed: 'v1a,fldxM4gAKugP6nnt1hdz3sgGfZ6d99nzrMFnZOELIxbzEHoVmAb2ADpkJK7zgPePmPsle0zV9jSeGlHFG2NVAw==' },
     svix: {
         ...standard,
         scheme: Scheme.svix,
@@ -124,6 +120,10 @@ const outcome = <A, R>(effect: Effect.Effect<A, WebhookError | Schema.SchemaErro
         }),
     );
 
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const Fixture = { encoder, invalidUtf8Json, makeEndpoint, makePair, makeReceiver, makeSender, outcome, tolerance, vectors };
+
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { type Crypto, encoder, invalidUtf8Json, makeEndpoint, makePair, makeReceiver, makeSender, outcome, pair, standard, tolerance, vectors };
+export { Fixture };

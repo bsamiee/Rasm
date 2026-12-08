@@ -1,4 +1,4 @@
-import { layer as crypto } from '@effect/platform-node/NodeCrypto';
+import { layer } from '@effect/platform-node/NodeCrypto';
 import { assert, it } from '@effect/vitest';
 import { Destination } from '@rasm/webhooks/destination';
 import { Endpoint } from '@rasm/webhooks/endpoint';
@@ -12,10 +12,11 @@ import { Base64 } from 'effect/encoding';
 import { Headers } from 'effect/http';
 import { AddressResolver, Dns } from 'effect/net';
 import { TestClock } from 'effect/testing';
-import { makePair, makeReceiver, makeSender, outcome, pair, tolerance, vectors } from '#/fixtures';
+import { Fixture } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+const { makePair, makeReceiver, makeSender, outcome, tolerance, vectors } = Fixture;
 const second = Duration.toMillis('1 second');
 const bodyDigest = 'ae858931f67887e8150d6f96c9fe03062c1df36b4464c4ddc8e002c084d5d198';
 const clocks = {
@@ -36,7 +37,7 @@ it.effect.each(['standard', 'binary', 'tailscale', 'github'] as const)(
         const headers = yield* Effect.andThen(TestClock.setTime(signedAt), sender.sign(id, bytes));
         const results = yield* Effect.all(Record.map(clocks, (offset) => Effect.andThen(TestClock.setTime(signedAt + offset), outcome(receiver.verify(headers, bytes)))));
         assert.deepStrictEqual(results, { early: late, soon: accepted, edge: accepted, late });
-    }, Effect.provide(crypto)),
+    }, Effect.provide(layer)),
 );
 
 it.effect.each([Scheme.standard, Scheme.stripe])(
@@ -55,7 +56,7 @@ it.effect.each([Scheme.standard, Scheme.stripe])(
         const [doubled, single] = yield* Effect.all([bothSender.sign(id, bytes), singleSender.sign(id, bytes)]);
         const results = yield* Effect.forEach([former.verify(doubled, bytes), latter.verify(doubled, bytes), mixed.verify(doubled, bytes), bothReceiver.verify(single, bytes), stranger.verify(doubled, bytes), latter.verify(single, bytes)], outcome);
         assert.deepStrictEqual(results, ['verified', 'verified', 'verified', 'verified', 'Mismatch', 'Mismatch']);
-    }, Effect.provide(crypto)),
+    }, Effect.provide(layer)),
 );
 
 it.effect(
@@ -63,15 +64,15 @@ it.effect(
     Effect.fnUntraced(function* () {
         const { id, bytes, secret } = vectors.standard;
         const [signer, verifier, shared, refusedSender] = yield* Effect.all([
-            makeSender(Scheme.standard, pair.private),
-            makeReceiver(Scheme.standard, pair.public),
+            makeSender(Scheme.standard, vectors.ed25519.secret),
+            makeReceiver(Scheme.standard, vectors.ed25519.public),
             makeReceiver(Scheme.standard, secret),
-            Effect.match(makeSender(Scheme.standard, pair.public), { onSuccess: Function.constant('built'), onFailure: ({ _tag }) => _tag }),
+            Effect.match(makeSender(Scheme.standard, vectors.ed25519.public), { onSuccess: Function.constant('built'), onFailure: ({ _tag }) => _tag }),
         ]);
         const signed = yield* signer.sign(id, bytes);
         const [verified, mismatched] = yield* Effect.all([outcome(verifier.verify(signed, bytes)), outcome(shared.verify(signed, bytes))]);
         assert.deepStrictEqual([verified, refusedSender, mismatched], ['verified', 'IllegalArgumentError', 'Mismatch']);
-    }, Effect.provide(crypto)),
+    }, Effect.provide(layer)),
 );
 
 it.effect.each([
@@ -86,7 +87,7 @@ it.effect.each([
         const [initial, repeated] = yield* Effect.all([sender.sign(id, bytes), Effect.andThen(TestClock.adjust('1 minute'), sender.sign(id, bytes))]);
         const keys = yield* Effect.forEach([initial, repeated, change(initial)], (headers) => receiver.verify(headers, bytes).pipe(Effect.unwrapReason('WebhookError'), Effect.match({ onSuccess: Struct.get('id'), onFailure: Struct.get('_tag') })));
         assert.deepStrictEqual(keys, expected);
-    }, Effect.provide(crypto)),
+    }, Effect.provide(layer)),
 );
 
 it.effect(
@@ -104,7 +105,7 @@ it.effect(
         assert.deepStrictEqual(parsed.signatures.map(Struct.get('label')), ['v1']);
         assert.strictEqual(Option.getOrUndefined(Headers.get(headers, padded.signatureHeader))?.endsWith('='), true);
         assert.strictEqual(yield* outcome(receiver.verify(headers, bytes)), 'verified');
-    }, Effect.provide(crypto)),
+    }, Effect.provide(layer)),
 );
 
 it.effect(
@@ -189,5 +190,5 @@ it.effect(
         assert.strictEqual(id.startsWith('evt_'), true);
         assert.strictEqual(derivedId.startsWith('custom_'), true);
         assert.strictEqual(Duration.equals(derived.tolerance, Duration.minutes(10)), true);
-    }, Effect.provide(crypto)),
+    }, Effect.provide(layer)),
 );

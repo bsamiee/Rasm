@@ -14,9 +14,9 @@ const routes = Receiver.router([
         path: '/tailscale',
         secrets: Config.all([Config.Redacted('TAILSCALE_WEBHOOK_SECRET')]),
         queue: { name: 'tailscale' },
-        handle: ({ id, event: events }) =>
+        handle: (delivery) =>
             Effect.forEach(
-                events,
+                delivery.event,
                 Effect.fnUntraced(function* (event) {
                     const { data, ...fields } = yield* Effect.orDie(encodeTailscaleEvent(event));
                     yield* Effect.annotateLogs(
@@ -25,7 +25,7 @@ const routes = Receiver.router([
                     );
                 }),
                 { discard: true },
-            ).pipe(Effect.annotateLogs({ 'webhook.sender': 'tailscale', 'webhook.id': id }), Effect.withSpan('tailscale delivery')),
+            ).pipe(Effect.annotateLogs({ 'webhook.sender': 'tailscale', 'webhook.id': delivery.id }), Effect.withSpan('tailscale delivery')),
     }),
 ]);
 
