@@ -4,8 +4,9 @@ import docker from '@rasm/nx-docker';
 import { upgradeDocker } from '@rasm/nx-docker/executors/upgrade';
 import pulumi from '@rasm/nx-pulumi';
 import { upgradePulumi } from '@rasm/nx-pulumi/executors/upgrade';
-import * as Testing from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
 import { Workspace } from '@rasm/testing/workspace';
+import { Formatter, Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -37,15 +38,15 @@ const HOSTINGER = {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const serializeServed = (served: Readonly<Record<string, readonly object[]>>): Readonly<Record<string, string>> => Object.fromEntries(Object.entries(served).map(([path, listed]) => [path, listed.map((document) => JSON.stringify(document)).join('\n')] as const));
+const serializeServed = Record.map((listed: readonly object[]) => listed.map((document) => Formatter.formatJson(document)).join('\n'));
 
 const program = (metadata: string) => `{\n  "name": "infra", "bin": "./stacks.mjs",\n  "dependencies": { "@pulumi/pulumi": "*" },\n  "nx": { "metadata": { "pulumi": ${metadata} } }\n}\n`;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = Testing.it
+const test = it
     .extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined))
-    .extend('upgraded', ({ workspace }) => async (metadata: string, served: Readonly<Record<string, readonly object[]>>, options: { readonly dryRun?: boolean } = {}, meanwhile = '') => {
+    .extend('upgraded', ({ workspace }) => async ({ metadata, served, options = {}, meanwhile = '' }: { readonly metadata: string; readonly served: Record.ReadonlyRecord<string, readonly object[]>; readonly options?: { readonly dryRun?: boolean }; readonly meanwhile?: string }) => {
         const documents = serializeServed(served);
         const graph = await workspace.write({ ...documents, 'package.json': '{"name":"root","workspaces":["packages/*"]}', 'packages/infra/package.json': program(metadata), 'packages/infra/stacks.mjs': 'export {};\n' }).graph(pulumi);
         Workspace.prependPath(join(workspace.root, '.bin'), { gh: `${meanwhile}\nexec jq --compact-output "$4" '${workspace.root}'/"\${5%\\?per_page=100}"` });
@@ -55,7 +56,7 @@ const it = Testing.it
     });
 
 describe('pulumi upgrade', () => {
-    it.for([
+    test.for([
         {
             case: 'a Pulumi plugin past a draft and a prerelease published before the pinned release, to a release of a later page',
             pinned: '{ "packages": { "random": { "source": "random", "version": "4.16.0" } } }',
@@ -114,22 +115,22 @@ describe('pulumi upgrade', () => {
             moved: '{ "assets": { "nx-cache-aws-arm64": { "url": "https://github.com/nxcite/nx-cache-server/releases/download/v1.5.0/nx-cache-aws-v1.5.0-linux-arm64", "digest": "sha256:9f2c4e1a7b3d5f8e0c6a2b4d1e3f5a7c9b0d2e4f6a8c1b3d5e7f9a0c2e4b6d8f" } } }',
         },
     ])('moves $case, keeping every other byte of package.json', async ({ pinned, served, moved }, { upgraded }) => {
-        const result = await upgraded(pinned, served);
+        const result = await upgraded({ metadata: pinned, served });
 
         expect(result).toMatchObject({ status: 'fulfilled', written: program(moved) });
     });
 
-    it('prints each move and writes nothing under a dry run', async ({ upgraded, log }) => {
+    test('prints each move and writes nothing under a dry run', async ({ upgraded, log }) => {
         const pinned = '{ "packages": { "random": { "source": "random", "version": "4.16.0" } } }';
 
-        const result = await upgraded(pinned, RANDOM, { dryRun: true });
+        const result = await upgraded({ metadata: pinned, served: RANDOM, options: { dryRun: true } });
 
         expect(result).toMatchObject({ status: 'fulfilled', written: program(pinned) });
         expect(log).toHaveBeenCalledWith(expect.stringContaining('random pulumi/pulumi-random 4.16.0 -> 4.18.0'));
     });
 
-    it('fails the run where a source refuses its listing, still moving the pins every other source lists', async ({ upgraded }) => {
-        const result = await upgraded('{ "packages": { "random": { "source": "random", "version": "4.16.0" }, "hostinger": { "source": "terraform-provider", "version": "1.5.1", "parameters": ["hostinger/hostinger", "0.1.23"] } } }', HOSTINGER);
+    test('fails the run where a source refuses its listing, still moving the pins every other source lists', async ({ upgraded }) => {
+        const result = await upgraded({ metadata: '{ "packages": { "random": { "source": "random", "version": "4.16.0" }, "hostinger": { "source": "terraform-provider", "version": "1.5.1", "parameters": ["hostinger/hostinger", "0.1.23"] } } }', served: HOSTINGER });
 
         const message: unknown = expect.stringContaining('pulumi/pulumi-random/releases');
 
@@ -140,52 +141,35 @@ describe('pulumi upgrade', () => {
         });
     });
 
-    it('keeps what another upgrade writes to the package.json while gh lists releases', async ({ upgraded, workspace }) => {
+    test('keeps what another upgrade writes to the package.json while gh lists releases', async ({ upgraded, workspace }) => {
         const file = join(workspace.root, 'packages/infra/package.json');
 
-        const { written } = await upgraded('{ "packages": { "random": { "source": "random", "version": "4.16.0" } } }', RANDOM, {}, `printf '\\n' >> '${file}'`);
+        const { written } = await upgraded({ metadata: '{ "packages": { "random": { "source": "random", "version": "4.16.0" } } }', served: RANDOM, meanwhile: `printf '\\n' >> '${file}'` });
 
         expect(written).toBe(`${program('{ "packages": { "random": { "source": "random", "version": "4.18.0" } } }')}\n`);
     });
 
-    it('aggregates upgrade--pulumi and upgrade--docker under one upgrade target on infra and runs both executors cleanly', async ({ workspace }) => {
-        const documents = serializeServed(RANDOM);
-        const combinedManifest = JSON.stringify(
-            {
-                name: 'infra',
-                bin: './stacks.mjs',
-                dependencies: { '@pulumi/pulumi': '*' },
-                nx: {
-                    metadata: {
-                        pulumi: { packages: { random: { source: 'random', version: '4.16.0' } } },
-                        docker: { images: { traefik: 'traefik:v3.8.0' } },
-                    },
-                },
-            },
-            null,
-            4,
-        );
-        const merged = {
-            createNodes: [
-                '{nx.json,**/package.json,**/Dockerfile,**/Dockerfile.*}',
-                async (files: readonly string[], options: Record<string, unknown> | undefined, context: Parameters<NonNullable<typeof pulumi.createNodes>[1]>[2]) => [
-                    ...(await (pulumi.createNodes?.[1](
-                        files.filter((file) => file.endsWith('package.json')),
-                        options,
-                        context,
-                    ) ?? [])),
-                    ...(await (docker.createNodes?.[1](files, options, context) ?? [])),
-                ],
-            ] as const,
-        };
+    test('aggregates upgrade--pulumi and upgrade--docker under one upgrade target on infra and runs both executors cleanly', async ({ workspace }) => {
         const graph = await workspace
             .write({
-                ...documents,
+                ...serializeServed(RANDOM),
                 'package.json': '{"name":"root","workspaces":["packages/*"]}',
-                'packages/infra/package.json': `${combinedManifest}\n`,
+                'packages/infra/package.json': `${Formatter.formatJson({ name: 'infra', bin: './stacks.mjs', dependencies: { '@pulumi/pulumi': '*' }, nx: { metadata: { pulumi: { packages: { random: { source: 'random', version: '4.16.0' } } }, docker: { images: { traefik: 'traefik:v3.8.0' } } } } }, { space: 4 })}\n`,
                 'packages/infra/stacks.mjs': 'export {};\n',
             })
-            .graph(merged);
+            .graph({
+                createNodes: [
+                    '{nx.json,**/package.json,**/Dockerfile,**/Dockerfile.*}',
+                    async (files, options: Record.ReadonlyRecord<string, unknown> | undefined, context) => [
+                        ...(await (pulumi.createNodes?.[1](
+                            files.filter((file) => file.endsWith('package.json')),
+                            options,
+                            context,
+                        ) ?? [])),
+                        ...(await (docker.createNodes?.[1](files, options, context) ?? [])),
+                    ],
+                ],
+            });
         Workspace.prependPath(join(workspace.root, '.bin'), {
             gh: `exec jq --compact-output "$4" '${workspace.root}'/"\${5%\\?per_page=100}"`,
             regctl: String.raw`printf '%s\n' v3.8.0 v3.9.0`,

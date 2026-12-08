@@ -1,6 +1,7 @@
 import pulumi from '@rasm/nx-pulumi';
 import { it } from '@rasm/testing/nx';
 import { Workspace } from '@rasm/testing/workspace';
+import { Formatter, Record } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { computeAffectedTasks } from 'nx/src/project-graph/affected/affected-tasks';
 import { calculateFileChanges } from 'nx/src/project-graph/file-utils';
@@ -15,16 +16,14 @@ const PROGRAM = { name: 'infra', bin: './stacks.mjs', dependencies: { '@pulumi/p
 
 describe('Pulumi programs and the packages running them', () => {
     it.for([
-        { case: 'a string bin and @pulumi/pulumi in dependencies', bin: './stacks.mjs', declared: 'dependencies', program: true },
-        { case: 'a one-command bin record and @pulumi/pulumi in devDependencies', bin: { stacks: './stacks.mjs' }, declared: 'devDependencies', program: true },
-        { case: 'a string bin and no @pulumi/pulumi', bin: './stacks.mjs', declared: undefined, program: false },
-        { case: '@pulumi/pulumi and no bin', bin: undefined, declared: 'dependencies', program: false },
-        { case: '@pulumi/pulumi and an empty bin record', bin: {}, declared: 'dependencies', program: false },
-        { case: '@pulumi/pulumi and a two-command bin record', bin: { up: './stacks.mjs', down: './stacks.mjs' }, declared: 'dependencies', program: false },
-    ])('runs a package as a program ($program) where its manifest states $case', async ({ bin, declared, program }, { workspace }) => {
-        const manifest = JSON.stringify({ name: 'program', ...(bin === undefined ? {} : { bin }), ...(declared === undefined ? {} : { [declared]: { '@pulumi/pulumi': '*' } }) });
-
-        const graph = await workspace.write({ ...WORKSPACES, 'packages/program/package.json': manifest }).graph(pulumi);
+        { case: 'a string bin and @pulumi/pulumi in dependencies', stated: { bin: './stacks.mjs', dependencies: { '@pulumi/pulumi': '*' } }, program: true },
+        { case: 'a one-command bin record and @pulumi/pulumi in devDependencies', stated: { bin: { stacks: './stacks.mjs' }, devDependencies: { '@pulumi/pulumi': '*' } }, program: true },
+        { case: 'a string bin and no @pulumi/pulumi', stated: { bin: './stacks.mjs' }, program: false },
+        { case: '@pulumi/pulumi and no bin', stated: { dependencies: { '@pulumi/pulumi': '*' } }, program: false },
+        { case: '@pulumi/pulumi and an empty bin record', stated: { bin: {}, dependencies: { '@pulumi/pulumi': '*' } }, program: false },
+        { case: '@pulumi/pulumi and a two-command bin record', stated: { bin: { up: './stacks.mjs', down: './stacks.mjs' }, dependencies: { '@pulumi/pulumi': '*' } }, program: false },
+    ])('runs a package as a program ($program) where its manifest states $case', async ({ stated, program }, { workspace }) => {
+        const graph = await workspace.write({ ...WORKSPACES, 'packages/program/package.json': Formatter.formatJson({ name: 'program', ...stated }) }).graph(pulumi);
 
         expect('deploy' in (graph.nodes['program']?.data.targets ?? {})).toBe(program);
     });
@@ -33,22 +32,22 @@ describe('Pulumi programs and the packages running them', () => {
         const graph = await workspace
             .write({
                 ...WORKSPACES,
-                'packages/infra/package.json': JSON.stringify({ ...PROGRAM, nx: { metadata: { pulumi: { hosts: { config: 'hosting.config.ts' } } } } }),
+                'packages/infra/package.json': Formatter.formatJson({ ...PROGRAM, nx: { metadata: { pulumi: { hosts: { config: 'hosting.config.ts' } } } } }),
                 'packages/infra/stacks.mjs': 'export {};\n',
                 'packages/site/package.json': '{"name":"site"}',
                 'packages/site/hosting.config.ts': 'export default {};\n',
                 'packages/nested/package.json': '{"name":"nested"}',
                 'packages/nested/server/hosting.config.ts': 'export default {};\n',
-                'packages/dependent/package.json': JSON.stringify({ name: 'dependent', dependencies: { infra: 'workspace:*' } }),
-                'packages/silent/package.json': JSON.stringify({ ...PROGRAM, name: 'silent' }),
+                'packages/dependent/package.json': Formatter.formatJson({ name: 'dependent', dependencies: { infra: 'workspace:*' } }),
+                'packages/silent/package.json': Formatter.formatJson({ ...PROGRAM, name: 'silent' }),
                 'tools/marked/project.json': '{"name":"marked"}',
-                'tools/marked/package.json': JSON.stringify({ ...PROGRAM, name: 'marked' }),
-                'tools/unlisted/package.json': JSON.stringify({ ...PROGRAM, name: 'unlisted' }),
+                'tools/marked/package.json': Formatter.formatJson({ ...PROGRAM, name: 'marked' }),
+                'tools/unlisted/package.json': Formatter.formatJson({ ...PROGRAM, name: 'unlisted' }),
                 'tools/unlisted/hosting.config.ts': 'export default {};\n',
             })
             .graph(pulumi);
 
-        expect(Object.fromEntries(Object.values(graph.nodes).map(({ data: { root, targets = {} } }) => [root, 'deploy' in targets]))).toStrictEqual({
+        expect(Record.mapEntries(graph.nodes, ({ data: { root, targets = {} } }) => [root, 'deploy' in targets])).toStrictEqual({
             'packages/infra': true,
             'packages/site': true,
             'packages/nested': false,
@@ -67,7 +66,7 @@ describe('Pulumi programs and the packages running them', () => {
         const graph = await workspace
             .write({
                 ...WORKSPACES,
-                'packages/infra/package.json': JSON.stringify({
+                'packages/infra/package.json': Formatter.formatJson({
                     ...PROGRAM,
                     nx: {
                         metadata: { pulumi: { hosts, packages: { provider: { source: 'terraform-provider', version: '1.0.0' } } } },
@@ -75,7 +74,7 @@ describe('Pulumi programs and the packages running them', () => {
                     },
                 }),
                 'packages/infra/stacks.mjs': 'export {};',
-                'packages/site/package.json': JSON.stringify({
+                'packages/site/package.json': Formatter.formatJson({
                     name: 'site',
                     nx: {
                         targets: {
@@ -118,9 +117,9 @@ describe('Pulumi programs and the packages running them', () => {
         const graph = await workspace
             .write({
                 ...WORKSPACES,
-                'packages/[infra]/package.json': JSON.stringify({ ...PROGRAM, nx: { name: 'stacks', metadata: { pulumi: { hosts: { config: 'hosting.config.ts' } } } } }),
-                'packages/i/package.json': JSON.stringify({ ...PROGRAM, name: 'other' }),
-                'packages/site/package.json': JSON.stringify({ name: 'site', nx: { targets: { build: { command: 'true' } } } }),
+                'packages/[infra]/package.json': Formatter.formatJson({ ...PROGRAM, nx: { name: 'stacks', metadata: { pulumi: { hosts: { config: 'hosting.config.ts' } } } } }),
+                'packages/i/package.json': Formatter.formatJson({ ...PROGRAM, name: 'other' }),
+                'packages/site/package.json': Formatter.formatJson({ name: 'site', nx: { targets: { build: { command: 'true' } } } }),
                 'packages/site/hosting.config.ts': 'export default {};',
                 [entry]: 'export {};',
                 [unrelated]: 'export {};',
@@ -140,7 +139,7 @@ describe('Pulumi programs and the packages running them', () => {
         const graph = await workspace
             .write({
                 ...WORKSPACES,
-                'packages/infra/package.json': JSON.stringify({
+                'packages/infra/package.json': Formatter.formatJson({
                     ...PROGRAM,
                     devDependencies: { '@typescript/native': '*' },
                     nx: { metadata: { pulumi: { packages: { provider: { source: 'terraform-provider', version: '1.0.0' } } } } },
@@ -161,7 +160,7 @@ describe('Pulumi programs and the packages running them', () => {
         await workspace
             .write({
                 ...WORKSPACES,
-                'packages/site/package.json': JSON.stringify({ name: 'site', nx: { targets: { build: { command: 'true' } } } }),
+                'packages/site/package.json': Formatter.formatJson({ name: 'site', nx: { targets: { build: { command: 'true' } } } }),
                 'packages/site/hosting.config.ts': 'export default {};\n',
             })
             .graph(pulumi);
@@ -169,7 +168,7 @@ describe('Pulumi programs and the packages running them', () => {
         const graph = await workspace
             .write({
                 'tools/cloud/project.json': '{"name":"cloud-infra"}',
-                'tools/cloud/package.json': JSON.stringify({ ...PROGRAM, name: '@scope/infra', nx: { metadata: { pulumi: { hosts: { config: 'hosting.config.ts' } } } } }),
+                'tools/cloud/package.json': Formatter.formatJson({ ...PROGRAM, name: '@scope/infra', nx: { metadata: { pulumi: { hosts: { config: 'hosting.config.ts' } } } } }),
                 'tools/cloud/stacks.mjs': 'export {};\n',
             })
             .graph(pulumi);

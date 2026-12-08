@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import pulumi from '@rasm/nx-pulumi';
 import { it } from '@rasm/testing/nx';
 import { Workspace } from '@rasm/testing/workspace';
+import { Formatter } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
 vi.mock(import('node:path'), async (actual) => {
@@ -13,7 +14,7 @@ vi.mock(import('node:path'), async (actual) => {
 
 const NESTED = {
     'package.json': '{"name":"root","workspaces":["stacks/*/*","sites/*"]}',
-    'stacks/cloud/infra/package.json': JSON.stringify({ name: 'infra', bin: './bin/stacks.mjs', dependencies: { '@pulumi/pulumi': '*' }, nx: { metadata: { pulumi: { hosts: { config: 'hosting.config.ts' } } } } }),
+    'stacks/cloud/infra/package.json': Formatter.formatJson({ name: 'infra', bin: './bin/stacks.mjs', dependencies: { '@pulumi/pulumi': '*' }, nx: { metadata: { pulumi: { hosts: { config: 'hosting.config.ts' } } } } }),
     'stacks/cloud/infra/bin/stacks.mjs': "import { writeFileSync } from 'node:fs';\nwriteFileSync(new URL('ran.txt', import.meta.url), process.argv.slice(2).join(' '));\n",
     'sites/web/package.json': '{"name":"web"}',
     'sites/web/hosting.config.ts': 'export default {};\n',

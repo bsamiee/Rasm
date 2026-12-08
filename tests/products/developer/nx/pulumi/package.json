@@ -9,6 +9,7 @@
         "@rasm/nx-pulumi": "workspace:*",
         "@rasm/testing": "workspace:*",
         "@types/node": "catalog:",
+        "effect": "catalog:",
         "nx": "catalog:",
         "vitest": "catalog:"
     }
