@@ -34,6 +34,15 @@ class Layout extends Schema.Class<Layout, { readonly brand: unique symbol }>('La
     static readonly justificationAlternates = 'jalt';
     static readonly of = (handle: Face, names: Names, tables: Pick<Tables, 'opticalBounds'>) => {
         const records = LayoutTable.literals.flatMap((table) => handle.getTableFeatureTags(table).map((tag, at) => ({ table, tag, at, lookups: handle.getFeatureLookups(table, at), ids: Option.fromUndefinedOr(handle.getFeatureNameIds(table, at)) })));
+        const settings = handle.aatFeatures().flatMap((feature) => feature.selectors.flatMap((selector) => selector.featureTags.map((tag) => ({ tag, feature, selector }))));
+        const exclusive = settings.filter(({ feature }) => feature.defaultIndex !== undefined);
+        const opposed = Record.map(
+            Array.groupBy(
+                Array.cartesian(exclusive, exclusive).filter(([own, rival]) => own.feature.type === rival.feature.type && own.selector.enable !== rival.selector.enable),
+                ([own]) => own.tag,
+            ),
+            Array.map(([, rival]) => rival.tag),
+        );
         const substituting = records.filter(({ table, tag }) => table === 'GSUB' && (tag === Layout.justificationAlternates || CHOOSABLE.test(tag) || STYLISTIC.test(tag)));
         const substitutions = new Map(
             Record.collect(Array.groupBy(substituting, Struct.get('tag')), (tag, rows) => {
@@ -57,14 +66,17 @@ class Layout extends Schema.Class<Layout, { readonly brand: unique symbol }>('La
         );
         const unlabeled = { ...Record.map(LABELS, () => Option.none<string>()), parameters: Array.empty<string>(), characters: Array.empty<string>() };
         const grouped = Array.groupBy(
-            records.map(({ table, tag, at, ids }) => ({
-                tag,
-                labels: Option.map(ids, (named) => ({
-                    ...Record.map(LABELS, (key) => names.findById(named[key])),
-                    parameters: Array.getSomes(named.paramUiLabelNameIds.map((id) => names.findById(id))),
-                    characters: Array.fromIterable(handle.featureCharacters(table, at)).map((point) => String.fromCodePoint(point)),
+            [
+                ...records.map(({ table, tag, at, ids }) => ({
+                    tag,
+                    labels: Option.map(ids, (named) => ({
+                        ...Record.map(LABELS, (key) => names.findById(named[key])),
+                        parameters: Array.getSomes(named.paramUiLabelNameIds.map((id) => names.findById(id))),
+                        characters: Array.fromIterable(handle.featureCharacters(table, at)).map((point) => String.fromCodePoint(point)),
+                    })),
                 })),
-            })),
+                ...settings.map(({ tag }) => ({ tag, labels: Option.none() })),
+            ],
             Struct.get('tag'),
         );
         return Layout.make({
@@ -74,7 +86,9 @@ class Layout extends Schema.Class<Layout, { readonly brand: unique symbol }>('La
                 rivals: Record.keys(grouped).filter(
                     (other) =>
                         other !== tag &&
-                        ((RIVALS.get(tag)?.has(other) ?? false) || (STYLISTIC.test(tag) && STYLISTIC.test(other) && Option.exists(Option.all([Option.fromUndefinedOr(substitutions.get(tag)), Option.fromUndefinedOr(substitutions.get(other))]), ([own, rival]) => !own.coverage.isDisjointFrom(rival.coverage)))),
+                        ((RIVALS.get(tag)?.has(other) ?? false) ||
+                            Option.exists(Record.get(opposed, tag), Array.contains(other)) ||
+                            (STYLISTIC.test(tag) && STYLISTIC.test(other) && Option.exists(Option.all([Option.fromUndefinedOr(substitutions.get(tag)), Option.fromUndefinedOr(substitutions.get(other))]), ([own, rival]) => !own.coverage.isDisjointFrom(rival.coverage)))),
                 ),
             })),
             languageSystems: LayoutTable.literals
