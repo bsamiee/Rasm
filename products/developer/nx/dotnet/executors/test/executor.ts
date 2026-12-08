@@ -59,7 +59,7 @@ const testDotnet = executor(
                 onSome: Effect.succeed,
                 onNone: () =>
                     Effect.findFirst(
-                        paths.dirChain(dirname(projectFile)).map((at) => join(at, 'global.json')),
+                        paths.ancestors(projectFile).map((at) => join(at, 'global.json')),
                         (at) =>
                             fs.stat(at).pipe(
                                 Effect.map(({ type }) => type === 'File'),
