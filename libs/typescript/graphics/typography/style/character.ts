@@ -1,6 +1,7 @@
 import { Digits } from '@rasm/format/digits';
 import { Array, Effect, Function, Number, Option, Predicate, Record, Result, Schema, SchemaTransformation, Struct } from 'effect';
 import { Tag } from '#/font/tag';
+import { initial } from '#/style/initial';
 import { Direction } from '#/text/direction';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -58,7 +59,7 @@ const Leading = Schema.TaggedUnion({
     Normal: {},
     Auto: { ratio: Positive.annotate({ description: 'Line height over the size, CSS line-height <number>' }) },
     Fixed: { length: Positive.annotate({ description: 'Line height in output units, CSS line-height <length>' }) },
-    Extents: { ratio: Positive.annotate({ description: 'Ratio over prior line descent plus current line ascent, marks included' }).pipe(Schema.withConstructorDefault(Effect.succeed(1))) },
+    Extents: { ratio: Positive.annotate({ description: 'Ratio over prior line descent plus current line ascent, marks included' }).pipe(initial(Effect.succeed(1))) },
 }).annotate({ description: 'Normal takes the face ascender, descender, and line gap' });
 const Marks = Schema.Struct({
     x: Schema.Finite.annotate({ description: 'Em right of GDEF mark placement' }).pipe(Schema.withConstructorDefault(Effect.succeed(0))),
@@ -75,7 +76,7 @@ const Slope = Schema.TaggedUnion({
     Oblique: {
         angle: Schema.Finite.check(Schema.isBetween({ minimum: -90, maximum: 90 }))
             .annotate({ description: 'Degrees of slant, positive clockwise' })
-            .pipe(Schema.withConstructorDefault(Effect.succeed(OBLIQUE))),
+            .pipe(initial(Effect.succeed(OBLIQUE))),
     },
 }).annotate({ description: 'CSS font-style: Italic selects italic faces, then oblique faces of its slant, Oblique selects faces nearest its angle' });
 const Allowance = Schema.Literals(['auto', 'none']);
@@ -85,10 +86,11 @@ const Synthesis = Schema.Struct({
         .annotate({ description: 'oblique-only synthesizes an oblique face for an oblique style alone, never in place of italic' })
         .pipe(Schema.withConstructorDefault(Effect.succeed('auto'))),
 }).annotate({ description: 'CSS font-synthesis: whether matching may synthesize bold, slanted, small-cap, and sub- or superscript forms the family lacks' });
+const SmallCapScale = Positive.annotate({ description: 'Size of synthesized small capitals over the size: InDesign Small Cap, 0.7 as Chrome' });
 const SizeAdjust = Schema.Struct({
     metric: Schema.Literals(['ex-height', 'cap-height', 'ch-width', 'ic-width', 'ic-height'])
         .annotate({ description: 'Metric the adjusted size sets to value times size' })
-        .pipe(Schema.withConstructorDefault(Effect.succeed('ex-height'))),
+        .pipe(initial(Effect.succeed('ex-height'))),
     value: Schema.TaggedUnion({ FromFont: {}, Number: { ratio: NonNegative } }).annotate({ description: 'FromFont takes the metric ratio of the first available face' }),
 }).annotate({ description: 'CSS font-size-adjust' });
 const keywords = Struct.lambda<Keywords>((table) => Schema.Literals(Struct.keys(table)).pipe(Schema.withConstructorDefault(Effect.succeed('normal' as const))));
@@ -102,7 +104,7 @@ const Alternates = Schema.Struct({
     ...Struct.map(ALTERNATES.keywords, keywords),
     ...Struct.Record(Struct.keys(ALTERNATES.indexed), Schema.OptionFromOptionalKey(Schema.Natural).pipe(Schema.withConstructorDefault(Effect.succeedNone))),
     styleset: Schema.Array(Index).pipe(Schema.withConstructorDefault(Effect.succeed([]))),
-    characterVariant: Schema.Array(Schema.Struct({ variant: Index, value: Schema.Natural.pipe(Schema.withConstructorDefault(Effect.succeed(1))) })).pipe(Schema.withConstructorDefault(Effect.succeed([]))),
+    characterVariant: Schema.Array(Schema.Struct({ variant: Index, value: Schema.Natural.pipe(initial(Effect.succeed(1))) })).pipe(Schema.withConstructorDefault(Effect.succeed([]))),
 }).annotate({ description: 'CSS font-variant-alternates, each @font-feature-values name resolved to its feature index' });
 const Emoji = Schema.Literals(['normal', 'text', 'emoji', 'unicode']).annotate({ description: 'CSS font-variant-emoji: text and emoji request that presentation, unicode follows each character default' });
 const OpticalSizing = Schema.Literals(['auto', 'none']).annotate({ description: 'CSS font-optical-sizing: auto sets the opsz axis from size' });
@@ -121,20 +123,20 @@ const Combine = Schema.TaggedUnion({
     Digits: {
         count: Schema.Int.check(Schema.isBetween({ minimum: 2, maximum: 4 }))
             .annotate({ description: 'Most consecutive ASCII digits set upright in one em' })
-            .pipe(Schema.withConstructorDefault(Effect.succeed(2))),
+            .pipe(initial(Effect.succeed(2))),
     },
 }).annotate({ description: 'CSS text-combine-upright in vertical lines' });
 const SpacingTrim = Schema.TaggedUnion({
     Positions: {
         start: Schema.Literals(['trim-start', 'space-start', 'space-first'])
             .annotate({ description: 'Fullwidth opening punctuation starting a line, space-first spacing it on the first line and after a forced break alone' })
-            .pipe(Schema.withConstructorDefault(Effect.succeed('trim-start'))),
+            .pipe(initial(Effect.succeed('trim-start'))),
         adjacent: Schema.Literals(['trim-adjacent', 'space-adjacent'])
             .annotate({ description: 'Fullwidth punctuation inside a line, trim-adjacent collapsing the blank between adjacent punctuation' })
-            .pipe(Schema.withConstructorDefault(Effect.succeed('trim-adjacent'))),
+            .pipe(initial(Effect.succeed('trim-adjacent'))),
         end: Schema.Literals(['trim-end', 'space-end', 'allow-end'])
             .annotate({ description: 'Fullwidth closing punctuation ending a line, allow-end trimming it only where the line does not fit otherwise' })
-            .pipe(Schema.withConstructorDefault(Effect.succeed('allow-end'))),
+            .pipe(initial(Effect.succeed('allow-end'))),
     },
     TrimAll: {},
     Auto: {},
@@ -145,10 +147,10 @@ const Autospacing = Schema.TaggedUnion({
         contexts: Schema.NonEmptyArray(Schema.Literals(['ideograph-alpha', 'ideograph-numeric', 'punctuation']))
             .check(Schema.isUnique())
             .annotate({ description: 'Boundaries spaced: ideographs beside letters, ideographs beside numerals, and punctuation as the content language requires' })
-            .pipe(Schema.withConstructorDefault(Effect.succeed(['ideograph-alpha', 'ideograph-numeric'] as const))),
+            .pipe(initial(Effect.succeed(['ideograph-alpha', 'ideograph-numeric'] as const))),
         existing: Schema.Literals(['insert', 'replace'])
             .annotate({ description: 'replace also spaces a boundary holding one U+0020, removing that space' })
-            .pipe(Schema.withConstructorDefault(Effect.succeed('insert'))),
+            .pipe(initial(Effect.succeed('insert'))),
     },
     Auto: {},
 }).annotate({ description: 'CSS text-autospace: None for no-autospace, Auto lets the composer choose' });
@@ -164,14 +166,15 @@ class Partial extends Schema.Opaque<Partial>()(
         width: Width,
         slope: Slope,
         synthesis: Synthesis.mapFields(Struct.map(Schema.optionalKey)),
+        smallCapScale: SmallCapScale,
         sizeAdjust: Schema.OptionFromNullOr(SizeAdjust),
         emoji: Emoji,
         caps: Caps,
         position: Position,
-        ligatures: Ligatures,
-        numeric: Numeric,
-        alternates: Alternates,
-        eastAsian: EastAsian,
+        ligatures: Ligatures.mapFields(Struct.map(Schema.optionalKey)),
+        numeric: Numeric.mapFields(Struct.map(Schema.optionalKey)),
+        alternates: Alternates.mapFields((fields) => Struct.map({ ...fields, ...Struct.Record(Struct.keys(ALTERNATES.indexed), Schema.OptionFromNullOr(Schema.Natural)) }, Schema.optionalKey)),
+        eastAsian: EastAsian.mapFields(Struct.map(Schema.optionalKey)),
         variations: Schema.Record(Tag, Schema.NullOr(Schema.Finite)),
         opticalSizing: OpticalSizing,
         leading: Leading,
@@ -183,7 +186,7 @@ class Partial extends Schema.Opaque<Partial>()(
         language: Schema.OptionFromNullOr(Language),
         direction: Schema.OptionFromNullOr(Direction.annotate({ description: 'Direction overriding the bidi class of each character, none when null' })),
         kerning: Kerning,
-        transform: Transform,
+        transform: Transform.mapFields(Struct.map(Schema.optionalKey)),
         orientation: Orientation,
         combine: Combine,
         spacingTrim: SpacingTrim,
@@ -198,6 +201,7 @@ class CharacterStyle extends Schema.Class<CharacterStyle, { readonly brand: uniq
     width: Width.pipe(Schema.withConstructorDefault(Effect.succeed(100))),
     slope: Slope.pipe(Schema.withConstructorDefault(Effect.succeed(Slope.cases.Normal.make({})))),
     synthesis: Synthesis.pipe(Schema.withConstructorDefault(Effect.succeed(Synthesis.make({})))),
+    smallCapScale: SmallCapScale.pipe(Schema.withConstructorDefault(Effect.succeed(0.7))),
     sizeAdjust: Schema.OptionFromOptionalKey(SizeAdjust).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
     emoji: Emoji.pipe(Schema.withConstructorDefault(Effect.succeed('normal'))),
     caps: Caps,
@@ -232,9 +236,14 @@ class CharacterStyle extends Schema.Class<CharacterStyle, { readonly brand: uniq
             ...style,
             ...Struct.evolve(change, {
                 synthesis: (synthesis) => ({ ...style.synthesis, ...synthesis }),
+                ligatures: (ligatures) => ({ ...style.ligatures, ...ligatures }),
+                numeric: (numeric) => ({ ...style.numeric, ...numeric }),
+                alternates: (alternates) => ({ ...style.alternates, ...alternates }),
+                eastAsian: (eastAsian) => ({ ...style.eastAsian, ...eastAsian }),
                 variations: (variations) => Record.filter({ ...style.variations, ...variations }, Predicate.isNotNull),
                 marks: (marks) => ({ ...style.marks, ...marks }),
                 features: (features) => Record.filter({ ...style.features, ...features }, Predicate.isNotNull),
+                transform: (transform) => ({ ...style.transform, ...transform }),
                 autospace: (autospace) => ({ ...style.autospace, ...autospace }),
             }),
         }).pipe(Effect.mapError((issue) => new Schema.SchemaError(issue)));

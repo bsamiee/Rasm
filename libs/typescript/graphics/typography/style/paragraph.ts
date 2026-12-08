@@ -1,6 +1,7 @@
 import { Array, Effect, Number, Option, Record, Schema, Struct } from 'effect';
 import { defaultBreakOptions, defaultBuildOptions } from 'justif/core';
 import { Tag } from '#/font/tag';
+import { initial } from '#/style/initial';
 import { Direction } from '#/text/direction';
 import { Span } from '#/text/span';
 
@@ -10,10 +11,6 @@ const TEX = { ...defaultBuildOptions, ...defaultBreakOptions };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const initial =
-    <S extends Schema.Top & Schema.WithoutConstructorDefault>(value: Effect.Effect<S['Type']>) =>
-    (schema: S) =>
-        schema.pipe(Schema.withDecodingDefaultTypeKey<S>(value), Schema.withConstructorDefault<Schema.withDecodingDefaultTypeKey<S>>(value));
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
 const Rank = Schema.Natural.annotate({ description: 'Lower ranks take slack first, equal ranks share it by capacity' });
 const NonNegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));

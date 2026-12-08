@@ -276,7 +276,7 @@ const position = ({ font, layout, metrics }: Pick<Face, 'font' | 'layout' | 'met
                 unit,
                 owner,
                 caps: native ? style.caps : Option.match(standIn, { onNone: () => 'normal' as const, onSome: ({ caps }) => (lowered && !own ? 'normal' : caps) }),
-                scale: synthesized && own ? 0.7 : 1,
+                scale: synthesized && own ? style.smallCapScale : 1,
                 mapped: Option.isSome(mapped),
                 points,
             };
