@@ -1,4 +1,4 @@
-import { Array, Effect, Option, Order, Result, Schema, Struct } from 'effect';
+import { Array, Effect, Function, Option, Order, Result, Schema, Struct } from 'effect';
 import { CodePointMapData8, JoiningType } from 'icu';
 import { TypographyError } from '#/errors';
 import type { ScriptKerning } from '#/script-families/kerning';
@@ -11,7 +11,6 @@ import { Span } from '#/text/span';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const LONE_PUNCTUATION = /^\p{P}$/u;
-const LETTERS = new WeakMap<JoiningType, readonly string[]>();
 const BY_FIT = Order.mapInput(Order.Tuple([Order.Number, Order.flip(Order.Number)]), ({ gap, rise }: { readonly gap: number; readonly rise: number }) => [gap - Math.abs(rise), Math.abs(rise)] as const);
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -45,15 +44,7 @@ class Joining extends Schema.Class<Joining, { readonly brand: unique symbol }>('
                 .filter((span, at) => at % 2 === 1 || LONE_PUNCTUATION.test(span.slice(text))),
         separators: /^[\p{Zs}\u{200C}]?$/u,
         calibrate: (face) =>
-            LETTERS.getOrInsertComputed(JoiningType.DualJoining, (type) =>
-                Array.unfold(CodePointMapData8.createJoiningType().iterRangesForValue(type.toIntegerValue()), (ranges) => {
-                    const next = ranges.next();
-                    return next.done ? Option.none() : Option.some([next, ranges] as const);
-                })
-                    .flatMap(({ start, end }) => (start <= end ? Array.range(start, end) : []))
-                    .map((point) => String.fromCodePoint(point))
-                    .filter((letter) => Option.contains(ScriptFamily.of(letter), 'perso-arabic')),
-            ).some((letter) => face.draws(letter) && !new Set(ShapedText.of(face, ShapedText.Run.make({ text: letter.repeat(3) })).glyphs.map(Struct.get('glyph'))).isSubsetOf(new Set(ShapedText.of(face, ShapedText.Run.make({ text: letter })).glyphs.map(Struct.get('glyph')))))
+            joiningLetters(JoiningType.DualJoining).some((letter) => face.draws(letter) && !new Set(ShapedText.of(face, ShapedText.Run.make({ text: letter.repeat(3) })).glyphs.map(Struct.get('glyph'))).isSubsetOf(new Set(ShapedText.of(face, ShapedText.Run.make({ text: letter })).glyphs.map(Struct.get('glyph')))))
                 ? Effect.succeed({ fit: Option.none(), kern: (pair, { joins }) => joins.kern(pair) })
                 : TypographyError.unsupported(`Perso-Arabic joins of ${face.name}`),
     };
@@ -79,6 +70,18 @@ class Joining extends Schema.Class<Joining, { readonly brand: unique symbol }>('
         );
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const joiningLetters = Function.memoize((type: JoiningType) =>
+    Array.unfold(CodePointMapData8.createJoiningType().iterRangesForValue(type.toIntegerValue()), (ranges) => {
+        const next = ranges.next();
+        return next.done ? Option.none() : Option.some([next, ranges] as const);
+    })
+        .flatMap(({ start, end }) => (start <= end ? Array.range(start, end) : []))
+        .map((point) => String.fromCodePoint(point))
+        .filter((letter) => Option.contains(ScriptFamily.of(letter), 'perso-arabic')),
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

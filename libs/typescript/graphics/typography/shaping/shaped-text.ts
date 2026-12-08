@@ -9,7 +9,7 @@ import { TextStyle } from '#/text/style';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const UNSTYLED = TextStyle.make({});
-const BUFFERS = new Map<'shared', Buffer>();
+const BUFFER = new Buffer();
 const ASCII = /^[\u{20}-\u{7E}]+$/u;
 const BOUNDS = Struct.makeReducer({ minX: Number.ReducerMin, minY: Number.ReducerMin, maxX: Number.ReducerMax, maxY: Number.ReducerMax });
 const GLYPH_FLAG_NAMES = Struct.keys(Struct.omit(GlyphFlag, ['DEFINED']));
@@ -195,26 +195,17 @@ const position = ({ font }: Pick<Face, 'font'>, run: Run, style: TextStyle) => {
     const formatted = ShapedText.formatDigits(run, style);
     const { text, item, features, language, script, direction, vertical, clusterLevel, flags } = formatted;
     const span = Option.getOrElse(item, () => Span.of(text));
-    const buffer = BUFFERS.getOrInsertComputed('shared', () => new Buffer());
-    buffer.reset();
-    buffer.addText(text, span.start, span.length);
-    buffer.setClusterLevel(ClusterLevel[clusterLevel]);
-    buffer.setFlags(Number.sumAll(Array.map(flags, (flag) => BufferFlag[flag])));
-    Option.filter(language, (tag) => tag.toLowerCase() !== 'dflt').pipe(
-        Option.map(otTagToLanguage),
-        Option.filter((lang) => lang.length > 0),
-        Option.match({ onNone: Function.constVoid, onSome: (lang) => buffer.setLanguage(lang) }),
-    );
-    Option.filter(script, (tag) => tag.toLowerCase() !== 'dflt').pipe(
-        Option.map(otTagToScript),
-        Option.filter((iso) => iso !== '\0\0\0\0'),
-        Option.match({ onNone: Function.constVoid, onSome: (iso) => buffer.setScript(iso) }),
-    );
-    Option.match(vertical ? Option.some('TTB' as const) : direction, { onNone: Function.constVoid, onSome: (key) => buffer.setDirection(Direction[key]) });
-    buffer.guessSegmentProperties();
-    const characters = buffer.getGlyphInfos();
-    shape(font, buffer, [...Record.collect(style.features, (tag, value) => new Feature(tag, value)), ...features]);
-    return { ...formatted, span, characters, infos: buffer.getGlyphInfos(), positions: buffer.getGlyphPositions() };
+    BUFFER.reset();
+    BUFFER.addText(text, span.start, span.length);
+    BUFFER.setClusterLevel(ClusterLevel[clusterLevel]);
+    BUFFER.setFlags(Number.sumAll(Array.map(flags, (flag) => BufferFlag[flag])));
+    Option.match(language, { onNone: Function.constVoid, onSome: (tag) => BUFFER.setLanguage(otTagToLanguage(tag)) });
+    Option.match(script, { onNone: Function.constVoid, onSome: (tag) => BUFFER.setScript(otTagToScript(tag)) });
+    Option.match(vertical ? Option.some('TTB' as const) : direction, { onNone: Function.constVoid, onSome: (key) => BUFFER.setDirection(Direction[key]) });
+    BUFFER.guessSegmentProperties();
+    const characters = BUFFER.getGlyphInfos();
+    shape(font, BUFFER, [...Record.collect(style.features, (tag, value) => new Feature(tag, value)), ...features]);
+    return { ...formatted, span, characters, infos: BUFFER.getGlyphInfos(), positions: BUFFER.getGlyphPositions() };
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
