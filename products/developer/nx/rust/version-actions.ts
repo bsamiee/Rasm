@@ -78,8 +78,9 @@ const setField = (value: Record.ReadonlyRecord<string, unknown>, path: readonly 
     });
 
 const writePatched = (tree: Tree, edits: readonly { readonly file: string; readonly field: readonly string[]; readonly value: string }[]) =>
-    Effect.forEach(Record.toEntries(Array.groupBy(edits, Struct.get('file'))), ([file, group]) =>
-        Effect.gen(function* () {
+    Effect.forEach(
+        Record.toEntries(Array.groupBy(edits, Struct.get('file'))),
+        Effect.fnUntraced(function* ([file, group]) {
             const text = yield* versionActions.readText(tree, file);
             const content = patch(
                 text,

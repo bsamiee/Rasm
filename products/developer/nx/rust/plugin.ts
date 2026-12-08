@@ -196,7 +196,6 @@ const plugin = createPlugin({
                     ].map(escapeGlob);
                     const found = new Set((yield* glob(candidates)).flat());
                     const nearest = (names: readonly string[], folder: string) => Array.cartesianWith(paths.ancestors(posix.join(folder, MANIFEST)), names, posix.join).filter((file) => found.has(file));
-                    const known = new Set([...configFiles.map(posix.dirname), ...roots]);
                     const graph = Graph.fromSnapshot({
                         type: 'directed',
                         nodes: roots.map((data, index) => ({ index, data })),
@@ -415,7 +414,7 @@ const plugin = createPlugin({
                                             name: String.kebabToSnake(name),
                                             ...(nx.platforms.length > 0 && { metadata: { platforms: nx.platforms } }),
                                             namedInputs: { default: [...(getNamedInputs(join(workspaceRoot, root), context)['default'] ?? crate.read), ...namedInputs] },
-                                            implicitDependencies: [...nx.implicitDependencies.filter(Predicate.not(isForeignProject)), ...Array.dedupe(crate.pathDependencies.filter((at) => known.has(at))).map(paths.projectAt)],
+                                            implicitDependencies: [...nx.implicitDependencies.filter(Predicate.not(isForeignProject)), ...Array.dedupe(Array.intersection(crate.pathDependencies, [...configFiles.map(posix.dirname), ...roots])).map(paths.projectAt)],
                                             ...(versioned && { release: { version: { versionActionsOptions: { workspace: manifest, lock, ...(registry !== undefined && { registry }) } } } }),
                                             ...(nx.tags.length > 0 && { tags: [...nx.tags] }),
                                             clean:
@@ -469,13 +468,7 @@ const plugin = createPlugin({
                         Effect.result,
                         Effect.map((reading) => {
                             const covered = Result.match(reading, { onFailure: () => [first], onSuccess: Struct.get('manifests') });
-                            return [
-                                covered.map((key) => [key, reading] as const),
-                                Option.liftPredicate(
-                                    rest.filter((pending) => !covered.includes(pending)),
-                                    Array.isReadonlyArrayNonEmpty<string>,
-                                ),
-                            ] as const;
+                            return [covered.map((key) => [key, reading] as const), Option.liftPredicate(Array.difference(rest, covered), Array.isReadonlyArrayNonEmpty<string>)] as const;
                         }),
                     ),
             ),
