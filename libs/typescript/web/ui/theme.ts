@@ -128,7 +128,7 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
                             {
                                 postcssPlugin: '@rasm/web-ui/theme',
                                 Once: (sheet) => {
-                                    sheet.prepend(this.#media());
+                                    sheet.prepend(...this.#media());
                                 },
                             },
                             customMedia(),
