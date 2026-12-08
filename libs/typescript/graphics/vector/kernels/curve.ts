@@ -2,6 +2,7 @@ import { Array, Match, Predicate, String } from 'effect';
 import { boolean, type PathValues } from 'paper/boolean';
 import { CompoundPath, Item, PaperScope, Path as PaperPath, use } from 'paper/core';
 import { offset } from 'paper/offset';
+import { simplify } from 'paper/smoothing';
 import type { Path } from '#/path';
 import { Point } from '#/point';
 
@@ -83,11 +84,13 @@ const contours = (source: Item | readonly PathValues[]): Path['contours'] =>
             : [],
     );
 
+const fit = (source: Path['contours'], tolerance: typeof Path.Tolerance.Type): Path['contours'] => contours(values(source).map((path) => simplify(path, { tolerance: tolerance ** 2 })));
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 use(boolean, offset);
 
-const CurveKernel = { item, values, contours, corner } as const;
+const CurveKernel = { item, values, contours, corner, fit } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
