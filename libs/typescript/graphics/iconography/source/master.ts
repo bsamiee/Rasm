@@ -130,7 +130,12 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
                 ]),
                 ...(Option.exists(Xml.attribute(element, '', 'class'), String.hasNonWhitespace)
                     ? []
-                    : Array.filterMap(declarations, ({ property, value, paint }) => (Paint.$is('Fixed')(paint) ? Result.map(Schema.decodeUnknownResult(PaintAttribute)(String.toLowerCase(property)), (attribute) => Finding.cases.FixedColor.make({ attribute, value: generate(value) })) : Result.failVoid))),
+                    : Array.filterMap(declarations, ({ property, value, paint }) =>
+                          Schema.decodeUnknownResult(PaintAttribute)(String.toLowerCase(property)).pipe(
+                              Result.filterOrFail(() => Paint.$is('Fixed')(paint), Function.constVoid),
+                              Result.map((attribute) => Finding.cases.FixedColor.make({ attribute, value: generate(value) })),
+                          ),
+                      )),
                 ...(element.localName === 'image' || element.localName === 'feImage'
                     ? Array.getSomes([Xml.attribute(element, '', 'href'), Xml.attribute(element, 'http://www.w3.org/1999/xlink', 'href')])
                           .map(String.trim)
