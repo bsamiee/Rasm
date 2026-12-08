@@ -1,12 +1,10 @@
-import { type Methods, defaults, deltaEMethods, spaces } from 'colorjs.io/fn';
+import { defaults, spaces } from 'colorjs.io/fn';
 import { constrain } from 'colorjs.io/src/angles.js';
-import { Array, Number, Option, Order, Predicate, Record, Schema, pipe } from 'effect';
+import { Array, Number, Option, Order, Record, Schema, pipe } from 'effect';
 import { Color } from '#/color';
 import { Interpolation } from '#/interpolation';
 
 // --- [MODELS] --------------------------------------------------------------------------
-
-const Difference = Schema.String.pipe(Schema.refine((method): method is Methods => Predicate.hasProperty(deltaEMethods, `deltaE${method}`), { expected: 'a colorjs deltaE method' }));
 
 class Scale extends Schema.Class<Scale, { readonly brand: unique symbol }>('Scale')({
     backdrops: Schema.NonEmptyArray(Color),
@@ -15,8 +13,8 @@ class Scale extends Schema.Class<Scale, { readonly brand: unique symbol }>('Scal
     // --- [SCHEMAS]
 
     static readonly Sampling = Schema.TaggedUnion({
-        Count: { count: Schema.Int.check(Schema.isGreaterThan(0)), method: Schema.optionalKey(Difference) },
-        Step: { distance: Schema.Finite.check(Schema.isGreaterThan(0)), method: Schema.optionalKey(Difference) },
+        Count: { count: Schema.Int.check(Schema.isGreaterThan(0)), method: Schema.optionalKey(Color.Difference) },
+        Step: { distance: Schema.Finite.check(Schema.isGreaterThan(0)), method: Schema.optionalKey(Color.Difference) },
     });
 
     // --- [CONSTRUCTORS]

@@ -2,7 +2,7 @@ import { A98RGBGamut, type ColorGamut, DisplayP3Gamut, type GamutMapMethod, OKHS
 import colorSpace from 'color-space';
 import { visible } from 'color-space/util';
 import { whitepoint } from 'color-space/whitepoints.js';
-import { type Algorithms, ColorSpace, GamutRelativeColorSpace, type Methods, type PlainColorObject, RGBColorSpace, type RangeOptions, type SerializeOptions, contrast, defaults, deltaE, equals, getColor, getLuminance, inGamut, mix, serialize, spaces, to, toGamut, uv, xy } from 'colorjs.io/fn';
+import { type Algorithms, ColorSpace, GamutRelativeColorSpace, type Methods, type PlainColorObject, RGBColorSpace, type RangeOptions, type SerializeOptions, contrast, defaults, deltaE, deltaEMethods, equals, getColor, getLuminance, inGamut, mix, serialize, spaces, to, toGamut, uv, xy } from 'colorjs.io/fn';
 import adapt, { getWhite } from 'colorjs.io/src/adapt.js';
 import { constrain } from 'colorjs.io/src/angles.js';
 import { CATs } from 'colorjs.io/src/CATs.js';
@@ -91,6 +91,8 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
     static readonly Illuminant = Schema.Literals(Struct.keys(whitepoint[2]).filter((name) => Record.has(whitepoint[10], name))).pipe(Schema.brand('Illuminant'));
 
     static readonly Adaptation = Schema.String.check(Schema.makeFilter((id) => Record.has(CATs, id), { expected: 'a registered chromatic adaptation transform id' })).pipe(Schema.brand('Adaptation'));
+
+    static readonly Difference = Schema.String.pipe(Schema.refine((method): method is Methods => Predicate.hasProperty(deltaEMethods, `deltaE${method}`), { expected: 'a colorjs deltaE method' }));
 
     // --- [GAMUTS]
 
