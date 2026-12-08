@@ -341,10 +341,7 @@ const plugin = createPlugin({
                                             projectType: node.projectType,
                                             metadata: {
                                                 technologies: ['dotnet', node.language, ...node.yak.pipe(Option.as('yak'), Option.toArray)],
-                                                ...node.platforms.pipe(
-                                                    Option.map((supported) => ({ platforms: supported })),
-                                                    Option.getOrUndefined,
-                                                ),
+                                                platforms: Option.getOrUndefined(node.platforms),
                                                 ...(hosted && { host: node.testHost }),
                                             },
                                             ...(cleanPatterns.length > 0 && { clean: { patterns: cleanPatterns } }),
