@@ -143,7 +143,7 @@ let modules: [Target] = [
     .target(
         name: "Automation",
         dependencies: [
-            "AppleEvents", "Applications", "CodeSigning", "Concurrency", "Diagnostics", "Encoding", "Files", "Host", "Privacy", "Processes", "SPI", "Telemetry",
+            "AppleEvents", "Applications", "CodeSigning", "Concurrency", "Diagnostics", "DocumentRecognition", "Encoding", "Files", "Host", "Privacy", "Processes", "SPI", "Telemetry",
             .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
             .product(name: "CasePaths", package: "swift-case-paths"), .product(name: "CasePathsCore", package: "swift-case-paths"),
             .product(name: "Logging", package: "swift-log"),
@@ -162,6 +162,13 @@ let modules: [Target] = [
         ],
         path: "libs/swift/macos/AutomationServer",
     ),
+]
+let sharedLibraries: [Target] = [
+    .target(
+        name: "DocumentRecognition",
+        dependencies: ["Encoding", .product(name: "OrderedCollections", package: "swift-collections")],
+        path: "libs/swift/macos/DocumentRecognition",
+    )
 ]
 let applications: [Target] = [
     .target(
@@ -263,7 +270,8 @@ let tests: [Target] = [
 let package = Package(
     name: "Rasm",
     platforms: [.macOS(.v27)],
-    products: applications.map { module in .library(name: module.name, targets: [module.name]) },
+    products: applications.map { module in .library(name: module.name, targets: [module.name]) }
+        + sharedLibraries.map { module in .library(name: module.name, type: .dynamic, targets: [module.name]) },
     dependencies: [
 
         // --- [LANGUAGE]
@@ -299,7 +307,7 @@ let package = Package(
         .package(url: "https://github.com/pointfreeco/swift-issue-reporting", from: "2.1.2"),
         .package(url: "https://github.com/x-sheep/swift-property-based", from: "2.1.0"),
     ],
-    targets: modules + applications + tests,
+    targets: modules + sharedLibraries + applications + tests,
 )
 
 for target: Target in package.targets where target.type != .system {

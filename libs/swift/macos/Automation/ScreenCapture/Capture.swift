@@ -447,7 +447,12 @@ extension ApplicationSession {
                         let sized: CGImage = if recognizeText, let longestSide { try raw.scaled(longestSide: longestSide) } else { raw }
                         let recognized: Recognition? =
                             if let targetLanguage {
-                                try await Recognition.recognize(in: raw, delivered: CGSize(width: sized.width, height: sized.height), frame: planned.frame, language: targetLanguage)
+                                try await Recognition.recognize(
+                                    in: raw,
+                                    frame: planned.frame,
+                                    language: targetLanguage,
+                                    purpose: .capture(delivered: CGSize(width: sized.width, height: sized.height)),
+                                )
                             } else {
                                 nil
                             }
@@ -487,7 +492,7 @@ extension ApplicationSession {
                         do throws(ApplicationFailure) {
                             let planned = try plan.get()
                             let image = try await planned.capture(longestSide: nil)
-                            return try await Recognition.recognize(in: image, frame: planned.frame, language: targetLanguage, labels: labels, includeBarcodes: false, markTrailing: true).text
+                            return try await Recognition.recognize(in: image, frame: planned.frame, language: targetLanguage, purpose: .labels(labels)).text
                         } catch  where error.reason.is(\.absent) || error.reason.is(\.noBackingStore) {
                             return nil
                         }

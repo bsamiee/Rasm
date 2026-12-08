@@ -1,6 +1,6 @@
 import CoreGraphics
+import DocumentRecognition
 import Foundation
-import Synchronization
 import Vision
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -45,6 +45,11 @@ struct RecognizedTable: Encodable, Sendable {
 }
 
 struct Recognition: Sendable {
+    enum Purpose: Sendable {
+        case capture(delivered: CGSize)
+        case labels(Set<String>)
+    }
+
     let text: [RecognizedText]
     let barcodes: [RecognizedBarcode]
     let tables: [RecognizedTable]
@@ -53,43 +58,22 @@ struct Recognition: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Recognition {
-    private static let languageCache: Mutex<[Locale.Language: Locale.Language?]> = Mutex([:])
     private static let enabledContrastRatio: Float = 0.625
     private static let minimumEnabledContrast: Float = 0.08
 
-    private static func recognitionLanguage(for language: Locale.Language, from request: RecognizeDocumentsRequest) -> Locale.Language? {
-        languageCache.withLock { cache in
-            if let matched = cache[language] { return matched }
-            let languages: [Locale.Language] = request.supportedRecognitionLanguages
-            let supported: [String] = languages.map(\.minimalIdentifier)
-            let listed: [String: Locale.Language] = Dictionary(zip(supported, languages)) { first, _ in first }
-            let matched: Locale.Language? = Bundle.preferredLocalizations(from: supported, forPreferences: [language.minimalIdentifier]).first
-                .flatMap { identifier in listed[identifier] }
-                .flatMap { match in match.languageCode == language.languageCode ? match : nil }
-            cache[language] = matched
-            return matched
-        }
-    }
-
-    static func recognize(
-        in image: CGImage,
-        delivered: CGSize? = nil,
-        frame: CGRect,
-        language: Locale.Language,
-        labels: Set<String> = [],
-        includeBarcodes: Bool = true,
-        markTrailing: Bool = false,
-    ) async throws(ApplicationFailure) -> Self {
-        var request = RecognizeDocumentsRequest()
-        if let matched = recognitionLanguage(for: language, from: request) {
-            request.textRecognitionOptions.recognitionLanguages = [matched]
-        } else {
-            request.textRecognitionOptions.automaticallyDetectLanguage = true
-        }
-        request.textRecognitionOptions.minimumTextHeightFraction = 0
-        request.textRecognitionOptions.maximumCandidateCount = labels.isEmpty ? 1 : 10
-        if !labels.isEmpty { request.textRecognitionOptions.customWords = Array(labels) }
-        request.barcodeDetectionOptions.enabled = includeBarcodes
+    static func recognize(in image: CGImage, frame: CGRect, language: Locale.Language, purpose: Purpose) async throws(ApplicationFailure) -> Self {
+        let pixels = CGSize(width: image.width, height: image.height)
+        let (labels, delivered, barcodes): (Set<String>, CGSize, Bool) =
+            switch purpose {
+                case .capture(let delivered): ([], delivered, true)
+                case .labels(let labels): (labels, pixels, false)
+            }
+        let request = RecognizeDocumentsRequest(
+            languages: RecognizeDocumentsRequest.recognitionLanguages(for: [language]).matched,
+            words: Array(labels),
+            candidates: labels.isEmpty ? 1 : 10,
+            barcodes: barcodes,
+        )
         let subject = "ocr \(SIMD2<Double>(frame.minX, frame.minY).coordinates)"
         let documents: [DocumentObservation.Container]
         do { documents = try await request.perform(on: image).map(\.document) } catch VisionError.requestCancelled, is CancellationError {
@@ -97,70 +81,33 @@ extension Recognition {
         } catch {
             throw ApplicationFailure(subject: subject, reason: .foundation(error as NSError))
         }
-        let trailing: Set<NormalizedRect> =
-            if markTrailing {
-                Set(
-                    documents.flatMap(\.tables).flatMap(\.rows).flatMap { (cells: [DocumentObservation.Container.Table.Cell]) -> [NormalizedRect] in
-                        let filled: [[RecognizedTextObservation]] = cells.map(\.content.text.lines).filter { lines in !lines.isEmpty }
-                        return filled.dropFirst().joined().map(\.boundingBox)
-                    }
-                )
-            } else {
-                []
+        let placed = { (box: NormalizedRect) -> CGRect in box.toImageCoordinates(frame.size, origin: .upperLeft).offsetBy(dx: frame.minX, dy: frame.minY) }
+        let trailing: Set<NormalizedRect> = Set(
+            documents.flatMap(\.tables).flatMap(\.rows).flatMap { (cells: [DocumentObservation.Container.Table.Cell]) -> [NormalizedRect] in
+                let filled: [[RecognizedTextObservation]] = cells.map(\.content.text.lines).filter { lines in !lines.isEmpty }
+                return filled.dropFirst().joined().map(\.boundingBox)
             }
+        )
         let rows: [(text: String, box: NormalizedRect, trailing: Bool)] = extractLines(
             from: documents,
             labels: labels,
             trailing: trailing,
             maxCandidates: request.textRecognitionOptions.maximumCandidateCount,
         )
-        let pixels = CGSize(width: image.width, height: image.height)
         let contrasts: [Float] = try image.contrasts(in: rows.map { row in row.box.toImageCoordinates(pixels) })
-        let peakContrast: Float = contrasts.max() ?? 0
-        let threshold: Float = max(Self.minimumEnabledContrast, peakContrast * Self.enabledContrastRatio)
-        let recognizedText: [RecognizedText] = zip(rows, contrasts).map { row, contrast in
-            RecognizedText(
-                text: row.text,
-                frame: row.box.toImageCoordinates(frame.size, origin: .upperLeft).offsetBy(dx: frame.minX, dy: frame.minY),
-                imageFrame: row.box.toImageCoordinates(delivered ?? pixels, origin: .upperLeft),
-                enabled: contrast >= threshold,
-                trailing: row.trailing,
-            )
-        }
-        let barcodes: [RecognizedBarcode] =
-            if includeBarcodes {
-                documents.flatMap(\.barcodes).map { code in
-                    RecognizedBarcode(
-                        payload: code.payloadString,
-                        symbology: code.symbology,
-                        frame: code.boundingBox.toImageCoordinates(frame.size, origin: .upperLeft).offsetBy(dx: frame.minX, dy: frame.minY),
-                    )
-                }
-            } else {
-                []
-            }
-        let tables: [RecognizedTable] = includeBarcodes ? extractTables(from: documents, frame: frame) : []
-        return Self(text: recognizedText, barcodes: barcodes, tables: tables)
-    }
-
-    private static func extractTables(from documents: [DocumentObservation.Container], frame: CGRect) -> [RecognizedTable] {
-        var result: [RecognizedTable] = []
-        for document in documents {
-            for table in document.tables {
-                var tableRows: [[RecognizedTable.Cell]] = []
-                tableRows.reserveCapacity(table.rows.count)
-                for row in table.rows {
-                    let cells: [RecognizedTable.Cell] = row.map { cell in
-                        let rect: CGRect = cell.content.boundingRegion.boundingBox.toImageCoordinates(frame.size, origin: .upperLeft).offsetBy(dx: frame.minX, dy: frame.minY)
-                        return RecognizedTable.Cell(text: cell.content.text.transcript, frame: rect)
-                    }
-                    tableRows.append(cells)
-                }
-                let tableRect: CGRect = table.boundingRegion.boundingBox.toImageCoordinates(frame.size, origin: .upperLeft).offsetBy(dx: frame.minX, dy: frame.minY)
-                result.append(RecognizedTable(rows: tableRows, frame: tableRect))
-            }
-        }
-        return result
+        let threshold: Float = max(Self.minimumEnabledContrast, (contrasts.max() ?? 0) * Self.enabledContrastRatio)
+        return Self(
+            text: zip(rows, contrasts).map { row, contrast in
+                RecognizedText(text: row.text, frame: placed(row.box), imageFrame: row.box.toImageCoordinates(delivered, origin: .upperLeft), enabled: contrast >= threshold, trailing: row.trailing)
+            },
+            barcodes: documents.flatMap(\.barcodes).map { code in RecognizedBarcode(payload: code.payloadString, symbology: code.symbology, frame: placed(code.boundingBox)) },
+            tables: documents.flatMap(\.tables).map { table in
+                RecognizedTable(
+                    rows: table.rows.map { row in row.map { cell in RecognizedTable.Cell(text: cell.content.text.transcript, frame: placed(cell.content.boundingRegion.boundingBox)) } },
+                    frame: placed(table.boundingRegion.boundingBox),
+                )
+            },
+        )
     }
 
     private static func extractLines(
