@@ -1,7 +1,7 @@
 import { dirname, join, resolve } from 'node:path';
+import { Icon } from '@rasm/iconography/icon';
 import { IconComposer } from '@rasm/iconography/platforms/apple.node';
 import { Renderer } from '@rasm/iconography/rendition/renderer.node';
-import { Icon } from '@rasm/iconography/source/icon';
 import { executor } from '@rasm/nx/executor';
 import { Effect, FileSystem, Layer, Record, Schema } from 'effect';
 import { Digest } from 'effect/crypto';

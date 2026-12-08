@@ -152,9 +152,7 @@ const chromeExtension = (): Plugin[] => [
                         Effect.gen({ self: this }, function* () {
                             this.addWatchFile(join(root, LAYOUT.icons));
                             this.addWatchFile(join(root, LAYOUT.package));
-                            const [{ ChromeIcons }, { Icon }, { Renderer }, { Theme }] = yield* Effect.promise(() =>
-                                Promise.all([import('@rasm/iconography/platforms/chrome.node'), import('@rasm/iconography/source/icon'), import('@rasm/iconography/rendition/renderer.node'), import('@rasm/iconography/rendition/theme')]),
-                            );
+                            const [{ ChromeIcons }, { Icon }, { Renderer }, { Theme }] = yield* Effect.promise(() => Promise.all([import('@rasm/iconography/platforms/chrome.node'), import('@rasm/iconography/icon'), import('@rasm/iconography/rendition/renderer.node'), import('@rasm/iconography/rendition/theme')]));
                             const [icon, { config }] = yield* Effect.all([Icon.fromDirectory(join(root, LAYOUT.icons), LAYOUT.mark), Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFileString(join(root, LAYOUT.package))).pipe(Effect.flatMap(Schema.decodeEffect(PackageBrand)))], { concurrency: 'unbounded' });
                             const { files } = yield* ChromeIcons.build(icon, { ...request, theme: yield* Schema.decodeEffect(Theme)({ color: config.brand }) }).pipe(Effect.provide(Renderer.layer));
                             Record.toEntries(files).forEach(([fileName, source]) => {

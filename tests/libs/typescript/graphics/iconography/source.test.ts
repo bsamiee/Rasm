@@ -1,7 +1,7 @@
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
+import { Icon } from '@rasm/iconography/icon';
 import { Catalog } from '@rasm/iconography/source/catalog';
-import { Icon } from '@rasm/iconography/source/icon';
 import { Master } from '@rasm/iconography/source/master';
 import { Box } from '@rasm/vector/primitives/box';
 import { Effect, FileSystem, Layer, Option, Path } from 'effect';

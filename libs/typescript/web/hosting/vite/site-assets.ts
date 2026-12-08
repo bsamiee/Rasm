@@ -45,7 +45,7 @@ const siteAssets = ({
             const failed = HostingError.of({ _tag: 'Failed' }, icon);
             const base = config.base.endsWith('/') ? config.base : `${config.base}/`;
             const [{ Icon }, { Renderer }, { Theme }, { WebIcons }] = yield* Effect.tryPromise({
-                try: () => Promise.all([import('@rasm/iconography/source/icon'), import('@rasm/iconography/rendition/renderer.node'), import('@rasm/iconography/rendition/theme'), import('@rasm/iconography/platforms/web.node')]),
+                try: () => Promise.all([import('@rasm/iconography/icon'), import('@rasm/iconography/rendition/renderer.node'), import('@rasm/iconography/rendition/theme'), import('@rasm/iconography/platforms/web.node')]),
                 catch: failed,
             });
             const themes = Record.map(colors, (pair) => Theme.make({ color: pair.fill }));

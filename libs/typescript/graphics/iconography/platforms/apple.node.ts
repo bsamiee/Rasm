@@ -4,10 +4,10 @@ import { Point } from '@rasm/vector/primitives/point';
 import { Array, Effect, Equivalence, Filter, Match, Option, Predicate, Record, Result, Schema, SchemaGetter, SchemaTransformation, Stream, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import { IconographyError } from '#/errors';
+import type { Icon } from '#/icon';
 import { Renderer } from '#/rendition/renderer.node';
 import { Theme } from '#/rendition/theme';
 import { MasterFile } from '#/source/file';
-import type { Icon } from '#/source/icon';
 import { Ink } from '#/source/ink';
 import { Master } from '#/source/master';
 

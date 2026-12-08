@@ -10,10 +10,10 @@ import { optimize } from 'svgo/browser';
 import { Icns } from '#/containers/icns';
 import { Ico } from '#/containers/ico';
 import { IconographyError } from '#/errors';
+import type { Icon } from '#/icon';
 import { PixelFit } from '#/rendition/fitting';
 import { Frame } from '#/rendition/frame';
 import { Theme } from '#/rendition/theme';
-import type { Icon } from '#/source/icon';
 import { Ink } from '#/source/ink';
 import { Master } from '#/source/master';
 

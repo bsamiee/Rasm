@@ -1,10 +1,10 @@
 import type { Color } from '@rasm/color/color';
 import { Array, Effect, Option, Record, Schema, Struct } from 'effect';
 import { lookup } from 'mime-types';
+import type { Icon } from '#/icon';
 import { Frame } from '#/rendition/frame';
 import { Renderer } from '#/rendition/renderer.node';
 import { Theme } from '#/rendition/theme';
-import type { Icon } from '#/source/icon';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

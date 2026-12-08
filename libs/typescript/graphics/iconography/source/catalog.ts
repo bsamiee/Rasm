@@ -1,6 +1,6 @@
 import { Array, Effect, Function, Option, Order, Record, Result, Schema } from 'effect';
 import { IconographyError } from '#/errors';
-import { Icon } from '#/source/icon';
+import { Icon } from '#/icon';
 import type { Master } from '#/source/master';
 import { SpriteSheet } from '#/sprite/sheet';
 

@@ -1,8 +1,8 @@
 import { Array, Effect, Option, Order, Predicate, Record, Schema } from 'effect';
+import type { Icon } from '#/icon';
 import { Frame } from '#/rendition/frame';
 import { Renderer } from '#/rendition/renderer.node';
 import type { Theme } from '#/rendition/theme';
-import type { Icon } from '#/source/icon';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

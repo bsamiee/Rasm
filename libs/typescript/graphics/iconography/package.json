@@ -27,9 +27,9 @@
     },
     "exports": {
         "./errors": "./errors.ts",
+        "./icon": "./icon.ts",
         "./source/file": "./source/file.ts",
         "./source/master": "./source/master.ts",
-        "./source/icon": "./source/icon.ts",
         "./source/catalog": "./source/catalog.ts",
         "./source/ink": "./source/ink.ts",
         "./source/grid": "./source/grid.ts",
@@ -61,9 +61,9 @@
         },
         "exports": {
             "./errors": "./dist/errors.js",
+            "./icon": "./dist/icon.js",
             "./source/file": "./dist/source/file.js",
             "./source/master": "./dist/source/master.js",
-            "./source/icon": "./dist/source/icon.js",
             "./source/catalog": "./dist/source/catalog.js",
             "./source/ink": "./dist/source/ink.js",
             "./source/grid": "./dist/source/grid.js",
