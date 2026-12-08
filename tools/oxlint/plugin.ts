@@ -73,6 +73,7 @@ export default definePlugin({
                     const fixed = Match.value({ member: node.parent, call: holder.parent }).pipe(
                         Match.when({ member: { kind: 'constructor' } }, Function.constFalse),
                         Match.when({ member: { override: true } }, Function.constTrue),
+                        Match.when({ member: { type: 'TSTypeParameterInstantiation', parent: { type: Match.is('CallExpression', 'NewExpression') } } }, Function.constTrue),
                         Match.when({ member: { type: Match.is('MethodDefinition', 'PropertyDefinition'), static: false, accessibility: Predicate.isNullish, key: { type: 'Identifier' }, parent: { parent: { implements: (list: readonly unknown[] = []) => list.length > 0 } } } }, Function.constTrue),
                         Match.when({ call: { type: Match.is('CallExpression', 'NewExpression'), arguments: (values: readonly unknown[]) => values.includes(holder) } }, () =>
                             node.params.some((param) => param.type !== 'AssignmentPattern' && param.type !== 'TSParameterProperty' && Predicate.isNullish(param.typeAnnotation)),

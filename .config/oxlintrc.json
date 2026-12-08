@@ -235,6 +235,7 @@
 
         // --- [TYPESCRIPT]
 
+        "typescript/ban-types": "off", // Flags an imported class named `Symbol`, as it resolves no scope; `no-wrapper-object-types`, `no-unsafe-function-type`, and `no-empty-object-type` own its cases
         "typescript/consistent-return": "off", // `noImplicitReturns` owns the defect; flags `return yield*` in void Effect generators that `missingReturnYieldStar` requires
         "typescript/consistent-type-assertions": ["error", { "assertionStyle": "never" }],
         "typescript/consistent-type-definitions": "off", // Stops forcing flat object-bag interfaces and `Readonly<{ ... }>` wrappers
