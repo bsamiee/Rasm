@@ -452,13 +452,12 @@ const READING = {
             cut(
                 blocks,
                 Option.getOrElse(base, () =>
-                    BidiInfo.of(
+                    BidiInfo.base(
                         blocks
                             .flatMap(passages)
                             .flatMap((lines) => lines.map((line) => line.text()))
                             .join(' '),
-                        Option.none(),
-                    ).base(),
+                    ),
                 ),
             ),
     },

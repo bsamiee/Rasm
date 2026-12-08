@@ -1,4 +1,4 @@
-import { Array, Data, Equal, Option, Result, Struct } from 'effect';
+import { Array, Data, Equal, Iterable, Option, pipe, Struct } from 'effect';
 import { Bidi, BidiClass } from 'icu';
 import { Direction } from '#/text/direction';
 import { Span } from '#/text/span';
@@ -10,18 +10,18 @@ const UTF8 = new TextEncoder();
 const OVERRIDE = { open: { LTR: '\u{202D}', RTL: '\u{202E}' }, close: '\u{202C}' } as const satisfies { readonly open: Record<Direction, string>; readonly close: string };
 const SEPARATORS = new Set([BidiClass.ParagraphSeparator, BidiClass.SegmentSeparator]);
 const REMOVED = new Set([BidiClass.LeftToRightEmbedding, BidiClass.RightToLeftEmbedding, BidiClass.LeftToRightOverride, BidiClass.RightToLeftOverride, BidiClass.PopDirectionalFormat, BidiClass.BoundaryNeutral]);
-const TRAILING = new Set([BidiClass.WhiteSpace, BidiClass.FirstStrongIsolate, BidiClass.LeftToRightIsolate, BidiClass.RightToLeftIsolate, BidiClass.PopDirectionalIsolate, ...REMOVED]);
+const ISOLATES = new Map([...[BidiClass.LeftToRightIsolate, BidiClass.RightToLeftIsolate, BidiClass.FirstStrongIsolate].map((kind) => [kind, 1] as const), [BidiClass.PopDirectionalIsolate, -1]]);
+const STRONG = new Map([[BidiClass.LeftToRight, 0], ...[BidiClass.RightToLeft, BidiClass.ArabicLetter].map((kind) => [kind, 1] as const)]);
+const TRAILING = new Set([BidiClass.WhiteSpace, ...ISOLATES.keys(), ...REMOVED]);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 class BidiInfo extends Data.Class<{ readonly text: string; readonly levels: readonly number[]; readonly paragraphs: Array.NonEmptyReadonlyArray<{ readonly span: Span; readonly level: number }> }> {
     static readonly of = (text: string, base: Option.Option<Direction>, overrides: readonly { readonly span: Span; readonly direction: Direction }[] = []): BidiInfo => {
         const units = scalars(text, Span.of(text));
+        const forced = new Map(Array.flatMap(overrides.toReversed(), ({ span, direction }) => (span.length > 0 ? Array.makeBy(span.length, (at) => [span.start + at, direction] as const) : [])));
         const [, marked] = Array.mapAccum(units, Option.none<Direction>(), (open, { start, character, kind }) => {
-            const wanted = Array.findFirst(overrides, ({ span }) => span.contains(start)).pipe(
-                Option.map(Struct.get('direction')),
-                Option.filter(() => kind !== BidiClass.ParagraphSeparator),
-            );
+            const wanted = Option.filter(Option.fromUndefinedOr(forced.get(start)), () => kind !== BidiClass.ParagraphSeparator);
             const controls = Equal.equals(open, wanted) ? [] : Array.getSomes([Option.as(open, OVERRIDE.close), Option.map(wanted, (direction) => OVERRIDE.open[direction])]);
             return [wanted, [...controls.map((control) => ({ marked: control, start, length: 0 })), { marked: character, start, length: character.length }]] as const;
         });
@@ -29,16 +29,23 @@ class BidiInfo extends Data.Class<{ readonly text: string; readonly levels: read
         const pieces = [...marked.flat(), ...(terminated ? [] : [{ marked: '\u{2029}', start: text.length, length: 0 }])];
         const [, placed] = Array.mapAccum(pieces, 0, (byte, piece) => [byte + UTF8.encode(piece.marked).length, { ...piece, byte }] as const);
         const info = BIDI.forText(pieces.map(Struct.get('marked')).join(''), base.pipe(Option.map(Direction.level), Option.getOrNull));
-        const [, paragraphs] = Array.mapAccum(
-            Array.makeBy(info.paragraphCount, (at) => info.paragraphAt(at)?.rangeEnd ?? info.size),
-            0,
-            (start, rangeEnd) => {
-                const end = Array.findFirst(placed, ({ byte }) => byte >= rangeEnd).pipe(Option.match({ onNone: () => text.length, onSome: Struct.get('start') }));
-                return [end, { span: Span.make({ start, end }), level: info.levelAt(rangeEnd - 1) }] as const;
-            },
-        );
+        const starts = new Map(placed.map(({ byte, start }) => [byte, start] as const));
+        const ends = Array.makeBy(info.paragraphCount, (at) => info.paragraphAt(at)?.rangeEnd ?? info.size);
+        const [, paragraphs] = Array.mapAccum(ends, 0, (start, rangeEnd) => {
+            const end = starts.get(rangeEnd) ?? text.length;
+            return [end, { span: Span.make({ start, end }), level: info.levelAt(rangeEnd - 1) }] as const;
+        });
         return new BidiInfo({ text, levels: placed.filter(({ length }) => length > 0).flatMap(({ byte, length }) => Array.replicate(info.levelAt(byte), length)), paragraphs });
     };
+    static readonly base = (text: string): Direction =>
+        pipe(
+            Iterable.map(text, classOf),
+            Iterable.takeWhile((kind) => kind !== BidiClass.ParagraphSeparator),
+            Iterable.scan({ depth: 0, level: Option.none<number>() }, ({ depth }, kind) => ({ depth: Math.max(0, depth + (ISOLATES.get(kind) ?? 0)), level: Option.filter(Option.fromUndefinedOr(STRONG.get(kind)), () => depth === 0) })),
+            Iterable.findFirst(Struct.get('level')),
+            Option.getOrElse(() => 0),
+            Direction.ofLevel,
+        );
     static readonly reorder = <A extends { readonly level: number }>(items: readonly A[]): readonly A[] => BIDI.reorderVisual(items.map(Struct.get('level'))).asSlice.map((at) => Array.getUnsafe(items, at));
 
     base() {
@@ -53,34 +60,21 @@ class BidiInfo extends Data.Class<{ readonly text: string; readonly levels: read
     runs(span: Span, line?: Span) {
         const levels = line === undefined ? this.levels : [...this.levels.slice(0, line.start), ...this.line(line), ...this.levels.slice(line.end)];
         return this.#within(span).flatMap(({ span: within }) => {
-            const [, runs] = Array.mapAccum(
-                Array.groupWith(
-                    Array.makeBy(within.length, (at) => Array.getUnsafe(levels, within.start + at)),
-                    (left, right) => left === right,
-                ),
-                within.start,
-                (start, group) => {
-                    const level = Array.headNonEmpty(group);
-                    return [start + group.length, { span: Span.make({ start, end: start + group.length }), level, direction: Direction.ofLevel(level) }] as const;
-                },
+            const starts = Array.dedupeAdjacentWith(
+                Array.makeBy(within.length, (at) => ({ start: within.start + at, level: Array.getUnsafe(levels, within.start + at) })),
+                (left, right) => left.level === right.level,
             );
-            return runs;
+            return Array.zipWith(starts, [...starts.slice(1).map(Struct.get('start')), within.end], ({ start, level }, end) => ({ span: Span.make({ start, end }), level, direction: Direction.ofLevel(level) }));
         });
     }
     line(span: Span) {
-        return this.#reset(span)
-            .flat()
-            .flatMap(({ character, level }) => Array.replicate(level, character.length));
+        return this.#reset(span).flatMap((reset) => reset.flatMap(({ character, level }) => Array.replicate(level, character.length)));
     }
     visual(span: Span) {
         return this.#reset(span).flatMap((reset) => BidiInfo.reorder(reset).flatMap(({ start, character }) => Array.makeBy(character.length, (unit) => start + unit)));
     }
     #within(span: Span) {
-        return Array.filterMap(this.paragraphs, ({ span: paragraph, level }) => {
-            const start = Math.max(span.start, paragraph.start);
-            const end = Math.min(span.end, paragraph.end);
-            return start < end ? Result.succeed({ span: Span.make({ start, end }), level }) : Result.failVoid;
-        });
+        return this.paragraphs.filter(({ span: paragraph }) => paragraph.overlaps(span)).map(({ span: paragraph, level }) => ({ span: Span.make({ start: Math.max(span.start, paragraph.start), end: Math.min(span.end, paragraph.end) }), level }));
     }
     #reset(span: Span) {
         return this.#within(span).map(({ span: within, level }) => {
@@ -99,7 +93,8 @@ class BidiInfo extends Data.Class<{ readonly text: string; readonly levels: read
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const scalars = (text: string, span: Span) => Array.mapAccum(span.slice(text), span.start, (start, character) => [start + character.length, { start, character, kind: BidiClass.forChar(character.codePointAt(0) ?? 0) }] as const)[1];
+const classOf = (character: string) => BidiClass.forChar(character.toWellFormed().codePointAt(0) ?? 0);
+const scalars = (text: string, span: Span) => Array.mapAccum(span.slice(text), span.start, (start, character) => [start + character.length, { start, character, kind: classOf(character) }] as const)[1];
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

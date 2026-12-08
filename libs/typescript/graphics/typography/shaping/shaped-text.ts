@@ -127,7 +127,7 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
                 ? ('TTB' as const)
                 : direction.pipe(
                       Option.orElse(() => ordered),
-                      Option.getOrElse(() => BidiInfo.of(span.slice(text), Option.none()).base()),
+                      Option.getOrElse(() => BidiInfo.base(span.slice(text))),
                   ),
             glyphs: marked.map((glyph) => (vertical ? { ...glyph, xOffset: glyph.xOffset + (shifts.get(glyph.cluster) ?? 0) } : { ...glyph, yOffset: glyph.yOffset + (shifts.get(glyph.cluster) ?? 0) })),
         };

@@ -102,7 +102,7 @@ const analyze = ({ face, script, language }: Context, xHeight: number) => {
     };
     const pairs = Array.cartesian(characters, characters)
         .filter((units) => LETTER.test(units.join('')))
-        .map((units) => ({ units, stated: readStated(...Direction.toVisual(BidiInfo.of(units.join(''), Option.none()).base(), ...units)) }));
+        .map((units) => ({ units, stated: readStated(...Direction.toVisual(BidiInfo.base(units.join('')), ...units)) }));
     const [rows, loose] = Array.partition(
         Array.filterMap(pairs, ({ units, stated }) => Option.match(measure(units, [profile(units[0]), profile(units[1])]), { onNone: () => Result.failVoid, onSome: ({ kind, offset }) => Result.succeed({ units, kind, stated, offset }) })),
         (row) => (row.stated !== 0 || STANDARDS.some(([left, right]) => left === row.units[0] && right === row.units[1]) ? Result.succeed(row) : Result.fail(row)),
