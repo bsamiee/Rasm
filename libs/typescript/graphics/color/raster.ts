@@ -84,33 +84,7 @@ class Raster extends Schema.Class<Raster, { readonly brand: unique symbol }>('Ra
         });
     }
 
-    to(space: RGBColorSpace, mapping: Parameters<Color['toGamut']>[0] = {}): Raster {
-        const mapped = Match.value(mapping).pipe(
-            Match.when({ gamut: Match.defined }, ({ gamut, method }) => (plain: PlainColorObject) => {
-                const [lightness, chroma, hue] = to(plain, spaces.OKLCH).coords;
-                const [x = 0, y = 0, z = 0] = gamutMapOKLCH([lightness ?? 0, chroma ?? 0, hue ?? 0], gamut.boundary, XYZ, [0, 0, 0], method);
-                return to(to({ space: spaces.XYZ_D65, coords: [x, y, z], alpha: plain.alpha }, gamut.space), space);
-            }),
-            Match.orElse(
-                ({ space: bound = space, ...rest }) =>
-                    (plain: PlainColorObject) =>
-                        to(to(toGamut(plain, { ...rest, space: bound.gamutSpace }), bound), space),
-            ),
-        );
-        return this.#remap(space, mapped);
-    }
-
-    apply(lut: Lut): Raster {
-        return this.#remap(lut.output, (plain) => {
-            const [r = 0, g = 0, b = 0] = apply(
-                lut.lattice,
-                to(plain, lut.input).coords.map((coord) => coord ?? 0),
-            );
-            return { space: lut.output, coords: [r, g, b], alpha: plain.alpha };
-        });
-    }
-
-    #remap(space: ColorSpace, map: (plain: PlainColorObject) => PlainColorObject): Raster {
+    map(space: ColorSpace, transform: (plain: PlainColorObject) => PlainColorObject): Raster {
         const row = SAMPLES[this.data[Symbol.toStringTag]];
         const order: readonly (typeof Rgba.Type)[] = this.channels.order;
         const association = associationOf(this.channels);
@@ -134,9 +108,35 @@ class Raster extends Schema.Class<Raster, { readonly brand: unique symbol }>('Ra
             space,
             data: row.array.from(
                 this.toPlain()
-                    .map(map)
+                    .map(transform)
                     .flatMap((plain) => writers.map((write) => row.quantize(write(plain)))),
             ),
+        });
+    }
+
+    to(space: RGBColorSpace, mapping: Parameters<Color['toGamut']>[0] = {}): Raster {
+        const mapped = Match.value(mapping).pipe(
+            Match.when({ gamut: Match.defined }, ({ gamut, method }) => (plain: PlainColorObject) => {
+                const [lightness, chroma, hue] = to(plain, spaces.OKLCH).coords;
+                const [x = 0, y = 0, z = 0] = gamutMapOKLCH([lightness ?? 0, chroma ?? 0, hue ?? 0], gamut.boundary, XYZ, [0, 0, 0], method);
+                return to(to({ space: spaces.XYZ_D65, coords: [x, y, z], alpha: plain.alpha }, gamut.space), space);
+            }),
+            Match.orElse(
+                ({ space: bound = space, ...rest }) =>
+                    (plain: PlainColorObject) =>
+                        to(to(toGamut(plain, { ...rest, space: bound.gamutSpace }), bound), space),
+            ),
+        );
+        return this.map(space, mapped);
+    }
+
+    apply(lut: Lut): Raster {
+        return this.map(lut.output, (plain) => {
+            const [r = 0, g = 0, b = 0] = apply(
+                lut.lattice,
+                to(plain, lut.input).coords.map((coord) => coord ?? 0),
+            );
+            return { space: lut.output, coords: [r, g, b], alpha: plain.alpha };
         });
     }
 

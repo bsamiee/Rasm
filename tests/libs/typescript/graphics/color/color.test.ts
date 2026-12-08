@@ -9,11 +9,9 @@ import { ColorScheme } from '@rasm/color/scheme';
 import { Pigment } from '@rasm/color/spectral/pigment';
 import conformance from 'color-space/conformance.json' with { type: 'json' };
 import { spaces } from 'colorjs.io/fn';
-import { Array, Effect, Option, Order, Result, Schema } from 'effect';
+import { Array, Effect, Option, Result, Schema } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const clamp01 = Order.clamp(Order.Number)({ minimum: 0, maximum: 1 });
 
 const findRow = (from: string, to: string, input: readonly number[]) => {
     const row = conformance.rows.find((entry) => entry.f === from && entry.t === to && entry.in.length === input.length && entry.in.every((value, index) => value === input[index]));
@@ -101,7 +99,7 @@ describe('@rasm/color', () => {
     );
 
     it.effect(
-        'computes alpha-composited WCAG and APCA contrast, solves target contrast in gamut, and simulates linear-RGB Brettel 1997 tritanopia',
+        'computes alpha-composited WCAG and APCA contrast and solves target contrast in gamut',
         Effect.fnUntraced(function* () {
             const semiBlack = yield* Effect.fromResult(Color.parse('rgba(0, 0, 0, 0.5)'));
             const white = Color.of(spaces.sRGB, [1, 1, 1]);
@@ -119,41 +117,6 @@ describe('@rasm/color', () => {
             const solved = seed.withContrast([white], { level: { WCAG21: 7 } });
             assert.isAtLeast(solved.contrast(white), 7);
             assert.isTrue(solved.inGamut(spaces.sRGB));
-
-            const sample = Color.of(spaces.sRGB, [0.2, 0.7, 0.95]);
-            const linearCoords = sample.to(spaces.sRGB_Linear).coords;
-            const linR = linearCoords[0] ?? 0;
-            const linG = linearCoords[1] ?? 0;
-            const linB = linearCoords[2] ?? 0;
-            const plane = 7.92482 * linR - 5.66475 * linG - 2.26007 * linB;
-            const matrix =
-                plane >= 0
-                    ? [
-                          [1.01354, 0.14268, -0.15622],
-                          [-0.01181, 0.87561, 0.13619],
-                          [0.07707, 0.81208, 0.11085],
-                      ]
-                    : [
-                          [0.93337, 0.19999, -0.13336],
-                          [0.05809, 0.82565, 0.11626],
-                          [-0.37923, 1.13825, 0.24098],
-                      ];
-            const expectedLinear = matrix.map((row) => clamp01((row[0] ?? 0) * linR + (row[1] ?? 0) * linG + (row[2] ?? 0) * linB));
-            const simulatedLinear = sample.simulate('tritanopia').to(spaces.sRGB_Linear).coords;
-            assert.closeTo(simulatedLinear[0] ?? Number.NaN, expectedLinear[0] ?? Number.NaN, 1e-4, 'Brettel tritanopia linear R');
-            assert.closeTo(simulatedLinear[1] ?? Number.NaN, expectedLinear[1] ?? Number.NaN, 1e-4, 'Brettel tritanopia linear G');
-            assert.closeTo(simulatedLinear[2] ?? Number.NaN, expectedLinear[2] ?? Number.NaN, 1e-4, 'Brettel tritanopia linear B');
-
-            const gammaMachado = [1.255528 * 0.2 - 0.076749 * 0.7 - 0.178779 * 0.95, -0.078411 * 0.2 + 0.930809 * 0.7 + 0.147602 * 0.95, 0.004733 * 0.2 + 0.691367 * 0.7 + 0.3039 * 0.95];
-            const simulatedSrgb = sample.simulate('tritanopia').to(spaces.sRGB).coords;
-            const maxDiff = Math.max(Math.abs((simulatedSrgb[0] ?? 0) - (gammaMachado[0] ?? 0)), Math.abs((simulatedSrgb[1] ?? 0) - (gammaMachado[1] ?? 0)), Math.abs((simulatedSrgb[2] ?? 0) - (gammaMachado[2] ?? 0)));
-            assert.isAbove(maxDiff, 0.05);
-
-            const halfSimulated = sample.simulate('protanopia', 0.55);
-            const lowerStep = sample.simulate('protanopia', 0.5);
-            const upperStep = sample.simulate('protanopia', 0.6);
-            assert.isAbove(halfSimulated.deltaE(lowerStep, '2000'), 0);
-            assert.isAbove(halfSimulated.deltaE(upperStep, '2000'), 0);
         }),
     );
 

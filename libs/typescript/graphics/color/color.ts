@@ -1,6 +1,6 @@
 import { A98RGBGamut, type ColorGamut, DisplayP3Gamut, type GamutMapMethod, OKHSLToOKLab, OKHSVToOKLab, OKLabToOKHSL, OKLabToOKHSV, Rec2020Gamut, XYZ, degToRad, findCuspOKLCH, gamutMapOKLCH, sRGBGamut } from '@texel/color';
 import colorSpace from 'color-space';
-import { cvd, interpolate, visible } from 'color-space/util';
+import { visible } from 'color-space/util';
 import { whitepoint } from 'color-space/whitepoints.js';
 import { type Algorithms, ColorSpace, GamutRelativeColorSpace, type Methods, type PlainColorObject, RGBColorSpace, type RangeOptions, type SerializeOptions, contrast, defaults, deltaE, equals, getColor, getLuminance, inGamut, mix, serialize, spaces, to, toGamut, uv, xy } from 'colorjs.io/fn';
 import adapt, { getWhite } from 'colorjs.io/src/adapt.js';
@@ -8,26 +8,13 @@ import { constrain } from 'colorjs.io/src/angles.js';
 import { CATs } from 'colorjs.io/src/CATs.js';
 import type { ToGamutOptions } from 'colorjs.io/src/toGamut.js';
 import { toPrecision } from 'colorjs.io/src/util.js';
-import { blend, filterDeficiencyDeuter, filterDeficiencyProt, modeRgb, useMode } from 'culori/fn';
+import { blend, modeRgb, useMode } from 'culori/fn';
 import { Array, Effect, Function, Match, Number, Option, Order, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, Struct } from 'effect';
 import { ColorError } from '#/errors';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Level = Partial<Readonly<Record<Algorithms, number>>>;
-
-type Distance = { readonly method: Methods; readonly minimum: number };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const DEFICIENCIES = {
-    ...Record.map({ protanopia: filterDeficiencyProt, deuteranopia: filterDeficiencyDeuter }, (filter) => ([r = 0, g = 0, b = 0]: readonly number[], severity: number) => {
-        const simulated = filter(severity)({ mode: 'rgb', r, g, b });
-        return [simulated.r, simulated.g, simulated.b];
-    }),
-    tritanopia: (linear: readonly number[], severity: number) => interpolate(linear, cvd('lrgb', linear, 'tritan'), severity),
-    achromatopsia: (linear: readonly number[], severity: number, luminance: number) => interpolate(linear, [luminance, luminance, luminance], severity),
-};
 
 // --- [SPACES] --------------------------------------------------------------------------
 
@@ -227,15 +214,6 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         return fromXyz100(adapt(from.toXyz100(), target.toXyz100(), this.toXyz100(), { method }), this.alpha);
     }
 
-    simulate(deficiency: keyof typeof DEFICIENCIES, severity = 1): Color {
-        const [r = 0, g = 0, b = 0] = DEFICIENCIES[deficiency](
-            this.to(spaces.sRGB_Linear).coords.map((channel) => channel ?? 0),
-            Color.clampUnit(severity),
-            this.luminance(),
-        ).map(Color.clampUnit);
-        return Color.of(spaces.sRGB_Linear, [r, g, b], this.alpha).to(this.space);
-    }
-
     private toXyz100(): [number, number, number] {
         const [x, y, z] = this.to(spaces.XYZ_D65).coords;
         return [(x ?? 0) * 100, (y ?? 0) * 100, (z ?? 0) * 100];
@@ -293,11 +271,10 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         );
     }
 
-    confusable(other: Color, { deficiency, severity = 1, distance = { method: 'OK', minimum: Color.jnd } }: { readonly deficiency?: Parameters<Color['simulate']>[0]; readonly severity?: number; readonly distance?: Distance } = {}): boolean {
-        return (deficiency === undefined ? Struct.keys(Struct.omit(DEFICIENCIES, ['achromatopsia'])) : [deficiency]).some((target) => this.simulate(target, severity).deltaE(other.simulate(target, severity), distance.method) < distance.minimum);
-    }
-
-    nearest(candidates: Array.NonEmptyReadonlyArray<Color>, { method = '2000', background, level = {}, separation }: { readonly method?: Methods; readonly background?: Color | undefined; readonly level?: Level | undefined; readonly separation?: Distance | undefined } = {}) {
+    nearest(
+        candidates: Array.NonEmptyReadonlyArray<Color>,
+        { method = '2000', background, level = {}, separation }: { readonly method?: Methods; readonly background?: Color | undefined; readonly level?: Level | undefined; readonly separation?: { readonly method: Methods; readonly minimum: number } | undefined } = {},
+    ) {
         const effective = this.compositeOver(background);
         const backdrops = Array.fromNullishOr(background);
         return Array.sortWith(

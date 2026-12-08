@@ -6,6 +6,7 @@ import { Color } from '#/color';
 import { Interpolation } from '#/interpolation';
 import { Palette } from '#/palette';
 import { Scale } from '#/scale';
+import { Deficiency } from '#/vision/deficiency';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -220,7 +221,7 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
         const separation = { method: 'OK', minimum: ROLES.washes.hover.steps * distinction } as const;
         const grow = (held: Record<keyof typeof solved, Array.NonEmptyArray<Color>>, index: number, misses: number): typeof held => {
             const next = Record.map(solved, (mode) => mode.candidate(index));
-            const fresh = Record.every(held, (colors, mode) => colors.every((color) => !color.confusable(next[mode], { distance: separation })));
+            const fresh = !Record.some(held, (colors, mode) => colors.some((color) => Deficiency.confusable(color, next[mode], { distance: separation })));
             const grown = fresh ? Record.map(held, (colors, mode) => Array.append(colors, next[mode])) : held;
             const missed = fresh ? 0 : misses + 1;
             return missed === bands ? grown : grow(grown, index + 1, missed);

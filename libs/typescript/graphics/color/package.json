@@ -33,6 +33,7 @@
         "./spectral/spectrum": "./spectral/spectrum.ts",
         "./terminal": "./terminal.ts",
         "./vision/appearance": "./vision/appearance.ts",
+        "./vision/deficiency": "./vision/deficiency.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -55,6 +56,7 @@
             "./spectral/spectrum": "./dist/spectral/spectrum.js",
             "./terminal": "./dist/terminal.js",
             "./vision/appearance": "./dist/vision/appearance.js",
+            "./vision/deficiency": "./dist/vision/deficiency.js",
             "./package.json": "./package.json"
         },
         "access": "public"
