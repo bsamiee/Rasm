@@ -1,7 +1,7 @@
 import { assert, describe, it, layer } from '@effect/vitest';
 import { Color } from '@rasm/color/color';
 import { Frame } from '@rasm/iconography/rendition/frame';
-import { Renderer } from '@rasm/iconography/rendition/renderer';
+import { Renderer } from '@rasm/iconography/rendition/renderer.node';
 import { Theme } from '@rasm/iconography/rendition/theme';
 import { Icon } from '@rasm/iconography/source/icon';
 import { Master } from '@rasm/iconography/source/master';

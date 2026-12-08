@@ -183,7 +183,7 @@ const siteAssets = (options: SiteAssetsOptions): Plugin => {
                         try: () =>
                             Promise.all([
                                 import('@rasm/iconography/source/icon'),
-                                import('@rasm/iconography/rendition/renderer'),
+                                import('@rasm/iconography/rendition/renderer.node'),
                                 import('@rasm/iconography/rendition/theme'),
                                 import('@vite-pwa/assets-generator/api/instructions'),
                                 import('@vite-pwa/assets-generator/api/generate-manifest-icons-entry'),

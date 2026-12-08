@@ -2,7 +2,7 @@ import { assert, describe, it, layer } from '@effect/vitest';
 import { Icns } from '@rasm/iconography/containers/icns';
 import { Ico } from '@rasm/iconography/containers/ico';
 import { Frame } from '@rasm/iconography/rendition/frame';
-import { Renderer } from '@rasm/iconography/rendition/renderer';
+import { Renderer } from '@rasm/iconography/rendition/renderer.node';
 import { Icon } from '@rasm/iconography/source/icon';
 import { Master } from '@rasm/iconography/source/master';
 import { SpriteSheet } from '@rasm/iconography/sprite/sheet';
