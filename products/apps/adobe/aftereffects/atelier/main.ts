@@ -1,5 +1,5 @@
 import { render } from '@rasm/aftereffects/export/frame';
-import { AfterEffects, execute, suppressDialogs } from '@rasm/aftereffects/scripting/application';
+import { AfterEffects } from '@rasm/aftereffects/scripting/application';
 import { toolbar } from '@rasm/aftereffects/workspace/toolbar';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { UxpHost } from '@rasm/uxp/host';
@@ -15,8 +15,8 @@ UxpPlugin.serve({
     layer: UxpPlugin.dial({
         application: UxpHost.application,
         group: UxpPeer.Evaluate.merge(UxpPeer.Render, InterfaceDescription.Rpcs),
-        handlers: Layer.mergeAll(UxpPeer.Evaluate.toLayer({ evaluate: ({ code, label }) => Effect.map(execute(code, label), (result) => ({ result })) }), UxpPeer.Render.toLayer({ render: ({ target }) => UxpHost.renderFile((file) => render(target, file)) }), described.handlers),
+        handlers: Layer.mergeAll(UxpPeer.Evaluate.toLayer({ evaluate: ({ code, label }) => Effect.map(AfterEffects.execute(code, label), (result) => ({ result })) }), UxpPeer.Render.toLayer({ render: ({ target }) => UxpHost.renderFile((file) => render(target, file)) }), described.handlers),
         events: described.pointer,
-        dialogs: suppressDialogs,
+        dialogs: AfterEffects.suppressDialogs,
     }).pipe(Layer.provide(AfterEffects.layer)),
 });

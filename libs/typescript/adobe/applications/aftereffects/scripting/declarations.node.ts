@@ -16,21 +16,31 @@ const DocumentationRow = Schema.Struct({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const readMethod = (each: typeof DocumentationRow.fields.methods.value.Type) =>
-    Declaration.Method.make({
-        name: each.name,
-        description: each.description,
-        type: each.returns,
-        version: each.since,
-        parameters: Array.map(each.parameters, (argument) => Declaration.Parameter.make({ name: argument.Name, description: argument.Description, type: argument.Type })),
-    });
 const readDocuments = (rows: string) =>
     Stream.make(rows).pipe(
         Stream.pipeThroughChannel(Ndjson.decodeSchemaString(DocumentationRow)()),
         Stream.filter(({ properties, methods }) => Array.isReadonlyArrayNonEmpty(properties) || Array.isReadonlyArrayNonEmpty(methods)),
         Stream.map(({ name, description, properties, methods }) => {
             const fields = Array.map(properties, (each) => Declaration.Field.make({ name: each.Name, description: each.Description, type: each.Type, version: each['Min Version'], readonly: each.Access }));
-            return [name, Declaration.cases.Class.make({ name, description, parents: [], constructible: false, fields, methods: Array.map(methods, readMethod) })] as const;
+            return [
+                name,
+                Declaration.cases.Class.make({
+                    name,
+                    description,
+                    parents: [],
+                    constructible: false,
+                    fields,
+                    methods: Array.map(methods, (each) =>
+                        Declaration.Method.make({
+                            name: each.name,
+                            description: each.description,
+                            type: each.returns,
+                            version: each.since,
+                            parameters: Array.map(each.parameters, (argument) => Declaration.Parameter.make({ name: argument.Name, description: argument.Description, type: argument.Type })),
+                        }),
+                    ),
+                }),
+            ] as const;
         }),
         Stream.runCollect,
         Effect.map((entries) => Declaration.catalog(Record.fromEntries(entries))),
