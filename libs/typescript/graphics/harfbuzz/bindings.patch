@@ -1,0 +1,1032 @@
+diff --git a/Makefile b/Makefile
+index 218112d..d5d4009 100644
+--- a/Makefile
++++ b/Makefile
+@@ -41,7 +41,8 @@ HARFBUZZ_SUBSET_CXXFLAGS = \
+ HARFBUZZ_SUBSET_LDFLAGS = \
+ 	--no-entry \
+ 	-s EXPORTED_FUNCTIONS=@harfbuzz-subset.symbols \
+-	-s INITIAL_MEMORY=65MB
++	-s ALLOW_MEMORY_GROWTH \
++	-s PURE_WASI
+ 
+ HARFBUZZ_SUBSET_SRCS = harfbuzz/src/harfbuzz-subset.cc
+ HARFBUZZ_SUBSET_DEPS = config-override-subset.h harfbuzz-subset.symbols
+diff --git a/harfbuzz.symbols b/harfbuzz.symbols
+index 00fdc5c..135e045 100644
+--- a/harfbuzz.symbols
++++ b/harfbuzz.symbols
+@@ -25,8 +25,10 @@ _hb_buffer_set_message_func
+ _hb_buffer_serialize
+ _hb_face_create
+ _hb_face_collect_unicodes
++_hb_face_count
+ _hb_face_destroy
+ _hb_face_get_upem
++_hb_face_get_glyph_count
+ _hb_face_reference
+ _hb_face_reference_table
+ _hb_font_create
+@@ -37,6 +39,8 @@ _hb_font_create_sub_font
+ _hb_font_glyph_to_string
+ _hb_font_set_scale
+ _hb_font_set_variations
++_hb_font_set_synthetic_bold
++_hb_font_set_synthetic_slant
+ _hb_font_get_h_extents
+ _hb_font_get_v_extents
+ _hb_font_get_glyph_extents
+@@ -107,21 +111,39 @@ _hb_ot_color_has_paint
+ _hb_ot_color_glyph_has_paint
+ _hb_ot_color_has_png
+ _hb_ot_color_glyph_reference_png
++_hb_ot_color_has_svg
++_hb_ot_color_glyph_reference_svg
+ _hb_glyph_info_get_glyph_flags
+ _hb_ot_layout_table_get_script_tags
+ _hb_ot_layout_table_get_feature_tags
+ _hb_ot_layout_script_get_language_tags
+ _hb_ot_layout_language_get_feature_tags
+ _hb_ot_layout_feature_get_lookups
++_hb_ot_layout_feature_get_characters
++_hb_ot_layout_lookup_collect_glyphs
++_hb_ot_layout_lookup_get_glyph_alternates
+ _hb_ot_layout_lookup_get_optical_bound
+ _hb_ot_layout_get_glyph_class
+ _hb_ot_layout_get_ligature_carets
++_hb_ot_layout_get_baseline_with_fallback2
+ _hb_ot_layout_feature_get_name_ids
+ _hb_ot_metrics_get_position
+ _hb_ot_metrics_get_position_with_fallback
+ _hb_ot_metrics_get_variation
+ _hb_ot_metrics_get_x_variation
+ _hb_ot_metrics_get_y_variation
++_hb_ot_math_has_data
++_hb_ot_math_get_constant
++_hb_ot_math_get_glyph_italics_correction
++_hb_ot_math_get_glyph_top_accent_attachment
++_hb_ot_math_is_glyph_extended_shape
++_hb_ot_math_get_glyph_kerning
++_hb_ot_math_get_glyph_kernings
++_hb_ot_math_get_glyph_variants
++_hb_ot_math_get_min_connector_overlap
++_hb_ot_math_get_glyph_assembly
++_hb_ot_meta_get_entry_tags
++_hb_ot_meta_reference_entry
+ _hb_ot_name_list_names
+ _hb_ot_name_get_utf16
+ _hb_ot_tag_to_language
+@@ -129,6 +151,15 @@ _hb_ot_tag_to_script
+ _hb_ot_tags_from_script_and_language
+ _hb_ot_tags_to_script_and_language
+ _hb_ot_var_get_axis_infos
++_hb_ot_var_get_axis_count
++_hb_ot_var_get_named_instance_count
++_hb_ot_var_named_instance_get_subfamily_name_id
++_hb_ot_var_named_instance_get_postscript_name_id
++_hb_ot_var_named_instance_get_design_coords
++_hb_aat_layout_get_feature_types
++_hb_aat_layout_feature_type_get_name_id
++_hb_aat_layout_feature_type_get_selector_infos
++_hb_style_get_value
+ _hb_script_from_string
+ _hb_feature_from_string
+ _hb_feature_to_string
+diff --git a/src/constants.ts b/src/constants.ts
+new file mode 100644
+index 0000000..4f3eb71
+--- /dev/null
++++ b/src/constants.ts
+@@ -0,0 +1,24 @@
++export {
++  ColorPaletteFlags,
++  PaintExtend,
++  PaintCompositeMode,
++  AxisFlags,
++  GlyphFlag,
++} from "./types";
++export { GlyphClass } from "./face";
++export {
++  MetricsTag,
++  MathConstant,
++  MathKernCorner,
++  StyleTag,
++  BaselineTag,
++} from "./font";
++export {
++  BufferContentType,
++  BufferSerializeFlag,
++  BufferFlag,
++  Direction,
++  ClusterLevel,
++  BufferSerializeFormat,
++} from "./buffer";
++export { TracePhase } from "./shape";
+diff --git a/src/face.ts b/src/face.ts
+index 203aa35..506c281 100644
+--- a/src/face.ts
++++ b/src/face.ts
+@@ -9,13 +9,18 @@ import {
+   language_to_string,
+   language_from_string,
+   typed_array_from_set,
++  array_from_blob,
++  array_from_getter,
+   color_from_int,
+   type ValueOf,
+ } from "./helpers";
+ import type {
+   AxisInfo,
++  NamedInstance,
+   NameEntry,
+   FeatureNameIds,
++  LookupGlyphs,
++  AatFeature,
+   PaletteColor,
+   ColorPalette,
+   ColorLayer,
+@@ -23,6 +28,7 @@ import type {
+ import type { Blob } from "./blob";
+ 
+ const HB_OT_NAME_ID_INVALID = 0xffff;
++const HB_AAT_LAYOUT_NO_SELECTOR_INDEX = 0xffff;
+ 
+ export const GlyphClass = {
+   UNCLASSIFIED: 0,
+@@ -61,18 +67,32 @@ export class Face {
+   }
+ 
+   /**
+-   * Return the binary contents of an OpenType table.
++   * Return the number of faces in a blob.
++   * @param blob A Blob containing font data.
++   * @returns The number of faces, 1 for a single font file and the font count
++   *  for a font collection file, or 0 if the blob is not a font file.
++   */
++  static count(blob: Blob): number {
++    return exports.hb_face_count(blob.ptr);
++  }
++
++  /**
++   * Return a copy of the binary contents of an OpenType table.
+    * @param table Table name
+    * @returns A Uint8Array of the table data, or undefined if the table is not found.
+    */
+   referenceTable(table: string): Uint8Array | undefined {
+-    const blob = exports.hb_face_reference_table(this.ptr, hb_tag(table));
+-    const length = exports.hb_blob_get_length(blob);
+-    if (!length) {
+-      return;
+-    }
+-    const blobptr = exports.hb_blob_get_data(blob, 0);
+-    return Module.HEAPU8.subarray(blobptr, blobptr + length);
++    return array_from_blob(
++      exports.hb_face_reference_table(this.ptr, hb_tag(table)),
++    );
++  }
++
++  /**
++   * Return the number of glyphs in the face.
++   * @returns The glyph count.
++   */
++  glyphCount(): number {
++    return exports.hb_face_get_glyph_count(this.ptr);
+   }
+ 
+   /**
+@@ -102,6 +122,47 @@ export class Face {
+     return result;
+   }
+ 
++  /**
++   * Return the named instances in the face's `fvar` table.
++   * @returns An array of {@link NamedInstance} values.
++   */
++  namedInstances(): NamedInstance[] {
++    const axisCount = exports.hb_ot_var_get_axis_count(this.ptr);
++    const sp = Module.stackSave();
++    const lengthPtr = Module.stackAlloc(4);
++    const coordsPtr = Module.stackAlloc(axisCount * 4);
++    const instances = Array.from(
++      { length: exports.hb_ot_var_get_named_instance_count(this.ptr) },
++      (_, i): NamedInstance => {
++        Module.HEAPU32[lengthPtr / 4] = axisCount;
++        exports.hb_ot_var_named_instance_get_design_coords(
++          this.ptr,
++          i,
++          lengthPtr,
++          coordsPtr,
++        );
++        const postscriptNameId =
++          exports.hb_ot_var_named_instance_get_postscript_name_id(this.ptr, i);
++        return {
++          subfamilyNameId:
++            exports.hb_ot_var_named_instance_get_subfamily_name_id(this.ptr, i),
++          postscriptNameId:
++            postscriptNameId == HB_OT_NAME_ID_INVALID
++              ? undefined
++              : postscriptNameId,
++          coordinates: Array.from(
++            Module.HEAPF32.subarray(
++              coordsPtr / 4,
++              coordsPtr / 4 + Module.HEAPU32[lengthPtr / 4],
++            ),
++          ),
++        };
++      },
++    );
++    Module.stackRestore(sp);
++    return instances;
++  }
++
+   /**
+    * Return unicodes the face supports.
+    * @returns A Uint32Array of supported Unicode code points.
+@@ -301,6 +362,79 @@ export class Face {
+     return lookups;
+   }
+ 
++  /**
++   * Return the glyphs a lookup in the specified face's GSUB table or GPOS
++   * table reads and writes.
++   * @param table The table to query, either "GSUB" or "GPOS".
++   * @param lookupIndex The index of the lookup to query.
++   * @returns The {@link LookupGlyphs} of the lookup.
++   */
++  lookupGlyphs(table: "GSUB" | "GPOS", lookupIndex: number): LookupGlyphs {
++    const sets = Array.from({ length: 4 }, () => exports.hb_set_create());
++    exports.hb_ot_layout_lookup_collect_glyphs(
++      this.ptr,
++      hb_tag(table),
++      lookupIndex,
++      ...sets,
++    );
++    const [before, input, after, output] = sets.map((setPtr) => {
++      const glyphs = typed_array_from_set(setPtr);
++      exports.hb_set_destroy(setPtr);
++      return glyphs;
++    });
++    return { before, input, after, output };
++  }
++
++  /**
++   * Return the alternates of a glyph in a GSUB lookup: the substitute of a
++   * single substitution, or the alternate set of an alternate substitution.
++   * @param lookupIndex The index of the GSUB lookup to query.
++   * @param glyph The glyph to get the alternates of.
++   * @returns A Uint32Array of alternate glyph IDs.
++   */
++  glyphAlternates(lookupIndex: number, glyph: number): Uint32Array {
++    return Uint32Array.from(
++      array_from_getter(
++        4,
++        (countPtr, arrayPtr) =>
++          exports.hb_ot_layout_lookup_get_glyph_alternates(
++            this.ptr,
++            lookupIndex,
++            glyph,
++            0,
++            countPtr,
++            arrayPtr,
++          ),
++        (itemPtr) => Module.HEAPU32[itemPtr / 4],
++      ),
++    );
++  }
++
++  /**
++   * Return the characters a character variant (`cvXX`) feature in the
++   * specified face's GSUB table or GPOS table applies to.
++   * @param table The table to query, either "GSUB" or "GPOS".
++   * @param featureIndex The index of the feature to query.
++   * @returns A Uint32Array of Unicode code points.
++   */
++  featureCharacters(table: "GSUB" | "GPOS", featureIndex: number): Uint32Array {
++    return Uint32Array.from(
++      array_from_getter(
++        4,
++        (countPtr, arrayPtr) =>
++          exports.hb_ot_layout_feature_get_characters(
++            this.ptr,
++            hb_tag(table),
++            featureIndex,
++            0,
++            countPtr,
++            arrayPtr,
++          ),
++        (itemPtr) => Module.HEAPU32[itemPtr / 4],
++      ),
++    );
++  }
++
+   /**
+    * Get the GDEF class of the requested glyph.
+    * @param glyph The glyph to get the class of.
+@@ -412,6 +546,81 @@ export class Face {
+     return names;
+   }
+ 
++  /**
++   * Return the feature types in the face's AAT `feat` table.
++   * @returns An array of {@link AatFeature} values.
++   */
++  aatFeatures(): AatFeature[] {
++    const sp = Module.stackSave();
++    const defaultIndexPtr = Module.stackAlloc(4);
++    const features = array_from_getter(
++      4,
++      (countPtr, arrayPtr) =>
++        exports.hb_aat_layout_get_feature_types(
++          this.ptr,
++          0,
++          countPtr,
++          arrayPtr,
++        ),
++      (itemPtr) => Module.HEAPU32[itemPtr / 4],
++    ).map((type): AatFeature => {
++      const selectors = array_from_getter(
++        16,
++        (countPtr, arrayPtr) =>
++          exports.hb_aat_layout_feature_type_get_selector_infos(
++            this.ptr,
++            type,
++            0,
++            countPtr,
++            arrayPtr,
++            defaultIndexPtr,
++          ),
++        (itemPtr) => ({
++          nameId: Module.HEAPU32[itemPtr / 4],
++          enable: Module.HEAPU32[itemPtr / 4 + 1],
++          disable: Module.HEAPU32[itemPtr / 4 + 2],
++        }),
++      );
++      const defaultIndex = Module.HEAPU32[defaultIndexPtr / 4];
++      return {
++        type,
++        nameId: exports.hb_aat_layout_feature_type_get_name_id(this.ptr, type),
++        selectors,
++        defaultIndex:
++          defaultIndex == HB_AAT_LAYOUT_NO_SELECTOR_INDEX
++            ? undefined
++            : defaultIndex,
++      };
++    });
++    Module.stackRestore(sp);
++    return features;
++  }
++
++  /**
++   * Return the tags of the entries in the face's `meta` table.
++   * @returns An array of 4-character metadata tag strings.
++   */
++  metaTags(): string[] {
++    return array_from_getter(
++      4,
++      (countPtr, arrayPtr) =>
++        exports.hb_ot_meta_get_entry_tags(this.ptr, 0, countPtr, arrayPtr),
++      (itemPtr) => hb_untag(Module.HEAPU32[itemPtr / 4]),
++    );
++  }
++
++  /**
++   * Return a copy of an entry in the face's `meta` table.
++   * @param tag The 4-character metadata tag of the entry.
++   * @returns A Uint8Array of the entry data, or undefined if the entry is not
++   *  found.
++   */
++  meta(tag: string): Uint8Array | undefined {
++    return array_from_blob(
++      exports.hb_ot_meta_reference_entry(this.ptr, hb_tag(tag)),
++    );
++  }
++
+   /**
+    * Tests whether a face includes a `CPAL` color-palette table.
+    * @returns `true` if data found, `false` otherwise.
+@@ -538,4 +747,41 @@ export class Face {
+   hasColorPng(): boolean {
+     return !!exports.hb_ot_color_has_png(this.ptr);
+   }
++
++  /**
++   * Tests whether a face includes any `SVG` glyph images.
++   * @returns `true` if data found, `false` otherwise.
++   */
++  hasColorSvg(): boolean {
++    return !!exports.hb_ot_color_has_svg(this.ptr);
++  }
++
++  /**
++   * Fetches a copy of the SVG document holding a glyph.
++   * @param glyph The glyph index to query.
++   * @returns A Uint8Array of the SVG document, or undefined if the glyph has
++   *  no SVG image.
++   */
++  glyphSvg(glyph: number): Uint8Array | undefined {
++    return array_from_blob(
++      exports.hb_ot_color_glyph_reference_svg(this.ptr, glyph),
++    );
++  }
++
++  /**
++   * Tests whether a face has a `MATH` table.
++   * @returns `true` if data found, `false` otherwise.
++   */
++  hasMath(): boolean {
++    return !!exports.hb_ot_math_has_data(this.ptr);
++  }
++
++  /**
++   * Tests whether a glyph is an extended shape in the face's `MATH` table.
++   * @param glyph The glyph index to test.
++   * @returns `true` if the glyph is an extended shape, `false` otherwise.
++   */
++  mathIsExtendedShape(glyph: number): boolean {
++    return !!exports.hb_ot_math_is_glyph_extended_shape(this.ptr, glyph);
++  }
+ }
+diff --git a/src/font.ts b/src/font.ts
+index e9c0f79..32acfb6 100644
+--- a/src/font.ts
++++ b/src/font.ts
+@@ -9,9 +9,21 @@ import {
+   register_callback_data_pointer,
+   remove_callback_data_pointer,
+   color_to_int,
++  language_from_string,
++  script_from_string,
++  array_from_blob,
++  array_from_getter,
+   type ValueOf,
+ } from "./helpers";
+-import type { Color, FontExtents, GlyphExtents, SvgPathCommand } from "./types";
++import type {
++  Color,
++  FontExtents,
++  GlyphExtents,
++  SvgPathCommand,
++  MathKernEntry,
++  MathGlyphVariant,
++  MathGlyphAssembly,
++} from "./types";
+ import type { Direction } from "./buffer";
+ import { Face } from "./face";
+ import type { FontFuncs } from "./font-funcs";
+@@ -83,6 +95,126 @@ export const MetricsTag = {
+ } as const;
+ export type MetricsTag = ValueOf<typeof MetricsTag>;
+ 
++/**
++ * [MATH table
++ * constants](https://learn.microsoft.com/en-us/typography/opentype/spec/math#mathconstants-table),
++ * for {@link Font.mathConstant}.
++ */
++export const MathConstant = {
++  SCRIPT_PERCENT_SCALE_DOWN: 0,
++  SCRIPT_SCRIPT_PERCENT_SCALE_DOWN: 1,
++  DELIMITED_SUB_FORMULA_MIN_HEIGHT: 2,
++  DISPLAY_OPERATOR_MIN_HEIGHT: 3,
++  MATH_LEADING: 4,
++  AXIS_HEIGHT: 5,
++  ACCENT_BASE_HEIGHT: 6,
++  FLATTENED_ACCENT_BASE_HEIGHT: 7,
++  SUBSCRIPT_SHIFT_DOWN: 8,
++  SUBSCRIPT_TOP_MAX: 9,
++  SUBSCRIPT_BASELINE_DROP_MIN: 10,
++  SUPERSCRIPT_SHIFT_UP: 11,
++  SUPERSCRIPT_SHIFT_UP_CRAMPED: 12,
++  SUPERSCRIPT_BOTTOM_MIN: 13,
++  SUPERSCRIPT_BASELINE_DROP_MAX: 14,
++  SUB_SUPERSCRIPT_GAP_MIN: 15,
++  SUPERSCRIPT_BOTTOM_MAX_WITH_SUBSCRIPT: 16,
++  SPACE_AFTER_SCRIPT: 17,
++  UPPER_LIMIT_GAP_MIN: 18,
++  UPPER_LIMIT_BASELINE_RISE_MIN: 19,
++  LOWER_LIMIT_GAP_MIN: 20,
++  LOWER_LIMIT_BASELINE_DROP_MIN: 21,
++  STACK_TOP_SHIFT_UP: 22,
++  STACK_TOP_DISPLAY_STYLE_SHIFT_UP: 23,
++  STACK_BOTTOM_SHIFT_DOWN: 24,
++  STACK_BOTTOM_DISPLAY_STYLE_SHIFT_DOWN: 25,
++  STACK_GAP_MIN: 26,
++  STACK_DISPLAY_STYLE_GAP_MIN: 27,
++  STRETCH_STACK_TOP_SHIFT_UP: 28,
++  STRETCH_STACK_BOTTOM_SHIFT_DOWN: 29,
++  STRETCH_STACK_GAP_ABOVE_MIN: 30,
++  STRETCH_STACK_GAP_BELOW_MIN: 31,
++  FRACTION_NUMERATOR_SHIFT_UP: 32,
++  FRACTION_NUMERATOR_DISPLAY_STYLE_SHIFT_UP: 33,
++  FRACTION_DENOMINATOR_SHIFT_DOWN: 34,
++  FRACTION_DENOMINATOR_DISPLAY_STYLE_SHIFT_DOWN: 35,
++  FRACTION_NUMERATOR_GAP_MIN: 36,
++  FRACTION_NUM_DISPLAY_STYLE_GAP_MIN: 37,
++  FRACTION_RULE_THICKNESS: 38,
++  FRACTION_DENOMINATOR_GAP_MIN: 39,
++  FRACTION_DENOM_DISPLAY_STYLE_GAP_MIN: 40,
++  SKEWED_FRACTION_HORIZONTAL_GAP: 41,
++  SKEWED_FRACTION_VERTICAL_GAP: 42,
++  OVERBAR_VERTICAL_GAP: 43,
++  OVERBAR_RULE_THICKNESS: 44,
++  OVERBAR_EXTRA_ASCENDER: 45,
++  UNDERBAR_VERTICAL_GAP: 46,
++  UNDERBAR_RULE_THICKNESS: 47,
++  UNDERBAR_EXTRA_DESCENDER: 48,
++  RADICAL_VERTICAL_GAP: 49,
++  RADICAL_DISPLAY_STYLE_VERTICAL_GAP: 50,
++  RADICAL_RULE_THICKNESS: 51,
++  RADICAL_EXTRA_ASCENDER: 52,
++  RADICAL_KERN_BEFORE_DEGREE: 53,
++  RADICAL_KERN_AFTER_DEGREE: 54,
++  RADICAL_DEGREE_BOTTOM_RAISE_PERCENT: 55,
++} as const;
++export type MathConstant = ValueOf<typeof MathConstant>;
++
++/** Glyph corners of math kerning, for {@link Font.mathKerning}. */
++export const MathKernCorner = {
++  TOP_RIGHT: 0,
++  TOP_LEFT: 1,
++  BOTTOM_RIGHT: 2,
++  BOTTOM_LEFT: 3,
++} as const;
++export type MathKernCorner = ValueOf<typeof MathKernCorner>;
++
++/** Style tags, for {@link Font.style}. */
++export const StyleTag = {
++  /** Italic: 0 for roman, 1 for fully italic. */
++  ITALIC: hb_tag("ital"),
++  /** Optical size, in points. */
++  OPTICAL_SIZE: hb_tag("opsz"),
++  /** Slant angle, in degrees counter-clockwise from upright. */
++  SLANT_ANGLE: hb_tag("slnt"),
++  /** Slant angle as a ratio: 0.2 for a typical right-leaning italic. */
++  SLANT_RATIO: hb_tag("Slnt"),
++  /** Width, as a percentage of normal. */
++  WIDTH: hb_tag("wdth"),
++  /** Weight, 1 to 1000. */
++  WEIGHT: hb_tag("wght"),
++} as const;
++export type StyleTag = ValueOf<typeof StyleTag>;
++
++/**
++ * [Baseline
++ * tags](https://learn.microsoft.com/en-us/typography/opentype/spec/baselinetags),
++ * for {@link Font.baseline}.
++ */
++export const BaselineTag = {
++  /** The alphabetic baseline of scripts such as Latin, Cyrillic and Greek. */
++  ROMAN: hb_tag("romn"),
++  /** The hanging baseline of scripts such as Devanagari and Tibetan. */
++  HANGING: hb_tag("hang"),
++  /** Ideographic character face bottom or left edge. */
++  IDEO_FACE_BOTTOM_OR_LEFT: hb_tag("icfb"),
++  /** Ideographic character face top or right edge. */
++  IDEO_FACE_TOP_OR_RIGHT: hb_tag("icft"),
++  /** The center of the ideographic character face. */
++  IDEO_FACE_CENTRAL: hb_tag("Icfc"),
++  /** Ideographic em-box bottom or left edge. */
++  IDEO_EMBOX_BOTTOM_OR_LEFT: hb_tag("ideo"),
++  /** Ideographic em-box top or right edge. */
++  IDEO_EMBOX_TOP_OR_RIGHT: hb_tag("idtp"),
++  /** The center of the ideographic em-box. */
++  IDEO_EMBOX_CENTRAL: hb_tag("Idce"),
++  /** The baseline about which mathematical characters are centered. */
++  MATH: hb_tag("math"),
++} as const;
++export type BaselineTag = ValueOf<typeof BaselineTag>;
++
++const HB_OT_MATH_GLYPH_PART_FLAG_EXTENDER = 0x00000001;
++
+ let pathDrawFuncs: DrawFuncs | undefined;
+ function getPathDrawFuncs(): DrawFuncs {
+   if (!pathDrawFuncs) {
+@@ -365,15 +497,9 @@ export class Font {
+    * image.
+    */
+   getGlyphColorPng(glyphId: number): Uint8Array | undefined {
+-    const blob = exports.hb_ot_color_glyph_reference_png(this.ptr, glyphId);
+-    const length = exports.hb_blob_get_length(blob);
+-    let png: Uint8Array | undefined;
+-    if (length) {
+-      const dataPtr = exports.hb_blob_get_data(blob, 0);
+-      png = Module.HEAPU8.slice(dataPtr, dataPtr + length);
+-    }
+-    exports.hb_blob_destroy(blob);
+-    return png;
++    return array_from_blob(
++      exports.hb_ot_color_glyph_reference_png(this.ptr, glyphId),
++    );
+   }
+ 
+   /**
+@@ -613,6 +739,27 @@ export class Font {
+     exports.hb_font_set_funcs(this.ptr, fontFuncs.ptr);
+   }
+ 
++  /**
++   * Set the font's synthetic boldness, applied by offsetting the contour
++   * points of glyph shapes.
++   * @param x The amount to embolden horizontally, typically 0.01 to 0.05;
++   *  negative values thin.
++   * @param y The amount to embolden vertically.
++   * @param inPlace Whether glyph advances stay unchanged, simulating a grade.
++   */
++  setSyntheticBold(x: number, y: number, inPlace: boolean): void {
++    exports.hb_font_set_synthetic_bold(this.ptr, x, y, inPlace);
++  }
++
++  /**
++   * Set the font's synthetic slant, applied to glyph shapes, and to shaping
++   * results, metrics and style values to match them.
++   * @param slant The slant ratio: 0.2 for a 20% slant.
++   */
++  setSyntheticSlant(slant: number): void {
++    exports.hb_font_set_synthetic_slant(this.ptr, slant);
++  }
++
+   /**
+    * Fetches the optical bound of a glyph positioned at the margin of text.
+    * The direction identifies which edge of the glyph to query.
+@@ -747,4 +894,190 @@ export class Font {
+   getMetricYVariation(metricsTag: MetricsTag): number {
+     return exports.hb_ot_metrics_get_y_variation(this.ptr, metricsTag);
+   }
++
++  /**
++   * Fetches a style value of the font: its variation axis setting, else the
++   * face's `STAT` default, else a value derived from its other tables.
++   * @param tag The {@link StyleTag} to fetch.
++   * @returns The style value.
++   */
++  style(tag: StyleTag): number {
++    return exports.hb_style_get_value(this.ptr, tag);
++  }
++
++  /**
++   * Fetches a baseline from the font's `BASE` table, and synthesizes it if
++   * the font does not have it.
++   * @param tag The {@link BaselineTag} to fetch.
++   * @param direction The text direction.
++   * @param script The ISO 15924 script tag.
++   * @param language The BCP 47 language tag, if known.
++   * @returns The baseline position.
++   */
++  baseline(
++    tag: BaselineTag,
++    direction: Direction,
++    script: string,
++    language?: string,
++  ): number {
++    const sp = Module.stackSave();
++    const coordPtr = Module.stackAlloc(4);
++    exports.hb_ot_layout_get_baseline_with_fallback2(
++      this.ptr,
++      tag,
++      direction,
++      script_from_string(script),
++      language === undefined ? 0 : language_from_string(language),
++      coordPtr,
++    );
++    const coord = Module.HEAP32[coordPtr / 4];
++    Module.stackRestore(sp);
++    return coord;
++  }
++
++  /**
++   * Fetches a constant of the font's `MATH` table.
++   * @param constant The {@link MathConstant} to fetch.
++   * @returns The constant, scaled to the font for distances and as stated for
++   *  the `*_PERCENT_*` constants, or 0 if the font has no `MATH` table.
++   */
++  mathConstant(constant: MathConstant): number {
++    return exports.hb_ot_math_get_constant(this.ptr, constant);
++  }
++
++  /**
++   * Fetches the italics correction of a glyph from the font's `MATH` table.
++   * @param glyph The glyph ID.
++   * @returns The italics correction, or 0 if none.
++   */
++  mathItalicsCorrection(glyph: number): number {
++    return exports.hb_ot_math_get_glyph_italics_correction(this.ptr, glyph);
++  }
++
++  /**
++   * Fetches the top accent attachment of a glyph from the font's `MATH`
++   * table.
++   * @param glyph The glyph ID.
++   * @returns The horizontal position of the top accent attachment, or half the
++   *  glyph's advance if none.
++   */
++  mathTopAccentAttachment(glyph: number): number {
++    return exports.hb_ot_math_get_glyph_top_accent_attachment(this.ptr, glyph);
++  }
++
++  /**
++   * Fetches the math kerning of a glyph corner at a correction height.
++   * @param glyph The glyph ID.
++   * @param corner The {@link MathKernCorner} to query.
++   * @param correctionHeight The correction height.
++   * @returns The kern value, or 0 if none.
++   */
++  mathKerning(
++    glyph: number,
++    corner: MathKernCorner,
++    correctionHeight: number,
++  ): number {
++    return exports.hb_ot_math_get_glyph_kerning(
++      this.ptr,
++      glyph,
++      corner,
++      correctionHeight,
++    );
++  }
++
++  /**
++   * Fetches every math kerning entry of a glyph corner.
++   * @param glyph The glyph ID.
++   * @param corner The {@link MathKernCorner} to query.
++   * @returns An array of {@link MathKernEntry} values, by ascending height.
++   */
++  mathKernings(glyph: number, corner: MathKernCorner): MathKernEntry[] {
++    return array_from_getter(
++      8,
++      (countPtr, arrayPtr) =>
++        exports.hb_ot_math_get_glyph_kernings(
++          this.ptr,
++          glyph,
++          corner,
++          0,
++          countPtr,
++          arrayPtr,
++        ),
++      (itemPtr) => ({
++        maxCorrectionHeight: Module.HEAP32[itemPtr / 4],
++        kernValue: Module.HEAP32[itemPtr / 4 + 1],
++      }),
++    );
++  }
++
++  /**
++   * Fetches the size variants of a glyph for stretching in a direction.
++   * @param glyph The glyph ID.
++   * @param direction The stretch direction.
++   * @returns An array of {@link MathGlyphVariant} values, by ascending size.
++   */
++  mathVariants(glyph: number, direction: Direction): MathGlyphVariant[] {
++    return array_from_getter(
++      8,
++      (countPtr, arrayPtr) =>
++        exports.hb_ot_math_get_glyph_variants(
++          this.ptr,
++          glyph,
++          direction,
++          0,
++          countPtr,
++          arrayPtr,
++        ),
++      (itemPtr) => ({
++        glyph: Module.HEAPU32[itemPtr / 4],
++        advance: Module.HEAP32[itemPtr / 4 + 1],
++      }),
++    );
++  }
++
++  /**
++   * Fetches the assembly that builds a glyph of any size in a direction.
++   * @param glyph The glyph ID.
++   * @param direction The stretch direction.
++   * @returns The {@link MathGlyphAssembly}, with no parts if the glyph has no
++   *  assembly.
++   */
++  mathAssembly(glyph: number, direction: Direction): MathGlyphAssembly {
++    const sp = Module.stackSave();
++    const italicsCorrectionPtr = Module.stackAlloc(4);
++    const parts = array_from_getter(
++      20,
++      (countPtr, arrayPtr) =>
++        exports.hb_ot_math_get_glyph_assembly(
++          this.ptr,
++          glyph,
++          direction,
++          0,
++          countPtr,
++          arrayPtr,
++          italicsCorrectionPtr,
++        ),
++      (itemPtr) => ({
++        glyph: Module.HEAPU32[itemPtr / 4],
++        startConnectorLength: Module.HEAP32[itemPtr / 4 + 1],
++        endConnectorLength: Module.HEAP32[itemPtr / 4 + 2],
++        fullAdvance: Module.HEAP32[itemPtr / 4 + 3],
++        extender: !!(
++          Module.HEAPU32[itemPtr / 4 + 4] & HB_OT_MATH_GLYPH_PART_FLAG_EXTENDER
++        ),
++      }),
++    );
++    const italicsCorrection = Module.HEAP32[italicsCorrectionPtr / 4];
++    Module.stackRestore(sp);
++    return { italicsCorrection, parts };
++  }
++
++  /**
++   * Fetches the minimum overlap of connecting glyphs in a math assembly.
++   * @param direction The stretch direction.
++   * @returns The minimum connector overlap.
++   */
++  mathMinConnectorOverlap(direction: Direction): number {
++    return exports.hb_ot_math_get_min_connector_overlap(this.ptr, direction);
++  }
+ }
+diff --git a/src/helpers.ts b/src/helpers.ts
+index 02db097..4b523ad 100644
+--- a/src/helpers.ts
++++ b/src/helpers.ts
+@@ -131,10 +131,17 @@ export function language_from_string(str: string): number {
+   return languagePtr;
+ }
+ 
++export function script_from_string(str: string): number {
++  const scriptStr = string_to_ascii_ptr(str);
++  const script = exports.hb_script_from_string(scriptStr.ptr, -1);
++  scriptStr.free();
++  return script;
++}
++
+ /**
+- * Return the typed array of HarfBuzz set contents.
++ * Return a copy of HarfBuzz set contents.
+  * @param setPtr Pointer of set
+- * @returns Typed array instance
++ * @returns Typed array instance, owned by JavaScript
+  */
+ export function typed_array_from_set(setPtr: number): Uint32Array {
+   const setCount = exports.hb_set_get_population(setPtr);
+@@ -146,10 +153,54 @@ export function typed_array_from_set(setPtr: number): Uint32Array {
+     arrayPtr,
+     setCount,
+   );
+-  const array = Module.HEAPU32.subarray(arrayOffset, arrayOffset + setCount);
++  const array = Module.HEAPU32.slice(arrayOffset, arrayOffset + setCount);
++  exports.free(arrayPtr);
+   return array;
+ }
+ 
++/**
++ * Copy the contents of a HarfBuzz blob and destroy the blob reference.
++ * @param blobPtr Pointer of a blob reference the caller owns
++ * @returns The blob data, or undefined if the blob is empty
++ */
++export function array_from_blob(blobPtr: number): Uint8Array | undefined {
++  const length = exports.hb_blob_get_length(blobPtr);
++  const dataPtr = exports.hb_blob_get_data(blobPtr, 0);
++  const data = length
++    ? Module.HEAPU8.slice(dataPtr, dataPtr + length)
++    : undefined;
++  exports.hb_blob_destroy(blobPtr);
++  return data;
++}
++
++/**
++ * Read every item of a HarfBuzz getter that takes a start offset, an IN/OUT
++ * count and an output array, and returns the total count.
++ * @param itemSize Byte size of one item
++ * @param get Calls the getter at start offset 0 with the count and array pointers
++ * @param read Reads one item at its pointer
++ * @returns The items
++ */
++export function array_from_getter<T>(
++  itemSize: number,
++  get: (countPtr: number, arrayPtr: number) => number,
++  read: (itemPtr: number) => T,
++): T[] {
++  const sp = Module.stackSave();
++  const countPtr = Module.stackAlloc(4);
++  Module.HEAPU32[countPtr / 4] = 0;
++  const total = get(countPtr, 0);
++  const arrayPtr = exports.malloc(total * itemSize);
++  Module.HEAPU32[countPtr / 4] = total;
++  get(countPtr, arrayPtr);
++  const items = Array.from({ length: Module.HEAPU32[countPtr / 4] }, (_, i) =>
++    read(arrayPtr + i * itemSize),
++  );
++  exports.free(arrayPtr);
++  Module.stackRestore(sp);
++  return items;
++}
++
+ const callbackData: unknown[] = [undefined];
+ const freeCallbackData: number[] = [];
+ 
+diff --git a/src/types.ts b/src/types.ts
+index 19c5d55..fac8611 100644
+--- a/src/types.ts
++++ b/src/types.ts
+@@ -319,6 +319,94 @@ export interface FeatureNameIds {
+   paramUiLabelNameIds: number[];
+ }
+ 
++/** A named instance from a face's `fvar` table. */
++export interface NamedInstance {
++  /** The `name` table Name ID of the instance's subfamily name. */
++  subfamilyNameId: number;
++  /**
++   * The `name` table Name ID of the instance's PostScript name, or
++   * `undefined` if the instance has none.
++   */
++  postscriptNameId: number | undefined;
++  /** The design-space coordinates of the instance, one per axis. */
++  coordinates: readonly number[];
++}
++
++/** The glyphs a `GSUB` or `GPOS` lookup reads and writes. */
++export interface LookupGlyphs {
++  /** Glyphs the lookup matches before the input sequence. */
++  before: Uint32Array;
++  /** Glyphs the lookup matches in its input sequence. */
++  input: Uint32Array;
++  /** Glyphs the lookup matches after the input sequence. */
++  after: Uint32Array;
++  /** Glyphs the lookup can output. */
++  output: Uint32Array;
++}
++
++/** A setting of an AAT feature type. */
++export interface AatFeatureSelector {
++  /** The `name` table Name ID of the selector's name. */
++  nameId: number;
++  /** The selector value that enables the setting. */
++  enable: number;
++  /** The selector value that disables the setting. */
++  disable: number;
++}
++
++/** A feature type from a face's AAT `feat` table. */
++export interface AatFeature {
++  /** The AAT feature type. */
++  type: number;
++  /** The `name` table Name ID of the feature type's name. */
++  nameId: number;
++  /** The settings of the feature type. */
++  selectors: readonly AatFeatureSelector[];
++  /**
++   * The index into `selectors` of the default setting of an exclusive
++   * feature type, or `undefined` for a non-exclusive one.
++   */
++  defaultIndex: number | undefined;
++}
++
++/** A math kerning entry for a glyph corner. */
++export interface MathKernEntry {
++  /** The correction height up to which this kern value applies. */
++  maxCorrectionHeight: number;
++  /** The kern value. */
++  kernValue: number;
++}
++
++/** A size variant of a math glyph. */
++export interface MathGlyphVariant {
++  /** The glyph ID of the variant. */
++  glyph: number;
++  /** The advance of the variant in the stretch direction. */
++  advance: number;
++}
++
++/** A part of a math glyph assembly. */
++export interface MathGlyphPart {
++  /** The glyph ID of the part. */
++  glyph: number;
++  /** The length of the connector at the start of the part. */
++  startConnectorLength: number;
++  /** The length of the connector at the end of the part. */
++  endConnectorLength: number;
++  /** The full advance of the part in the stretch direction. */
++  fullAdvance: number;
++  /** Whether the part can repeat to stretch the assembly. */
++  extender: boolean;
++}
++
++/** The construction of a math glyph from parts. */
++export interface MathGlyphAssembly {
++  /** The italics correction of the assembled glyph. */
++  italicsCorrection: number;
++  /** The parts, in stretch direction order. */
++  parts: readonly MathGlyphPart[];
++}
++
+ export interface TraceEntry {
+   m: string;
+   t: unknown[];
+diff --git a/tsdown.config.ts b/tsdown.config.ts
+index 95fffe8..560d6d9 100644
+--- a/tsdown.config.ts
++++ b/tsdown.config.ts
+@@ -1,7 +1,7 @@
+ import { defineConfig } from "tsdown";
+ 
+ export default defineConfig({
+-  entry: ["src/index.ts"],
++  entry: ["src/index.ts", "src/constants.ts"],
+   format: ["esm"],
+   dts: true,
+   clean: false,
