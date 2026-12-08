@@ -1826,9 +1826,15 @@ importers:
 
   libs/typescript/network/http:
     dependencies:
+      http-message-sig:
+        specifier: 'catalog:'
+        version: 0.3.0
       ipaddr.js:
         specifier: 'catalog:'
         version: 2.5.0
+      structured-headers:
+        specifier: 'catalog:'
+        version: 2.1.1
     devDependencies:
       '@effect/platform-node':
         specifier: 'catalog:'
