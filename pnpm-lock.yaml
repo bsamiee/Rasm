@@ -621,6 +621,9 @@ catalogs:
     pixelmatch:
       specifier: 8.0.0
       version: 8.0.0
+    pkijs:
+      specifier: 4.0.1
+      version: 4.0.1
     playwright-core:
       specifier: 1.66.0-alpha-2026-12-06
       version: 1.66.0-alpha-2026-12-06
@@ -636,9 +639,6 @@ catalogs:
     printing-services:
       specifier: 1.6.0
       version: 1.6.0
-    pkijs:
-      specifier: 4.0.1
-      version: 4.0.1
     publint:
       specifier: 0.3.25
       version: 0.3.25
@@ -785,6 +785,7 @@ patchedDependencies:
   '@effect/platform-node-shared@4.2.1': c344ae7978f24b126f20acfce4732c193618d7d3b5f7abd6a8f225b21fe93385
   '@google/model-viewer@4.4.0': 2331fb541ffa0d5bf09f803aa0d20e7831e68612fd63879bf7c07eb3b48e46ae
   '@leeoniya/ufuzzy@1.0.19': 0e3049ebb3beddbcb20a9da53f2ba459dbe663c8b9ca905f3a562d9d36d1a4c0
+  '@libpdf/core@0.5.4': 086d36efc920501c973d45097efcb29372b52a287502f6282a2503d9e6aaea60
   '@neslinesli93/qpdf-wasm@0.3.1': 7161e712850d7fde6bd3b7feeb046de72530a7c288878754dcb2d59f03a7263d
   '@texel/color@1.1.11': b3717706409809eceb0f0f35636e4257ac577d447f03b7b84767e9adfb504a5e
   '@types/node@26.6.11': 8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d
@@ -795,7 +796,6 @@ patchedDependencies:
   culori@4.0.2: 74ea287b757e8cd37431bba7d48476bda390097e764aea23570fc0a7970f62c4
   effect@4.2.1: 7a74683d4db75ac78bcbe7d8e04f7409ceb4bdc1091c08835fae7b60b05ad399
   flo-bezier3@10.0.1: 49e23c3a13ed375e43377dcb0f3c20bd0ca78337511da64593cbc5d3dcd6f08f
-  '@libpdf/core@0.5.4': 086d36efc920501c973d45097efcb29372b52a287502f6282a2503d9e6aaea60
   jscolorengine@1.7.3: 9894926e5e954657a46d9947eae45d7b96915c579e2ea257a82d190d55cec643
   kura-pdf-wasm@1.4.1: 3f0a49cdb83c16ed157e3c139e2438a1366863c360ccee02044c19507f142ac9
   mupdf@1.28.6: 5dae658db69b1203c67aede5a3366745d7e50f820c7c3a0ab87bfd71088669dc
@@ -9468,6 +9468,10 @@ packages:
     resolution: {integrity: sha512-HWYi1THkOqguCiO+vwj09ZkQFD2kKEsejYHAYCtX0D80WVdoDnvRc9IukXX/jeb0T9NRWJnRtqwdbHltnFjwXA==}
     engines: {node: '>=12.0.0'}
 
+  asn1js@4.1.0:
+    resolution: {integrity: sha512-kcL7adqQpfp+n+18Hh43X5bmN97JSULs26OpJSycfQA6pWXxxPUgMZc+SqfmB3im32zno+u2qxCd7fTJxVai+A==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+
   assertion-error@2.0.1:
     resolution: {integrity: sha512-Izi8RQcffqCeNVgFigKli1ssklIbpHnCYc6AknXGYoB6grJqyeby7jv12JUQgmTAnIDnbck1uxksT4dzN3PWBA==}
     engines: {node: '>=12'}
@@ -9490,10 +9494,6 @@ packages:
   available-typed-arrays@1.0.7:
     resolution: {integrity: sha512-wvUjBtSGN7+7SjNpq/9M2Tg350UZD3q62IFZLbRAR1bSMlCo1ZaeW+BJ+D090e4hIIZLBcTDWe4Mh4jvUDajzQ==}
     engines: {node: '>= 0.4'}
-
-  asn1js@4.1.0:
-    resolution: {integrity: sha512-kcL7adqQpfp+n+18Hh43X5bmN97JSULs26OpJSycfQA6pWXxxPUgMZc+SqfmB3im32zno+u2qxCd7fTJxVai+A==}
-    engines: {node: ^20.19.0 || >=22.12.0}
 
   avsc@5.7.9:
     resolution: {integrity: sha512-yOA4wFeI7ET3v32Di/sUybQ+ttP20JHSW3mxLuNGeO0uD6PPcvLrIQXSvy/rhJOWU5JrYh7U4OHplWMmtAtjMg==}
@@ -9710,6 +9710,10 @@ packages:
     resolution: {integrity: sha512-U1Z/ob71V/bXfVABvNr/Kumf5VyeQRBEm6Txb0PQ6S7V5GpBM3w4Cbqz/xPDicR5tN0uvDifng8C+5qECeGwyQ==}
     engines: {node: '>=6.0.0'}
 
+  bytestreamjs@3.0.0:
+    resolution: {integrity: sha512-QJYdJHpGNj4dAfRrgQAu8V5OEFVgiALJ8YFR4c1BuNYzvoDU86yEg+9SXu/AbGyMaLAn17qdMmwsCc2Ry2nHPg==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+
   cac@7.1.1:
     resolution: {integrity: sha512-8zc+h51HxpodKsA7L4PpBNd+9qlrfuUcyUDE5a793BJfN4NZgwk7v9NmrY3ptZ+Sk0+ToigxSzkb47AsEgyizw==}
     engines: {node: '>=20.19.0'}
@@ -9732,10 +9736,6 @@ packages:
   callsites@3.1.0:
     resolution: {integrity: sha512-P8BjAsXvZS+VIDUI11hHCQEv74YT67YUi5JJFNWIqL235sBmjX4+qx9Muvls5ivyNENctx46xQLQ3aTuE7ssaQ==}
     engines: {node: '>=6'}
-
-  bytestreamjs@3.0.0:
-    resolution: {integrity: sha512-QJYdJHpGNj4dAfRrgQAu8V5OEFVgiALJ8YFR4c1BuNYzvoDU86yEg+9SXu/AbGyMaLAn17qdMmwsCc2Ry2nHPg==}
-    engines: {node: ^20.19.0 || >=22.12.0}
 
   caniuse-lite@1.0.30001826:
     resolution: {integrity: sha512-wTB+9tIbLro/BCXwLuNV1meHE4L9dS6dArMDwgYfNBPMYScqClHyGunhkCSDtHhe/69Xl0sHlKgBVZ+fNsYtWA==}
@@ -11469,6 +11469,12 @@ packages:
     resolution: {integrity: sha512-V9kOzaItwDgqlryhXysQsAXUEKi5O7kqWUaP3dXI7MLvkPqWWMb4wVb1QAtmEDCKI+XIAINsZoNKMFF7sZb1eg==}
     engines: {node: '>=16.0.0'}
 
+  pkijs@4.0.1:
+    resolution: {integrity: sha512-hs6jHBg+Y9ZZ9r5w2CHnKXkGPOr3qWfkLfnZGlbNkP2hceGZ6EgjnTS7tqwbugHXx5mCqoSf4TUH2nu1diirnA==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+    peerDependencies:
+      asn1js: ^4.0.0
+
   platform@1.3.6:
     resolution: {integrity: sha512-fnWVljUchTro6RiCFvCXBbNhJc2NijN7oIQxbwsyL0buWJPG85v81ehlHI9fXrJsMNgTofEoWIQeClKpgxFLrg==}
 
@@ -11492,12 +11498,6 @@ packages:
   possible-typed-array-names@1.1.0:
     resolution: {integrity: sha512-/+5VFTchJDoVj3bhoqi6UeymcD00DAwb1nJwamzPvHEszJ4FpF6SNNbUbOS8yI56qHzdV8eK0qEfOSiodkTdxg==}
     engines: {node: '>= 0.4'}
-  pkijs@4.0.1:
-    resolution: {integrity: sha512-hs6jHBg+Y9ZZ9r5w2CHnKXkGPOr3qWfkLfnZGlbNkP2hceGZ6EgjnTS7tqwbugHXx5mCqoSf4TUH2nu1diirnA==}
-    engines: {node: ^20.19.0 || >=22.12.0}
-    peerDependencies:
-      asn1js: ^4.0.0
-
 
   postcss-custom-media@12.0.4:
     resolution: {integrity: sha512-ycmk10nx6vzRmzpcZXKU471Fbhsq583yRHGg1cA5HTZBEJob0Su83jTpw3KkPzfJrSXSP/TiL6bgWUuE4797Cw==}
@@ -15037,7 +15037,6 @@ snapshots:
       '@napi-rs/canvas-linux-x64-musl': 1.1.1
       '@napi-rs/canvas-win32-arm64-msvc': 1.1.1
       '@napi-rs/canvas-win32-x64-msvc': 1.1.1
-    optional: true
 
   '@napi-rs/wasm-runtime@0.2.4':
     dependencies:
@@ -16965,11 +16964,11 @@ snapshots:
       pvutils: 1.2.0
       tslib: 2.9.1
 
-  assertion-error@2.0.1: {}
-
   asn1js@4.1.0:
     dependencies:
       '@peculiar/utils': 4.1.1
+
+  assertion-error@2.0.1: {}
 
   async-lock@1.5.0: {}
 
@@ -17192,9 +17191,9 @@ snapshots:
 
   bytestreamjs@2.0.1: {}
 
-  cac@7.1.1: {}
-
   bytestreamjs@3.0.0: {}
+
+  cac@7.1.1: {}
 
   cacheable@2.5.0:
     dependencies:
@@ -19090,6 +19089,11 @@ snapshots:
     dependencies:
       '@noble/hashes': 1.8.0
       asn1js: 3.1.0
+      bytestreamjs: 2.0.1
+      pvtsutils: 1.3.6
+      pvutils: 1.2.0
+      tslib: 2.9.1
+
   pkijs@4.0.1(asn1js@4.1.0):
     dependencies:
       '@noble/hashes': 2.5.0

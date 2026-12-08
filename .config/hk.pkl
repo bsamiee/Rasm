@@ -214,9 +214,7 @@ steps {
     depends = List("ryl", "stylelint")
   }
   local typescript =
-    new json.Parser {}
-      .parse(read("../nx.json").text)
-      .plugins
+    (new json.Parser {}.parse(read("../nx.json").text) as Dynamic).plugins
       .toList()
       .find((plugin) -> plugin is Dynamic && plugin.plugin == "@rasm/nx-typescript")
       .options

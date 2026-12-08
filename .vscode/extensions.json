@@ -6,7 +6,6 @@
         "charliermarsh.ruff",
         "ctcuff.font-preview",
         "editorconfig.editorconfig",
-        "hverlin.mise-vscode",
         "jq-syntax-highlighting.jq-syntax-highlighting",
         "llvm-vs-code-extensions.vscode-clangd",
         "mads-hartmann.bash-ide-vscode",

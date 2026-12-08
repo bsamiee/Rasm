@@ -1,7 +1,7 @@
 {
     // --- [WORKBENCH] -------------------------------------------------------------------
 
-    "chat.disableAIFeatures": true,
+    "chat.disableAIFeatures": false,
     "git.autoRepositoryDetection": false,
     "problems.showCurrentInStatus": true,
 
