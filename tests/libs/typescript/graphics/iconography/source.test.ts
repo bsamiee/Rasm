@@ -95,7 +95,7 @@ describe('Master & Icon', () => {
                     ],
                 );
                 const badStem = yield* Effect.flip(Icon.fromDirectory(dir, '../escape'));
-                assert.strictEqual(badStem.reason._tag, 'Unsupported');
+                assert.strictEqual(badStem.reason._tag, 'Unreadable');
                 const catalog = yield* Catalog.fromDirectory(dir);
                 assert.deepStrictEqual(catalog.names, ['icon+1', 'linked-source']);
                 const catalogSprite = yield* catalog.sprite({ names: ['linked-source'], prefix: 'cat-' });

@@ -1,15 +1,15 @@
-import { Array, Effect, FileSystem, Function, Option, Order, Path, Schema } from 'effect';
+import { Array, Effect, FileSystem, Option, Order, Path, Record, Result, Schema, Struct } from 'effect';
 import { IconographyError } from '#/errors';
 import { Master } from '#/master';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const CANONICAL = Order.Struct({ size: Order.Struct({ width: Order.Number, height: Order.Number }), digest: Order.String });
+const MASTER_FILE = /^(?<stem>.+?)(?:-\d+)?\.svg$/u;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const isMaster = Schema.is(Master);
-const decodeStem = Schema.decodeOption(Schema.Trim.check(Schema.isPattern(/^[^/\\\0]+$/u)));
 
 class Icon extends Schema.Class<Icon, { readonly brand: unique symbol }>('Icon')({
     masters: Schema.NonEmptyArray(Master).check(Schema.makeFilter((masters) => Array.window(masters, 2).every(([left, right]) => CANONICAL(left, right) <= 0), { expected: 'masters in canonical ascending size order' })),
@@ -20,25 +20,26 @@ class Icon extends Schema.Class<Icon, { readonly brand: unique symbol }>('Icon')
 
     static readonly fromFiles = (...filePaths: Array.NonEmptyReadonlyArray<string>) => Effect.forEach(filePaths, Master.fromFile, { concurrency: 'unbounded' }).pipe(Effect.map((loaded) => Icon.of(...loaded)));
 
-    static readonly filterRegularFiles = <A>(items: readonly A[], pathOf: (item: A) => string) =>
-        Effect.flatMap(FileSystem.FileSystem, (fs) =>
-            Effect.filter(
-                items,
-                (item) =>
-                    fs.stat(pathOf(item)).pipe(
-                        Effect.map(({ type }) => type === 'File'),
-                        Effect.catchReason('PlatformError', 'NotFound', Function.constant(Effect.succeed(false))),
-                    ),
-                { concurrency: 'unbounded' },
-            ),
+    static readonly files = Effect.fn('Icon.files')(function* (directory: string) {
+        const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+        const named = Array.filterMap(yield* fs.readDirectory(directory), (file) => {
+            const stem = MASTER_FILE.exec(file)?.groups?.['stem'];
+            return stem === undefined ? Result.failVoid : Result.succeed({ stem, filePath: path.join(directory, file) });
+        });
+        const regular = yield* Effect.filter(
+            named,
+            ({ filePath }) =>
+                fs.stat(filePath).pipe(
+                    Effect.map(({ type }) => type === 'File'),
+                    Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(false)),
+                ),
+            { concurrency: 'unbounded' },
         );
+        return Record.map(Array.groupBy(regular, Struct.get('stem')), Array.map(Struct.get('filePath')));
+    });
 
     static readonly fromDirectory = Effect.fn('Icon.fromDirectory')(function* (directory: string, stem: string) {
-        const name = yield* Effect.fromOption(decodeStem(stem), IconographyError.of({ _tag: 'Unsupported', detail: 'invalid stem' }, directory));
-        const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-        const pattern = new RegExp(String.raw`^${RegExp.escape(name)}(?:-\d+)?\.svg$`, 'u');
-        const candidates = (yield* fs.readDirectory(directory)).filter((file) => pattern.test(file)).map((file) => path.join(directory, file));
-        const files = yield* Icon.filterRegularFiles(candidates, Function.identity).pipe(Effect.filterOrFail(Array.isArrayNonEmpty, IconographyError.of({ _tag: 'Unreadable', detail: `no ${name} svg master` }, directory)));
+        const files = yield* Effect.fromOption(Record.get(yield* Icon.files(directory), stem), IconographyError.of({ _tag: 'Unreadable', detail: `no ${stem} svg master` }, directory));
         return yield* Icon.fromFiles(...files);
     });
 
@@ -57,7 +58,6 @@ class Icon extends Schema.Class<Icon, { readonly brand: unique symbol }>('Icon')
 
     select(targetWidth?: number): Master {
         return Option.fromUndefinedOr(targetWidth).pipe(
-            Option.filter((limit) => limit !== Number.POSITIVE_INFINITY),
             Option.flatMap((limit) =>
                 Option.liftPredicate(
                     this.masters.filter(({ size: { width } }) => width <= limit),
