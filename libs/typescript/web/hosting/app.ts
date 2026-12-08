@@ -45,11 +45,7 @@ class WebApp<const E extends Record.ReadonlyRecord<string, Binding> = Record.Rea
             methods: Schema.NonEmptyArray(Schema.Literals(['GET', 'PUT', 'POST', 'DELETE', 'HEAD'])),
             headers: Schema.Array(Schema.NonEmptyString),
             exposeHeaders: Schema.Array(Schema.NonEmptyString),
-            maxAge: Schema.Duration.check(
-                Schema.makeFilter((duration) => Duration.between(duration, { minimum: Duration.zero, maximum: Duration.days(1) }), {
-                    expected: 'a finite duration between 0 and 1 day',
-                }),
-            ),
+            maxAge: Schema.Duration.check(Schema.makeIsBetween({ order: Duration.Order })({ minimum: Duration.zero, maximum: Duration.days(1) })),
         }).pipe(Schema.Array, Schema.optionalKey),
     });
     static readonly bundle = { environment: 'node', entry: 'index', assets: 'assets', chunks: 'chunks' } as const;

@@ -20,7 +20,7 @@ interface Typed extends Struct.Lambda {
 }
 type Shared = Renderer | HttpClient.HttpClient | Layer.Success<typeof webCrypto>;
 type Options<ReadinessErr = never> = {
-    readonly responses?: ResponsePolicy;
+    readonly responses?: ResponsePolicy | false;
     readonly readiness?: Effect.Effect<void, ReadinessErr>;
     readonly renderer?: Parameters<typeof Renderer.fromFetcher>[1];
     readonly assetsRoot?: string;
@@ -98,7 +98,7 @@ const mount = Object.assign(
             const probe = (options.readiness ?? Effect.void).pipe(Effect.tapError(Effect.logWarning), Effect.match({ onFailure: () => serviceUnavailable, onSuccess: () => noContent }));
             const hosted = Layer.mergeAll(
                 untraced(HttpRouter.addAll([HttpRouter.route('GET', WebApp.probes.liveness, noContent), HttpRouter.route('GET', WebApp.probes.readiness, Ref.get(draining).pipe(Effect.flatMap((closing) => (closing ? Effect.succeed(serviceUnavailable) : probe))))]).pipe(Layer.provide(HttpRouter.disableLogger))),
-                HttpRouter.middleware((options.responses ?? ResponsePolicy.make({})).middleware(), { global: true }),
+                options.responses === false ? Layer.empty : HttpRouter.middleware((options.responses ?? ResponsePolicy.make({})).middleware(), { global: true }),
             );
             return {
                 app,
