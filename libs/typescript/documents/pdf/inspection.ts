@@ -182,14 +182,18 @@ const inventory = Effect.fn('Inspection.inventory')(function* (document: PDFDocu
         Array.last(clips).pipe(
             Option.flatten,
             Option.flatMap((clip) =>
-                Option.match(Option.liftPredicate(Array.last(tiles).pipe(Option.getOrElse(() => rect)), Predicate.not(Rect.isInfinite)), {
-                    onNone: () => Option.some(clip),
-                    onSome: (finite) =>
-                        Option.liftPredicate(finite, Rect.isValid).pipe(
-                            Option.flatMap((valid) => clip.intersect(box(valid))),
-                            Option.filter((visible) => !visible.isEmpty),
-                        ),
-                }),
+                Array.last(tiles).pipe(
+                    Option.getOrElse(() => rect),
+                    Option.liftPredicate(Predicate.not(Rect.isInfinite)),
+                    Option.match({
+                        onNone: () => Option.some(clip),
+                        onSome: (finite) =>
+                            Option.liftPredicate(finite, Rect.isValid).pipe(
+                                Option.flatMap((valid) => clip.intersect(box(valid))),
+                                Option.filter((visible) => !visible.isEmpty),
+                            ),
+                    }),
+                ),
             ),
         );
     const placement = (ctm: Matrix): Option.Option<Box> => Option.liftPredicate(ctm, (placed) => expansion(placed) > 0).pipe(Option.flatMap((placed) => region(Rect.transform(UNIT, placed))));
