@@ -93,8 +93,14 @@ class Layout extends Schema.Class<Layout, { readonly brand: unique symbol }>('La
     static readonly justificationAlternates = 'jalt';
     static readonly of = Effect.fn('Layout.of')(function* (handle: Face, names: Names, tables: Tables) {
         const records = LayoutTable.literals.flatMap((table) => handle.getTableFeatureTags(table).map((tag, at) => ({ table, tag, at, lookups: handle.getFeatureLookups(table, at), ids: Option.fromUndefinedOr(handle.getFeatureNameIds(table, at)) })));
-        const characters = yield* Effect.transposeOption(Option.map(tableBytes(tables, 'GSUB'), (data) => Schema.decodeEffect(VariantCharacters)({ data, features: records.filter(({ table, tag }) => table === 'GSUB' && VARIANT.test(tag)).map(Struct.get('at')) })));
-        const distances = yield* Effect.transposeOption(Option.map(tableBytes(tables, 'opbd'), (data) => Schema.decodeEffect(OpticalBoundsTable)({ data, glyphs: tables.numGlyphs })));
+        const characters = yield* tableBytes(tables, 'GSUB').pipe(
+            Option.map((data) => Schema.decodeEffect(VariantCharacters)({ data, features: records.filter(({ table, tag }) => table === 'GSUB' && VARIANT.test(tag)).map(Struct.get('at')) })),
+            Effect.transposeOption,
+        );
+        const distances = yield* tableBytes(tables, 'opbd').pipe(
+            Option.map((data) => Schema.decodeEffect(OpticalBoundsTable)({ data, glyphs: tables.numGlyphs })),
+            Effect.transposeOption,
+        );
         const substituting = records.filter(({ table, tag }) => table === 'GSUB' && (tag === Layout.justificationAlternates || CHOOSABLE.test(tag) || STYLISTIC.test(tag)));
         const subtables = yield* Tables.decodeLookups(tables, Array.dedupe(substituting.flatMap(Struct.get('lookups'))));
         const substitutions = new Map(
@@ -176,7 +182,7 @@ class Layout extends Schema.Class<Layout, { readonly brand: unique symbol }>('La
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const size = ({ type, fields }: { readonly type: keyof typeof TYPES; readonly fields: readonly string[] }) => fields.length * TYPES[type].size;
-const read = <const Names extends readonly string[]>({ type, fields }: { readonly type: keyof typeof TYPES; readonly fields: Names }, view: DataView, at: number) => Record.map(Struct.Record(fields, TYPES[type]), (reader, name) => reader.read(view, at + fields.indexOf(name) * reader.size));
+const read = <const Fields extends readonly string[]>({ type, fields }: { readonly type: keyof typeof TYPES; readonly fields: Fields }, view: DataView, at: number) => Record.map(Struct.Record(fields, TYPES[type]), (reader, name) => reader.read(view, at + fields.indexOf(name) * reader.size));
 const positions = (count: number, start: number, stride: number) =>
     Array.allocate(count)
         .keys()
