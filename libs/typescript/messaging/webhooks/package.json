@@ -65,6 +65,7 @@
     },
     "dependencies": {
         "@opentelemetry/semantic-conventions": "catalog:",
+        "@rasm/cloudevents": "workspace:*",
         "@rasm/telemetry": "workspace:*",
         "http-message-sig": "catalog:",
         "structured-headers": "catalog:"

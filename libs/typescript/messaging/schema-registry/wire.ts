@@ -6,9 +6,9 @@ import { SchemaRegistryError } from '#/errors';
 // --- [MODELS] --------------------------------------------------------------------------
 
 const ConfluentId = Schema.Struct({
-    id: Schema.optional(Schema.Int.check(Schema.isInt32(), Schema.isGreaterThanOrEqualTo(0))),
+    id: Schema.optional(Schema.Natural.check(Schema.isInt32())),
     guid: Schema.optional(Schema.String.check(Schema.isGUID())),
-    messageIndexes: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)).pipe(Schema.Array)),
+    messageIndexes: Schema.optional(Schema.Natural.pipe(Schema.Array)),
 });
 
 const ApicurioFrame = Schema.Struct({

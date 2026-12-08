@@ -10,7 +10,6 @@ class CloudEventError
             UnsupportedMediaType: { received: Schema.OptionFromOptionalKey(Schema.String), expected: Schema.Array(Schema.String) },
             UnknownEventType: {},
             PayloadTooLarge: { size: Schema.ByteSize, limit: Schema.ByteSize },
-            AbuseProtectionDenied: { received: Schema.OptionFromOptionalKey(Schema.String) },
         }),
         subject: Schema.String,
         cause: Schema.optionalKey(Schema.Defect()),
@@ -26,7 +25,6 @@ class CloudEventError
             UnsupportedMediaType: { status: 'UnsupportedMediaType', severity: 'Info' },
             UnknownEventType: { status: 'BadRequest', severity: 'Info' },
             PayloadTooLarge: { status: 'PayloadTooLarge', severity: 'Warn' },
-            AbuseProtectionDenied: { status: 'Forbidden', severity: 'Warn' },
         } as const satisfies Record<CloudEventError['reason']['_tag'], { readonly status: HttpStatus.Literal; readonly severity: LogLevel.Severity }>,
         ({ status, severity }) => ({ status: HttpStatus.fromLiteral(status), title: String.noCase(status, { transform: String.capitalize }), severity }),
     );
@@ -46,7 +44,6 @@ class CloudEventError
                     {
                         UnsupportedMediaType: ({ received, expected }) => [...Option.toArray(received).map((actual) => `received ${actual}`), `expected ${expected.join(', ')}`],
                         PayloadTooLarge: ({ size, limit }) => [ByteSize.format(size), `limit ${ByteSize.format(limit)}`],
-                        AbuseProtectionDenied: ({ received }) => Option.toArray(received),
                     },
                     () => [],
                 ),

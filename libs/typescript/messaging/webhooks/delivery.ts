@@ -1,6 +1,6 @@
 import { ATTR_MESSAGING_OPERATION_NAME, ATTR_MESSAGING_SYSTEM_NAME } from '@opentelemetry/semantic-conventions/incubating';
 import { OperationMetrics } from '@rasm/telemetry/operation-metrics';
-import { Cause, Data, DateTime, Duration, Effect, Formatter, type Metric, Option, Predicate, Result, String } from 'effect';
+import { Cause, Data, DateTime, Duration, Effect, Function, type Metric, Option, Schema, SchemaTransformation } from 'effect';
 import { Host } from 'effect/net';
 import { WebhookError } from '#/errors';
 
@@ -15,23 +15,18 @@ class Delivery extends Data.Class<{
 
     static readonly defaultUrl = 'https://webhook.local/';
 
-    static readonly parseOriginDomain = (raw: string): Option.Option<string> =>
-        Result.getSuccess(Host.domainNameFromString(String.trim(raw))).pipe(
-            Option.filter((domain) => domain !== '.'),
-            Option.map(Host.toRelative),
-        );
+    static readonly Origin = Schema.Trim.pipe(
+        Schema.decodeTo(Schema.DomainNameFromString),
+        Schema.check(Schema.makeFilter((name) => name !== '.', { expected: 'a domain name below the root' })),
+        Schema.decodeTo(Schema.toType(Schema.DomainName), SchemaTransformation.transform({ decode: Host.toRelative, encode: Function.identity })),
+    );
 
-    static readonly parsePositiveInteger = (raw: string): Option.Option<number> => Option.liftPredicate(String.trim(raw), (text) => /^[1-9]\d*$/u.test(text)).pipe(Option.map(Number), Option.filter(Number.isSafeInteger));
+    static readonly Timeout = Schema.Duration.check(Schema.makeIsGreaterThanOrEqualTo({ order: Duration.Order })(Duration.zero));
 
-    static readonly validateOriginDomain = (name: string, raw: string): Effect.Effect<string, Cause.IllegalArgumentError> => Effect.fromOption(Delivery.parseOriginDomain(raw), () => new Cause.IllegalArgumentError(`${name} must be a valid DNS name, received "${raw}"`));
-
-    static readonly validatePositiveInteger = (name: string, value: number): Effect.Effect<number, Cause.IllegalArgumentError> => Effect.when(new Cause.IllegalArgumentError(`${name} must be an integer >= 1, received ${value}`), Effect.succeed(!Number.isSafeInteger(value) || value < 1)).pipe(Effect.as(value));
-
-    static readonly validateNonNegativeDuration = (name: string, input: Duration.Input | undefined, fallback: Duration.Duration): Effect.Effect<Duration.Duration, Cause.IllegalArgumentError> =>
-        Duration.fromInput(input ?? fallback).pipe(
-            Option.filter(Predicate.not(Duration.isNegative)),
-            Effect.fromOption(() => new Cause.IllegalArgumentError(`${name} must be a non-negative duration, received ${Formatter.format(input)}`)),
-        );
+    static readonly decodeOptions = <S extends Schema.Top>(schema: S) => {
+        const decode = Schema.decodeEffect(schema);
+        return (options: S['Encoded']): Effect.Effect<S['Type'], Cause.IllegalArgumentError, S['DecodingServices']> => decode(options).pipe(Effect.mapError(({ message }) => new Cause.IllegalArgumentError(message)));
+    };
 
     static readonly rejectStale = (now: DateTime.Utc, tolerance: Duration.Duration, subject: string) => (timestamp: Option.Option<DateTime.Utc>) =>
         timestamp.pipe(

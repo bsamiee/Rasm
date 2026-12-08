@@ -1,7 +1,7 @@
 {
     "name": "@rasm/cloudevents",
     "version": "0.1.0",
-    "description": "CloudEvents 1.0 SDK over Effect 4 with typed event catalogs, extensions, JSON/Protobuf/Avro formats, HTTP/Webhook/SSE/WebSocket bindings, and OpenTelemetry propagation",
+    "description": "CloudEvents 1.0 SDK over Effect 4 with typed event catalogs, extensions, JSON/Protobuf/Avro formats, HTTP/SSE/WebSocket bindings, and OpenTelemetry propagation",
     "license": "MIT",
     "repository": {
         "type": "git",

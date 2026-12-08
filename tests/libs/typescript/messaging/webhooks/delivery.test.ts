@@ -16,7 +16,7 @@ import { Sender } from '@rasm/webhooks/sender';
 import { HttpSignature } from '@rasm/webhooks/signing/http-signature';
 import { Scheme } from '@rasm/webhooks/signing/scheme';
 import { CloudEvent, HTTP } from 'cloudevents';
-import { Array, Cause, DateTime, Effect, Exit, Fiber, Function, Layer, Metric, Number, Option, Queue, Record, Redacted, Ref, Result, Schedule, Schema, type Scope, Struct } from 'effect';
+import { Array, Cause, DateTime, Duration, Effect, Exit, Fiber, Function, Layer, Metric, Number, Option, Queue, Record, Redacted, Ref, Result, Schedule, Schema, type Scope, Struct } from 'effect';
 import { Signature } from 'effect/crypto';
 import { FetchHttpClient, Headers, HttpClient, HttpClientError, HttpClientRequest, type HttpClientResponse, HttpEffect, HttpRouter, HttpServerRequest, HttpServerResponse, ProblemDetails } from 'effect/http';
 import { CircuitBreaker, RateLimiter } from 'effect/persistence';
@@ -258,7 +258,7 @@ it.effect(
                 endpoint,
                 secrets: [Redacted.make(Fixture.vectors.standard.secret)],
                 destination: Destination.permissive,
-                timeout: '2 seconds',
+                timeout: Duration.seconds(2),
                 circuitBreaker: breaker,
                 rateLimiter: { limiter, limit: 10, window: '1 second', times: 0 },
             });
@@ -282,7 +282,7 @@ it.effect(
             assert.deepStrictEqual(HttpClientError.isHttpClientError(redirectFail) ? [redirectFail.reason._tag, redirectFail.response?.status] : [redirectFail._tag], ['StatusCodeError', 302]);
             assert.deepStrictEqual(seenRedirects, ['manual']);
 
-            const slowSender = yield* Sender.make({ endpoint, secrets: [Redacted.make(Fixture.vectors.standard.secret)], destination: Destination.permissive, timeout: '50 millis' });
+            const slowSender = yield* Sender.make({ endpoint, secrets: [Redacted.make(Fixture.vectors.standard.secret)], destination: Destination.permissive, timeout: Duration.millis(50) });
             const slowFiber = yield* Effect.flip(slowSender.deliver(url, { event: { type: 'order.created', id: 'o-slow' } }).pipe(Effect.provide(Effect.sleep('5 seconds').pipe(Effect.as(HttpServerResponse.empty()), transport)))).pipe(Effect.forkChild);
             yield* TestClock.adjust('50 millis');
             const timedOut = yield* Fiber.join(slowFiber);
@@ -400,20 +400,20 @@ it.effect(
         const binaryCe = new CloudEvent({ id: 'ce-bin', source: 'https://events.sender.example', type: 'com.example.binary', datacontenttype: 'application/octet-stream', data_base64: 'AQIDBA==' });
         const binaryWire = HTTP.structured(binaryCe);
         const decodedBinary = yield* CloudEvents.decode(Fixture.encoder.encode(typeof binaryWire.body === 'string' ? binaryWire.body : ''));
-        assert.deepStrictEqual(decodedBinary.data_base64, Uint8Array.from([1, 2, 3, 4]));
+        assert.deepStrictEqual(decodedBinary.data, Option.some(Uint8Array.from([1, 2, 3, 4])));
         const encodedBinary = new TextDecoder().decode(yield* CloudEvents.encode(decodedBinary));
         const parsedBinary = HTTP.toEvent({ headers: { 'content-type': 'application/cloudevents+json' }, body: encodedBinary });
         assert.strictEqual(!Array.isArray(parsedBinary) && parsedBinary.data_base64 === 'AQIDBA==', true);
 
         const outbound = yield* sender.request(url, {
-            event: {
+            event: yield* Schema.decodeEffect(CloudEvents.payload)({
                 specversion: '1.0',
                 id: 'ce-2',
                 source: 'https://events.sender.example/orders',
                 type: 'com.example.order.shipped',
-                time: DateTime.makeUnsafe('2026-01-01T00:00:00.000Z'),
+                time: '2026-01-01T00:00:00.000Z',
                 data: { tracking: 'TRK-1' },
-            },
+            }),
         });
         const outboundBody = yield* HttpClientRequest.toWeb(outbound).pipe(Effect.flatMap((request) => Effect.promise(() => request.text())));
         const parsedByOracle = HTTP.toEvent({ headers: { ...outbound.headers }, body: outboundBody });

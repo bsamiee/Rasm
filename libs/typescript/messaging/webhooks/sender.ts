@@ -1,5 +1,6 @@
 import { METRIC_MESSAGING_CLIENT_OPERATION_DURATION, METRIC_MESSAGING_CLIENT_SENT_MESSAGES } from '@opentelemetry/semantic-conventions/incubating';
-import { type Array, Cause, Context, DateTime, Duration, Effect, Function, Option, type Record, type Result, Schedule, type Schema, String, Struct, type Types } from 'effect';
+import { HttpBinding } from '@rasm/cloudevents/http';
+import { type Array, Cause, Context, DateTime, Duration, Effect, Function, Option, Predicate, type Record, type Result, Schedule, Schema, Struct, type Types } from 'effect';
 import { type CryptoError, SecureRandom } from 'effect/crypto';
 import { Base64 } from 'effect/encoding';
 import { FetchHttpClient, Headers, HttpBody, HttpClient, HttpClientError, HttpClientRequest, type HttpClientResponse } from 'effect/http';
@@ -19,7 +20,7 @@ interface DeliveryInput<A> {
     readonly id?: string | undefined;
     readonly event: A;
 }
-interface DeliverOverrides<B = never, ES = never, RS = never, Timeout extends Duration.Input | undefined = Duration.Input | undefined> {
+interface DeliverOverrides<B = never, ES = never, RS = never, Timeout extends Duration.Duration | undefined = Duration.Duration | undefined> {
     readonly retry?: Schedule.Schedule<B, HttpClientError.HttpClientError, ES, RS> | undefined;
     readonly timeout?: Timeout;
     readonly destination?: Destination | undefined;
@@ -58,6 +59,13 @@ interface SenderConfig<KeyInput, ELoad, RLoad, ESign, ERetry, RRetry, EBreaker> 
     readonly origin: string | undefined;
 }
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+const Settings = Schema.Struct({ timeout: Delivery.Timeout.pipe(Schema.withDecodingDefault(Effect.succeed(Duration.seconds(30)))), origin: Schema.optional(Delivery.Origin) });
+const Overrides = Schema.Struct({ timeout: Schema.optional(Delivery.Timeout) });
+const Preflight = Schema.Struct({ ...Overrides.fields, origin: Schema.optional(Delivery.Origin), rate: HttpBinding.RequestRate.pipe(Schema.toType, Schema.optional), callback: Schema.optional(Schema.Union([Schema.URL, Schema.URLFromString])) });
+const Broadcast = Schema.Struct({ concurrency: Schema.Int.check(Schema.isGreaterThan(0)).pipe(Schema.withDecodingDefault(Effect.succeed(8))) });
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never, RLoad = never, ESign = never, ERetry = never, RRetry = never, EBreaker = never> {
@@ -86,8 +94,7 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
         ...options
     }: SenderOptions<KeyInput, Key, ELoad, RLoad, ESign, Payload, B, ERetry, RRetry>): Effect.Effect<Sender<Payload, KeyInput, ELoad, RLoad, ESign, ERetry, RRetry, CircuitBreaker.CircuitBreakerError>, ELoad | Cause.IllegalArgumentError, RLoad> {
         return Effect.gen(function* () {
-            const timeout = yield* Delivery.validateNonNegativeDuration('timeout', options.timeout, Duration.seconds(30));
-            const origin = options.origin === undefined ? undefined : yield* Delivery.validateOriginDomain('origin', options.origin);
+            const { timeout, origin } = yield* Delivery.decodeOptions(Settings)(options);
             const { protocol } = endpoint;
             const loadKeys = (input: Array.NonEmptyReadonlyArray<KeyInput>) =>
                 Effect.forEach(input, (secret) => protocol.loadKey(secret)).pipe(
@@ -146,7 +153,7 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
         });
     }
 
-    deliver<B = never, ES = never, RS = never, Timeout extends Duration.Input | undefined = undefined>(
+    deliver<B = never, ES = never, RS = never, Timeout extends Duration.Duration | undefined = undefined>(
         url: string | URL,
         delivery: DeliveryInput<S['Type']>,
         overrides?: DeliverOverrides<B, ES, RS, Timeout>,
@@ -164,7 +171,7 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
                 Schedule.fromStep,
             ),
         );
-        return Effect.flatMap(Delivery.validateNonNegativeDuration('timeout', overrides?.timeout, this.#config.timeout), (timeout) =>
+        return Effect.flatMap(Delivery.decodeOptions(Overrides)(overrides ?? {}), ({ timeout = this.#config.timeout }) =>
             Sender.delivery.measure(
                 Effect.gen({ self: this }, function* () {
                     const { guard, limit, followRedirects } = this.#config;
@@ -190,45 +197,33 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
 
     preflight(
         url: string | URL,
-        options?: { readonly origin?: string | undefined; readonly rate?: number | undefined; readonly callback?: string | URL | undefined; readonly timeout?: Duration.Input | undefined; readonly destination?: Destination | undefined },
+        options?: (typeof Preflight)['Encoded'] & { readonly destination?: Destination | undefined },
     ): Effect.Effect<{ readonly allowedOrigin: string; readonly allowedRate: Option.Option<number> }, Cause.IllegalArgumentError | HttpClientError.HttpClientError | WebhookError, HttpClient.HttpClient> {
         return Effect.gen({ self: this }, function* () {
-            const origin = yield* options?.origin === undefined ? Effect.fromOption(Option.fromUndefinedOr(this.#config.origin), () => new Cause.IllegalArgumentError('CloudEvents abuse protection preflight requires origin')) : Delivery.validateOriginDomain('origin', options.origin);
-            const rate = yield* Option.fromUndefinedOr(options?.rate).pipe(
-                Option.map((requested) => Delivery.validatePositiveInteger('rate', requested)),
-                Effect.transposeOption,
-            );
-            const callback = options?.callback === undefined ? undefined : (URL.parse(options.callback)?.href ?? (yield* new Cause.IllegalArgumentError(`callback must be a valid URL, received "${options.callback}"`)));
-            const timeout = yield* Delivery.validateNonNegativeDuration('timeout', options?.timeout, this.#config.timeout);
+            const { origin = this.#config.origin, rate, callback, timeout = this.#config.timeout } = yield* Delivery.decodeOptions(Preflight)(options ?? {});
+            const requestOrigin = yield* Effect.fromOption(Option.fromUndefinedOr(origin), () => new Cause.IllegalArgumentError('origin: abuse protection preflight requires an origin'));
             const target = yield* (options?.destination ?? this.#config.destination).resolve(url);
             const blocked = (detail: string) => WebhookError.of({ _tag: 'BlockedDestination', url: target.href, detail: `abuse protection preflight ${detail}` }, 'destination');
-            const response = yield* (yield* manualRedirectClient)
-                .pipe(HttpClient.timeout(timeout), HttpClient.filterStatusOk)
-                .execute(HttpClientRequest.options(target.href, { headers: { 'webhook-request-origin': origin, 'webhook-request-rate': Option.getOrUndefined(rate)?.toString(), 'webhook-request-callback': callback } }));
+            const response = yield* (yield* manualRedirectClient).pipe(HttpClient.timeout(timeout), HttpClient.filterStatusOk).execute(HttpClientRequest.options(target.href, { headers: { 'webhook-request-origin': requestOrigin, 'webhook-request-rate': rate?.toString(), 'webhook-request-callback': callback?.href } }));
             const allowedOrigin = yield* Headers.get(response.headers, 'webhook-allowed-origin').pipe(
-                Option.map(String.trim),
-                Option.filter((allowed) => allowed === '*' || Option.contains(Delivery.parseOriginDomain(allowed), origin)),
-                Option.map((allowed) => (allowed === '*' ? allowed : origin)),
+                Option.filter((allowed) => allowed === '*' || Option.contains(Schema.decodeOption(Delivery.Origin)(allowed), requestOrigin)),
+                Option.map((allowed) => (allowed === '*' ? allowed : requestOrigin)),
                 Effect.fromOption(blocked('rejected origin')),
             );
-            const allowedRate = Option.map(Headers.get(response.headers, 'webhook-allowed-rate'), String.trim);
-            yield* Effect.when(blocked('omitted allowed rate')(), Effect.succeed(Option.isNone(allowedRate) && Option.isSome(rate)));
-            return {
-                allowedOrigin,
-                allowedRate: yield* allowedRate.pipe(
-                    Option.filter((raw) => raw !== '*'),
-                    Option.map((raw) => Effect.fromOption(Delivery.parsePositiveInteger(raw), blocked('returned invalid rate'))),
-                    Effect.transposeOption,
-                ),
-            };
+            const allowedRate = yield* Headers.get(response.headers, 'webhook-allowed-rate').pipe(
+                Option.map((raw) => Effect.fromOption(Schema.decodeOption(HttpBinding.AllowedRate)(raw), blocked('returned invalid rate'))),
+                Effect.transposeOption,
+            );
+            yield* Effect.when(blocked('omitted allowed rate')(), Effect.succeed(Option.isNone(allowedRate) && rate !== undefined));
+            return { allowedOrigin, allowedRate: Option.filter(allowedRate, Predicate.isNumber) };
         });
     }
 
-    verifyEndpoint(url: string | URL, overrides?: { readonly challenge?: string | undefined; readonly timeout?: Duration.Input | undefined; readonly destination?: Destination | undefined }) {
+    verifyEndpoint(url: string | URL, overrides?: (typeof Overrides)['Encoded'] & { readonly challenge?: string | undefined; readonly destination?: Destination | undefined }) {
         return Effect.gen({ self: this }, function* () {
             const verifyChallenge = yield* Effect.fromOption(this.#config.verifyChallenge, () => new Cause.IllegalArgumentError(`${this.endpoint.protocol.signatureHeader}: protocol does not define an endpoint verification challenge`));
             yield* Effect.when(new Cause.IllegalArgumentError('challenge must be non-empty'), Effect.succeed(overrides?.challenge === ''));
-            const timeout = yield* Delivery.validateNonNegativeDuration('timeout', overrides?.timeout, this.#config.timeout);
+            const { timeout = this.#config.timeout } = yield* Delivery.decodeOptions(Overrides)(overrides ?? {});
             const target = yield* (overrides?.destination ?? this.#config.destination).resolve(url);
             const challenge = overrides?.challenge ?? Base64.encode(yield* Effect.serviceOption(SecureRandom.SecureRandom).pipe(Effect.flatMap(Option.match({ onSome: (random) => random.randomBytes(32), onNone: () => Effect.sync(() => SecureRandom.randomBytesUnsafe(32)) }))));
             const signed = yield* this.#signRequest(yield* this.endpoint.generateId(), this.#post(target.href, new TextEncoder().encode('{}'), { 'webhook-challenge': challenge }));
@@ -240,7 +235,7 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
     broadcast<Sub extends Subscriber<KeyInput>>(
         subscribers: readonly Sub[],
         event: S['Type'],
-        options?: { readonly id?: string | undefined; readonly concurrency?: number | undefined },
+        options?: (typeof Broadcast)['Encoded'] & { readonly id?: string | undefined },
     ): Effect.Effect<
         readonly { readonly subscriberId: string; readonly outcome: Result.Result<HttpClientResponse.HttpClientResponse, ([HasSecrets<Sub>] extends [never] ? never : ELoad | Cause.IllegalArgumentError) | DeliverError<ESign, ERetry, never, EBreaker>> }[],
         Cause.IllegalArgumentError,
@@ -249,10 +244,10 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
     broadcast(
         subscribers: readonly Subscriber<KeyInput>[],
         event: S['Type'],
-        options?: { readonly id?: string | undefined; readonly concurrency?: number | undefined },
+        options?: (typeof Broadcast)['Encoded'] & { readonly id?: string | undefined },
     ): Effect.Effect<readonly { readonly subscriberId: string; readonly outcome: Result.Result<HttpClientResponse.HttpClientResponse, ELoad | Cause.IllegalArgumentError | DeliverError<ESign, ERetry, never, EBreaker>> }[], Cause.IllegalArgumentError, HttpClient.HttpClient | S['EncodingServices'] | RRetry | RLoad> {
         return Effect.gen({ self: this }, function* () {
-            const concurrency = yield* Delivery.validatePositiveInteger('concurrency', options?.concurrency ?? 8);
+            const { concurrency } = yield* Delivery.decodeOptions(Broadcast)(options ?? {});
             const eventType = this.endpoint.eventTypeOf(event);
             return yield* Effect.forEach(
                 subscribers.filter(({ eventTypes }) => eventTypes === undefined || Option.exists(eventType, (type) => eventTypes.includes(type))),

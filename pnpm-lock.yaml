@@ -1777,6 +1777,9 @@ importers:
       '@opentelemetry/semantic-conventions':
         specifier: 'catalog:'
         version: 1.45.0
+      '@rasm/cloudevents':
+        specifier: workspace:*
+        version: link:../cloudevents
       '@rasm/telemetry':
         specifier: workspace:*
         version: link:../../observability/telemetry

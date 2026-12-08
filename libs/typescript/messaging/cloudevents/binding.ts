@@ -113,7 +113,7 @@ class ProtocolBinding extends Data.Class<{
                 return Option.fromUndefinedOr(body).pipe(
                     Option.filter((bytes) => bytes.byteLength > 0),
                     Result.transposeMapOption((bytes) => CloudEvent.decodeData(bytes, datacontenttype)),
-                    Result.flatMap((data) => CloudEvent.fromAttributes({ ...attributes, datacontenttype }, data)),
+                    Result.flatMap((data) => Result.mapError(CloudEvent.fromAttributes({ ...attributes, datacontenttype }, data), CloudEventError.of({ _tag: 'Malformed' }, CloudEvent.identifier))),
                 );
             }),
         );

@@ -105,9 +105,9 @@ class CloudEvent<T = unknown> extends Schema.Class<CloudEvent, { readonly brand:
 
     static readonly of = <D>(fields: ConstructorParameters<typeof CloudEvent>[0] & { readonly data?: Option.Option<D> }): Result.Result<CloudEvent<D>, CloudEventError> => Result.try({ try: () => new CloudEvent<D>(fields), catch: CloudEventError.of({ _tag: 'Malformed' }, CloudEvent.identifier) });
 
-    static readonly fromAttributes = (record: Record.ReadonlyRecord<string, unknown>, data: Option.Option<unknown>): Result.Result<CloudEvent, CloudEventError> => {
+    static readonly fromAttributes = (record: Record.ReadonlyRecord<string, unknown>, data: Option.Option<unknown>): Result.Result<CloudEvent, Schema.SchemaError> => {
         const present = Record.filter(record, Predicate.isNotNullish);
-        return Schema.decodeUnknownResult(CloudEvent)({ ...Struct.pick(present, Struct.keys(attributes)), extensions: Struct.omit(present, Struct.keys(attributes)), data }).pipe(Result.mapError(CloudEventError.of({ _tag: 'Malformed' }, CloudEvent.identifier)));
+        return Schema.decodeUnknownResult(CloudEvent)({ ...Struct.pick(present, Struct.keys(attributes)), extensions: Struct.omit(present, Struct.keys(attributes)), data });
     };
 
     static readonly create = Effect.fnUntraced(function* <D>(fields: Omit<ConstructorParameters<typeof CloudEvent>[0], 'id'> & { readonly id?: string | undefined; readonly data?: Option.Option<D> }) {

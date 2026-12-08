@@ -1,8 +1,10 @@
 import { METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES, METRIC_MESSAGING_PROCESS_DURATION } from '@opentelemetry/semantic-conventions/incubating';
-import { Array, type Cause, DateTime, Effect, Function, type Layer, Number, Option, Order, Predicate, type Schema, type Scope, String, type Types } from 'effect';
+import { HttpBinding } from '@rasm/cloudevents/http';
+import { Array, type Cause, DateTime, Effect, Function, type Layer, Number, Option, Order, Predicate, Result, Schema, type Scope, String, type Types } from 'effect';
 import { type CryptoError, Digest } from 'effect/crypto';
 import { Headers, HttpEffect, type HttpMiddleware, HttpRouter, type HttpServerError, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { Delivery } from '#/delivery';
+import { Destination } from '#/destination';
 import type { Endpoint } from '#/endpoint';
 import { WebhookError } from '#/errors';
 
@@ -26,11 +28,7 @@ interface VerifiedDelivery<A> {
     readonly id: string;
     readonly event: A;
 }
-interface AbuseProtectionOptions {
-    readonly allowedOrigins: '*' | Array.NonEmptyReadonlyArray<string>;
-    readonly allowedRate?: '*' | number | undefined;
-    readonly requireOriginHeader?: boolean | undefined;
-}
+type AbuseProtectionOptions = (typeof AbuseProtection)['Encoded'];
 interface ReceiverOptions<A extends AbuseProtectionOptions | undefined = AbuseProtectionOptions | undefined> {
     readonly requireContentType?: boolean | undefined;
     readonly abuseProtection?: A;
@@ -40,8 +38,17 @@ interface ReceiverConfig<EResolve, RResolve> {
     readonly respondChallenge: (headers: Headers.Headers) => Effect.Effect<Option.Option<Headers.Headers>, EResolve | CryptoError.CryptoError, RResolve>;
     readonly digest: Digest.Digest['Service'];
     readonly requireContentType: boolean;
-    readonly abuseProtection: { readonly allowedOrigins: '*' | ReadonlySet<string>; readonly allowedRate: '*' | number | undefined; readonly requireOriginHeader: boolean } | undefined;
+    readonly abuseProtection: (typeof AbuseProtection)['Type'] | undefined;
 }
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const AbuseProtection = Schema.Struct({
+    allowedOrigins: Schema.Union([Schema.Literal('*'), Schema.NonEmptyArray(Delivery.Origin)]),
+    allowedRate: HttpBinding.AllowedRate.pipe(Schema.toType, Schema.optional),
+    requireOriginHeader: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+    callbacks: Schema.optional(Schema.instanceOf(Destination)),
+});
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -72,18 +79,7 @@ class Receiver<S extends Schema.Top = Schema.Top, EResolve = never, RResolve = n
     ): Effect.Effect<Receiver<Payload, ESec | ELoad, RSec | RLoad>, ESec | ELoad | Cause.IllegalArgumentError, RSec | RLoad | Digest.Digest>;
     static make<KeyInput, Key, ELoad, RLoad, Payload extends Schema.Top, ESec, RSec>({ endpoint, abuseProtection, requireContentType = true, ...options }: ReceiverOptions & { readonly endpoint: Endpoint<VerifyingProtocol<KeyInput, Key, ELoad, RLoad>, Payload> } & Secrets<KeyInput, ESec, RSec>) {
         return Effect.gen(function* () {
-            const checkedAbuseProtection = yield* Option.fromUndefinedOr(abuseProtection).pipe(
-                Option.map(
-                    Effect.fnUntraced(function* ({ allowedOrigins, allowedRate, requireOriginHeader = true }: AbuseProtectionOptions) {
-                        return {
-                            allowedOrigins: allowedOrigins === '*' ? allowedOrigins : new Set(yield* Effect.forEach(allowedOrigins, (origin) => Delivery.validateOriginDomain('abuseProtection.allowedOrigins', origin))),
-                            allowedRate: Predicate.isNumber(allowedRate) ? yield* Delivery.validatePositiveInteger('abuseProtection.allowedRate', allowedRate) : allowedRate,
-                            requireOriginHeader,
-                        };
-                    }),
-                ),
-                Effect.transposeOption,
-            );
+            const checkedAbuseProtection = yield* Option.fromUndefinedOr(abuseProtection).pipe(Option.map(Delivery.decodeOptions(AbuseProtection)), Effect.transposeOption);
             const { protocol } = endpoint;
             const load = (secret: KeyInput) => protocol.loadKey(secret);
             const resolveKeys: (headers: Headers.Headers) => Effect.Effect<Array.NonEmptyReadonlyArray<Key>, ESec | ELoad, RSec | RLoad> =
@@ -161,13 +157,18 @@ class Receiver<S extends Schema.Top = Schema.Top, EResolve = never, RResolve = n
             const { abuseProtection, respondChallenge, requireContentType } = this.#config;
             const preflight = abuseProtection !== undefined && incoming.method === 'OPTIONS';
             const origin = Headers.get(incoming.headers, 'webhook-request-origin');
-            const allowedOrigin = Option.flatMap(origin, Delivery.parseOriginDomain).pipe(
-                Option.filter((domain) => abuseProtection?.allowedOrigins === '*' || abuseProtection?.allowedOrigins.has(domain) === true),
+            const allowedOrigin = Option.flatMap(origin, Schema.decodeOption(Delivery.Origin)).pipe(
+                Option.filter((domain) => abuseProtection?.allowedOrigins === '*' || abuseProtection?.allowedOrigins.includes(domain) === true),
                 Option.map((domain) => (abuseProtection?.allowedOrigins === '*' ? '*' : domain)),
             );
             const contentType = Headers.get(incoming.headers, 'content-type');
             yield* HttpServerResponse.empty({ status: 405, headers: { allow: abuseProtection === undefined ? 'POST' : 'POST, OPTIONS' } }).pipe(Effect.fail, Effect.when(Effect.succeed(incoming.method !== 'POST' && !preflight)));
             yield* Effect.when(WebhookError.of({ _tag: 'DisallowedOrigin', origin }, 'webhook-request-origin')(), Effect.succeed(abuseProtection !== undefined && Option.isNone(allowedOrigin) && (preflight || abuseProtection.requireOriginHeader || Option.isSome(origin))));
+            yield* Headers.get(incoming.headers, 'webhook-request-callback').pipe(
+                Option.filter(() => preflight),
+                Option.map((callback) => Effect.fromResult(abuseProtection?.callbacks?.checkUrl(callback) ?? Result.fail(WebhookError.of({ _tag: 'BlockedDestination', url: callback, detail: 'abuse protection names no callback policy' }, 'webhook-request-callback')()))),
+                Effect.transposeOption,
+            );
             yield* allowedOrigin.pipe(
                 Option.filter(() => preflight),
                 Option.map((allowed) =>
@@ -180,7 +181,7 @@ class Receiver<S extends Schema.Top = Schema.Top, EResolve = never, RResolve = n
                                 'webhook-allowed-rate': Function.pipe(
                                     Array.getSomes([
                                         Headers.get(incoming.headers, 'webhook-request-rate').pipe(
-                                            Option.flatMap(Delivery.parsePositiveInteger),
+                                            Option.flatMap(Schema.decodeOption(HttpBinding.RequestRate)),
                                             Option.filter(() => abuseProtection?.allowedRate !== '*'),
                                         ),
                                         Option.liftPredicate(abuseProtection?.allowedRate, Predicate.isNumber),
