@@ -45,7 +45,7 @@ One tool call:
 3. Tool sends a request to the Swift server through `libs/typescript/macos/automation/client.ts`
 4. `libs/swift/macos/AutomationServer/AutomationRequest.swift` maps the request to the `Automation` module
 5. `Automation` reads or drives the application and replies
-6. Tool turns the reply into text and images for the agent
+6. Tool returns the reply as a typed structured result, with captures as image blocks
 
 Swift also pushes a stream the Node server keeps current: installed applications, running instances, application events, interface observations, and login session. Node reads host memory, thermal, and system load pressure directly through `@rasm/darwin/host`.
 
@@ -112,7 +112,7 @@ Key files in `libs/typescript/ai/automation-tools`:
 - `lifecycle.ts`, `view.ts`, `inspect.ts`, `act.ts`, `execute-script.ts`, `diagnostics.ts` hold one tool each
 - `target.ts` holds each handle's target and attached applications, and one watch per attached running instance
 - `notices.ts` turns application events into notices for each handle
-- `interface-index.ts` and `outline.ts` name controls (`@a12`) and print interfaces as text
+- `interface-index.ts` holds each handle's last interface read, resolves reference numbers and label paths, and searches the interface map
 - `toolkit.ts` bundles the tools and product hooks (`script`, `render`, `logs`, `source`); `view` exposes an object only with `render`
 
 ## [05]-[PRODUCTS]
