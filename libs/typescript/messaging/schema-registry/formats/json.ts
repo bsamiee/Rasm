@@ -18,7 +18,13 @@ const dialects = {
 
 const toJsonSchema = <S extends Schema.Top>(schema: S, options: JsonOptions = {}): JsonSchema.JsonSchema => {
     const dialect = dialects[options.dialect ?? 'draft-2020-12'];
-    const document = dialect.convert(Schema.toJsonSchemaDocument(schema, { ...options, includeAnnotationKey: (key) => ['confluent:tags', 'confluent:rules'].includes(key) || (options.includeAnnotationKey?.(key) ?? false) }));
+    const document = dialect.convert(
+        Schema.toJsonSchemaDocument(schema, {
+            ...options,
+            referencePolicy: (input) => (input.ast === schema.ast ? undefined : (options.referencePolicy ?? Struct.get('identifier'))(input)),
+            includeAnnotationKey: (key) => ['confluent:tags', 'confluent:rules'].includes(key) || (options.includeAnnotationKey?.(key) ?? false),
+        }),
+    );
     return { $schema: dialect.$schema, ...document.schema, ...Struct.pick(options, ['title']), ...(Record.isEmptyRecord(document.definitions) ? {} : { [dialect.definitions]: document.definitions }) };
 };
 
