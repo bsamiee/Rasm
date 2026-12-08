@@ -65,10 +65,10 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 - In-page project links and the phone select move focus to the chapter heading; typed fragments and traversals restore selection and scroll position
 - At page end where the tracking line cannot reach last sections, scrolling keeps current fragment while its section stays in view
 - `Work index` is one navigation holding the side index and the phone select, and `site/theme.css` shows one per viewport width
-- `site/chapter.ts` mounts `embla-carousel` via `Mount.makeStream`, moving it to the model's selected slide, with `kit.Toolbar` and `kit.Button`
+- `site/chapter.ts` draws compositions in `@rasm/web-ui` `Carousel` (native scroll snap settling on `scrollend`), its previous and next parts on `kit.Toolbar` and `kit.Button`
 - `site/overview.ts` lays the contact sheet out as a `listbox` grid, arrow keys moving by tile geometry through `SpatialNavigation`
 
-[STYLE]: `site/main.ts` imports `virtual:@rasm/web-ui/theme.css`, which the web-ui theme plugin serves from `theme.config.ts`, and `site/theme.css` imports `@rasm/web-ui/styles/{reset,base,form,collection}.css` (supplying `reset`) and declares layer order `tokens, base, vendor, components, editor`; lazy chunks import `editor/editor.css` and `media/pdf-sheet.css`:
+[STYLE]: `site/main.ts` imports `virtual:@rasm/web-ui/theme.css`, which the web-ui theme plugin serves from `theme.config.ts`, and `site/theme.css` imports `@rasm/web-ui/styles/{reset,base,form,collection,interaction}.css` (supplying `reset`) and declares layer order `tokens, base, vendor, components, editor`; lazy chunks import `editor/editor.css` and `media/pdf-sheet.css`:
 - Kebab-case classes and `effect/ui/kit` `data-*` state attributes style controls; third-party CSS enters via `@import ... layer(vendor)`
 - `virtual:@rasm/web-ui/theme.css` sets `color-scheme: light dark` and `oklch()` `light-dark()` tokens, and `siteAssets` reads the same `ColorScheme` for favicons and `theme-color`
 - Styles use features Chrome, Safari, and Firefox support; partial features sit in `@supports` where pages read cleanly without them
@@ -87,7 +87,7 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 - Load failures render an original file link and retry action when a repeat can succeed
 - `media/media-figure.ts` and `media/pdf-sheet.ts` pair `kit.Dialog` with `$.viewTransition()`, keeping `view-transition-name: active-media` unique
 - Expanded views display the cached thumbnail while `Viewport` or `Pdf.mount` upgrades
-- `@rasm/web-ui/interaction/viewport` (`Viewport`) owns image pan and zoom over `@use-gesture/vanilla` (`Gesture`) and keys on the focused surface
+- `@rasm/web-ui/interaction/viewport` (`Viewport`) owns image pan and zoom: its `frame` part takes `@use-gesture/vanilla` gestures and keys, its `surface` part the transform, and `Panzoom` passes step, wheel rate, and bounds
 - `@rasm/pdf/pdfjs/viewer` (`Pdf.mount`) opens each sheet's document, previews through range requests (`disableStream`, `disableAutoFetch`)
 - `Pdf.mount` mounts `PDFViewer`, `ResizeObserver`, and `@use-gesture/vanilla`, run by `Mount.makeStream` with `kit.Toolbar` controls
 - Sheet previews draw annotations without a text layer; videos carry no text track because owners burn captions in and write transcripts

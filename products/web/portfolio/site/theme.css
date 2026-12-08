@@ -2,6 +2,7 @@
 @import '@rasm/web-ui/styles/base.css';
 @import '@rasm/web-ui/styles/form.css';
 @import '@rasm/web-ui/styles/collection.css';
+@import '@rasm/web-ui/styles/interaction.css';
 
 @layer tokens, base, vendor, components, editor;
 
@@ -835,7 +836,6 @@
         grid-template-columns: minmax(0, 1fr) auto auto;
         gap: 0.5rem 0.75rem;
         align-items: center;
-        touch-action: pan-y pinch-zoom;
 
         > [role='toolbar'] {
             display: grid;
@@ -868,21 +868,6 @@
         > .carousel-viewport {
             grid-column: 1 / -1;
             min-inline-size: 0;
-            overflow: hidden;
-
-            > .carousel-track {
-                display: flex;
-                align-items: start;
-            }
-        }
-
-        fieldset {
-            flex: 0 0 100%;
-            min-inline-size: 0;
-
-            &[inert] {
-                contain: size;
-            }
         }
     }
 
