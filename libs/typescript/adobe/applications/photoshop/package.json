@@ -13,7 +13,6 @@
         "./export/png": "./export/png.ts",
         "./scripting/application": "./scripting/application.ts",
         "./scripting/declarations.node": "./scripting/declarations.node.ts",
-        "./workspace/canvas": "./workspace/canvas.ts",
         "./workspace/shortcuts.node": "./workspace/shortcuts.node.ts",
         "./workspace/toolbar": "./workspace/toolbar.ts",
         "./package.json": "./package.json"

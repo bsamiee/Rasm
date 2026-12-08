@@ -14,7 +14,7 @@ const REJECTIONS = { Cancelled: 2, Unavailable: 9 } as const;
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Identified = Schema.Struct({ id: Schema.Int });
-const Rejected = Schema.Struct({ number: Schema.Union(Record.collect(REJECTIONS, (tag, code) => Schema.Literal(code).transform(tag))) });
+const Rejected = Schema.Struct({ _tag: Schema.Union(Record.collect(REJECTIONS, (tag, code) => Schema.Literal(code).transform(tag))) }).pipe(Schema.encodeKeys({ _tag: 'number' }));
 const Refusal = Schema.Struct({ _obj: Schema.Literal('error'), message: Schema.String, result: Schema.Int });
 const Hosted = Schema.Struct({ hostName: Schema.NonEmptyString });
 const ActiveTool = Schema.Struct({ key: Schema.String, title: Schema.String, classId: Schema.String });
@@ -63,7 +63,7 @@ class Photoshop extends Context.Service<Photoshop>()('@rasm/photoshop/scripting/
         const services = yield* Effect.context<R>();
         const settled = yield* Effect.tryPromise({
             try: (signal): Promise<unknown> => core.executeAsModal((context) => Effect.runPromiseExitWith(services)(Effect.raceFirst(body(context), Photoshop.#cancelled(context)), { signal }), { commandName }),
-            catch: (cause) => Option.match(Schema.decodeUnknownOption(Rejected)(cause), { onNone: () => HostError.refused(commandName)(cause), onSome: ({ number: _tag }) => HostError.of({ _tag }, commandName)(cause) }),
+            catch: (cause) => Option.match(Schema.decodeUnknownOption(Rejected)(cause), { onNone: () => HostError.refused(commandName)(cause), onSome: (reason) => HostError.of(reason, commandName)(cause) }),
         });
         return yield* yield* Effect.orDie(Schema.decodeUnknownEffect(Schema.declare((value: unknown): value is Exit.Exit<A, E> => Exit.isExit(value)))(settled));
     });
@@ -73,7 +73,11 @@ class Photoshop extends Context.Service<Photoshop>()('@rasm/photoshop/scripting/
                 Effect.acquireUseRelease(
                     Effect.tryPromise({ try: () => hostControl.suspendHistory({ documentID: id, name: label }), catch: HostError.refused(`suspendHistory of document ${id}`) }),
                     () => inner,
-                    (suspension, exit) => (action.validateReference({ _ref: 'document', _id: id }) ? Effect.tryPromise({ try: () => hostControl.resumeHistory(suspension, Exit.isSuccess(exit)), catch: HostError.refused(`resumeHistory of document ${id}`) }) : Effect.void),
+                    (suspension, exit) =>
+                        Effect.when(
+                            Effect.tryPromise({ try: () => hostControl.resumeHistory(suspension, Exit.isSuccess(exit)), catch: HostError.refused(`resumeHistory of document ${id}`) }),
+                            Effect.sync(() => action.validateReference({ _ref: 'document', _id: id })),
+                        ),
                 ),
             body,
         );
