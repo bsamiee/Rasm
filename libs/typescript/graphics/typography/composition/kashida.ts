@@ -1,5 +1,5 @@
-import { Array, Equal, Function, Match, Number, Option, Order, Predicate, Record, Struct } from 'effect';
-import { Feature, otTagsFromScriptAndLanguage } from 'harfbuzzjs';
+import { Array, Equal, Function, Match, Number, Option, Order, Predicate, Struct } from 'effect';
+import { Feature } from 'harfbuzzjs';
 import type { JoiningGroup } from 'icu';
 import type { Justification } from '#/composition/justification';
 import { Layout } from '#/font/layout';
@@ -23,16 +23,10 @@ const SAFE_TO_INSERT = new WeakMap<ShapedText, Map<number, boolean>>();
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const extender = ({ face, font, style, script }: Pick<Justification, 'face' | 'font' | 'style' | 'script'>): Option.Option<Extender> => {
-    const stated = Array.findFirst(
-        otTagsFromScriptAndLanguage(
-            script.code,
-            Option.getOrElse(style.language, () => ''),
-        ).scriptTags,
-        (tag) => Record.get(face.extenders, tag),
-    );
+    const stated = face.font.face.extenderGlyphs(script.code, Option.getOrUndefined(style.language));
     return Joining.extender(script.code).pipe(
         Option.flatMap((codePoint) => Option.map(face.glyph(codePoint), (glyph) => ({ character: String.fromCodePoint(codePoint), glyph }))),
-        Option.filter(({ glyph }) => Option.match(stated, { onNone: Function.constTrue, onSome: (glyphs) => glyphs.includes(glyph) })),
+        Option.filter(({ glyph }) => stated.length === 0 || stated.includes(glyph)),
         Option.map(({ character, glyph }) => ({ character, advance: font.em(font.font.glyphHAdvance(glyph)) * style.size })),
         Option.filter(({ advance }) => advance > 0),
     );

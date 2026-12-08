@@ -148,8 +148,8 @@ const content = (lines: readonly Line[]) => {
             Line.Run.match({
                 Inline: Struct.pick(['ascent', 'descent']),
                 Shaped: ({ face, font, shaped }) => {
-                    const { ascender, descender } = face.metrics.at(font).extents.horizontal;
-                    return { ascent: ascender * shaped.size, descent: -descender * shaped.size };
+                    const metrics = face.metrics.at(font);
+                    return { ascent: Math.min(metrics.extents.horizontal.ascender, metrics.emBox().ascender) * shaped.size, descent: -Math.max(metrics.extents.horizontal.descender, metrics.emBox().descender) * shaped.size };
                 },
             }),
         ),

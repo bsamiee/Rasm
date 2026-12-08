@@ -13,21 +13,21 @@ const SCRIPTS = {
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Extents = Schema.Struct(Struct.Record(['ascender', 'descender', 'lineGap'], Schema.Finite));
+const Edges = Extents.mapFields(Struct.omit(['lineGap']));
 class Stroke extends Schema.Opaque<Stroke>()(Schema.Struct(Struct.Record(['position', 'thickness'], Schema.Finite))) {}
 class Metrics extends Schema.Class<Metrics, { readonly brand: unique symbol }>('Metrics')({
-    extents: Schema.Struct({ horizontal: Extents, clipping: Schema.OptionFromOptionalKey(Extents.mapFields(Struct.omit(['lineGap']))), vertical: Schema.OptionFromOptionalKey(Extents) }),
+    extents: Schema.Struct({ horizontal: Extents, ...Struct.Record(['clipping', 'typo'], Schema.OptionFromOptionalKey(Edges)), vertical: Schema.OptionFromOptionalKey(Extents) }),
     ...Struct.Record(['xHeight', 'capHeight'], Schema.OptionFromOptionalKey(Schema.Finite)),
     ...Struct.Record(['underline', 'strikeout'], Stroke),
     ...Struct.Record(['superscript', 'subscript'], Schema.OptionFromOptionalKey(Schema.Struct(Struct.Record(['size', 'offset'], Schema.Struct(Struct.Record(['x', 'y'], Schema.Finite)))))),
     bounds: Schema.Struct(Struct.Record(['minX', 'minY', 'maxX', 'maxY'], Schema.Finite)),
     italicAngle: Schema.Finite,
 }) {
-    static readonly of = ({ font, tables }: { readonly font: Font; readonly tables: Pick<Tables, 'bounds'> }) =>
-        Metrics.#read(
-            font,
-            Record.map(tables.bounds, (units) => units / font.face.upem),
-        );
-    static readonly #read = (font: Font, bounds: Metrics['bounds']) => {
+    static readonly of = ({ font, tables }: { readonly font: Font; readonly tables: Pick<Tables, 'bounds' | 'typo'> }) => {
+        const em = (units: number) => units / font.face.upem;
+        return Metrics.#read(font, { bounds: Record.map(tables.bounds, em), typo: Option.map(tables.typo, Record.map(em)) });
+    };
+    static readonly #read = (font: Font, { bounds, typo }: { readonly bounds: Metrics['bounds']; readonly typo: Metrics['extents']['typo'] }) => {
         const em = (units: number) => units / font.face.upem;
         const stated = (tag: MetricsTag) => Option.map(Option.fromUndefinedOr(font.getMetricPosition(tag)), em);
         const nonzero = (tag: MetricsTag) => Option.filter(stated(tag), (value) => value !== 0);
@@ -42,6 +42,7 @@ class Metrics extends Schema.Class<Metrics, { readonly brand: unique symbol }>('
                 horizontal,
                 clipping: Option.all({ ascender: stated(MetricsTag.HORIZONTAL_CLIPPING_ASCENT), descender: Option.map(stated(MetricsTag.HORIZONTAL_CLIPPING_DESCENT), (depth) => -depth) }),
                 vertical: Option.all({ ascender: stated(MetricsTag.VERTICAL_ASCENDER), descender: stated(MetricsTag.VERTICAL_DESCENDER), lineGap: stated(MetricsTag.VERTICAL_LINE_GAP) }),
+                typo,
             },
             xHeight: nonzero(MetricsTag.X_HEIGHT),
             capHeight: nonzero(MetricsTag.CAP_HEIGHT),
@@ -54,7 +55,14 @@ class Metrics extends Schema.Class<Metrics, { readonly brand: unique symbol }>('
     };
 
     at(font: Font) {
-        return Metrics.#read(font, this.bounds);
+        return Metrics.#read(font, { bounds: this.bounds, typo: this.extents.typo });
+    }
+    emBox() {
+        const { ascender, descender } = this.extents.typo.pipe(
+            Option.filter((typo) => typo.ascender > 0 && typo.descender <= 0),
+            Option.getOrElse(() => this.extents.horizontal),
+        );
+        return { ascender: ascender / (ascender - descender), descender: descender / (ascender - descender) };
     }
     edges() {
         return { over: Option.match(this.capHeight, { onNone: () => 'text' as const, onSome: () => 'cap' as const }), under: 'alphabetic' as const };

@@ -69,7 +69,6 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
     stat: Schema.Struct({ values: Schema.Array(Tables.AxisValue.mapFields((fields) => ({ ...Struct.omit(fields, ['nameId']), name: Schema.String }))), fallback: Schema.OptionFromOptionalKey(Schema.String) }),
     axes: Schema.Array(Schema.Struct({ tag: Schema.String, name: Schema.OptionFromOptionalKey(Schema.String), ...Struct.Record(['min', 'default', 'max', 'value'], Schema.Finite), hidden: Schema.Boolean })),
     namedInstances: Schema.Array(Schema.Struct({ ...Struct.Record(['style', 'postscriptName'], Schema.OptionFromOptionalKey(Schema.String)), variations: Schema.Record(Schema.String, Schema.Finite) })),
-    extenders: Schema.Record(Schema.String, Schema.Array(Schema.Int)),
     sfnt: unencoded(Schema.Struct({ data: Schema.Uint8Array, index: Schema.Int })),
     font: unencoded(Schema.instanceOf(Font)),
 }) {
@@ -171,7 +170,6 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
             },
             axes,
             namedInstances: member.namedInstances.map((row) => ({ style: row.names.style, postscriptName: row.names.postscriptName, variations: row.variations })),
-            extenders: tables.extenders,
             sfnt: { data: sfnt, index: member.index },
             font,
         });

@@ -34,9 +34,9 @@ const INKED = {
     none: Function.constFalse,
 } as const satisfies Record<string, (shaped: ShapedText) => boolean>;
 const PLACEMENTS = {
-    over: ({ ascender, descender }) => ascender - descender * MARK,
-    under: ({ ascender, descender }) => descender - ascender * MARK,
-} as const satisfies Record<string, (extents: Metrics['extents']['horizontal']) => number>;
+    over: (metrics) => Math.min(metrics.extents.horizontal.ascender, metrics.emBox().ascender) - metrics.emBox().descender * MARK,
+    under: (metrics) => Math.max(metrics.extents.horizontal.descender, metrics.emBox().descender) - metrics.emBox().ascender * MARK,
+} as const satisfies Record<string, (metrics: Metrics) => number>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -90,7 +90,7 @@ const Decoration = {
         const graphemes = Array.window(Caret.of(paragraph, line).positions, 2).filter(([before, after]) => before.offset < after.offset && Iterator.from(paragraph.source.slice(before.offset, after.offset)).some((character) => !UNMARKED.test(character) || SYMBOLS.has(character.normalize('NFKD'))));
         return shapedRuns(line).flatMap(({ shaped, face, font, span }) => {
             const drawn = ShapedText.of({ font }, ShapedText.Run.make({ text: mark }), CharacterStyle.make({ size: shaped.size * MARK, features: { ruby: 1 } }));
-            const shift = Point.of(-drawn.advance() / 2, PLACEMENTS[position](face.metrics.at(font).extents.horizontal) * shaped.size);
+            const shift = Point.of(-drawn.advance() / 2, PLACEMENTS[position](face.metrics.at(font)) * shaped.size);
             const centered = ShapedText.make({ ...drawn, glyphs: drawn.glyphs.map((glyph) => ({ ...glyph, xOffset: glyph.xOffset + shift.x, yOffset: glyph.yOffset + shift.y })) });
             return graphemes.filter(([before]) => span.contains(before.offset)).map(([before, after]) => ({ x: (before.x + after.x) / 2, mark: centered }));
         });
