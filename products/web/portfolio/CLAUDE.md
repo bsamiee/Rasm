@@ -97,6 +97,7 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 - Editor async operations in `editor/state.ts` run `HttpApiClient.make(Api)` inside `Command.make`, returning `Schema.TaggedUnion` outcomes
 - Draft edits are `Optic` modifications returning a new portfolio; identity against last saved or loaded snapshot marks unsaved work
 - Save failures keep edits; `SchemaValidation.lines` and `SchemaValidation.fieldErrors` report issues; `FormFocusInvalid` uses `HtmlCommand.focus`
+- Draft and recovery loads each hold one `Remote` case (`Loading`, `Loaded`, `Failed`), and `busy` names the one running save, reload, or delete
 - `workspace` holds the entries panel as one `Workspace` case (list, entry with composition, or placement with file) and `tab` holds the active panel
 - Discard and upload mutations return `Schema.TaggedUnion` outcomes so the editor refreshes recovery state directly after completion
 - Precondition failures keep local edits and offer confirmed reload (`ConfirmDialog`) or overwrite of stored revision
