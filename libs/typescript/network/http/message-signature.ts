@@ -1,4 +1,4 @@
-import { Array, Cause, DateTime, Duration, Effect, Equivalence, Exit, Function, Match, Option, Order, Predicate, Record, Redacted, Schema, Struct } from 'effect';
+import { Array, Cause, Data, DateTime, Duration, Effect, Equivalence, Exit, Function, Match, Option, Order, Predicate, Record, Redacted, Schema, Struct } from 'effect';
 import { CryptoError, Digest, KeyFormat, Mac, Signature } from 'effect/crypto';
 import { Headers, type HttpClientError, HttpClientRequest, type HttpClientResponse, type HttpServerError, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { component, componentIdentity, createSignature, isSignatureError, type MessageDescriptor, type RequestDescriptor, type SignatureError, type SignatureFields, type VerifiedSignature, verifySignature } from 'http-message-sig';
@@ -7,17 +7,19 @@ import { HttpSecurityError } from '#/errors';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type KeyMaterial = Redacted.Redacted<string> | KeyFormat.JsonWebKey | Signature.PrivateKey | Signature.PublicKey | Mac.Key;
+type KeyInput<Material> = Material | { readonly keyid?: string | undefined; readonly key: Material };
 type SignOptions = { readonly nonce?: string | undefined; readonly request?: HttpServerRequest.HttpServerRequest | undefined };
-
-interface Key {
+type Verifier = {
     readonly keyid: string | undefined;
     readonly algorithm: MessageSignature['algorithm'];
-    readonly canSign: boolean;
-    readonly sign: (data: Uint8Array) => Effect.Effect<Uint8Array, CryptoError.CryptoError | Cause.IllegalArgumentError>;
     readonly verify: (signature: Uint8Array, data: Uint8Array) => Effect.Effect<boolean, CryptoError.CryptoError>;
     readonly digest: ((body: Uint8Array) => Effect.Effect<Uint8Array>) | undefined;
-}
+};
+type Key = Data.TaggedEnum<{
+    Signing: Verifier & { readonly sign: (data: Uint8Array) => Effect.Effect<Uint8Array, CryptoError.CryptoError> };
+    Verifying: Verifier;
+}>;
+const Key = Data.taggedEnum<Key>();
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -51,18 +53,14 @@ class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: 
 }) {
     // --- [CONSTRUCTORS]
 
-    static readonly ed25519 = MessageSignature.make({ algorithm: 'ed25519' });
-    static readonly ecdsaP256 = MessageSignature.make({ algorithm: 'ecdsa-p256-sha256' });
-    static readonly ecdsaP384 = MessageSignature.make({ algorithm: 'ecdsa-p384-sha384' });
-    static readonly rsaPssSha512 = MessageSignature.make({ algorithm: 'rsa-pss-sha512' });
-    static readonly rsaPkcs1v15Sha256 = MessageSignature.make({ algorithm: 'rsa-v1_5-sha256' });
-    static readonly hmacSha256 = MessageSignature.make({ algorithm: 'hmac-sha256' });
-
     readonly #covered = Array.dedupeWith([...this.components, ...(this.contentDigest === false || this.components.map(componentIdentity).includes(componentIdentity(component('content-digest', { key: this.contentDigest }))) ? [] : ['content-digest'])], Equivalence.mapInput(Equivalence.String, componentIdentity));
 
     // --- [KEYS]
 
-    loadKey(input: KeyMaterial | { readonly keyid?: string | undefined; readonly key: KeyMaterial }): Effect.Effect<Key, CryptoError.CryptoError, Mac.Mac | Signature.Signature | Digest.Digest> {
+    loadKey(input: KeyInput<Signature.PrivateKey | Mac.Key>): Effect.Effect<Data.TaggedEnum.Value<Key, 'Signing'>, CryptoError.CryptoError, Mac.Mac | Signature.Signature | Digest.Digest>;
+    loadKey(input: KeyInput<Signature.PublicKey>): Effect.Effect<Data.TaggedEnum.Value<Key, 'Verifying'>, CryptoError.CryptoError, Mac.Mac | Signature.Signature | Digest.Digest>;
+    loadKey(input: KeyInput<Redacted.Redacted<string> | KeyFormat.JsonWebKey | Signature.PrivateKey | Signature.PublicKey | Mac.Key>): Effect.Effect<Key, CryptoError.CryptoError, Mac.Mac | Signature.Signature | Digest.Digest>;
+    loadKey(input: KeyInput<Redacted.Redacted<string> | KeyFormat.JsonWebKey | Signature.PrivateKey | Signature.PublicKey | Mac.Key>): Effect.Effect<Key, CryptoError.CryptoError, Mac.Mac | Signature.Signature | Digest.Digest> {
         const { keyid, key } = Predicate.hasProperty(input, 'key') ? input : { keyid: undefined, key: input };
         const { contentDigest } = this;
         const digest = contentDigest === false ? Effect.undefined : Effect.map(Digest.Digest, (service) => (body: Uint8Array) => service.digest(digestAlgorithms[contentDigest], body));
@@ -79,7 +77,7 @@ class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: 
                             Match.orElse((jwk) => KeyFormat.decodeSecret(KeyFormat.jwk, Mac.hmacSha256, jwk)),
                         ),
                     ]);
-                    return { keyid, algorithm, canSign: true, sign: (data: Uint8Array) => mac.sign(loaded, data), verify: (signature: Uint8Array, data: Uint8Array) => mac.verify(loaded, signature, data), digest: digests };
+                    return Key.Signing({ keyid, algorithm, sign: (data) => mac.sign(loaded, data), verify: (signature, data) => mac.verify(loaded, signature, data), digest: digests });
                 }),
             ),
             Match.orElse((algorithm) =>
@@ -98,16 +96,9 @@ class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: 
                             Match.orElse((jwk) => (jwk.d === undefined ? KeyFormat.decodePublic(KeyFormat.jwk, spec, jwk) : KeyFormat.decodePrivate(KeyFormat.jwk, spec, jwk))),
                         ),
                     ]);
-                    const isPrivate = Signature.isPrivateKey(loaded);
-                    const publicKey = isPrivate ? yield* signer.publicKeyOf(loaded) : loaded;
-                    return {
-                        keyid,
-                        algorithm,
-                        canSign: isPrivate,
-                        sign: isPrivate ? (data: Uint8Array) => signer.sign(loaded, data) : () => new Cause.IllegalArgumentError('public key: verifies alone, sign with a shared secret or private key'),
-                        verify: (signature: Uint8Array, data: Uint8Array) => signer.verify(publicKey, signature, data),
-                        digest: digests,
-                    };
+                    return yield* Signature.isPrivateKey(loaded)
+                        ? Effect.map(signer.publicKeyOf(loaded), (publicKey) => Key.Signing({ keyid, algorithm, sign: (data) => signer.sign(loaded, data), verify: (signature, data) => signer.verify(publicKey, signature, data), digest: digests }))
+                        : Effect.succeed(Key.Verifying({ keyid, algorithm, verify: (signature, data) => signer.verify(loaded, signature, data), digest: digests }));
                 }),
             ),
         );
@@ -115,10 +106,10 @@ class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: 
 
     // --- [SIGNING]
 
-    sign(keys: Array.NonEmptyReadonlyArray<Pick<Key, 'keyid' | 'algorithm' | 'sign' | 'digest'>>, message: HttpClientRequest.HttpClientRequest, options?: SignOptions): Effect.Effect<HttpClientRequest.HttpClientRequest, CryptoError.CryptoError | Cause.IllegalArgumentError>;
-    sign(keys: Array.NonEmptyReadonlyArray<Pick<Key, 'keyid' | 'algorithm' | 'sign' | 'digest'>>, message: HttpServerResponse.HttpServerResponse, options?: SignOptions): Effect.Effect<HttpServerResponse.HttpServerResponse, CryptoError.CryptoError | Cause.IllegalArgumentError>;
+    sign(keys: Array.NonEmptyReadonlyArray<Data.TaggedEnum.Value<Key, 'Signing'>>, message: HttpClientRequest.HttpClientRequest, options?: SignOptions): Effect.Effect<HttpClientRequest.HttpClientRequest, CryptoError.CryptoError | Cause.IllegalArgumentError>;
+    sign(keys: Array.NonEmptyReadonlyArray<Data.TaggedEnum.Value<Key, 'Signing'>>, message: HttpServerResponse.HttpServerResponse, options?: SignOptions): Effect.Effect<HttpServerResponse.HttpServerResponse, CryptoError.CryptoError | Cause.IllegalArgumentError>;
     sign(
-        keys: Array.NonEmptyReadonlyArray<Pick<Key, 'keyid' | 'algorithm' | 'sign' | 'digest'>>,
+        keys: Array.NonEmptyReadonlyArray<Data.TaggedEnum.Value<Key, 'Signing'>>,
         message: HttpClientRequest.HttpClientRequest | HttpServerResponse.HttpServerResponse,
         options: SignOptions = {},
     ): Effect.Effect<HttpClientRequest.HttpClientRequest | HttpServerResponse.HttpServerResponse, CryptoError.CryptoError | Cause.IllegalArgumentError> {
@@ -171,7 +162,7 @@ class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: 
     // --- [VERIFICATION]
 
     verify(
-        keys: Array.NonEmptyReadonlyArray<Pick<Key, 'keyid' | 'verify' | 'digest'>>,
+        keys: Array.NonEmptyReadonlyArray<Key>,
         message: HttpServerRequest.HttpServerRequest | HttpClientResponse.HttpClientResponse,
         tolerance: Duration.Input,
     ): Effect.Effect<Pick<VerifiedSignature, 'label' | 'components' | 'parameters'>, CryptoError.CryptoError | HttpSecurityError | HttpServerError.HttpServerError | HttpClientError.HttpClientError> {
