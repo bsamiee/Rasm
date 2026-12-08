@@ -145,7 +145,7 @@ internal static class Fourier {
         };
         Parameters Lines(SpreadBlock block) =>
             Parameters.Of(bind => new DiffractionLines {
-                Airy = (float)diffraction.Airy, Circumradius = (float)diffraction.Pupil.Circumradius, Grid = side, Block = block,
+                Airy = (float)diffraction.Airy, Circumradius = (float)diffraction.Pupil.Circumradius, Block = block,
                 Matching = bind(new TextureBinding.Texels([.. rows.Map(row => new Vector4(row.Matching / total, row.Wavelength))], rows.Count)),
             });
         return (

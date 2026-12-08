@@ -337,10 +337,20 @@ internal static class ShaderCalls {
                 value: static _ => Parameters.Empty,
                 alpha: static _ => Parameters.Empty,
                 luma: static luma => Parameters.Of(new EdgeSourceLumaParameters { Luminance = luma.Working.Luminance })).Called(Named(edge, edge.Source)),
-            bokehDepth: static depth => Parameters.Of(new BokehDepthParameters {
-                Lens = depth.Lens.Parameters, FocalLength = (float)depth.Focus.FocalLength.Meters.ToDouble(), FocusDistance = (float)depth.Focus.FocusDistance.Meters.ToDouble(),
-                FNumber = (float)depth.Focus.FNumber, Cap = (float)depth.Cap,
-            }).Called(Named(depth)),
+            bokehDepth: static depth => {
+                double focalLength = depth.Focus.FocalLength.Meters.ToDouble();
+                double focusDistance = depth.Focus.FocusDistance.Meters.ToDouble();
+                float roundedFocusDistance = (float)focusDistance;
+                Vector2 windowSize = depth.Lens.Window.Size;
+                double pixelsPerDiameter = depth.Lens.Extent.ShortSide / (2d * float.Min(windowSize.X, windowSize.Y));
+                double radiusScale = focalLength / (focusDistance - focalLength) * pixelsPerDiameter / depth.Focus.FNumber;
+                return Parameters.Of(new BokehDepthParameters {
+                    FocusDistance = roundedFocusDistance,
+                    FocusDistanceResidual = (float)(focusDistance - roundedFocusDistance),
+                    RadiusScale = (float)radiusScale,
+                    Cap = (float)depth.Cap,
+                }).Called(Named(depth));
+            },
             reciprocal: static reciprocal => Parameters.Empty.Called(Named(reciprocal)));
 
     // --- [KERNELS]
@@ -454,7 +464,9 @@ internal static class ShaderCalls {
                 HasRings = wave.Rings.IsSome.Flag, Turn = wave.Rings.Map(static ring => (float)ring.Turn.Radians).IfNone(0f),
                 Radius = wave.Rings.Map(static ring => (float)ring.Radius).IfNone(0f), Seed = wave.Seed.Parameters,
             }),
-            turbulence: static turbulence => Parameters.Of(new TurbulenceParameters { Source = turbulence.Source.Parameters(turbulence.Time), Amount = turbulence.Amount, Seed = turbulence.Seed.Parameters }),
+            turbulence: static turbulence => Parameters.Of(new TurbulenceParameters {
+                Source = turbulence.Source.Parameters(turbulence.Time).ThrowIfFail(), Amount = turbulence.Amount, Seed = turbulence.Seed.Parameters,
+            }),
             kaleidoscope: static kaleidoscope => Parameters.Of(ParameterMaps.Map(kaleidoscope)));
 
     // --- [GENERATED]
@@ -484,9 +496,9 @@ internal static class ShaderCalls {
                 frosted: static (parameters, frosted) => Parameters.Of(new SurfaceFrostedParameters { Surface = parameters, Octaves = frosted.Octaves.Parameters }),
                 tinyLens: static (parameters, _) => Parameters.Of(parameters)).Called(Named(surface, surface.Glass)),
             glyphs: static _ => None,
-            noise: static noise => Parameters.Of(new NoiseParameters { Source = noise.Source.Parameters(noise.Time), Frame = noise.Frame, Seed = noise.Seed.Parameters }).Called(Named(noise)),
+            noise: static noise => Parameters.Of(new NoiseParameters { Source = noise.Source.Parameters(noise.Time).ThrowIfFail(), Frame = noise.Frame, Seed = noise.Seed.Parameters }).Called(Named(noise)),
             stMap: static stMap => Parameters.Of(new STMapParameters { Width = (uint)stMap.Source.Width, Height = (uint)stMap.Source.Height }).Record(Mapped(Parameters.Empty, stMap.Map))
-                .Called(Named(stMap)));
+                .Called(Named(stMap)) with { WorkUnits = WorkUnitsOf(stMap.Map) });
 
     // --- [TABLES]
 

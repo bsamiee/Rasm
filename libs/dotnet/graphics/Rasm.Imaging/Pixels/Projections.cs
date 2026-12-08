@@ -99,9 +99,14 @@ public abstract partial record Projection {
         public float Distance { get; }
         public float Compression { get; }
 
-        public static Fin<Panini> Validated(PixelExtent extent, Angle field, float distance, float compression) =>
-            Fault.Unless(Opening(field, double.Tau) && distance >= 0f && float.IsFinite(distance) && float.IsFinite(compression), ImagingReason.Range, (field, distance, compression))
+        public static Fin<Panini> Validated(PixelExtent extent, Angle field, float distance, float compression) {
+            float half = (float)field.Radians / 2f;
+            (float sine, float cosine) = float.SinCos(half);
+            bool horizontal = distance + cosine > 0f && float.FusedMultiplyAdd(distance, cosine, 1f) > 0f;
+            bool vertical = compression is 0f || (cosine > 0f && float.FusedMultiplyAdd(compression * sine, sine / (1f + cosine), cosine) > 0f);
+            return Fault.Unless(half is > 0f and < float.Pi && float.IsNormal(half) && distance >= 0f && float.IsFinite(distance) && float.IsFinite(compression) && horizontal && vertical, ImagingReason.Range, (field, distance, compression))
                 .Map(_ => new Panini(extent, field, distance, compression));
+        }
     }
 
     private static bool Opening(Angle angle, double limit) => (double)angle.Radians is > 0d and var radians && radians < limit;

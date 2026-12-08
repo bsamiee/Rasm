@@ -71,6 +71,22 @@
         <Using Include="Rasm.Metal.Shaders" />
     </ItemGroup>
 
+    <ItemGroup Label="Metal">
+        <MetalSource Include="$(MetalShaderRoot)/analysis/Sorting.metal;$(MetalShaderRoot)/analysis/Statistics.metal" />
+        <MetalSource Include="$(MetalShaderRoot)/color/Composite.metal;$(MetalShaderRoot)/color/Transforms.metal" />
+        <MetalSource Include="$(MetalShaderRoot)/finish/Quantization.metal" />
+        <MetalSource Include="$(MetalShaderRoot)/optics/Filtering.metal;$(MetalShaderRoot)/optics/Warping.metal" />
+        <MetalSource Include="$(MetalShaderRoot)/procedural/Procedural.metal" />
+        <MetalSource Include="$(MetalShaderRoot)/render/Positional.metal;$(MetalShaderRoot)/render/Present.metal" />
+        <MetalHeader Include="$(MetalShaderRoot)/analysis/Sorting.h;$(MetalShaderRoot)/analysis/Statistics.h" />
+        <MetalHeader Include="$(MetalShaderRoot)/color/Aces.h;$(MetalShaderRoot)/color/Blend.h;$(MetalShaderRoot)/color/Gamuts.h;$(MetalShaderRoot)/color/Grading.h;$(MetalShaderRoot)/color/Luts.h;$(MetalShaderRoot)/color/Tone.h;$(MetalShaderRoot)/color/Transfers.h" />
+        <MetalHeader Include="$(MetalShaderRoot)/finish/Dither.h;$(MetalShaderRoot)/finish/Television.h" />
+        <MetalHeader Include="$(MetalShaderRoot)/optics/Filtering.h;$(MetalShaderRoot)/optics/Maps.h" />
+        <MetalHeader Include="$(MetalShaderRoot)/render/Positional.h;$(MetalShaderRoot)/render/Present.h" />
+        <BindingHeader Include="$(_MetalShared)/*.h" MethodClassName="MetalTypes" IncludeDirectory="$(_MetalShared)" Access="Public" />
+        <BindingHeader Include="@(MetalHeader)" MethodClassName="InternalMetalTypes" Namespace="$(RootNamespace).Shaders" IncludeDirectory="$(_MetalShared)" Using="Rasm.Metal" />
+    </ItemGroup>
+
     <ItemGroup Label="Native Library">
         <_OidnModule Include="$(_OidnLibrary);$(_OidnLibrary)_core;$(_OidnLibrary)_device_metal" />
         <NativeAsset Include="$(RepositoryRoot).artifacts/cmake/xcode/$(NativeMember)lib$(_NativeLibrary).dylib" RuntimeIdentifier="osx-arm64" NxImplicitDependency="$(_NativeLibrary)" />
@@ -81,7 +97,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Package Files">
-        <None Update="Shaders/Shared/*.h" Pack="true" PackagePath="%(Identity)" />
+        <None Include="@(BindingHeader->WithMetadataValue('MethodClassName', 'MetalTypes'))" Pack="true" PackagePath="Shaders/Shared/" />
         <None Include="$(RepositoryRoot).config/ClangSharp.targets" Pack="true" PackagePath="buildTransitive/ClangSharp.targets" />
     </ItemGroup>
 </Project>

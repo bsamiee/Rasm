@@ -1,3 +1,30 @@
+diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/core/device.cpp oidn-p/core/device.cpp
+--- oidn-251/core/device.cpp
++++ oidn-p/core/device.cpp
+@@ -160,14 +160,21 @@
+     }
+   }
+
+-  void Device::setAsyncError(Error code, const std::string& message)
++  void Device::setAsyncError(Error code, const char* message)
+   {
+     // Update the stored async error only if the previous error was thrown
+     std::lock_guard<std::mutex> lock(asyncErrorMutex);
+     if (asyncError.code == Error::None)
+     {
+       asyncError.code = code;
+-      asyncError.message = message;
++      try
++      {
++        asyncError.message = message;
++      }
++      catch (const std::bad_alloc&)
++      {
++        asyncError.message.clear();
++      }
+     }
+   }
+
 diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/core/concat_conv.cpp oidn-p/core/concat_conv.cpp
 --- oidn-251/core/concat_conv.cpp	2026-08-13 18:50:58
 +++ oidn-p/core/concat_conv.cpp	2026-12-03 20:25:55
@@ -43,6 +70,15 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/core/co
 diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/core/device.h oidn-p/core/device.h
 --- oidn-251/core/device.h	2026-08-13 18:50:58
 +++ oidn-p/core/device.h	2026-12-03 20:25:55
+@@ -56,7 +56,7 @@
+     static void setError(Device* device, Error code, const std::string& message);
+     static Error getError(Device* device, const char** outMessage);
+
+-    void setAsyncError(Error code, const std::string& message);
++    void setAsyncError(Error code, const char* message);
+     void setErrorFunction(ErrorFunction func, void* userPtr);
+
+     // Some devices (e.g. CUDA, HIP) need to change some per-thread state, which must be later restored
 @@ -101,6 +101,7 @@
      TensorLayout getTensorLayout() const { return tensorLayout; }
      TensorLayout getWeightLayout() const { return weightLayout; }
@@ -584,42 +620,75 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
      default:
        throw Exception(Error::InvalidArgument, "Metal buffer storage mode is not supported");
      }
-@@ -188,9 +183,7 @@
-       if (!tempBuffer)
-         throw Exception(Error::OutOfMemory, "failed to create temporary buffer");
+@@ -182,29 +177,21 @@
  
+     @autoreleasepool
+     {
+-      const MTLResourceOptions options = MTLResourceStorageModeShared | MTLResourceCPUCacheModeDefaultCache;
+-      id<MTLBuffer> tempBuffer = [engine->getMTLDevice() newBufferWithLength: byteSize
+-                                                                     options: options];
+-      if (!tempBuffer)
+-        throw Exception(Error::OutOfMemory, "failed to create temporary buffer");
+-
 -      id<MTLCommandBuffer> commandBuffer = engine->getMTLCommandBuffer();
 -
 -      id<MTLBlitCommandEncoder> blitEncoder = [commandBuffer blitCommandEncoder];
++      const auto tempBuffer = makeRef<MetalBuffer>(engine, byteSize, Storage::Host);
 +      id<MTLBlitCommandEncoder> blitEncoder = engine->getBlitEncoder();
        [blitEncoder copyFromBuffer: buffer
                       sourceOffset: byteOffset
-                          toBuffer: tempBuffer
-@@ -198,11 +191,11 @@
+-                         toBuffer: tempBuffer
++                         toBuffer: tempBuffer->getMTLBuffer()
+                 destinationOffset: 0
                               size: byteSize];
        [blitEncoder endEncoding];
  
 -      [commandBuffer addCompletedHandler: ^(id<MTLCommandBuffer> commandBuffer)
 +      engine->addHostFunc([=]
        {
-         memcpy(dstHostPtr, [tempBuffer contents], byteSize);
-         [tempBuffer release];
+-        memcpy(dstHostPtr, [tempBuffer contents], byteSize);
+-        [tempBuffer release];
 -      }];
+-
+-      engine->sync(sync);
++        memcpy(dstHostPtr, tempBuffer->getHostPtr(), byteSize);
 +      });
- 
-       engine->sync(sync);
++
++      getDevice()->syncAndThrow(sync);
      }
-@@ -226,9 +219,7 @@
-       if (!tempBuffer)
-         throw Exception(Error::OutOfMemory, "failed to create temporary buffer");
+   }
+
+@@ -220,15 +207,9 @@
+     @autoreleasepool
+     {
+-      const MTLResourceOptions options = MTLResourceStorageModeShared | MTLResourceCPUCacheModeDefaultCache;
+-      id<MTLBuffer> tempBuffer = [engine->getMTLDevice() newBufferWithBytes: srcHostPtr
+-                                                                     length: byteSize
+-                                                                    options: options];
+-      if (!tempBuffer)
+-        throw Exception(Error::OutOfMemory, "failed to create temporary buffer");
++      const auto tempBuffer = makeRef<MetalBuffer>(engine, byteSize, Storage::Host);
++      memcpy(tempBuffer->getHostPtr(), srcHostPtr, byteSize);
  
 -      id<MTLCommandBuffer> commandBuffer = engine->getMTLCommandBuffer();
 -
 -      id<MTLBlitCommandEncoder> blitEncoder = [commandBuffer blitCommandEncoder];
 +      id<MTLBlitCommandEncoder> blitEncoder = engine->getBlitEncoder();
-       [blitEncoder copyFromBuffer: tempBuffer
+-      [blitEncoder copyFromBuffer: tempBuffer
++      [blitEncoder copyFromBuffer: tempBuffer->getMTLBuffer()
                       sourceOffset: 0
                           toBuffer: buffer
+@@ -236,9 +217,7 @@
+                              size: byteSize];
+       [blitEncoder endEncoding];
+
+-      [tempBuffer release];
+-
+-      engine->sync(sync);
++      getDevice()->syncAndThrow(sync);
+     }
+   }
+
 diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices/metal/metal_common.h oidn-p/devices/metal/metal_common.h
 --- oidn-251/devices/metal/metal_common.h	2026-08-13 18:50:59
 +++ oidn-p/devices/metal/metal_common.h	2026-12-03 22:02:47
@@ -1097,7 +1166,16 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
 diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices/metal/metal_device.mm oidn-p/devices/metal/metal_device.mm
 --- oidn-251/devices/metal/metal_device.mm	2026-08-13 18:50:59
 +++ oidn-p/devices/metal/metal_device.mm	2026-12-03 20:26:12
-@@ -103,9 +103,9 @@
+@@ -3,7 +3,8 @@
+ // SPDX-License-Identifier: Apache-2.0
+
+ #include "metal_device.h"
+ #include "metal_engine.h"
++#include <memory>
+
+ OIDN_NAMESPACE_BEGIN
+
+@@ -103,14 +104,14 @@
        weightDataType = DataType::Float16;
        tensorLayout   = TensorLayout::hwc;
        weightLayout   = TensorLayout::oihw;
@@ -1109,22 +1187,38 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
  
        systemMemorySupported  = false;
        managedMemorySupported = false; // unsupported due to manual synchronization
+
+-      subdevices.emplace_back(new Subdevice(std::unique_ptr<Engine>(new MetalEngine(this))));
++      subdevices.push_back(std::make_unique<Subdevice>(std::make_unique<MetalEngine>(this)));
+     }
+   }
+
 diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices/metal/metal_engine.h oidn-p/devices/metal/metal_engine.h
 --- oidn-251/devices/metal/metal_engine.h	2026-08-13 18:50:59
 +++ oidn-p/devices/metal/metal_engine.h	2026-12-03 22:07:10
-@@ -6,6 +6,11 @@
+@@ -6,6 +6,12 @@
  
  #include "core/engine.h"
  #include "metal_device.h"
 +#include <condition_variable>
 +#include <functional>
++#include <memory>
 +#include <mutex>
 +#include <unordered_map>
 +#include <vector>
  
  OIDN_NAMESPACE_BEGIN
  
-@@ -33,7 +38,15 @@
+@@ -12,7 +18,7 @@
+   struct MetalPipeline : public RefCount
+   {
+   public:
+-    explicit MetalPipeline(id<MTLComputePipelineState> state) : state(state) {}
++    MetalPipeline(id<MTLLibrary> library, const std::string& kernelName);
+     ~MetalPipeline() { [state release]; }
+
+     id<MTLComputePipelineState> getMTLPipelineState() const { return state; }
+@@ -33,7 +39,15 @@
      // Metal
      id<MTLDevice> getMTLDevice() const { return device->getMTLDevice(); }
      id<MTLCommandBuffer> getMTLCommandBuffer();
@@ -1141,7 +1235,7 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
  
      // Heap
      Ref<Heap> newHeap(size_t byteSize, Storage storage) override;
-@@ -69,8 +82,7 @@
+@@ -69,8 +83,7 @@
                                    const Ref<MetalPipeline>& pipeline,
                                    const std::vector<Ref<Buffer>>& buffers)
      {
@@ -1151,7 +1245,7 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
  
        [computeEncoder setComputePipelineState: pipeline->getMTLPipelineState()];
  
-@@ -91,8 +103,6 @@
+@@ -91,8 +104,6 @@
        // FIXME: improve threadsPerThreadgroup
        [computeEncoder dispatchThreads: MTLSize(globalSize)
                  threadsPerThreadgroup: MTLSizeMake(pipeline->getSubgroupSize(), 1, 1)];
@@ -1160,7 +1254,7 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
      }
  
      // Enqueues a work-group kernel
-@@ -101,8 +111,7 @@
+@@ -101,8 +112,7 @@
                                    const Ref<MetalPipeline>& pipeline,
                                    const std::vector<Ref<Buffer>>& buffers)
      {
@@ -1170,7 +1264,7 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
  
        [computeEncoder setComputePipelineState: pipeline->getMTLPipelineState()];
  
-@@ -121,8 +130,6 @@
+@@ -121,8 +131,6 @@
  
        [computeEncoder dispatchThreadgroups: MTLSize(numGroups)
                       threadsPerThreadgroup: MTLSize(groupSize)];
@@ -1179,20 +1273,21 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
      }
  
      // Enqueues a host function
-@@ -132,9 +139,19 @@
+@@ -132,9 +140,20 @@
      void wait() override;
  
    private:
-+    void awaitCompleted(size_t count);
++    void awaitCompleted();
 +
      MetalDevice* device;
      id<MTLCommandQueue> commandQueue;
 -    MPSCommandBuffer* commandBuffer = nullptr;
 +    id<MTLCommandBuffer> commandBuffer = nil;
 +    id<MTLComputeCommandEncoder> encoder = nil;
++    id<MTLCommandBuffer> hostCommandBuffer = nil;
 +    std::unordered_map<std::string, Ref<MetalPipeline>> pipelines;
 +    std::unordered_map<Tensor*, std::pair<Ref<Tensor>, Ref<Buffer>>> layerTensors[3];
-+    std::vector<std::function<void()>> hostFuncs;
++    std::shared_ptr<std::vector<std::function<void()>>> hostFuncs;
 +    std::mutex completionMutex;
 +    std::condition_variable completion;
 +    size_t issued = 0;
@@ -1211,12 +1306,21 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
  #include "metal_conv.h"
  #include "metal_concat_conv.h"
  #include "devices/metal/metal_kernels.h" // generated
-@@ -42,24 +43,81 @@
+@@ -37,27 +38,101 @@
+     dispatch_release(libraryData);
+
+     if (!library)
++    {
++      [commandQueue release];
+       throw std::runtime_error("could not create Metal library");
++    }
+   }
  
    MetalEngine::~MetalEngine()
    {
 +    endEncoder();
-+    awaitCompleted(issued);
++    awaitCompleted();
++    [hostCommandBuffer release];
      [library release];
 -    if (commandBuffer)
 -      [commandBuffer release];
@@ -1227,32 +1331,46 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
    id<MTLCommandBuffer> MetalEngine::getMTLCommandBuffer()
    {
 -    return getMPSCommandBuffer();
-+    if (!commandBuffer)
-+      commandBuffer = [[commandQueue commandBuffer] retain];
-+    return commandBuffer;
-   }
- 
+-  }
+-
 -  MPSCommandBuffer* MetalEngine::getMPSCommandBuffer()
-+  id<MTLComputeCommandEncoder> MetalEngine::getEncoder()
-   {
--    if (!commandBuffer)
+-  {
+     if (!commandBuffer)
 -      commandBuffer = [[MPSCommandBuffer commandBufferFromCommandQueue: commandQueue] retain];
--    return commandBuffer;
++    {
++      commandBuffer = [[commandQueue commandBuffer] retain];
++      if (!commandBuffer)
++        throw Exception(Error::Unknown, "could not create Metal command buffer");
++    }
+     return commandBuffer;
++  }
++
++  id<MTLComputeCommandEncoder> MetalEngine::getEncoder()
++  {
 +    if (!encoder)
++    {
 +      encoder = [[getMTLCommandBuffer() computeCommandEncoder] retain];
++      if (!encoder)
++        throw Exception(Error::Unknown, "could not create Metal compute command encoder");
++    }
 +    return encoder;
-   }
- 
++  }
++
 +  id<MTLBlitCommandEncoder> MetalEngine::getBlitEncoder()
 +  {
 +    endEncoder();
-+    return [getMTLCommandBuffer() blitCommandEncoder];
++    auto blitEncoder = [getMTLCommandBuffer() blitCommandEncoder];
++    if (!blitEncoder)
++      throw Exception(Error::Unknown, "could not create Metal blit command encoder");
++    return blitEncoder;
 +  }
 +
 +  void MetalEngine::addHostFunc(std::function<void()>&& f)
 +  {
 +    getMTLCommandBuffer();
-+    hostFuncs.push_back(std::move(f));
++    if (!hostFuncs)
++      hostFuncs = std::make_shared<std::vector<std::function<void()>>>();
++    hostFuncs->push_back(std::move(f));
 +  }
 +
 +  void MetalEngine::endEncoder()
@@ -1295,12 +1413,10 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
 +    if (w1) [e useResource: getMTLBuffer(w1) usage: MTLResourceUsageRead];
 +    [e useResource: getMTLBuffer(b) usage: MTLResourceUsageRead];
 +    [e dispatchThreadgroups: MTLSizeMake((p.W + 15) / 16, ((p.row1 - p.row0 + 1) / 2 + 1) / 2, groupsC) threadsPerThreadgroup: MTLSizeMake(64, 1, 1)];
-+  }
-+
+   }
+
    Ref<Heap> MetalEngine::newHeap(size_t byteSize, Storage storage)
-   {
-     return makeRef<MetalHeap>(this, byteSize, storage);
-@@ -97,25 +155,17 @@
+@@ -97,25 +172,17 @@
    Ref<Tensor> MetalEngine::newTensor(const Ref<Buffer>& buffer, const TensorDesc& desc,
                                       size_t byteOffset)
    {
@@ -1329,7 +1445,7 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
    }
  
    Ref<Conv> MetalEngine::newConv(const ConvDesc& desc)
-@@ -145,7 +195,7 @@
+@@ -145,7 +212,7 @@
  
    Ref<InputProcess> MetalEngine::newInputProcess(const InputProcessDesc& desc)
    {
@@ -1338,7 +1454,7 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
    }
  
    Ref<OutputProcess> MetalEngine::newOutputProcess(const OutputProcessDesc& desc)
-@@ -160,16 +210,10 @@
+@@ -160,16 +227,15 @@
  
    void MetalEngine::submitHostFunc(std::function<void()>&& f, const Ref<CancellationToken>& ct)
    {
@@ -1351,14 +1467,53 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
 -      (*fSmartPtr)();
 -    }];
 -
-+    addHostFunc(std::move(f));
-+    const size_t previous = issued;
-     flush();
-+    awaitCompleted(previous);
+-    flush();
++    @autoreleasepool
++    {
++      addHostFunc(std::move(f));
++      auto current = [[commandBuffer retain] autorelease];
++      flush();
++      auto previous = std::exchange(hostCommandBuffer, [current retain]);
++      [previous waitUntilCompleted];
++      [previous release];
++    }
    }
  
    Ref<MetalPipeline> MetalEngine::newPipeline(const std::string& kernelName)
-@@ -193,19 +237,38 @@
+@@ -176,17 +242,21 @@
+   {
++    return makeRef<MetalPipeline>(library, kernelName);
++  }
++
++  MetalPipeline::MetalPipeline(id<MTLLibrary> library, const std::string& kernelName)
++    : state(nil)
++  {
++    const char* failure = "could not create Metal library function";
+     @autoreleasepool
+     {
+       auto function = [[library newFunctionWithName: @(kernelName.c_str())] autorelease];
+-      if (!function)
+-        throw std::runtime_error("could not create Metal library function");
+-
+-      NSError* error = nullptr;
+-      auto pipelineState = [device->getMTLDevice() newComputePipelineStateWithFunction: function
+-                                                                                 error: &error];
+-
+-      if (!pipelineState)
+-        throw std::runtime_error("could not create Metal compute pipeline state");
+-
+-      return makeRef<MetalPipeline>(pipelineState);
++      if (function)
++      {
++        state = [library.device newComputePipelineStateWithFunction: function error: nullptr];
++        if (state)
++          return;
++        failure = "could not create Metal compute pipeline state";
++      }
+     }
++    throw std::runtime_error(failure);
+   }
+@@ -193,19 +263,74 @@
  
    void MetalEngine::flush()
    {
@@ -1367,23 +1522,57 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
 +    endEncoder();
 +    if (!commandBuffer)
 +      return;
-+    auto funcs = new std::vector<std::function<void()>>(std::exchange(hostFuncs, {}));
++    const auto funcs = hostFuncs;
 +    [commandBuffer addCompletedHandler: ^(id<MTLCommandBuffer> b)
 +    {
-+      std::unique_ptr<std::vector<std::function<void()>>> owned(funcs);
-+      for (auto& f : *owned)
-+        f();
-+      if (b.status == MTLCommandBufferStatusError)
-+        device->setAsyncError(b.error.code == MTLCommandBufferErrorOutOfMemory ? Error::OutOfMemory : Error::Unknown,
-+                              b.error.localizedDescription.UTF8String);
++      @autoreleasepool
++      {
++        if (b.status == MTLCommandBufferStatusError)
++        {
++          NSError* error = b.error;
++          const auto code = [error.domain isEqualToString: MTLCommandBufferErrorDomain] && error.code == MTLCommandBufferErrorOutOfMemory
++                          ? Error::OutOfMemory : Error::Unknown;
++          const char* message = error.localizedDescription.UTF8String;
++          device->setAsyncError(code, message ? message : "");
++        }
++        else if (funcs)
++        {
++          for (auto& f : *funcs)
++          {
++            try
++            {
++              f();
++            }
++            catch (const Exception& e)
++            {
++              device->setAsyncError(e.code(), e.what());
++            }
++            catch (const std::bad_alloc&)
++            {
++              device->setAsyncError(Error::OutOfMemory, "out of memory");
++            }
++            catch (const std::exception& e)
++            {
++              device->setAsyncError(Error::Unknown, e.what());
++            }
++            catch (...)
++            {
++              device->setAsyncError(Error::Unknown, "Metal host function failed");
++            }
++          }
++        }
++        if (funcs)
++          funcs->clear();
++      }
 +      std::lock_guard<std::mutex> lock(completionMutex);
 +      ++completed;
 +      completion.notify_all();
 +    }];
-+    ++issued;
 +    [commandBuffer commit];
++    ++issued;
 +    [commandBuffer release];
 +    commandBuffer = nil;
++    hostFuncs.reset();
    }
  
    void MetalEngine::wait()
@@ -1396,15 +1585,17 @@ diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices
 -      commandBuffer = nullptr;
 -    }
 +    flush();
-+    awaitCompleted(issued);
-   }
- 
-+  void MetalEngine::awaitCompleted(size_t count)
-+  {
-+    std::unique_lock<std::mutex> lock(completionMutex);
-+    completion.wait(lock, [&] { return completed >= count; });
++    awaitCompleted();
++    [hostCommandBuffer release];
++    hostCommandBuffer = nil;
 +  }
 +
++  void MetalEngine::awaitCompleted()
++  {
++    std::unique_lock<std::mutex> lock(completionMutex);
++    completion.wait(lock, [&] { return completed == issued; });
+   }
+
  OIDN_NAMESPACE_END
 diff -ruN -x weights -x .git -x CMakeLists.txt -x rt_filter.cpp oidn-251/devices/metal/metal_kernels.metal oidn-p/devices/metal/metal_kernels.metal
 --- oidn-251/devices/metal/metal_kernels.metal	2026-08-13 18:50:59

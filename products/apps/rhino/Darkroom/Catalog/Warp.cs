@@ -79,7 +79,7 @@ internal sealed record Turbulence(
         state.Amount == Vector2.Zero ? None
             : Some(state.Resampling.Displaced(
                 input, new Displacement.Turbulence(
-                    new NoiseSource(state.Basis, state.ScaleX, state.ScaleY, 0f, 0f, state.Rate), state.Amount, (float)state.Hold.Held(state.Timing.At(context)).TotalSeconds,
+                    new NoiseSource(state.Basis, state.ScaleX, state.ScaleY, 0f, 0f, state.Rate), state.Amount, state.Hold.Held(state.Timing.At(context)).TotalSeconds,
                     NoiseStream.Turbulence.Seed(state.Seed)),
                 new Vector2(0.5f)));
 }

@@ -141,6 +141,7 @@ internal sealed record AnalogVideo(
         let table = PixelTable.Row(toSeq(taps).Map(static tap => new Vector4((float)tap, 0f, 0f, 0f)).AsSpan())
         let height = context.Extent.Height
         let side = context.Extent.ShortSide
+        from offsets in PixelExtent.Validated(1, height)
         let sync = new PixelPass.Kernel(
             new PixelKernel<VideoSync>(new VideoSync {
                 Interlace = Interlace * side,
@@ -154,7 +155,7 @@ internal sealed record AnalogVideo(
                 Lines = Lines,
                 Seed = NoiseStream.VideoSync.Seed(Seed, Shot(context)).Parameters,
             }) { Taps = taps.Length, Tables = [table] },
-            [], context.Extent)
+            [], offsets)
         select input.Through(new CoordinateMap.Composed(
             new CoordinateMap.Composed(
                 new CoordinateMap.Planar(Matrix3x2.CreateTranslation(0f, (float)(Fraction((double)RollRate * Now(context)) * height)), Sampling.Linear, (WrapMode.Periodic, WrapMode.Periodic)),

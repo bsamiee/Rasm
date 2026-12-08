@@ -44,6 +44,7 @@ internal static class Statistics {
 
     private const int MaximumCells = 1 << 24;
     private const int ExactBins = 1 << 15;
+    private const uint MinimumMpsHistogramEntries = 256;
     private const int RegionCount = 8;
 
     private static readonly int Steepest = RegionCount + LuminanceBand.Items.Count + 2;
@@ -103,9 +104,7 @@ internal static class Statistics {
                 from clustered in Cluster(target, Region(target.Extent, palette.Region), Clusters(palette.Size))
                 select clustered,
             lighting: Light,
-            patches: static (target, patches) => patches.Placement.Switch(target,
-                flat: static (held, flat) => held.Dispatch(Patches(flat), [held.Source]),
-                latLong: static (held, latLong) => Viewed(held, latLong)),
+            patches: static (target, patches) => Patches(target, patches.Placement),
             comparison: static (target, comparison) =>
                 from reference in target.Scope.Image(comparison.Reference)
                 from compared in target.Scope.Execute(new FrameDifference(target.Extent), [target.Source, reference], [target.Destination])
@@ -224,28 +223,25 @@ internal static class Statistics {
 
     private static IO<Unit> Binned(Target target, Scope.Histogram histogram) {
         IMTLDevice device = target.Scope.Encoder.Device;
-        int entries = int.Max((int)BitOperations.RoundUpToPowerOf2((uint)histogram.Bins), (int)device.GetMinimumLinearTextureAlignment(MTLPixelFormat.RGBA8Unorm) / sizeof(uint));
-        MPSImageHistogramInfo info = new() { NumberOfHistogramEntries = (nuint)entries, HistogramForAlpha = true, MinPixelValue = Vector4.Zero, MaxPixelValue = new Vector4(entries) };
         return (
             from bounded in IO.lift(Fault.Unless(histogram.Bins <= ExactBins, MetalReason.Oversize, histogram.Bins))
+            let entries = uint.Max(MinimumMpsHistogramEntries, BitOperations.RoundUpToPowerOf2((uint)histogram.Bins))
             from bins in target.Scratch
             from placed in target.Scope.Dispatch(
                 Parameters.Of(new HistogramParameters { Luminance = histogram.Working.Luminance, BinsPerStop = histogram.BinsPerStop, TopStop = histogram.TopStop }).Called(ShaderCalls.Named(histogram)),
                 bins, [target.Source])
-            from kernel in use(() => new MPSImageHistogram(device, ref info))
-            let length = kernel.GetHistogramSize(bins.PixelFormat)
-            from sized in IO.lift(Fault.Unless(length == (nuint)entries * 4 * sizeof(uint), MetalReason.Mismatch, (length, entries)))
-            from counts in use(IO.lift(() => Optional(device.CreateBuffer(length, MTLResourceOptions.StorageModePrivate)).ToFin(Fault.Of(MetalReason.Refused, length))))
-            from layout in use(() => new MTLTextureDescriptor {
-                TextureType = MTLTextureType.k2D, PixelFormat = MTLPixelFormat.RGBA8Unorm, Width = (nuint)entries, Height = 4, Usage = MTLTextureUsage.ShaderRead, StorageMode = MTLStorageMode.Private,
+            from kernel in use(() => {
+                MPSImageHistogramInfo info = new() { NumberOfHistogramEntries = entries, HistogramForAlpha = true, MinPixelValue = Vector4.Zero, MaxPixelValue = new Vector4(entries) };
+                return new MPSImageHistogram(device, ref info);
             })
-            from view in use(IO.lift(() => Optional(counts.CreateTexture(layout, 0, (nuint)entries * sizeof(uint))).ToFin(Fault.Of(MetalReason.Refused, entries))))
+            let length = kernel.GetHistogramSize(bins.PixelFormat)
+            from sized in IO.lift(Fault.Unless(length >= entries * (nuint)histogram.Planes * sizeof(uint), MetalReason.Mismatch, (length, entries)))
+            from counts in use(IO.lift(() => Optional(device.CreateBuffer(length, MTLResourceOptions.StorageModePrivate)).ToFin(Fault.Of(MetalReason.Refused, length))))
             from counted in IO.lift(() => {
                 kernel.EncodeToCommandBuffer(target.Scope.Buffer, bins.Texture, counts, 0);
                 return unit;
             })
-            from image in view.Wrap()
-            from written in target.Scope.Dispatch("histogram_counts", target.Destination, [image])
+            from written in target.Scope.Dispatch(Parameters.Of(entries).Called("histogram_counts"), target.Destination, [], inputBuffer: Some(counts))
             select written).Bracket();
     }
 
@@ -320,17 +316,25 @@ internal static class Statistics {
 
     // --- [CHARTS]
 
-    private static KernelDispatch Patches(ChartPlacement placement) {
+    private static IO<Unit> Patches(Target target, ChartPlacement placement) {
         FrameQuad quad = placement.Quad;
         ColorChart chart = placement.Chart;
         Vector2 sides = new(
             (Vector2.Distance(quad.TopLeft, quad.TopRight) + Vector2.Distance(quad.BottomLeft, quad.BottomRight)) / 2f,
             (Vector2.Distance(quad.TopLeft, quad.BottomLeft) + Vector2.Distance(quad.TopRight, quad.BottomRight)) / 2f);
-        Vector2 taps = Vector2.Max(Vector2.One, Vector2.Round(placement.Footprint * sides / new Vector2(chart.Columns, chart.Rows), MidpointRounding.ToEven));
-        return ShaderCalls.Kernel(new PixelKernel<ChartPatches>(new ChartPatches { Homography = quad.Homography, Columns = chart.Columns, TapsAcross = (int)taps.X, TapsDown = (int)taps.Y, Sides = sides }));
+        return
+            from finite in IO.lift(Fault.Unless(sides.X is > 0f and < float.PositiveInfinity && sides.Y is > 0f and < float.PositiveInfinity, ImagingReason.Range, sides))
+            let taps = Vector2.Max(Vector2.One, Vector2.Round(placement.Footprint * sides / new Vector2(chart.Columns, chart.Rows), MidpointRounding.ToEven))
+            from sized in IO.lift(Fault.Unless((double)taps.X <= int.MaxValue && (double)taps.Y <= int.MaxValue, MetalReason.Oversize, taps))
+            let parameters = new ChartPatches { Homography = quad.Homography, Columns = chart.Columns, TapsAcross = (int)taps.X, TapsDown = (int)taps.Y, Sides = sides }
+            let dispatch = ShaderCalls.Kernel(new PixelKernel<ChartPatches>(parameters) { Taps = (long)parameters.TapsAcross * parameters.TapsDown })
+            from sampled in placement.Switch((Target: target, Dispatch: dispatch),
+                flat: static (work, _) => work.Target.Dispatch(work.Dispatch, [work.Target.Source]),
+                latLong: static (work, latLong) => Viewed(work.Target, latLong, work.Dispatch))
+            select sampled;
     }
 
-    private static IO<Unit> Viewed(Target target, ChartPlacement.LatLong latLong) {
+    private static IO<Unit> Viewed(Target target, ChartPlacement.LatLong latLong, KernelDispatch dispatch) {
         Projection.Equirectangular panorama = new(target.Extent);
         return (
             from view in target.Scope.Scratch(latLong.Lens.Extent)
@@ -339,7 +343,7 @@ internal static class Statistics {
                     new PixelPass.Frame(),
                     [new WarpSample(new CoordinateMap.Reprojection(latLong.Lens, panorama, latLong.View.Rotation, Sampling.Nearest, panorama.Wrap), Vector4.One)])),
                 view, [target.Source])
-            from sampled in target.Dispatch(Patches(latLong), [view])
+            from sampled in target.Dispatch(dispatch, [view])
             select sampled).Bracket();
     }
 

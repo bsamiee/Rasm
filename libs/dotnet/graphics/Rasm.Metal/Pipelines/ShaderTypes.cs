@@ -1,5 +1,6 @@
 using System.Numerics;
 using MetalFX;
+using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Filtering;
@@ -159,8 +160,31 @@ public static class ShaderTypes {
     }
 
     extension(NoiseSource source) {
-        public NoiseSourceParameters Parameters(float time) =>
-            source.Basis.Parameters with { ScaleX = source.ScaleX, ScaleY = source.ScaleY, DriftX = source.DriftX * time, DriftY = source.DriftY * time, Evolution = source.Evolution * time };
+        public Fin<NoiseSourceParameters> Parameters(double time) {
+            NoiseSourceParameters basis = source.Basis.Parameters;
+            bool wave = source.Basis is NoiseBasis.Wave;
+            bool rings = source.Basis is NoiseBasis.Wave { Noise.Form: var form } && form == WaveForm.Rings;
+            bool bands = wave && !rings && basis.Distortion is 0f;
+            bool usesY = rings || (basis.Dimensions > 1 && !bands);
+            float scaleX = source.ScaleX;
+            float scaleY = usesY ? (float)source.ScaleY : 1f;
+            float driftX = bands ? Turns(source.DriftX, time, scaleX) : (float)(source.DriftX * time);
+            float driftY = usesY ? (float)(source.DriftY * time) : 0f;
+            float evolution = wave ? Turns(source.Evolution, time, 1d) : basis.Dimensions > 2 ? (float)(source.Evolution * time) : 0f;
+            return Fault.Unless(
+                    double.IsFinite(time) && float.IsNormal(scaleX) && float.IsNormal(scaleY)
+                    && float.IsFinite(source.DriftX) && float.IsFinite(source.DriftY) && float.IsFinite(source.Evolution)
+                    && float.IsFinite(driftX) && float.IsFinite(driftY) && float.IsFinite(evolution),
+                    ImagingReason.Range, (time, scaleX, scaleY, source.DriftX, source.DriftY, source.Evolution))
+                .Map(_ => basis with { ScaleX = scaleX, ScaleY = scaleY, DriftX = driftX, DriftY = driftY, Evolution = evolution });
+
+            static float Turns(float rate, double elapsed, double period) {
+                double travel = rate * elapsed;
+                double residual = double.FusedMultiplyAdd(rate, elapsed, -travel);
+                double wrapped = ((travel % period) + (residual % period)) % period;
+                return (float)(wrapped / period);
+            }
+        }
     }
 
     extension(NoiseBasis basis) {
@@ -186,7 +210,7 @@ public static class ShaderTypes {
                 gabor: static (parameters, gabor) => parameters with {
                     First = gabor.Noise.Frequency,
                     Second = gabor.Noise.Anisotropy,
-                    Third = (float)gabor.Noise.Orientation.Radians,
+                    Third = (float)double.Ieee754Remainder(gabor.Noise.Orientation.Radians, double.Tau),
                     Dimensions = gabor.Noise.Dimensions.Key,
                 },
                 magic: static (parameters, magic) => parameters with { Distortion = magic.Noise.Distortion, Dimensions = NoiseDimensions.Three.Key, Variant = (uint)magic.Noise.Depth },

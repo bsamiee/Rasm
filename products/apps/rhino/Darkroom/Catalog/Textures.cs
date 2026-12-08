@@ -143,13 +143,17 @@ internal sealed record NoiseTexture(
         from colors in RampTables.Of(state.Colors, context.Working)
         let glow = state.Incandescence.Map(emission => emission.Glow(context.Working))
         from table in RampTables.Table([.. colors.Samples, .. glow.ToSeq().Bind(static ramp => toSeq(ramp.Samples))], context)
-        let time = (float)state.Timing.At(context).TotalSeconds
+        let time = state.Timing.At(context).TotalSeconds
+        from noise in state.Noise.Parameters(time)
+        from warp in state.Warp is 0f ? default(NoiseSourceParameters) : (state.Noise with { Basis = state.WarpBasis }).Parameters(time)
         let vortex = state.VortexShape.IfNone(VortexField.Default)
+        let turns = vortex.Spin * time
+        let phase = (turns % 1d) + (double.FusedMultiplyAdd(vortex.Spin, time, -turns) % 1d)
         let envelope = state.Envelope.IfNone(FieldEnvelope.Default)
         select Some(state.Layer.Over(input, new PixelPass.Kernel(
             new PixelKernel<NoiseLayer>(new NoiseLayer {
-                Noise = state.Noise.Parameters(time),
-                WarpBasis = (state.Noise with { Basis = state.WarpBasis }).Parameters(time),
+                Noise = noise,
+                WarpBasis = warp,
                 Frame = state.Placement.Frame(context.Extent),
                 Seed = NoiseStream.NoiseTexture.Seed(state.Seed).Parameters,
                 Colors = (uint)colors.Samples.Length,
@@ -159,7 +163,7 @@ internal sealed record NoiseTexture(
                 Twist = (float)vortex.Twist.Radians,
                 Radius = vortex.Radius,
                 Tunnel = vortex.Tunnel,
-                Turns = vortex.Spin * time,
+                Turns = (float)(phase - double.Floor(phase)),
                 HasEnvelope = state.Envelope.IsSome.Flag,
                 Envelope = new Vector2(envelope.Width, envelope.Height),
                 HasExtinction = state.Extinction.IsSome.Flag,

@@ -2,6 +2,7 @@ if(NOT oidn IN_LIST VCPKG_MANIFEST_FEATURES)
     return()
 endif()
 
+set(interface_headers bridge.h)
 project(rasm-metal VERSION 0.1.0 DESCRIPTION "Metal, MetalFX, OIDN, and MPS native bridge through a C interface" LANGUAGES C OBJCXX)
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------

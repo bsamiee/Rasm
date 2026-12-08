@@ -18,13 +18,18 @@ public sealed class ViewportPresenter(IMTLDevice device) : IDisposable {
     private readonly PipelineCache functions = new(device);
     private readonly IScopedCache<PresentTarget, IMTLRenderPipelineState> pipelines =
         new ConcurrentLruBuilder<PresentTarget, IMTLRenderPipelineState>().WithCapacity(PipelineCapacity).AsScopedCache().WithAtomicGetOrAdd().Build();
+    private readonly bool supports32BitFloatFiltering = device.Supports32BitFloatFiltering;
 
     // --- [DRAWING]
 
     public Fin<Unit> Draw(IMTLRenderCommandEncoder encoder, PresentTarget target, IMTLTexture source, float opacity = 1f, bool flipY = false) =>
         PipelineCache.Cached(pipelines, target, () => CreatePipeline(target)).Map(held => {
             using Lifetime<IMTLRenderPipelineState> pipeline = held;
-            PresentUniforms uniforms = new() { Opacity = opacity, Flipped = flipY.Flag };
+            PresentUniforms uniforms = new() {
+                Opacity = opacity,
+                Flipped = flipY.Flag,
+                SoftwareLinear = (!supports32BitFloatFiltering && source.PixelFormat is MTLPixelFormat.R32Float or MTLPixelFormat.RG32Float or MTLPixelFormat.RGBA32Float).Flag,
+            };
             encoder.SetRenderPipelineState(pipeline.Value);
             encoder.SetFragmentTexture(source, 0);
             unsafe {

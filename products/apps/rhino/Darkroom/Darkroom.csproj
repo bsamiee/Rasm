@@ -86,6 +86,16 @@
         <ProjectReference Include="../../../../libs/dotnet/runtime/Rasm.Telemetry/Rasm.Telemetry.csproj" />
     </ItemGroup>
 
+    <ItemGroup Label="Metal">
+        <MetalHeader Include="$(MetalShaderRoot)/analysis/StudioLighting.h" />
+        <MetalHeader Include="$(MetalShaderRoot)/finish/Film.h;$(MetalShaderRoot)/finish/Glitch.h;$(MetalShaderRoot)/finish/Video.h" />
+        <MetalHeader Include="$(MetalShaderRoot)/optics/Flares.h" />
+        <MetalHeader Include="$(MetalShaderRoot)/procedural/Atmosphere.h;$(MetalShaderRoot)/procedural/Cells.h;$(MetalShaderRoot)/procedural/Particles.h;$(MetalShaderRoot)/procedural/Patterns.h;$(MetalShaderRoot)/procedural/Shapes.h;$(MetalShaderRoot)/procedural/Textures.h" />
+        <MetalHeader Include="$(MetalShaderRoot)/render/Guides.h" />
+        <MetalSource Include="@(MetalHeader->'%(RootDir)%(Directory)%(Filename).metal')" />
+        <BindingHeader Include="@(MetalHeader)" MethodClassName="MetalTypes" IncludeDirectory="$(_MetalShared)" Using="Rasm.Metal" />
+    </ItemGroup>
+
     <ItemGroup Label="Tables">
         <FetchedResource Include="$(BlenderColorManagement)/luts/AgX_Base_P3.cube" Sha256="6075ac4726cc41ca2d36de65782959d060d20cc9306202c02395796d3b3f7328" />
         <FetchedResource Include="$(BlenderColorManagement)/luts/AgX_Base_Rec2020.cube" Sha256="e0ea8fcba273798517baa5ee877197b36cb471fefab188756815af82e8424a3a" />

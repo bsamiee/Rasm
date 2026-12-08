@@ -81,7 +81,7 @@ public abstract partial record Displacement {
             Fault.Unless(count >= 1, ImagingReason.Range, count).Map(_ => new Wave(profile, count, wavelength, amplitude, amount, direction, spread, shift, rings, seed));
     }
 
-    public sealed record Turbulence(NoiseSource Source, Vector2 Amount, float Time, HashSeed Seed) : Displacement;
+    public sealed record Turbulence(NoiseSource Source, Vector2 Amount, double Time, HashSeed Seed) : Displacement;
 
     public sealed record Kaleidoscope : Displacement {
         private Kaleidoscope(int count, float rotation, float zoom) => (Count, Rotation, Zoom) = (count, rotation, zoom);

@@ -17,6 +17,7 @@ internal sealed unsafe class OidnDevice(IMTLCommandQueue queue) : IDisposable {
     private Option<(long Ticket, RasmMetalDenoiseKind Kind)> pending;
     private HashMap<long, Error> failed = [];
     private long issued;
+    private bool disposed;
 
     // --- [EXECUTION]
 
@@ -56,6 +57,8 @@ internal sealed unsafe class OidnDevice(IMTLCommandQueue queue) : IDisposable {
     }
 
     private Fin<nint> Open() {
+        if (disposed)
+            return Error.New(new ObjectDisposedException(nameof(OidnDevice)));
         if (opened.Case is nint held)
             return held;
         Fin<nint> created = Try.lift(Created).Run()
@@ -75,11 +78,15 @@ internal sealed unsafe class OidnDevice(IMTLCommandQueue queue) : IDisposable {
 
     public void Dispose() {
         lock (gate) {
-            opened.Iter(handle => {
-                Settle(handle);
-                NativeMethods.rasm_metal_denoiser_destroy((RasmMetalDenoiser*)handle);
-            });
+            disposed = true;
+            if (opened.Case is not nint handle)
+                return;
             opened = None;
+            try {
+                Settle(handle);
+            } finally {
+                NativeMethods.rasm_metal_denoiser_destroy((RasmMetalDenoiser*)handle);
+            }
         }
     }
 }

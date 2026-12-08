@@ -26,7 +26,9 @@ internal abstract partial record Work {
     public sealed record Data(ImageSource Source) : Work;
     public sealed record Cached(IMTLTexture Texture) : Work;
     public sealed record FusedChain(PixelPass Source, Seq<KernelDispatch> Steps) : Work;
-    public sealed record Kernel(KernelDispatch Dispatch, Seq<PixelPass> Textures, Seq<PixelTable> Tables, Option<PixelExtent> Extent) : Work;
+    public sealed record Kernel(KernelDispatch Dispatch, Seq<PixelPass> Textures, Seq<PixelTable> Tables, Option<PixelExtent> Extent) : Work {
+        internal Option<(PixelExtent Extent, Option<(Seq<KernelDispatch> Into, Seq<KernelDispatch> Back)> Resampling)> Coded { get; init; }
+    }
     public sealed record Filtered(PixelPass.Filtered Pass, Seq<PixelPass> Lights) : Work;
     public sealed record Measured(PixelPass Input, Measurement Measurement) : Work;
     public sealed record Convolved(PixelPass.Convolved Pass) : Work;
@@ -103,7 +105,9 @@ internal sealed class PassGraph(Func<ImageSource, UInt128> content) {
         foreach (PixelTable table in kernel.Tables)
             _ = digest.Integer(TexturePool.Digest(table));
         kernel.Extent.Iter(extent => _ = digest.Integer(extent.Width).Integer(extent.Height));
-        return edges;
+        return kernel.Coded.Bind(static coded => coded.Resampling).Match(
+            Some: steps => (steps.Into + steps.Back).Fold(Wrote(digest.Integer(steps.Into.Count).Integer(steps.Back.Count), edges), (held, step) => held + HashDispatch(digest, step)),
+            None: () => edges);
     }
 
     private Seq<UInt128> HashDispatch(XxHash128 digest, KernelDispatch dispatch) {
@@ -206,15 +210,21 @@ internal sealed class PassGraph(Func<ImageSource, UInt128> content) {
                 ? new PixelPass.Measured(
                     new PixelPass.Point(measured.Input, chromaticity.Signal.Transfer.Decode), new Measurement.Scope(chromaticity with { Signal = chromaticity.Signal with { Transfer = new Transfer.Linear() } }))
                 : measured,
-            quantized: static quantized => quantized.Scheme is QuantizationScheme.Jpeg { Encoding: not Transfer.Linear } jpeg
-                ? new PixelPass.Point(new PixelPass.Quantized(new PixelPass.Point(quantized.Input, jpeg.Encoding.Encode), jpeg with { Encoding = new Transfer.Linear() }), jpeg.Encoding.Decode)
-                : quantized,
+            quantized: static quantized => quantized.Scheme switch {
+                QuantizationScheme.Jpeg { Generations: <= 0, Coded.IsNone: true } => Resolved(quantized.Input),
+                QuantizationScheme.Jpeg { Generations: > 0, Encoding: not Transfer.Linear } jpeg =>
+                    new PixelPass.Point(new PixelPass.Quantized(new PixelPass.Point(quantized.Input, jpeg.Encoding.Encode), jpeg with { Encoding = new Transfer.Linear() }), jpeg.Encoding.Decode),
+                _ => quantized,
+            },
             sorted: static sorted => sorted.Order is SortOrder.Spans { Direction.Transposed: true } spans ? spans.Pass(sorted.Input) : sorted,
             denoised: static denoised => denoised,
             upscaled: static upscaled => upscaled,
             kernel: static kernel => kernel);
 
     private static Seq<KernelDispatch> Straight(Seq<KernelDispatch> steps) => ShaderCalls.Unpremultiply.Cons(steps).Add(ShaderCalls.Premultiply);
+
+    private static Seq<KernelDispatch> ColorSteps(ColorTransform transform, PixelPass input) =>
+        IsIdentity(transform) ? [] : Straight(transform.Steps.Bind(step => ShaderCalls.Color(step, input)));
 
     private static PixelPass.Positional Unpremultiplied(PixelPass pass) => new(pass, new PositionalOperation.Unpremultiply());
 
@@ -226,7 +236,7 @@ internal sealed class PassGraph(Func<ImageSource, UInt128> content) {
             guide: static guide => new Work.Guide(guide.Role),
             image: static image => Lowering(Resolved(image)),
             data: static data => new Work.Data(data.Source),
-            point: static point => new Work.FusedChain(point.Input, Straight(point.Transform.Steps.Bind(step => ShaderCalls.Color(step, point.Input)))),
+            point: static point => new Work.FusedChain(point.Input, ColorSteps(point.Transform, point.Input)),
             positional: static positional => new Work.FusedChain(positional.Input, [ShaderCalls.Positional(positional.Operation)]),
             filtered: static filtered => new Work.Filtered(filtered, ShaderCalls.Lights(filtered.Filter)),
             warped: static warped => new Work.Kernel(ShaderCalls.Warped(warped), [warped.Input], [], None),
@@ -247,7 +257,10 @@ internal sealed class PassGraph(Func<ImageSource, UInt128> content) {
                         Quality = jpeg.Codec.Quality, Color = jpeg.Codec.Color.Code, Generations = jpeg.Generations, HasCoded = jpeg.Coded.IsSome.Flag,
                         Width = (uint)jpeg.Coded.Map(static coded => coded.Width).IfNone(0), Height = (uint)jpeg.Coded.Map(static coded => coded.Height).IfNone(0),
                     }).Called(ShaderCalls.Named(jpeg)) with { WorkUnits = 576L * long.Max(jpeg.Generations, 1) },
-                    [owner.Input], [], None)),
+                    [owner.Input], [], None) {
+                    Coded = jpeg.Coded.Map(coded => (coded, jpeg.Generations <= 0
+                        ? Some((ColorSteps(jpeg.Encoding.Encode, owner.Input), ColorSteps(jpeg.Encoding.Decode, owner.Input))) : None)),
+                }),
             sorted: static sorted => new Work.Sorted(sorted),
             denoised: static denoised => new Work.Denoised(denoised),
             upscaled: static upscaled => new Work.Upscaled(upscaled),

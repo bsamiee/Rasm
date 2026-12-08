@@ -88,9 +88,10 @@ public sealed partial class VoronoiNoise {
 
     static partial void ValidateFactoryArguments(
         ref Fault<ImagingReason>? validationError, ref NoiseDimensions dimensions, ref Octaves octaves, ref VoronoiFeature feature, ref float exponent, ref float randomness, ref float smoothness) {
-        bool spaced = randomness is not -1f;
-        bool averaged = spaced && exponent > 0f;
-        validationError = float.IsFinite(randomness) && smoothness >= 0f && float.IsFinite(smoothness) && float.IsFinite(exponent) && feature.Map(f1: averaged, f2: averaged, distanceToEdge: spaced, nSphereRadius: true)
+        bool scaled = float.IsNormal(float.Pow(octaves.Lacunarity, float.Ceiling(octaves.Detail)));
+        bool averaged = scaled && exponent > 0f && float.IsNormal(exponent);
+        validationError = randomness is >= 0f and <= 1f && smoothness >= 0f && float.IsFinite(smoothness) && float.IsFinite(exponent)
+            && feature.Map(f1: averaged, f2: averaged, distanceToEdge: scaled, nSphereRadius: true)
                 ? null
                 : Fault.Of(ImagingReason.Degenerate, (feature, octaves, exponent, randomness, smoothness));
     }
@@ -236,7 +237,7 @@ public abstract partial record ProceduralField {
         }
     }
 
-    public sealed record Noise(NoiseSource Source, Matrix3x2 Frame, float Time, HashSeed Seed) : ProceduralField;
+    public sealed record Noise(NoiseSource Source, Matrix3x2 Frame, double Time, HashSeed Seed) : ProceduralField;
 
     public sealed record STMap(CoordinateMap Map, PixelExtent Source) : ProceduralField;
 }
