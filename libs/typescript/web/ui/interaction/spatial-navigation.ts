@@ -88,7 +88,7 @@ const Crossed = { crossing: Schema.Literals(Struct.keys(crossings)), at: Schema.
 
 const Focused = { index: Schema.Int };
 
-const Message = UiSchema.TaggedEnum({ Pressed, Crossed, Focused, Settled: { index: Schema.Int, focus: Focus }, Placed: { index: Schema.Int } });
+const Message = UiSchema.TaggedEnum({ Pressed, Crossed, Focused, Settled: { index: Schema.Int, focus: Focus }, Placed: Focused });
 
 const Events = UiSchema.TaggedEnum({ Moved: { index: Schema.Int } });
 
@@ -169,12 +169,11 @@ const Settle = Command.make('SpatialNavigationSettle', { args: Focused }, ({ ind
                     lone: Option.getOrUndefined(direct(widgets)),
                 }).pipe(
                     Match.when({ item: true, lone: Match.defined }, ({ lone }) => reach(lone).pipe(Effect.as(Component.noop))),
-                    Match.when({ item: true, count: 0 }, () => settled('item')),
-                    Match.when({ item: true }, () => settled('cell')),
-                    Match.when({ widget: true, lone: Match.defined }, () => settled('widget')),
-                    Match.when({ widget: true }, () => settled('entered')),
                     Match.when({ within: true }, () => settled('within')),
-                    Match.orElse(() => Effect.succeed(Component.noop)),
+                    Match.when({ lone: Match.defined }, () => settled('widget')),
+                    Match.when({ widget: true }, () => settled('entered')),
+                    Match.when({ count: 0 }, () => settled('item')),
+                    Match.orElse(() => settled('cell')),
                 );
             },
         }),
@@ -192,7 +191,7 @@ const SpatialNavigation = Object.assign(
             Crossed: ($, args) => $.run(Cross.make(args)),
             Focused: ($, args) => $.run(Settle.make(args)),
             Settled: ($, { index, focus }) => $.set({ focused: index, focus }).emit(...(index === $.model.focused ? [] : [Events.Moved({ index })])),
-            Placed: ($, { index }) => $.evolve({ focused: index }),
+            Placed: ($, { index }) => $.evolve({ focused: index }).run(Settle.make({ index })),
         },
         parts: (p, model) => {
             const holds = (index: number, holder: (typeof modes)[keyof typeof modes]['holder']) => (index === model.focused && modes[model.focus].holder === holder ? '0' : '-1');
