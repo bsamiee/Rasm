@@ -1,10 +1,10 @@
 import { dirname, join } from 'node:path';
 import { patch } from '@decimalturn/toml-patch';
-import { joinPathFragments, type ProjectGraphProjectNode, type Tree } from '@nx/devkit';
+import { joinPathFragments } from '@nx/devkit';
 import { versionActions } from '@rasm/nx/version-actions';
 import { run } from '@rasm/process/run';
 import { clean, eq, explain, RANGE_PATTERN, satisfies } from '@renovatebot/pep440';
-import { Array, Effect, Equal, Option, Predicate, Record, Schema, SchemaGetter, SchemaIssue, SemVer, Stream, String, UndefinedOr } from 'effect';
+import { Array, Effect, Equal, Option, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, SemVer, Stream, String, Struct, UndefinedOr } from 'effect';
 import { Toml } from 'effect/encoding';
 import { PythonError } from '#/errors';
 
@@ -72,11 +72,11 @@ const decodeManifest = (text: string, { file = MANIFEST, preserved = new Set(), 
                                     !pinned && preserved.has(collection)
                                         ? [row, specifier, `"preserveMatchingDependencyRanges" is enabled for "${collection}" and the new version "${version}" is outside the current range "${row}" in manifest "${file}". Update the range before releasing.`]
                                         : [`${head}${moved}${marker}`, moved, `${row}: excludes the released ${version} once each lower bound moves to it`];
-                                return Effect.filterOrFail(
-                                    Effect.succeed(next),
+                                return Result.liftPredicate(
+                                    next,
                                     () => satisfies(version, kept),
                                     () => new SchemaIssue.InvalidValue({ message: refusal }, row, options),
-                                );
+                                ).pipe(Effect.fromResult);
                             },
                         }),
                     );
@@ -108,30 +108,26 @@ const decodeManifest = (text: string, { file = MANIFEST, preserved = new Set(), 
     );
 };
 
-const summarize = ({ project: { name, version, dependencies = [], 'optional-dependencies': extras = {} }, 'dependency-groups': groups = {} }: Effect.Success<ReturnType<typeof decodeManifest>>) => ({
-    name: normalize(name),
-    version,
-    requirements: Record.toEntries<string, readonly unknown[]>({ dependencies, ...Record.mapKeys(extras, (extra) => `optional-dependencies.${extra}`), ...Record.mapKeys(groups, (group) => `dependency-groups.${group}`) }).flatMap(([collection, rows]) =>
-        rows.filter(Predicate.isString).map((row) => ({ collection, ...parseRequirement(row) })),
-    ),
-});
-
-const readManifest = (tree: Tree, { data }: ProjectGraphProjectNode) =>
-    versionActions.readText(tree, joinPathFragments(data.root, MANIFEST)).pipe(
-        Effect.flatMap((text) => decodeManifest(text)),
-        Effect.map(summarize),
-    );
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const PythonVersionActions: versionActions['Class'] = versionActions({
     manifests: [MANIFEST],
     options: Schema.Struct({ lock: Schema.optionalKey(Schema.NonEmptyString) }),
-    decode: ({ text }) => decodeManifest(text),
+    decode: ({ text }) =>
+        Effect.map(decodeManifest(text), (document) => ({
+            document,
+            name: normalize(document.project.name),
+            version: document.project.version,
+            requirements: Record.toEntries<string, readonly unknown[]>({
+                dependencies: document.project.dependencies ?? [],
+                ...Record.mapKeys(document.project['optional-dependencies'] ?? {}, (extra) => `optional-dependencies.${extra}`),
+                ...Record.mapKeys(document['dependency-groups'] ?? {}, (group) => `dependency-groups.${group}`),
+            }).flatMap(([collection, rows]) => rows.filter(Predicate.isString).map((row) => ({ collection, ...parseRequirement(row) }))),
+        })),
 })({
-    readVersion: ({ manifest }) => toSemver(manifest.project.version),
+    readVersion: ({ manifest }) => toSemver(manifest.version),
     readRegistry: Effect.fnUntraced(function* ({ tree, options, root, read }) {
-        const { name } = summarize((yield* read()).manifest);
+        const { name } = (yield* read()).manifest;
         const compile = ['uv', '--color', 'never', 'pip', 'compile', '--project', '.', '-', '--no-deps', '--quiet', '--format', 'pylock.toml'] as const;
         const currentVersion = yield* run(compile, { cwd: join(tree.root, UndefinedOr.map(options.lock, dirname) ?? root), stdin: Stream.encodeText(Stream.make(name)) }).pipe(
             Effect.flatMap(({ stdout }) => Effect.fromResult(Toml.parse(stdout))),
@@ -144,31 +140,32 @@ const PythonVersionActions: versionActions['Class'] = versionActions({
         );
         return { currentVersion, logText: compile.join(' ') };
     }),
-    readDependencies: Effect.fnUntraced(function* ({ actions, tree, read }, projectGraph) {
-        const { requirements } = summarize((yield* read()).manifest);
-        const names = new Set(requirements.map(({ name }) => name));
+    readDependencies: Effect.fnUntraced(function* ({ actions, read }, projectGraph) {
+        const names = new Set((yield* read()).manifest.requirements.map(Struct.get('name')));
         return yield* Effect.filter(projectGraph.dependencies[actions.projectGraphNode.name] ?? [], ({ target }) =>
             Effect.fromNullishOr(projectGraph.nodes[target]).pipe(
-                Effect.flatMap((node) => readManifest(tree, node)),
-                Effect.map(({ name }) => names.has(name)),
+                Effect.flatMap(({ data }) => read(joinPathFragments(data.root, MANIFEST))),
+                Effect.map(({ manifest }) => names.has(manifest.name)),
                 Effect.orElseSucceed(() => false),
             ),
         );
     }),
     readDependency: Effect.fnUntraced(
-        function* ({ tree, read }, projectGraph, dependencyProjectName) {
-            const dependencyNode = yield* Effect.fromNullishOr(projectGraph.nodes[dependencyProjectName]);
-            const [{ requirements }, dependency] = yield* Effect.all([Effect.map(read(), ({ manifest }) => summarize(manifest)), readManifest(tree, dependencyNode)], { concurrency: 'unbounded' });
-            const bounded = yield* Effect.fromOption(Array.findFirst(requirements, (entry) => entry.name === dependency.name && entry.bounded));
-            return { currentVersion: yield* toSemver(dependency.version), dependencyCollection: bounded.collection };
+        function* ({ read }, projectGraph, dependencyProjectName) {
+            const { data } = yield* Effect.fromNullishOr(projectGraph.nodes[dependencyProjectName]);
+            const [own, dependency] = yield* Effect.all([read(), read(joinPathFragments(data.root, MANIFEST))], { concurrency: 'unbounded' });
+            const bounded = yield* Effect.fromOption(Array.findFirst(own.manifest.requirements, (entry) => entry.name === dependency.manifest.name && entry.bounded));
+            return { currentVersion: yield* toSemver(dependency.manifest.version), dependencyCollection: bounded.collection };
         },
         Effect.catchTag(['NoSuchElementError', 'SchemaError'], () => Effect.succeed({ currentVersion: null, dependencyCollection: null })),
     ),
-    writeVersion: ({ text, manifest }, newVersion) => Effect.map(toPep440(newVersion), (version) => patch(text, { ...manifest, project: { ...manifest.project, version } })),
-    updateDependencies: ({ actions, tree, manifestsToUpdate }, { projectGraph, dependenciesToUpdate }) =>
-        Effect.forEach(Record.toEntries(dependenciesToUpdate), ([dependencyName, nextVersion]) => Effect.all([Effect.flatMap(Effect.fromNullishOr(projectGraph.nodes[dependencyName]), (node) => readManifest(tree, node)), toPep440(nextVersion)], { concurrency: 'unbounded' }), { concurrency: 'unbounded' }).pipe(
+    writeVersion: ({ text, manifest: { document } }, newVersion) => Effect.map(toPep440(newVersion), (version) => patch(text, { ...document, project: { ...document.project, version } })),
+    updateDependencies: ({ actions, tree, manifestsToUpdate, read }, { projectGraph, dependenciesToUpdate }) =>
+        Effect.forEach(Record.toEntries(dependenciesToUpdate), ([dependencyName, nextVersion]) => Effect.all([Effect.flatMap(Effect.fromNullishOr(projectGraph.nodes[dependencyName]), ({ data }) => read(joinPathFragments(data.root, MANIFEST))), toPep440(nextVersion)], { concurrency: 'unbounded' }), {
+            concurrency: 'unbounded',
+        }).pipe(
             Effect.flatMap((updates) => {
-                const floors = new Map(updates.map(([{ name }, version]) => [name, version]));
+                const floors = new Map(updates.map(([{ manifest }, version]) => [manifest.name, version]));
                 const preserved = versionActions.preservedDependencyCollections(actions.finalConfigForProject.preserveMatchingDependencyRanges);
                 return Effect.forEach(
                     manifestsToUpdate,
@@ -184,7 +181,7 @@ const PythonVersionActions: versionActions['Class'] = versionActions({
         ),
 });
 
-const afterAllProjectsVersioned = versionActions.updateLocks('uv.lock', ['uv', 'lock', '--no-locked', '--project', '.']);
+const afterAllProjectsVersioned: ReturnType<typeof versionActions.updateLocks> = versionActions.updateLocks('uv.lock', ['uv', 'lock', '--no-locked', '--project', '.']);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
