@@ -126,7 +126,7 @@ const upgradeDocker = executor(
         yield* Effect.forEach(
             parsed,
             Effect.fnUntraced(function* ({ file, pins: stated }) {
-                const held = yield* Effect.when(Effect.flatMap(fs.readFileString(join(root, file)), dockerfile(file)), Effect.succeed(!dryRun && stated.some(({ value }) => moves.has(value))));
+                const held = yield* Effect.when(fs.readFileString(join(root, file)).pipe(Effect.flatMap(dockerfile(file))), Effect.succeed(!dryRun && stated.some(({ value }) => moves.has(value))));
                 const moving = Option.match(held, { onNone: () => stated, onSome: Struct.get('pins') }).flatMap((pin) => Array.fromNullishOr(moves.get(pin.value)).map((to) => ({ ...pin, to })));
                 yield* Effect.forEach(moving, ({ line, value, to }) => Console.log(`${file}:${line} ${value} -> ${to}`), { discard: true });
                 yield* held.pipe(
