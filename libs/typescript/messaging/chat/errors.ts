@@ -1,14 +1,14 @@
 import { Array, Duration, ErrorReporter, type LogLevel, type Record, Schema, String } from 'effect';
-import { ChatError } from 'effect/chat';
+import { ChatError, ChatThread } from 'effect/chat';
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
 class ChatRuntimeError extends Schema.TaggedError<ChatRuntimeError, { readonly brand: unique symbol }>()('ChatRuntimeError', {
     reason: Schema.TaggedUnion({
         StoreFailure: {},
-        UnknownTenant: { platform: Schema.String, tenantKey: Schema.String },
+        UnknownTenant: { platform: Schema.String, tenantId: Schema.String },
         FollowUpExpired: { command: Schema.String, age: Schema.Duration, limit: Schema.Duration },
-        WindowExpired: { thread: Schema.String },
+        WindowExpired: { thread: ChatThread.ChatThread },
         MissingCapability: { platform: Schema.String, capability: ChatError.Capability },
     }),
     subject: Schema.String,
@@ -22,9 +22,9 @@ class ChatRuntimeError extends Schema.TaggedError<ChatRuntimeError, { readonly b
             .matchOrElse(
                 reason,
                 {
-                    UnknownTenant: ({ platform, tenantKey }) => [`${platform}:${tenantKey}`],
+                    UnknownTenant: ({ platform, tenantId }) => [`${platform}:${tenantId}`],
                     FollowUpExpired: ({ command, age, limit }) => [command, `${Duration.format(age)} > ${Duration.format(limit)}`],
-                    WindowExpired: ({ thread }) => [thread],
+                    WindowExpired: ({ thread }) => [ChatThread.toString(thread)],
                     MissingCapability: ({ platform, capability }) => [platform, capability],
                 },
                 Array.empty<string>,

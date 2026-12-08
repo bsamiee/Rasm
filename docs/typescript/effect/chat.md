@@ -88,7 +88,7 @@ Adapter specifics and operational traps:
 |  [01]   | `./errors`             | `ChatRuntimeError` (5 tagged reasons: store, tenant, expiry, window, capability)           |
 |  [02]   | `./ingress`            | `Ingress` (handler metrics on the `ChatHandler.handle` span, refusal as `NotAccepted`)     |
 |  [03]   | `./threads`            | `ThreadRunner` (per-thread `Semaphore(1)`, stop latch, deferred command guard)             |
-|  [04]   | `./routing`            | `TenantRouter` (`LayerMap` isolated `Chat.layer` per `(platform, tenantId)`)               |
+|  [04]   | `./routing`            | `TenantRouter` (`LayerMap` of `Chat.layer` per `TenantKey`, tenant from adapter `parts`)   |
 |  [05]   | `./bridge`             | `Bridge` (`hydratePrompt`, `streamReply`, `degradeContent`, `Bridge.Approval`)             |
 |  [06]   | `./platforms/discord`  | `Discord` (Workers Ed25519 Interactions via `Scheme.discord`, shard watchdog, state store) |
 |  [07]   | `./platforms/slack`    | `Slack` (idempotent posting, attach-failure orphan cleanup, webhook endpoints)             |
