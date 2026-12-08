@@ -1,6 +1,6 @@
 {
     "name": "tool",
-    "description": "Runtime debugging in JavaScript, TypeScript, Python, .NET, C, C++, Rust, and Swift, Ghidra analysis, host inspection, storage cleaning, Mac applications through Rasad, signed-in Chrome, the paired iPhone, Raycast, Parallels Desktop, Superhuman Mail, AWS, and Google services",
+    "description": "Runtime debugging in JavaScript, TypeScript, Python, .NET, C, C++, Rust, and Swift, Ghidra analysis, host inspection, storage cleaning, network tuning and LAN inventory, Mac applications through Rasad, signed-in Chrome, the paired iPhone, Raycast, Parallels Desktop, Superhuman Mail, AWS, and Google services",
     "author": {
         "name": "Bardia Samiee"
     },
