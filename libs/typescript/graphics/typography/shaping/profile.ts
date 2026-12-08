@@ -1,5 +1,5 @@
 import { Array, Data, Function, flow, Number, Option, Order, Record, Result, Struct } from 'effect';
-import { evaluate, splitByDeviationFromStraightLine } from 'flo-bezier3';
+import { evaluate, getBoundingHull, getBounds, splitByDeviationFromStraightLine } from 'flo-bezier3';
 import type { Font } from 'harfbuzzjs';
 import type { Face } from '#/font/face';
 import type { ShapedText } from '#/shaping/shaped-text';
@@ -29,12 +29,19 @@ class Profile extends Data.Class<{ readonly left: ReadonlyMap<number, number>; r
                     const [, traced] = Array.mapAccum(commands, start, (cursor, { values }) => {
                         const controls = Array.chunksOf(values, 2).map(([cx, cy = 0]): Point => [cx, cy]);
                         const curve = [cursor, ...controls].map(([cx, cy]) => [cx, cy]);
-                        const flat = controls.length < 2 || controls.every(([cx, cy]) => cx === cursor[0] && cy === cursor[1]);
-                        const reached = flat
-                            ? Array.match(controls, { onEmpty: () => [start], onNonEmpty: Function.identity })
-                            : splitByDeviationFromStraightLine(curve, 0.5)
-                                  .slice(1)
-                                  .map(flow(evaluate(curve), ([cx = 0, cy = 0]): Point => [cx, cy]));
+                        const reached =
+                            controls.length < 2
+                                ? Array.match(controls, { onEmpty: () => [start], onNonEmpty: Function.identity })
+                                : ((getBoundingHull(curve, false)?.length ?? 0) > 2
+                                      ? splitByDeviationFromStraightLine(curve, 0.5).slice(1)
+                                      : [
+                                            ...getBounds(curve)
+                                                .ts.flat()
+                                                .filter((t) => t > 0 && t < 1)
+                                                .toSorted(Order.Number),
+                                            1,
+                                        ]
+                                  ).map(flow(evaluate(curve), ([cx = 0, cy = 0]): Point => [cx, cy]));
                         return [Option.getOrElse(Array.last(reached), () => cursor), reached] as const;
                     });
                     return Array.dedupeAdjacentWith(traced.flat(), (left, right) => left[0] === right[0] && left[1] === right[1]);
