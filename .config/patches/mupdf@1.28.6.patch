@@ -1,0 +1,22 @@
+diff --git a/dist/mupdf.d.ts b/dist/mupdf.d.ts
+index 15405402eb85aa8857942559467f9e705bf2da57..35919f2bc61a99a85822780662b3a33b995872ca 100644
+--- a/dist/mupdf.d.ts
++++ b/dist/mupdf.d.ts
+@@ -178,7 +178,7 @@ interface PathWalker {
+ export declare class Path extends Userdata<"fz_path"> {
+     static readonly _drop: (p: Pointer<"fz_path">) => void;
+     constructor(pointer?: Pointer<"fz_path">);
+-    getBounds(strokeState: StrokeState, transform: Matrix): Rect;
++    getBounds(strokeState: StrokeState | null, transform: Matrix): Rect;
+     moveTo(x: number, y: number): void;
+     lineTo(x: number, y: number): void;
+     curveTo(x1: number, y1: number, x2: number, y2: number, x3: number, y3: number): void;
+@@ -197,7 +197,7 @@ interface TextWalker {
+ export declare class Text extends Userdata<"fz_text"> {
+     static readonly _drop: (p: Pointer<"fz_text">) => void;
+     constructor(pointer?: Pointer<"fz_text">);
+-    getBounds(strokeState: StrokeState, transform: Matrix): Rect;
++    getBounds(strokeState: StrokeState | null, transform: Matrix): Rect;
+     showGlyph(font: Font, trm: Matrix, gid: number, uni: number, wmode?: number): void;
+     showString(font: Font, trm: Matrix, str: string, wmode?: number): Matrix;
+     walk(walker: TextWalker): void;

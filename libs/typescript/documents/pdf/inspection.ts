@@ -1,19 +1,10 @@
 import { Box } from '@rasm/vector/box';
 import { Array, Data, Effect, Filter, Match, Option, Order, Predicate, Schema, String } from 'effect';
-import { type BlendMode, ColorSpace, Device, type Image, Matrix, Page, PDFAnnotation, type PDFDocument, type PDFObject, type PDFPage, Rect, type StrokeState } from 'mupdf';
+import { type BlendMode, ColorSpace, Device, type Image, Matrix, Page, PDFAnnotation, type PDFDocument, type PDFObject, type PDFPage, Rect } from 'mupdf';
 import { Document } from '#/document';
 import { PdfError } from '#/errors';
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-declare module 'mupdf' {
-    interface Path {
-        getBounds(strokeState: StrokeState | null, transform: Matrix): Rect;
-    }
-    interface Text {
-        getBounds(strokeState: StrokeState | null, transform: Matrix): Rect;
-    }
-}
 
 type Mark = Data.TaggedEnum<{
     Paint: { readonly bounds: Box; readonly space: Option.Option<typeof Space.Type>; readonly alpha: number; readonly width: Option.Option<number> };
@@ -58,7 +49,7 @@ class PageFacts extends Schema.Opaque<PageFacts>()(
     }),
 ) {}
 
-class Inventory extends Schema.Class<Inventory>('Inventory')({
+class Inventory extends Schema.Class<Inventory, { readonly brand: unique symbol }>('Inventory')({
     ...PageFacts.fields,
     fonts: Schema.Array(Schema.Struct({ resource: Schema.String, baseFont: Schema.Option(Schema.String), subtype: Schema.Option(Subtype), embedded: Schema.Boolean, subset: Schema.Boolean, toUnicode: Schema.Boolean })),
     images: Schema.Array(
@@ -69,7 +60,7 @@ class Inventory extends Schema.Class<Inventory>('Inventory')({
             components: Schema.Int,
             colorSpace: Schema.Option(Space),
             mask: Schema.Boolean,
-            resolution: Schema.Struct({ x: Schema.Number.check(Schema.isGreaterThan(0)), y: Schema.Number.check(Schema.isGreaterThan(0)) }),
+            resolution: Schema.Struct({ x: Schema.Finite.check(Schema.isGreaterThan(0)), y: Schema.Finite.check(Schema.isGreaterThan(0)) }),
         }),
     ),
     colorSpaces: Schema.Array(Space),
@@ -108,7 +99,7 @@ const names = (array: PDFObject): readonly string[] =>
 
 const box = ([minX, minY, maxX, maxY]: Rect): Box => Box.fromBounds({ minX, minY, maxX, maxY });
 
-const lineWidth = (state: StrokeState, [a, b, c, d]: Matrix): number => state.getLineWidth() * Math.sqrt(Math.abs(a * d - b * c));
+const expansion = ([a, b, c, d]: Matrix): number => Math.sqrt(Math.abs(a * d - b * c));
 
 const picture = (image: Image, [a, b, c, d]: Matrix) => ({
     width: image.getWidth(),
@@ -188,61 +179,66 @@ const inventory = Effect.fn('Inspection.inventory')(function* (document: PDFDocu
     const tiles: Rect[] = [];
     const masks: Rect[] = [];
     const region = (rect: Rect): Option.Option<Box> =>
-        Option.flatMap(Option.flatten(Array.last(clips)), (clip) =>
-            Option.match(
-                Option.liftPredicate(
-                    Option.getOrElse(Array.last(tiles), () => rect),
-                    Predicate.not(Rect.isInfinite),
-                ),
-                {
+        Array.last(clips).pipe(
+            Option.flatten,
+            Option.flatMap((clip) =>
+                Option.match(Option.liftPredicate(Array.last(tiles).pipe(Option.getOrElse(() => rect)), Predicate.not(Rect.isInfinite)), {
                     onNone: () => Option.some(clip),
                     onSome: (finite) =>
                         Option.liftPredicate(finite, Rect.isValid).pipe(
                             Option.flatMap((valid) => clip.intersect(box(valid))),
                             Option.filter((visible) => !visible.isEmpty),
                         ),
-                },
+                }),
             ),
         );
-    const record = (rect: Rect, mark: (bounds: Box) => Mark) => {
+    const placement = (ctm: Matrix): Option.Option<Box> => Option.liftPredicate(ctm, (placed) => expansion(placed) > 0).pipe(Option.flatMap((placed) => region(Rect.transform(UNIT, placed))));
+    const record = (visible: Option.Option<Box>, mark: (bounds: Box) => Mark) => {
         marks.push(
-            ...region(rect).pipe(
+            ...visible.pipe(
                 Option.filter(() => Array.isReadonlyArrayEmpty(masks)),
                 Option.map(mark),
                 Option.toArray,
             ),
         );
     };
-    const clip = (rect: Rect) => {
-        clips.push(region(rect));
-    };
     const device = yield* Document.acquire(
         () =>
             new Device({
-                fillPath: (path, _evenOdd, ctm, colorSpace, _color, alpha) => record(path.getBounds(null, ctm), (bounds) => Mark.Paint({ bounds, space: decodeSpace(colorSpace), alpha, width: Option.none() })),
-                strokePath: (path, state, ctm, colorSpace, _color, alpha) => record(path.getBounds(state, ctm), (bounds) => Mark.Paint({ bounds, space: decodeSpace(colorSpace), alpha, width: Option.some(lineWidth(state, ctm)) })),
-                fillText: (text, ctm, colorSpace, _color, alpha) => record(text.getBounds(null, ctm), (bounds) => Mark.Paint({ bounds, space: decodeSpace(colorSpace), alpha, width: Option.none() })),
-                strokeText: (text, state, ctm, colorSpace, _color, alpha) => record(text.getBounds(state, ctm), (bounds) => Mark.Paint({ bounds, space: decodeSpace(colorSpace), alpha, width: Option.some(lineWidth(state, ctm)) })),
-                fillShade: (shade, ctm, alpha) => record(Rect.transform(shade.getBounds(), ctm), (bounds) => Mark.Paint({ bounds, space: Option.none(), alpha, width: Option.none() })),
-                fillImage: (image, ctm, alpha) => record(Rect.transform(UNIT, ctm), (bounds) => Mark.Image({ bounds, alpha, image: { ...picture(image, ctm), colorSpace: decodeSpace(image.getColorSpace()), mask: false } })),
-                fillImageMask: (image, ctm, colorSpace, _color, alpha) => record(Rect.transform(UNIT, ctm), (bounds) => Mark.Image({ bounds, alpha, image: { ...picture(image, ctm), colorSpace: decodeSpace(colorSpace), mask: true } })),
-                clipPath: (path, _evenOdd, ctm) => clip(path.getBounds(null, ctm)),
-                clipStrokePath: (path, state, ctm) => clip(path.getBounds(state, ctm)),
-                clipText: (text, ctm) => clip(text.getBounds(null, ctm)),
-                clipStrokeText: (text, state, ctm) => clip(text.getBounds(state, ctm)),
-                clipImageMask: (_image, ctm) => clip(Rect.transform(UNIT, ctm)),
+                fillPath: (path, _evenOdd, ctm, colorSpace, _color, alpha) => record(region(path.getBounds(null, ctm)), (bounds) => Mark.Paint({ bounds, space: decodeSpace(colorSpace), alpha, width: Option.none() })),
+                strokePath: (path, state, ctm, colorSpace, _color, alpha) => record(region(path.getBounds(state, ctm)), (bounds) => Mark.Paint({ bounds, space: decodeSpace(colorSpace), alpha, width: Option.some(state.getLineWidth() * expansion(ctm)) })),
+                fillText: (text, ctm, colorSpace, _color, alpha) => record(region(text.getBounds(null, ctm)), (bounds) => Mark.Paint({ bounds, space: decodeSpace(colorSpace), alpha, width: Option.none() })),
+                strokeText: (text, state, ctm, colorSpace, _color, alpha) => record(region(text.getBounds(state, ctm)), (bounds) => Mark.Paint({ bounds, space: decodeSpace(colorSpace), alpha, width: Option.some(state.getLineWidth() * expansion(ctm)) })),
+                fillShade: (shade, ctm, alpha) => record(region(Rect.transform(shade.getBounds(), ctm)), (bounds) => Mark.Paint({ bounds, space: Option.none(), alpha, width: Option.none() })),
+                fillImage: (image, ctm, alpha) => record(placement(ctm), (bounds) => Mark.Image({ bounds, alpha, image: { ...picture(image, ctm), colorSpace: decodeSpace(image.getColorSpace()), mask: false } })),
+                fillImageMask: (image, ctm, colorSpace, _color, alpha) => record(placement(ctm), (bounds) => Mark.Image({ bounds, alpha, image: { ...picture(image, ctm), colorSpace: decodeSpace(colorSpace), mask: true } })),
+                clipPath: (path, _evenOdd, ctm) => {
+                    clips.push(region(path.getBounds(null, ctm)));
+                },
+                clipStrokePath: (path, state, ctm) => {
+                    clips.push(region(path.getBounds(state, ctm)));
+                },
+                clipText: (text, ctm) => {
+                    clips.push(region(text.getBounds(null, ctm)));
+                },
+                clipStrokeText: (text, state, ctm) => {
+                    clips.push(region(text.getBounds(state, ctm)));
+                },
+                clipImageMask: (_image, ctm) => {
+                    clips.push(placement(ctm));
+                },
                 popClip: () => {
                     clips.pop();
                 },
                 beginMask: (area) => {
-                    record(area, (bounds) => Mark.Mask({ bounds }));
+                    record(region(area), (bounds) => Mark.Mask({ bounds }));
                     masks.push(area);
                 },
                 endMask: () => {
                     masks.pop();
-                    clips.push(Option.flatten(Array.last(clips)));
+                    clips.push(Array.last(clips).pipe(Option.flatten));
                 },
-                beginGroup: (area, _colorSpace, _isolated, _knockout, blend, alpha) => record(area, (bounds) => Mark.Group({ bounds, blend, alpha })),
+                beginGroup: (area, _colorSpace, _isolated, _knockout, blend, alpha) => record(region(area), (bounds) => Mark.Group({ bounds, blend, alpha })),
                 beginTile: (area) => {
                     tiles.push(area);
                     return 0;
@@ -262,7 +258,7 @@ const inventory = Effect.fn('Inspection.inventory')(function* (document: PDFDocu
     });
     const resources = yield* Effect.try({
         try: () => {
-            const scopes = reach({ visited: new Set(), scopes: [] }, loaded.getObject().getInheritable('Resources')).scopes;
+            const { scopes } = reach({ visited: new Set(), scopes: [] }, loaded.getObject().getInheritable('Resources'));
             const states = scopes
                 .flatMap((scope) => members(scope.get('ExtGState')))
                 .map(([, graphics]) => ({
@@ -323,7 +319,12 @@ const inventory = Effect.fn('Inspection.inventory')(function* (document: PDFDocu
             blendModes: new Set(groups.map(({ blend }) => blend).filter((blend) => blend !== Device.BLEND_NORMAL)),
             alpha: Array.min([1, ...[...paints, ...placed, ...groups].map(({ alpha }) => alpha)], Order.Number),
         },
-        strokes: paints.flatMap(({ width, bounds }) => Option.toArray(Option.map(width, (points) => ({ width: points, bounds })))),
+        strokes: paints.flatMap(({ width, bounds }) =>
+            width.pipe(
+                Option.map((points) => ({ width: points, bounds })),
+                Option.toArray,
+            ),
+        ),
         painted: Box.unionAll([...paints, ...placed].map(({ bounds }) => bounds)),
     }).pipe(Effect.mapError(PdfError.of({ _tag: 'Malformed' }, subject)));
 }, Effect.scoped);
