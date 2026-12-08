@@ -88,12 +88,17 @@ Rasm styles `effect/ui/kit` exclusively with native CSS cascade layers, `@scope`
 |  [11]   | `./collection/reorderable`         | `Reorderable.of` headless `SortableList` with selection, block moves, and `Messages` status  |
 |  [12]   | `./collection/listbox`             | `Listbox.of(item)` APG listbox over `ListNavigation` and `Typeahead` emitting `Activated`    |
 |  [13]   | `./styles/collection.css`          | `@layer components` menu, listbox, option, and sortable rules on kit part attributes         |
-|  [14]   | `./icon`                           | `Icon` drawing a Lucide `IconNode` or an iconography `SpriteRef` as `h.svg(...)`             |
+|  [14]   | `./display/icon`                   | `Icon` drawing a Lucide `IconNode` or an iconography `SpriteSymbol` at `1em` of its text     |
 |  [15]   | `./form`                           | `Form` (`lines`, `fieldErrors`, `rule`, `firstInvalid`, `summary`)                           |
 |  [16]   | `./interaction/viewport`           | `Viewport` headless zoom about the pinch point, pan bounded by frame and content, key rows   |
 |  [17]   | `./interaction/spatial-navigation` | `SpatialNavigation` headless APG grid keys over the css-nav-1 distance of item rects         |
 |  [18]   | `./interaction/carousel`           | `Carousel` headless scroll-snap slides with a `scrollend` status and `Messages` labels       |
 |  [19]   | `./styles/interaction.css`         | `@layer components` viewport frame, carousel viewport and slide rules on part attributes     |
+|  [20]   | `./display/badge`                  | `Badge` labelling a status in a `neutral`, `accent`, `success`, `warning`, or `danger` tone  |
+|  [21]   | `./display/avatar`                 | `Avatar` over kit `Avatar`, named by `name`, falling back to locale-segmented initials       |
+|  [22]   | `./display/progress`               | `Progress` over kit `Progress`, `Progress.Meter` over kit `Meter`, one labelled bar          |
+|  [23]   | `./display/skeleton`               | `Skeleton` headless `root` part hiding a placeholder element while `loading`                 |
+|  [24]   | `./styles/display.css`             | `@layer components` icon, badge, avatar, progress, and skeleton rules on part attributes     |
 
 Theme and overlay rules:
 - `Theme` runs where the site's Vite config runs, as its engines (colorjs, HarfBuzz, ICU, motion springs) stay out of browser bundles

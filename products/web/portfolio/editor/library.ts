@@ -1,5 +1,5 @@
 import { ActionMenu } from '@rasm/web-ui/collection/action-menu';
-import { Icon } from '@rasm/web-ui/icon';
+import { Icon } from '@rasm/web-ui/display/icon';
 import type { Overlay } from '@rasm/web-ui/overlay/host';
 import { Array, ByteSize, Option, Record, Schema } from 'effect';
 import type { Command, Renderer } from 'effect/ui';
@@ -73,8 +73,8 @@ const Library = <Msg>(
                                         .children(
                                             h.div.class('library-thumb').children(
                                                 Asset.match(asset, {
-                                                    pdf: () => Icon(h, FileText, { size: 24 }),
-                                                    video: () => Icon(h, Film, { size: 24 }),
+                                                    pdf: () => Icon(h, { key: `library-${asset.id}`, props: { icon: FileText } }),
+                                                    video: () => Icon(h, { key: `library-${asset.id}`, props: { icon: Film } }),
                                                     image: (image) =>
                                                         MediaFigure(h, {
                                                             key: `lib-${image.id}`,

@@ -1,5 +1,5 @@
 import { ActionMenu } from '@rasm/web-ui/collection/action-menu';
-import { Icon } from '@rasm/web-ui/icon';
+import { Icon } from '@rasm/web-ui/display/icon';
 import { Array, Function, Option, Record, Result, Schema, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { UiSchema } from 'effect/ui';
@@ -113,7 +113,7 @@ const PlaceFile = Html.component({
                                               checkbox
                                                   .root(h.button.class('editor-checkbox'))
                                                   .children(
-                                                      checkbox.indicator(h.span.class('checkbox-box')).children(Icon(h, Check, { size: 14, className: 'lucide-check' })),
+                                                      checkbox.indicator(h.span.class('checkbox-box')).children(Icon(h, { key: `page-${number}`, props: { icon: Check } })),
                                                       h.span.class('sheet-choice-label').children(Labels.sheetLabel(placement.page, pages.length), position === -1 ? undefined : h.span(`Order ${position + 1}`)),
                                                   ),
                                       }),

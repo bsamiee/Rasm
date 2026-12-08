@@ -1,5 +1,5 @@
 import { Reorderable } from '@rasm/web-ui/collection/reorderable';
-import { Icon } from '@rasm/web-ui/icon';
+import { Icon } from '@rasm/web-ui/display/icon';
 import type { Overlay } from '@rasm/web-ui/overlay/host';
 import { Schema, String, Struct } from 'effect';
 import type { Command, Renderer } from 'effect/ui';
@@ -50,8 +50,8 @@ const List = <Msg>(
                     entries.map((item) =>
                         list.row({ element: h.div.class('sequence-row'), item }).children(
                             list.cell(h.div.class('sequence-cell')).children(
-                                list.select(h.button.class('editor-checkbox', 'sequence-checkbox'), item).children(h.span.class('checkbox-box').children(Icon(h, Check, { size: 14, className: 'lucide-check' }))),
-                                list.handle({ element: h.button.class('sequence-handle'), item }).children(Icon(h, GripVertical, { size: 16, className: 'lucide-grip-vertical' })),
+                                list.select(h.button.class('editor-checkbox', 'sequence-checkbox'), item).children(h.span.class('checkbox-box').children(Icon(h, { key: `entry-select-${item.id}`, props: { icon: Check } }))),
+                                list.handle({ element: h.button.class('sequence-handle'), item }).children(Icon(h, { key: `entry-handle-${item.id}`, props: { icon: GripVertical } })),
                                 h.div.class('entry-row').children(
                                     Button(h, { onPress: onSelect(item.id) })
                                         .class('entry-open')

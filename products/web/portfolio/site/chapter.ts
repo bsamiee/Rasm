@@ -1,4 +1,4 @@
-import { Icon } from '@rasm/web-ui/icon';
+import { Icon } from '@rasm/web-ui/display/icon';
 import { Carousel } from '@rasm/web-ui/interaction/carousel';
 import { Array, Option, Predicate, Record, Schema, String } from 'effect';
 import { Component, Mount, UiSchema } from 'effect/ui';
@@ -120,15 +120,15 @@ const Chapter = Html.component({
                                                                       element: toolbar.button({ element: h.button.class('overview-trigger').key('overview'), value: 'overview' }),
                                                                       props: { open: model.overview === 'open', popupId: overviewId },
                                                                       onPress: ChapterMessage.OpenedOverview(),
-                                                                  }).children(Icon(h, Grid2x2, { size: 16, strokeWidth: 1.5 }), 'Overview'),
+                                                                  }).children(Icon(h, { key: 'overview', props: { icon: Grid2x2 } }), 'Overview'),
                                                                   Button(h, {
                                                                       element: carousel.previous(toolbar.button({ element: h.button.class('button', 'button-ghost').key('prev'), value: 'prev' })),
                                                                       props: { disabled: carousel.first, focusableWhenDisabled: true },
-                                                                  }).children(Icon(h, ArrowLeft, { size: 20, strokeWidth: 1.5 })),
+                                                                  }).children(Icon(h, { key: 'previous', props: { icon: ArrowLeft } })),
                                                                   Button(h, {
                                                                       element: carousel.next(toolbar.button({ element: h.button.class('button', 'button-ghost').key('next'), value: 'next' })),
                                                                       props: { disabled: carousel.last, focusableWhenDisabled: true },
-                                                                  }).children(Icon(h, ArrowRight, { size: 20, strokeWidth: 1.5 })),
+                                                                  }).children(Icon(h, { key: 'next', props: { icon: ArrowRight } })),
                                                               ),
                                                   }),
                                                   model.overview === 'idle'

@@ -1,4 +1,4 @@
-import { Icon } from '@rasm/web-ui/icon';
+import { Icon } from '@rasm/web-ui/display/icon';
 import { SpatialNavigation } from '@rasm/web-ui/interaction/spatial-navigation';
 import { Option, Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
@@ -60,7 +60,7 @@ const Overview = Html.component({
                             dialog.backdrop(h.div.class('modal-backdrop', 'overview-backdrop')),
                             dialog.viewport(h.div.class('modal-viewport')).children(
                                 dialog.popup(h.div.class('overview')).children(
-                                    h.header(h.div(dialog.title(h.h2.class('eyebrow')).children('Contact sheet'), h.p(props.title)), dialog.close(h.button.class('icon-button').attr('aria-label', 'Close overview')).children(Icon(h, X, { size: 20, strokeWidth: 1.5 }))),
+                                    h.header(h.div(dialog.title(h.h2.class('eyebrow')).children('Contact sheet'), h.p(props.title)), dialog.close(h.button.class('icon-button').attr('aria-label', 'Close overview')).children(Icon(h, { key: 'close', props: { icon: X } }))),
                                     SpatialNavigation(h, {
                                         key: 'overview-navigation',
                                         props: { focused: props.selected },

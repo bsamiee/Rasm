@@ -1,6 +1,6 @@
 import '#/editor/editor.css';
+import { Icon } from '@rasm/web-ui/display/icon';
 import { ErrorSummary } from '@rasm/web-ui/form/error-summary';
-import { Icon } from '@rasm/web-ui/icon';
 import { Overlay } from '@rasm/web-ui/overlay/host';
 import { Array, Effect, Match, Optic, Option, Predicate, Record, Schema, Stream, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
@@ -448,7 +448,7 @@ const Panel = Html.component({
                                             Failed: () => dialog.description(h.p).children('Draft failed to load'),
                                             Loaded: () => undefined,
                                         }),
-                                        dialog.close(h.button.class('icon-button').attrs({ 'aria-label': 'Close portfolio editor', disabled: working ? '' : undefined })).children(Icon(h, X, { size: 20 })),
+                                        dialog.close(h.button.class('icon-button').attrs({ 'aria-label': 'Close portfolio editor', disabled: working ? '' : undefined })).children(Icon(h, { key: 'close', props: { icon: X } })),
                                     ),
                                     EditorState.DraftLoad.match(model.document, {
                                         Loading: () => undefined,
@@ -570,7 +570,7 @@ const Panel = Html.component({
                                                                                             .children(`Add to ${Labels.entryTitle(entry)}`),
                                                                                         Button(h, { onPress: EditorMessage.OpenedEntry({ entry: entry.id, composition: null }) })
                                                                                             .class('button', 'button-ghost')
-                                                                                            .children(Icon(h, ArrowLeft, { size: 16 }), 'Back to entry'),
+                                                                                            .children(Icon(h, { key: 'back', props: { icon: ArrowLeft } }), 'Back to entry'),
                                                                                     ),
                                                                                     PlaceFile(h, {
                                                                                         key: `place-${entry.id}-${place.asset ?? 'none'}`,

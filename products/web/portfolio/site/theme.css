@@ -3,6 +3,7 @@
 @import '@rasm/web-ui/styles/form.css';
 @import '@rasm/web-ui/styles/collection.css';
 @import '@rasm/web-ui/styles/interaction.css';
+@import '@rasm/web-ui/styles/display.css';
 
 @layer tokens, base, vendor, components, editor;
 
@@ -91,6 +92,7 @@
     }
 
     .lucide {
+        stroke-width: 1.5;
         stroke-linecap: butt;
         stroke-linejoin: miter;
     }
@@ -238,6 +240,7 @@
         place-items: center;
         min-inline-size: 2.75rem;
         min-block-size: 2.75rem;
+        font-size: 1.25rem;
         color: inherit;
         background: transparent;
 
@@ -639,6 +642,7 @@
         }
 
         svg {
+            font-size: 2.75rem;
             color: var(--color-control-border);
         }
 
@@ -851,6 +855,7 @@
             > .button {
                 inline-size: 2.75rem;
                 padding: 0;
+                font-size: 1.25rem;
 
                 &[aria-disabled='true'],
                 &:disabled {

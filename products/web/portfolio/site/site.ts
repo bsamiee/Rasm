@@ -1,5 +1,5 @@
 import { Session } from '@rasm/web-hosting/auth/session';
-import { Icon } from '@rasm/web-ui/icon';
+import { Icon } from '@rasm/web-ui/display/icon';
 import { Match, Option, Schema } from 'effect';
 import { Command, Component, Head, Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand, HtmlHead, HtmlSubscription } from 'effect/ui/html';
@@ -129,7 +129,7 @@ const Site = Html.component({
                             h.a
                                 .class('site-name')
                                 .attr('href', SiteNavigation.topHref)
-                                .children(portfolio.name ?? 'Portfolio', Icon(h, Plus, { size: 36, strokeWidth: 2, attrs: { 'vector-effect': 'non-scaling-stroke' } })),
+                                .children(portfolio.name ?? 'Portfolio', Icon(h, { key: 'mark', props: { icon: Plus } })),
                             Match.value(session).pipe(
                                 Match.when('allowed', () => [
                                     DialogTrigger(h, {
@@ -205,12 +205,12 @@ const Site = Html.component({
                                                 ? h.a
                                                       .class('plain-link')
                                                       .attr('href', SiteNavigation.workAnchor.href)
-                                                      .children('View work', Icon(h, ArrowDown, { size: 12, strokeWidth: 1.5 }))
+                                                      .children('View work', Icon(h, { key: 'work', props: { icon: ArrowDown } }))
                                                 : undefined,
                                         ),
                                     ),
                                     portfolio.hero === undefined
-                                        ? h.div.class('hero-placeholder').children(h.span.class('eyebrow').children('Hero placement'), Icon(h, Plus, { size: 44, strokeWidth: 1, attrs: { 'vector-effect': 'non-scaling-stroke' } }))
+                                        ? h.div.class('hero-placeholder').children(h.span.class('eyebrow').children('Hero placement'), Icon(h, { key: 'hero', props: { icon: Plus } }))
                                         : h.div.class('hero-media').children(
                                               MediaFigure(h, {
                                                   key: `hero-${portfolio.hero.asset.id}`,
@@ -244,7 +244,7 @@ const Site = Html.component({
                                 h.a
                                     .class('plain-link')
                                     .attr('href', SiteNavigation.topHref)
-                                    .children('Back to top', Icon(h, ArrowUp, { size: 20, strokeWidth: 1.5 })),
+                                    .children('Back to top', Icon(h, { key: 'top', props: { icon: ArrowUp } })),
                             ),
                         ),
                     ),

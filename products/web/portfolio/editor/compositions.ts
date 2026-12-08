@@ -1,6 +1,6 @@
 import { ActionMenu } from '@rasm/web-ui/collection/action-menu';
 import { Reorderable } from '@rasm/web-ui/collection/reorderable';
-import { Icon } from '@rasm/web-ui/icon';
+import { Icon } from '@rasm/web-ui/display/icon';
 import type { Overlay } from '@rasm/web-ui/overlay/host';
 import { Array, Option, Schema, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
@@ -78,8 +78,8 @@ const Compositions = <Msg>(
                             entry.compositions.map((candidate) =>
                                 list.row({ element: h.div.class('sequence-row'), item: candidate }).children(
                                     list.cell(h.div.class('sequence-cell')).children(
-                                        list.select(h.button.class('editor-checkbox', 'sequence-checkbox'), candidate).children(h.span.class('checkbox-box').children(Icon(h, Check, { size: 14, className: 'lucide-check' }))),
-                                        list.handle({ element: h.button.class('sequence-handle'), item: candidate }).children(Icon(h, GripVertical, { size: 16, className: 'lucide-grip-vertical' })),
+                                        list.select(h.button.class('editor-checkbox', 'sequence-checkbox'), candidate).children(h.span.class('checkbox-box').children(Icon(h, { key: `composition-select-${candidate.id}`, props: { icon: Check } }))),
+                                        list.handle({ element: h.button.class('sequence-handle'), item: candidate }).children(Icon(h, { key: `composition-handle-${candidate.id}`, props: { icon: GripVertical } })),
                                         Button(h, { onPress: onSelect(candidate.id) })
                                             .class('sequence-item')
                                             .attr('aria-pressed', `${Option.exists(item, ({ id }) => id === candidate.id)}`)

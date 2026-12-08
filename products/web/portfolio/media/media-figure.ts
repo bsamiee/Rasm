@@ -1,4 +1,4 @@
-import { Icon } from '@rasm/web-ui/icon';
+import { Icon } from '@rasm/web-ui/display/icon';
 import { Match, Schema } from 'effect';
 import { Component, Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand, HtmlMount } from 'effect/ui/html';
@@ -69,14 +69,14 @@ const LazyPanzoom = Component.lazy('Panzoom', () =>
                                             .children(
                                                 Button(h, { element: viewport.zoomOut(tb.button({ element: h.button.key('zoom-out'), value: 'zoom-out' })) })
                                                     .attr('aria-label', 'Zoom out')
-                                                    .children(Icon(h, Minus, { size: 16 })),
+                                                    .children(Icon(h, { key: 'zoom-out', props: { icon: Minus } })),
                                                 Button(h, { element: viewport.reset(tb.button({ element: h.button.key('fit'), value: 'fit' })) }).children('Fit'),
                                                 Button(h, { element: viewport.zoomIn(tb.button({ element: h.button.key('zoom-in'), value: 'zoom-in' })) })
                                                     .attr('aria-label', 'Zoom in')
-                                                    .children(Icon(h, Plus, { size: 16 })),
+                                                    .children(Icon(h, { key: 'zoom-in', props: { icon: Plus } })),
                                             ),
                                 }),
-                                h.a.attrs({ href: h.props.href, rel: 'noreferrer', target: '_blank' }).children('Original', Icon(h, ArrowUpRight, { size: 16 })),
+                                h.a.attrs({ href: h.props.href, rel: 'noreferrer', target: '_blank' }).children('Original', Icon(h, { key: 'original', props: { icon: ArrowUpRight } })),
                             ),
                             viewport.frame(h.div.class('viewer-stage')).children(viewport.surface(h.div.class('viewer-surface')).children(h.slots.content)),
                         ),
@@ -175,7 +175,7 @@ const MediaFigure = Html.component({
                                         view: (dialog) => {
                                             const expanded = (key: string, shown: typeof MediaElement.Presentation.Type) => MediaElement(h, { key, props: { active: true, placement: viewer, presentation: shown, priority: false } });
                                             return h.div.class('viewer-trigger-host').children(
-                                                dialog.trigger(h.button.class('icon-button').attrs({ id: `d${h.id('viewer-trigger')}`, 'aria-label': `Expand ${Labels.placementTitle(viewer)}` })).children(Icon(h, Expand, { size: 18, strokeWidth: 1.5 })),
+                                                dialog.trigger(h.button.class('icon-button').attrs({ id: `d${h.id('viewer-trigger')}`, 'aria-label': `Expand ${Labels.placementTitle(viewer)}` })).children(Icon(h, { key: 'expand', props: { icon: Expand } })),
                                                 dialog.portal(h.div)?.children(
                                                     dialog.backdrop(h.div.class('modal-backdrop', 'viewer-backdrop')),
                                                     dialog.viewport(h.div.class('modal-viewport')).children(
@@ -184,7 +184,7 @@ const MediaFigure = Html.component({
                                                                 .class('viewer-header')
                                                                 .children(
                                                                     dialog.title(h.h2.class('viewer-heading')).children(viewer.kind === 'pdf' ? viewer.asset.name : Labels.placementTitle(viewer)),
-                                                                    dialog.close(h.button.class('icon-button').attr('aria-label', 'Close viewer')).children(Icon(h, X, { size: 24, strokeWidth: 1.5 })),
+                                                                    dialog.close(h.button.class('icon-button').attr('aria-label', 'Close viewer')).children(Icon(h, { key: 'close', props: { icon: X } })),
                                                                 ),
                                                             viewer.kind === 'image' ? dialog.description(h.p.class('viewer-hint')).children('Pinch, Control-scroll, or press + and − to zoom. Drag or press arrow keys to move') : undefined,
                                                             viewer.kind === 'pdf'

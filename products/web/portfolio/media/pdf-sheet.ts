@@ -1,6 +1,6 @@
 import { PdfError } from '@rasm/pdf/errors';
 import { Pdf } from '@rasm/pdf/pdfjs/viewer';
-import { Icon } from '@rasm/web-ui/icon';
+import { Icon } from '@rasm/web-ui/display/icon';
 import { Effect, Match, Record, Schema, Stream, String } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
@@ -142,7 +142,7 @@ const PdfSheet = Html.component({
         const iconBtn = ({ label, icon, action, disabled = false }: { readonly label: string; readonly icon: IconNode; readonly action: typeof Pdf.Action.Type; readonly disabled?: boolean }) =>
             Button(h, { props: { disabled }, onPress: issue(action) })
                 .attr('aria-label', label)
-                .children(Icon(h, icon, { size: 16 }));
+                .children(Icon(h, { key: label, props: { icon } }));
         const failure = SheetState.matchOrElse(model.state, { Failed: ({ reason }) => h.p.attr('role', 'alert').children(FAILURES[reason._tag]) }, () => undefined);
         const controls = SheetState.guards.Ready(model.state)
             ? h.div.class('viewer-controls').children(
@@ -156,14 +156,14 @@ const PdfSheet = Html.component({
                               .children(
                                   Button(h, { element: tb.button({ element: h.button.key('zoom-out'), value: 'zoom-out' }), onPress: issue({ _tag: 'StepScale', delta: -1 }) })
                                       .attr('aria-label', 'Zoom out')
-                                      .children(Icon(h, Minus, { size: 16 })),
+                                      .children(Icon(h, { key: 'zoom-out', props: { icon: Minus } })),
                                   ...Record.collect(FIT_SCALES, (scale, label) => Toggle(h, { element: tb.button({ element: h.button.key(scale), value: scale }), props: { pressed: model.currentScaleValue === scale }, onToggle: () => issue({ _tag: 'SetScale', value: scale }) }).children(label)),
                                   Button(h, { element: tb.button({ element: h.button.key('zoom-in'), value: 'zoom-in' }), onPress: issue({ _tag: 'StepScale', delta: 1 }) })
                                       .attr('aria-label', 'Zoom in')
-                                      .children(Icon(h, Plus, { size: 16 })),
+                                      .children(Icon(h, { key: 'zoom-in', props: { icon: Plus } })),
                               ),
                   }),
-                  h.a.attrs({ href: `${asset.href}#page=${model.currentPageNumber}`, rel: 'noreferrer', target: '_blank' }).children('Original', Icon(h, ArrowUpRight, { size: 16 })),
+                  h.a.attrs({ href: `${asset.href}#page=${model.currentPageNumber}`, rel: 'noreferrer', target: '_blank' }).children('Original', Icon(h, { key: 'original', props: { icon: ArrowUpRight } })),
                   h.div.attrs({ role: 'group', 'aria-label': 'Pages' }).children(
                       iconBtn({ label: 'Previous page', icon: ChevronLeft, action: { _tag: 'StepPage', delta: -1 }, disabled: model.currentPageNumber <= 1 }),
                       h.select
@@ -191,7 +191,7 @@ const PdfSheet = Html.component({
                                   .attr('aria-label', 'View options')
                                   .children(
                                       Toggle(h, { element: tb.button({ element: h.button.key('pan'), value: 'pan' }), props: { pressed: model.pan }, onToggle: ({ pressed }) => PdfSheetMessage.ToggledPan({ pan: pressed }) }).children('Pan'),
-                                      Button(h, { element: tb.button({ element: h.button.key('rotate'), value: 'rotate' }), onPress: issue({ _tag: 'Rotate' }) }).children(Icon(h, RotateCw, { size: 16 }), 'Rotate view'),
+                                      Button(h, { element: tb.button({ element: h.button.key('rotate'), value: 'rotate' }), onPress: issue({ _tag: 'Rotate' }) }).children(Icon(h, { key: 'rotate', props: { icon: RotateCw } }), 'Rotate view'),
                                   ),
                       }),
                       h.p('Select text to copy. Drag with Pan on or press arrow keys on focused page to move'),
