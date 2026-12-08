@@ -1,10 +1,10 @@
 import { emitFiles } from '@rasm/vite/emit-files';
 import { Record } from 'effect';
-import { PdfjsAssets } from '#/viewer/assets';
+import { Assets } from '#/viewer/assets';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const pdfjs = emitFiles.plugin({ root: new URL('.', import.meta.resolve('pdfjs-dist/package.json')), include: Record.values(PdfjsAssets.folders).map((folder) => `${folder}/*`), dest: PdfjsAssets.base, mimeTypes: { icc: 'application/vnd.iccprofile' } });
+const pdfjs = emitFiles.plugin({ root: new URL('.', import.meta.resolve('pdfjs-dist/package.json')), include: Record.values(Assets.folders).map((folder) => `${folder}/*`), dest: Assets.base, mimeTypes: { icc: 'application/vnd.iccprofile' } });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

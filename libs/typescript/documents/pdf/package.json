@@ -109,7 +109,6 @@
         "@rasm/typography": "workspace:*",
         "@rasm/vector": "workspace:*",
         "@u1f992/gs-wasm": "catalog:",
-        "@use-gesture/vanilla": "catalog:",
         "kura-pdf": "catalog:",
         "kura-pdf-wasm": "catalog:",
         "mupdf": "catalog:",
@@ -125,6 +124,7 @@
         "@effect/platform-node": "catalog:",
         "@myriaddreamin/typst-ts-node-compiler": "catalog:",
         "@rasm/vite": "workspace:*",
+        "@rasm/web-ui": "workspace:*",
         "@types/node": "catalog:",
         "@types/whatwg-mimetype": "catalog:",
         "effect": "catalog:",
@@ -136,6 +136,7 @@
         "@effect/platform-node": "catalog:peers",
         "@myriaddreamin/typst-ts-node-compiler": "catalog:peers",
         "@rasm/vite": "workspace:^",
+        "@rasm/web-ui": "workspace:^",
         "effect": "catalog:peers",
         "pdfjs-dist": "catalog:peers",
         "playwright-core": "catalog:peers",
@@ -149,6 +150,9 @@
             "optional": true
         },
         "@rasm/vite": {
+            "optional": true
+        },
+        "@rasm/web-ui": {
             "optional": true
         },
         "pdfjs-dist": {

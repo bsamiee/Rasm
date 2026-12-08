@@ -1,7 +1,7 @@
 import { PdfError } from '@rasm/pdf/errors';
 import { Pdf } from '@rasm/pdf/viewer/pdfjs';
 import { Icon } from '@rasm/web-ui/display/icon';
-import { Effect, Match, Record, Schema, Stream, String } from 'effect';
+import { Duration, Effect, Match, Record, Schema, Stream, String } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Button, Field, Input, Toggle, Toolbar } from 'effect/ui/kit';
@@ -74,17 +74,16 @@ const MountPdf = Mount.makeStream('PdfSheet', { args: { url: Schema.String, page
                 initialPage: initialArgs.page,
                 initialScale: 'page-fit',
                 ...(initialArgs.expanded
-                    ? { pinchDrawingDelayMs: 400 }
+                    ? { gestures: { wheel: 0.01, drawingDelay: Duration.millis(400) } }
                     : {
                           disableStream: true,
                           disableAutoFetch: true,
                           removePageBorders: true,
                           annotationEditorMode: AnnotationEditorType.DISABLE,
                           annotationMode: AnnotationMode.ENABLE,
-                          textLayerMode: Pdf.TextLayerMode.DISABLE,
+                          text: 'Off',
                           scrollMode: ScrollMode.PAGE,
                           spreadMode: SpreadMode.NONE,
-                          gestures: false,
                       }),
             });
             yield* changes.pipe(
@@ -123,8 +122,8 @@ const PdfSheet = Html.component({
         ClickedRetry: ($) => $.evolve({ state: SheetState.cases.Loading.make({}), attempt: $.model.attempt + 1 }),
         IssuedAction: ($, { action }) => $.evolve({ actionSeq: $.model.actionSeq + 1, action }),
         ToggledPan: ($, { pan }) => $.evolve({ pan, actionSeq: $.model.actionSeq + 1, action: { _tag: 'SetPan' as const, pan } }),
-        ToggledFind: ($, { open }) => $.evolve({ findOpen: open, actionSeq: $.model.actionSeq + 1, action: open ? { _tag: 'Find' as const, query: $.model.query, kind: 'highlightallchange' as const } : { _tag: 'CloseFind' as const } }),
-        UpdatedQuery: ($, { query }) => $.evolve({ query, actionSeq: $.model.actionSeq + 1, action: { _tag: 'Find' as const, query, kind: '' as const } }),
+        ToggledFind: ($, { open }) => $.evolve({ findOpen: open, actionSeq: $.model.actionSeq + 1, action: open ? { _tag: 'Find' as const, query: $.model.query, kind: 'HighlightAll' as const } : { _tag: 'CloseFind' as const } }),
+        UpdatedQuery: ($, { query }) => $.evolve({ query, actionSeq: $.model.actionSeq + 1, action: { _tag: 'Find' as const, query, kind: 'Find' as const } }),
     },
     view: (h, model) => {
         const { asset, page, expanded } = h.props;
@@ -210,12 +209,12 @@ const PdfSheet = Html.component({
                                           field.label(h.label).children('Find in document'),
                                           Input(h, { element: field.control(h.input), props: { value: model.query }, onUpdate: ({ value }) => PdfSheetMessage.UpdatedQuery({ query: value }) })
                                               .attr('type', 'search')
-                                              .on('keydown', ({ key, shift }) => (key === 'Enter' ? issue({ _tag: 'Find', query: model.query, kind: 'again', findPrevious: shift }) : undefined), { preventDefault: true }),
+                                              .on('keydown', ({ key, shift }) => (key === 'Enter' ? issue({ _tag: 'Find', query: model.query, kind: 'Again', previous: shift }) : undefined), { preventDefault: true }),
                                       ),
                               }),
                               Button(h, { props: { disabled: model.query === '' }, onPress: PdfSheetMessage.UpdatedQuery({ query: '' }) }).children('Clear'),
-                              iconBtn({ label: 'Previous match', icon: ChevronLeft, action: { _tag: 'Find', query: model.query, kind: 'again', findPrevious: true }, disabled: model.matchesCount.total === 0 }),
-                              iconBtn({ label: 'Next match', icon: ChevronRight, action: { _tag: 'Find', query: model.query, kind: 'again' }, disabled: model.matchesCount.total === 0 }),
+                              iconBtn({ label: 'Previous match', icon: ChevronLeft, action: { _tag: 'Find', query: model.query, kind: 'Again', previous: true }, disabled: model.matchesCount.total === 0 }),
+                              iconBtn({ label: 'Next match', icon: ChevronRight, action: { _tag: 'Find', query: model.query, kind: 'Again' }, disabled: model.matchesCount.total === 0 }),
                               h.output(
                                   Match.value({ query: model.query, ...model.matchesCount }).pipe(
                                       Match.when({ query: '' }, () => 'Search text'),

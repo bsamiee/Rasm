@@ -1,15 +1,21 @@
-import { Array, Boolean, type Cause, Effect, FiberSet, Function, Match, Option, Predicate, Queue, Record, Ref, Result, Schema, Stream, String, Struct, type Types } from 'effect';
+import type { Viewport } from '@rasm/web-ui/interaction/viewport';
+import { Array, type Cause, Duration, Effect, FiberSet, Function, Match, Number, Option, Predicate, Queue, Record, Ref, Result, Schema, Stream, String, Struct, type Types } from 'effect';
 import { Atom } from 'effect/reactivity';
-import { getDocument, PasswordException, PDFDataRangeTransport, PDFWorker, ResponseException } from 'pdfjs-dist';
+import { getDocument, PasswordException, PasswordResponses, PDFDataRangeTransport, PDFWorker, ResponseException } from 'pdfjs-dist';
 import type { DocumentInitParameters } from 'pdfjs-dist/types/src/display/api.js';
 import type { PDFViewerOptions } from 'pdfjs-dist/types/web/pdf_viewer.js';
+import type { DEFAULT_SCALE_VALUE, MAX_SCALE, MIN_SCALE, TextLayerMode } from 'pdfjs-dist/types/web/ui_utils.js';
 import type { PDFViewer } from 'pdfjs-dist/web/pdf_viewer.mjs';
 import { PdfError } from '#/errors';
-import { PdfjsAssets } from '#/viewer/assets';
+import { Assets } from '#/viewer/assets';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const defaultScale = 'auto';
+const defaults = { scale: 'auto', bounds: { minimum: 0.1, maximum: 25 } } as const satisfies { readonly scale: typeof DEFAULT_SCALE_VALUE; readonly bounds: { readonly minimum: typeof MIN_SCALE; readonly maximum: typeof MAX_SCALE } };
+
+const textLayer = { Off: 0, Selectable: 1, SelectableByPermission: 2 } as const satisfies Record<string, (typeof TextLayerMode)[keyof typeof TextLayerMode]>;
+
+const findTypes = { Find: '', Again: 'again', HighlightAll: 'highlightallchange' } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -23,7 +29,7 @@ const Action = Schema.TaggedUnion({
     GoToPage: { page: Schema.Int },
     Rotate: {},
     SetPan: { pan: Schema.Boolean },
-    Find: { query: Schema.String, kind: Schema.Literals(['', 'again', 'highlightallchange']), findPrevious: Schema.optional(Schema.Boolean) },
+    Find: { query: Schema.String, kind: Schema.Literals(Struct.keys(findTypes)), previous: Schema.optional(Schema.Boolean) },
     CloseFind: {},
 });
 const Event = Schema.TaggedUnion({
@@ -54,12 +60,13 @@ const pageLabel = (labels: readonly string[] | null, index: number) => Array.get
 const open = Effect.fn('Pdf.open')(function* (source: DocumentInitParameters, subject: string) {
     const shared = yield* Atom.getResult(worker);
     const task = yield* Effect.acquireRelease(
-        Effect.sync(() => getDocument({ ...Record.map(PdfjsAssets.folders, (folder) => `${import.meta.env.BASE_URL}${PdfjsAssets.base}/${folder}/`), ...source, worker: shared })),
+        Effect.sync(() => getDocument({ ...Record.map(Assets.folders, (folder) => `${import.meta.env.BASE_URL}${Assets.base}/${folder}/`), ...source, worker: shared })),
         (loading) => Effect.promise(() => loading.destroy()),
     );
     return yield* Effect.tryPromise({
         try: () => task.promise,
         catch: Match.type<unknown>().pipe(
+            Match.when((cause: unknown) => cause instanceof PasswordException && cause.code === PasswordResponses.INCORRECT_PASSWORD, PdfError.of({ _tag: 'PasswordRejected' }, subject)),
             Match.when(Match.instanceOf(PasswordException), PdfError.of({ _tag: 'PasswordRequired' }, subject)),
             Match.when((cause: unknown) => cause instanceof ResponseException && cause.missing === true, PdfError.of({ _tag: 'Missing' }, subject)),
             Match.when(Match.instanceOf(ResponseException), PdfError.of({ _tag: 'Unavailable' }, subject)),
@@ -92,28 +99,39 @@ const pages = Effect.fn('Pdf.pages')(function* (file: File, { concurrency }: { r
 
 const mount = Effect.fn('Pdf.mount')(function* (
     container: HTMLDivElement,
-    options: Pick<PDFViewerOptions, 'textLayerMode' | 'removePageBorders' | 'annotationMode' | 'annotationEditorMode'> &
-        Pick<DocumentInitParameters, 'disableStream' | 'disableAutoFetch'> &
+    options: Pick<PDFViewerOptions, 'removePageBorders' | 'annotationMode' | 'annotationEditorMode'> &
+        Pick<DocumentInitParameters, 'disableStream' | 'disableAutoFetch' | 'password' | 'enableXfa'> &
         Partial<Pick<PDFViewer, 'scrollMode' | 'spreadMode'>> & {
             readonly url: string;
             readonly initialPage?: number | undefined;
             readonly initialScale?: Snapshot['currentScaleValue'] | undefined;
-            readonly gestures?: boolean | undefined;
+            readonly text?: keyof typeof textLayer | undefined;
+            readonly gestures?: (Pick<typeof Viewport.Options.Type, 'wheel'> & Partial<Pick<typeof Viewport.Options.Type, 'bounds'>> & { readonly drawingDelay?: Duration.Duration | undefined }) | undefined;
             readonly pan?: boolean | undefined;
-            readonly pinchDrawingDelayMs?: number | undefined;
         },
 ) {
-    const { url, initialPage, initialScale = defaultScale, scrollMode, spreadMode, disableStream, disableAutoFetch, gestures = true, pan = false, pinchDrawingDelayMs, ...viewerOptions } = options;
+    const { url, initialPage, initialScale = defaults.scale, text, scrollMode, spreadMode, disableStream, disableAutoFetch, password, enableXfa, gestures, pan = false, ...viewerOptions } = options;
     const unavailable = PdfError.of({ _tag: 'Unavailable' }, 'PDF viewer');
     const updates = yield* Effect.acquireRelease(Queue.make<typeof Event.Type, Cause.Done>(), Queue.shutdown);
-    const [document, components] = yield* Effect.all([open({ url, disableStream, disableAutoFetch }, url), Effect.tryPromise({ try: () => import('pdfjs-dist/web/pdf_viewer.mjs'), catch: unavailable })], { concurrency: 'unbounded' });
+    const [document, components] = yield* Effect.all([open({ url, disableStream, disableAutoFetch, password, enableXfa }, url), Effect.tryPromise({ try: () => import('pdfjs-dist/web/pdf_viewer.mjs'), catch: unavailable })], { concurrency: 'unbounded' });
     const labels = yield* Effect.tryPromise({ try: () => document.getPageLabels(), catch: PdfError.of({ _tag: 'Malformed' }, 'PDF page labels') }).pipe(Effect.orElseSucceed(() => null));
     const pageLabels = Array.makeBy(document.numPages, (index) => pageLabel(labels, index).pipe(Option.getOrElse(() => `${index + 1}`)));
     const panRef = yield* Ref.make(pan);
     const eventBus = new components.EventBus();
     const linkService = new components.PDFLinkService({ eventBus });
     const signal = yield* Effect.abortSignal;
-    const settings: PDFViewerOptions & { readonly abortSignal: AbortSignal } = { container, eventBus, linkService, findController: new components.PDFFindController({ eventBus, linkService }), ...viewerOptions, abortSignal: signal };
+    const settings: PDFViewerOptions & { readonly abortSignal: AbortSignal } = {
+        container,
+        eventBus,
+        linkService,
+        findController: new components.PDFFindController({ eventBus, linkService }),
+        ...viewerOptions,
+        textLayerMode: Option.fromUndefinedOr(text).pipe(
+            Option.map((mode) => textLayer[mode]),
+            Option.getOrUndefined,
+        ),
+        abortSignal: signal,
+    };
     const viewer = yield* Effect.acquireRelease(
         Effect.sync(() => new components.PDFViewer(settings)),
         (created) => Effect.sync(() => created.setDocument(null)),
@@ -122,24 +140,35 @@ const mount = Effect.fn('Pdf.mount')(function* (
         Effect.sync(() => new ResizeObserver(() => Object.assign(viewer, { currentScaleValue: viewer.currentScaleValue }).update())),
         (observer) => Effect.sync(() => observer.disconnect()),
     );
-    yield* Effect.tryPromise({ try: () => import('@use-gesture/vanilla'), catch: unavailable }).pipe(
-        Effect.flatMap(({ Gesture }) =>
-            Effect.acquireRelease(
-                Effect.sync(
-                    () =>
-                        new Gesture(
-                            container,
+    yield* Option.fromUndefinedOr(gestures).pipe(
+        Option.map(({ wheel, bounds = defaults.bounds, drawingDelay }) => {
+            const delay = Option.fromUndefinedOr(drawingDelay).pipe(Option.map(Duration.toMillis), Option.getOrUndefined);
+            return Effect.tryPromise({ try: () => import('@rasm/web-ui/interaction/viewport'), catch: unavailable }).pipe(
+                Effect.flatMap(({ Viewport: { Action: Gesture, gestures: stream } }) =>
+                    Stream.runFoldEffect(stream(container, { wheel }), Option.none<{ readonly target: number; readonly landed: number }>, (zoom, gesture) =>
+                        Gesture.matchOrElse(
+                            gesture,
                             {
-                                onDrag: ({ delta: [x, y] }) => Boolean.match(Ref.getUnsafe(panRef), { onFalse: Function.constVoid, onTrue: () => viewer.panBy(x, y) }),
-                                onPinch: ({ offset: [target], origin }) => viewer.updateScale({ scaleFactor: target / viewer.currentScale, origin: [...origin], drawingDelay: pinchDrawingDelayMs }),
+                                Pan: ({ delta }) => Effect.sync(() => viewer.panBy(delta.x, delta.y)).pipe(Effect.when(Ref.get(panRef)), Effect.as(zoom)),
+                                Scale: ({ factor, origin }) =>
+                                    Effect.sync(() => {
+                                        const current = viewer.currentScale;
+                                        const held = Option.filter(zoom, ({ landed }) => landed === current).pipe(
+                                            Option.map(({ target }) => target),
+                                            Option.getOrElse(() => current),
+                                        );
+                                        const target = Number.clamp(held * factor, bounds);
+                                        viewer.updateScale({ scaleFactor: target / current, origin: Array.zipWith(viewer.containerTopLeft.toReversed(), [origin.x, origin.y], Number.sum), drawingDelay: delay });
+                                        return Option.some({ target, landed: viewer.currentScale });
+                                    }),
                             },
-                            { drag: { pointer: { touch: true } }, pinch: { from: () => [viewer.currentScale, 0], scaleBounds: { min: 0.1, max: 25 }, pointer: { touch: true }, preventDefault: true }, eventOptions: { passive: false } },
+                            () => Effect.succeed(zoom),
                         ),
+                    ).pipe(Effect.forkScoped),
                 ),
-                (gesture) => Effect.sync(() => gesture.destroy()),
-            ),
-        ),
-        Effect.when(Effect.succeed(gestures)),
+            );
+        }),
+        Effect.transposeOption,
     );
     eventBus.on(
         'pagesinit',
@@ -180,17 +209,18 @@ const mount = Effect.fn('Pdf.mount')(function* (
                 GoToPage: ({ page }) => Effect.sync(() => Object.assign(viewer, { currentPageNumber: page })),
                 Rotate: () => Effect.sync(() => Object.assign(viewer, { pagesRotation: viewer.pagesRotation + 90 })),
                 SetPan: (action) => Ref.set(panRef, action.pan),
-                Find: ({ query, kind, findPrevious }) => Effect.sync(() => viewer.eventBus.dispatch('find', { source: viewer, query, type: kind, highlightAll: true, findPrevious })),
+                Find: ({ query, kind, previous }) => Effect.sync(() => viewer.eventBus.dispatch('find', { source: viewer, query, type: findTypes[kind], highlightAll: true, findPrevious: previous })),
                 CloseFind: () => Effect.sync(() => viewer.eventBus.dispatch('findbarclose', { source: viewer })),
             }),
             Effect.asVoid,
         ),
+        save: Effect.tryPromise({ try: () => document.saveDocument(), catch: PdfError.of({ _tag: 'Engine', engine: 'pdfjs' }, url) }),
     };
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Pdf = { document: Atom.family((source: DocumentInitParameters & { readonly url: string | URL }) => Atom.make(open(source, `${source.url}`))), open, pages, mount, Action, Event, Snapshot, MatchesCount, ScaleValue, TextLayerMode: { DISABLE: 0, ENABLE: 1, ENABLE_PERMISSIONS: 2 }, defaultScale } as const;
+const Pdf = { document: Atom.family((source: DocumentInitParameters & { readonly url: string | URL }) => Atom.make(open(source, `${source.url}`))), open, pages, mount, Action, Event, Snapshot, MatchesCount, ScaleValue } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

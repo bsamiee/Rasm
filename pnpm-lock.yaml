@@ -1650,9 +1650,6 @@ importers:
       '@u1f992/gs-wasm':
         specifier: 'catalog:'
         version: 0.5.0
-      '@use-gesture/vanilla':
-        specifier: 'catalog:'
-        version: 10.3.1
       kura-pdf:
         specifier: 'catalog:'
         version: 1.4.1
@@ -1674,6 +1671,9 @@ importers:
       pixelmatch:
         specifier: 'catalog:'
         version: 8.0.0
+      pkijs:
+        specifier: 'catalog:'
+        version: 4.0.1(asn1js@4.1.0)
       printing-services:
         specifier: 'catalog:'
         version: 1.6.0
@@ -1684,15 +1684,15 @@ importers:
       '@effect/platform-node':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1(patch_hash=a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2))(redis@6.3.1(@opentelemetry/api@1.10.0))
-      pkijs:
-        specifier: 'catalog:'
-        version: 4.0.1(asn1js@4.1.0)
       '@myriaddreamin/typst-ts-node-compiler':
         specifier: 'catalog:'
         version: 0.8.0-rc4
       '@rasm/vite':
         specifier: workspace:*
         version: link:../../developer/vite
+      '@rasm/web-ui':
+        specifier: workspace:*
+        version: link:../../web/ui
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)
