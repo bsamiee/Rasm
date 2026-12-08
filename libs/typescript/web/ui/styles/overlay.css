@@ -38,6 +38,22 @@
         box-shadow: var(--shadow-3);
     }
 
+    [data-overlay-title] {
+        font-size: var(--text-1);
+        line-height: var(--leading-1);
+        letter-spacing: var(--tracking-1);
+        overflow-wrap: anywhere;
+    }
+
+    [data-overlay-description],
+    [data-overlay-refusal] {
+        font-size: var(--text-0);
+        line-height: var(--leading-0);
+        color: var(--color-muted);
+        letter-spacing: var(--tracking-0);
+        overflow-wrap: anywhere;
+    }
+
     [data-overlay-actions] {
         display: flex;
         gap: var(--space-2xs);
@@ -45,8 +61,11 @@
         margin-block-start: var(--space-s);
     }
 
-    [data-overlay-close] {
-        justify-self: end;
+    [data-overlay-dismiss] {
+        display: flex;
+        gap: var(--space-2xs);
+        align-items: baseline;
+        justify-content: flex-end;
     }
 
     [data-overlay-tooltip] {

@@ -202,7 +202,7 @@ const Panel = Html.component({
     onPropsChange: (props, prev) => (props.open && !prev.open ? EditorMessage.OpenedDialog() : undefined),
     update: {
         OpenedDialog: ($) => (EditorState.DraftLoad.guards.Failed($.model.document) ? $.evolve({ document: EditorState.DraftLoad.Loading() }).run(loadRecoveryCommand(), loadDraftCommand()) : $.run(loadRecoveryCommand())),
-        RequestedClose: ($) => ($.model.busy === null ? $.send(SiteState.key, SiteState.SharedMessage.ClosedEditor()) : $.model),
+        RequestedClose: ($) => $.send(SiteState.key, SiteState.SharedMessage.ClosedEditor()),
         RetriedLoad: ($) => $.evolve({ document: EditorState.DraftLoad.Loading() }).run(loadDraftCommand()),
         CompletedLoadDraft: ($, { outcome }) => $.evolve({ document: outcome }),
         CompletedReloadDraft: ($, { outcome }) =>
@@ -426,8 +426,8 @@ const Panel = Html.component({
             props: {
                 open,
                 id: popupId,
-                disablePointerDismissal: working,
                 title: 'Portfolio editor',
+                ...(model.busy === null ? {} : { refusal: ({ saving: 'Close once the draft saves', reloading: 'Close once the latest draft loads', deleting: 'Close once the file is deleted' } satisfies Record<NonNullable<EditorModel['busy']>, string>)[model.busy] }),
                 ...EditorState.DraftLoad.match(model.document, {
                     Loading: () => ({ description: 'Loading draft…' }),
                     Failed: () => ({ description: 'Draft failed to load' }),

@@ -52,7 +52,13 @@ const Popover = Object.assign(
                         .onMount(SideOffset().pipe(Mount.map((measured) => Message.Measured({ sideOffset: measured }))))
                         .children(
                             popover.trigger({ element: h.button.attr('data-overlay-trigger', '') }).children(h.slots.trigger),
-                            popover.portal(h.div)?.children(popover.positioner(h.div).children(popover.popup(h.div.attr('data-overlay-popup', '')).children(popover.title(h.h2).children(title), description === undefined ? undefined : popover.description(h.p).children(description), h.slots.body))),
+                            popover
+                                .portal(h.div)
+                                ?.children(
+                                    popover
+                                        .positioner(h.div)
+                                        .children(popover.popup(h.div.attr('data-overlay-popup', '')).children(popover.title(h.h2.attr('data-overlay-title', '')).children(title), description === undefined ? undefined : popover.description(h.p.attr('data-overlay-description', '')).children(description), h.slots.body)),
+                                ),
                         ),
             });
         },

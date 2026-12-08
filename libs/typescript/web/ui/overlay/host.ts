@@ -242,8 +242,8 @@ class Overlay extends Context.Service<
         const key = String(id);
         const close = { RequestedClose: () => Outcome.Dismissed({ id }), RequestedOpen: () => undefined, Settled: ({ open: shown }: { readonly open: boolean }) => (shown ? undefined : Outcome.Closed({ id })) };
         const framed = (parts: { readonly title: Component.Headless.Parts<typeof Dialog>['title']; readonly description: Component.Headless.Parts<typeof Dialog>['description'] }, { title, description }: { readonly title: string; readonly description?: string | undefined }) => [
-            parts.title(h.h2).children(title),
-            description === undefined ? undefined : parts.description(h.p).children(description),
+            parts.title(h.h2.attr('data-overlay-title', '')).children(title),
+            description === undefined ? undefined : parts.description(h.p.attr('data-overlay-description', '')).children(description),
             draw(h),
         ];
         const centered = (modal: typeof AlertDialog, labels: { readonly title: string; readonly description?: string | undefined }) =>

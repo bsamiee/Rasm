@@ -197,10 +197,6 @@
         padding-block-end: max(var(--space-s), env(safe-area-inset-bottom));
         border-block: 0;
         border-inline-end: 0;
-
-        > [data-overlay-close] {
-            align-self: end;
-        }
     }
 
     .editor {

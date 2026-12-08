@@ -287,20 +287,6 @@
 /* --- [OVERLAYS] --------------------------------------------------------------------- */
 
 @layer components {
-    [data-overlay-popup] {
-        > h2 {
-            font-size: var(--text-1);
-            line-height: var(--leading-1);
-            letter-spacing: var(--tracking-1);
-            overflow-wrap: anywhere;
-        }
-
-        > p {
-            color: var(--color-muted);
-            overflow-wrap: anywhere;
-        }
-    }
-
     .notice {
         display: flex;
         flex-direction: column;
@@ -1200,10 +1186,6 @@
             max-block-size: calc(var(--visual-viewport-height) * 0.25);
             overflow-block: auto;
             overscroll-behavior: contain;
-        }
-
-        > [data-overlay-close] {
-            align-self: end;
         }
 
         @media (width < 600px), (height <= 500px) and (orientation: landscape) {
