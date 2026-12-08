@@ -57,7 +57,6 @@ const inspectClosure = Effect.fnUntraced(function* ({
     entry,
     root,
     input,
-    codegen,
     seedPackages,
     task,
 }: {
@@ -65,18 +64,15 @@ const inspectClosure = Effect.fnUntraced(function* ({
     readonly entry: string;
     readonly root: string;
     readonly input: 'production' | 'default';
-    readonly codegen: string;
     readonly seedPackages: readonly string[];
     readonly task: Record.ReadonlyRecord<string, unknown>;
 }) {
     const closure = yield* evaluate({ worker: import.meta.resolve('#/worker'), reply: ClosureReply, source: { workspaceRoot, file: entry }, task });
     const found = evaluate.findPackages({ workspaceRoot, file: entry, specifiers: seedPackages, loaded: closure.loaded });
     const packages = Array.dedupe([...closure.packages, ...found.packages]);
-    const config = yield* evaluate.configInputs({ workspaceRoot, root, input, loaded: closure.loaded, packages, codegen });
+    const config = yield* evaluate.configInputs({ workspaceRoot, root, input, loaded: closure.loaded, packages });
     return { closure: { ...closure, packages }, config, installed: found.installed };
 });
-
-const stripDependents = (inputs: readonly NonNullable<TargetConfiguration['inputs']>[number][]) => inputs.filter((item) => !(Predicate.isObject(item) && 'dependentTasksOutputFiles' in item));
 
 const programCommand = ({
     cwd,
@@ -152,7 +148,7 @@ const plugin = createPlugin({
                     ),
                 })),
             ({ file, root, projectName, packageName, entry, compilers, declaredTargets, pulumi }) =>
-                Effect.map(inspectClosure({ workspaceRoot, entry, root, input: input(root), codegen: targetName('codegen'), seedPackages: ['@pulumi/pulumi'], task: { projectRoot: join(workspaceRoot, root), sdksRoot: join(workspaceRoot, root, 'sdks'), workspacePackages } }), (inspected) => ({
+                Effect.map(inspectClosure({ workspaceRoot, entry, root, input: input(root), seedPackages: ['@pulumi/pulumi'], task: { projectRoot: join(workspaceRoot, root), sdksRoot: join(workspaceRoot, root, 'sdks'), workspacePackages } }), (inspected) => ({
                     ...pulumi,
                     ...inspected,
                     file,
@@ -176,8 +172,7 @@ const plugin = createPlugin({
                 manifests
                     .filter(({ file }) => missed.includes(file) && !programsByFile.has(file))
                     .flatMap(({ file, root }) => Array.fromNullishOr(hosting.find(({ hosts }) => matched.has(posix.join(root, hosts.config)))).map(({ program, hosts }) => ({ file, root, configFile: posix.join(root, hosts.config), program }))),
-                ({ file, root, configFile, program }) =>
-                    Effect.map(inspectClosure({ workspaceRoot, entry: configFile, root, input: input(root), codegen: targetName('codegen'), seedPackages: [], task: { projectRoot: join(workspaceRoot, root), workspacePackages } }), (inspected) => [file, { configFile, program, ...inspected }] as const),
+                ({ file, root, configFile, program }) => Effect.map(inspectClosure({ workspaceRoot, entry: configFile, root, input: input(root), seedPackages: [], task: { projectRoot: join(workspaceRoot, root), workspacePackages } }), (inspected) => [file, { configFile, program, ...inspected }] as const),
                 { concurrency: 'unbounded' },
             ),
         );
@@ -190,7 +185,7 @@ const plugin = createPlugin({
                           const [codegenName, installName, deployName, buildName] = [context.targetName('codegen'), context.targetName('install'), context.targetName('deploy'), context.targetName('build')];
                           const hasPackages = !Record.isEmptyRecord(program.packages);
                           const hasAssets = !Record.isEmptyRecord(program.assets);
-                          const baseInputs = [context.input(program.root), ...stripDependents(program.config.inputs)];
+                          const baseInputs = [context.input(program.root), ...program.config.inputs];
                           const builds = [...(program.closure.needsSelfBuild ? [buildName] : []), ...(program.closure.needsDepBuild ? [`^${buildName}`] : [])];
                           const codegenDep = program.hasCodegen ? [codegenName] : [];
                           const runTarget = (args: readonly string[], dependsOn: NonNullable<TargetConfiguration['dependsOn']>, serial: boolean) => programCommand({ cwd: program.root, program, args, dependsOn: [...codegenDep, ...dependsOn], inputs: baseInputs, serial });
@@ -261,13 +256,7 @@ const plugin = createPlugin({
                               const buildName = program.hosts?.buildTargetName ?? context.targetName('build');
                               const programProjects = [program.projectName];
                               const programInput = context.input(program.root);
-                              const sharedInputs = context.joinInputs([
-                                  context.input(root),
-                                  ...stripDependents(config.inputs),
-                                  { input: programInput, projects: programProjects },
-                                  { input: programInput, projects: programProjects, dependencies: true },
-                                  ...stripDependents(program.config.inputs).filter((item) => item !== `^${programInput}`),
-                              ]);
+                              const sharedInputs = context.joinInputs([context.input(root), ...config.inputs, { input: programInput, projects: programProjects }, { input: programInput, projects: programProjects, dependencies: true }, ...program.config.inputs.filter((item) => item !== `^${programInput}`)]);
                               const codegenDep = program.hasCodegen ? [{ projects: programProjects, target: codegenName }] : [];
                               const runTarget = (args: readonly string[], dependsOn: NonNullable<TargetConfiguration['dependsOn']>, serial: boolean) =>
                                   programCommand({ cwd: root, program, args, dependsOn: [...codegenDep, ...dependsOn], inputs: [...sharedInputs, ...(dependsOn.length > 0 ? [{ dependentTasksOutputFiles: '**/*' }] : [])], serial });

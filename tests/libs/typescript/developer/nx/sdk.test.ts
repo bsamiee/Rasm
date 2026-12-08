@@ -220,6 +220,7 @@ describe('worker evaluate pool', () => {
                 input: 'default',
                 loaded: ['app/vite.config.ts', 'app/sub/index.ts', 'extra/helper.ts'],
                 packages: ['vite'],
+                codegen: 'codegen{,--*}',
             }),
         );
 

@@ -114,6 +114,7 @@ interface PluginContext<Options> extends CreateNodesContext {
     readonly executor: (name: string) => string;
     readonly nxExecutor: (name: string) => string;
     readonly targetName: (verb: string, tool?: string) => string;
+    readonly targetGlob: (verb: string) => string;
     readonly isProject: (root: string) => boolean;
     readonly input: (root: string) => 'production' | 'default';
     readonly relativize: (absolutePath: string) => string;
@@ -409,6 +410,7 @@ const createPlugin = <Options, Encoded>(
                         executor: (name) => `${pluginName}:${name}`,
                         nxExecutor: (name) => `${paths.library.name}:${name}`,
                         targetName: (verb, tool) => resolveTargetName(raw, verb, tool),
+                        targetGlob: (verb) => `${resolveTargetName(raw, verb)}{,--*}`,
                         isProject,
                         input: inputOf,
                         relativize: (absolutePath) => paths.relativize(workspaceRoot, absolutePath),

@@ -44,7 +44,7 @@ const plugin = createPlugin({
     technology: 'vitest',
     options: Options,
     nodes:
-        (_missed, { workspaceRoot, configFiles, pluginName, options, exec, executor, isProject, input, relativize, resolveOutput, glob, platformInput }) =>
+        (_missed, { workspaceRoot, configFiles, pluginName, options, exec, executor, targetGlob, isProject, input, relativize, resolveOutput, glob, platformInput }) =>
         (file) => {
             const folder = posix.dirname(file);
             const isVitestFile = posix.parse(file).name === 'vitest.config';
@@ -134,6 +134,7 @@ const plugin = createPlugin({
                                           loaded: loadedConfigFiles,
                                           packages: packagesByFiles.getOrInsertComputed(existingConfigFiles.toSorted().join('\0'), () => evaluate.findPackages({ workspaceRoot, file, specifiers: ['vitest'], loaded: existingConfigFiles }).packages),
                                           folders: [root, ...setup.map(posix.dirname)],
+                                          codegen: targetGlob('codegen'),
                                           jsonCache: sharedJsonCache,
                                       });
                                       const providers = Array.dedupe(group.flatMap(Struct.get('providers')));

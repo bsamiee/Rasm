@@ -54,7 +54,7 @@ const plugin = createPlugin({
     glob: PLAYWRIGHT_CONFIG_GLOB,
     technology: 'playwright',
     options: Options,
-    nodes: (_missed, { options, workspaceRoot, configFiles, exec, targetName, isProject, input, relativize, readJson, resolveOutput, unregistered, platformInput }) => {
+    nodes: (_missed, { options, workspaceRoot, configFiles, exec, targetName, targetGlob, isProject, input, relativize, readJson, resolveOutput, unregistered, platformInput }) => {
         const [registered, unregisteredConfigs] = Array.partition(configFiles, (at) => (isProject(posix.dirname(at)) ? Result.succeed(at) : Result.fail(at)));
         const firstProjectConfig = Array.isReadonlyArrayNonEmpty(registered) ? Array.min(registered, Order.String) : undefined;
         return (file: string) => {
@@ -105,6 +105,7 @@ const plugin = createPlugin({
                           input: input(home),
                           loaded: loadedWithScripts,
                           packages,
+                          codegen: targetGlob('codegen'),
                       });
                       const sharedDependsOn: NonNullable<TargetConfiguration['dependsOn']> = [
                           ...configInput.dependsOn,

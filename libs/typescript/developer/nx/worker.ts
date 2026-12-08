@@ -28,7 +28,7 @@ const configInputs = Effect.fnUntraced(function* ({
     loaded,
     packages,
     folders = [root],
-    codegen = 'codegen{,--*}',
+    codegen,
     jsonCache = new Map(),
 }: {
     readonly workspaceRoot: string;
@@ -60,14 +60,14 @@ const configInputs = Effect.fnUntraced(function* ({
     );
     const outside = (at: string) => paths.isWorkspacePath(at) && posix.dirname(at) !== root;
     return {
-        dependsOn: [codegen, `^${codegen}`] as const,
+        dependsOn: Array.fromNullishOr(codegen).flatMap((pattern) => [pattern, `^${pattern}`]),
         inputs: [
             `^${input}`,
             ...loaded.filter(outside).map((at) => paths.fileset(at)),
             ...Array.difference(Array.dedupe(extended), Array.fromNullishOr(getRootTsConfigFileName()))
                 .filter(outside)
                 .map((at) => ({ json: paths.fileset(at), fields: ['compilerOptions'] })),
-            { dependentTasksOutputFiles: '**/*', transitive: true },
+            ...Array.fromNullishOr(codegen).map(() => ({ dependentTasksOutputFiles: '**/*', transitive: true })),
             { externalDependencies: [...packages] },
         ],
         tsconfigs: Array.dedupe([...probes.flatMap(([missing]) => missing), ...extended]).filter(paths.isWorkspacePath),

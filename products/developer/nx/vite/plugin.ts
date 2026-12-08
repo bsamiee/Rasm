@@ -41,7 +41,7 @@ const plugin = createPlugin({
     technology: 'vite',
     options: Options,
     nodes:
-        (_missed, { options, workspaceRoot, exec, targetName, isProject, input, relativize, resolveOutput, unregistered }) =>
+        (_missed, { options, workspaceRoot, exec, targetName, targetGlob, isProject, input, relativize, resolveOutput, unregistered }) =>
         (file) => {
             const root = posix.dirname(file);
             return isProject(root)
@@ -62,7 +62,7 @@ const plugin = createPlugin({
                       };
                       const { packages, installed } = evaluate.findPackages({ workspaceRoot, file, specifiers: ['vite'], loaded: resolved.loaded });
                       const sourceInput = input(root);
-                      const configInput = yield* evaluate.configInputs({ workspaceRoot, root, input: sourceInput, loaded: resolved.loaded, packages });
+                      const configInput = yield* evaluate.configInputs({ workspaceRoot, root, input: sourceInput, loaded: resolved.loaded, packages, codegen: targetGlob('codegen') });
                       const contained = (at: string) => Option.liftPredicate(relativize(at), paths.isContained);
                       const folders = Array.dedupe(resolved.written.map(relativize));
                       const cache = Option.getOrUndefined(contained(resolved.cache));

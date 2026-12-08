@@ -8,6 +8,7 @@ import { detectPackageManager, escapeGlob, getPackageManagerCommand, normalizePa
 import { findProjectForPath, getCatalogManager, getLockFileName, hashFile, isRelativePath, type PackageJson } from '@nx/devkit/internal';
 import { paths } from '@rasm/nx/paths';
 import { createPlugin } from '@rasm/nx/plugin';
+import { evaluate } from '@rasm/nx/worker';
 import type { API, ParsedCommandLine } from '@typescript/native/sync';
 import { Array, Cause, Effect, FileSystem, HashSet, Match, Option, Order, Predicate, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import npa from 'npm-package-arg';
@@ -83,7 +84,7 @@ const Oxlintrc = Schema.Struct({
 
 const isPublishable = (manifest: PackageManifest | undefined): boolean => manifest?.version !== undefined && manifest.private !== true;
 
-const typedDependsOn = ({ targetName }: createPlugin<Options>): string[] => ['codegen{,--*}', '^codegen{,--*}', `${targetName('typegen')}{,--*}`, `^${targetName('typegen')}{,--*}`, `^${targetName('build')}{,--*}`];
+const typedDependsOn = ({ targetGlob }: createPlugin<Options>): string[] => [...['codegen', 'typegen'].flatMap((verb) => [targetGlob(verb), `^${targetGlob(verb)}`]), `^${targetGlob('build')}`];
 
 const tscInputs = (program: { readonly sources: readonly string[]; readonly ignored: readonly string[] }, upstreamManifest: string): NonNullable<TargetConfiguration['inputs']> => [
     ...Array.difference(program.sources, Array.fromNullishOr(getRootTsConfigFileName())).map((at) => (program.ignored.includes(at) ? { fileset: paths.fileset(at), includeIgnored: true } : paths.fileset(at))),
@@ -126,10 +127,10 @@ const readCloudflareTarget = (file: string, { workspaceRoot, exec, relativize }:
     );
 };
 
-const makePublintTarget = ({ executor, targetName, exec, joinInputs }: createPlugin<Options>, packInputs: NonNullable<TargetConfiguration['inputs']>): TargetConfiguration => ({
+const makePublintTarget = ({ executor, targetGlob, exec, joinInputs }: createPlugin<Options>, packInputs: NonNullable<TargetConfiguration['inputs']>): TargetConfiguration => ({
     executor: executor('check'),
     options: { publint: true },
-    dependsOn: ['codegen{,--*}', `${targetName('build')}{,--*}`],
+    dependsOn: [targetGlob('codegen'), targetGlob('build')],
     cache: true,
     inputs: joinInputs([...packInputs, { externalDependencies: ['publint'] }]),
     metadata: {
@@ -146,7 +147,7 @@ const plugin = createPlugin({
     versionActions: '@nx/js/src/release/version-actions',
     options: Options,
     nodes: Effect.fnUntraced(function* (missed, context) {
-        const { workspaceRoot, isProject, relativize, glob, executor, nxExecutor, targetName, resolveOutput, joinInputs } = context;
+        const { workspaceRoot, isProject, relativize, glob, executor, nxExecutor, targetGlob, resolveOutput, joinInputs } = context;
         const manager = detectPackageManager(workspaceRoot);
         const base = join(workspaceRoot, MANIFEST);
         const roots = new Set([...new Set(context.configFiles.map(posix.dirname))].filter((root) => (root === '.' ? context.configFiles.includes(MANIFEST) : isProject(root))));
@@ -251,10 +252,12 @@ const plugin = createPlugin({
                             sources: Array.dedupe([posix.join(posix.dirname(reached.config), MANIFEST), ...sources]),
                             ignored,
                             installed: [
-                                ...raws
-                                    .flatMap((tsconfig) => Array.ensure(tsconfig.extends ?? []))
-                                    .filter((spec) => !isRelativePath(spec) && !isAbsolute(spec))
-                                    .flatMap((spec) => Array.fromNullishOr(paths.findManifest(spec, join(workspaceRoot, reached.config)))),
+                                ...evaluate.findPackages({
+                                    workspaceRoot,
+                                    file: reached.config,
+                                    specifiers: raws.flatMap((tsconfig) => Array.ensure(tsconfig.extends ?? [])).filter((spec) => !isRelativePath(spec) && !isAbsolute(spec)),
+                                    loaded: [],
+                                }).installed,
                                 ...ignored.map((at) => join(workspaceRoot, at)),
                             ],
                         };
@@ -442,7 +445,7 @@ const plugin = createPlugin({
                                                   ...(!emitting && { tsc: { commands: program.commands, cwd: root } }),
                                                   ...(publint !== undefined && { publint: true }),
                                               },
-                                              dependsOn: [...depends, ...(publint === undefined ? [] : [`${targetName('build')}{,--*}`])],
+                                              dependsOn: [...depends, ...(publint === undefined ? [] : [targetGlob('build')])],
                                               cache: true,
                                               inputs: joinInputs([...inputs, ...(emitting ? [] : [{ externalDependencies: [...compilerDeps] }]), ...Option.toArray(linted).flatMap(Struct.get('inputs')), ...(publint === undefined ? [] : [...packInputs, { externalDependencies: ['publint'] }])]),
                                               ...(!emitting && program.informed.length > 0 && { outputs: program.informed.map((at) => paths.fileset(at)) }),
@@ -585,7 +588,7 @@ const plugin = createPlugin({
                                                   ),
                                                   ...knip.pipe(Option.as({ knip: { ...(context.options.knipConfig !== undefined && { config: context.options.knipConfig }), ...(foreign.length > 0 && { workspaces: foreign }) } }), Option.getOrUndefined),
                                               },
-                                              dependsOn: [...(typed ? typedDependsOn(context) : []), ...knip.pipe(Option.as({ projects: ['*', ...foreign], target: 'codegen{,--*}' }), Option.toArray)],
+                                              dependsOn: [...(typed ? typedDependsOn(context) : []), ...knip.pipe(Option.as({ projects: ['*', ...foreign], target: targetGlob('codegen') }), Option.toArray)],
                                               cache: true,
                                               inputs: joinInputs([
                                                   ...Option.toArray(rootOxlint).flatMap(Struct.get('inputs')),
@@ -706,7 +709,7 @@ const plugin = createPlugin({
                                           target: {
                                               executor: executor('pack'),
                                               options: { ...(context.options.outputPath !== undefined && { outputPath: context.options.outputPath }) },
-                                              dependsOn: ['codegen{,--*}', `${targetName('build')}{,--*}`],
+                                              dependsOn: [targetGlob('codegen'), targetGlob('build')],
                                               cache: true,
                                               inputs: packInputs,
                                               outputs: [paths.fileset(context.options.outputPath === undefined ? root : resolveOutput(context.options.outputPath, root), '*.tgz')],
