@@ -1,43 +1,150 @@
-import { Effect, Schema } from 'effect';
+import { Array, Effect, Function, Number, Schema, SchemaIssue, SchemaParser, SchemaTransformation, String, Struct } from 'effect';
+import { outline, type ProfilePath } from 'paper/offset';
 import { CurveKernel } from '#/kernels/curve';
+import { Length } from '#/length';
+import { PathMeasure } from '#/measure';
 import { Path } from '#/path';
 import type { Point } from '#/point';
 import { Region } from '#/region';
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const DEGREES_PER_RADIAN = 180 / Math.PI;
+
+const MITER_LIMIT = 4;
+
+const SEPARATOR = /[\t\n\f\r ]*,[\t\n\f\r ]*|[\t\n\f\r ]+/u;
+
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Length = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
+const Extent = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 
 const Dash = Schema.TaggedUnion({
     Solid: {},
-    Dashed: { array: Schema.NonEmptyArray(Length).check(Schema.makeFilter((array) => Math.sumPrecise(array) > 0 || 'dash array summing to zero draws a solid stroke')), offset: Schema.Finite },
+    Dashed: { array: Schema.NonEmptyArray(Extent).check(Schema.makeFilter((array) => Number.sumAll(array) > 0 || 'dash array summing to zero draws a solid stroke')), offset: Schema.Finite },
+});
+
+const Profile = Schema.TaggedUnion({
+    Uniform: {},
+    Variable: {
+        stops: Schema.NonEmptyArray(
+            Schema.Struct({
+                at: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
+                width: Schema.optionalKey(Extent),
+                aspect: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))),
+                angle: Schema.optionalKey(Schema.Finite),
+                smooth: Schema.Boolean,
+            }),
+        ),
+    },
+});
+
+const UserLength = Length.Css.pipe(
+    Schema.decodeTo(
+        Schema.Finite,
+        SchemaTransformation.transformEffect({
+            decode: (length, options) =>
+                Length.match(length, {
+                    Absolute: (absolute) => Effect.succeed(Length.to(absolute, 'px')),
+                    Percentage: () => Effect.fail(new SchemaIssue.InvalidValue({ message: 'absolute CSS length, as a stroke percentage reads the viewport diagonal' }, length, options)),
+                }),
+            encode: (value) => Effect.succeed(Length.cases.Absolute.make({ value, unit: 'px' })),
+        }),
+    ),
+);
+
+const DashArray = Schema.String.pipe(
+    Schema.decodeTo(
+        Schema.Array(UserLength),
+        SchemaTransformation.transform({
+            decode: (text): readonly string[] => {
+                const list = String.trim(text);
+                return list === 'none' ? [] : list.split(SEPARATOR);
+            },
+            encode: (lengths) => (Array.isReadonlyArrayNonEmpty(lengths) ? lengths.join(',') : 'none'),
+        }),
+    ),
+);
+
+const Attributes = Schema.Struct({
+    'stroke-width': Schema.optionalKey(UserLength),
+    'stroke-linecap': Schema.optionalKey(Path.Cap),
+    'stroke-linejoin': Schema.optionalKey(Schema.Literals(Struct.keys(Path.Join.cases).map((tag) => String.toLowerCase(tag)))),
+    'stroke-miterlimit': Schema.optionalKey(Schema.FiniteFromString.pipe(Schema.decodeTo(Path.Join.cases.Miter.fields.limit))),
+    'stroke-dasharray': Schema.optionalKey(DashArray),
+    'stroke-dashoffset': Schema.optionalKey(UserLength),
 });
 
 class Stroke extends Schema.Class<Stroke, { readonly brand: unique symbol }>('Stroke')({
-    width: Length.pipe(Schema.withConstructorDefault(Effect.succeed(1))),
+    width: Extent.pipe(Schema.withConstructorDefault(Effect.succeed(1))),
     cap: Path.Cap.pipe(Schema.withConstructorDefault(Effect.succeed('butt' as const))),
-    join: Path.Join.pipe(Schema.withConstructorDefault(Effect.succeed(Path.Join.cases.Miter.make({ limit: 4 })))),
+    join: Path.Join.pipe(Schema.withConstructorDefault(Effect.succeed(Path.Join.cases.Miter.make({ limit: MITER_LIMIT })))),
     pattern: Dash.pipe(Schema.withConstructorDefault(Effect.succeed(Dash.cases.Solid.make({})))),
+    profile: Profile.pipe(Schema.withConstructorDefault(Effect.succeed(Profile.cases.Uniform.make({})))),
 }) {
     // --- [SCHEMAS]
 
     static readonly Dash = Dash;
+    static readonly Profile = Profile;
+    static readonly Attributes = Attributes.pipe(
+        Schema.decodeTo(
+            Schema.toType(Stroke),
+            SchemaTransformation.transformEffect({
+                decode: ({ 'stroke-linejoin': keyword = 'miter', 'stroke-miterlimit': limit = MITER_LIMIT, 'stroke-dasharray': array = [], 'stroke-dashoffset': offset = 0, ...rest }, options) =>
+                    SchemaParser.decodeEffect(Path.Join)({ _tag: String.capitalize(keyword), limit }, options).pipe(
+                        Effect.flatMap((join) => Stroke.makeEffect({ ...Struct.renameKeys(rest, { 'stroke-width': 'width', 'stroke-linecap': 'cap' }), join, pattern: Array.isReadonlyArrayNonEmpty(array) && Number.sumAll(array) > 0 ? { _tag: 'Dashed', array, offset } : { _tag: 'Solid' } })),
+                    ),
+                encode: (stroke, options) =>
+                    Profile.match(stroke.profile, {
+                        Uniform: () =>
+                            Effect.succeed({
+                                'stroke-width': stroke.width,
+                                'stroke-linecap': stroke.cap,
+                                ...Struct.renameKeys(CurveKernel.corner(stroke.join), { join: 'stroke-linejoin', miterLimit: 'stroke-miterlimit' }),
+                                ...Dash.match(stroke.pattern, { Solid: () => ({ 'stroke-dasharray': [] }), Dashed: ({ array, offset }) => ({ 'stroke-dasharray': array, 'stroke-dashoffset': offset }) }),
+                            }),
+                        Variable: () => Effect.fail(new SchemaIssue.Forbidden({ message: 'SVG stroke attributes hold no variable width' }, stroke, options)),
+                    }),
+            }),
+        ),
+    );
 
     // --- [OPERATIONS]
 
     dash(path: Path): Path {
         return Dash.match(this.pattern, {
             Solid: () => path,
-            Dashed: ({ array, offset }) => Path.make({ contours: CurveKernel.contours(CurveKernel.item(path.contours).dash({ dashArray: [...array], dashOffset: offset, insert: false })) }),
+            Dashed: (dashed) => Path.make({ contours: CurveKernel.contours(CurveKernel.item(path.contours).dash({ ...dashes(dashed), insert: false })) }),
         });
     }
     outline(path: Path): Region {
-        return Region.of(this.width > 0 ? Path.make({ contours: CurveKernel.contours(CurveKernel.item(this.dash(path).contours).outline({ width: this.width, cap: this.cap, ...CurveKernel.corner(this.join), insert: false })) }) : Path.empty);
+        return outlines(this)(path);
     }
     contains(path: Path, point: Point): boolean {
         return this.outline(path).contains(point);
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const dashes = Dash.match({
+    Solid: () => ({}),
+    Dashed: ({ array, offset }) => ({ dashArray: [...array], dashOffset: offset }),
+});
+
+const outlines = Function.memoize((stroke: Stroke) =>
+    Function.memoize((path: Path): Region => {
+        const stroked = outline(
+            Profile.match(stroke.profile, {
+                Uniform: () => CurveKernel.values(path.contours),
+                Variable: ({ stops }) =>
+                    Array.zipWith(CurveKernel.values(path.contours), PathMeasure.of(path).contours, (values, { length }): ProfilePath => ({ ...values, profile: stops.map(({ at, angle, ...pen }) => ({ ...pen, offset: at * length, ...(angle === undefined ? {} : { angle: angle * DEGREES_PER_RADIAN }) })) })),
+            }),
+            { width: stroke.width, cap: stroke.cap, ...CurveKernel.corner(stroke.join), ...dashes(stroke.pattern) },
+        );
+        return Region.of(Path.make({ contours: CurveKernel.contours(stroked.paths) }), stroked.fillRule);
+    }),
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
