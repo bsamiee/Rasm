@@ -1,4 +1,4 @@
-import { Array, Effect, Option, Record, Schema, Struct, Tuple } from 'effect';
+import { Array, Effect, Option, Record, Result, Schema, Struct, Tuple } from 'effect';
 import type { ValidationErrorKind, ValidationOptions } from 'page-validation-wasm';
 import { Finding } from '#/conformance/finding';
 import { Kura } from '#/conformance/kura';
@@ -37,10 +37,14 @@ const validate = Effect.fn('Standards.validate')(function* (bytes: Uint8Array, s
                 ),
                 Effect.transposeOption,
             ),
-            conformance: Effect.catchReason(kura.check(bytes, Option.some(standard), Struct.pick(options, ['password'])).pipe(Effect.asSome), 'PdfError', 'Unsupported', (_, unsupported) => Effect.when(unsupported, Effect.succeed(Option.isNone(profile)))),
+            conformance: Effect.result(kura.check(bytes, Option.some(standard), Struct.pick(options, ['password']))),
         },
         { concurrency: 'unbounded' },
     );
+    const checked = yield* Result.match(conformance, {
+        onFailure: (error) => (PdfError.fields.reason.guards.Unsupported(error.reason) && Option.isSome(profile) ? Effect.succeedNone : error),
+        onSuccess: Effect.succeedSome,
+    });
     const verdicts = [
         ...Option.toArray(validation).map((report) => ({
             compliant: report.isCompliant,
@@ -57,7 +61,7 @@ const validate = Effect.fn('Standards.validate')(function* (bytes: Uint8Array, s
                 }),
             ),
         })),
-        ...Option.toArray(conformance),
+        ...Option.toArray(checked),
     ];
     return { compliant: verdicts.every((verdict) => verdict.compliant), findings: verdicts.flatMap((verdict) => verdict.findings) };
 });
