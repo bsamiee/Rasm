@@ -1,4 +1,4 @@
-import { defaults, spaces } from 'colorjs.io/fn';
+import { spaces } from 'colorjs.io/fn';
 import { constrain } from 'colorjs.io/src/angles.js';
 import { Array, Function, Number, Option, Order, Record, Schema, pipe } from 'effect';
 import { Color } from '#/color';
@@ -15,13 +15,18 @@ class Scale extends Schema.Class<Scale, { readonly brand: unique symbol }>('Scal
         seed: Color,
         { backdrops, targets, gamut = Color.gamuts.sRGB, shift = 0 }: { readonly backdrops: Array.NonEmptyReadonlyArray<Color>; readonly targets: Array.NonEmptyReadonlyArray<Parameters<Color['margin']>[1]>; readonly gamut?: (typeof Color.gamuts)[keyof typeof Color.gamuts]; readonly shift?: number },
     ): Scale => {
-        const [anchor, share, hue] = pipe(
-            seed.gamut(),
-            Option.flatMap((space) => Array.findFirst(Record.values(Color.gamuts), (row) => row.space === space)),
-            Option.getOrElse(() => gamut),
-            (source) => seed.to(source.oklch).coords,
-        );
-        const tone = (lightness: number) => Color.of(gamut.oklch, [lightness, Color.clampUnit(share ?? 0), hue === null ? null : constrain(hue + shift * (lightness - (anchor ?? lightness)))], seed.alpha).to(spaces.OKLCH);
+        const [anchor, chroma, hue] = seed.to(spaces.OKLCH).coords;
+        const share = Option.match(Option.fromNullOr(hue), {
+            onNone: () => 0,
+            onSome: (angle) =>
+                pipe(
+                    seed.gamut(),
+                    Option.flatMap((space) => Array.findFirst(Record.values(Color.gamuts), (row) => row.space === space)),
+                    Option.getOrElse(() => gamut),
+                    (row) => Color.clampUnit((chroma ?? 0) / (row.cusp(angle).coords[1] ?? 1)),
+                ),
+        });
+        const tone = (lightness: number) => Color.of(gamut.oklch, [lightness, share, hue === null ? null : constrain(hue + shift * (lightness - (anchor ?? lightness)))], seed.alpha).to(spaces.OKLCH);
         const extreme = Array.max(
             [0, 1],
             Order.mapInput(Number.Order, (end: number) => {
@@ -32,29 +37,22 @@ class Scale extends Schema.Class<Scale, { readonly brand: unique symbol }>('Scal
                 );
             }),
         );
-        const limit = tone(extreme).luminance();
-        const nearest = Array.min(
-            Array.map(backdrops, (backdrop) => Math.abs(backdrop.luminance() - limit)),
-            Number.Order,
+        const from = Array.min(
+            Array.map(backdrops, (backdrop) => backdrop.to(spaces.OKLCH).coords[0] ?? 0),
+            Order.mapInput(Number.Order, (lightness: number) => Math.abs(extreme - lightness)),
         );
         return Scale.make({
             backdrops,
             stops: pipe(
                 targets,
-                Array.map(
-                    (level) =>
-                        Array.range(1, Math.ceil(defaults.precision * Math.log2(10))).reduce(
-                            (bound) => {
-                                const middle = (bound.pass + bound.fail) / 2;
-                                const color = tone(middle);
-                                return Math.abs(color.luminance() - limit) < nearest && color.margin(backdrops, level) >= 1 ? { pass: middle, fail: bound.fail } : { pass: bound.pass, fail: middle };
-                            },
-                            { pass: extreme, fail: 1 - extreme },
-                        ).pass,
+                Array.map((level) =>
+                    Option.getOrElse(
+                        Color.solve(tone, (color) => color.margin(backdrops, level) >= 1, { from, to: extreme }),
+                        () => tone(extreme),
+                    ),
                 ),
-                Array.sort(Order.flip(Order.mapInput(Number.Order, (lightness: number) => Math.abs(lightness - extreme)))),
-                Array.dedupe,
-                Array.map(tone),
+                Array.sortWith(({ coords: [lightness] }) => Math.abs(extreme - (lightness ?? extreme)), Order.flip(Number.Order)),
+                Array.dedupeWith((self, that) => self.equals(that)),
             ),
         });
     };

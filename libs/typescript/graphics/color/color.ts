@@ -1,14 +1,15 @@
-import { A98RGBGamut, type ColorGamut, DisplayP3Gamut, OKHSLToOKLab, OKHSVToOKLab, OKLabToOKHSL, OKLabToOKHSV, Rec2020Gamut, degToRad, findCuspOKLCH, sRGBGamut } from '@texel/color';
+import { A98RGBGamut, type ColorGamut, DisplayP3Gamut, type GamutMapMethod, OKHSLToOKLab, OKHSVToOKLab, OKLabToOKHSL, OKLabToOKHSV, Rec2020Gamut, XYZ, degToRad, findCuspOKLCH, gamutMapOKLCH, sRGBGamut } from '@texel/color';
 import colorSpace from 'color-space';
 import { cvd, interpolate, visible } from 'color-space/util';
 import { whitepoint } from 'color-space/whitepoints.js';
 import { type Algorithms, ColorSpace, GamutRelativeColorSpace, type Methods, type PlainColorObject, RGBColorSpace, type RangeOptions, type SerializeOptions, contrast, defaults, deltaE, equals, getColor, getLuminance, inGamut, mix, range, serialize, spaces, to, toGamut, uv, xy } from 'colorjs.io/fn';
 import adapt, { getWhite } from 'colorjs.io/src/adapt.js';
+import { constrain } from 'colorjs.io/src/angles.js';
 import { CATs } from 'colorjs.io/src/CATs.js';
 import type { ToGamutOptions } from 'colorjs.io/src/toGamut.js';
 import { toPrecision } from 'colorjs.io/src/util.js';
-import { blend, filterDeficiencyDeuter, filterDeficiencyProt, modeRgb, useMode } from 'culori/fn';
-import { Array, Effect, Function, Number, Option, Order, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, Struct } from 'effect';
+import { blend, filterDeficiencyDeuter, filterDeficiencyProt, fixupHueDecreasing, fixupHueIncreasing, fixupHueLonger, fixupHueShorter, modeRgb, useMode } from 'culori/fn';
+import { Array, Effect, Function, Match, Number, Option, Order, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, Struct } from 'effect';
 import { ColorError } from '#/errors';
 import { Pigment } from '#/pigment';
 
@@ -16,7 +17,11 @@ import { Pigment } from '#/pigment';
 
 type Level = Partial<Readonly<Record<Algorithms, number>>>;
 
+type Interpolation = Omit<RangeOptions, 'space' | 'outputSpace'> & { readonly space?: ColorSpace; readonly spline?: (values: number[]) => (t: number) => number };
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
+
+const ARCS = { shorter: fixupHueShorter, longer: fixupHueLonger, increasing: fixupHueIncreasing, decreasing: fixupHueDecreasing, raw: Function.identity<number[]> } satisfies Record<NonNullable<RangeOptions['hue']>, (hues: number[]) => number[]>;
 
 const DEFICIENCIES = {
     ...Record.map({ protanopia: filterDeficiencyProt, deuteranopia: filterDeficiencyDeuter }, (filter) => ([r = 0, g = 0, b = 0]: readonly number[], severity: number) => {
@@ -31,6 +36,7 @@ const DEFICIENCIES = {
 
 const relativeTo = (space: RGBColorSpace, boundary: ColorGamut, engine: { readonly oklch?: GamutRelativeColorSpace; readonly okhsl?: ColorSpace; readonly okhsv?: ColorSpace } = {}) => ({
     space,
+    boundary,
     oklch: engine.oklch ?? new GamutRelativeColorSpace({ id: `${spaces.OKLCH.id}-${space.id}`, cssId: `--${spaces.OKLCH.id}-${space.id}`, name: `${spaces.OKLCH.name} ${space.name}`, base: spaces.OKLCH, gamutSpace: space }),
     ...Record.map(
         { okhsl: { model: spaces.Okhsl, from: OKHSLToOKLab, into: OKLabToOKHSL }, okhsv: { model: spaces.Okhsv, from: OKHSVToOKLab, into: OKLabToOKHSV } },
@@ -116,6 +122,8 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         ui: { WCAG21: 3, APCA: 30 },
     } as const satisfies Record<string, Level>;
 
+    static readonly jnd = 0.02;
+
     // --- [CONSTRUCTORS]
 
     static readonly clampUnit = Number.clamp({ minimum: 0, maximum: 1 });
@@ -141,18 +149,39 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
 
     // --- [MIXING]
 
-    static readonly interpolate = (stops: Array.NonEmptyReadonlyArray<Color>, { premultiplied = true, ...options }: Omit<RangeOptions, 'space' | 'outputSpace'> & { readonly space?: ColorSpace } = {}): ((t: number) => Color) => {
+    static readonly interpolate = (stops: Array.NonEmptyReadonlyArray<Color>, { space = spaces.OKLab, hue = 'shorter', premultiplied = true, progression = Function.identity, spline }: Interpolation = {}): ((t: number) => Color) => {
+        const head = Array.headNonEmpty(stops);
         const tail = Array.tailNonEmpty(stops);
-        const [, ranges] = Array.mapAccum(Array.isReadonlyArrayNonEmpty(tail) ? tail : stops, Array.headNonEmpty(stops), (from, into) => [into, range(from.toPlain(), into.toPlain(), { premultiplied, ...options })] as const);
-        return (t: number) => {
-            const position = Color.clampUnit(t) * ranges.length;
-            return Color.fromPlain(
-                Option.match(Array.get(ranges, Math.floor(position)), {
-                    onSome: (segment) => segment(position % 1),
-                    onNone: () => Array.lastNonEmpty(ranges)(1),
-                }),
-            );
-        };
+        const [, ranges] = Array.mapAccum(Array.isReadonlyArrayNonEmpty(tail) ? tail : stops, head, (from, into) => [into, range(from.toPlain(), into.toPlain(), { space, hue, premultiplied })] as const);
+        const curve = Option.match(Option.fromUndefinedOr(spline), {
+            onNone: () => (t: number) => {
+                const position = t * ranges.length;
+                return Color.fromPlain(
+                    Option.match(Array.get(ranges, Math.floor(position)), {
+                        onSome: (segment) => segment(position % 1),
+                        onNone: () => Array.lastNonEmpty(ranges)(1),
+                    }),
+                );
+            },
+            onSome: (through) => {
+                const resolved = Array.append(
+                    Array.map(ranges, (segment) => Color.fromPlain(segment(0))),
+                    Color.fromPlain(Array.lastNonEmpty(ranges)(1)),
+                );
+                const alphas = resolved.map(({ alpha }) => alpha ?? 1);
+                const opacity = through(alphas);
+                const curves = Array.makeBy(3, (index) => {
+                    const values = resolved.map(({ coords }) => coords[index] ?? 0);
+                    return through(index === space.hueIndex ? ARCS[hue](values) : values.map((value, at) => (premultiplied ? value * (alphas[at] ?? 1) : value)));
+                });
+                return (t: number) => {
+                    const alpha = Color.clampUnit(opacity(t));
+                    const [first = null, second = null, third = null] = curves.map((along, index) => (index === space.hueIndex ? constrain(along(t)) : Math.max(space.isPolar ? 0 : Number.Number.NEGATIVE_INFINITY, along(t) / (premultiplied && alpha > 0 ? alpha : 1))));
+                    return Color.of(space, [first, second, third], alpha);
+                };
+            },
+        });
+        return (t: number) => curve(Color.clampUnit(progression(Color.clampUnit(t))));
     };
 
     static readonly blend = (layers: Array.NonEmptyReadonlyArray<Color>, mode?: Parameters<typeof blend>[1]): Color => {
@@ -175,8 +204,8 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         return Color.of(spaces.sRGB_Linear, [r, g, b], Color.clampUnit(Number.sumAll(stops.map(([color], i) => (color.alpha ?? 1) * (shares[i] ?? 0))))).to(spaces.sRGB);
     };
 
-    mix(other: Color, { ratio = 0.5, premultiplied = true, ...options }: Omit<NonNullable<Parameters<typeof Color.interpolate>[1]>, 'progression'> & { readonly ratio?: number } = {}): Color {
-        return Color.fromPlain(mix(this.toPlain(), other.toPlain(), ratio, { premultiplied, ...options }));
+    mix(other: Color, { ratio = 0.5, space = spaces.OKLab, premultiplied = true, ...options }: Omit<Interpolation, 'progression' | 'spline'> & { readonly ratio?: number } = {}): Color {
+        return Color.fromPlain(mix(this.toPlain(), other.toPlain(), ratio, { space, premultiplied, ...options }));
     }
 
     compositeOver(backdrop?: Color): Color {
@@ -229,8 +258,15 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         return colorSpace.xyz.wavelength(...this.toXyz100())[0] ?? Number.Number.NaN;
     }
 
-    toGamut({ space = this.space, ...options }: Omit<ToGamutOptions, 'space'> & { readonly space?: ColorSpace } = {}): Color {
-        return Color.fromPlain(toGamut(this.toPlain(), { ...options, space: space.gamutSpace })).to(space);
+    toGamut(options: (Omit<ToGamutOptions, 'space'> & { readonly space?: ColorSpace; readonly gamut?: never }) | { readonly gamut: (typeof Color.gamuts)[keyof typeof Color.gamuts]; readonly method: GamutMapMethod; readonly space?: never } = {}): Color {
+        return Match.value(options).pipe(
+            Match.when({ gamut: Match.defined }, ({ gamut, method }) => {
+                const [lightness, chroma, hue] = this.to(spaces.OKLCH).coords;
+                const [x = 0, y = 0, z = 0] = gamutMapOKLCH([lightness ?? 0, chroma ?? 0, hue ?? 0], gamut.boundary, XYZ, [0, 0, 0], method);
+                return Color.of(spaces.XYZ_D65, [x, y, z], this.alpha).to(gamut.space);
+            }),
+            Match.orElse(({ space = this.space, ...rest }) => Color.fromPlain(toGamut(this.toPlain(), { ...rest, space: space.gamutSpace })).to(space)),
+        );
     }
 
     adapt(from: Color, target: Color, method = 'Bradford'): Option.Option<Color> {
@@ -258,7 +294,7 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
     }
 
     gamut(epsilon?: number): Option.Option<ColorSpace> {
-        return Array.findFirst([spaces.sRGB, spaces.P3, spaces.A98RGB, spaces.REC_2020, spaces.ProPhoto], (space) => this.inGamut(space, epsilon));
+        return Array.findFirst([...Record.values(Color.gamuts).map(({ space }) => space), spaces.ProPhoto], (space) => this.inGamut(space, epsilon));
     }
 
     isVisible(): boolean {
@@ -303,16 +339,8 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         );
     }
 
-    confusable(
-        other: Color,
-        {
-            deficiency,
-            severity = 1,
-            method = '2000',
-            threshold = ({ '76': 5, CMC: 5, '2000': 5, HCT: 5, Jz: 0.01, Helmlab: 0.02, OK: 0.04, OK2: 0.04, ITP: 15 } satisfies Record<Methods, number>)[method],
-        }: { readonly deficiency?: Parameters<Color['simulate']>[0]; readonly severity?: number; readonly method?: Methods; readonly threshold?: number } = {},
-    ): boolean {
-        return (deficiency === undefined ? Struct.keys(Struct.omit(DEFICIENCIES, ['achromatopsia'])) : [deficiency]).some((target) => this.simulate(target, severity).deltaE(other.simulate(target, severity), method) <= threshold);
+    confusable(other: Color, { deficiency, severity = 1, distance = { method: 'OK', minimum: Color.jnd } }: { readonly deficiency?: Parameters<Color['simulate']>[0]; readonly severity?: number; readonly distance?: { readonly method: Methods; readonly minimum: number } } = {}): boolean {
+        return (deficiency === undefined ? Struct.keys(Struct.omit(DEFICIENCIES, ['achromatopsia'])) : [deficiency]).some((target) => this.simulate(target, severity).deltaE(other.simulate(target, severity), distance.method) < distance.minimum);
     }
 
     nearest(candidates: Array.NonEmptyReadonlyArray<Color>, { method = '2000', background, level = {} }: { readonly method?: Methods; readonly background?: Color | undefined; readonly level?: Level } = {}) {
@@ -338,9 +366,10 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         return Color.make({ ...this, coords });
     }
 
-    withLightness(lightness: number, gamut: ColorSpace = spaces.sRGB): Color {
-        const [, chroma, hue] = this.to(spaces.OKLCH).coords;
-        return Color.fromPlain(toGamut(Color.of(spaces.OKLCH, [Color.clampUnit(lightness), chroma ?? 0, hue], this.alpha).toPlain(), { space: gamut, method: spaces.OKLCH_sRGB.method, jnd: 0 }));
+    withOklch(adjust: { readonly lightness?: (lightness: number) => number; readonly chroma?: (chroma: number) => number; readonly hue?: (hue: number) => number }, gamut: ColorSpace = Option.getOrElse(this.gamut(), () => spaces.sRGB)): Color {
+        const [lightness, chroma, hue] = this.to(spaces.OKLCH).coords;
+        const { lightness: toLightness = Function.identity, chroma: toChroma = Function.identity, hue: toHue = Function.identity } = adjust;
+        return Color.fromPlain(toGamut(Color.of(spaces.OKLCH, [Color.clampUnit(toLightness(lightness ?? 0)), Math.max(0, toChroma(chroma ?? 0)), hue === null ? null : constrain(toHue(hue))], this.alpha).toPlain(), { space: gamut, method: Color.gamuts.sRGB.oklch.method, jnd: 0 }));
     }
 
     rounded(): Color {
@@ -348,37 +377,40 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         return Color.make({ space: this.space, coords: [first ?? null, second ?? null, third ?? null], alpha: this.alpha === null ? null : toPrecision(this.alpha, defaults.precision) });
     }
 
-    withContrast(backdrops: Array.NonEmptyReadonlyArray<Color>, { level, gamut = spaces.sRGB, prefer }: { readonly level: Level; readonly gamut?: ColorSpace; readonly prefer?: 'darker' | 'lighter' }): Color {
-        const satisfies = (color: Color) => color.margin(backdrops, level) >= 1;
-        const start = Color.clampUnit(this.to(spaces.OKLCH).coords[0] ?? 0.5);
-        const at = (lightness: number) => this.withLightness(lightness, gamut);
-        const extremes: Array.NonEmptyReadonlyArray<number> = prefer === undefined ? [0, 1] : [{ darker: 0, lighter: 1 }[prefer]];
-        return Option.getOrElse(Option.liftPredicate(at(start), satisfies), () =>
-            Array.match(
-                Array.filter(extremes, (extreme) => satisfies(at(extreme))),
-                {
-                    onEmpty: () =>
-                        Array.max(
-                            Array.map(extremes, at),
-                            Order.mapInput(Number.Order, (color) => color.margin(backdrops, level)),
-                        ),
-                    onNonEmpty: (reachable) =>
-                        Array.min(
-                            Array.map(reachable, (extreme) =>
-                                Array.range(1, Math.ceil(defaults.precision * Math.log2(10))).reduce(
-                                    (bound) => {
-                                        const middle = (bound.pass + bound.fail) / 2;
-                                        const probe = at(middle);
-                                        return satisfies(probe) ? { ...bound, pass: middle, color: probe } : { ...bound, fail: middle };
-                                    },
-                                    { pass: extreme, fail: start, color: at(extreme) },
-                                ),
-                            ),
-                            Order.mapInput(Number.Order, ({ pass }) => Math.abs(pass - start)),
-                        ).color,
-                },
+    // --- [SOLVING]
+
+    static readonly solve = (curve: (t: number) => Color, accepts: (color: Color) => boolean, { from, to: end }: { readonly from: number; readonly to: number }): Option.Option<Color> =>
+        Option.orElse(Option.liftPredicate(curve(from), accepts), () =>
+            Option.map(
+                Option.liftPredicate(curve(end), accepts),
+                (reached) =>
+                    Array.range(1, Math.ceil(defaults.precision * Math.log2(10))).reduce(
+                        (bound) => {
+                            const middle = (bound.pass + bound.fail) / 2;
+                            const probe = curve(middle);
+                            return accepts(probe) ? { ...bound, pass: middle, color: probe } : { ...bound, fail: middle };
+                        },
+                        { pass: end, fail: from, color: reached },
+                    ).color,
             ),
         );
+
+    withContrast(backdrops: Array.NonEmptyReadonlyArray<Color>, { level, gamut, prefer }: { readonly level: Level; readonly gamut?: ColorSpace; readonly prefer?: 'darker' | 'lighter' }): Color {
+        const start = Color.clampUnit(this.to(spaces.OKLCH).coords[0] ?? 0);
+        const curve = (lightness: number) => this.withOklch({ lightness: Function.constant(lightness) }, gamut);
+        const extremes: Array.NonEmptyReadonlyArray<number> = prefer === undefined ? [0, 1] : [{ darker: 0, lighter: 1 }[prefer]];
+        return Array.match(Array.getSomes(Array.map(extremes, (extreme) => Color.solve(curve, (color) => color.margin(backdrops, level) >= 1, { from: start, to: extreme }))), {
+            onEmpty: () =>
+                Array.max(
+                    Array.map(extremes, curve),
+                    Order.mapInput(Number.Order, (color) => color.margin(backdrops, level)),
+                ),
+            onNonEmpty: (reached) =>
+                Array.min(
+                    reached,
+                    Order.mapInput(Number.Order, ({ coords: [lightness] }) => Math.abs((lightness ?? start) - start)),
+                ),
+        });
     }
 }
 

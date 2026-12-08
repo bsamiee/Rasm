@@ -28,7 +28,6 @@ import {
 } from '@solana/codecs';
 import { deltaEOK } from '@texel/color';
 import { type ColorSpace, type RGBColorSpace, spaces } from 'colorjs.io/fn';
-import { constrain } from 'colorjs.io/src/angles.js';
 import { Array, Bytes, Effect, Formatter, Match, Number, Option, Order, Predicate, Record, Result, Schema, SchemaGetter, String, Struct, pipe } from 'effect';
 import { Color } from '#/color';
 import { ColorError } from '#/errors';
@@ -119,23 +118,16 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
 
     // --- [CONSTRUCTORS]
 
-    static readonly harmony = (seed: Color, rule: typeof Harmony.Type): Palette => {
-        const [lightness, chroma, hue] = seed.to(spaces.OKLCH).coords;
-        const gamut = Array.findFirst(Record.values(Color.gamuts), ({ space }) => seed.inGamut(space));
-        return Palette.make({
+    static readonly harmony = (seed: Color, rule: typeof Harmony.Type): Palette =>
+        Palette.make({
             name: rule._tag,
             swatches: Harmony.match(rule, {
                 Complementary: () => regular(2),
                 Triadic: () => regular(3),
                 Analogous: ({ angle }) => [-angle, 0, angle],
                 Split: ({ angle }) => [0, TURN / 2 - angle, TURN / 2 + angle],
-            }).map((rotation) => {
-                const turned = hue === null ? null : constrain(hue + rotation);
-                const bounded = Option.match(gamut, { onNone: () => chroma, onSome: ({ oklch }) => Math.min(chroma ?? 0, oklch.maxChroma([lightness ?? 0, 0, turned ?? 0])) });
-                return Swatch.make({ name: DEGREES.format(rotation), value: { _tag: 'Color', color: Color.of(spaces.OKLCH, [lightness, bounded, turned], seed.alpha).to(seed.space) } });
-            }),
+            }).map((rotation) => Swatch.make({ name: DEGREES.format(rotation), value: { _tag: 'Color', color: seed.withOklch({ hue: (hue) => hue + rotation }).to(seed.space) } })),
         });
-    };
 
     static readonly fromPixels = (pixels: Uint8Array | Uint8ClampedArray | Uint16Array, { channels, count, space = spaces.sRGB }: { readonly channels: 3 | 4; readonly count: number; readonly space?: RGBColorSpace }) =>
         Result.gen(function* () {
