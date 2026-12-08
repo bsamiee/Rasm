@@ -1,4 +1,4 @@
-import type { ColorSpace } from 'colorjs.io/fn';
+import { type ColorSpace, spaces } from 'colorjs.io/fn';
 import { Array, Data, Formatter, Match, Option, Result, Schema } from 'effect';
 import jsColorEngine from 'jscolorengine';
 import { Color } from '#/color';
@@ -10,6 +10,7 @@ import { Raster } from '#/raster';
 
 type Build = (dataFormat: keyof typeof PATHS) => Result.Result<jsColorEngine.Transform, ColorError>;
 type Spaces = { readonly input: Option.Option<ColorSpace>; readonly output: Option.Option<ColorSpace> };
+type Marks = Pick<jsColorEngine.TransformOptions, 'lutGamutMode' | 'lutGamutLimit' | 'lutGamutMapScale' | 'lutGamutColor' | 'bakeLutGamut'>;
 
 type Alpha = Data.TaggedEnum<{
     Added: object;
@@ -34,6 +35,15 @@ const Integer = Schema.Union([Schema.Uint8Array, Schema.instanceOf<abstract new 
 
 class Device extends Schema.Opaque<Device>()(Schema.TaggedStruct('Device', { channels: Schema.Int.check(Schema.isGreaterThan(0)), data: Integer })) {}
 
+const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
+
+const GamutCheck = Schema.TaggedUnion({
+    None: {},
+    Replace: { limit: Positive, color: Color },
+    Measure: { scale: Positive },
+    Overlay: { scale: Positive, color: Color },
+});
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class IccTransform implements Disposable {
@@ -44,10 +54,10 @@ class IccTransform implements Disposable {
     readonly #spaces: Spaces;
     readonly #luts = new Map<keyof typeof PATHS, Result.Result<jsColorEngine.Transform, ColorError>>();
 
-    private constructor(build: Build, device: jsColorEngine.Transform, spaces: Spaces) {
+    private constructor(build: Build, device: jsColorEngine.Transform, ends: Spaces) {
         this.#build = build;
         this.#device = device;
-        this.#spaces = spaces;
+        this.#spaces = ends;
     }
 
     get inputChannels(): number {
@@ -72,21 +82,27 @@ class IccTransform implements Disposable {
 
     static readonly Device = Device;
 
-    static readonly #of = (build: Build, spaces: Spaces, buildLut?: boolean) =>
+    static readonly GamutCheck = GamutCheck;
+
+    static readonly #of = (build: Build, ends: Spaces, buildLut?: boolean) =>
         Result.flatMap(build('device'), (device) => {
-            const transform = new IccTransform(build, device, spaces);
+            const transform = new IccTransform(build, device, ends);
             return buildLut === true ? Result.map(transform.#luts.getOrInsertComputed('int8', build), () => transform) : Result.succeed(transform);
         });
 
-    static readonly create = (profiles: Array.NonEmptyReadonlyArray<IccProfile>, { intent = 'relative', proofingIntent = 'relative', buildLut, ...options }: jsColorEngine.TransformOptions & Partial<Record<'intent' | 'proofingIntent', keyof typeof jsColorEngine.eIntent>> = {}) =>
+    static readonly create = (
+        profiles: Array.NonEmptyReadonlyArray<IccProfile>,
+        { intent = 'relative', proofingIntent = 'relative', buildLut, gamut, ...options }: jsColorEngine.TransformOptions & { readonly [K in keyof Marks]?: never } & Partial<Record<'intent' | 'proofingIntent', keyof typeof jsColorEngine.eIntent>> & { readonly gamut?: typeof GamutCheck.Type | undefined } = {},
+    ) =>
         Result.gen(function* () {
             const [first, ...rest] = yield* Result.all(Array.map(profiles, (profile) => profile.engine()));
             const chain = [first, ...rest.flatMap((profile, stage) => [jsColorEngine.eIntent[stage === 0 ? intent : proofingIntent], profile])];
+            const marks = Option.match(Option.fromUndefinedOr(gamut), { onNone: (): Marks => ({}), onSome: marksOf });
             return yield* IccTransform.#of(
                 (dataFormat) =>
                     Result.try({
                         try: () => {
-                            const transform = new jsColorEngine.Transform({ ...options, dataFormat, ...PATHS[dataFormat] });
+                            const transform = new jsColorEngine.Transform({ ...options, ...marks, dataFormat, ...PATHS[dataFormat] });
                             transform.createMultiStage(chain);
                             return transform;
                         },
@@ -198,6 +214,18 @@ class IccTransform implements Disposable {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const marksOf = GamutCheck.match({
+    None: (): Marks => ({ lutGamutMode: 'none' }),
+    Replace: ({ limit, color }): Marks => ({ lutGamutMode: 'color', lutGamutLimit: limit, lutGamutColor: labOf(color) }),
+    Measure: ({ scale }): Marks => ({ lutGamutMode: 'map', lutGamutMapScale: scale }),
+    Overlay: ({ scale, color }): Marks => ({ lutGamutMode: 'colorMap', lutGamutMapScale: scale, lutGamutColor: labOf(color) }),
+});
+
+const labOf = (color: Color) => {
+    const [L = 0, a = 0, b = 0] = color.to(spaces.Lab).coords.map((coord) => coord ?? 0);
+    return jsColorEngine.color.Lab(L, a, b);
+};
 
 const requireRgb = (channels: number) =>
     Result.liftPredicate(

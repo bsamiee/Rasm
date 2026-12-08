@@ -19,6 +19,7 @@
     },
     "exports": {
         "./color": "./color.ts",
+        "./icc/gamut": "./icc/gamut.ts",
         "./icc/profile": "./icc/profile.ts",
         "./icc/transform": "./icc/transform.ts",
         "./interpolation": "./interpolation.ts",
@@ -39,6 +40,7 @@
         },
         "exports": {
             "./color": "./dist/color.js",
+            "./icc/gamut": "./dist/icc/gamut.js",
             "./icc/profile": "./dist/icc/profile.js",
             "./icc/transform": "./dist/icc/transform.js",
             "./interpolation": "./dist/interpolation.js",
