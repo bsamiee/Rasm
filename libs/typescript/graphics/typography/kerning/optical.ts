@@ -135,9 +135,10 @@ class Session extends Data.Class<{ readonly text: string; readonly bidi: BidiInf
         const point = following.span.start;
         const { order, position, nearest } = this.visual(owners);
         const direction = this.bidi.directionAt(point - 1);
+        const end = Direction.toPhysical(direction, 'end');
         return Option.all({ held: Array.findFirst(this.runs.slice(preceding.run, following.run + 1), ({ span }) => span.contains(point - 1)), at: Option.fromUndefinedOr(position.get(point - 1)) }).pipe(
             Option.flatMap(({ held, at }) =>
-                Option.all({ near: Option.flatten(Array.get(nearest[Direction.toPhysical(direction, 'start')], at)), far: Option.flatten(Array.get(nearest[Direction.toPhysical(direction, 'end')], Direction.step(direction, at))) }).pipe(
+                Option.all({ near: Option.flatten(Array.get(nearest[Direction.toPhysical(direction, 'start')], at)), far: Option.flatten(Array.get(nearest[end], { left: at - 1, right: at + 1 }[end])) }).pipe(
                     Option.filter(({ near, far }) => near.unit.span.start < point && far.unit.span.start >= point),
                     Option.flatMap(({ near, far }) =>
                         Option.map(

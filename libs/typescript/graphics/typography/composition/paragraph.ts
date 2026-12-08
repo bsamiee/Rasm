@@ -362,12 +362,12 @@ class Paragraph extends Data.Class<{
             );
             const hang = { start: line.leftHang, end: line.rightHang };
             const slack = width + hang.start + hang.end - (pen - start);
-            const [left] = Direction.toVisual(bidi.base(), { indent: start, hang: hang.start }, { indent: style.indent.end, hang: hang.end });
+            const [left] = Direction.toVisual(bidi.base(), { indent: start, hang: hang.start, fraction: alignment.fraction }, { indent: style.indent.end, hang: hang.end, fraction: 1 - alignment.fraction });
             const heights = Array.map(pieces, Item.$match({ Text: ({ shaping }) => metrics(shaping), Tab: ({ shaping }) => metrics(shaping), Inline: ({ ascent, descent }) => ({ ascent, descent }), Initial: () => ({ ascent: 0, descent: 0 }) }));
             return Line.make({
                 runs,
                 direction: bidi.base(),
-                offset: left.indent - left.hang + slack * Direction.toLeftFraction(bidi.base(), alignment.fraction),
+                offset: left.indent - left.hang + slack * left.fraction,
                 slack,
                 ascent: Array.max(Array.map(heights, Struct.get('ascent')), Order.Number),
                 descent: Array.max(Array.map(heights, Struct.get('descent')), Order.Number),
