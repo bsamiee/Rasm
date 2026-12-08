@@ -1,0 +1,30 @@
+diff --git a/lib/three-components/CachingGLTFLoader.js b/lib/three-components/CachingGLTFLoader.js
+index 5175f165b719831f1397485adef271e070fa1c42..127adcc6e50d9e1653ada2ead361ebc5c62c8b39 100644
+--- a/lib/three-components/CachingGLTFLoader.js
++++ b/lib/three-components/CachingGLTFLoader.js
+@@ -105,9 +105,10 @@ export class CachingGLTFLoader extends EventDispatcher {
+         const gltfLoads = cache.get(url);
+         preloaded.delete(url);
+         cache.delete(url);
+-        const gltf = await gltfLoads;
++        // A load that failed has nothing to dispose of.
++        const gltf = await gltfLoads.catch(() => null);
+         // Dispose of the cached glTF's materials and geometries:
+-        gltf.dispose();
++        gltf?.dispose();
+     }
+     /**
+      * Returns true if the model that corresponds to the specified url is
+@@ -151,7 +152,11 @@ export class CachingGLTFLoader extends EventDispatcher {
+             })
+                 .catch((reason => {
+                 console.error(reason);
+-                return new GLTFInstance();
++                // Do not keep a failed load, or the
++                // same URL could never be retried.
++                if (cache.get(url) === gltfInstanceLoads)
++                    cache.delete(url);
++                throw reason;
+             }));
+             cache.set(url, gltfInstanceLoads);
+         }

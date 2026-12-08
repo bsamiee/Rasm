@@ -783,6 +783,7 @@ overrides:
 patchedDependencies:
   '@cloudflare/vite-plugin@2.0.0-rc.9': 17a791924248bac6a47973c8a7e4376da4dbf14c9f9c2d1480b8b7a233e129df
   '@effect/platform-node-shared@4.2.1': c344ae7978f24b126f20acfce4732c193618d7d3b5f7abd6a8f225b21fe93385
+  '@google/model-viewer@4.4.0': 2331fb541ffa0d5bf09f803aa0d20e7831e68612fd63879bf7c07eb3b48e46ae
   '@leeoniya/ufuzzy@1.0.19': 0e3049ebb3beddbcb20a9da53f2ba459dbe663c8b9ca905f3a562d9d36d1a4c0
   '@neslinesli93/qpdf-wasm@0.3.1': 7161e712850d7fde6bd3b7feeb046de72530a7c288878754dcb2d59f03a7263d
   '@texel/color@1.1.11': b3717706409809eceb0f0f35636e4257ac577d447f03b7b84767e9adfb504a5e
@@ -2430,7 +2431,7 @@ importers:
         version: 4.2.1(effect@4.2.1(patch_hash=81ad768bb7261b72be25fc4185812e4a52ced9fd4031da79b07f9ca379fcdb68))
       '@google/model-viewer':
         specifier: 'catalog:'
-        version: 4.4.0(three@0.187.0)
+        version: 4.4.0(patch_hash=2331fb541ffa0d5bf09f803aa0d20e7831e68612fd63879bf7c07eb3b48e46ae)(three@0.187.0)
       '@jsquash/avif':
         specifier: 'catalog:'
         version: 2.1.1
@@ -14485,7 +14486,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@google/model-viewer@4.4.0(three@0.187.0)':
+  '@google/model-viewer@4.4.0(patch_hash=2331fb541ffa0d5bf09f803aa0d20e7831e68612fd63879bf7c07eb3b48e46ae)(three@0.187.0)':
     dependencies:
       '@monogrid/gainmap-js': 3.7.4(three@0.187.0)
       lit: 3.3.3
