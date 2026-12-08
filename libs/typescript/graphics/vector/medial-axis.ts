@@ -40,7 +40,7 @@ class MedialAxis extends Schema.Class<MedialAxis, { readonly brand: unique symbo
     static readonly of = (region: Region, options: MatOptions = {}): Result.Result<MedialAxis, VectorError> =>
         Result.gen(function* () {
             const decoded = yield* Schema.decodeResult(Options)(options);
-            const mats = findMats(region.combine(region, 'union').path.toBeziers(), decoded);
+            const mats = findMats(region.resolved().path.toBeziers(), decoded);
             const disks = yield* Result.all(mats.flatMap((mat) => getAllVertices(mat.cpNode)).map(disk));
             const branches = yield* Result.all(
                 mats
