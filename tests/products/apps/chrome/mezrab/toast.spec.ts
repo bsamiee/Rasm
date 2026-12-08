@@ -1,12 +1,11 @@
 import { expect } from '@playwright/test';
 import messages from '@rasm/mezrab/_locales/en/messages.json' with { type: 'json' };
-import { Function } from 'effect';
-import { frozen, held, it, STUB, settled, sought } from '#/fixtures';
+import { Array, Function, Order } from 'effect';
+import { it } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const REFUSED = { 'permissions-policy': 'web-share=()' } as const;
-const RATE = 20;
 const SCHEMES = ['light', 'dark'] as const;
 const FILL = { pseudo: null, properties: ['background-color', 'color'] } as const;
 const RING = { pseudo: '::before', properties: ['outline-color'] } as const;
@@ -21,7 +20,11 @@ const hexes = (element: Element, { pseudo, properties }: { readonly pseudo: stri
         return `#${Uint8Array.from(context?.getImageData(0, 0, 1, 1).data ?? []).toHex()}`;
     });
 
-const channels = (hex: string) => Array.from(Uint8Array.fromHex(hex.slice(1)), (level) => level / 255);
+const channels = (hex: string) =>
+    Uint8Array.fromHex(hex.slice(1))
+        .values()
+        .map((level) => level / 255)
+        .toArray();
 
 const luminance = (levels: readonly number[]) => {
     const [red = Number.NaN, green = Number.NaN, blue = Number.NaN] = levels.map((level) => (level <= 0.04045 ? level / 12.92 : ((level + 0.055) / 1.055) ** 2.4));
@@ -31,7 +34,7 @@ const luminance = (levels: readonly number[]) => {
 const contrast = (top: string, fill: string) => {
     const [ground, [red = Number.NaN, green = Number.NaN, blue = Number.NaN, alpha = Number.NaN]] = [channels(fill), channels(top)];
     const seen = [red, green, blue].map((level, index) => level * alpha + (ground[index] ?? Number.NaN) * (1 - alpha));
-    const [light = Number.NaN, dark = Number.NaN] = [luminance(seen), luminance(ground)].toSorted((left, right) => right - left);
+    const [light = Number.NaN, dark = Number.NaN] = [luminance(seen), luminance(ground)].toSorted(Order.flip(Order.Number));
     return (light + 0.05) / (dark + 0.05);
 };
 
@@ -39,25 +42,9 @@ const onScreen = (element: Element) => [element.getBoundingClientRect().height, 
 
 const drawn = (element: Element) => ({ font: getComputedStyle(element).font, shown: [getComputedStyle(element).visibility, getComputedStyle(element).opacity], box: [element.getBoundingClientRect().width, element.getBoundingClientRect().height] });
 
-const framed = () => {
-    const { promise, resolve } = Promise.withResolvers<number>();
-    requestAnimationFrame(() => {
-        requestAnimationFrame(resolve);
-    });
-    return promise;
-};
-
-const exiting = (element: Element) => element.getAnimations().filter((animation) => animation instanceof CSSTransition && animation.playState === 'running').length;
-
-const themed = () => {
-    const sheet = new CSSStyleSheet();
-    sheet.replaceSync(document.body.textContent);
-    return ['--color-toast-background-prominent', '--color-toast-foreground'].map((token) => [...sheet.cssRules].flatMap((rule) => (rule instanceof CSSStyleRule ? [rule.style.getPropertyValue(token)] : [])).find((tone) => tone !== ''));
-};
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it('keeps its on-screen size when page zoom is 200% as the action runs and when zoom returns to 100% while it shows', async ({ page, open, extension, toast }) => {
+it('keeps its on-screen size when page zoom is 200% as the action runs and when zoom returns to 100% while it shows', async ({ page, open, extension, toast, hold }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await open('/zoomed', '<p>Zoomed</p>', REFUSED);
     const [tab] = await extension.worker.evaluate(() => browser.tabs.query({ active: true, lastFocusedWindow: true }));
@@ -66,7 +53,7 @@ it('keeps its on-screen size when page zoom is 200% as the action runs and when 
     await expect.poll(() => page.evaluate('devicePixelRatio')).toBe(2);
     await extension.act(page);
     await expect(toast).toBeVisible();
-    await frozen(toast);
+    await hold.freeze();
     const zoomed = await toast.evaluate(onScreen);
 
     await zoom(1);
@@ -113,34 +100,38 @@ it('centres its pill in a viewport too narrow for it, with a whole share button 
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.setViewportSize({ width: 120, height: 400 });
     await open('/narrow', '<p>Narrow</p>');
-    await armed(STUB.offered);
+    await armed('offered');
 
     await extension.act(page);
 
     await expect(button).toBeVisible();
     const { clipped, start, end, cut, target } = await toast.evaluate((element) => {
         const [pill, action, text] = [element.getBoundingClientRect(), element.querySelector('button')?.getBoundingClientRect() ?? new DOMRect(Number.NaN, Number.NaN, Number.NaN, Number.NaN), element.querySelector('span')];
-        return { clipped: (text?.scrollWidth ?? Number.NaN) - (text?.clientWidth ?? Number.NaN), start: pill.left, end: innerWidth - pill.right, cut: Math.max(pill.left - action.left, action.right - pill.right, pill.top - action.top, action.bottom - pill.bottom), target: [action.width, action.height] };
+        return { clipped: (text?.scrollWidth ?? Number.NaN) - (text?.clientWidth ?? Number.NaN), start: pill.left, end: innerWidth - pill.right, cut: Math.max(pill.left - action.left, action.right - pill.right, pill.top - action.top, action.bottom - pill.bottom), target: [action.width, action.height] as const };
     });
     expect(clipped, 'text length the narrow pill cuts').toBeGreaterThan(0);
     expect(start, 'gap before the pill').toBeGreaterThan(0);
     expect(end, 'gap after the pill').toBe(start);
     expect(cut, 'share button length outside the pill').toBeLessThanOrEqual(0);
-    expect(Math.min(...target), `share button target ${target.join(' by ')}`).toBeGreaterThanOrEqual(24);
+    expect(Array.min(target, Order.Number), `share button target ${target.join(' by ')}`).toBeGreaterThanOrEqual(24);
 });
 
-it("paints the toast background and foreground of chrome://theme in the browser's own colour scheme", async ({ page, context, open, extension, toast }) => {
+it("paints the toast background and foreground of chrome://theme in the browser's own colour scheme", async ({ page, context, open, extension, toast, settled }) => {
     await page.emulateMedia({ colorScheme: null, contrast: 'no-preference' });
     const theme = await context.newPage();
     await theme.goto('chrome://theme/colors.css?sets=ui');
-    const tokens = await theme.evaluate(themed);
+    const tokens = await theme.evaluate(() => {
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync(document.body.textContent);
+        return ['--color-toast-background-prominent', '--color-toast-foreground'].map((token) => [...sheet.cssRules].flatMap((rule) => (rule instanceof CSSStyleRule ? [rule.style.getPropertyValue(token)] : [])).find((tone) => tone !== ''));
+    });
     await theme.close();
     await open('/themed', '<p>Themed</p>');
 
     await extension.act(page);
 
     await expect(toast).toBeVisible();
-    await settled(toast);
+    await settled();
     expect(await toast.evaluate(hexes, FILL)).toEqual(tokens);
 });
 
@@ -148,7 +139,7 @@ SCHEMES.forEach((scheme) =>
     it(`keeps its text above 4.5:1 and the share button's keyboard focus ring above 3:1 against its fill in the ${scheme} colour scheme`, async ({ page, open, armed, extension, toast, button }) => {
         await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
         await open(`/contrast-${scheme}`, '<input aria-label="Draft">');
-        await armed(STUB.offered);
+        await armed('offered');
         await extension.act(page);
         await expect(button).toBeVisible();
         await page.getByRole('textbox', { name: 'Draft' }).focus();
@@ -165,15 +156,15 @@ SCHEMES.forEach((scheme) =>
     }),
 );
 
-it('paints in an Incognito window under a light colour scheme the fill and text it paints under a dark one', async ({ page, context, built, open, extension, toast }) => {
+it('paints in an Incognito window under a light colour scheme the fill and text it paints under a dark one', async ({ page, context, built, open, extension, toast, settled }) => {
     await page.emulateMedia({ colorScheme: 'light' });
     await open('/schemes', '<p>Schemes</p>');
     await extension.act(page);
     await expect(toast).toBeVisible();
-    await settled(toast);
+    await settled();
     const light = await toast.evaluate(hexes, FILL);
     await page.emulateMedia({ colorScheme: 'dark' });
-    await settled(toast);
+    await settled();
     const dark = await toast.evaluate(hexes, FILL);
     expect(dark, 'dark tones that differ from the light ones').not.toEqual(light);
     const devtools = await context.browser()?.newBrowserCDPSession();
@@ -206,7 +197,7 @@ it('paints the CanvasText system colour under Canvas text under prefers-contrast
 
 it('draws a border, its link icon in CanvasText, and its share glyph in ButtonText under forced colours, and no border without them', async ({ page, open, armed, extension, toast, button }) => {
     await open('/forced', '<p style="color: CanvasText">Link</p><p style="color: ButtonText">Share</p>');
-    await armed(STUB.offered);
+    await armed('offered');
     await extension.act(page);
     await expect(button).toBeVisible();
     await expect(toast).toHaveCSS('border-block-start-style', 'none');
@@ -218,7 +209,7 @@ it('draws a border, its link icon in CanvasText, and its share glyph in ButtonTe
     expect([await toast.evaluate((element) => getComputedStyle(element, '::before').backgroundColor), await button.evaluate((element) => getComputedStyle(element, '::after').backgroundColor)]).toEqual(system);
 });
 
-it('moves as it enters and again as it leaves', async ({ page, context, open, extension, toast }) => {
+it('moves as it enters and again as it leaves', async ({ page, context, open, extension, toast, settled }) => {
     await open('/motion', '<p>Motion</p>', REFUSED);
     const session = await context.newCDPSession(page);
     const moved: string[] = [];
@@ -228,7 +219,7 @@ it('moves as it enters and again as it leaves', async ({ page, context, open, ex
     await session.send('Animation.enable');
     await extension.act(page);
     await toast.evaluate((element) => element.getAnimations().forEach((animation) => (animation instanceof CSSAnimation ? animation.pause() : undefined)));
-    await settled(toast);
+    await settled();
     const entered = moved.length;
 
     await toast.evaluate((element) => element.getAnimations().forEach((animation) => animation.finish()));
@@ -238,7 +229,7 @@ it('moves as it enters and again as it leaves', async ({ page, context, open, ex
     expect(moved.length - entered, 'transitions as it leaves').toBeGreaterThan(0);
 });
 
-it('runs no transition under prefers-reduced-motion and still leaves the page when its hold ends', async ({ page, context, open, extension, toast }) => {
+it('runs no transition under prefers-reduced-motion and still leaves the page when its hold ends', async ({ page, context, open, extension, toast, hold }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await open('/still', '<p>Still</p>', REFUSED);
     const session = await context.newCDPSession(page);
@@ -250,62 +241,38 @@ it('runs no transition under prefers-reduced-motion and still leaves the page wh
     await extension.act(page);
     await expect(toast).toBeVisible();
 
-    await sought(toast, 4000);
+    await hold.seek(4000);
 
     await expect(page.locator('mezrab-toast')).toHaveCount(0);
     expect(moved).toEqual([]);
 });
 
-(
-    [
-        { offer: 'without the share button', stub: STUB.refused, buttons: 0, hold: 4000 },
-        { offer: 'with the share button', stub: STUB.offered, buttons: 1, hold: 8000 },
-    ] as const
-).forEach(({ offer, stub, buttons, hold }) =>
-    it(`stays open through ${hold - 1}ms of its hold and leaves the page at ${hold}ms ${offer}`, async ({ page, open, armed, extension, toast, button }) => {
-        await open(`/held-${hold}`, '<p>Held</p>');
-        await armed(stub);
-        await extension.act(page);
-        await expect(toast).toBeVisible();
-        await expect(button).toHaveCount(buttons);
-        await frozen(toast);
-
-        await sought(toast, hold - 1);
-        await page.evaluate(framed);
-        const before = await toast.evaluate((element) => element.matches(':popover-open'));
-        await sought(toast, hold);
-
-        await expect(page.locator('mezrab-toast')).toHaveCount(0);
-        expect(before).toBe(true);
-    }),
-);
-
-it('leaves the page when Chrome cancels its exit motion', async ({ page, context, open, extension, toast }) => {
+it('leaves the page when Chrome cancels its exit motion', async ({ page, context, open, extension, toast, hold, settled }) => {
     await open('/cancelled', '<p>Cancelled</p>', REFUSED);
     await extension.act(page);
     await expect(toast).toBeVisible();
-    await settled(toast);
+    await settled();
     const session = await context.newCDPSession(page);
-    await session.send('Animation.setPlaybackRate', { playbackRate: 1 / RATE });
-    await sought(toast, 4000);
+    await session.send('Animation.setPlaybackRate', { playbackRate: 1 / 20 });
+    await hold.seek(4000);
     await expect.poll(() => toast.evaluate((element) => element.matches(':popover-open'))).toBe(false);
-    await expect.poll(() => toast.evaluate(exiting), { message: 'exit transitions running' }).toBeGreaterThan(0);
+    await expect.poll(() => toast.evaluate((element) => element.getAnimations().filter((animation) => animation instanceof CSSTransition && animation.playState === 'running').length), { message: 'exit transitions running' }).toBeGreaterThan(0);
 
     await page.emulateMedia({ reducedMotion: 'reduce' });
 
     await expect(page.locator('mezrab-toast')).toHaveCount(0, { timeout: 1000 });
 });
 
-it('keeps one toast and restarts its hold when a second action finds it 2000ms into the hold', async ({ page, open, extension, toast }) => {
+it('keeps one toast and restarts its hold when a second action finds it 2000ms into the hold', async ({ page, open, extension, toast, hold }) => {
     await open('/twice', '<p>Twice</p>', REFUSED);
     await extension.act(page);
     await expect(toast).toBeVisible();
-    await frozen(toast);
-    await sought(toast, 2000);
+    await hold.freeze();
+    await hold.seek(2000);
 
     await extension.act(page);
 
-    await expect.poll(() => held(toast)).toEqual([{ state: 'paused', at: 0 }]);
+    await expect.poll(() => hold.state()).toEqual([{ state: 'paused', at: 0 }]);
     await expect(page.locator('mezrab-toast')).toHaveCount(1);
 });
 

@@ -2,8 +2,6 @@ import type { Page } from '@playwright/test';
 import mezrab from '@rasm/mezrab/package.json' with { type: 'json' };
 import type { Extension } from '@rasm/testing/extension';
 import { media } from '@rasm/testing/media';
-import { Effect } from 'effect';
-import { isolate, STUB } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -15,7 +13,7 @@ const JOURNAL = {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const shareable = (stage: { readonly page: Page; readonly extension: Extension }) => isolate(stage, STUB.offered).pipe(Effect.andThen(Effect.promise(() => stage.extension.act(stage.page))), Effect.runPromise);
+const shareable = ({ page, extension }: { readonly page: Page; readonly extension: Extension }) => extension.evaluate(page, 'navigator.canShare = () => true; navigator.share = () => Promise.resolve();').then(() => extension.act(page));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

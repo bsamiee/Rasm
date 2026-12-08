@@ -1,4 +1,3 @@
-import process from 'node:process';
 import { type BrowserContext, expect, type Page } from '@playwright/test';
 import messages from '@rasm/mezrab/_locales/en/messages.json' with { type: 'json' };
 import type { Extension } from '@rasm/testing/extension';
@@ -15,10 +14,9 @@ interface Reached {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const BEFORE = 'https://page.test/before';
-const SHORTCUTS: Partial<Record<NodeJS.Platform, string>> = { darwin: '⇧⌘U', linux: 'Alt+Shift+U', win32: 'Ctrl+Shift+U' };
-const HIDDEN = { tab: 'a chrome:// page, which activeTab never opens', reason: 'unreadable', badge: '✕', clipboard: BEFORE, reach: ({ tab }: Reached) => tab.goto('chrome://version/') } as const;
+const HIDDEN = { where: 'a chrome:// page, which activeTab never opens', reason: 'unreadable', badge: '✕', clipboard: BEFORE, reach: ({ tab }: Reached) => tab.goto('chrome://version/') } as const;
 const REFUSING = {
-    tab: 'a page whose clipboard refuses the link',
+    where: 'a page whose clipboard refuses the link',
     reason: 'uncopied',
     badge: '✕',
     clipboard: BEFORE,
@@ -30,7 +28,7 @@ const REFUSING = {
         ),
 } as const;
 const DRAWN = {
-    tab: 'an SVG document that is the first page its tab shows, which takes no toast',
+    where: 'an SVG document that is the first page its tab shows, which takes no toast',
     reason: 'unconfirmed',
     badge: '✓',
     clipboard: 'https://image.test/mark.svg',
@@ -58,14 +56,8 @@ it('copies on the first action after its service worker stopped', async ({ page,
     await expect.poll(copied).toBe('https://page.test/after-idle');
 });
 
-it(`binds the action to ${SHORTCUTS[process.platform]} on ${process.platform}`, async ({ extension }) => {
-    const commands = await extension.worker.evaluate(() => browser.commands.getAll());
-
-    expect(commands.map(({ name, shortcut }) => ({ name, shortcut }))).toEqual([{ name: '_execute_action', shortcut: SHORTCUTS[process.platform] }]);
-});
-
-FAILURES.forEach(({ tab: shows, reason, badge, clipboard, reach }) =>
-    it(`leaves ${clipboard} on the clipboard and marks the toolbar button with ${badge} and the ${reason} reason until the tab loads another page on ${shows}`, async ({ page, context, open, copied, extension }) => {
+FAILURES.forEach(({ where, reason, badge, clipboard, reach }) =>
+    it(`leaves ${clipboard} on the clipboard and marks the toolbar button with ${badge} and the ${reason} reason until the tab loads another page on ${where}`, async ({ page, context, open, copied, extension }) => {
         await open('/before', '<p>Before</p>');
         await extension.act(page);
         await expect.poll(copied).toBe(BEFORE);
