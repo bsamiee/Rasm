@@ -1,4 +1,4 @@
-import { Array, Data, Function, Option, Order, Predicate, Struct } from 'effect';
+import { Array, Data, Function, Option, Order, Struct } from 'effect';
 import { Script } from 'icu';
 import { Line } from '#/composition/line';
 import { Paragraph } from '#/composition/paragraph';
@@ -180,15 +180,7 @@ const distribute = (pieces: Array.NonEmptyReadonlyArray<Laid>, { width, align, c
                 line.runs,
                 Line.Run.match({
                     Inline: (inline) => inline,
-                    Shaped: (held) => {
-                        const { glyphs, span } = held.shaped;
-                        const backward = held.level % 2 === 1;
-                        const order = glyphs.map(({ cluster }, index) => [cluster, index] as const);
-                        const carriers = new Map(backward ? order.toReversed() : order);
-                        const ends = new Map(Array.window([...Array.dedupe(glyphs.map(Struct.get('cluster')).toSorted(Order.Number)), span.end], 2).map(([own, next]) => [next, carriers.get(own)] as const));
-                        const taken = new Set(boundaries.map((boundary) => ends.get(boundary)).filter(Predicate.isNotUndefined));
-                        return { ...held, shaped: ShapedText.make({ ...held.shaped, glyphs: glyphs.map((glyph, index) => (taken.has(index) ? { ...glyph, xAdvance: glyph.xAdvance + gap, xOffset: glyph.xOffset + (backward ? gap : 0) } : glyph)) }) };
-                    },
+                    Shaped: (held) => ({ ...held, shaped: held.shaped.space(boundaries.map((boundary) => [boundary, gap] as const)) }),
                 }),
             ),
         }),
