@@ -1718,6 +1718,9 @@ importers:
       spectral.js:
         specifier: 'catalog:'
         version: 3.0.0(patch_hash=efbe6c73772ba6bbbe05bcbc572b8ee8f86f6492aeb559f94a37d014792bf800)
+      yaml:
+        specifier: 'catalog:'
+        version: 3.0.0-2
     devDependencies:
       '@types/culori':
         specifier: 'catalog:'

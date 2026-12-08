@@ -24,6 +24,7 @@
         "./icc/transform": "./icc/transform.ts",
         "./interpolation": "./interpolation.ts",
         "./lut": "./lut.ts",
+        "./ocio": "./ocio.ts",
         "./palette": "./palette.ts",
         "./raster": "./raster.ts",
         "./scale": "./scale.ts",
@@ -45,6 +46,7 @@
             "./icc/transform": "./dist/icc/transform.js",
             "./interpolation": "./dist/interpolation.js",
             "./lut": "./dist/lut.js",
+            "./ocio": "./dist/ocio.js",
             "./palette": "./dist/palette.js",
             "./raster": "./dist/raster.js",
             "./scale": "./dist/scale.js",
@@ -67,7 +69,8 @@
         "ml-fcnnls": "catalog:",
         "ml-levenberg-marquardt": "catalog:",
         "postcss": "catalog:",
-        "spectral.js": "catalog:"
+        "spectral.js": "catalog:",
+        "yaml": "catalog:"
     },
     "devDependencies": {
         "@types/culori": "catalog:",
