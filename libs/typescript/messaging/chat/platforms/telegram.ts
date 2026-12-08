@@ -55,10 +55,15 @@ const Telegram = {
             Effect.map(({ token, environment, apiUrl }) =>
                 TelegramChat.layer({ token, environment: Option.getOrUndefined(environment), apiUrl: Option.getOrUndefined(apiUrl)?.href, ...rest }).pipe(
                     Layer.provide(
-                        Option.match(apiUrl, {
-                            onNone: () => Egress.make({ hosts: [new URL(TelegramBotApi.defaultApiUrl).hostname] }),
-                            onSome: ({ hostname }) => Egress.make({ hosts: [hostname], protocols: ['https:', 'http:'], allowPrivate: true }),
-                        }).layer(),
+                        apiUrl.pipe(
+                            Option.match({
+                                onNone: () => ({ hosts: [new URL(TelegramBotApi.defaultApiUrl).hostname] }),
+                                onSome: ({ hostname }) => ({ hosts: [hostname], protocols: ['https:', 'http:'] as const, allowPrivate: true }),
+                            }),
+                            Schema.decodeEffect(Egress),
+                            Effect.map((egress) => egress.layer()),
+                            Layer.unwrap,
+                        ),
                     ),
                 ),
             ),

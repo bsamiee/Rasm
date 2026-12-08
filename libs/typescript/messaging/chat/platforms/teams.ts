@@ -1,13 +1,16 @@
 import { TeamsChat } from '@effect/chat-teams';
 import { Egress } from '@rasm/http/policy/egress';
-import { Config, Effect, Layer } from 'effect';
+import { Config, Effect, Layer, Schema } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const egressOf = ({ connectorUrl, openIdMetadataUrl, loginUrl, connectorHosts, redirectHosts, fileHostSuffixes }: TeamsChat.Cloud) =>
-    Egress.make({
+    Schema.decodeEffect(Egress)({
         hosts: [...[connectorUrl, openIdMetadataUrl, loginUrl].map((url) => new URL(url).hostname), ...connectorHosts, ...redirectHosts, ...fileHostSuffixes.map((suffix) => suffix.replace(/^\./u, '')).flatMap((domain) => [domain, `.${domain}`])],
-    });
+    }).pipe(
+        Effect.map((egress) => egress.layer()),
+        Layer.unwrap,
+    );
 
 const loadConfig = (prefix = 'teams') =>
     Config.all({
@@ -24,11 +27,11 @@ const Teams = {
         loadConfig(prefix).pipe(
             Effect.map(({ appId, tenantId, clientSecret }) => TeamsChat.layer({ appId, tenantId, credentials: clientSecret, ...rest })),
             Layer.unwrap,
-            Layer.provide(egressOf(rest.cloud ?? TeamsChat.publicCloud).layer()),
+            Layer.provide(egressOf(rest.cloud ?? TeamsChat.publicCloud)),
         ),
     layerWebhook: (options: Parameters<typeof TeamsChat.layerWebhook>[0]) =>
         TeamsChat.TeamsChat.pipe(
-            Effect.map(({ cloud }) => TeamsChat.layerWebhook(options).pipe(Layer.provide(egressOf(cloud).layer()))),
+            Effect.map(({ cloud }) => TeamsChat.layerWebhook(options).pipe(Layer.provide(egressOf(cloud)))),
             Layer.unwrap,
         ),
 };
