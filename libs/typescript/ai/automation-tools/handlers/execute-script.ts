@@ -1,5 +1,5 @@
 import { AutomationClient } from '@rasm/macos-automation/client';
-import { ToolCall } from '@rasm/mcp/tool-call';
+import { ToolCall } from '@rasm/mcp/server/tool-call';
 import { Unmatched } from '@rasm/search/errors';
 import { Context, Effect, Option, Struct } from 'effect';
 import type { Tool } from 'effect/ai';

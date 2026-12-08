@@ -10,9 +10,9 @@ import { HttpRouter, HttpServerRespondable } from 'effect/http';
 import { HttpApiBuilder, type HttpApiEndpoint, HttpApiError } from 'effect/http-api';
 import { Jwk, Jwt } from 'effect/jose';
 import { Host, NetAddress } from 'effect/net';
-import { HandlesApi } from '#/handles';
-import { HandleStore } from '#/store';
-import { ToolCall } from '#/tool-call';
+import { HandlesApi } from '#/server/handles';
+import { HandleStore } from '#/server/store';
+import { ToolCall } from '#/server/tool-call';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

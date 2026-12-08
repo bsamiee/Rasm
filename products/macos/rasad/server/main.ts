@@ -7,7 +7,7 @@ import { UnifiedLog } from '@rasm/darwin/telemetry/log';
 import { KernelStatistics } from '@rasm/darwin/telemetry/statistics';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog';
 import { AutomationClient } from '@rasm/macos-automation/client';
-import { Cli } from '@rasm/mcp/cli';
+import { Cli } from '@rasm/mcp/server/cli';
 import { NodeTelemetry } from '@rasm/telemetry/sdk/node';
 import { Duration, Effect, Layer, Option } from 'effect';
 import { SecureRandom } from 'effect/crypto';

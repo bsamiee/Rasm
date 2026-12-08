@@ -4,7 +4,7 @@ import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map';
 import { Server } from '@rasm/mcp/server';
-import { ToolCall } from '@rasm/mcp/tool-call';
+import { ToolCall } from '@rasm/mcp/server/tool-call';
 import { Array, Cause, Context, Duration, Effect, Equivalence, HashSet, Option, Predicate, Record, Result, Stream, Struct, SubscriptionRef, UndefinedOr } from 'effect';
 import type { Tool } from 'effect/ai';
 import type { Tools } from '#/definitions';

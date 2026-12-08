@@ -4,7 +4,7 @@ import { AutomationClient } from '@rasm/macos-automation/client';
 import { ApplicationFailure } from '@rasm/macos-automation/errors';
 import { Element } from '@rasm/macos-automation/interface/element';
 import { Server } from '@rasm/mcp/server';
-import { ToolCall } from '@rasm/mcp/tool-call';
+import { ToolCall } from '@rasm/mcp/server/tool-call';
 import { Array, Cause, Config, Context, Effect, HashMap, Match, Option, Predicate, Record, Result, Schema, Struct, SubscriptionRef, Tuple } from 'effect';
 import { McpSchema, type Tool } from 'effect/ai';
 import { Flag, GlobalFlag } from 'effect/cli';

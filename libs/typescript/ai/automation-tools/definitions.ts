@@ -10,8 +10,8 @@ import { Default } from '@rasm/macos-automation/default';
 import { ApplicationFailure } from '@rasm/macos-automation/errors';
 import { Element } from '@rasm/macos-automation/interface/element';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map';
-import { HandlesApi } from '@rasm/mcp/handles';
 import { Server } from '@rasm/mcp/server';
+import { HandlesApi } from '@rasm/mcp/server/handles';
 import { Array, Context, Effect, Record, Schema, SchemaGetter, Struct } from 'effect';
 import { Tool } from 'effect/ai';
 

@@ -99,14 +99,14 @@ Key files in `libs/typescript/macos/automation`:
 
 Key files in `libs/typescript/ai/mcp`:
 - `server.ts` (`Server`) gives every tool call a handle, holds notices per handle, and returns calls early after `answer-within` (50s default)
-- `store.ts` (`HandleStore`) saves handle state to `handles.sqlite`, so a server restart keeps it
-- `handles.ts` (`HandlesApi`) declares the HTTP API risman calls
-- `tool-call.ts` (`ToolCall`) registers toolkits with strict validation, typed structured results, parameter issue paths, progress reporting, and extra content blocks
-- `peer-tools.ts` (`PeerTools`) defines the peer RPC group for forwarding tool calls to connected plug-ins
-- `resource.ts` (`Resource`) registers schema-backed static and templated resources with change tracking
-- `upstream.ts` (`Upstream`) forwards external MCP servers and peer plug-ins, which Atelier uses for Adobe's native servers and UXP plug-ins
-- `cli.ts` (`Cli`) starts the server over Streamable HTTP or stdio and reads its settings
-- `config.ts` (`McpConfig`) reads `.mcp.json` server entries and resolves configured server URLs
+- `server/store.ts` (`HandleStore`) saves handle state to `handles.sqlite`, so a server restart keeps it
+- `server/handles.ts` (`HandlesApi`) declares the HTTP API risman calls
+- `server/tool-call.ts` (`ToolCall`) registers toolkits with strict validation, typed structured results, parameter issue paths, progress reporting, and extra content blocks
+- `server/peer-tools.ts` (`PeerTools`) defines the peer RPC group for forwarding tool calls to connected plug-ins
+- `server/resource.ts` (`Resource`) registers schema-backed static and templated resources with change tracking
+- `client/upstream.ts` (`Upstream`) forwards external MCP servers and peer plug-ins, which Atelier uses for Adobe's native servers and UXP plug-ins
+- `server/cli.ts` (`Cli`) starts the server over Streamable HTTP or stdio and reads its settings
+- `client/config.ts` (`McpConfig`) reads `.mcp.json` server entries and resolves configured server URLs
 
 Key files in `libs/typescript/ai/automation-tools`:
 - `definitions.ts` defines each tool, and `handlers/` holds one handler file per tool, named for it
@@ -193,7 +193,7 @@ risman is one hooks module, `plugins/claude/risman/hooks/register.ts`, running i
 risman adds delivery and nothing else:
 - Without risman, notices still lead the next result of the same handle
 - Server and library defects are fixed in the server or library, never covered in risman
-- Server and risman both import the handles API from `libs/typescript/ai/mcp/handles.ts`
+- Server and risman both import the handles API from `libs/typescript/ai/mcp/server/handles.ts`
 
 ## [10]-[CHANGES]
 

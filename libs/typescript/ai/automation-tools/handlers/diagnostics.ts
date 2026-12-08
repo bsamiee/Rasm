@@ -1,7 +1,7 @@
 import { pathToFileURL } from 'node:url';
 import { AutomationClient } from '@rasm/macos-automation/client';
-import { Cli } from '@rasm/mcp/cli';
 import { Server } from '@rasm/mcp/server';
+import { Cli } from '@rasm/mcp/server/cli';
 import { Array, Context, Effect, Option, Schema, Struct, SubscriptionRef, UndefinedOr } from 'effect';
 import type { Tool } from 'effect/ai';
 import { Tools } from '#/definitions';

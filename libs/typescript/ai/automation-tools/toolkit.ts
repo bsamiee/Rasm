@@ -1,6 +1,6 @@
 import { InterfaceMap } from '@rasm/macos-automation/interface/map';
-import { Cli } from '@rasm/mcp/cli';
 import { Server } from '@rasm/mcp/server';
+import { Cli } from '@rasm/mcp/server/cli';
 import { Context, Effect, Layer, Option } from 'effect';
 import { Toolkit } from 'effect/ai';
 import { Tools } from '#/definitions';

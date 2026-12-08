@@ -1,4 +1,4 @@
-import { McpConfig } from '@rasm/mcp/config';
+import { McpConfig } from '@rasm/mcp/client/config';
 import { uxpConfig } from '@rasm/uxp/vite';
 import { Effect } from 'effect';
 import { defineConfig } from 'vite';

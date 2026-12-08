@@ -18,14 +18,14 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./cli": "./cli.ts",
-        "./config": "./config.ts",
-        "./handles": "./handles.ts",
-        "./peer-tools": "./peer-tools.ts",
-        "./resource": "./resource.ts",
+        "./client/config": "./client/config.ts",
+        "./client/upstream": "./client/upstream.ts",
         "./server": "./server.ts",
-        "./tool-call": "./tool-call.ts",
-        "./upstream": "./upstream.ts",
+        "./server/cli": "./server/cli.ts",
+        "./server/handles": "./server/handles.ts",
+        "./server/peer-tools": "./server/peer-tools.ts",
+        "./server/resource": "./server/resource.ts",
+        "./server/tool-call": "./server/tool-call.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -33,14 +33,14 @@
             "#/*": "./dist/*.js"
         },
         "exports": {
-            "./cli": "./dist/cli.js",
-            "./config": "./dist/config.js",
-            "./handles": "./dist/handles.js",
-            "./peer-tools": "./dist/peer-tools.js",
-            "./resource": "./dist/resource.js",
+            "./client/config": "./dist/client/config.js",
+            "./client/upstream": "./dist/client/upstream.js",
             "./server": "./dist/server.js",
-            "./tool-call": "./dist/tool-call.js",
-            "./upstream": "./dist/upstream.js",
+            "./server/cli": "./dist/server/cli.js",
+            "./server/handles": "./dist/server/handles.js",
+            "./server/peer-tools": "./dist/server/peer-tools.js",
+            "./server/resource": "./dist/server/resource.js",
+            "./server/tool-call": "./dist/server/tool-call.js",
             "./package.json": "./package.json"
         },
         "access": "public"

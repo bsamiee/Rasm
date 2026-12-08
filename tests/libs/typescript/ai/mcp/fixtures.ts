@@ -1,9 +1,9 @@
 import { layerAead, layerSecureRandom } from '@effect/platform-node/NodeCrypto';
 import { layer } from '@effect/platform-node/NodeFileSystem';
-import { Resource } from '@rasm/mcp/resource';
+import { Upstream } from '@rasm/mcp/client/upstream';
 import { Server } from '@rasm/mcp/server';
-import { ToolCall } from '@rasm/mcp/tool-call';
-import { Upstream } from '@rasm/mcp/upstream';
+import { Resource } from '@rasm/mcp/server/resource';
+import { ToolCall } from '@rasm/mcp/server/tool-call';
 import { Array, Cause, Context, Duration, Effect, Layer, MutableRef, Option, Predicate, Record, Ref, Schema, Stream, String, Struct, SubscriptionRef, UndefinedOr } from 'effect';
 import { McpProtocol, McpSchema, McpServer, McpTest, Tool, Toolkit } from 'effect/ai';
 import { FetchHttpClient, HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from 'effect/http';

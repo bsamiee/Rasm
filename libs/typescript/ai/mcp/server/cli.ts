@@ -17,8 +17,8 @@ import { HttpBody, HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse
 import { AddressResolver, Host, NetAddress } from 'effect/net';
 import { UserDirectories } from 'effect/persistence';
 import { type RpcMessage, RpcSerialization } from 'effect/rpc';
-import { HandlesApi } from '#/handles';
 import { Server } from '#/server';
+import { HandlesApi } from '#/server/handles';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -55,7 +55,7 @@ const CallArguments = {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Cli extends Context.Service<Cli, { readonly cache: (owner: string, kind: string) => string; readonly logs: string; readonly state: string }>()('@rasm/mcp/cli') {
+class Cli extends Context.Service<Cli, { readonly cache: (owner: string, kind: string) => string; readonly logs: string; readonly state: string }>()('@rasm/mcp/server/cli') {
     static readonly serve = <E, R, E2, R2, const Flags extends Parameters<typeof Command.withGlobalFlags>[1]>({
         manifest: { identifier, ...manifest },
         instructions,

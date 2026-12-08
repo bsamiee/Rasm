@@ -7,7 +7,7 @@ import { InterfaceDescription } from '@rasm/macos-automation/interface/descripti
 import { Element } from '@rasm/macos-automation/interface/element';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map';
 import { Server } from '@rasm/mcp/server';
-import { ToolCall } from '@rasm/mcp/tool-call';
+import { ToolCall } from '@rasm/mcp/server/tool-call';
 import { Array, Cause, Data, Effect, Equal, Function, HashSet, Match, Option, Predicate, Ref, Result, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import type { Tool } from 'effect/ai';
 import { Tools } from '#/definitions';

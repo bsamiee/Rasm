@@ -6,8 +6,8 @@ import { McpClient, McpClientError, McpProtocol, McpSchema, McpServer } from 'ef
 import { SecureRandom } from 'effect/crypto';
 import { type HttpClient, HttpStatus } from 'effect/http';
 import { Rpc, RpcClientError, type RpcGroup } from 'effect/rpc';
-import { PeerTools } from '#/peer-tools';
 import { Server } from '#/server';
+import { PeerTools } from '#/server/peer-tools';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

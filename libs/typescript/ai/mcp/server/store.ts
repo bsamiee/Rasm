@@ -6,7 +6,7 @@ import { Table } from '@rasm/database/table';
 import { Array, Context, Effect, Layer, Option, Record, Redacted, Ref, Schema, Stream, Struct, TxRef, TxSubscriptionRef } from 'effect';
 import { Jwk } from 'effect/jose';
 import { SqlClient } from 'effect/sql';
-import { HandlesApi } from '#/handles';
+import { HandlesApi } from '#/server/handles';
 
 // --- [MODELS] --------------------------------------------------------------------------
 

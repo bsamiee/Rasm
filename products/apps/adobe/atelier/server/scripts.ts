@@ -8,7 +8,7 @@ import { AlertSuppression } from '@rasm/illustrator/scripting/alerts.es5';
 import { DoScriptEnvelope } from '@rasm/indesign/scripting/do-script.node';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client';
-import { ToolCall } from '@rasm/mcp/tool-call';
+import { ToolCall } from '@rasm/mcp/server/tool-call';
 import { HostError } from '@rasm/object-model/errors';
 import type { Peer } from '@rasm/rpc/transport/peer';
 import { Unmatched } from '@rasm/search/errors';

@@ -1,6 +1,6 @@
 import { layerSecureRandom } from '@effect/platform-node/NodeCrypto';
 import { assert, describe, it } from '@effect/vitest';
-import { Upstream } from '@rasm/mcp/upstream';
+import { Upstream } from '@rasm/mcp/client/upstream';
 import { Array, Cause, Duration, Effect, Function, HashSet, MutableRef, Option, Queue, Result, Schema, Stream, Struct, SubscriptionRef } from 'effect';
 import { McpProtocol, type McpTest } from 'effect/ai';
 import { FetchHttpClient } from 'effect/http';

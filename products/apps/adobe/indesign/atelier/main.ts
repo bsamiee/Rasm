@@ -12,7 +12,7 @@ import { TextSettings } from '@rasm/indesign/text/settings';
 import { workspace } from '@rasm/indesign/workspace/menus';
 import { toolbar } from '@rasm/indesign/workspace/toolbar';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
-import { PeerTools } from '@rasm/mcp/peer-tools';
+import { PeerTools } from '@rasm/mcp/server/peer-tools';
 import { HostError } from '@rasm/object-model/errors';
 import { TextStyle } from '@rasm/typography/text/style';
 import { UxpHost } from '@rasm/uxp/host';

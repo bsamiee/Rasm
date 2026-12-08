@@ -14,7 +14,7 @@ const CurrentToolCall = Context.Reference<{
     readonly returnEarly: (ends: Stream.Stream<Schema.Json>) => Effect.Effect<void>;
     readonly awaitRunning: Effect.Effect<void>;
     readonly call: number;
-}>('@rasm/mcp/tool-call/ToolCall', {
+}>('@rasm/mcp/server/tool-call/ToolCall', {
     defaultValue: () => ({
         add: () => Effect.void,
         progress: () => Effect.void,
