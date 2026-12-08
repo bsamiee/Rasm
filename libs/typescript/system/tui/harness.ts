@@ -9,7 +9,7 @@ import { Terminal } from '@rasm/color/terminal';
 import { Array, Cause, Context, Effect, Formatter, Function, Layer, Option, Schema, Struct } from 'effect';
 import { AtomRegistry } from 'effect/reactivity';
 import { type Component, Renderer, type View } from 'effect/ui';
-import { TestHost } from 'effect/ui/testing';
+import { type Case, type Play, TestHost } from 'effect/ui/testing';
 import { TuiHost } from '#/host';
 import { KeyMap } from '#/keymap';
 import { Overlay } from '#/overlay';
@@ -21,6 +21,8 @@ type Session = Pick<NonNullable<Parameters<typeof TuiHost.layer>[2]>, 'actions'>
     readonly theme?: NonNullable<Parameters<typeof Theme.detect>[1]> | undefined;
     readonly depth?: (typeof Terminal.Encoded)['depth'] | undefined;
 };
+
+type Stage = Session & { readonly width: number; readonly height: number } & NonNullable<Parameters<typeof TestHost.layer>[0]>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -50,6 +52,33 @@ const decoder = Effect.map(
                 Effect.orDie,
             ),
 );
+
+const stage = Effect.fnUntraced(function* <Model, Msg, Events, Props, R>(start: Effect.Effect<OpenTuiPlay.OpenTuiPlay<Model, Msg, Events, Props>, Play.StepError, R>, { width, height, theme, depth, actions, ...scheduler }: Stage) {
+    const decode = yield* decoder;
+    const live = yield* keymap;
+    const context = yield* Layer.build(
+        Layer.mergeAll(
+            Overlay.layer({ size: { width, height }, focused: () => null }),
+            themed({ theme, depth }).pipe(
+                Effect.flatMap((value) => AtomRegistry.AtomRegistry.useSync((registry) => registry.set(Theme.atom, value))),
+                Layer.effectDiscard,
+            ),
+        ).pipe(Layer.provideMerge(KeyMap.layer({ keymap: live.keymap, typing: { get: Function.constFalse, subscribe: () => Function.constVoid }, actions })), Layer.provideMerge(Layer.mergeAll(TestOpenTuiEvents.layer, AtomRegistry.layer)), Layer.provideMerge(TestHost.layer(scheduler))),
+    );
+    const host = Context.get(context, TestOpenTuiEvents.TestOpenTuiHost);
+    host.rect({ x: 0, y: 0, width, height });
+    const root = yield* start.pipe(Effect.provideContext(context));
+    const overlay = yield* OpenTuiPlay.make(Overlay.Host, {}).pipe(Effect.provideContext(context));
+    const settle = TestHost.settle.pipe(Effect.provideContext(context));
+    return {
+        root,
+        overlay,
+        events: Context.get(context, TestOpenTuiEvents.TestOpenTuiEvents),
+        host,
+        type: root.type,
+        press: (key: KeyLike) => decode(key).pipe(Effect.flatMap((strokes) => Effect.forEach(strokes, (stroke) => Effect.suspend(() => (live.host.press(stroke.name, stroke).defaultPrevented ? settle : root.pressKey(stroke.name, Struct.pick(stroke, ['ctrl', 'shift', 'meta'])))), { discard: true }))),
+    };
+});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -131,34 +160,8 @@ const TuiHarness = {
                 ),
         };
     }),
-    play: Effect.fnUntraced(function* <Name extends string, Props, Model, Msg, Events, R, V extends View.Elements, L, RP = never>(
-        component: Component.Members<Name, Props, Model, Msg, Events, R, V, L> & OpenTuiHost.OpenTuiRoot<V>,
-        props: Component.PropsInput<Props, never, RP>,
-        { width, height, theme, depth, actions, ...scheduler }: Session & { readonly width: number; readonly height: number } & NonNullable<Parameters<typeof TestHost.layer>[0]>,
-    ) {
-        const decode = yield* decoder;
-        const live = yield* keymap;
-        const context = yield* Layer.build(
-            Layer.mergeAll(
-                Overlay.layer({ size: { width, height }, focused: () => null }),
-                themed({ theme, depth }).pipe(
-                    Effect.flatMap((value) => AtomRegistry.AtomRegistry.useSync((registry) => registry.set(Theme.atom, value))),
-                    Layer.effectDiscard,
-                ),
-            ).pipe(Layer.provideMerge(KeyMap.layer({ keymap: live.keymap, typing: { get: Function.constFalse, subscribe: () => Function.constVoid }, actions })), Layer.provideMerge(Layer.mergeAll(TestOpenTuiEvents.layer, AtomRegistry.layer)), Layer.provideMerge(TestHost.layer(scheduler))),
-        );
-        const root = yield* OpenTuiPlay.make(component, props).pipe(Effect.provideContext(context));
-        const overlay = yield* OpenTuiPlay.make(Overlay.Host, {}).pipe(Effect.provideContext(context));
-        const settle = TestHost.settle.pipe(Effect.provideContext(context));
-        return {
-            root,
-            overlay,
-            events: Context.get(context, TestOpenTuiEvents.TestOpenTuiEvents),
-            host: Context.get(context, TestOpenTuiEvents.TestOpenTuiHost),
-            type: root.type,
-            press: (key: KeyLike) => decode(key).pipe(Effect.flatMap((strokes) => Effect.forEach(strokes, (stroke) => Effect.suspend(() => (live.host.press(stroke.name, stroke).defaultPrevented ? settle : root.pressKey(stroke.name, Struct.pick(stroke, ['ctrl', 'shift', 'meta'])))), { discard: true }))),
-        };
-    }),
+    play: <Name extends string, Props, Model, Msg, Events, R, V extends View.Elements, L, RP = never>(component: Component.Members<Name, Props, Model, Msg, Events, R, V, L> & OpenTuiHost.OpenTuiRoot<V>, props: Component.PropsInput<Props, never, RP>, options: Stage) => stage(OpenTuiPlay.make(component, props), options),
+    fromCase: <C extends Case.AnyComponent, R>(testCase: Case.Case<C, R>, options: Stage) => stage(OpenTuiPlay.fromCase(testCase), options),
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
