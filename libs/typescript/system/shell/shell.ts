@@ -125,8 +125,8 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
                 return yield* assemble({ source, redacted: [] }, at.dialect, Scope.start({ dialect: at.dialect, operands: at.operands ?? [], pwd }));
             }),
             edit: Effect.fn('Shell.edit')(function* (script: Script, edits: (editor: Editor, within: (nested: Script) => Editor) => readonly ReturnType<Editor['replace']>[]) {
-                const editor = new Editor(script);
-                return yield* assemble(yield* Effect.fromResult(editor.apply(...edits(editor, (nested) => new Editor(nested)))), script.dialect, script.scope);
+                const editor = new Editor(script, programs);
+                return yield* assemble(yield* editor.apply(...edits(editor, (nested) => new Editor(nested, programs))), script.dialect, script.scope);
             }),
             script: (at: Dialect | Script) =>
                 Effect.fn('Shell.script')(function* (strings: TemplateStringsArray, ...holes: readonly (CommandLine.TemplateExpression | Word | WordPart)[]) {
