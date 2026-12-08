@@ -94,11 +94,11 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 
 ## [06]-[EDITOR]
 
-[STATE]: Editor components use `effect/ui/kit` (`Dialog`, `AlertDialog`, `Tabs`, `Toolbar`, `Form`, `Field`, `Input`, `Slider`, `Checkbox`, `CheckboxGroup`, `RadioGroup`, `Select`, `Menu`, `FileDrop`, `Progress`) and `@rasm/web-ui` (`display/icon`, `form`, `overlay/host`, `collection/action-menu`, `collection/reorderable`):
+[STATE]: Editor components use `effect/ui/kit` (`Dialog`, `Tabs`, `Toolbar`, `Form`, `Field`, `Input`, `Slider`, `Checkbox`, `CheckboxGroup`, `FileDrop`, `Progress`) and `@rasm/web-ui` (`display/icon`, `form/field`, `form/choice`, `form/error-summary`, `overlay/host`, `collection/action-menu`, `collection/reorderable`):
 - Editor async operations in `editor/state.ts` run `HttpApiClient.make(Api)` inside `Command.make`, returning `Schema.TaggedUnion` outcomes
 - Draft edits are `Optic` modifications returning a new portfolio; identity against last saved or loaded snapshot marks unsaved work
 - Unions holding a draft portfolio build through `UiSchema.TaggedEnum` constructors, as schema `make` copies nested values
-- Save failures keep edits; `SchemaValidation.lines` and `SchemaValidation.fieldErrors` report issues; `FormFocusInvalid` uses `HtmlCommand.focus`
+- Save failures keep edits; `ErrorSummary` lists the issues and focuses each field through `Field.Focus`
 - Draft and recovery loads each hold one `Remote` case (`Loading`, `Loaded`, `Failed`), and `busy` names the one running save, reload, or delete
 - `workspace` holds the entries panel as one `Workspace` case (list, entry with composition, or placement with file) and `tab` holds the active panel
 - Discard and upload mutations return `Schema.TaggedUnion` outcomes so the editor refreshes recovery state directly after completion
