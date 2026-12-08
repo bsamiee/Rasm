@@ -3,9 +3,9 @@ import { Array, Context, Effect, Layer, Schema } from 'effect';
 import { Rpc, RpcClient, RpcGroup } from 'effect/rpc';
 import { Transferable } from 'effect/workers';
 import { MediaAsset } from '#/asset';
+import { Rendition } from '#/asset/rendition';
 import { MediaError } from '#/errors';
 import type { probe } from '#/ingest/probe';
-import { Rendition } from '#/rendition';
 
 // --- [MODELS] --------------------------------------------------------------------------
 

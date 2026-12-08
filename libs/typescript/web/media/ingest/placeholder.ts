@@ -2,8 +2,8 @@ import { Color } from '@rasm/color/color';
 import { Raster } from '@rasm/color/raster';
 import { Result } from 'effect';
 import { rgbaToThumbHash } from 'thumbhash';
+import { Placeholder } from '#/asset/placeholder';
 import { MediaError } from '#/errors';
-import { Placeholder } from '#/placeholder';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

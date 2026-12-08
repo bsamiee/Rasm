@@ -19,6 +19,9 @@
     },
     "exports": {
         "./asset": "./asset.ts",
+        "./asset/metadata": "./asset/metadata.ts",
+        "./asset/placeholder": "./asset/placeholder.ts",
+        "./asset/rendition": "./asset/rendition.ts",
         "./errors": "./errors.ts",
         "./ingest/encoder": "./ingest/encoder.ts",
         "./ingest/jsquash": "./ingest/jsquash.ts",
@@ -26,9 +29,6 @@
         "./ingest/placeholder": "./ingest/placeholder.ts",
         "./ingest/probe": "./ingest/probe.ts",
         "./ingest/worker": "./ingest/worker.ts",
-        "./metadata": "./metadata.ts",
-        "./placeholder": "./placeholder.ts",
-        "./rendition": "./rendition.ts",
         "./vite": "./vite.ts",
         "./package.json": "./package.json"
     },
@@ -38,6 +38,9 @@
         },
         "exports": {
             "./asset": "./dist/asset.js",
+            "./asset/metadata": "./dist/asset/metadata.js",
+            "./asset/placeholder": "./dist/asset/placeholder.js",
+            "./asset/rendition": "./dist/asset/rendition.js",
             "./errors": "./dist/errors.js",
             "./ingest/encoder": "./dist/ingest/encoder.js",
             "./ingest/jsquash": "./dist/ingest/jsquash.js",
@@ -45,9 +48,6 @@
             "./ingest/placeholder": "./dist/ingest/placeholder.js",
             "./ingest/probe": "./dist/ingest/probe.js",
             "./ingest/worker": "./dist/ingest/worker.js",
-            "./metadata": "./dist/metadata.js",
-            "./placeholder": "./dist/placeholder.js",
-            "./rendition": "./dist/rendition.js",
             "./vite": "./dist/vite.js",
             "./package.json": "./package.json"
         },

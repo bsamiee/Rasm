@@ -1,7 +1,7 @@
 import { Array, Duration, Equivalence, Schema } from 'effect';
-import { Metadata } from '#/metadata';
-import { Placeholder } from '#/placeholder';
-import { Rendition } from '#/rendition';
+import { Metadata } from '#/asset/metadata';
+import { Placeholder } from '#/asset/placeholder';
+import { Rendition } from '#/asset/rendition';
 
 // --- [MODELS] --------------------------------------------------------------------------
 

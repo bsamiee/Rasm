@@ -1,8 +1,8 @@
 import { MediaAsset } from '@rasm/web-media/asset';
+import { Rendition } from '@rasm/web-media/asset/rendition';
 import { MediaError } from '@rasm/web-media/errors';
 import { MetadataEngine } from '@rasm/web-media/ingest/metadata';
 import { IngestWorker } from '@rasm/web-media/ingest/worker';
-import { Rendition } from '@rasm/web-media/rendition';
 import { Array, ByteSize, Effect, Function, Schema, Struct } from 'effect';
 import { Asset } from '#/model/asset';
 

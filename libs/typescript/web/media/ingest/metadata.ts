@@ -1,7 +1,7 @@
 import { Context, DateTime, Effect, Function, Layer, Match, Option, Schema, SchemaGetter, SchemaTransformation, Semaphore, String, Struct } from 'effect';
 import { HttpClient } from 'effect/http';
+import { Metadata } from '#/asset/metadata';
 import { MediaError } from '#/errors';
-import { Metadata } from '#/metadata';
 
 // --- [MODELS] --------------------------------------------------------------------------
 

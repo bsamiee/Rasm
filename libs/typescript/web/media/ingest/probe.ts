@@ -1,10 +1,10 @@
 import { Array, ByteSize, Duration, Effect, Function, Match, Option, Predicate, Result, Schema, Stream, type Types } from 'effect';
 import { ALL_FORMATS, BlobSource, Input, type InputTrack } from 'mediabunny';
 import { MediaAsset } from '#/asset';
+import { Rendition } from '#/asset/rendition';
 import { MediaError } from '#/errors';
 import { Encoder } from '#/ingest/encoder';
 import { encodePlaceholder } from '#/ingest/placeholder';
-import { Rendition } from '#/rendition';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

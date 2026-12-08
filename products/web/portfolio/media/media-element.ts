@@ -1,4 +1,4 @@
-import { Rendition } from '@rasm/web-media/rendition';
+import { Rendition } from '@rasm/web-media/asset/rendition';
 import { Effect, Match, Schema, Stream, Struct } from 'effect';
 import { Component, Mount, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';

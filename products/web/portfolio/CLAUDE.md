@@ -81,7 +81,7 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 
 [FIGURES]: `MediaFigure` renders placements from resolved assets, selecting loading, chrome, and expansion by presentation:
 - `Match.discriminatorsExhaustive` over placement `kind` selects each renderer
-- Labels derive in `media/labels.ts`, source sets via `Rendition.srcset` (`@rasm/web-media/rendition`), and asset URLs from each asset's `href`
+- Labels derive in `media/labels.ts`, source sets via `Rendition.srcset` (`@rasm/web-media/asset/rendition`), and asset URLs from each asset's `href`
 - Presentation, priority, and the `active` prop decide media loading, fetch priority, and video playback
 - Image renditions fill `srcSet` while expanded views load the original; renditions share source authorization, publication, and removal
 - Load failures render an original file link and retry action when a repeat can succeed

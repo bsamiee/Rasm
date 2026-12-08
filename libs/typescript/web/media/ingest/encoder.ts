@@ -1,6 +1,6 @@
 import { ByteSize, Context, Effect, Option, type Record, type Scope } from 'effect';
+import { Rendition } from '#/asset/rendition';
 import { MediaError } from '#/errors';
-import { Rendition } from '#/rendition';
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
