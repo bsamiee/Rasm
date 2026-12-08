@@ -13,7 +13,7 @@ index 218112d..d5d4009 100644
  HARFBUZZ_SUBSET_SRCS = harfbuzz/src/harfbuzz-subset.cc
  HARFBUZZ_SUBSET_DEPS = config-override-subset.h harfbuzz-subset.symbols
 diff --git a/harfbuzz.symbols b/harfbuzz.symbols
-index 00fdc5c..135e045 100644
+index 00fdc5c..6b6d653 100644
 --- a/harfbuzz.symbols
 +++ b/harfbuzz.symbols
 @@ -25,8 +25,10 @@ _hb_buffer_set_message_func
@@ -76,7 +76,7 @@ index 00fdc5c..135e045 100644
  _hb_ot_name_list_names
  _hb_ot_name_get_utf16
  _hb_ot_tag_to_language
-@@ -129,6 +151,15 @@ _hb_ot_tag_to_script
+@@ -129,6 +151,16 @@ _hb_ot_tag_to_script
  _hb_ot_tags_from_script_and_language
  _hb_ot_tags_to_script_and_language
  _hb_ot_var_get_axis_infos
@@ -88,10 +88,87 @@ index 00fdc5c..135e045 100644
 +_hb_aat_layout_get_feature_types
 +_hb_aat_layout_feature_type_get_name_id
 +_hb_aat_layout_feature_type_get_selector_infos
++_hb_aat_layout_feature_selector_get_feature_tags
 +_hb_style_get_value
  _hb_script_from_string
  _hb_feature_from_string
  _hb_feature_to_string
+diff --git a/harfbuzz/src/hb-aat-layout.cc b/harfbuzz/src/hb-aat-layout.cc
+index 1d65682a..345282b5 100644
+--- a/harfbuzz/src/hb-aat-layout.cc
++++ b/harfbuzz/src/hb-aat-layout.cc
+@@ -475,5 +475,53 @@ hb_aat_layout_feature_type_get_selector_infos (hb_face_t
+   return face->table.feat->get_selector_infos (feature_type, start_offset, selector_count, selectors, default_index);
+ }
+ 
++/**
++ * hb_aat_layout_feature_selector_get_feature_tags:
++ * @feature_type: The #hb_aat_layout_feature_type_t of the requested feature type
++ * @selector: The #hb_aat_layout_feature_selector_t that enables the setting
++ * @start_offset: offset of the first feature tag to retrieve
++ * @tag_count: (inout) (optional): Input = the maximum number of feature tags to return;
++ *             Output = the actual number of feature tags returned (may be zero)
++ * @tags: (out caller-allocates) (array length=tag_count) (optional):
++ *        A buffer pointer. The OpenType feature tags that enable the setting.
++ *
++ * Fetches the OpenType feature tags that enable the specified AAT feature
++ * setting when shaping with AAT tables: the tags whose feature mapping names
++ * the setting, 'aalt' for every #HB_AAT_LAYOUT_FEATURE_TYPE_CHARACTER_ALTERNATIVES
++ * setting, and the tags of #HB_AAT_LAYOUT_FEATURE_SELECTOR_LOWER_CASE_SMALL_CAPS
++ * for the deprecated #HB_AAT_LAYOUT_FEATURE_SELECTOR_SMALL_CAPS.
++ *
++ * Return value: Number of all OpenType feature tags that enable the setting
++ */
++unsigned int
++hb_aat_layout_feature_selector_get_feature_tags (hb_aat_layout_feature_type_t      feature_type,
++						 hb_aat_layout_feature_selector_t  selector,
++						 unsigned int                      start_offset,
++						 unsigned int                     *tag_count, /* IN/OUT.  May be NULL. */
++						 hb_tag_t                         *tags       /* OUT.     May be NULL. */)
++{
++  if (feature_type == HB_AAT_LAYOUT_FEATURE_TYPE_LETTER_CASE &&
++      selector == HB_AAT_LAYOUT_FEATURE_SELECTOR_SMALL_CAPS)
++  {
++    feature_type = HB_AAT_LAYOUT_FEATURE_TYPE_LOWER_CASE;
++    selector = HB_AAT_LAYOUT_FEATURE_SELECTOR_LOWER_CASE_SMALL_CAPS;
++  }
++
++  hb_vector_t<hb_tag_t> found;
++  if (feature_type == HB_AAT_LAYOUT_FEATURE_TYPE_CHARACTER_ALTERNATIVES)
++    found.push (HB_TAG ('a','a','l','t'));
++  for (const hb_aat_feature_mapping_t &mapping : feature_mappings)
++    if (mapping.aatFeatureType == feature_type && mapping.selectorToEnable == selector)
++      found.push (mapping.otFeatureTag);
++
++  if (tag_count && tags)
++  {
++    + found.as_array ().sub_array (start_offset, tag_count)
++    | hb_sink (hb_array (tags, *tag_count))
++    ;
++  }
++  return found.length;
++}
++
+ 
+ #endif
+diff --git a/harfbuzz/src/hb-aat-layout.h b/harfbuzz/src/hb-aat-layout.h
+index c682a2f6..92c61ba5 100644
+--- a/harfbuzz/src/hb-aat-layout.h
++++ b/harfbuzz/src/hb-aat-layout.h
+@@ -765,6 +765,13 @@ hb_aat_layout_feature_type_get_selector_infos (hb_face_t
+ 					       hb_aat_layout_feature_selector_info_t *selectors,      /* OUT.     May be NULL. */
+ 					       unsigned int                          *default_index   /* OUT.     May be NULL. */);
+ 
++HB_EXTERN unsigned int
++hb_aat_layout_feature_selector_get_feature_tags (hb_aat_layout_feature_type_t      feature_type,
++						 hb_aat_layout_feature_selector_t  selector,
++						 unsigned int                      start_offset,
++						 unsigned int                     *tag_count, /* IN/OUT.  May be NULL. */
++						 hb_tag_t                         *tags       /* OUT.     May be NULL. */);
++
+ 
+ /*
+  * morx/mort
 diff --git a/src/constants.ts b/src/constants.ts
 new file mode 100644
 index 0000000..4f3eb71
@@ -123,7 +200,7 @@ index 0000000..4f3eb71
 +} from "./buffer";
 +export { TracePhase } from "./shape";
 diff --git a/src/face.ts b/src/face.ts
-index 203aa35..506c281 100644
+index 203aa35..4ffcb2b 100644
 --- a/src/face.ts
 +++ b/src/face.ts
 @@ -9,13 +9,18 @@ import {
@@ -322,7 +399,7 @@ index 203aa35..506c281 100644
    /**
     * Get the GDEF class of the requested glyph.
     * @param glyph The glyph to get the class of.
-@@ -412,6 +546,81 @@ export class Face {
+@@ -412,6 +546,96 @@ export class Face {
      return names;
    }
  
@@ -355,11 +432,26 @@ index 203aa35..506c281 100644
 +            arrayPtr,
 +            defaultIndexPtr,
 +          ),
-+        (itemPtr) => ({
-+          nameId: Module.HEAPU32[itemPtr / 4],
-+          enable: Module.HEAPU32[itemPtr / 4 + 1],
-+          disable: Module.HEAPU32[itemPtr / 4 + 2],
-+        }),
++        (itemPtr) => {
++          const enable = Module.HEAPU32[itemPtr / 4 + 1];
++          return {
++            nameId: Module.HEAPU32[itemPtr / 4],
++            enable,
++            disable: Module.HEAPU32[itemPtr / 4 + 2],
++            featureTags: array_from_getter(
++              4,
++              (countPtr, arrayPtr) =>
++                exports.hb_aat_layout_feature_selector_get_feature_tags(
++                  type,
++                  enable,
++                  0,
++                  countPtr,
++                  arrayPtr,
++                ),
++              (tagPtr) => hb_untag(Module.HEAPU32[tagPtr / 4]),
++            ),
++          };
++        },
 +      );
 +      const defaultIndex = Module.HEAPU32[defaultIndexPtr / 4];
 +      return {
@@ -404,7 +496,7 @@ index 203aa35..506c281 100644
    /**
     * Tests whether a face includes a `CPAL` color-palette table.
     * @returns `true` if data found, `false` otherwise.
-@@ -538,4 +747,41 @@ export class Face {
+@@ -538,4 +762,41 @@ export class Face {
    hasColorPng(): boolean {
      return !!exports.hb_ot_color_has_png(this.ptr);
    }
@@ -919,10 +1011,10 @@ index 02db097..4b523ad 100644
  const freeCallbackData: number[] = [];
  
 diff --git a/src/types.ts b/src/types.ts
-index 19c5d55..fac8611 100644
+index 19c5d55..723c39d 100644
 --- a/src/types.ts
 +++ b/src/types.ts
-@@ -319,6 +319,94 @@ export interface FeatureNameIds {
+@@ -319,6 +319,96 @@ export interface FeatureNameIds {
    paramUiLabelNameIds: number[];
  }
  
@@ -959,6 +1051,8 @@ index 19c5d55..fac8611 100644
 +  enable: number;
 +  /** The selector value that disables the setting. */
 +  disable: number;
++  /** The OpenType feature tags HarfBuzz enables the setting for. */
++  featureTags: readonly string[];
 +}
 +
 +/** A feature type from a face's AAT `feat` table. */
