@@ -15,12 +15,7 @@ const EXTENSIONS = new ScriptWithExtensions().asBorrowed;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const closeJoin = ({ offset, open }: { readonly offset: number; readonly open: Option.Option<number> }): Option.Option<Span> => Option.map(open, (start) => Span.make({ start, end: offset }));
-const codePoints = Function.memoize((type: JoiningType): readonly number[] =>
-    Array.unfold(CodePointMapData8.createJoiningType().iterRangesForValue(type.toIntegerValue()), (ranges) => {
-        const next = ranges.next();
-        return next.done ? Option.none() : Option.some([Array.range(next.start, next.end), ranges] as const);
-    }).flat(),
-);
+const codePoints = Function.memoize((type: JoiningType): readonly number[] => Array.fromIterable(CodePointMapData8.createJoiningType().iterRangesForValue(type.toIntegerValue())));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

@@ -21,17 +21,13 @@ class ScriptRun extends Schema.Class<ScriptRun, { readonly brand: unique symbol 
     code: Schema.String.check(Schema.isPattern(/^[A-Z][a-z]{3}$/u)),
     spacing: Schema.Literals([...Struct.keys(SPACINGS), 'other']),
 }) {
-    static readonly #spacing = Function.memoize((script: Script) => {
-        const ranges = Array.unfold(CodePointMapData16.createScript().iterRangesForValue(script.toIntegerValue()), (iterator) => {
-            const range = iterator.next();
-            return range.done ? Option.none() : Option.some([range, iterator] as const);
-        });
-        return pipe(
+    static readonly #spacing = Function.memoize((script: Script) =>
+        pipe(
             SPACINGS,
-            Record.findFirst(([property, value]) => !UNRESOLVED.has(script) && ranges.flatMap(({ start, end }) => Array.range(start, end)).some((codePoint) => LETTERS.contains(codePoint) && property.get(codePoint) === value.toIntegerValue())),
+            Record.findFirst(([property, value]) => !UNRESOLVED.has(script) && Iterator.from(CodePointMapData16.createScript().iterRangesForValue(script.toIntegerValue())).some((codePoint) => LETTERS.contains(codePoint) && property.get(codePoint) === value.toIntegerValue())),
             Option.match({ onNone: () => 'other' as const, onSome: Tuple.get(0) }),
-        );
-    });
+        ),
+    );
     static readonly of = (text: string, within: Span = Span.of(text)): Array.NonEmptyReadonlyArray<ScriptRun> => {
         const [held, closed] = Array.mapAccum(within.slice(text), { start: within.start, at: within.start, current: Array.empty<Script>(), script: Script.Common, brackets: Array.empty<{ readonly opener: number; readonly script: Option.Option<Script> }>() }, (state, character) => {
             const codePoint = character.codePointAt(0) ?? 0;

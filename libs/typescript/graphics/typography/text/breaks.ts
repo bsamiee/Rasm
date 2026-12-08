@@ -43,12 +43,7 @@ class Breaks extends Data.Class<{ readonly text: string; readonly breaks: readon
         const applied = APPLIED.strictness[style.lineBreak.strictness] && APPLIED.words[style.lineBreak.words];
         const options = { strictness: LineBreakStrictness[style.lineBreak.strictness], wordOption: LineBreakWordOption[style.lineBreak.words] };
         const opportunities = Array.dedupeWith([Option.none<string>(), ...spans.map(Struct.get('language'))], Equal.equals).flatMap((language) =>
-            Array.unfold(LineSegmenter.autoWithOptions(language.pipe(Option.map(Locale.fromString), Option.getOrNull), options).segment(text), (iterator) =>
-                Option.map(
-                    Option.liftPredicate(iterator.next(), (offset) => offset >= 0),
-                    (offset) => [offset, iterator] as const,
-                ),
-            )
+            Array.fromIterable(LineSegmenter.autoWithOptions(language.pipe(Option.map(Locale.fromString), Option.getOrNull), options).segment(text))
                 .filter((offset) => offset > 0 && Equal.equals(Array.findFirst(spans, ({ span }) => span.contains(offset - 1)).pipe(Option.flatMap(Struct.get('language'))), language))
                 .flatMap((offset): readonly Break[] =>
                     Match.value({

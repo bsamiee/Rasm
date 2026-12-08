@@ -1,5 +1,6 @@
 import { Array, Data, Equal, Number, Option, Order, Struct } from 'effect';
-import { Locale, WordSegmenter } from 'icu';
+import { Locale, LocaleFallbacker, LocaleFallbackPriority, WordSegmenter } from 'icu';
+import overrides from 'icu/dist/word-overrides.json' with { type: 'json' };
 import { Span } from '#/text/span';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -13,6 +14,8 @@ type Word = Data.TaggedEnum<{
 
 const BOUNDS = Struct.makeReducer({ start: Number.ReducerMin, end: Number.ReducerMax });
 const SIGNIFICANT = { Letter: /[\p{Alphabetic}--\p{M}]/v, Number: /\p{Nd}/v } as const satisfies Record<Word['_tag'], RegExp>;
+const OVERRIDDEN = new Set<string>(overrides);
+const FALLBACK = new LocaleFallbacker().forConfig({ priority: LocaleFallbackPriority.Language });
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -21,11 +24,12 @@ const Word = Data.taggedEnum<Word>();
 class Words extends Data.Class<{ readonly text: string; readonly words: readonly Word[] }> {
     static readonly Word = Word;
     static readonly of = (text: string, languages: readonly { readonly span: Span; readonly language: Option.Option<string> }[]): Words => {
-        const ends = Array.dedupe([Option.none<string>(), ...languages.map(Struct.get('language'))])
+        const owned = languages.map(({ span, language }) => ({ span, language: Option.filter(language, (tag) => Iterator.from(FALLBACK.fallbackForLocale(Locale.fromString(tag))).some((locale) => OVERRIDDEN.has(locale.toString()))) }));
+        const ends = Array.dedupe([Option.none<string>(), ...owned.map(Struct.get('language'))])
             .flatMap((language) =>
-                Array.unfold(language.pipe(Option.map(Locale.fromString), Option.match({ onNone: WordSegmenter.createAuto, onSome: WordSegmenter.createAutoWithContentLocale })).segment(text), (iterator) =>
-                    Option.map(Option.liftPredicate(iterator.next(), Number.isGreaterThanOrEqualTo(0)), (end) => [end, iterator] as const),
-                ).filter((end) => Equal.equals(Array.findFirst(languages, ({ span }) => span.contains(end - 1)).pipe(Option.flatMap(Struct.get('language'))), language)),
+                Array.fromIterable(language.pipe(Option.map(Locale.fromString), Option.match({ onNone: WordSegmenter.createAuto, onSome: WordSegmenter.createAutoWithContentLocale })).segment(text)).filter((end) =>
+                    Equal.equals(Array.findFirst(owned, ({ span }) => span.contains(end - 1)).pipe(Option.flatMap(Struct.get('language'))), language),
+                ),
             )
             .toSorted(Order.Number);
         return new Words({

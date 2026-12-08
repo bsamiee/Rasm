@@ -1,6 +1,5 @@
-import { Array, Effect, Function, Option, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, Stream, Tuple } from 'effect';
+import { Array, Effect, Function, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, Stream, Tuple } from 'effect';
 import { Csv } from 'effect/encoding';
-import type { CodePointRangeIterator } from 'icu';
 import { TypographyError } from '#/errors';
 import type { Face } from '#/font/face';
 
@@ -31,7 +30,7 @@ class CharacterSets extends Schema.Class<CharacterSets, { readonly brand: unique
                 ),
             catch: TypographyError.unsupported(`language ${language}`),
         });
-        const codespace = codePoints(CodePointSetData.createGeneralCategoryGroup(GeneralCategoryGroup.all()).iterRanges());
+        const codespace = Array.fromIterable(CodePointSetData.createGeneralCategoryGroup(GeneralCategoryGroup.all()).iterRanges());
         const members = Record.map(sets, (set) => codespace.filter((point) => set.contains(point)).map((point) => String.fromCodePoint(point)));
         yield* Effect.when(TypographyError.unsupported(`exemplar characters of ${language}`)(), Effect.succeed(Array.isReadonlyArrayEmpty(members.main)));
         const scripts = new ScriptWithExtensions().asBorrowed;
@@ -39,7 +38,7 @@ class CharacterSets extends Schema.Class<CharacterSets, { readonly brand: unique
         const inherited = Script.Inherited.toIntegerValue();
         const letters = Array.union(members.main, members.auxiliary);
         const composing = new Set(letters.filter((letter) => Array.fromIterable(letter.normalize('NFD')).some((part) => scriptOf(part) === inherited)).map(scriptOf));
-        const marks = codePoints(CodePointSetData.createGeneralCategoryGroup(GeneralCategoryGroup.mark()).iterRanges()).filter((point) => !CodePointSetData.defaultIgnorableCodePointForChar(point));
+        const marks = Array.fromIterable(CodePointSetData.createGeneralCategoryGroup(GeneralCategoryGroup.mark()).iterRanges()).filter((point) => !CodePointSetData.defaultIgnorableCodePointForChar(point));
         const extending = (script: number) => Function.pipe(scripts.getScriptExtensionsSet(script), (extensions) => marks.filter((mark) => extensions.contains(mark)).map((mark) => String.fromCodePoint(mark)));
         const attached = (set: (typeof sets)['main'], growth: { readonly marks: readonly string[]; readonly bases: readonly string[] }, clusters: readonly string[]): readonly string[] =>
             Array.match(
@@ -66,16 +65,6 @@ class CharacterSets extends Schema.Class<CharacterSets, { readonly brand: unique
         return { covered: CharacterSets.make({ sets: Record.map(parts, ([covered]) => new Set(covered)) }), missing: CharacterSets.make({ sets: Record.map(parts, ([, missing]) => new Set(missing)) }) };
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const codePoints = (ranges: CodePointRangeIterator): readonly number[] =>
-    Array.unfold(ranges, (iterator) =>
-        Option.map(
-            Option.liftPredicate(iterator.next(), ({ done }) => !done),
-            ({ start, end }) => [Array.range(start, end), iterator] as const,
-        ),
-    ).flat();
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
