@@ -2,7 +2,7 @@ import { join, posix } from 'node:path';
 import { executor } from '@rasm/nx/executor';
 import { newest } from '@rasm/nx/newest';
 import { run } from '@rasm/process/run';
-import { Array, Cause, Console, DateTime, Effect, FileSystem, Option, Record, Result, Schema, SemVer, String, Struct } from 'effect';
+import { Array, Cause, Console, DateTime, Effect, FileSystem, Record, Result, Schema, SemVer, String, Struct } from 'effect';
 import { HttpClient, HttpClientResponse } from 'effect/http';
 import { applyEdits, modify } from 'jsonc-parser';
 
@@ -21,11 +21,7 @@ const PulumiMetadata = Schema.Struct({
 
 const ManifestMetadata = Schema.fromJsonString(
     Schema.Struct({
-        nx: Schema.optionalKey(
-            Schema.Struct({
-                metadata: Schema.optionalKey(Schema.Struct({ pulumi: Schema.optionalKey(PulumiMetadata) })),
-            }),
-        ),
+        nx: Schema.Struct({ metadata: Schema.Struct({ pulumi: PulumiMetadata.pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
     }),
 );
 
@@ -46,12 +42,10 @@ const Pages = Listing.pipe(Schema.fromJsonString, Schema.Array);
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const upgradePulumi = executor(Options, function* ({ dryRun }, { project, root }) {
-    const fs = yield* FileSystem.FileSystem;
+    const [fs, http] = yield* Effect.all([FileSystem.FileSystem, Effect.map(HttpClient.HttpClient, HttpClient.filterStatusOk)]);
     const file = posix.join(project.data.root, 'package.json');
-    const initialText = yield* fs.readFileString(join(root, file));
-    const parsed = yield* Schema.decodeEffect(ManifestMetadata)(initialText).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} does not decode`)));
-    const { packages, assets } = parsed.nx?.metadata?.pulumi ?? { packages: {}, assets: {} };
-    const http = yield* Effect.map(HttpClient.HttpClient, HttpClient.filterStatusOk);
+    const { nx } = yield* fs.readFileString(join(root, file)).pipe(Effect.flatMap((text) => Schema.decodeEffect(ManifestMetadata)(text).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} does not decode`)))));
+    const { packages, assets } = nx.metadata.pulumi;
     const query = '{ versions: map(select(.draft | not) | { version: (.tag_name | ltrimstr("v")), discovered: .published_at, assets: [.assets[] | select(.digest) | { name, digest, url: .browser_download_url }] }) }';
     const github = [
         ...Record.collect(packages, (name, { source, version }) => ({ path: ['packages', name], from: version, subject: `pulumi/pulumi-${source}`, edits: (to: string) => [['version', to] as const] })),
@@ -74,10 +68,8 @@ const upgradePulumi = executor(Options, function* ({ dryRun }, { project, root }
             const { host, pathname, href } = new URL(`https://${address.replace(/^[^/]+\/[^/]+$/u, 'registry.opentofu.org/$&')}`);
             const listing = http.get(new URL('/.well-known/terraform.json', href)).pipe(
                 Effect.flatMap(HttpClientResponse.schemaBodyJson(Discovery)),
-                Effect.flatMap((services) => {
-                    const serviceBase = new URL(services['providers.v1'].endsWith('/') ? services['providers.v1'] : `${services['providers.v1']}/`, href);
-                    return http.get(new URL(`${pathname.replace(/^\//u, '')}/versions`, serviceBase));
-                }),
+                Effect.map((services) => new URL(services['providers.v1'], href)),
+                Effect.flatMap((service) => http.get(new URL(posix.join(service.pathname, pathname, 'versions'), service))),
                 Effect.flatMap(HttpClientResponse.schemaBodyJson(Listing)),
                 Effect.map(Array.of),
             );
@@ -93,15 +85,14 @@ const upgradePulumi = executor(Options, function* ({ dryRun }, { project, root }
         return Array.fromOption(newest(current, releases)).map((to) => ({ path, subject, from, ...to }));
     });
     yield* Effect.forEach(moves, ({ path, subject, from, version, published }) => Console.log([path.join('.'), subject, from, '->', SemVer.format(version), ...Array.fromNullishOr(published).map((at) => `published ${DateTime.formatIso(at)}`), 'in', file].join(' ')), { discard: true });
-    const held = yield* Effect.when(fs.readFileString(join(root, file)), Effect.succeed(!dryRun && Array.isReadonlyArrayNonEmpty(moves)));
-    yield* held.pipe(
-        Option.map((text) =>
+    yield* fs.readFileString(join(root, file)).pipe(
+        Effect.flatMap((text) =>
             fs.writeFileString(
                 join(root, file),
                 moves.reduce((written, { path, edits }) => edits.reduce((current, [key, value]) => applyEdits(current, modify(current, ['nx', 'metadata', 'pulumi', ...path, key], value, {})), written), text),
             ),
         ),
-        Effect.transposeOption,
+        Effect.when(Effect.succeed(!dryRun && Array.isReadonlyArrayNonEmpty(moves))),
     );
     yield* Effect.when(Effect.fail(Record.values(failures)), Effect.succeed(!Record.isEmptyRecord(failures)));
 });
