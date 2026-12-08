@@ -41,6 +41,7 @@
     },
     "dependencies": {
         "@rasm/nx": "workspace:*",
+        "@rasm/uxp": "workspace:*",
         "effect": "catalog:",
         "jsonc-parser": "catalog:"
     },

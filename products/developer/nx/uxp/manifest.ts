@@ -1,19 +1,19 @@
 import { posix } from 'node:path';
 import { createProjectFileMapUsingProjectGraph, type ExecutorContext, normalizePath, type ProjectGraphProjectNode } from '@nx/devkit';
 import { paths } from '@rasm/nx/paths';
-import { Array, type Cause, Effect, FileSystem, flow, Option, Path, Schema, SemVer, Struct } from 'effect';
+import { UxpManifest } from '@rasm/uxp/manifest';
+import { Array, type Cause, Effect, FileSystem, flow, Option, Path, Schema, Struct } from 'effect';
 import { UxpError } from '#/errors';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Version = Schema.SemVerFromString.check(Schema.makeFilter((version) => !(SemVer.isPrerelease(version) || SemVer.hasBuild(version)), { expected: 'major.minor.patch' }));
-const Host = Schema.Struct({ app: Schema.NonEmptyString, minVersion: Version, maxVersion: Schema.optionalKey(Version) });
+const Host = Schema.Struct({ app: Schema.NonEmptyString, minVersion: UxpManifest.fields.version, maxVersion: Schema.optionalKey(UxpManifest.fields.version) });
 
 class Manifest extends Schema.Class<Manifest, { readonly brand: unique symbol }>('Manifest')({
     manifestVersion: Schema.Literals([4, 5, 6]),
     id: Schema.NonEmptyString,
     name: Schema.NonEmptyString,
-    version: Version,
+    version: UxpManifest.fields.version,
     main: Schema.optionalKey(Schema.String),
     host: Schema.Union([Host, Schema.NonEmptyArray(Host)]),
 }) {
