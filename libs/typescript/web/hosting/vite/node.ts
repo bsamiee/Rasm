@@ -31,17 +31,11 @@ const nodePath = Effect.tryPromise({ try: () => import('@effect/platform-node/No
 const watchStageCloseBundle: Plugin['closeBundle'] = {
     order: 'post',
     handler(error) {
-        if (error !== undefined || !this.meta.watchMode || !this.environment.config.build.write) {
-            return;
-        }
-        const clientConfig = this.environment.config.environments['client'];
-        const serverConfig = this.environment.config.environments[WebApp.bundle.environment];
-        if (clientConfig === undefined || serverConfig === undefined || !clientConfig.build.write || !serverConfig.build.write) {
-            return;
-        }
-        const clientOutDir = resolve(this.environment.config.root, clientConfig.build.outDir);
-        const serverOutDir = resolve(this.environment.config.root, serverConfig.build.outDir);
-        return Effect.when(stageClientAssets(clientOutDir, serverOutDir), fileExists(clientOutDir)).pipe(Effect.asVoid, Effect.provide(nodePath), Effect.runPromise);
+        const { root, environments, build } = this.environment.config;
+        const [client, server] = [environments['client'], environments[WebApp.bundle.environment]];
+        return error === undefined && this.meta.watchMode && build.write && client?.build.write === true && server?.build.write === true
+            ? Effect.when(stageClientAssets(resolve(root, client.build.outDir), resolve(root, server.build.outDir)), fileExists(resolve(root, client.build.outDir))).pipe(Effect.asVoid, Effect.provide(nodePath), Effect.runPromise)
+            : undefined;
     },
 };
 
@@ -112,8 +106,8 @@ const nodeServer = (input: string | { readonly entry: string; readonly external?
             };
         },
         applyToEnvironment(environment) {
-            if (environment.name === WebApp.bundle.environment) {
-                return {
+            const plugins: Record.ReadonlyRecord<string, Plugin> = {
+                [WebApp.bundle.environment]: {
                     name: '@rasm/web-hosting/vite/node:server',
                     sharedDuringBuild: true,
                     resolveId: { filter: VIRTUAL_ENTRY_FILTER, handler: (id) => id },
@@ -128,20 +122,12 @@ const nodeServer = (input: string | { readonly entry: string; readonly external?
                             }));
                         },
                     },
-                    outputOptions(outputOptions) {
-                        return outputOptions.minify === undefined || outputOptions.minify === true || outputOptions.minify === 'dce-only' ? { ...outputOptions, minify: { mangle: false } } : outputOptions;
-                    },
+                    outputOptions: (outputOptions) => (outputOptions.minify === undefined || outputOptions.minify === true || outputOptions.minify === 'dce-only' ? { ...outputOptions, minify: { mangle: false } } : outputOptions),
                     closeBundle: watchStageCloseBundle,
-                };
-            }
-            if (environment.name === 'client') {
-                return {
-                    name: '@rasm/web-hosting/vite/node:client-stage',
-                    sharedDuringBuild: true,
-                    closeBundle: watchStageCloseBundle,
-                };
-            }
-            return false;
+                },
+                client: { name: '@rasm/web-hosting/vite/node:client-stage', sharedDuringBuild: true, closeBundle: watchStageCloseBundle },
+            };
+            return plugins[environment.name] ?? false;
         },
         buildApp: {
             order: 'post',

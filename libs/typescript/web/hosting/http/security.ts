@@ -136,33 +136,42 @@ const buildHeaders = (
         readonly reportingEndpoints?: Record.ReadonlyRecord<string, string>;
     } = {},
     isHttps = false,
-): Result.Result<Record.ReadonlyRecord<string, string>, HostingError> =>
-    Result.gen(function* () {
-        const { frameOptions = 'DENY', referrerPolicy = 'strict-origin-when-cross-origin', coop = false, corp = false, coep = false, originAgentCluster = true, hsts = false, permissionsPolicy, reportingEndpoints } = options;
-        if (hsts !== false && (!Number.isSafeInteger(hsts.maxAge) || hsts.maxAge < 0)) {
-            return yield* Result.fail(HostingError.of({ _tag: 'Invalid' }, `Strict-Transport-Security ${hsts.maxAge}`)());
-        }
-        const permissionsHeader =
-            permissionsPolicy !== undefined && !Record.isEmptyRecord(permissionsPolicy)
-                ? yield* serializeStructuredHeader(
-                      'Permissions-Policy',
-                      Record.map(permissionsPolicy, (allowlist) => [allowlist.map((entry): [string | Token, Map<string, never>] => [entry === 'self' || entry === '*' ? new Token(entry) : entry, EMPTY_PARAMS]), EMPTY_PARAMS]),
-                  )
-                : undefined;
-        const reportingHeader = reportingEndpoints !== undefined && !Record.isEmptyRecord(reportingEndpoints) ? yield* serializeStructuredHeader('Reporting-Endpoints', reportingEndpoints) : undefined;
-        return {
-            'X-Content-Type-Options': 'nosniff',
-            ...(referrerPolicy === false ? {} : { 'Referrer-Policy': referrerPolicy }),
-            ...(originAgentCluster ? { 'Origin-Agent-Cluster': '?1' } : {}),
-            ...(frameOptions === false ? {} : { 'X-Frame-Options': frameOptions }),
-            ...(coop === false ? {} : { 'Cross-Origin-Opener-Policy': coop }),
-            ...(corp === false ? {} : { 'Cross-Origin-Resource-Policy': corp }),
-            ...(coep === false ? {} : { 'Cross-Origin-Embedder-Policy': coep }),
-            ...(isHttps && hsts !== false ? { 'Strict-Transport-Security': [`max-age=${hsts.maxAge}`, ...(hsts.includeSubDomains === true ? ['includeSubDomains'] : []), ...(hsts.preload === true ? ['preload'] : [])].join('; ') } : {}),
-            ...(permissionsHeader === undefined ? {} : { 'Permissions-Policy': permissionsHeader }),
-            ...(reportingHeader === undefined ? {} : { 'Reporting-Endpoints': reportingHeader }),
-        };
-    });
+): Result.Result<Record.ReadonlyRecord<string, string>, HostingError> => {
+    const { frameOptions = 'DENY', referrerPolicy = 'strict-origin-when-cross-origin', coop = false, corp = false, coep = false, originAgentCluster = true, hsts = false, permissionsPolicy = {}, reportingEndpoints = {} } = options;
+    return Result.all([
+        hsts === false
+            ? Result.succeed(false)
+            : Schema.decodeResult(Schema.Natural)(hsts.maxAge).pipe(
+                  Result.mapBoth({
+                      onFailure: HostingError.of({ _tag: 'Invalid' }, `Strict-Transport-Security ${hsts.maxAge}`),
+                      onSuccess: (maxAge) => [`max-age=${maxAge}`, hsts.includeSubDomains === true && 'includeSubDomains', hsts.preload === true && 'preload'].filter(Predicate.isString).join('; '),
+                  }),
+              ),
+        serializeStructuredHeader(
+            'Permissions-Policy',
+            Record.map(permissionsPolicy, (allowlist) => [allowlist.map((entry): [string | Token, Map<string, never>] => [entry === 'self' || entry === '*' ? new Token(entry) : entry, EMPTY_PARAMS]), EMPTY_PARAMS]),
+        ),
+        serializeStructuredHeader('Reporting-Endpoints', reportingEndpoints),
+    ]).pipe(
+        Result.map(([strictTransportSecurity, permissions, reporting]) =>
+            Record.filter(
+                {
+                    'X-Content-Type-Options': 'nosniff',
+                    'Referrer-Policy': referrerPolicy,
+                    'Origin-Agent-Cluster': originAgentCluster && '?1',
+                    'X-Frame-Options': frameOptions,
+                    'Cross-Origin-Opener-Policy': coop,
+                    'Cross-Origin-Resource-Policy': corp,
+                    'Cross-Origin-Embedder-Policy': coep,
+                    'Strict-Transport-Security': isHttps && strictTransportSecurity,
+                    'Permissions-Policy': permissions,
+                    'Reporting-Endpoints': reporting,
+                },
+                (value): value is string => Predicate.isString(value) && String.isNonEmpty(value),
+            ),
+        ),
+    );
+};
 const isHttpsRequest = (request: HttpServerRequest.HttpServerRequest): boolean => request.protocol === 'https' || (request.protocol === undefined && Option.exists(HttpServerRequest.toURL(request), ({ protocol }) => protocol === 'https:'));
 const headers = (options: Parameters<typeof buildHeaders>[0] = {}) => {
     const httpDefaults = Result.getOrThrow(buildHeaders(options, false));
