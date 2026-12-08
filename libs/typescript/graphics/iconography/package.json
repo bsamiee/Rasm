@@ -43,6 +43,7 @@
         "./sprite/sheet": "./sprite/sheet.ts",
         "./sprite/symbol": "./sprite/symbol.ts",
         "./platforms/apple.node": "./platforms/apple.node.ts",
+        "./platforms/chrome.node": "./platforms/chrome.node.ts",
         "./platforms/web.node": "./platforms/web.node.ts",
         "./package.json": "./package.json"
     },
@@ -76,6 +77,7 @@
             "./sprite/sheet": "./dist/sprite/sheet.js",
             "./sprite/symbol": "./dist/sprite/symbol.js",
             "./platforms/apple.node": "./dist/platforms/apple.node.js",
+            "./platforms/chrome.node": "./dist/platforms/chrome.node.js",
             "./platforms/web.node": "./dist/platforms/web.node.js",
             "./package.json": "./package.json"
         },
