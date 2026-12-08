@@ -36,7 +36,7 @@ class Tables extends Schema.Opaque<Tables, { readonly brand: unique symbol }>()(
         fvar: Schema.Struct({ instance: Schema.Array(Schema.Struct({ nameID: Schema.Int, coord: Schema.Array(Schema.Finite), postscriptNameID: Schema.OptionFromOptionalKey(Schema.Int) })) }).pipe(Schema.withDecodingDefault(Effect.succeed({ instance: [] }))),
     }),
 ) {
-    static readonly Container = Schema.Union([Schema.Struct({ type: Schema.Literals(['WOFF', 'WOFF2']) }), Schema.Struct({ type: Schema.Literal('TTF') }), Schema.Struct({ type: Schema.Literals(['TTC', 'DFont']), fonts: Schema.Array(Schema.Unknown) })]);
+    static readonly Container = Schema.Union([Schema.Struct({ type: Schema.Literal('TTF') }), Schema.Struct({ type: Schema.Literals(['TTC', 'DFont']), fonts: Schema.Array(Schema.Unknown) })]);
     static readonly snapshot = (target: unknown, keys: readonly string[], subject: string): Effect.Effect<unknown, TypographyError> =>
         Effect.try({ try: () => (Predicate.isObject(target) ? Record.fromEntries(keys.map((key) => [key, Reflect.get(target, key)] as const)) : target), catch: TypographyError.unreadable(subject) });
     static readonly decodeLookups = (tables: Tables, indexes: readonly number[]) =>

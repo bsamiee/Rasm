@@ -4,6 +4,7 @@ import { Array, Deferred, Effect, Equal, Exit, Function, flow, Match, MutableHas
 import { Digest } from 'effect/crypto';
 import { create } from 'fontkit';
 import { AxisFlags, Blob, Font, Variation } from 'harfbuzzjs';
+import { woff2Decode, woffDecode } from 'woff-lib/decode';
 import { TypographyError } from '#/errors';
 import { Color } from '#/font/color';
 import { Layout } from '#/font/layout';
@@ -20,6 +21,13 @@ interface Identity {
     readonly selection: Source['postscriptName'];
     readonly instance: Instance;
 }
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const CONTAINERS = new Map<string, (data: Uint8Array) => Promise<Uint8Array>>([
+    ['wOFF', woffDecode],
+    ['wOF2', woff2Decode],
+]);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -85,14 +93,17 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
         );
     static readonly #read = Effect.fnUntraced(function* (source: Source, instance: Instance) {
         const subject = Option.getOrElse(source.postscriptName, () => 'default face');
-        const raw = yield* Effect.try({ try: () => create(source.data), catch: TypographyError.unreadable(subject) });
+        const data = yield* Option.match(Option.fromUndefinedOr(CONTAINERS.get(String.fromCodePoint(...source.data.subarray(0, 4)))), {
+            onNone: () => Effect.succeed(source.data),
+            onSome: (decode) => Effect.tryPromise({ try: () => decode(source.data), catch: TypographyError.unreadable(subject) }),
+        });
+        const raw = yield* Effect.try({ try: () => create(data), catch: TypographyError.unreadable(subject) });
         const container = yield* Tables.snapshot(raw, ['type', 'fonts'], subject).pipe(Effect.flatMap((snap) => Schema.decodeUnknownEffect(Tables.Container)(snap, { errors: 'all' })));
-        const fonts = yield* Match.value(container).pipe(
-            Match.whenOr({ type: 'WOFF' }, { type: 'WOFF2' }, ({ type }) => TypographyError.unsupported(`${type} container`)),
-            Match.when({ type: 'TTF' }, () => Effect.succeed([raw])),
-            Match.orElse((collection) => Effect.succeed(collection.fonts)),
+        const fonts = Match.value(container).pipe(
+            Match.when({ type: 'TTF' }, () => [raw]),
+            Match.orElse((collection) => collection.fonts),
         );
-        const blob = new Blob(source.data);
+        const blob = new Blob(data);
         const fvars = yield* Effect.forEach(fonts, (sfnt) => Tables.snapshot(sfnt, ['fvar'], subject)).pipe(Effect.flatMap((rawFvars) => Schema.decodeUnknownEffect(MemberFvars)(rawFvars, { errors: 'all' })));
         const members = Array.zip(fonts, fvars).map(([sfnt, { fvar }], index) => Member.of(blob, { sfnt, instances: fvar.instance, index }));
         const rows = members.flatMap(Struct.get('rows'));

@@ -660,6 +660,9 @@ catalogs:
     which:
       specifier: 7.0.0
       version: 7.0.0
+    woff-lib:
+      specifier: 0.1.0
+      version: 0.1.0
     yaml:
       specifier: 3.0.0-2
       version: 3.0.0-2
@@ -1662,6 +1665,9 @@ importers:
       utopia-core:
         specifier: 'catalog:'
         version: 1.6.0
+      woff-lib:
+        specifier: 'catalog:'
+        version: 0.1.0
     devDependencies:
       '@quran.ws/text':
         specifier: 'catalog:'
@@ -8976,6 +8982,10 @@ packages:
     resolution: {integrity: sha512-Vh3dmFbc4wZeox7M9I/0L9GfFd83Su4+yCck/OF9Gi/P/dAHn0RT7X4K9R7gMNMhDck3DvhR6QXsnQdjjgwNvQ==}
     engines: {node: 20 || >=22}
 
+  brotli-lib@0.1.1:
+    resolution: {integrity: sha512-cUUWFydSRbf9NltbIcuZHJ+4SvyXb8DvEMiCV/0jEuoDYpP6OE/gpvt4tFg8C48aDZyAOHwo3usZVe1EaYEv8w==}
+    engines: {node: '>=12'}
+
   brotli@2.1.0:
     resolution: {integrity: sha512-4KAtOr4Z3jaIQlXy9AeuaVz1vPWTyZ6eiQYu4SsSz6VcUsV6Epz6kA3Vf7eTGTaspaqlnQLBqvkozKP5WyQMZQ==}
 
@@ -11780,6 +11790,10 @@ packages:
     resolution: {integrity: sha512-Tb2FUhB4vUsGQlfSquQLYkApkuPAFQXGFzxWKHHumVz2dK+X1RUm/HnID4+TfIGYJ1kTcwOaCk/buYCEJr6YjQ==}
     engines: {node: '>=20.11'}
     hasBin: true
+
+  woff-lib@0.1.0:
+    resolution: {integrity: sha512-jFt2m+jG5FEi9X3ituNv5thtGC5hSFSP0CGkjwt6mCO2tMWLbC3bqV7qUh1SiwYLxHnn76U92OdtXzeI4/SUOA==}
+    engines: {node: '>=16'}
 
   word-wrap@1.2.5:
     resolution: {integrity: sha512-BN22B5eaMMI9UMtjrGd5g5eCYPpCPDUy0FJXbYsaT5zYxjFOckS53SQDE3pWkVoWpHXVb3BrYcEN4Twa55B5cA==}
@@ -16102,6 +16116,8 @@ snapshots:
     dependencies:
       balanced-match: 4.0.4
 
+  brotli-lib@0.1.1: {}
+
   brotli@2.1.0:
     dependencies:
       base64-js: 1.5.1
@@ -19052,6 +19068,10 @@ snapshots:
       isexe: 4.0.0
 
   why-is-node-running@3.2.1: {}
+
+  woff-lib@0.1.0:
+    dependencies:
+      brotli-lib: 0.1.1
 
   word-wrap@1.2.5: {}
 

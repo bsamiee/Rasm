@@ -393,6 +393,7 @@ catalog:
     quran-meta: 7.0.0 # Quran divisions per riwayah
     subset-font: 2.10.0 # Variable font instance as a font file
     utopia-core: 1.6.0 # Fluid viewport type and space scales
+    woff-lib: 0.1.0 # WOFF and WOFF2 decoding to sfnt bytes over the platform's zlib and Brotli
 
     # --- [VISUALIZATION]
 
