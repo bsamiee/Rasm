@@ -391,6 +391,9 @@
         },
         {
             "path": "./libs/typescript/web/extension"
+        },
+        {
+            "path": "./libs/typescript/data/quran"
         }
     ]
 }

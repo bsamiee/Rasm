@@ -1,0 +1,52 @@
+{
+    "name": "@rasm/quran",
+    "version": "0.1.0",
+    "description": "Quran corpus per riwayah from Mushaf data or CSV, selecting surahs, divisions and ayahs, with marked ayah text, printed page lines, and tajweed spans",
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/bsamiee/Rasm.git",
+        "directory": "libs/typescript/data/quran"
+    },
+    "files": [
+        "dist/**/*.js",
+        "dist/**/*.d.ts"
+    ],
+    "type": "module",
+    "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "exports": {
+        "./corpus": "./corpus.ts",
+        "./errors": "./errors.ts",
+        "./package.json": "./package.json"
+    },
+    "publishConfig": {
+        "imports": {
+            "#/*": "./dist/*.js"
+        },
+        "exports": {
+            "./corpus": "./dist/corpus.js",
+            "./errors": "./dist/errors.js",
+            "./package.json": "./package.json"
+        },
+        "access": "public"
+    },
+    "dependencies": {
+        "@quran.ws/tajwid-annotations": "catalog:",
+        "@quran.ws/text": "catalog:",
+        "@rasm/format": "workspace:*",
+        "@rasm/search": "workspace:*",
+        "quran-meta": "catalog:"
+    },
+    "devDependencies": {
+        "effect": "catalog:"
+    },
+    "peerDependencies": {
+        "effect": "catalog:peers"
+    },
+    "engines": {
+        "node": ">=27.0.0-0"
+    }
+}

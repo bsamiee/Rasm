@@ -1,7 +1,7 @@
 {
     "name": "@rasm/typography",
     "version": "0.1.0",
-    "description": "OpenType typesetting of Latin and Perso-Arabic text from font faces to composed lines, verse, and Quran text, with fallback font-face overrides and fluid type scales for the web",
+    "description": "OpenType typesetting of Latin and Perso-Arabic text from font faces to composed lines and verse, with fallback font-face overrides and fluid type scales for the web",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -38,7 +38,6 @@
         "./composition/line": "./composition/line.ts",
         "./composition/column": "./composition/column.ts",
         "./composition/verse": "./composition/verse.ts",
-        "./quran": "./quran.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -66,7 +65,6 @@
             "./composition/line": "./dist/composition/line.js",
             "./composition/column": "./dist/composition/column.js",
             "./composition/verse": "./dist/composition/verse.js",
-            "./quran": "./dist/quran.js",
             "./package.json": "./package.json"
         },
         "access": "public"
@@ -83,22 +81,10 @@
         "woff-lib": "catalog:"
     },
     "devDependencies": {
-        "@quran.ws/text": "catalog:",
-        "effect": "catalog:",
-        "quran-meta": "catalog:"
+        "effect": "catalog:"
     },
     "peerDependencies": {
-        "@quran.ws/text": "catalog:peers",
-        "effect": "catalog:peers",
-        "quran-meta": "catalog:peers"
-    },
-    "peerDependenciesMeta": {
-        "@quran.ws/text": {
-            "optional": true
-        },
-        "quran-meta": {
-            "optional": true
-        }
+        "effect": "catalog:peers"
     },
     "engines": {
         "node": ">=27.0.0-0"

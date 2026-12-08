@@ -413,7 +413,7 @@ catalog:
     icu: 'workspace:@rasm/icu@*' # ICU4X properties, segmenters, locales, and case mapping compiled to WebAssembly over baked data, Southeast Asian dictionaries left to LSTM models
     justif: 0.10.0 # Justified total-fit line breaking with protrusion, expansion, and tracking
     knuth-plass-linebreak: 0.9.6 # Ragged and centered total-fit line breaking
-    quran-meta: 7.0.0 # Quran divisions per riwayah
+    quran-meta: 7.1.0 # Quran divisions per riwayah
     subset-font: 2.10.0 # Variable font instance as a font file
     utopia-core: 1.6.0 # Fluid viewport type and space scales
     woff-lib: 0.1.0 # WOFF and WOFF2 decoding to sfnt bytes over the platform's zlib and Brotli
@@ -658,7 +658,6 @@ catalogs:
         '@pulumi/cloudflare': ^6.0.0-0
         '@pulumi/command': ^1.0.0-0
         '@pulumi/pulumi': ^3.274.0-0
-        '@quran.ws/text': ^0.1.0
         '@types/web-app-manifest': ^1.0.9
         '@vite-pwa/assets-generator': ^2.0.0
         avsc: ^6.0.0-0
@@ -671,7 +670,6 @@ catalogs:
         miniflare: ^5.0.0-0
         nx: '~24.2.0-0'
         pdfjs-dist: ^6.0.0
-        quran-meta: ^7.0.0
         vite: ^8.0.0
         vitest: ^5.0.0
 
