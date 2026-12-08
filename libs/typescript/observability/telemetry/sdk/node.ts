@@ -13,7 +13,7 @@ import { Array, Cause, Config, ConfigProvider, Context, Duration, Effect, Equal,
 import { HttpTraceContext } from 'effect/http';
 import { UserDirectories } from 'effect/persistence';
 import { LogRecord } from '#/logs/record';
-import { RotatingFile } from '#/logs/rotating-file';
+import { RotatingFile } from '#/logs/rotating-file.node';
 import { SystemLog } from '#/logs/system';
 import { NodeMetrics } from '#/metrics/node';
 import { OtelRuntime } from '#/sdk/globals';
