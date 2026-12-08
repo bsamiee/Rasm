@@ -23,7 +23,9 @@
     "exports": {
         "./collection/action-menu": "./collection/action-menu.ts",
         "./collection/reorderable": "./collection/reorderable.ts",
-        "./form": "./form.ts",
+        "./form/choice": "./form/choice.ts",
+        "./form/error-summary": "./form/error-summary.ts",
+        "./form/field": "./form/field.ts",
         "./icon": "./icon.ts",
         "./interaction/modifier": "./interaction/modifier.ts",
         "./interaction/spatial-navigation": "./interaction/spatial-navigation.ts",
@@ -32,6 +34,7 @@
         "./overlay/confirm-dialog": "./overlay/confirm-dialog.ts",
         "./overlay/host": "./overlay/host.ts",
         "./styles/base.css": "./styles/base.css",
+        "./styles/form.css": "./styles/form.css",
         "./styles/reset.css": "./styles/reset.css",
         "./theme": "./theme.ts",
         "./package.json": "./package.json"
@@ -43,7 +46,9 @@
         "exports": {
             "./collection/action-menu": "./dist/collection/action-menu.js",
             "./collection/reorderable": "./dist/collection/reorderable.js",
-            "./form": "./dist/form.js",
+            "./form/choice": "./dist/form/choice.js",
+            "./form/error-summary": "./dist/form/error-summary.js",
+            "./form/field": "./dist/form/field.js",
             "./icon": "./dist/icon.js",
             "./interaction/modifier": "./dist/interaction/modifier.js",
             "./interaction/spatial-navigation": "./dist/interaction/spatial-navigation.js",
@@ -52,6 +57,7 @@
             "./overlay/confirm-dialog": "./dist/overlay/confirm-dialog.js",
             "./overlay/host": "./dist/overlay/host.js",
             "./styles/base.css": "./styles/base.css",
+            "./styles/form.css": "./styles/form.css",
             "./styles/reset.css": "./styles/reset.css",
             "./theme": "./dist/theme.js",
             "./package.json": "./package.json"

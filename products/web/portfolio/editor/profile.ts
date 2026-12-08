@@ -1,14 +1,24 @@
 import { Session } from '@rasm/web-hosting/auth/session';
-import { String } from 'effect';
+import { ErrorSummary } from '@rasm/web-ui/form/error-summary';
+import { Field } from '@rasm/web-ui/form/field';
+import { Option, Record, type SchemaIssue } from 'effect';
 import type { Renderer } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
-import { Button, Field, Input } from 'effect/ui/kit';
+import { Button } from 'effect/ui/kit';
 import { PlacementFields } from '#/editor/placement-fields';
 import type { EditorState } from '#/editor/state';
 import { MediaFigure } from '#/media/media-figure';
 import type { Asset } from '#/model/asset';
 import type { Placement } from '#/model/placement';
 import type { Portfolio } from '#/model/portfolio';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const profileFields = {
+    name: { label: 'Display name', placeholder: 'Name or studio' },
+    introduction: { label: 'Introduction', placeholder: 'Optional', type: 'textarea' },
+    email: { label: 'Public contact email', placeholder: 'Optional', type: 'email' },
+} as const satisfies Record.ReadonlyRecord<typeof EditorState.ProfileField.Type, { readonly label: string; readonly placeholder: string; readonly type?: string }>;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -17,59 +27,22 @@ const Profile = <Msg>(
     options: {
         readonly portfolio: Portfolio;
         readonly assets: typeof Asset.Library.Service;
-        readonly fieldErrors: Readonly<Record<string, readonly string[]>>;
+        readonly issue: Option.Option<SchemaIssue.Issue>;
         readonly heroHeadingRef: Renderer.Ref<HTMLHeadingElement>;
         readonly onField: (name: typeof EditorState.ProfileField.Type, value: string) => Msg;
         readonly onHero: (placement: typeof Placement.Type | undefined) => Msg;
         readonly onChooseHero: Msg;
     },
 ) => {
-    const { portfolio, assets, fieldErrors, heroHeadingRef, onField, onHero, onChooseHero } = options;
-    const errorFor = (name: string) => fieldErrors[name]?.join('. ');
+    const { portfolio, assets, issue, heroHeadingRef, onField, onHero, onChooseHero } = options;
     return [
-        Field(h, {
-            key: 'profile-name',
-            props: { filled: String.isNonEmpty(portfolio.name ?? ''), invalid: errorFor('name') === undefined ? undefined : true },
-            view: (field) =>
-                field.root(h.div.class('field')).children(
-                    field.label(h.label.class('field-label')).children('Display name'),
-                    Input(h, {
-                        element: field.control(h.input).class('field-input').attrs({ name: 'name', placeholder: 'Name or studio' }),
-                        props: { value: portfolio.name ?? '' },
-                        onUpdate: ({ value }) => onField('name', value),
-                    }),
-                    field.error(h.div.class('field-error'))?.children(errorFor('name') ?? ''),
-                ),
-        }),
-        Field(h, {
-            key: 'profile-introduction',
-            props: { filled: String.isNonEmpty(portfolio.introduction ?? ''), invalid: errorFor('introduction') === undefined ? undefined : true },
-            view: (field) =>
-                field.root(h.div.class('field')).children(
-                    field.label(h.label.class('field-label')).children('Introduction'),
-                    field
-                        .control(h.textarea)
-                        .class('field-textarea')
-                        .attrs({ name: 'introduction', placeholder: 'Optional' })
-                        .value(portfolio.introduction ?? '')
-                        .on('input', ({ value }) => onField('introduction', value)),
-                    field.error(h.div.class('field-error'))?.children(errorFor('introduction') ?? ''),
-                ),
-        }),
-        Field(h, {
-            key: 'profile-email',
-            props: { filled: String.isNonEmpty(portfolio.email ?? ''), invalid: errorFor('email') === undefined ? undefined : true },
-            view: (field) =>
-                field.root(h.div.class('field')).children(
-                    field.label(h.label.class('field-label')).children('Public contact email'),
-                    Input(h, {
-                        element: field.control(h.input).class('field-input').attrs({ name: 'email', placeholder: 'Optional', type: 'email' }),
-                        props: { value: portfolio.email ?? '' },
-                        onUpdate: ({ value }) => onField('email', value),
-                    }),
-                    field.error(h.div.class('field-error'))?.children(errorFor('email') ?? ''),
-                ),
-        }),
+        ...Record.collect(profileFields, (name, row) =>
+            Field(h, {
+                key: `profile-${name}`,
+                props: { ...row, name, value: portfolio[name] ?? '', errors: Option.match(issue, { onNone: () => [], onSome: (current) => ErrorSummary.at(current, [name]) }) },
+                onEmit: { Edited: ({ value }) => onField(name, value), Left: () => undefined },
+            }),
+        ),
         h.h3.ref(heroHeadingRef).attr('tabindex', '-1').children('Hero'),
         portfolio.hero === undefined
             ? h.div.class('actions').children(h.p.class('hint').children('Choose library file or upload new one'), Button(h, { onPress: onChooseHero }).class('button', 'button-outline').children('Choose hero file'))

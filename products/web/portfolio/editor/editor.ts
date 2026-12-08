@@ -1,6 +1,7 @@
 import '#/editor/editor.css';
 import { Reorderable } from '@rasm/web-ui/collection/reorderable';
 import { Icon } from '@rasm/web-ui/icon';
+import { ErrorSummary } from '@rasm/web-ui/form/error-summary';
 import { ConfirmDialog } from '@rasm/web-ui/overlay/confirm-dialog';
 import { Array, Effect, Match, Optic, Option, Predicate, Record, Schema, Stream, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
@@ -128,7 +129,7 @@ const EditorMessage = UiSchema.TaggedEnum({
     RemovedUpload: { id: Schema.String },
     ClearedCompletedUploads: {},
     ReceivedUploadEvent: { id: Schema.String, event: Uploader.Event },
-    LocatedField: { path: Schema.Array(Schema.Union([Schema.String, Schema.Int])), snapshot: Schema.toType(Portfolio) },
+    LocatedField: { path: Schema.Array(Schema.PropertyKey), snapshot: Schema.toType(Portfolio) },
     CompletedFocus: {},
 });
 
@@ -229,7 +230,7 @@ const Editor = Html.component({
                 },
                 Failed: (failed) => {
                     const next = $.evolve({ busy: null, saveError: failed });
-                    return failed.error._tag === 'SchemaError' && Record.keys(failed.error.fields).some((key) => Schema.is(EditorState.ProfileField)(key)) ? next.run(FormFocusInvalid.make({ ref: FormRef })) : next;
+                    return EditorState.RequestError.guards.SchemaError(failed.error) && ErrorSummary.lines(failed.error.issue).some(({ path }) => Schema.is(EditorState.ProfileField)(path[0])) ? next.run(FormFocusInvalid.make({ ref: FormRef })) : next;
                 },
             }),
         ClickedPreview: ($) => (EditorState.DraftLoad.guards.Loaded($.model.document) && $.model.busy === null ? $.send(SiteState.key, SiteState.SharedMessage.SetPreview({ preview: Struct.pick($.model.document.draft, ['portfolio', 'assets']) })).send(SiteState.key, SiteState.SharedMessage.ClosedEditor()) : $.model),
@@ -723,7 +724,7 @@ const Editor = Html.component({
                                                                             ...Profile(h, {
                                                                                 portfolio: draft.portfolio,
                                                                                 assets: draft.assets,
-                                                                                fieldErrors: model.saveError?.error._tag === 'SchemaError' ? model.saveError.error.fields : {},
+                                                                                issue: Option.fromNullOr(model.saveError).pipe(Option.map(Struct.get('error')), Option.filter(EditorState.RequestError.guards.SchemaError), Option.map(Struct.get('issue'))),
                                                                                 heroHeadingRef: HeroHeadingRef,
                                                                                 onField: (name, value) => EditorMessage.UpdatedProfileField({ name, value }),
                                                                                 onHero: (placement) => EditorMessage.SetHero({ placement: placement ?? null }),

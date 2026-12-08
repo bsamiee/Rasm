@@ -25,12 +25,6 @@
         opacity: 0.48;
     }
 
-    [data-invalid] {
-        color: var(--color-danger);
-        background: var(--color-danger-surface);
-        border-color: var(--color-danger);
-    }
-
     [data-selected],
     [data-pressed] {
         color: var(--color-inverse);
@@ -140,14 +134,6 @@
         &[data-drop-position='after'] {
             box-shadow: inset 0 calc(var(--focus-ring) * -1) 0 0 var(--color-accent);
         }
-    }
-
-    [data-form-summary] {
-        padding: var(--space-xs);
-        color: var(--color-danger);
-        background: var(--color-danger-surface);
-        border: 1px solid var(--color-border-danger);
-        border-radius: var(--radius);
     }
 
     [data-confirm-dialog-actions],

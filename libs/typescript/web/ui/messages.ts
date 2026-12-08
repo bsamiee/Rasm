@@ -83,6 +83,7 @@ const Messages = {
     builtin: make(
         'en',
         {
+            problem: 'There is a problem',
             pathSeparator: ' › ',
             issue: ({ path, message }: Record.ReadonlyRecord<'path' | 'message', string>) => `${path} · ${message}`,
             close: 'Close',
@@ -105,6 +106,7 @@ const Messages = {
         },
         {
             fa: {
+                problem: 'مشکلی پیش آمده است',
                 pathSeparator: ' › ',
                 issue: ({ path, message }) => `${path}: ${message}`,
                 close: 'بستن',
@@ -126,6 +128,7 @@ const Messages = {
                 position: ({ position, count }) => `${position} از ${count}`,
             },
             ar: {
+                problem: 'توجد مشكلة',
                 pathSeparator: ' › ',
                 issue: ({ path, message }) => `${path}: ${message}`,
                 close: 'إغلاق',

@@ -1,5 +1,4 @@
-import { Form } from '@rasm/web-ui/form';
-import { Array, Effect, Match, Optic, Option, Predicate, Schema, String, Struct } from 'effect';
+import { Array, Effect, Match, Optic, Option, Schema, SchemaIssue, String, Struct } from 'effect';
 import { FetchHttpClient, type HttpClientError } from 'effect/http';
 import { type HttpApi, HttpApiClient, type HttpApiEndpoint, type HttpApiGroup } from 'effect/http-api';
 import { Command, UiSchema } from 'effect/ui';
@@ -11,10 +10,7 @@ import { Composition, Entry, Portfolio } from '#/model/portfolio';
 // --- [MODELS] --------------------------------------------------------------------------
 
 const RequestError = Schema.TaggedUnion({
-    SchemaError: {
-        lines: Schema.Array(Schema.Struct({ path: Schema.Array(Schema.Union([Schema.String, Schema.Int])), message: Schema.String })),
-        fields: Schema.Record(Schema.String, Schema.Array(Schema.String)),
-    },
+    SchemaError: { issue: Schema.declare(SchemaIssue.isIssue, { expected: 'SchemaIssue' }) },
     PlacementConflict: { placements: Schema.Array(Api.PlacementConflict.fields.placements.value) },
     PreconditionFailed: { revision: Api.PreconditionFailed.fields.revision },
     UploadRefused: { message: Schema.String },
@@ -98,9 +94,7 @@ const request = <A, B>(run: (api: Effect.Success<typeof client>) => Effect.Effec
             Effect.succeed(
                 failed(
                     Match.value(error).pipe(
-                        Match.tag('SchemaError', ({ issue }) =>
-                            RequestError.cases.SchemaError.make({ lines: Form.lines(issue).map(({ path, message }) => ({ path: path.map((segment) => (Predicate.isNumber(segment) && Number.isInteger(segment) ? segment : globalThis.String(segment))), message })), fields: Form.fieldErrors(issue) }),
-                        ),
+                        Match.tag('SchemaError', ({ issue }) => RequestError.cases.SchemaError.make({ issue })),
                         Match.tag('PlacementConflict', ({ placements }) => RequestError.cases.PlacementConflict.make({ placements })),
                         Match.tag('PreconditionFailed', ({ revision }) => RequestError.cases.PreconditionFailed.make({ revision })),
                         Match.tag('UploadRefused', ({ message }) => RequestError.cases.UploadRefused.make({ message })),

@@ -220,11 +220,6 @@
             }
         }
 
-        .field-error {
-            font-size: 0.8125rem;
-            color: var(--color-accent);
-        }
-
         .editor-tablist {
             display: flex;
             gap: 0.375rem;
