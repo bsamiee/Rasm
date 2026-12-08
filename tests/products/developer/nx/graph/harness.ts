@@ -6,7 +6,7 @@ import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
 import { createProjectFileMapUsingProjectGraph, createProjectGraphAsync, type NxJsonConfiguration, type ProjectGraph, workspaceRoot } from '@nx/devkit';
 import { run } from '@rasm/process/run';
-import { Array, Cause, Console, DateTime, Effect, FileSystem, Formatter, Number, Option, Order, Path, Predicate, Record, Schema, Struct } from 'effect';
+import { Array, Cause, Console, DateTime, Effect, FileSystem, Formatter, Number, Option, Order, Path, Predicate, Record, Result, Schema, Struct } from 'effect';
 import { Command, Flag } from 'effect/cli';
 import { CommandLine } from 'effect/process';
 import { readNxJson } from 'nx/src/config/nx-json';
@@ -39,15 +39,15 @@ const Summary = Schema.Struct({ count: Schema.Int, mean: Schema.Finite, stddev: 
 
 const Hyperfine = Schema.fromJsonString(Schema.Struct({ results: Schema.NonEmptyArray(Schema.Struct({ summary: Schema.Struct({ time_wall_clock: Summary, time_user: Schema.optionalKey(Summary), time_system: Schema.optionalKey(Summary), memory_peak_resident: Schema.optionalKey(Summary) }) })) }));
 
-const Profile = Schema.fromJsonString(
+class Profile extends Schema.Opaque<Profile>()(
     Schema.Struct({
         role: Schema.Literals(['main', 'plugin-worker', 'task-worker', 'daemon']),
         wallClockMs: Schema.Finite,
         entries: Schema.Array(Schema.Struct({ name: Schema.String, durationMs: Schema.Finite, source: Schema.Literals(['js', 'native']) })),
         gc: Schema.optionalKey(Schema.Struct({ totalMs: Schema.Finite, majorMs: Schema.Finite, count: Schema.Int })),
         eventLoopDelay: Schema.optionalKey(Schema.Struct({ p99Ms: Schema.NullOr(Schema.Finite) })),
-    }),
-);
+    }).pipe(Schema.fromJsonString),
+) {}
 
 const Span = Schema.Struct({
     name: Schema.String,
@@ -100,14 +100,14 @@ class Budgets extends Schema.Opaque<Budgets>()(
 
 const sums = (entries: readonly { readonly name: string; readonly durationMs: number }[]) => Record.map(Array.groupBy(entries, Struct.get('name')), (rows) => Number.round(Number.sumAll(rows.map(Struct.get('durationMs'))), 2));
 const peak = (values: readonly number[]) => Number.round(Array.reduce(values, 0, Number.max), 2);
-const scripts = (profiles: readonly (typeof Profile.Type)[]) => profiles.flatMap(Struct.get('entries')).filter(({ source }) => source === 'js');
+const scripts = (profiles: readonly Profile[]) => profiles.flatMap(Struct.get('entries')).filter(({ source }) => source === 'js');
 
-const plugins = (profiles: readonly (typeof Profile.Type)[], pattern: RegExp) => {
+const plugins = (profiles: readonly Profile[], pattern: RegExp) => {
     const renamed = profiles.flatMap(({ role, entries }) => entries.filter(({ source, name }) => source === 'js' && pattern.test(name)).map(({ name, durationMs }) => ({ role, name: name.replace(pattern, '$<plugin>'), durationMs })));
     return { ...sums(renamed.filter(({ role }) => role !== 'main')), ...sums(renamed.filter(({ role }) => role === 'main')) };
 };
 
-const timings = (profiles: readonly (typeof Profile.Type)[]) => {
+const timings = (profiles: readonly Profile[]) => {
     const main = profiles.filter(({ role }) => role === 'main');
     const owned = Array.isReadonlyArrayNonEmpty(main) ? main : profiles;
     const spans = sums(scripts(owned));
@@ -163,7 +163,7 @@ const trace = (events: readonly unknown[], graph: ProjectGraph, nxJson: NxJsonCo
         Option.map(({ criticalPathDuration, coordinatorOverhead }) => ({ criticalPathMs: Number.round(criticalPathDuration, 2), coordinatorOverheadMs: Number.round(coordinatorOverhead, 2) })),
     );
 
-const prepare = (words: readonly string[], host: NodeJS.Platform = platform()) => Effect.fromResult(CommandLine.join(words, { format: host === 'win32' ? 'windows' : 'posix' })).pipe(Effect.map((command) => (host === 'win32' ? `"${command}"` : command)));
+const prepare = (words: readonly string[], host: NodeJS.Platform = platform()) => Effect.fromResult(host === 'win32' ? Result.map(CommandLine.join(words, { format: 'windows' }), (command) => `"${command}"`) : CommandLine.join(words));
 
 const suites = (graph: ProjectGraph, baseline: Option.Option<Baseline>) => {
     const rows = Record.toEntries(graph.nodes)
