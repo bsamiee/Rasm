@@ -1,7 +1,7 @@
 {
     "name": "@rasm/vector",
     "version": "0.1.0",
-    "description": "Isomorphic 2D vector path geometry, affine and SVG viewport transforms, exact Bezier and Clipper2 booleans, stroke expansion, triangulation, medial axis, and spatial indexing",
+    "description": "Isomorphic 2D vector geometry: Bezier paths and SVG path data, affine and SVG viewport transforms, curve-preserving region booleans and offsets, stroke outlines, arc-length measures, intersections, Minkowski sums, tessellation, medial axes, and spatial indexing",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -20,9 +20,12 @@
     "exports": {
         "./box": "./box.ts",
         "./errors": "./errors.ts",
+        "./intersection": "./intersection.ts",
+        "./measure": "./measure.ts",
         "./medial-axis": "./medial-axis.ts",
         "./path": "./path.ts",
         "./point": "./point.ts",
+        "./region": "./region.ts",
         "./spatial-index": "./spatial-index.ts",
         "./stroke": "./stroke.ts",
         "./transform": "./transform.ts",
@@ -36,9 +39,12 @@
         "exports": {
             "./box": "./dist/box.js",
             "./errors": "./dist/errors.js",
+            "./intersection": "./dist/intersection.js",
+            "./measure": "./dist/measure.js",
             "./medial-axis": "./dist/medial-axis.js",
             "./path": "./dist/path.js",
             "./point": "./dist/point.js",
+            "./region": "./dist/region.js",
             "./spatial-index": "./dist/spatial-index.js",
             "./stroke": "./dist/stroke.js",
             "./transform": "./dist/transform.js",
@@ -53,7 +59,9 @@
         "flatbush": "catalog:",
         "flo-bezier3": "catalog:",
         "flo-boolean": "catalog:",
+        "flo-graham-scan": "catalog:",
         "flo-mat": "catalog:",
+        "paper": "catalog:",
         "svg-path-commander": "catalog:",
         "transformation-matrix": "catalog:"
     },

@@ -3,6 +3,7 @@ import { maxAbsCoordinate } from 'flo-bezier3';
 import { type Circle, findMats, getAllVertices, getBranches, getMatCurveToNext, type MatOptions } from 'flo-mat';
 import { Path } from '#/path';
 import { Point } from '#/point';
+import type { Region } from '#/region';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -18,8 +19,8 @@ class MedialAxis extends Schema.Class<MedialAxis, { readonly brand: unique symbo
     maxRadius: Schema.Finite,
     meanRadius: Schema.Finite,
 }) {
-    static readonly of = (path: Path, options?: MatOptions): MedialAxis => {
-        const loops = path.toBeziers(true);
+    static readonly of = (region: Region, options?: MatOptions): MedialAxis => {
+        const loops = region.path.toBeziers().filter(Array.isArrayNonEmpty);
         const mats = loops.flat().some((curve) => maxAbsCoordinate(curve) > 0) ? findMats(loops, options) : [];
         const disks = new Set(mats.flatMap((mat) => getAllVertices(mat.cpNode)).map((vertex) => vertex.pointOnShape.circle)).values().map(Disk.of).toArray();
         const branches = mats.flatMap((mat) => getBranches(mat.cpNode)).map((nodes) => ({ path: Path.fromBeziers([nodes.flatMap(getMatCurveToNext)], false), disks: [...nodes, ...Array.fromNullishOr(nodes.at(-1)?.next)].map((node) => Disk.of(node.pointOnShape.circle)) }));

@@ -1,0 +1,24 @@
+diff --git a/dist/Core.d.ts b/dist/Core.d.ts
+index 0c2e6bf44870229b48f2d4519e53fb5ec778a4d4..3ba218229a0ceb4f6f35e4d0f14a7495267b4864 100644
+--- a/dist/Core.d.ts
++++ b/dist/Core.d.ts
+@@ -133,7 +133,6 @@ export declare const InternalClipper: {
+     pointInPolygon2x: typeof pointInPolygon2x;
+     path2ContainsPath1: typeof path2ContainsPath1;
+ };
+-/** @deprecated Import UInt128Struct directly instead of using InternalClipper.UInt128Struct */
+ export declare namespace InternalClipper {
+     /** @deprecated Import UInt128Struct directly */
+     type UInt128Struct = import('./Core.js').UInt128Struct;
+diff --git a/src/Core.ts b/src/Core.ts
+index 698adba45518ea74edcaf318669c5dda1dad48a3..5e561388699e1315571d7826a5a26d3bee4315c7 100644
+--- a/src/Core.ts
++++ b/src/Core.ts
+@@ -909,7 +909,6 @@ export const InternalClipper = {
+ }
+ 
+ // Backward-compatible type namespace for consumers who used InternalClipper.UInt128Struct as a type.
+-/** @deprecated Import UInt128Struct directly instead of using InternalClipper.UInt128Struct */
+ export namespace InternalClipper {
+   /** @deprecated Import UInt128Struct directly */
+   export type UInt128Struct = import('./Core.js').UInt128Struct;

@@ -1,18 +1,24 @@
-import { Array, Function, Match, Option, Result, Schema, Struct } from 'effect';
-import { applyToPoints, compose, fromDefinition, fromTransformAttribute, identity, inverse } from 'transformation-matrix';
+import { Array, Effect, Option, Result, Schema, SchemaIssue, SchemaParser, SchemaTransformation, Struct } from 'effect';
+import { applyToPoints, compose, fromDefinition, fromTransformAttribute, identity, inverse, scale, toSVG, translate } from 'transformation-matrix';
 import { Box } from '#/box';
-import { VectorError } from '#/errors';
 import { Point } from '#/point';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ALIGN = { Min: 0, Mid: 0.5, Max: 1 };
-const FIT = { meet: Math.min, slice: Math.max };
+const ALIGN = { Min: 0, Mid: 0.5, Max: 1 } as const;
+const FIT = { meet: Math.min, slice: Math.max } as const;
+const ATTRIBUTE = new RegExp(String.raw`^\s*(?:defer\s+)?(?:none|x(${Struct.keys(ALIGN).join('|')})Y(${Struct.keys(ALIGN).join('|')}))(?:\s+(${Struct.keys(FIT).join('|')}))?\s*$`, 'u');
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Align = Schema.Literals(Struct.keys(ALIGN));
+
 const Fit = Schema.Literals(Struct.keys(FIT));
+
+const Alignment = Schema.TaggedUnion({
+    None: {},
+    Uniform: { x: Align, y: Align, fit: Fit },
+});
 
 class Transform extends Schema.Class<Transform, { readonly brand: unique symbol }>('Transform')({
     a: Schema.Finite,
@@ -24,26 +30,44 @@ class Transform extends Schema.Class<Transform, { readonly brand: unique symbol 
 }) {
     // --- [SCHEMAS]
 
-    static readonly PreserveAspectRatio = Schema.Union([Schema.Literal('none'), Schema.TemplateLiteralParser(['x', Align, 'Y', Align]), Schema.TemplateLiteralParser(['x', Align, 'Y', Align, ' ', Fit])]);
+    static readonly Alignment = Alignment;
+    static readonly PreserveAspectRatio = Schema.String.pipe(
+        Schema.decodeTo(
+            Alignment,
+            SchemaTransformation.transformEffect({
+                decode: (text, options) =>
+                    Option.match(Option.fromNullishOr(ATTRIBUTE.exec(text)), {
+                        onNone: () => Effect.fail(new SchemaIssue.InvalidValue({ message: 'preserveAspectRatio grammar' }, text, options)),
+                        onSome: ([, x, y, fit = 'meet']) => SchemaParser.decodeUnknownEffect(Alignment)(x === undefined ? { _tag: 'None' } : { _tag: 'Uniform', x, y, fit }, options),
+                    }),
+                encode: (alignment) => Effect.succeed(Alignment.match(alignment, { None: () => 'none', Uniform: ({ x, y, fit }) => `x${x}Y${y} ${fit}` })),
+            }),
+        ),
+    );
+    static readonly Svg = Schema.String.pipe(
+        Schema.decodeTo(
+            Transform,
+            SchemaTransformation.transformEffect({
+                decode: (text, options) => Result.try({ try: () => compose([identity(), ...fromDefinition(fromTransformAttribute(text))]), catch: () => new SchemaIssue.InvalidValue({ message: 'SVG transform list grammar' }, text, options) }).pipe(Effect.fromResult),
+                encode: (matrix) => Effect.succeed(toSVG(matrix)),
+            }),
+        ),
+    );
 
     // --- [CONSTRUCTORS]
 
-    static readonly parse = (svgTransform: string): Result.Result<Transform, VectorError> =>
-        Result.try({ try: () => compose([identity(), ...fromDefinition(Option.getOrElse(Option.fromNullishOr(fromTransformAttribute(svgTransform)), Array.empty))]), catch: Function.identity }).pipe(Result.flatMap(Schema.decodeResult(Transform)), Result.mapError(VectorError.of('InvalidTransform', svgTransform)));
-    static readonly viewport = (viewBox: Box, viewport: Box | Box['size'], preserveAspectRatio: typeof Transform.PreserveAspectRatio.Type = ['x', 'Mid', 'Y', 'Mid']): Transform => {
-        const target = Box.make({ x: 0, y: 0, ...viewport });
-        const stretch = Point.of(target.width / viewBox.width, target.height / viewBox.height);
-        const { factor, align } = viewBox.isEmpty
-            ? { factor: Point.of(1, 1), align: Point.zero }
-            : Match.value(preserveAspectRatio).pipe(
-                  Match.when('none', () => ({ factor: stretch, align: Point.zero })),
-                  Match.orElse(([, alignX, , alignY, , fit = 'meet']) => {
-                      const uniform = FIT[fit](stretch.x, stretch.y);
-                      return { factor: Point.of(uniform, uniform), align: Point.of(ALIGN[alignX], ALIGN[alignY]) };
-                  }),
-              );
-        return Transform.make({ a: factor.x, b: 0, c: 0, d: factor.y, e: target.x + (target.width - viewBox.width * factor.x) * align.x - viewBox.x * factor.x, f: target.y + (target.height - viewBox.height * factor.y) * align.y - viewBox.y * factor.y });
-    };
+    static readonly viewport = (viewBox: Box, viewport: Box | Box['size'], alignment: typeof Alignment.Type = Alignment.cases.Uniform.make({ x: 'Mid', y: 'Mid', fit: 'meet' })): Option.Option<Transform> =>
+        Option.liftPredicate(viewBox, (box) => !box.isEmpty).pipe(
+            Option.map((box) => {
+                const target = Box.make({ x: 0, y: 0, ...viewport });
+                const stretch = Point.of(target.width / box.width, target.height / box.height);
+                const { factor, anchor } = Alignment.match(alignment, {
+                    None: () => ({ factor: stretch, anchor: Point.zero }),
+                    Uniform: ({ x, y, fit }) => ({ factor: Point.of(FIT[fit](stretch.x, stretch.y), FIT[fit](stretch.x, stretch.y)), anchor: Point.of(ALIGN[x], ALIGN[y]) }),
+                });
+                return Transform.make(compose(translate(target.x + (target.width - box.width * factor.x) * anchor.x, target.y + (target.height - box.height * factor.y) * anchor.y), scale(factor.x, factor.y), translate(-box.x, -box.y)));
+            }),
+        );
 
     // --- [OPERATIONS]
 

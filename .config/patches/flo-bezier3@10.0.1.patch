@@ -1,0 +1,188 @@
+diff --git a/node/transformation/split/split-by-deviation-from-straight-line-cubic.js b/node/transformation/split/split-by-deviation-from-straight-line-cubic.js
+index da7f7ea2159cb27b96106be93859ef78eea0f54b..c7dc3bc3eb93b1fa549cfc7d0a22b056299e6ac8 100644
+--- a/node/transformation/split/split-by-deviation-from-straight-line-cubic.js
++++ b/node/transformation/split/split-by-deviation-from-straight-line-cubic.js
+@@ -1,4 +1,5 @@
+ import { isCubicObtuse } from '../../global-properties/classification/is-cubic-obtuse.js';
++import { squaredDistanceBetweenPointAndLineSegment } from 'flo-vector2d';
+ import { getDistanceToLineFunction } from '../../utils/get-distance-to-line-function.js';
+ import { fromTo } from './from-to.js';
+ const { abs, max } = Math;
+@@ -27,7 +28,7 @@ function splitByDeviationFromStraightLine_Cubic(ps, maxD) {
+         const tS = tsS[tsS.length - 1];
+         const tE = tsE[tsE.length - 1];
+         const ps_ = fromTo(ps, tS, tE);
+-        if ((!isCubicObtuse(ps_) && getMaxD(ps_) <= maxD)) {
++        if ((!isCubicObtuse(ps_) && getMaxD(ps_) <= maxD) || getHullD(ps_) <= maxD || isExhausted(tS, tE)) {
+             tsS.push(tsE.pop());
+             if (tE === 1) {
+                 return tsS;
+@@ -52,5 +53,27 @@ function getMaxD(ps) {
+     const C = d1 * d2 <= 0 ? 4 / 9 : 3 / 4;
+     return C * max(abs(d1), abs(d2));
+ }
++
++/**
++ * Returns an upper bound on the distance of the curve from the line segment
++ * connecting its endpoints: the curve lies inside the convex hull of its
++ * control points, the distance to a segment is convex, so its maximum over the
++ * hull is reached at a control point. Unlike `getMaxD` it holds for obtuse
++ * pieces, which a piece around a cusp or a back-tracking straight curve stays
++ * at every scale.
++ */
++function getHullD(ps) {
++    return Math.sqrt(Math.max(...ps.slice(1, 3).map(p => squaredDistanceBetweenPointAndLineSegment(p, [ps[0], ps[3]]))));
++}
++
++/**
++ * Returns `true` when no double lies strictly between `tS` and `tE`, so the
++ * piece admits no further split.
++ */
++function isExhausted(tS, tE) {
++    const t = (tS + tE) / 2;
++    return t === tS || t === tE;
++}
++
+ export { splitByDeviationFromStraightLine_Cubic };
+ //# sourceMappingURL=split-by-deviation-from-straight-line-cubic.js.map
+\ No newline at end of file
+diff --git a/node/transformation/split/split-by-deviation-from-straight-line-quad.js b/node/transformation/split/split-by-deviation-from-straight-line-quad.js
+index 714ba8bdfb10425ac7eedd91e1aed190b176cef2..2f0bf282fb3dc4f274bf745f1113a5ccd386560c 100644
+--- a/node/transformation/split/split-by-deviation-from-straight-line-quad.js
++++ b/node/transformation/split/split-by-deviation-from-straight-line-quad.js
+@@ -1,4 +1,5 @@
+ import { fromTo } from "./from-to.js";
++import { squaredDistanceBetweenPointAndLineSegment } from 'flo-vector2d';
+ import { isQuadObtuse } from '../../global-properties/classification/is-quad-obtuse.js';
+ import { evalDeCasteljau } from '../../local-properties-at-t/evaluate/double/eval-de-casteljau.js';
+ import { getDistanceToLineFunction } from '../../utils/get-distance-to-line-function.js';
+@@ -19,7 +20,7 @@ function splitByDeviationFromStraightLine_Quad(ps, maxD) {
+         const tS = tsS[tsS.length - 1];
+         const tE = tsE[tsE.length - 1];
+         const ps_ = fromTo(ps, tS, tE);
+-        if ((!isQuadObtuse(ps_) && getMaxD(ps_) <= maxD)) {
++        if ((!isQuadObtuse(ps_) && getMaxD(ps_) <= maxD) || getHullD(ps_) <= maxD || isExhausted(tS, tE)) {
+             tsS.push(tsE.pop());
+             if (tE === 1) {
+                 return tsS;
+@@ -38,5 +39,27 @@ function getMaxD(ps) {
+     const dF = getDistanceToLineFunction(ps[0], ps[2]);
+     return abs(dF(p));
+ }
++
++/**
++ * Returns an upper bound on the distance of the curve from the line segment
++ * connecting its endpoints: the curve lies inside the convex hull of its
++ * control points, the distance to a segment is convex, so its maximum over the
++ * hull is reached at a control point. Unlike `getMaxD` it holds for obtuse
++ * pieces, which a piece around a cusp or a back-tracking straight curve stays
++ * at every scale.
++ */
++function getHullD(ps) {
++    return Math.sqrt(Math.max(...ps.slice(1, 2).map(p => squaredDistanceBetweenPointAndLineSegment(p, [ps[0], ps[2]]))));
++}
++
++/**
++ * Returns `true` when no double lies strictly between `tS` and `tE`, so the
++ * piece admits no further split.
++ */
++function isExhausted(tS, tE) {
++    const t = (tS + tE) / 2;
++    return t === tS || t === tE;
++}
++
+ export { splitByDeviationFromStraightLine_Quad };
+ //# sourceMappingURL=split-by-deviation-from-straight-line-quad.js.map
+\ No newline at end of file
+diff --git a/src/transformation/split/split-by-deviation-from-straight-line-cubic.ts b/src/transformation/split/split-by-deviation-from-straight-line-cubic.ts
+index 29ef7712353fac1171dc8576cbcd54a07aa8d4af..8205abe32ca4e9c0b14a06540bbb2aaa2ff8e091 100644
+--- a/src/transformation/split/split-by-deviation-from-straight-line-cubic.ts
++++ b/src/transformation/split/split-by-deviation-from-straight-line-cubic.ts
+@@ -1,4 +1,5 @@
+ import { isCubicObtuse } from '../../global-properties/classification/is-cubic-obtuse.js';
++import { squaredDistanceBetweenPointAndLineSegment } from 'flo-vector2d';
+ import { getDistanceToLineFunction } from '../../utils/get-distance-to-line-function.js';
+ import { fromTo } from './from-to.js';
+ 
+@@ -35,7 +36,7 @@ const { abs, max } = Math;
+         const tE = tsE[tsE.length - 1];
+         const ps_ = fromTo(ps, tS, tE);
+ 
+-        if ((!isCubicObtuse(ps_) && getMaxD(ps_) <= maxD)) {
++        if ((!isCubicObtuse(ps_) && getMaxD(ps_) <= maxD) || getHullD(ps_) <= maxD || isExhausted(tS, tE)) {
+             tsS.push(tsE.pop()!);
+             if (tE === 1) {
+                 return tsS;
+@@ -69,4 +70,26 @@ function getMaxD(ps: number[][]) {
+ }
+ 
+ 
++
++/**
++ * Returns an upper bound on the distance of the curve from the line segment
++ * connecting its endpoints: the curve lies inside the convex hull of its
++ * control points, the distance to a segment is convex, so its maximum over the
++ * hull is reached at a control point. Unlike `getMaxD` it holds for obtuse
++ * pieces, which a piece around a cusp or a back-tracking straight curve stays
++ * at every scale.
++ */
++function getHullD(ps: number[][]): number {
++    return Math.sqrt(Math.max(...ps.slice(1, 3).map(p => squaredDistanceBetweenPointAndLineSegment(p, [ps[0], ps[3]]))));
++}
++
++/**
++ * Returns `true` when no double lies strictly between `tS` and `tE`, so the
++ * piece admits no further split.
++ */
++function isExhausted(tS: number, tE: number): boolean {
++    const t = (tS + tE) / 2;
++    return t === tS || t === tE;
++}
++
+ export { splitByDeviationFromStraightLine_Cubic }
+diff --git a/src/transformation/split/split-by-deviation-from-straight-line-quad.ts b/src/transformation/split/split-by-deviation-from-straight-line-quad.ts
+index e37b20c71f2d3e9edb21515dcc4e8366d49a8f46..36327813a02fa4ca934ae6122ee03f862e753467 100644
+--- a/src/transformation/split/split-by-deviation-from-straight-line-quad.ts
++++ b/src/transformation/split/split-by-deviation-from-straight-line-quad.ts
+@@ -1,4 +1,5 @@
+ import { fromTo } from "./from-to.js";
++import { squaredDistanceBetweenPointAndLineSegment } from 'flo-vector2d';
+ import { isQuadObtuse } from '../../global-properties/classification/is-quad-obtuse.js';
+ import { evalDeCasteljau } from '../../local-properties-at-t/evaluate/double/eval-de-casteljau.js';
+ import { getDistanceToLineFunction } from '../../utils/get-distance-to-line-function.js';
+@@ -26,7 +27,7 @@ const { abs } = Math;
+         const tE = tsE[tsE.length - 1];
+         const ps_ = fromTo(ps, tS, tE);
+ 
+-        if ((!isQuadObtuse(ps_) && getMaxD(ps_) <= maxD)) {
++        if ((!isQuadObtuse(ps_) && getMaxD(ps_) <= maxD) || getHullD(ps_) <= maxD || isExhausted(tS, tE)) {
+             tsS.push(tsE.pop()!);
+             if (tE === 1) {
+                 return tsS;
+@@ -54,4 +55,26 @@ function getMaxD(
+ }
+ 
+ 
++
++/**
++ * Returns an upper bound on the distance of the curve from the line segment
++ * connecting its endpoints: the curve lies inside the convex hull of its
++ * control points, the distance to a segment is convex, so its maximum over the
++ * hull is reached at a control point. Unlike `getMaxD` it holds for obtuse
++ * pieces, which a piece around a cusp or a back-tracking straight curve stays
++ * at every scale.
++ */
++function getHullD(ps: number[][]): number {
++    return Math.sqrt(Math.max(...ps.slice(1, 2).map(p => squaredDistanceBetweenPointAndLineSegment(p, [ps[0], ps[2]]))));
++}
++
++/**
++ * Returns `true` when no double lies strictly between `tS` and `tE`, so the
++ * piece admits no further split.
++ */
++function isExhausted(tS: number, tE: number): boolean {
++    const t = (tS + tE) / 2;
++    return t === tS || t === tE;
++}
++
+ export { splitByDeviationFromStraightLine_Quad }

@@ -1,51 +1,41 @@
-import { EndType, FillRule, inflatePathsD, JoinType, unionD } from 'clipper2-ts';
-import { Array, Effect, Number, Schema, Tuple } from 'effect';
-import { Box } from '#/box';
+import { Effect, Schema } from 'effect';
+import { CurveKernel } from '#/kernels/curve';
 import { Path } from '#/path';
 import type { Point } from '#/point';
-import { polygons } from '#/polygons';
+import { Region } from '#/region';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+const Length = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
+
+const Dash = Schema.TaggedUnion({
+    Solid: {},
+    Dashed: { array: Schema.NonEmptyArray(Length).check(Schema.makeFilter((array) => Math.sumPrecise(array) > 0 || 'dash array summing to zero draws a solid stroke')), offset: Schema.Finite },
+});
+
 class Stroke extends Schema.Class<Stroke, { readonly brand: unique symbol }>('Stroke')({
-    width: Box.Size.fields.width.pipe(Schema.withConstructorDefault(Effect.succeed(1))),
-    cap: Schema.Literals([EndType.Butt, EndType.Round, EndType.Square]).pipe(Schema.withConstructorDefault(Effect.succeed(EndType.Butt))),
-    join: Schema.Enum(JoinType).pipe(Schema.withConstructorDefault(Effect.succeed(JoinType.Miter))),
-    miterLimit: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(4))),
-    dashArray: Schema.Array(Box.Size.fields.width).pipe(Schema.withConstructorDefault(Effect.succeed([]))),
-    dashOffset: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(0))),
-    tolerance: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))),
+    width: Length.pipe(Schema.withConstructorDefault(Effect.succeed(1))),
+    cap: Path.Cap.pipe(Schema.withConstructorDefault(Effect.succeed('butt' as const))),
+    join: Path.Join.pipe(Schema.withConstructorDefault(Effect.succeed(Path.Join.cases.Miter.make({ limit: 4 })))),
+    pattern: Dash.pipe(Schema.withConstructorDefault(Effect.succeed(Dash.cases.Solid.make({})))),
 }) {
+    // --- [SCHEMAS]
+
+    static readonly Dash = Dash;
+
     // --- [OPERATIONS]
 
     dash(path: Path): Path {
-        const pattern = this.dashArray.length % 2 === 1 ? [...this.dashArray, ...this.dashArray] : this.dashArray;
-        const cycle = Math.sumPrecise(pattern);
-        const phase = ((this.dashOffset % cycle) + cycle) % cycle;
-        const [, dashes] = Array.mapAccum(Array.chunksOf(pattern, 2), -phase, (start, [dash, gap = 0]) => [start + dash + gap, Tuple.make(start, start + dash)]);
-        return cycle > 0 && Number.Number.isFinite(cycle)
-            ? Path.make({
-                  contours: path.contours.flatMap((contour) => {
-                      const single = Path.make({ contours: [contour] });
-                      const length = single.length();
-                      return length + cycle > length ? single.slice(...Array.makeBy(Math.ceil((length + phase) / cycle), (round) => dashes.map(([from, to]) => Tuple.make(round * cycle + from, round * cycle + to))).flat()).contours : [contour];
-                  }),
-              })
-            : path;
+        return Dash.match(this.pattern, {
+            Solid: () => path,
+            Dashed: ({ array, offset }) => CurveKernel.path(CurveKernel.item(path).dash({ dashArray: [...array], dashOffset: offset, insert: false })),
+        });
     }
-    expand(path: Path): Path {
-        const { tolerance, precision, rings } = polygons([path], { pad: this.width, minFeature: this.width / 2, tolerance: this.tolerance });
-        const { closed, open } = rings(this.width > 0 ? this.dash(path) : Path.empty, 2);
-        return Path.fromPolygons(
-            unionD(
-                [Tuple.make(closed, EndType.Joined), Tuple.make(open, this.cap)].flatMap(([paths, end]) => inflatePathsD(paths, this.width / 2, this.join, end, this.miterLimit, precision, tolerance)),
-                FillRule.NonZero,
-                precision,
-            ),
-        );
+    outline(path: Path): Region {
+        return Region.of(this.width > 0 ? CurveKernel.path(CurveKernel.item(this.dash(path)).outline({ width: this.width, cap: this.cap, ...CurveKernel.corner(this.join), insert: false })) : Path.empty);
     }
     contains(path: Path, point: Point): boolean {
-        return this.expand(path).containsPoint(point);
+        return this.outline(path).contains(point);
     }
 }
 

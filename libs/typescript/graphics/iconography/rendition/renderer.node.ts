@@ -122,14 +122,7 @@ const makeRenderer = Effect.fnUntraced(function* (config?: RendererConfig) {
             );
             return yield* Ico.encode(pngs, subject);
         }),
-        icns: Effect.fn('Renderer.icns')(function* (
-            source: Master | Icon,
-            {
-                types,
-                frame = (size) => Frame.square(Icon.resolve(source, size), size),
-                ...options
-            }: Omit<RenderOptions, 'frame'> & { readonly types: Array.NonEmptyReadonlyArray<Icns['entries'][number]['type']>; readonly frame?: (size: number) => Frame },
-        ) {
+        icns: Effect.fn('Renderer.icns')(function* (source: Master | Icon, { types, frame = (size) => Frame.square(Icon.resolve(source, size), size), ...options }: Omit<RenderOptions, 'frame'> & { readonly types: Array.NonEmptyReadonlyArray<Icns['entries'][number]['type']>; readonly frame?: (size: number) => Frame }) {
             const subject = Master.subject(Icon.resolve(source));
             const bySize = yield* Cache.make({
                 capacity: types.length,
@@ -201,9 +194,13 @@ const renderPixmap = Effect.fnUntraced(function* (source: Master | Icon, options
             },
         }),
     );
-    const transform = Transform.viewport(vp.viewBox, { width, height }, 'none');
-    using skiaTransform = tiny_skia.Transform.fromRow(transform.a, transform.b, transform.c, transform.d, transform.e, transform.f);
-    yield* Effect.tryPromise({ try: (signal) => resvg.renderAsync(tree, skiaTransform, pixmap, signal), catch: IconographyError.of({ _tag: 'Render' }, subject) });
+    yield* Effect.forEach(
+        Transform.viewport(vp.viewBox, { width, height }, Transform.Alignment.cases.None.make({})).pipe(Option.toArray),
+        Effect.fnUntraced(function* (transform) {
+            using skiaTransform = tiny_skia.Transform.fromRow(transform.a, transform.b, transform.c, transform.d, transform.e, transform.f);
+            yield* Effect.tryPromise({ try: (signal) => resvg.renderAsync(tree, skiaTransform, pixmap, signal), catch: IconographyError.of({ _tag: 'Render' }, subject) });
+        }),
+    );
     return { pixmap, subject } as const;
 });
 
@@ -217,18 +214,17 @@ const rewriteSvg = (svg: string, subject: string, { viewport, css }: { readonly 
     Master.parseSvgRoot(svg, subject).pipe(
         Effect.flatMap((root) => {
             const prefix = root.name.slice(0, root.name.indexOf(':') + 1);
-            const par = Option.getOrUndefined(decodePar((root.attributes['preserveAspectRatio'] ?? '').trim().replace(/^defer\s+/u, '')));
+            const par = decodePar(root.attributes['preserveAspectRatio'] ?? '');
             const projected =
                 viewport?.projectFrom === undefined
                     ? { viewBox: viewport?.viewBox, preserveNone: false }
                     : {
-                          viewBox: Transform.viewport(viewport.projectFrom.master.viewBox, viewport.projectFrom.canvasSize, par)
-                              .inverse()
-                              .pipe(
-                                  Option.map((inverse) => inverse.applyBox(viewport.viewBox)),
-                                  Option.getOrElse(() => viewport.viewBox),
-                              ),
-                          preserveNone: par === 'none',
+                          viewBox: Transform.viewport(viewport.projectFrom.master.viewBox, viewport.projectFrom.canvasSize, Option.getOrUndefined(par)).pipe(
+                              Option.flatMap((transform) => transform.inverse()),
+                              Option.map((inverse) => inverse.applyBox(viewport.viewBox)),
+                              Option.getOrElse(() => viewport.viewBox),
+                          ),
+                          preserveNone: Option.exists(par, Transform.Alignment.guards.None),
                       };
             const base = projected.preserveNone ? root.attributes : Record.filter(root.attributes, (_, key) => key !== 'preserveAspectRatio');
             const attributes = viewport === undefined || projected.viewBox === undefined ? root.attributes : { ...base, width: String(viewport.size.width), height: String(viewport.size.height), viewBox: projected.viewBox.toViewBox() };

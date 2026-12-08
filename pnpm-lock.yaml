@@ -456,6 +456,9 @@ catalogs:
     flo-boolean:
       specifier: 6.0.5
       version: 6.0.5
+    flo-graham-scan:
+      specifier: 4.0.2
+      version: 4.0.2
     flo-mat:
       specifier: 5.0.7
       version: 5.0.7
@@ -531,6 +534,9 @@ catalogs:
     page-validation-wasm:
       specifier: 0.12.1
       version: 0.12.1
+    paper:
+      specifier: 0.17.0
+      version: 0.17.0
     papersizes-guide:
       specifier: 1.1.1
       version: 1.1.1
@@ -694,9 +700,11 @@ patchedDependencies:
   '@effect/platform-node-shared@4.2.1': c344ae7978f24b126f20acfce4732c193618d7d3b5f7abd6a8f225b21fe93385
   '@leeoniya/ufuzzy@1.0.19': 0e3049ebb3beddbcb20a9da53f2ba459dbe663c8b9ca905f3a562d9d36d1a4c0
   '@types/node@26.6.11': 8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d
+  clipper2-ts@3.0.0: d67d6fe7d06e4bf91282e60ab2a1bd91910746b6117c5399d70e4cadb46f2036
   colorjs.io@0.7.1: af0a87fd03751c1baa6de18f630f0dcb23cfed884fe01dd2bff58b5f1ad5c8f9
   culori@4.0.2: 74ea287b757e8cd37431bba7d48476bda390097e764aea23570fc0a7970f62c4
   effect@4.2.1: a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2
+  flo-bezier3@10.0.1: 49e23c3a13ed375e43377dcb0f3c20bd0ca78337511da64593cbc5d3dcd6f08f
   jscolorengine@1.7.3: 7b6c66397e6d20e4906079626a1445c96326b7e54e5a3931adc4838e6764d9fc
   spectral.js@3.0.0: 01bfc3fa333f7e3016588bd3847bcffb96725d36597cf3ec72db84da657844ea
 
@@ -1680,7 +1688,7 @@ importers:
         version: link:../../data/search
       flo-bezier3:
         specifier: 'catalog:'
-        version: 10.0.1
+        version: 10.0.1(patch_hash=49e23c3a13ed375e43377dcb0f3c20bd0ca78337511da64593cbc5d3dcd6f08f)
       fontkit:
         specifier: 'catalog:'
         version: 3.0.0
@@ -1711,7 +1719,7 @@ importers:
     dependencies:
       clipper2-ts:
         specifier: 'catalog:'
-        version: 3.0.0
+        version: 3.0.0(patch_hash=d67d6fe7d06e4bf91282e60ab2a1bd91910746b6117c5399d70e4cadb46f2036)
       earcut:
         specifier: 'catalog:'
         version: 3.2.4
@@ -1720,13 +1728,19 @@ importers:
         version: 4.9.0
       flo-bezier3:
         specifier: 'catalog:'
-        version: 10.0.1
+        version: 10.0.1(patch_hash=49e23c3a13ed375e43377dcb0f3c20bd0ca78337511da64593cbc5d3dcd6f08f)
       flo-boolean:
         specifier: 'catalog:'
         version: 6.0.5
+      flo-graham-scan:
+        specifier: 'catalog:'
+        version: 4.0.2
       flo-mat:
         specifier: 'catalog:'
         version: 5.0.7
+      paper:
+        specifier: 'catalog:'
+        version: 0.17.0
       svg-path-commander:
         specifier: 'catalog:'
         version: 2.4.3
@@ -3833,9 +3847,6 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)
-      clipper2-ts:
-        specifier: 'catalog:'
-        version: 3.0.0
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2)
@@ -10698,6 +10709,10 @@ packages:
   pako@2.1.0:
     resolution: {integrity: sha512-w+eufiZ1WuJYgPXbV/PO3NCMEc3xqylkKHzp8bxp1uW4qaSNQUkwmLLEc3kKsfz8lpV1F8Ht3U1Cm+9Srog2ug==}
 
+  paper@0.17.0:
+    resolution: {integrity: sha512-AWHQVUNScPN/swbCg0wwb2bTerMieraol76Fpn1s+7Zw7R6mMyI0QltMkj/XOS3Jv+9785q0p4eLsYggn63ZQw==}
+    engines: {node: '>=8.0.0'}
+
   papersizes-guide@1.1.1:
     resolution: {integrity: sha512-gwPRkV1HHahvR3xcJh7NP1CfOyeG4QzlZzR3gxqFEh6I5Qc5qqOV/pOg46km1hGg1SqF+oYgPphK3ROhpohG7A==}
     engines: {node: '>=14'}
@@ -16375,7 +16390,7 @@ snapshots:
 
   cli-spinners@3.4.0: {}
 
-  clipper2-ts@3.0.0: {}
+  clipper2-ts@3.0.0(patch_hash=d67d6fe7d06e4bf91282e60ab2a1bd91910746b6117c5399d70e4cadb46f2036): {}
 
   cliui@8.0.1:
     dependencies:
@@ -16925,7 +16940,7 @@ snapshots:
 
   flatted@3.4.4: {}
 
-  flo-bezier3@10.0.1:
+  flo-bezier3@10.0.1(patch_hash=49e23c3a13ed375e43377dcb0f3c20bd0ca78337511da64593cbc5d3dcd6f08f):
     dependencies:
       big-float-ts: 4.0.5
       double-double: 4.0.0
@@ -16938,7 +16953,7 @@ snapshots:
     dependencies:
       big-float-ts: 4.0.5
       double-double: 4.0.0
-      flo-bezier3: 10.0.1
+      flo-bezier3: 10.0.1(patch_hash=49e23c3a13ed375e43377dcb0f3c20bd0ca78337511da64593cbc5d3dcd6f08f)
       flo-draw: 2.0.5
       flo-gauss-quadrature: 2.1.4
       flo-memoize: 2.0.1
@@ -16959,7 +16974,7 @@ snapshots:
     dependencies:
       big-float-ts: 4.0.5
       double-double: 4.0.0
-      flo-bezier3: 10.0.1
+      flo-bezier3: 10.0.1(patch_hash=49e23c3a13ed375e43377dcb0f3c20bd0ca78337511da64593cbc5d3dcd6f08f)
       flo-boolean: 6.0.5
       flo-gauss-quadrature: 2.1.4
       flo-ll-rb-tree: 1.0.4
@@ -18040,6 +18055,8 @@ snapshots:
   pako@1.0.11: {}
 
   pako@2.1.0: {}
+
+  paper@0.17.0: {}
 
   papersizes-guide@1.1.1: {}
 

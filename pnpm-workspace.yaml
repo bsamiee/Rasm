@@ -25,9 +25,11 @@ patchedDependencies:
     '@effect/platform-node-shared@4.2.1': .config/patches/@effect__platform-node-shared@4.2.1.patch # `ENAMETOOLONG` mapped to the `BadResource` reason `ENOTDIR` and `ELOOP` take, until `handleErrnoException` maps it in a release
     '@leeoniya/ufuzzy@1.0.19': .config/patches/@leeoniya__ufuzzy@1.0.19.patch # Number unions in place of ambient const enums `isolatedModules` refuses, until the package declares `IntraMode` and `BoundMode` as values
     '@types/node@26.6.11': .config/patches/@types__node@26.6.11.patch # `ListenOptions.fd`, `DynamicLibrary` `functions` and `toFunction`, number arguments for 64-bit FFI types, and `ZipFile` disposal, until the declarations reach Node 27
+    clipper2-ts@3.0.0: .config/patches/clipper2-ts@3.0.0.patch # `InternalClipper` value read without the deprecation the `UInt128Struct` type namespace merged into it, until the declarations tag only the namespace member
     colorjs.io@0.7.1: .config/patches/colorjs.io@0.7.1.patch # `ColorSpace` `hueId` and `hueIndex` getters, until the package's `ColorSpace.d.ts` declares the getters its source defines
     culori@4.0.2: .config/patches/culori@4.0.2.patch # Natural spline through three values, W3C hard-light and overlay, and CVD severity interpolated between adjacent Machado matrices, until a release ships the solver subtracting both end values from its one interior row, upstream commit 435a1fc2c, and upstream pull request 274
     effect@4.2.1: .config/patches/effect@4.2.1.patch # Single-pass NDJSON framing with pre-concatenation overflow check and blocked `./chat/internal/*` export
+    flo-bezier3@10.0.1: .config/patches/flo-bezier3@10.0.1.patch # Flattening split that stops on cusps and back-tracking straight cubics, accepting a piece whose control points lie within the tolerance of its chord segment or whose span holds no double, until `splitByDeviationFromStraightLine` terminates on obtuse pieces upstream
     jscolorengine@1.7.3: .config/patches/jscolorengine@1.7.3.patch # TypeScript declarations for `src/embeddedProfile.js`, the container reader `Profile.loadBinary` runs, until the package declares the module beside `main.d.ts`
     spectral.js@3.0.0: .config/patches/spectral.js@3.0.0.patch # TypeScript declarations and `Color#inGamut` epsilon object forwarding for Kubelka-Munk pigment mixing
 
@@ -311,14 +313,15 @@ catalog:
     # --- [GEOMETRY]
 
     '@velipso/polybool': 2.0.11 # Curve-preserving cubic Bezier boolean difference
-    clipper2-ts: 3.0.0 # Polygon offset, stroke expansion, clipping, and boolean operations
+    clipper2-ts: 3.0.0 # Integer-grid Minkowski sums and fill-rule resolution into nested polygons with holes
     earcut: 3.2.4 # Polygon triangulation with holes and Lawson Delaunay refinement
     flatbush: 4.9.0 # Static Hilbert R-tree spatial index for 2D bounding boxes
     flo-bezier3: 10.0.1 # Exact Bezier intersection, area, curvature, bounds, and flattening
-    flo-boolean: 6.0.5 # Exact adaptive-precision Bezier overlap removal and boolean operations
+    flo-boolean: 6.0.5 # Exact Bezier shape area, centroid, and second moments of inertia
     flo-graham-scan: 4.0.2 # Exact adaptive-precision 2D convex hull
     flo-mat: 5.0.7 # Medial and scale axis transform for skeleton and stroke thickness
     flo-vector2d: 4.0.6 # Exact adaptive-precision 2D orientation and segment predicates
+    paper: 0.17.0 # Curve-preserving Bezier booleans, offsets, stroke outlines with joins, caps, and dashes, and fill-rule containment
     svg-path-commander: 2.4.3 # SVG path grammar parsing, normalization, optimization, resampling, and morphing
     transformation-matrix: 3.1.0 # 2D affine matrix algebra and SVG transform attribute parsing
 
