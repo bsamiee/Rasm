@@ -118,25 +118,19 @@ const plugin = createPlugin({
                 onSuccess: Effect.fnUntraced(function* (host) {
                     const sourceDir = dirname(SOURCE);
                     const folder = context.relativize(sourceDir);
-                    const [sources, realHost] = yield* Effect.all(
-                        [
-                            Effect.when(
-                                Effect.all([fs.readFileString(CHECKSUM).pipe(Effect.orElseSucceed(() => '')), fs.glob('**/*.cs', { root: sourceDir }).pipe(Effect.orElseSucceed(Array.empty<string>))], { concurrency: 'unbounded' }).pipe(
-                                    Effect.flatMap(([text, compiled]) => {
-                                        const sums = new Map(Array.filterMap(Array.fromIterable(String.linesIterator(text)), (row) => Result.map(Schema.decodeUnknownResult(ChecksumRow)(row), ([digest, , path]) => [normalizePath(path), digest] as const)));
-                                        const listed = Array.dedupe([basename(SOURCE), ...sums.keys(), ...compiled.map(normalizePath).filter((at) => !at.startsWith('obj/') && !at.startsWith('bin/'))]);
-                                        return Effect.filter(listed, (at) => Effect.match(fs.readFile(join(sourceDir, at)), { onFailure: Function.constTrue, onSuccess: (bytes) => sums.get(at) !== hash('sha256', bytes).toUpperCase() }), { concurrency: 'unbounded' }).pipe(
-                                            Effect.filterOrFail(Array.isReadonlyArrayEmpty, (modified) => new Cause.UnknownError(modified, `${context.relativize(ANALYZER)} predates ${modified.map((at) => context.relativize(join(sourceDir, at))).join(', ')}, ${publish}`)),
-                                            Effect.as(listed),
-                                        );
-                                    }),
-                                ),
-                                Effect.succeed(editable),
-                            ),
-                            Effect.orElseSucceed(fs.realPath(host), () => host),
-                        ],
-                        { concurrency: 'unbounded' },
+                    const sources = yield* Effect.when(
+                        Effect.gen(function* () {
+                            const [text, compiled] = yield* Effect.all([fs.readFileString(CHECKSUM).pipe(Effect.orElseSucceed(() => '')), fs.glob('**/*.cs', { root: sourceDir }).pipe(Effect.orElseSucceed(Array.empty<string>))], { concurrency: 'unbounded' });
+                            const sums = new Map(Array.filterMap(Array.fromIterable(String.linesIterator(text)), (row) => Result.map(Schema.decodeUnknownResult(ChecksumRow)(row), ([digest, , path]) => [normalizePath(path), digest] as const)));
+                            const listed = Array.dedupe([basename(SOURCE), ...sums.keys(), ...compiled.map(normalizePath).filter((at) => !at.startsWith('obj/') && !at.startsWith('bin/'))]);
+                            return yield* Effect.filter(listed, (at) => Effect.match(fs.readFile(join(sourceDir, at)), { onFailure: Function.constTrue, onSuccess: (bytes) => sums.get(at) !== hash('sha256', bytes).toUpperCase() }), { concurrency: 'unbounded' }).pipe(
+                                Effect.filterOrFail(Array.isReadonlyArrayEmpty, (modified) => new Cause.UnknownError(modified, `${context.relativize(ANALYZER)} predates ${modified.map((at) => context.relativize(join(sourceDir, at))).join(', ')}, ${publish}`)),
+                                Effect.as(listed),
+                            );
+                        }),
+                        Effect.succeed(editable),
                     );
+                    const realHost = yield* Effect.orElseSucceed(fs.realPath(host), () => host);
                     const limit = yield* Config.schema(Schema.Finite.check(Schema.isGreaterThan(0)), 'NX_DOTNET_PROJECT_GRAPH_TIMEOUT').pipe(Config.withDefault(isCI() === false ? 120 : 600), Config.map(Duration.seconds));
                     yield* Config.option(Config.String('DOTNET_DbgMiniDumpName')).pipe(Effect.map(Option.toArray), Effect.flatMap(Effect.forEach((at) => fs.makeDirectory(dirname(at), { recursive: true }), { discard: true })));
                     const argv = ['dotnet', ANALYZER, workspaceRoot] as const;
