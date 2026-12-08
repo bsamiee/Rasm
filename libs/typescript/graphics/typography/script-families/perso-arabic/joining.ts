@@ -3,9 +3,9 @@ import { CodePointMapData8, JoiningType } from 'icu';
 import { TypographyError } from '#/errors';
 import type { ScriptKerning } from '#/script-families/kerning';
 import { ArabicJoins } from '#/script-families/perso-arabic/joins';
-import { ScriptFamily } from '#/script-families/script-family';
 import { Profile } from '#/shaping/profile';
 import { ShapedText } from '#/shaping/shaped-text';
+import { ScriptFamily } from '#/text/script-family';
 import { Span } from '#/text/span';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------

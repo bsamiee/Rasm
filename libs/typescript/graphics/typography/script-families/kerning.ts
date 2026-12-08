@@ -4,8 +4,8 @@ import type { TypographyError } from '#/errors';
 import type { Face } from '#/font/face';
 import { LatinKerning } from '#/script-families/latin';
 import { Joining } from '#/script-families/perso-arabic/joining';
-import type { ScriptFamily } from '#/script-families/script-family';
 import type { Profile } from '#/shaping/profile';
+import type { ScriptFamily } from '#/text/script-family';
 import type { Span } from '#/text/span';
 
 // --- [TYPES] ---------------------------------------------------------------------------

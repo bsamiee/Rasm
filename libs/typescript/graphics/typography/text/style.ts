@@ -1,8 +1,8 @@
 import { Digits } from '@rasm/format/digits';
 import { Array, Effect, flow, Number, Option, Predicate, Record, Schema, Struct } from 'effect';
 import { Tag } from '#/font/tag';
-import { ScriptFamily } from '#/script-families/script-family';
 import { Direction } from '#/text/direction';
+import { ScriptFamily } from '#/text/script-family';
 
 // --- [MODELS] --------------------------------------------------------------------------
 

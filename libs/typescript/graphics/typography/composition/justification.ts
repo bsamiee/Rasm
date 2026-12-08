@@ -3,8 +3,8 @@ import { Feature, type Font } from 'harfbuzzjs';
 import type { Face } from '#/font/face';
 import { Layout } from '#/font/layout';
 import { KashidaJustification } from '#/script-families/perso-arabic/kashida';
-import { ScriptFamily } from '#/script-families/script-family';
 import { ShapedText } from '#/shaping/shaped-text';
+import { ScriptFamily } from '#/text/script-family';
 import { Span } from '#/text/span';
 import { TextStyle } from '#/text/style';
 

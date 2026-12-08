@@ -5,9 +5,9 @@ import type { Justification } from '#/composition/justification';
 import type { Face } from '#/font/face';
 import { Layout } from '#/font/layout';
 import { ArabicJoins } from '#/script-families/perso-arabic/joins';
-import { ScriptFamily } from '#/script-families/script-family';
 import { Profile } from '#/shaping/profile';
 import { ShapedText } from '#/shaping/shaped-text';
+import { ScriptFamily } from '#/text/script-family';
 import { Span } from '#/text/span';
 import { TextStyle } from '#/text/style';
 

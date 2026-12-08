@@ -4,11 +4,11 @@ import type { Justification } from '#/composition/justification';
 import type { Face } from '#/font/face';
 import { ScriptKerning } from '#/script-families/kerning';
 import { Joining } from '#/script-families/perso-arabic/joining';
-import { ScriptFamily } from '#/script-families/script-family';
 import { BidiInfo } from '#/shaping/bidi';
 import { Profile } from '#/shaping/profile';
 import { ShapedText } from '#/shaping/shaped-text';
 import { Direction } from '#/text/direction';
+import { ScriptFamily } from '#/text/script-family';
 import { Span } from '#/text/span';
 import type { TextStyle } from '#/text/style';
 
