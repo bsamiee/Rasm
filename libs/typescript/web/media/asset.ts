@@ -1,4 +1,3 @@
-import { Color } from '@rasm/color/color';
 import { Array, Duration, Equivalence, Schema } from 'effect';
 import { Metadata } from '#/metadata';
 import { Placeholder } from '#/placeholder';
@@ -9,7 +8,7 @@ import { Rendition } from '#/rendition';
 const media = <const K extends string>(kind: K) => ({ kind: Schema.tag(kind), mime: Schema.TemplateLiteral([kind, '/', Schema.String]) });
 const extent = Schema.Int.check(Schema.isGreaterThan(0));
 const framed = { width: extent, height: extent };
-const pictured = { placeholder: Schema.optionalKey(Placeholder), color: Schema.optionalKey(Color.Css) };
+const pictured = { placeholder: Schema.optionalKey(Placeholder), color: Schema.optionalKey(Schema.NonEmptyString) };
 const described = { metadata: Schema.optionalKey(Metadata) };
 const timed = {
     duration: Schema.DurationFromMillis.check(Schema.makeIsBetween({ order: Duration.Order })({ minimum: Duration.zero, maximum: Duration.infinity, exclusiveMinimum: true, exclusiveMaximum: true })),

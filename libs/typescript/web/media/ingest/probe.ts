@@ -1,6 +1,7 @@
 import { Array, Duration, Effect, Match, Option, Schema, type Types } from 'effect';
 import { MediaAsset } from '#/asset';
 import { MediaError } from '#/errors';
+import { Encoder } from '#/ingest/encoder';
 import { Rendition } from '#/rendition';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -34,10 +35,10 @@ const probe = Effect.fn('probe')(function* (file: File, { ladder, concurrency }:
     return yield* Match.value(file.type).pipe(
         Match.when(Schema.is(MediaAsset.cases.image.fields.mime), (mime) =>
             Effect.gen(function* () {
-                const source = yield* Rendition.decode(file, file.name);
+                const source = yield* Encoder.decode(file, file.name);
                 const encoded = yield* Effect.forEach(
                     Array.cartesianWith(ladder.formats, Rendition.widths(ladder, source.width), (format, width) => ({ ...format, width, subject: file.name })).filter((target) => target.mime !== mime || target.width < source.width),
-                    (target) => Rendition.encode(source, target),
+                    (target) => Encoder.encode(source, target),
                     { concurrency },
                 );
                 const kept = encoded.filter(({ blob }) => blob.size < file.size);

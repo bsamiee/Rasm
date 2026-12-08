@@ -1,4 +1,4 @@
-import { Rendition } from '@rasm/web-media/rendition';
+import { Encoder } from '@rasm/web-media/ingest/encoder';
 import { WebExtension } from '@rasm/web-ui/web-extension';
 import { Array, Clock, type Data, Effect, Function, Match, Option, Record, SynchronizedRef } from 'effect';
 import { SecureRandom } from 'effect/crypto';
@@ -62,8 +62,8 @@ const capture = Effect.fnUntraced(function* ({ status, windowId }: chrome.tabs.T
     if (url === undefined) {
         return;
     }
-    const { blob } = yield* Rendition.decode(copy, url).pipe(
-        Effect.flatMap((source) => Rendition.encode(source, { width: 512, mime: 'image/webp', quality: 0.8, subject: url })),
+    const { blob } = yield* Encoder.decode(copy, url).pipe(
+        Effect.flatMap((source) => Encoder.encode(source, { width: 512, mime: 'image/webp', quality: 0.8, subject: url })),
         Effect.scoped,
     );
     yield* Effect.promise(() => set(url, blob));

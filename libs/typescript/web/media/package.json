@@ -20,10 +20,13 @@
     "exports": {
         "./asset": "./asset.ts",
         "./errors": "./errors.ts",
-        "./jsquash": "./jsquash.ts",
+        "./ingest/encoder": "./ingest/encoder.ts",
+        "./ingest/jsquash": "./ingest/jsquash.ts",
+        "./ingest/metadata": "./ingest/metadata.ts",
+        "./ingest/placeholder": "./ingest/placeholder.ts",
+        "./ingest/probe": "./ingest/probe.ts",
         "./metadata": "./metadata.ts",
         "./placeholder": "./placeholder.ts",
-        "./probe": "./probe.ts",
         "./rendition": "./rendition.ts",
         "./vite": "./vite.ts",
         "./package.json": "./package.json"
@@ -35,10 +38,13 @@
         "exports": {
             "./asset": "./dist/asset.js",
             "./errors": "./dist/errors.js",
-            "./jsquash": "./dist/jsquash.js",
+            "./ingest/encoder": "./dist/ingest/encoder.js",
+            "./ingest/jsquash": "./dist/ingest/jsquash.js",
+            "./ingest/metadata": "./dist/ingest/metadata.js",
+            "./ingest/placeholder": "./dist/ingest/placeholder.js",
+            "./ingest/probe": "./dist/ingest/probe.js",
             "./metadata": "./dist/metadata.js",
             "./placeholder": "./dist/placeholder.js",
-            "./probe": "./dist/probe.js",
             "./rendition": "./dist/rendition.js",
             "./vite": "./dist/vite.js",
             "./package.json": "./package.json"

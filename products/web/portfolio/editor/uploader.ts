@@ -1,6 +1,6 @@
 import { PdfError } from '@rasm/pdf/errors';
 import { MediaError } from '@rasm/web-media/errors';
-import { Metadata } from '@rasm/web-media/metadata';
+import { MetadataEngine } from '@rasm/web-media/ingest/metadata';
 import { Array, ByteSize, Effect, Layer, Match, Schema, Stream, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { FetchHttpClient } from 'effect/http';
@@ -66,7 +66,7 @@ const UploadFile = Command.make('Editor.UploadFile', { args: Struct.pick(EditorS
                 }),
             ),
         ),
-        Stream.provide(Layer.mergeAll(SecureRandom.layerWebCrypto, AtomRegistry.layer, Metadata.layer(new URL(import.meta.env.BASE_URL, location.href)).pipe(Layer.provideMerge(FetchHttpClient.layer)))),
+        Stream.provide(Layer.mergeAll(SecureRandom.layerWebCrypto, AtomRegistry.layer, MetadataEngine.layer(new URL(import.meta.env.BASE_URL, location.href)).pipe(Layer.provideMerge(FetchHttpClient.layer)))),
     ),
 );
 

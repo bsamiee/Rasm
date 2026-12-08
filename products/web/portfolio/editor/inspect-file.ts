@@ -1,7 +1,7 @@
 import { MediaAsset } from '@rasm/web-media/asset';
 import { MediaError } from '@rasm/web-media/errors';
-import { Metadata } from '@rasm/web-media/metadata';
-import { probe } from '@rasm/web-media/probe';
+import { MetadataEngine } from '@rasm/web-media/ingest/metadata';
+import { probe } from '@rasm/web-media/ingest/probe';
 import { Rendition } from '@rasm/web-media/rendition';
 import { Array, Effect, Function, Schema, Struct } from 'effect';
 import { Asset } from '#/model/asset';
@@ -15,7 +15,7 @@ const inspectFile = Effect.fn('inspectFile')(function* (file: File, id: string) 
               Effect.flatMap(({ Pdf }) => Pdf.pages(file, { concurrency: 8 })),
               Effect.map((pages) => ({ asset: { kind: 'pdf', mime: file.type, pages }, encoded: [], original: file })),
           )
-        : Metadata.Engine.use((engine) => engine.strip(file)).pipe(
+        : MetadataEngine.use((engine) => engine.strip(file)).pipe(
               Effect.catchReason('MediaError', 'Unsupported', () => Effect.succeed(file)),
               Effect.flatMap((stripped) =>
                   probe(stripped, { ladder: Rendition.Ladder.make({ minimumWidth: 256, ratio: 2, formats: [{ mime: Schema.is(mime)(file.type) ? file.type : Array.lastNonEmpty(mime.literals) }] }), concurrency: 8 }).pipe(

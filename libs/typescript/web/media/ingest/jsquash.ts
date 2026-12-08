@@ -1,11 +1,11 @@
 import { Duration, Effect, Exit, Layer, Record } from 'effect';
 import { MediaError } from '#/errors';
-import { Rendition } from '#/rendition';
+import { Encoder } from '#/ingest/encoder';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const jsquash = Layer.effect(
-    Rendition.Encoders,
+    Encoder,
     Effect.all(
         Record.map({ 'image/avif': () => import('@jsquash/avif/encode.js'), 'image/webp': () => import('@jsquash/webp/encode.js') }, (load: () => Promise<{ readonly init: () => Promise<unknown>; readonly default: (pixels: ImageData, options: { readonly quality?: number }) => Promise<ArrayBuffer> }>, mime) =>
             Effect.tryPromise({ try: load, catch: MediaError.of({ _tag: 'Unavailable' }, mime) }).pipe(
