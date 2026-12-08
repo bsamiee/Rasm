@@ -12,7 +12,7 @@ import type { Plugin } from 'vite';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const CASCADE = ['reset', 'tokens', 'base', 'components', 'motion', 'app'] as const;
+const CASCADE = ['reset', 'tokens', 'base', 'vendor', 'components', 'motion', 'app'] as const;
 
 const STACKING = ['raised', 'sticky'] as const;
 

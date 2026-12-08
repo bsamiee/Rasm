@@ -62,7 +62,7 @@ Behavior primitives export namespaces from `effect/ui/kit` for building custom i
 ## [04]-[CSS_CONTRACT]
 
 Rasm styles `effect/ui/kit` exclusively with native CSS cascade layers, `@scope`, `oklch()`, `light-dark()`, and logical properties:
-- `Theme.toCss` opens with `@layer reset, tokens, base, components, motion, app;`, and an application nests its own layers under `app`
+- `Theme.toCss` opens with `@layer reset, tokens, base, vendor, components, motion, app;`, third-party stylesheets import into `vendor` below the components overriding them, and an application nests its own layers under `app`
 - Take every token from the site's `Theme`: colors from `ColorScheme.toCss` joined through `light-dark()`, space, type, motion, elevation, and stack levels from their rules
 - Target `effect/ui/kit` state via `[data-open]`, `[data-disabled]`, `[data-invalid]`, and `[popover]:popover-open` selectors
 - Animate enter and exit transitions with `[data-starting-style]`, `[data-ending-style]`, and `@starting-style`
