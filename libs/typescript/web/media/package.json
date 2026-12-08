@@ -24,6 +24,7 @@
         "./placeholder": "./placeholder.ts",
         "./probe": "./probe.ts",
         "./rendition": "./rendition.ts",
+        "./vite": "./vite.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -37,16 +38,33 @@
             "./placeholder": "./dist/placeholder.js",
             "./probe": "./dist/probe.js",
             "./rendition": "./dist/rendition.js",
+            "./vite": "./dist/vite.js",
             "./package.json": "./package.json"
         },
         "access": "public"
     },
+    "dependencies": {
+        "@6over3/zeroperl-ts": "catalog:",
+        "@uswriting/exiftool": "catalog:"
+    },
     "devDependencies": {
+        "@rasm/vite": "workspace:*",
         "@types/node": "catalog:",
-        "effect": "catalog:"
+        "effect": "catalog:",
+        "vite": "catalog:"
     },
     "peerDependencies": {
-        "effect": "catalog:peers"
+        "@rasm/vite": "workspace:^",
+        "effect": "catalog:peers",
+        "vite": "catalog:peers"
+    },
+    "peerDependenciesMeta": {
+        "@rasm/vite": {
+            "optional": true
+        },
+        "vite": {
+            "optional": true
+        }
     },
     "engines": {
         "node": ">=27.0.0-0"
