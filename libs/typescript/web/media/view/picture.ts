@@ -1,10 +1,10 @@
 import { Messages } from '@rasm/web-ui/messages';
 import { Array, Effect, Function, Option, Schema, Struct } from 'effect';
-import { Mount, UiSchema } from 'effect/ui';
+import { Mount } from 'effect/ui';
 import { Html, HtmlHead } from 'effect/ui/html';
 import { MediaAsset } from '#/asset';
 import { Rendition } from '#/asset/rendition';
-import { Failure } from '#/view/failure';
+import { Load } from '#/view/load';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -32,10 +32,6 @@ class Still extends Schema.Opaque<Still>()(
         focus: Schema.optionalKey(Rendition.Focus),
     }),
 ) {}
-
-const Model = Schema.Struct({ attempt: Schema.Int, status: Schema.Literals(['pending', 'loaded', 'failed']) });
-
-const Message = UiSchema.TaggedEnum({ Loaded: {}, FailedLoad: {}, Reloaded: {} });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -65,10 +61,10 @@ const sourced = ({ image, src, sources }: Still) => {
 
 const Settle = Mount.make('PictureSettle', {}, (node: HTMLImageElement) =>
     node.complete
-        ? Effect.tryPromise({ try: () => node.decode(), catch: () => Message.FailedLoad() }).pipe(Effect.match({ onSuccess: () => Message.Loaded(), onFailure: Function.identity }))
-        : Effect.callback<typeof Message.Type>((resume, signal) => {
-              node.addEventListener('load', () => resume(Effect.succeed(Message.Loaded())), { once: true, signal });
-              node.addEventListener('error', () => resume(Effect.succeed(Message.FailedLoad())), { once: true, signal });
+        ? Effect.tryPromise({ try: () => node.decode(), catch: () => Load.Message.FailedLoad() }).pipe(Effect.match({ onSuccess: () => Load.Message.Loaded(), onFailure: Function.identity }))
+        : Effect.callback<typeof Load.Message.Type>((resume, signal) => {
+              node.addEventListener('load', () => resume(Effect.succeed(Load.Message.Loaded())), { once: true, signal });
+              node.addEventListener('error', () => resume(Effect.succeed(Load.Message.FailedLoad())), { once: true, signal });
           }),
 );
 
@@ -78,17 +74,13 @@ const Picture = Object.assign(
     Html.component({
         name: 'MediaPicture',
         props: Schema.Struct({ ...Still.fields, sizes: Schema.NonEmptyString, priority: Priority }),
-        model: Model,
-        message: Message,
+        model: Load,
+        message: Load.Message,
         reads: { locale: { provider: Messages.Locale, optional: true } },
     }).make({
-        init: () => ({ attempt: 0, status: 'pending' as const }),
-        onPropsChange: (props, previous) => (props.src === previous.src ? undefined : Message.Reloaded()),
-        update: {
-            Loaded: ($) => $.evolve({ status: 'loaded' }),
-            FailedLoad: ($) => $.evolve({ status: 'failed' }),
-            Reloaded: ($) => $.evolve({ attempt: (attempt) => attempt + 1, status: 'pending' }),
-        },
+        init: () => Load.initial,
+        onPropsChange: Load.reload(Struct.get('src')),
+        update: Load.update,
         head: ({ props: { sizes, priority, ...still } }) =>
             loads[priority].preload
                 ? sourced(still).preloads.map(({ media, mime, srcset }) =>
@@ -101,7 +93,7 @@ const Picture = Object.assign(
             const pending = status === 'pending';
             const sized = lazy ? `auto, ${sizes}` : sizes;
             return status === 'failed'
-                ? Failure(h, { kind: 'image', href: src, extent: image, locale: h.reads.locale, retry: Message.Reloaded() })
+                ? Load.failure(h, { kind: 'image', href: src, extent: image, locale: h.reads.locale })
                 : h.picture
                       .key(`${attempt}`)
                       .attrs({ 'data-media-picture': '', 'data-status': status })

@@ -4,7 +4,7 @@ import { Component, Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlMount, HtmlSubscription } from 'effect/ui/html';
 import { MediaAsset } from '#/asset';
 import { MediaError } from '#/errors';
-import { Failure } from '#/view/failure';
+import { Load } from '#/view/load';
 import { Picture } from '#/view/picture';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -40,15 +40,13 @@ const Tree = Schema.TaggedUnion({
 const Extent = Schema.Struct({ width: Schema.Finite, density: Schema.Finite });
 
 const Message = UiSchema.TaggedEnum({
+    ...Load.cases,
     Revealed: { extent: Extent },
     LoadedSkin: {},
-    FailedSkin: {},
-    Played: {},
+    DeclinedSkin: {},
     Blocked: {},
     PreferredMotion: { reduced: Schema.Boolean },
     ToggledMotion: {},
-    FailedLoad: {},
-    ClickedRetry: {},
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -100,8 +98,8 @@ const Playing = Mount.makeStream('VideoPlaying', { args: { source: Source, skin:
                 [Effect.tryPromise({ try: () => import('@videojs/html/video/player'), catch: MediaError.of({ _tag: 'Unavailable' }, '@videojs/html/video/player') }), Effect.tryPromise({ try: () => import('@videojs/html/video/skin'), catch: MediaError.of({ _tag: 'Unavailable' }, '@videojs/html/video/skin') })],
                 { concurrency: 'unbounded' },
             ).pipe(
-                Effect.as(Message.LoadedSkin()),
-                Effect.catch((error) => Effect.logWarning(error).pipe(Effect.as(Message.FailedSkin()))),
+                Effect.map(() => (node.played.length > 0 ? Message.DeclinedSkin() : Message.LoadedSkin())),
+                Effect.catch((error) => Effect.logWarning(error).pipe(Effect.as(Message.DeclinedSkin()))),
             );
             const hold = Effect.succeed(Component.noop);
             const pause = Effect.sync(() => node.pause()).pipe(Effect.as(Component.noop));
@@ -128,7 +126,6 @@ const Playing = Mount.makeStream('VideoPlaying', { args: { source: Source, skin:
                             }),
                         ),
                     ),
-                    Stream.fromEventListener(node, 'playing').pipe(Stream.take(1), Stream.as(Message.Played())),
                     Stream.fromEventListener(node, 'error', { capture: true }).pipe(Stream.take(1), Stream.as(Message.FailedLoad())),
                 ],
                 { concurrency: 'unbounded' },
@@ -151,27 +148,24 @@ const VideoPlayer = Object.assign(
             tracks: Schema.Array(Track),
         }),
         model: Schema.Struct({
+            ...Load.fields,
             revealed: Schema.Option(Extent),
             skin: Schema.Literals(['pending', 'loaded', 'declined']),
-            played: Schema.Boolean,
             motion: Schema.Boolean,
-            attempt: Schema.Int,
-            failed: Schema.Boolean,
         }),
         message: Message,
         reads: { locale: { provider: Messages.Locale, optional: true } },
     }).make({
-        init: () => ({ revealed: Option.none(), skin: 'pending' as const, played: false, motion: false, attempt: 0, failed: false }),
+        init: () => ({ ...Load.initial, revealed: Option.none(), skin: 'pending' as const, motion: false }),
+        onPropsChange: Load.reload(({ source }) => source.src),
         update: {
+            ...Load.update,
             Revealed: ($, { extent }) => $.evolve({ revealed: Option.some(extent) }),
-            LoadedSkin: ($) => $.evolve({ skin: $.model.played ? 'declined' : 'loaded' }),
-            FailedSkin: ($) => $.evolve({ skin: 'declined' }),
-            Played: ($) => $.evolve({ played: true }),
+            LoadedSkin: ($) => $.evolve({ skin: 'loaded' }),
+            DeclinedSkin: ($) => $.evolve({ skin: 'declined' }),
             Blocked: ($) => $.evolve({ motion: false }),
             PreferredMotion: ($, { reduced }) => $.evolve({ motion: !reduced }),
             ToggledMotion: ($) => $.evolve({ motion: !$.model.motion }),
-            FailedLoad: ($) => $.evolve({ failed: true }),
-            ClickedRetry: ($) => $.evolve({ attempt: $.model.attempt + 1, failed: false, played: false }),
         },
         subscriptions: ({ props }) => [Playback.guards.Ambient(props.playback) && HtmlSubscription.onMediaQuery('(prefers-reduced-motion: reduce)', (reduced) => Message.PreferredMotion({ reduced }))],
         view: (h, model) => {
@@ -205,7 +199,7 @@ const VideoPlayer = Object.assign(
             const preload = (ready: 'auto' | 'metadata') => (Option.isSome(model.revealed) ? ready : 'none');
             const element = (attributes: Html.Attributes) =>
                 h.video
-                    .key(`${source.src}:${model.attempt}`)
+                    .key(`${model.attempt}`)
                     .attrs({ width: `${video.width}`, height: `${video.height}`, playsinline: '', ...attributes })
                     .style({ '--media-color': video.color, '--media-placeholder': video.placeholder === undefined ? undefined : `url("${video.placeholder.dataUrl()}")` })
                     .onMount(Playing({ source, skin: Tree.guards.Pending(tree), active, playback, motion: model.motion }))
@@ -217,8 +211,8 @@ const VideoPlayer = Object.assign(
                         ...tracks.map(({ kind, src, srclang, label }) => h.track.attrs({ kind, src, srclang, label })),
                     );
             const native = ({ label }: { readonly label: string }) => h.div.attr('data-video-player', 'native').children(element({ 'aria-label': label, controls: '', preload: preload('metadata'), poster: still }));
-            return model.failed
-                ? Failure(h, { kind: 'video', href: source.src, extent: video, locale: h.reads.locale, retry: Message.ClickedRetry() })
+            return model.status === 'failed'
+                ? Load.failure(h, { kind: 'video', href: source.src, extent: video, locale: h.reads.locale })
                 : Tree.match(tree, {
                       Native: native,
                       Pending: native,

@@ -1,19 +1,18 @@
 import { Messages } from '@rasm/web-ui/messages';
-import { Effect, Function, Option, Schema, Stream } from 'effect';
+import { Effect, Function, Option, Schema, Stream, Struct } from 'effect';
 import { Component, Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlMount, HtmlSubscription } from 'effect/ui/html';
 import { MediaAsset } from '#/asset';
 import { MediaError } from '#/errors';
-import { Failure } from '#/view/failure';
+import { Load } from '#/view/load';
 import { Picture } from '#/view/picture';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Message = UiSchema.TaggedEnum({
+    ...Load.cases,
     Revealed: { width: Schema.Finite },
     PreferredMotion: { reduced: Schema.Boolean },
-    FailedLoad: {},
-    ClickedRetry: {},
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -71,24 +70,24 @@ const ModelViewer = Object.assign(
     Html.component({
         name: 'ModelViewer',
         props: Schema.Struct({ model: MediaAsset.cases.model, src: Schema.String, poster: Schema.optionalKey(Picture.Still), alt: Schema.NonEmptyString, ar: Schema.Boolean }),
-        model: Schema.Struct({ revealed: Schema.Option(Schema.Finite), reduced: Schema.Boolean, attempt: Schema.Int, failed: Schema.Boolean }),
+        model: Schema.Struct({ ...Load.fields, revealed: Schema.Option(Schema.Finite), reduced: Schema.Boolean }),
         message: Message,
         reads: { locale: { provider: Messages.Locale, optional: true } },
     }).make({
-        init: () => ({ revealed: Option.none(), reduced: true, attempt: 0, failed: false }),
+        init: () => ({ ...Load.initial, revealed: Option.none(), reduced: true }),
+        onPropsChange: Load.reload(Struct.get('src')),
         update: {
+            ...Load.update,
             Revealed: ($, { width }) => $.evolve({ revealed: Option.some(width) }),
             PreferredMotion: ($, { reduced }) => $.evolve({ reduced }),
-            FailedLoad: ($) => $.evolve({ failed: true }),
-            ClickedRetry: ($) => $.evolve({ attempt: $.model.attempt + 1, failed: false }),
         },
         subscriptions: () => [HtmlSubscription.onMediaQuery('(prefers-reduced-motion: reduce)', (reduced) => Message.PreferredMotion({ reduced }))],
         view: (h, state) => {
             const { model, src, poster, alt, ar } = h.props;
-            return state.failed
-                ? Failure(h, { kind: 'model', href: src, extent: undefined, locale: h.reads.locale, retry: Message.ClickedRetry() })
+            return state.status === 'failed'
+                ? Load.failure(h, { kind: 'model', href: src, extent: undefined, locale: h.reads.locale })
                 : ModelViewerElement(h)
-                      .key(`${src}:${state.attempt}`)
+                      .key(`${state.attempt}`)
                       .attrs({ src, alt, 'camera-controls': '', 'touch-action': 'pan-y', ar: ar ? '' : undefined, 'auto-rotate': state.reduced ? undefined : '', 'data-model-viewer': '' })
                       .on('error', Message.FailedLoad())
                       .onMount(Viewing())
