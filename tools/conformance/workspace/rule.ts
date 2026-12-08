@@ -1,6 +1,6 @@
 import { join, posix, relative, resolve } from 'node:path';
 import { createConformanceRule } from '@nx/conformance';
-import { joinPathFragments, normalizePath, parseJson, readNxJson, type Tree } from '@nx/devkit';
+import { getOutputsForTargetAndConfiguration, joinPathFragments, normalizePath, parseJson, readNxJson, type Tree } from '@nx/devkit';
 import { readNxMigrateConfig, readTsConfigWithoutFiles } from '@nx/devkit/internal';
 import { paths } from '@rasm/nx/paths';
 import { Platform } from '@rasm/nx/platform';
@@ -79,7 +79,10 @@ const rule = createConformanceRule({
                     .filter((entry) => TSCONFIG_FILE.test(entry))
                     .flatMap((entry) => Option.toArray(Option.liftThrowable(readTsConfigWithoutFiles)(join(tree.root, root, entry))).map(({ options, raw }) => ({ name, root, file: joinPathFragments(root, entry), options, exclude: Schema.decodeUnknownOption(TsConfig)(raw).pipe(Option.map(Struct.get('exclude'))) }))),
             );
-            const outDirs = configs.flatMap(({ options: { outDir } }) => Array.fromNullishOr(outDir).map((folder) => normalizePath(relative(tree.root, folder))));
+            const produced = [
+                ...configs.flatMap(({ options: { outDir } }) => Array.fromNullishOr(outDir).map((folder) => normalizePath(relative(tree.root, folder)))),
+                ...nodes.flatMap((node) => Record.keys(node.data.targets ?? {}).flatMap((target) => getOutputsForTargetAndConfiguration({ project: node.name, target }, {}, node))),
+            ];
             const manifests = nodes.map(({ name, data: { root } }) => ({ name, root, file: joinPathFragments(root, 'package.json') })).flatMap((node) => Option.toArray(readJson(tree, node.file, PackageManifest)).map((manifest) => ({ ...node, manifest })));
             const subpaths = manifests.flatMap(({ name, file, manifest }) =>
                 SUBPATH_FIELDS.flatMap((field) =>
@@ -115,7 +118,7 @@ const rule = createConformanceRule({
                     exportTargets(manifest.exports)
                         .filter((target) => !target.includes('*'))
                         .map((target) => joinPathFragments(root, target))
-                        .filter((target) => !tree.exists(target) && !outDirs.some((folder) => paths.isContained(posix.relative(folder, target))))
+                        .filter((target) => !tree.exists(target) && !produced.some((output) => paths.isContained(posix.relative(output, target))))
                         .map((target) => ({ sourceProject: name, file, message: `exports names missing file ${target}` })),
                 ),
                 ...collections.filter(({ file }) => !tree.exists(file)).map(({ name, field, file }) => ({ sourceProject: name, file, message: `${field} names a missing collection` })),
