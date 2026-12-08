@@ -1,4 +1,4 @@
-import { Array, Data, Effect, Number, Option, Order, pipe, Record, Schema, SchemaGetter, String } from 'effect';
+import { Array, BigDecimal, Data, Effect, Option, Order, pipe, Record, Schema, SchemaGetter, String } from 'effect';
 import { Digest } from 'effect/crypto';
 import type { Face } from 'harfbuzzjs';
 import type { Tables } from '#/font/tables';
@@ -7,25 +7,33 @@ import { Tag } from '#/font/tag';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const [LEADING_ZERO, NON_ALPHANUMERIC, UTF8_ENCODER] = [/^(?<sign>-?)0\./u, /[^A-Za-z0-9]/gu, new TextEncoder()] as const;
+const FIXED = 2 ** 16;
 const POSTSCRIPT_LIMIT = 127;
 const ENGLISH = 'en';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 class Names extends Data.Class<{ readonly strings: ReadonlyMap<number, ReadonlyMap<string, string>> }> {
-    static readonly ids = { family: { typographicFamily: 16, family: 1 }, style: { typographicSubfamily: 17, subfamily: 2 }, fullName: { fullName: 4 }, version: { version: 5 }, postscriptName: { postscriptName: 6 }, prefix: { variationsPrefix: 25 } } as const satisfies Record.ReadonlyRecord<
-        string,
-        Record.ReadonlyRecord<string, number>
-    >;
+    static readonly ids = { family: [16, 1], style: [17, 2], fullName: [4], version: [5], postscriptName: [6], prefix: [25] } as const satisfies Record.ReadonlyRecord<string, Array.NonEmptyReadonlyArray<number>>;
     static readonly spelled = (value: number) => {
-        const fixed = Math.round(value * 2 ** 16);
-        const shortest = Array.findFirst(Array.range(0, 16), (places) => Option.liftPredicate(Number.round(value, places), (rounded) => Math.round(rounded * 2 ** 16) === fixed));
-        return `${Option.getOrElse(shortest, () => value)}`.replace(LEADING_ZERO, '$<sign>.');
+        const unit = BigDecimal.fromNumberUnsafe(FIXED);
+        const fixed = BigDecimal.fromNumberUnsafe(Math.round(value * FIXED));
+        const exact = BigDecimal.divideUnsafe(fixed, unit);
+        return Array.findFirst(Array.range(0, exact.scale), (scale) => Option.liftPredicate(BigDecimal.round(exact, { scale, mode: 'half-even' }), (decimal) => BigDecimal.equals(BigDecimal.round(BigDecimal.multiply(decimal, unit)), fixed))).pipe(
+            Option.getOrElse(() => exact),
+            BigDecimal.format,
+            String.replace(LEADING_ZERO, '$<sign>.'),
+        );
     };
-    static readonly Descriptor = Schema.TemplateLiteralParser([Schema.String.check(Schema.isStringFinite()).pipe(Schema.decodeTo(Schema.Finite, { decode: SchemaGetter.Number(), encode: SchemaGetter.transform(Names.spelled) })), Tag]).pipe(
-        Schema.decodeTo(Schema.Tuple([Schema.String, Schema.Finite]), { decode: SchemaGetter.transform(([value, tag]) => [tag, value] as const), encode: SchemaGetter.transform(([tag, value]) => [value, tag] as const) }),
-    );
-    static readonly Generated = Schema.TemplateLiteralParser([Schema.String.check(Schema.isPattern(/^[^_]+$/u)), '_', Schema.String.pipe(Schema.decodeTo(Schema.Array(Names.Descriptor), { decode: SchemaGetter.split({ separator: '_' }), encode: SchemaGetter.transform(Array.join('_')) }))]).pipe(
+    static readonly #Descriptor = Schema.TemplateLiteralParser([
+        Schema.String.check(Schema.makeFilter((text) => Number.isFinite(Number(text)) && Names.spelled(Number(text)) === text, { expected: 'a 16.16 coordinate in its shortest decimal spelling' })).pipe(Schema.decodeTo(Schema.Finite, { decode: SchemaGetter.Number(), encode: SchemaGetter.transform(Names.spelled) })),
+        Tag,
+    ]).pipe(Schema.decodeTo(Schema.Tuple([Schema.String, Schema.Finite]), { decode: SchemaGetter.transform(([value, tag]) => [tag, value] as const), encode: SchemaGetter.transform(([tag, value]) => [value, tag] as const) }));
+    static readonly Generated = Schema.TemplateLiteralParser([
+        Schema.String.check(Schema.isPattern(/^[^_]+$/u)),
+        '_',
+        Schema.String.pipe(Schema.decodeTo(Schema.Array(Names.#Descriptor).check(Schema.isMinLength(1)), { decode: SchemaGetter.split({ separator: '_' }), encode: SchemaGetter.transform(Array.join('_')) })),
+    ]).pipe(
         Schema.decodeTo(Schema.Struct({ prefix: Schema.String, variations: Schema.Record(Schema.String, Schema.Finite) }), {
             decode: SchemaGetter.transform(([prefix, , descriptors]) => ({ prefix, variations: Record.fromEntries(descriptors) })),
             encode: SchemaGetter.transform(({ prefix, variations }) => [prefix, '_', Record.toEntries(variations)] as const),
@@ -61,7 +69,7 @@ class Names extends Data.Class<{ readonly strings: ReadonlyMap<number, ReadonlyM
         );
 
     find(kind: keyof typeof Names.ids, language?: string) {
-        return Array.findFirst(Record.values<string, number>(Names.ids[kind]), (id) => this.findById(id, language));
+        return Array.findFirst(Names.ids[kind], (id) => this.findById(id, language));
     }
     findById(id: number | undefined, language: string = ENGLISH) {
         return Option.flatMapNullishOr(Option.fromUndefinedOr(id), (key) => this.strings.get(key)).pipe(
