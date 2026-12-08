@@ -21,7 +21,7 @@ Workspace rules and root configuration:
 - Root `package.json` omits `packageManager`, `workspaces`, and `pnpm` fields because mise pins pnpm and `pnpm-workspace.yaml` owns settings
 - Root `package.json` sets `"nx": { "includedScripts": [] }` so `prepare` never becomes an Nx target
 - Root targets `check--typescript` (oxlint, `tsc`, knip) and `check--jscpd` check root files and workspace-wide invariants
-- Each project with a `tsconfig.json` runs type-aware oxlint, `tsc`, and `publint` under `check`, and applies oxlint fixes under `fix`
+- Each project with a `tsconfig.json` runs type-aware oxlint and `publint` under `check`, and applies oxlint fixes under `fix`
 - `nx.json` sets `useDaemonProcess: false` to avoid unrotated `daemon.log` growth, and mise sets `NX_ISOLATE_PLUGINS=false` for faster graphs
 - `virtualStoreType` stays `project` so `effect-tsgo patch` can patch files under `node_modules`
 - `storeDir` and `cacheDir` keep pnpm caches in `.cache/pnpm` on the checkout volume for fast cloning and hard-linking
@@ -201,7 +201,7 @@ Build and check strategy by product kind:
 
 | [INDEX] | [PRODUCT]               | [BUILD]                                 | [CHECK]          |
 | :-----: | :---------------------- | :-------------------------------------- | :--------------- |
-|  [01]   | Library                 | `tsc`, one `.js` and `.d.ts` per source | `tsc`, `publint` |
+|  [01]   | Library                 | `tsc`, one `.js` and `.d.ts` per source | `publint`        |
 |  [02]   | Private tool or script  | None, Node strips types                 | `tsc --noEmit`   |
 |  [03]   | CLI or server, one file | `vite build`, server environment        | `tsc --noEmit`   |
 |  [04]   | Browser application     | `vite build`                            | `tsc --noEmit`   |
