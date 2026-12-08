@@ -1,7 +1,7 @@
 import { JSON_TYPE, JsonDeserializer, type JsonSerdeConfig, JsonSerializer } from '@confluentinc/schemaregistry';
 import { Effect, identity, JsonSchema, Option, Record, Result, Schema, Struct } from 'effect';
 import { SchemaRegistryError } from '#/errors';
-import { ConfluentSerde } from '#/serde';
+import { ConfluentSerde } from '#/formats/serde';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

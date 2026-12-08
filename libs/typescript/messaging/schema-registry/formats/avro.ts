@@ -1,9 +1,9 @@
 import { AVRO_TYPE, AvroDeserializer, type AvroSerdeConfig, AvroSerializer } from '@confluentinc/schemaregistry';
 import avro, { type ForSchemaOptions } from 'avsc';
 import { Effect, Option, Schema, SchemaGetter, SchemaIssue, Struct } from 'effect';
-import { toBuffers } from '#/buffers.node';
 import { SchemaRegistryError } from '#/errors';
-import { ConfluentSerde } from '#/serde';
+import { toBuffers } from '#/formats/buffers.node';
+import { ConfluentSerde } from '#/formats/serde';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -5,7 +5,7 @@ import { createValidator, type ValidationResult, type Validator, type ValidatorO
 import { PROTOBUF_TYPE, ProtobufDeserializer, ProtobufSerializer } from '@confluentinc/schemaregistry';
 import { Array, Effect, Match, Option, Predicate, Schema, String } from 'effect';
 import { SchemaRegistryError } from '#/errors';
-import { ConfluentSerde } from '#/serde';
+import { ConfluentSerde } from '#/formats/serde';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
