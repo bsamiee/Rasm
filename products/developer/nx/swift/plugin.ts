@@ -26,12 +26,7 @@ interface CleanPart {
     readonly metadata?: TargetConfiguration['metadata'];
 }
 
-interface TargetPart {
-    readonly verb: string;
-    readonly target: TargetConfiguration;
-    readonly release?: boolean;
-    readonly technology: 'swift' | 'xcode';
-}
+type TargetPart = ReturnType<createPlugin<Options>['publish']>;
 
 interface ProjectPart {
     readonly file: string;
@@ -210,7 +205,7 @@ const base = createPlugin({
     nodes: (_missed, context) =>
         platform === 'darwin'
             ? Effect.gen(function* () {
-                  const { options, workspaceRoot, configFiles, glob, isProject, relativize, executor, nxExecutor, targetName, resolveOutput } = context;
+                  const { options, workspaceRoot, configFiles, glob, isProject, relativize, executor, targetName, resolveOutput, publish } = context;
                   const fs = yield* FileSystem.FileSystem;
                   const allFiles = new Set(configFiles);
                   const manifests = configFiles.filter((file) => basename(file) === 'Package.swift').toSorted();
@@ -736,35 +731,31 @@ const base = createPlugin({
                                         },
                                     ]
                                   : []),
-                              ...(released && feeds.length > 0
+                              ...(released && Array.isReadonlyArrayNonEmpty(feeds)
                                   ? [
-                                        {
-                                            verb: 'nx-release-publish',
-                                            technology: 'xcode' as const,
-                                            target: {
-                                                executor: nxExecutor('release-publish'),
-                                                dependsOn: [packTarget],
-                                                inputs: [{ dependentTasksOutputFiles: '**/[!.]*.dmg' }],
-                                                options: {
-                                                    env: { RCLONE_S3_PROVIDER: 'Cloudflare' },
-                                                    credentials: [...SPARKLE_CREDENTIALS],
-                                                    commands: feeds.flatMap((raw) => {
-                                                        const url = new URL(raw);
-                                                        const prefix = posix.dirname(url.pathname).replace(/^\/+/u, '');
-                                                        const filename = posix.basename(url.pathname);
-                                                        const remote = prefix === '' ? '":s3:${SPARKLE_FEED_BUCKET}"' : `":s3:\${SPARKLE_FEED_BUCKET}/"${quoteShellArg(prefix)}`;
-                                                        const outputFlag = filename === 'appcast.xml' ? '' : ` -o {args.scratch}/${quoteShellArg(filename)}`;
-                                                        return [
-                                                            `rclone sync ${remote} {args.scratch}`,
-                                                            'dest=$(basename {args.file} .dmg) && cp {args.file} {args.scratch}/"${dest}-"{args.version}.dmg',
-                                                            `printenv SPARKLE_ED_PRIVATE_KEY | generate_appcast --ed-key-file - --download-url-prefix ${quoteShellArg(new URL('.', url).href)} --auto-prune-update-files${outputFlag} {args.scratch}`,
-                                                            `rclone sync {args.scratch} ${remote}`,
-                                                        ];
-                                                    }),
-                                                },
-                                                metadata: { help: { command: 'generate_appcast --help', example: { options: { dryRun: true } } } },
+                                        publish({
+                                            technology: 'xcode',
+                                            dependsOn: [packTarget],
+                                            files: ['**/[!.]*.dmg'],
+                                            options: {
+                                                env: { RCLONE_S3_PROVIDER: 'Cloudflare' },
+                                                credentials: [...SPARKLE_CREDENTIALS],
+                                                commands: Array.flatMap(feeds, (raw) => {
+                                                    const url = new URL(raw);
+                                                    const prefix = posix.dirname(url.pathname).replace(/^\/+/u, '');
+                                                    const filename = posix.basename(url.pathname);
+                                                    const remote = prefix === '' ? '":s3:${SPARKLE_FEED_BUCKET}"' : `":s3:\${SPARKLE_FEED_BUCKET}/"${quoteShellArg(prefix)}`;
+                                                    const outputFlag = filename === 'appcast.xml' ? '' : ` -o {args.scratch}/${quoteShellArg(filename)}`;
+                                                    return Array.make(
+                                                        `rclone sync ${remote} {args.scratch}`,
+                                                        'dest=$(basename {args.file} .dmg) && cp {args.file} {args.scratch}/"${dest}-"{args.version}.dmg',
+                                                        `printenv SPARKLE_ED_PRIVATE_KEY | generate_appcast --ed-key-file - --download-url-prefix ${quoteShellArg(new URL('.', url).href)} --auto-prune-update-files${outputFlag} {args.scratch}`,
+                                                        `rclone sync {args.scratch} ${remote}`,
+                                                    );
+                                                }),
                                             },
-                                        },
+                                            help: 'generate_appcast --help',
+                                        }),
                                     ]
                                   : []),
                           ];
@@ -805,23 +796,36 @@ const base = createPlugin({
                       const owner = group.find(({ technology }) => technology === 'xcode') ?? group[0];
                       const [manifest, feed, cleanParts] = [owner.manifest ?? group.flatMap((part) => Array.fromNullishOr(part.manifest))[0], owner.feed ?? group.flatMap((part) => Array.fromNullishOr(part.feed))[0], group.flatMap((part) => Array.fromNullishOr(part.clean))];
                       const buildFiles = Array.dedupe(group.flatMap(Struct.get('buildFiles')));
-                      const inputs = Record.map(Array.groupBy(group.flatMap(Struct.get('targets')), Struct.get('verb')), (rows, verb) => {
-                          const stated = rows.flatMap(({ target }) => target.inputs ?? []);
-                          const held = new Set(
-                              stated
-                                  .filter(Predicate.isString)
-                                  .filter((input) => !input.startsWith('!'))
-                                  .flatMap(paths.ancestorsOrSelf),
-                          );
-                          return rows.some(({ target }) => target.inputs !== undefined) ? [...Array.dedupe(stated.filter((input) => !(Predicate.isString(input) && input.startsWith('!') && held.has(input.slice(1).replace(/\/\*\*\/\*$/u, ''))))), ...(verb === 'nx-release-publish' ? [] : [SWIFT_RUNTIME])] : undefined;
-                      });
+                      const inputs = Record.map(
+                          Array.groupBy(
+                              group.flatMap(Struct.get('targets')).filter((row) => row.verb !== undefined),
+                              Struct.get('verb'),
+                          ),
+                          (rows) => {
+                              const stated = rows.flatMap(({ target }) => target.inputs ?? []);
+                              const held = new Set(
+                                  stated
+                                      .filter(Predicate.isString)
+                                      .filter((input) => !input.startsWith('!'))
+                                      .flatMap(paths.ancestorsOrSelf),
+                              );
+                              return rows.some(({ target }) => target.inputs !== undefined) ? [...Array.dedupe(stated.filter((input) => !(Predicate.isString(input) && input.startsWith('!') && held.has(input.slice(1).replace(/\/\*\*\/\*$/u, ''))))), SWIFT_RUNTIME] : undefined;
+                          },
+                      );
                       return {
                           owner,
                           project: {
                               name: owner.name,
                               metadata: { technologies: Array.dedupe(group.map(Struct.get('technology'))), platforms: ['darwin'], ...(buildFiles.length > 0 && { buildFiles }) },
                               ...(manifest !== undefined && { release: { version: { versionActionsOptions: { manifest, ...(feed !== undefined && { feed }) } } } }),
-                              targets: group.flatMap(({ targets }) => targets.map((row) => UndefinedOr.match(inputs[row.verb], { onUndefined: () => row, onDefined: (joined) => ({ ...row, target: { ...row.target, inputs: joined } }) }))),
+                              targets: group.flatMap(({ targets }) =>
+                                  targets.map((row) =>
+                                      UndefinedOr.match(
+                                          UndefinedOr.map(row.verb, (verb) => inputs[verb]),
+                                          { onUndefined: () => row, onDefined: (joined) => ({ ...row, target: { ...row.target, inputs: joined } }) },
+                                      ),
+                                  ),
+                              ),
                               ...(Array.isReadonlyArrayNonEmpty(cleanParts) && {
                                   clean: {
                                       cwd: '.',

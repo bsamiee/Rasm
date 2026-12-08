@@ -361,22 +361,18 @@ const plugin = createPlugin({
                                 },
                             ]),
                             ...emit(manifests, (held) => [
-                                {
-                                    verb: 'upgrade',
-                                    tool: 'vcpkg',
-                                    target: {
-                                        executor: context.nxExecutor('upgrade'),
-                                        options: {
-                                            cwd: root,
-                                            commands: held.map(({ manifest, installed }) => {
-                                                const apply = ['vcpkg', 'x-update-baseline', `--x-manifest-root=${locate(root, posix.dirname(manifest))}`, `--x-install-root=${locate(root, installed)}`, '--x-wait-for-lock'];
-                                                return { apply, preview: [...apply, '--dry-run', '--quiet'] };
-                                            }),
-                                        },
-                                        inputs: held.map(({ manifest }) => workspacePath(posix.join(escapeGlob(posix.dirname(manifest)), '{vcpkg,vcpkg-configuration}.json'))),
-                                        metadata: { description: `Moves the baselines of ${held.map(Struct.get('manifest')).join(', ')} to the newest commit of each registry`, help: { command: 'vcpkg help x-update-baseline', example: { options: { dryRun: true } } } },
+                                context.upgrade('vcpkg', {
+                                    options: {
+                                        cwd: root,
+                                        commands: Array.map(held, ({ manifest, installed }) => {
+                                            const apply = Array.make('vcpkg', 'x-update-baseline', `--x-manifest-root=${locate(root, posix.dirname(manifest))}`, `--x-install-root=${locate(root, installed)}`, '--x-wait-for-lock');
+                                            return { apply, preview: [...apply, '--dry-run', '--quiet'] };
+                                        }),
                                     },
-                                },
+                                    inputs: held.map(({ manifest }) => workspacePath(posix.join(escapeGlob(posix.dirname(manifest)), '{vcpkg,vcpkg-configuration}.json'))),
+                                    description: `Moves the baselines of ${held.map(Struct.get('manifest')).join(', ')} to the newest commit of each registry`,
+                                    help: 'vcpkg help x-update-baseline',
+                                }),
                             ]),
                         ];
                         const active = [...building, ...linted, ...fixing, ...tested];

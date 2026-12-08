@@ -44,7 +44,7 @@ const plugin = createPlugin({
     versionActions: true,
     nodes: Effect.fnUntraced(function* (missed, context) {
         const fs = yield* FileSystem.FileSystem;
-        const { workspaceRoot, glob, relativize, exec, input, executor, nxExecutor, targetName, resolveOutput, options } = context;
+        const { workspaceRoot, glob, relativize, exec, input, executor, nxExecutor, targetName, resolveOutput, publish, options } = context;
         const suiteDirs = new Map(
             missed.map((file) => {
                 const root = paths.normalizeRoot(posix.dirname(file));
@@ -169,21 +169,18 @@ const plugin = createPlugin({
                                               metadata: { description: 'Installs the built archive through blender --command extension install-file', help: { command: 'blender --command extension install-file --help', example: {} } },
                                           } satisfies TargetConfiguration,
                                       },
-                                      {
-                                          name: 'nx-release-publish',
-                                          target: {
-                                              executor: nxExecutor('release-publish'),
-                                              dependsOn: [packTarget],
-                                              inputs: [{ dependentTasksOutputFiles: ARCHIVE_OUTPUTS }],
-                                              options: {
-                                                  commands: [
-                                                      `curl --fail-with-body -X POST --variable %${options.credential} --expand-header 'Authorization: bearer {{${options.credential}}}' -F version_file=@{args.file} ${quoteShellArg(`${options.storeUrl.replace(/\/+$/u, '')}/api/v1/extensions/${encodeURIComponent(declared.id)}/versions/upload/`)}`,
-                                                  ],
-                                                  credentials: [options.credential],
-                                              },
-                                              metadata: { description: `Publishes packed ${declared.id} archives to ${options.storeUrl}`, help: { command: `${exec()} nx run --help`, example: { options: { dryRun: true } } } },
-                                          } satisfies TargetConfiguration,
-                                      },
+                                      publish({
+                                          dependsOn: [packTarget],
+                                          files: [ARCHIVE_OUTPUTS],
+                                          options: {
+                                              commands: [
+                                                  `curl --fail-with-body -X POST --variable %${options.credential} --expand-header 'Authorization: bearer {{${options.credential}}}' -F version_file=@{args.file} ${quoteShellArg(`${options.storeUrl.replace(/\/+$/u, '')}/api/v1/extensions/${encodeURIComponent(declared.id)}/versions/upload/`)}`,
+                                              ],
+                                              credentials: [options.credential],
+                                          },
+                                          description: `Publishes packed ${declared.id} archives to ${options.storeUrl}`,
+                                          help: `${exec()} nx run --help`,
+                                      }),
                                   ]),
                         ],
                     },

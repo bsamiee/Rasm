@@ -281,16 +281,11 @@ const plugin = createPlugin({
                                                         metadata: { description: `Verifies locked NuGet restore for ${solution}` },
                                                     },
                                                 },
-                                                {
-                                                    verb: 'upgrade',
-                                                    tool: 'dotnet',
-                                                    target: {
-                                                        executor: context.nxExecutor('upgrade'),
-                                                        options: { cwd: root, commands: [{ apply: move, preview: [...move, '--dry-run'], env: ENVIRONMENT }, { apply: ['dotnet', 'restore', solution, '--force-evaluate', '-p:RestoreLockedMode=false'] }] },
-                                                        inputs: Array.dedupe([...declared, ...upgrade.map((at) => posix.join('{workspaceRoot}', escapeGlob(at)))]),
-                                                        metadata: { description: `Moves central package versions of ${solution} to the newest releases their ranges and consuming frameworks allow, then updates lock files` },
-                                                    },
-                                                },
+                                                context.upgrade('dotnet', {
+                                                    options: { cwd: root, commands: [{ apply: move, preview: [...move, '--dry-run'], env: ENVIRONMENT }, { apply: ['dotnet', 'restore', solution, '--force-evaluate', '-p:RestoreLockedMode=false'] }] },
+                                                    inputs: Array.dedupe([...declared, ...upgrade.map((at) => posix.join('{workspaceRoot}', escapeGlob(at)))]),
+                                                    description: `Moves central package versions of ${solution} to the newest releases their ranges and consuming frameworks allow, then updates lock files`,
+                                                }),
                                             ],
                                         },
                                     },
@@ -476,16 +471,12 @@ const plugin = createPlugin({
                                                           },
                                                           ...(node.released
                                                               ? [
-                                                                    {
-                                                                        name: 'nx-release-publish',
-                                                                        target: {
-                                                                            executor: context.nxExecutor('release-publish'),
-                                                                            dependsOn: [packName],
-                                                                            inputs: [{ dependentTasksOutputFiles: '**/[!.]*.nupkg' }],
-                                                                            options: { commands: [`dotnet nuget push {args.file} --skip-duplicate --api-key "$${options.nugetCredential}"`], credentials: [options.nugetCredential] },
-                                                                            metadata: { description: `Publishes ${node.name} NuGet packages` },
-                                                                        } satisfies TargetConfiguration,
-                                                                    },
+                                                                    context.publish({
+                                                                        dependsOn: [packName],
+                                                                        files: ['**/[!.]*.nupkg'],
+                                                                        options: { commands: [`dotnet nuget push {args.file} --skip-duplicate --api-key "$${options.nugetCredential}"`], credentials: [options.nugetCredential] },
+                                                                        description: `Publishes ${node.name} NuGet packages`,
+                                                                    }),
                                                                 ]
                                                               : []),
                                                       ]
@@ -531,20 +522,16 @@ const plugin = createPlugin({
                                                 },
                                                 ...(node.released
                                                     ? [
-                                                          {
-                                                              name: 'nx-release-publish',
+                                                          context.publish({
                                                               technology: 'yak',
-                                                              target: {
-                                                                  executor: context.nxExecutor('release-publish'),
-                                                                  dependsOn: [packName],
-                                                                  inputs: [{ dependentTasksOutputFiles: '**/[!.]*.yak' }],
-                                                                  options: {
-                                                                      commands: [`${options.yakCredential === 'YAK_TOKEN' ? '' : `YAK_TOKEN="$${options.yakCredential}" `}yak push {args.file}${options.yakSource === undefined ? '' : ` --source ${quoteShellArg(options.yakSource)}`}`],
-                                                                      credentials: [options.yakCredential],
-                                                                  },
-                                                                  metadata: { description: `Publishes ${name} .yak archives to the Rhino Yak server` },
-                                                              } satisfies TargetConfiguration,
-                                                          },
+                                                              dependsOn: [packName],
+                                                              files: ['**/[!.]*.yak'],
+                                                              options: {
+                                                                  commands: [`${options.yakCredential === 'YAK_TOKEN' ? '' : `YAK_TOKEN="$${options.yakCredential}" `}yak push {args.file}${options.yakSource === undefined ? '' : ` --source ${quoteShellArg(options.yakSource)}`}`],
+                                                                  credentials: [options.yakCredential],
+                                                              },
+                                                              description: `Publishes ${name} .yak archives to the Rhino Yak server`,
+                                                          }),
                                                       ]
                                                     : []),
                                             ],

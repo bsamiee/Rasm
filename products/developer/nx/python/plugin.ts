@@ -416,31 +416,16 @@ const plugin = createPlugin({
                                 }),
                             }),
                             targets: [
-                                ...(owner
-                                    ? [
-                                          {
-                                              verb: 'upgrade',
-                                              tool: 'uv',
-                                              target: {
-                                                  executor: context.nxExecutor('upgrade'),
-                                                  options: { cwd: member.root, commands: [{ apply: ['uv', 'lock', '--upgrade', '--project', '.'], preview: ['uv', 'lock', '--upgrade', '--project', '.', '--dry-run'] }] },
-                                                  inputs: locking,
-                                                  metadata: { help: { command: 'uv lock --help', example: { options: { dryRun: true } } } },
-                                              } satisfies TargetConfiguration,
-                                          },
-                                      ]
-                                    : []),
-                                ...Option.toArray(rootPixi).map((workspace) => ({
-                                    verb: 'upgrade',
-                                    tool: 'pixi',
-                                    technology: 'pixi',
-                                    target: {
-                                        executor: context.nxExecutor('upgrade'),
+                                ...(owner ? [context.upgrade('uv', { options: { cwd: member.root, commands: [{ apply: ['uv', 'lock', '--upgrade', '--project', '.'], preview: ['uv', 'lock', '--upgrade', '--project', '.', '--dry-run'] }] }, inputs: locking, help: 'uv lock --help' })] : []),
+                                ...Option.toArray(rootPixi).map((workspace) =>
+                                    context.upgrade('pixi', {
+                                        technology: 'pixi',
                                         options: { cwd: '.', commands: [{ apply: ['pixi', 'update', '--manifest-path', workspace.manifest], preview: ['pixi', 'update', '--manifest-path', workspace.manifest, '--dry-run'] }] },
                                         inputs: [input(workspace.manifest), input(workspace.lock)],
-                                        metadata: { description: 'Moves Pixi packages to the newest release their requirement allows', help: { command: 'pixi update --help', example: { options: { dryRun: true } } } },
-                                    } satisfies TargetConfiguration,
-                                })),
+                                        description: 'Moves Pixi packages to the newest release their requirement allows',
+                                        help: 'pixi update --help',
+                                    }),
+                                ),
                                 ...(packaged
                                     ? [
                                           {
@@ -481,20 +466,16 @@ const plugin = createPlugin({
                                     : []),
                                 ...(versioned && !dynamic.includes('classifiers') && !classifiers.some((classifier) => classifier.startsWith('Private ::'))
                                     ? [
-                                          {
-                                              name: 'nx-release-publish',
-                                              target: {
-                                                  executor: context.nxExecutor('release-publish'),
-                                                  dependsOn: [context.targetName('build')],
-                                                  inputs: [{ dependentTasksOutputFiles: '**/*.whl' }, { dependentTasksOutputFiles: '**/*.tar.gz' }],
-                                                  options: {
-                                                      commands: [['uv', '--project', publishProject, 'publish', ...publishIndex, '{args.file}'].join(' ')],
-                                                      preview: [['uv', '--project', publishProject, 'publish', '--dry-run', ...publishIndex, '{args.file}'].join(' ')],
-                                                      credentials: ['ACTIONS_ID_TOKEN_REQUEST_URL'],
-                                                  },
-                                                  metadata: { help: { command: 'uv publish --help', example: { options: { dryRun: true } } } },
-                                              } satisfies TargetConfiguration,
-                                          },
+                                          context.publish({
+                                              dependsOn: [context.targetName('build')],
+                                              files: ['**/*.whl', '**/*.tar.gz'],
+                                              options: {
+                                                  commands: [['uv', '--project', publishProject, 'publish', ...publishIndex, '{args.file}'].join(' ')],
+                                                  preview: [['uv', '--project', publishProject, 'publish', '--dry-run', ...publishIndex, '{args.file}'].join(' ')],
+                                                  credentials: ['ACTIONS_ID_TOKEN_REQUEST_URL'],
+                                              },
+                                              help: 'uv publish --help',
+                                          }),
                                       ]
                                     : []),
                             ],

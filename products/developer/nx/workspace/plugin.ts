@@ -28,7 +28,7 @@ const plugin = createPlugin({
     module: import.meta.url,
     glob: '**/{package,project}.json',
     options: Options,
-    nodes: Effect.fnUntraced(function* (missed, { configFiles, glob, readJson, isProject, unregistered, executor, nxExecutor, targetName }) {
+    nodes: Effect.fnUntraced(function* (missed, { configFiles, glob, readJson, isProject, unregistered, executor, nxExecutor, targetName, upgrade }) {
         const rootFile = pickPrimary(configFiles, ['package.json', 'project.json']);
         const [miseFiles = [], lockFiles = [], hkFiles = [], workflows = [], actions = []] = Option.getOrElse(yield* Effect.when(glob(ROOT_GLOBS), Effect.succeed(rootFile !== undefined && missed.includes(rootFile))), () => []);
         const mise = UndefinedOr.map(pickPrimary(miseFiles, ['.config/mise.toml', 'mise.toml']), (config) => {
@@ -151,20 +151,13 @@ const plugin = createPlugin({
                                           ]),
                                     ...(hasActions
                                         ? [
-                                              {
-                                                  verb: 'upgrade',
-                                                  tool: 'jactionlint',
+                                              upgrade('jactionlint', {
                                                   technology: 'github-actions',
-                                                  target: {
-                                                      executor: nxExecutor('upgrade'),
-                                                      options: { commands: [{ apply: ['jactionlint', 'update', '--apply'], preview: ['jactionlint', 'update', '--diff'] }] },
-                                                      inputs: ['{projectRoot}/.github/**/*', '{projectRoot}/**/action.{yml,yaml}'],
-                                                      metadata: {
-                                                          description: 'Moves external actions and reusable workflows to their newest release, keeping commit pins and version comments',
-                                                          help: { command: 'jactionlint update --help', example: { options: { dryRun: true } } },
-                                                      },
-                                                  },
-                                              },
+                                                  options: { commands: [{ apply: ['jactionlint', 'update', '--apply'], preview: ['jactionlint', 'update', '--diff'] }] },
+                                                  inputs: ['{projectRoot}/.github/**/*', '{projectRoot}/**/action.{yml,yaml}'],
+                                                  description: 'Moves external actions and reusable workflows to their newest release, keeping commit pins and version comments',
+                                                  help: 'jactionlint update --help',
+                                              }),
                                           ]
                                         : []),
                                 ],

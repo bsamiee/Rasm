@@ -49,6 +49,8 @@ import { findImports } from 'nx/src/native';
 import { coerceToError } from 'nx/src/project-graph/error-types';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { hashMultiGlobWithWorkspaceContext, multiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
+import type { releasePublish } from '#/executors/release-publish/executor';
+import type { upgrade } from '#/executors/upgrade/executor';
 import { paths } from '#/paths';
 import { Platform } from '#/platform';
 import type { runtime } from '#/runtime';
@@ -82,6 +84,8 @@ type TargetRow = ({ readonly name: string; readonly verb?: never; readonly tool?
     readonly standalone?: boolean;
     readonly merge?: boolean;
 };
+
+type Described = Pick<TargetRow, 'technology'> & { readonly description?: string; readonly help?: string };
 
 interface ProjectDefinition extends Omit<ProjectConfiguration, 'root' | 'targets'> {
     readonly targets?: Record.ReadonlyRecord<string, TargetConfiguration> | readonly TargetRow[];
@@ -122,11 +126,14 @@ interface PluginContext<Options> extends CreateNodesContext {
     readonly platformInput: typeof PLATFORM_INPUT;
     readonly pack: (root: string, archive: { readonly name: string; readonly outputPath: string; readonly dependsOn: readonly string[]; readonly metadata: NonNullable<TargetConfiguration['metadata']> }) => TargetRow;
     readonly install: (target: { readonly dependsOn: readonly string[]; readonly metadata: NonNullable<TargetConfiguration['metadata']> }) => TargetRow;
+    readonly publish: (target: Described & { readonly dependsOn: readonly string[]; readonly files: readonly string[]; readonly options: (typeof releasePublish)['options']['Encoded'] }) => TargetRow;
+    readonly upgrade: (tool: string, target: Described & { readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly options: (typeof upgrade)['options']['Encoded'] }) => TargetRow;
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const SELECTIVE_VERBS = new Set(['test', 'bench']);
+const RELEASE_PUBLISH = 'nx-release-publish';
 const PROJECT_MANIFESTS = ['project.json', 'package.json'] as const;
 const SPREAD_OPTION_KEYS = new Set(['commands', 'directories', 'folders', 'patterns', 'cacheCommands', 'cacheFolders', 'cachePatterns']);
 const PLATFORM_INPUT = { runtime: 'node -p process.platform+process.arch' } as const;
@@ -260,6 +267,8 @@ const spreadTarget = (target: TargetConfiguration): TargetConfiguration => {
         ...(options !== undefined && { options }),
     };
 };
+
+const describe = ({ description, help }: Described): NonNullable<TargetConfiguration['metadata']> => ({ ...(description !== undefined && { description }), ...(help !== undefined && { help: { command: help, example: { options: { dryRun: true } } } }) });
 
 const emitWarnings = (warnings: readonly string[]) => {
     warnings.forEach((warning) => emitPluginWorkerLog('warn', warning));
@@ -425,6 +434,8 @@ const createPlugin = <Options, Encoded>(
                             },
                         }),
                         install: ({ dependsOn, metadata }) => ({ verb: 'install', target: { executor: `${pluginName}:install`, dependsOn: [...dependsOn], inputs: [{ dependentTasksOutputFiles: '**/*' }], parallelism: false, metadata } }),
+                        publish: (row) => ({ ...Struct.pick(row, ['technology']), name: RELEASE_PUBLISH, target: { executor: `${paths.library.name}:release-publish`, dependsOn: [...row.dependsOn], inputs: row.files.map((glob) => ({ dependentTasksOutputFiles: glob })), options: row.options, metadata: describe(row) } }),
+                        upgrade: (tool, row) => ({ ...Struct.pick(row, ['technology']), verb: 'upgrade', tool, target: { executor: `${paths.library.name}:upgrade`, inputs: [...row.inputs], options: row.options, metadata: describe(row) } }),
                     };
                     const node = yield* settle(spec.nodes(missed, pluginContext));
                     const [readings, errors] = yield* Effect.partition(
@@ -581,7 +592,7 @@ const createPlugin = <Options, Encoded>(
                                 const moduleInputs = (modules.get(quoted.executor) ?? []).map((at) => posix.join('{workspaceRoot}', at));
                                 const baseInputs = quoted.inputs === undefined || (quoted.executor ?? quoted.command) === undefined || quoted.inputs.some(Predicate.hasProperty('externalDependencies')) ? quoted.inputs : [...quoted.inputs, { externalDependencies: [] }];
                                 const inputs = baseInputs !== undefined || moduleInputs.length > 0 ? [...(baseInputs ?? ['default', '^default']), ...moduleInputs] : undefined;
-                                const configured = hasRelease && name === 'nx-release-publish' ? { ...quoted, configurations: { release: {}, ...quoted.configurations } } : quoted;
+                                const configured = hasRelease && name === RELEASE_PUBLISH ? { ...quoted, configurations: { release: {}, ...quoted.configurations } } : quoted;
                                 return {
                                     ...configured,
                                     ...(inputs !== undefined && { inputs }),
