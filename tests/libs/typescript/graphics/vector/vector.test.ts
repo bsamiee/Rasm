@@ -167,12 +167,13 @@ describe('@rasm/vector', () => {
         'computes acyclic medial axis thickness and maintains spatial index invariants across empty and serialized trees',
         Effect.fnUntraced(function* () {
             const bar = Region.of(Path.fromShape({ _tag: 'Rect', x: 0, y: 0, width: 40, height: 10 }));
-            const axis = MedialAxis.of(bar);
-            assert.closeTo(axis.maxRadius, 5, 0.05, '40x10 rectangle maximal inscribed disk radius');
+            const axis = yield* Effect.fromResult(MedialAxis.of(bar));
+            const radius = yield* Effect.fromOption(axis.radius);
+            assert.closeTo(radius.max, 5, 0.05, '40x10 rectangle maximal inscribed disk radius');
             assert.isTrue(axis.branches.length > 0, 'medial axis produces branches');
             const encoded = yield* Schema.encodeEffect(MedialAxisJson)(axis);
             const decoded = yield* Schema.decodeEffect(MedialAxisJson)(encoded);
-            assert.closeTo(decoded.maxRadius, axis.maxRadius, 1e-9, 'medial axis JSON round-trip maxRadius');
+            assert.strictEqual((yield* Effect.fromOption(decoded.radius)).max, radius.max, 'medial axis JSON round-trip maximum radius');
 
             const emptyIndex = SpatialIndex.of([]);
             assert.strictEqual(emptyIndex.size, 0);

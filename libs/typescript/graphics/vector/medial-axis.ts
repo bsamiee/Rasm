@@ -1,38 +1,76 @@
-import { Array, Number, Schema, Struct } from 'effect';
-import { maxAbsCoordinate } from 'flo-bezier3';
-import { type Circle, findMats, getAllVertices, getBranches, getMatCurveToNext, type MatOptions } from 'flo-mat';
+import { Array, Number, Option, Result, Schema, Struct } from 'effect';
+import { type CpNode, findMats, getAllVertices, getBranches, getMatCurveToNext, type MatOptions } from 'flo-mat';
+import { VectorError } from '#/errors';
 import { Path } from '#/path';
 import { Point } from '#/point';
-import type { Region } from '#/region';
+import { Region } from '#/region';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Disk extends Schema.Opaque<Disk>()(Schema.Struct({ center: Point, radius: Schema.Finite })) {
-    static readonly of = ({ center, radius }: Circle): Disk => ({ center: Point.fromTuple(center), radius: Number.Number.isFinite(radius) ? radius : 0 });
-}
+class Disk extends Schema.Opaque<Disk>()(Schema.Struct({ center: Point, radius: Schema.Finite })) {}
+
+class Radius extends Schema.Opaque<Radius>()(Schema.Struct({ min: Schema.Finite, max: Schema.Finite, mean: Schema.Finite })) {}
+
+const Options = Schema.Struct({
+    maxCurviness: Schema.optionalKey(Schema.Finite),
+    maxLength: Schema.optionalKey(Schema.Finite),
+    applySat: Schema.optionalKey(Schema.Boolean),
+    satScale: Schema.optionalKey(Schema.Finite),
+    simplify: Schema.optionalKey(Schema.Boolean),
+    simplifyTolerance: Schema.optionalKey(Schema.Finite),
+    minBezLength: Schema.optionalKey(Schema.Finite),
+    angleIncrement: Schema.optionalKey(Schema.Finite),
+} satisfies Record<keyof MatOptions, Schema.Top>);
 
 class MedialAxis extends Schema.Class<MedialAxis, { readonly brand: unique symbol }>('MedialAxis')({
+    region: Region,
+    options: Options,
     skeleton: Path,
     branches: Schema.Array(Schema.Struct({ path: Path, disks: Schema.Array(Disk) })),
     disks: Schema.Array(Disk),
-    minRadius: Schema.Finite,
-    maxRadius: Schema.Finite,
-    meanRadius: Schema.Finite,
+    radius: Schema.Option(Radius),
 }) {
-    static readonly of = (region: Region, options?: MatOptions): MedialAxis => {
-        const loops = region.path.toBeziers().filter(Array.isArrayNonEmpty);
-        const mats = loops.flat().some((curve) => maxAbsCoordinate(curve) > 0) ? findMats(loops, options) : [];
-        const disks = new Set(mats.flatMap((mat) => getAllVertices(mat.cpNode)).map((vertex) => vertex.pointOnShape.circle)).values().map(Disk.of).toArray();
-        const branches = mats.flatMap((mat) => getBranches(mat.cpNode)).map((nodes) => ({ path: Path.fromBeziers([nodes.flatMap(getMatCurveToNext)], false), disks: [...nodes, ...Array.fromNullishOr(nodes.at(-1)?.next)].map((node) => Disk.of(node.pointOnShape.circle)) }));
-        const radii = disks.map(Struct.get('radius'));
-        return MedialAxis.make({
-            skeleton: Path.concat(...branches.map(Struct.get('path'))),
-            branches,
-            disks,
-            ...Array.match(radii, { onEmpty: () => ({ minRadius: 0, maxRadius: 0, meanRadius: 0 }), onNonEmpty: (values) => ({ minRadius: Array.min(values, Number.Order), maxRadius: Array.max(values, Number.Order), meanRadius: Math.sumPrecise(values) / values.length }) }),
-        });
-    };
+    // --- [SCHEMAS]
+
+    static readonly Disk = Disk;
+    static readonly Radius = Radius;
+
+    // --- [CONSTRUCTORS]
+
+    static readonly of = (region: Region, options: MatOptions = {}): Result.Result<MedialAxis, VectorError> =>
+        Result.gen(function* () {
+            const decoded = yield* Schema.decodeResult(Options)(options);
+            const mats = findMats(region.combine(region, 'union').path.toBeziers(), decoded);
+            const disks = yield* Result.all(mats.flatMap((mat) => getAllVertices(mat.cpNode)).map(disk));
+            const branches = yield* Result.all(
+                mats
+                    .flatMap((mat) => getBranches(mat.cpNode))
+                    .filter(Array.isArrayNonEmpty)
+                    .map((nodes) => Result.map(Result.all([...nodes, Array.lastNonEmpty(nodes).next].map(disk)), (along) => ({ path: Path.fromBeziers([nodes.flatMap(getMatCurveToNext)], false), disks: along }))),
+            );
+            return MedialAxis.make({
+                region,
+                options: decoded,
+                skeleton: Path.concat(...branches.map(Struct.get('path'))),
+                branches,
+                disks,
+                radius: Array.match(disks.map(Struct.get('radius')), {
+                    onEmpty: Option.none,
+                    onNonEmpty: (radii) => Option.some({ min: Array.min(radii, Number.Order), max: Array.max(radii, Number.Order), mean: Number.sumAll(radii) / radii.length }),
+                }),
+            });
+        }).pipe(Result.mapError(VectorError.of('Refused', 'medial axis')));
+
+    // --- [OPERATIONS]
+
+    scaled(scale: number): Result.Result<MedialAxis, VectorError> {
+        return MedialAxis.of(this.region, { ...this.options, applySat: true, satScale: scale });
+    }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const disk = ({ pointOnShape: { circle } }: CpNode) => Schema.decodeResult(Disk)({ center: Point.fromTuple(circle.center), radius: circle.radius });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
