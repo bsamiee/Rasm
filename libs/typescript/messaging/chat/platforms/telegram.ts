@@ -2,40 +2,17 @@ import { TelegramBotApi, TelegramChat } from '@effect/chat-telegram';
 import { Array, Config, Effect, Layer, Option, Schema } from 'effect';
 import { type ChatError, ChatThread } from 'effect/chat';
 import { Headers, type HttpClient } from 'effect/http';
-import type { ChatRuntimeError } from '#/error';
+import type { ChatRuntimeError } from '#/errors';
 import { ChatHttp } from '#/http';
 import { BackingStore } from '#/store';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const SUBJECT = 'telegram';
-const isChatMigrated = Schema.is(TelegramBotApi.TelegramChatMigrated);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 class PersistedMigration extends Schema.Opaque<PersistedMigration>()(Schema.Struct({ thread: ChatThread.ChatThread })) {}
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-const MigrationStore = {
-    make: Effect.fnUntraced(function* <RM = never>({ storeId, onMigrated }: { readonly storeId: string; readonly onMigrated?: ((from: ChatThread.ChatThread, to: ChatThread.ChatThread) => Effect.Effect<void, never, RM>) | undefined }) {
-        const store = yield* BackingStore.open(storeId, PersistedMigration);
-        const resolve = (thread: ChatThread.ChatThread) =>
-            Effect.map(
-                store.get(ChatThread.toString(thread)),
-                Option.match({
-                    onNone: () => thread,
-                    onSome: ({ thread: target }) => target,
-                }),
-            );
-        const record = (from: ChatThread.ChatThread, to: ChatThread.ChatThread) => store.set(ChatThread.toString(from), { thread: to }).pipe(Effect.andThen(onMigrated === undefined ? Effect.void : onMigrated(from, to)));
-        const withRemap = Effect.fnUntraced(function* <A, RE>(thread: ChatThread.ChatThread, run: (resolved: ChatThread.ChatThread) => Effect.Effect<A, ChatError.ChatError, RE>): Effect.fn.Return<A, ChatError.ChatError | ChatRuntimeError, RE | RM> {
-            const target = yield* resolve(thread);
-            return yield* run(target).pipe(Effect.catch((error) => (error.reason._tag === 'NotFound' && error.reason.detail === 'chat_migrated' && isChatMigrated(error.reason.cause) ? record(target, error.reason.cause.thread).pipe(Effect.andThen(run(error.reason.cause.thread))) : error)));
-        });
-        return { resolve, record, withRemap };
-    }),
-};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -54,20 +31,31 @@ const loadConfig = (prefix = 'TELEGRAM') =>
         apiUrl: Config.option(Config.String(`${prefix}_API_URL`)),
     });
 
-const syncBot = Effect.fn('Telegram.syncBot')(function* (options: { readonly webhook: Parameters<typeof TelegramChat.setWebhook>[0]; readonly commands?: ({ readonly group: Parameters<typeof TelegramChat.setCommands>[0] } & NonNullable<Parameters<typeof TelegramChat.setCommands>[1]>) | undefined }) {
-    yield* TelegramChat.setWebhook(options.webhook);
-    yield* Option.fromUndefinedOr(options.commands).pipe(
-        Option.match({
-            onNone: () => Effect.void,
-            onSome: ({ group, ...commandOptions }) => TelegramChat.setCommands(group, commandOptions),
-        }),
-    );
-});
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Telegram = {
-    MigrationStore,
+    MigrationStore: {
+        make: Effect.fnUntraced(function* <RM = never>({ storeId, onMigrated }: { readonly storeId: string; readonly onMigrated?: ((from: ChatThread.ChatThread, to: ChatThread.ChatThread) => Effect.Effect<void, never, RM>) | undefined }) {
+            const store = yield* BackingStore.open(storeId, PersistedMigration);
+            const resolve = (thread: ChatThread.ChatThread) => store.get(ChatThread.toString(thread)).pipe(Effect.map(Option.match({ onNone: () => thread, onSome: (migration) => migration.thread })));
+            const record = (from: ChatThread.ChatThread, to: ChatThread.ChatThread) =>
+                store.set(ChatThread.toString(from), { thread: to }).pipe(
+                    Effect.andThen(
+                        Option.fromUndefinedOr(onMigrated).pipe(
+                            Option.map((notify) => notify(from, to)),
+                            Effect.transposeOption,
+                        ),
+                    ),
+                );
+            const withRemap = Effect.fnUntraced(function* <A, RE>(thread: ChatThread.ChatThread, run: (resolved: ChatThread.ChatThread) => Effect.Effect<A, ChatError.ChatError, RE>): Effect.fn.Return<A, ChatError.ChatError | ChatRuntimeError, RE | RM> {
+                const target = yield* resolve(thread);
+                return yield* run(target).pipe(
+                    Effect.catch((error) => (error.reason._tag === 'NotFound' && error.reason.detail === 'chat_migrated' && Schema.is(TelegramBotApi.TelegramChatMigrated)(error.reason.cause) ? record(target, error.reason.cause.thread).pipe(Effect.andThen(run(error.reason.cause.thread))) : error)),
+                );
+            });
+            return { resolve, record, withRemap };
+        }),
+    },
     guardHttpClient: (client: HttpClient.HttpClient) => ChatHttp.noRedirect(client, SUBJECT),
     layerNoRedirectHttpClient,
     layerRedactedSecretHeader,
@@ -79,7 +67,13 @@ const Telegram = {
             Layer.provide(layerNoRedirectHttpClient),
         ),
     layerWebhookSafe: (options: Parameters<typeof TelegramChat.layerWebhook>[0]) => Layer.merge(TelegramChat.layerWebhook(options), layerRedactedSecretHeader),
-    syncBot,
+    syncBot: Effect.fn('Telegram.syncBot')(function* (options: { readonly webhook: Parameters<typeof TelegramChat.setWebhook>[0]; readonly commands?: ({ readonly group: Parameters<typeof TelegramChat.setCommands>[0] } & NonNullable<Parameters<typeof TelegramChat.setCommands>[1]>) | undefined }) {
+        yield* TelegramChat.setWebhook(options.webhook);
+        yield* Option.fromUndefinedOr(options.commands).pipe(
+            Option.map(({ group, ...commandOptions }) => TelegramChat.setCommands(group, commandOptions)),
+            Effect.transposeOption,
+        );
+    }),
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

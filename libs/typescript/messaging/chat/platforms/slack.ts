@@ -4,28 +4,9 @@ import { Chat, type ChatAdapter, type ChatError } from 'effect/chat';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isAttachFailed = Schema.is(SlackChat.SlackAttachFailed);
 const isUncertainError = (error: ChatError.ChatError) => error.retry === 'uncertain';
 
-const extractAttachFailure = (error: ChatError.ChatError): Option.Option<SlackChat.SlackAttachFailed> => Option.liftPredicate(error.reason.cause, isAttachFailed);
-
-const postIdempotent = Effect.fn('Slack.postIdempotent')(function* (
-    thread: Parameters<ChatAdapter.Ops['post']>[0],
-    content: Parameters<ChatAdapter.Ops['post']>[1],
-    options: { readonly metadata: SlackChat.SlackMetadata; readonly after?: string | undefined; readonly postOptions?: Omit<SlackChat.SlackPostOptions, 'metadata'> | undefined },
-) {
-    const [chat, slack] = yield* Effect.all([Chat.Chat, SlackChat.SlackChat]);
-    return yield* chat.post(thread, content).pipe(
-        SlackChat.withPostOptions({ ...options.postOptions, metadata: options.metadata }),
-        Effect.map((posted) => ({ posted, recovered: false })),
-        Effect.catchIf(isUncertainError, (error) =>
-            slack.findPosts(thread, options.metadata, options.after === undefined ? undefined : { after: options.after }).pipe(
-                Effect.orElseSucceed(Array.empty),
-                Effect.flatMap(([first]) => (first === undefined ? error : Effect.succeed({ posted: { id: first.id, thread: first.thread, timestamp: first.timestamp }, recovered: true }))),
-            ),
-        ),
-    );
-});
+const extractAttachFailure = (error: ChatError.ChatError): Option.Option<SlackChat.SlackAttachFailed> => Option.liftPredicate(error.reason.cause, Schema.is(SlackChat.SlackAttachFailed));
 
 const cleanupAttachFailure = Effect.fn('Slack.cleanupAttachFailure')(function* (failure: SlackChat.SlackAttachFailed) {
     const [chat, api] = yield* Effect.all([Chat.Chat, SlackWebApi.SlackWebApi]);
@@ -42,30 +23,6 @@ const cleanupAttachFailure = Effect.fn('Slack.cleanupAttachFailure')(function* (
     return { thread: failure.thread, messageId: failure.messageId, messageDeleted, deletedFileIds, failedFileIds };
 });
 
-const postWithOrphanCleanup = Effect.fn('Slack.postWithOrphanCleanup')(function* (thread: Parameters<ChatAdapter.Ops['post']>[0], content: Parameters<ChatAdapter.Ops['post']>[1], onCleanup?: (report: Effect.Success<ReturnType<typeof cleanupAttachFailure>>) => Effect.Effect<void>) {
-    const chat = yield* Chat.Chat;
-    return yield* chat.post(thread, content).pipe(
-        Effect.tapError((error) =>
-            error.pipe(
-                extractAttachFailure,
-                Option.match({
-                    onNone: () => Effect.void,
-                    onSome: (failure) => cleanupAttachFailure(failure).pipe(Effect.flatMap((report) => (onCleanup === undefined ? Effect.void : onCleanup(report)))),
-                }),
-            ),
-        ),
-    );
-});
-
-const layerEndpoints = ({
-    eventsPath,
-    interactivityPath,
-    ...shared
-}: Omit<Parameters<typeof SlackChat.layerWebhook>[0], 'path'> & {
-    readonly eventsPath: `/${string}`;
-    readonly interactivityPath: `/${string}`;
-}) => Layer.merge(SlackChat.layerWebhook({ path: eventsPath, ...shared }), SlackChat.layerInteractivity({ path: interactivityPath, ...shared }));
-
 const loadConfig = (prefix = 'SLACK') =>
     Config.all({
         botToken: Config.Redacted(`${prefix}_BOT_TOKEN`),
@@ -78,10 +35,50 @@ const loadConfig = (prefix = 'SLACK') =>
 
 const Slack = {
     extractAttachFailure,
-    postIdempotent,
+    postIdempotent: Effect.fn('Slack.postIdempotent')(function* (
+        thread: Parameters<ChatAdapter.Ops['post']>[0],
+        content: Parameters<ChatAdapter.Ops['post']>[1],
+        options: { readonly metadata: SlackChat.SlackMetadata; readonly after?: string | undefined; readonly postOptions?: Omit<SlackChat.SlackPostOptions, 'metadata'> | undefined },
+    ) {
+        const [chat, slack] = yield* Effect.all([Chat.Chat, SlackChat.SlackChat]);
+        return yield* chat.post(thread, content).pipe(
+            SlackChat.withPostOptions({ ...options.postOptions, metadata: options.metadata }),
+            Effect.map((posted) => ({ posted, recovered: false })),
+            Effect.catchIf(isUncertainError, (error) =>
+                slack.findPosts(thread, options.metadata, options.after === undefined ? undefined : { after: options.after }).pipe(
+                    Effect.orElseSucceed(Array.empty),
+                    Effect.map(Array.head),
+                    Effect.flatMap(Effect.fromOption(() => error)),
+                    Effect.map((first) => ({ posted: { id: first.id, thread: first.thread, timestamp: first.timestamp }, recovered: true })),
+                ),
+            ),
+        );
+    }),
     cleanupAttachFailure,
-    postWithOrphanCleanup,
-    layerEndpoints,
+    postWithOrphanCleanup: Effect.fn('Slack.postWithOrphanCleanup')(function* (thread: Parameters<ChatAdapter.Ops['post']>[0], content: Parameters<ChatAdapter.Ops['post']>[1], onCleanup?: (report: Effect.Success<ReturnType<typeof cleanupAttachFailure>>) => Effect.Effect<void>) {
+        return yield* (yield* Chat.Chat).post(thread, content).pipe(
+            Effect.tapError((error) =>
+                extractAttachFailure(error).pipe(
+                    Option.map(cleanupAttachFailure),
+                    Effect.transposeOption,
+                    Effect.flatMap((report) =>
+                        report.pipe(
+                            Option.zipWith(Option.fromUndefinedOr(onCleanup), (cleaned, notify) => notify(cleaned)),
+                            Effect.transposeOption,
+                        ),
+                    ),
+                ),
+            ),
+        );
+    }),
+    layerEndpoints: ({
+        eventsPath,
+        interactivityPath,
+        ...shared
+    }: Omit<Parameters<typeof SlackChat.layerWebhook>[0], 'path'> & {
+        readonly eventsPath: `/${string}`;
+        readonly interactivityPath: `/${string}`;
+    }) => Layer.merge(SlackChat.layerWebhook({ path: eventsPath, ...shared }), SlackChat.layerInteractivity({ path: interactivityPath, ...shared })),
     loadConfig,
     layerFromConfig: (prefix?: string) =>
         loadConfig(prefix).pipe(

@@ -19,7 +19,7 @@
     },
     "exports": {
         "./bridge": "./bridge.ts",
-        "./error": "./error.ts",
+        "./errors": "./errors.ts",
         "./ingress": "./ingress.ts",
         "./routing": "./routing.ts",
         "./threads": "./threads.ts",
@@ -36,7 +36,7 @@
         },
         "exports": {
             "./bridge": "./dist/bridge.js",
-            "./error": "./dist/error.js",
+            "./errors": "./dist/errors.js",
             "./ingress": "./dist/ingress.js",
             "./routing": "./dist/routing.js",
             "./threads": "./dist/threads.js",

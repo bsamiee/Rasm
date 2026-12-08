@@ -84,7 +84,7 @@ Adapter specifics and operational traps:
 
 | [INDEX] | [SUBPATH]              | [EXPORT]                                                                                   |
 | :-----: | :--------------------- | :----------------------------------------------------------------------------------------- |
-|  [01]   | `./error`              | `ChatRuntimeError` (6 tagged reasons: store, tenant, expiry, redirect, capability)         |
+|  [01]   | `./errors`             | `ChatRuntimeError` (6 tagged reasons: store, tenant, expiry, redirect, capability)         |
 |  [02]   | `./ingress`            | `Ingress` (`BackingPersistence` dedupe, `PersistedQueue` 3s ACK, OTel metrics)             |
 |  [03]   | `./threads`            | `ThreadRunner` (per-thread `Semaphore(1)`, `StopRequested`, deferred command guard)        |
 |  [04]   | `./routing`            | `TenantRouter` (`LayerMap` isolated `Chat.layer` per `(platform, tenantId)`)               |
