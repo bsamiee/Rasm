@@ -104,9 +104,12 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 - ALWAYS map typed failures to owner copy stating what stayed kept and the next step
 - ALWAYS state consequences code cannot enforce (whole PDF public, captions burned in, keep tab open during uploads)
 
-[UPLOADS]: `uploadObject` (`@rasm/object-storage/upload`) owns direct uploads to presigned bucket URLs over Effect `HttpClient` and `effect/encoding` `Xml`, streaming uploaded byte counts:
+[UPLOADS]: `uploadObject` (`@rasm/object-storage/upload`) owns direct uploads to presigned bucket URLs over Effect `HttpClient` and `effect/encoding` `Xml`, streaming `ByteSize` progress beside the multipart upload id:
 - Preprocessing measures each file and renders image renditions through `MediaAsset`, decoding an `Asset` before beginning upload
-- Files up to one `ObjectStorage.multipart` part run `PutObject`; larger files run multipart uploads (`HttpClient.retryTransient` retries transient failures, `Abort` on failure)
+- Files up to one `ObjectStorage.multipart` part run `PutObject`, larger ones multipart uploads that abort on failure unless `abortOnError` is false
+- `HttpClient.retryTransient` retries each request through transient failures and `Retry-After` delays
+- `resume` continues a multipart upload by its id from the parts `ListParts` returns, uploading the parts it lacks
+- Upload items hold the picked `File` and one `UploadStatus` case (`Queued`, `Reading`, `Uploading`, `Saving`, `Done`, `Failed`)
 - Preprocessing failures name their remedy: unlocked export for protected PDFs, new export for refused files, or retry for failed loads
 - File destinations stay editable until processing starts; PDF sheets are chosen after upload, and successes insert compositions in queue order
 - Upload recovery lists incomplete uploads and removals, each with a `ConfirmDialog` discard action
