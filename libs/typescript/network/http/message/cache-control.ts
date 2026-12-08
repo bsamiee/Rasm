@@ -29,12 +29,12 @@ class CacheControl extends Schema.Opaque<CacheControl>()(
         ),
         Schema.decodeTo(
             Schema.Struct({
+                public: Flag,
+                private: Qualified,
                 'max-age': Delta,
                 's-maxage': Delta,
                 'stale-while-revalidate': Delta,
                 'stale-if-error': Delta,
-                public: Flag,
-                private: Qualified,
                 'no-cache': Qualified,
                 'no-store': Flag,
                 'no-transform': Flag,
