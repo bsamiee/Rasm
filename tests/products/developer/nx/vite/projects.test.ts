@@ -1,6 +1,7 @@
 import plugin from '@rasm/nx-vite';
 import { clean } from '@rasm/nx/executors/clean';
-import { it, taskGraph } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
@@ -122,7 +123,7 @@ describe('projects the Vite targets join', () => {
             })
             .graph(plugin);
 
-        const { dependencies, continuousDependencies } = taskGraph(graph, ['web'], ['preview']);
+        const { dependencies, continuousDependencies } = Workspace.taskGraph({ graph, projects: ['web'], targets: ['preview'] });
 
         expect([dependencies['web:preview']?.map(({ id }) => id).toSorted(), continuousDependencies['web:preview'], dependencies['web:build']?.map(({ id }) => id).toSorted()]).toStrictEqual([['web:build', 'web:codegen'], [], ['ui:build', 'web:codegen']]);
     });
@@ -136,9 +137,9 @@ describe('projects the Vite targets join', () => {
             })
             .graph(plugin);
         const before = workspace.files('node_modules', 'tmp');
-        await workspace.run(graph, 'web', 'build');
+        await workspace.run({ graph, project: 'web', target: 'build' });
         const built = workspace.files('node_modules', 'tmp').difference(before);
-        await workspace.execute(clean, graph, 'web', 'clean');
+        await workspace.execute(clean, { graph, project: 'web', target: 'clean' });
 
         expect({ built: built.size > 0, left: [...workspace.files('node_modules', 'tmp').symmetricDifference(before)] }).toStrictEqual({ built: true, left: [] });
     });

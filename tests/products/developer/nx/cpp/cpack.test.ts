@@ -1,7 +1,8 @@
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import cpp from '@rasm/nx-cpp';
-import { it, outputs, taskGraph } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { Record } from 'effect';
 import { describe, expect } from 'vitest';
 import { configuredGraph, presets, ran, tree } from '#/fixtures';
@@ -39,7 +40,7 @@ describe('release of a packaged project', () => {
     ])('releases a project whose folder holds CPack configuration and whose project() states VERSION, attaching after it packs, where the package preset $case', async ({ packagePresets }, { workspace }) => {
         const graph = await configuredGraph(workspace.write({ ...packaged, 'CMakePresets.json': presets({ default: {} }, { packagePresets }) }));
 
-        const { tasks } = taskGraph(graph, ['fixture_tool'], ['attach']);
+        const { tasks } = Workspace.taskGraph({ graph, projects: ['fixture_tool'], targets: ['attach'] });
 
         expect([graph.nodes['fixture_tool']?.data.tags, graph.nodes['fixture_tool']?.data.release, Record.keys(tasks).toSorted(), 'pack' in (graph.nodes['fixture_core']?.data.targets ?? {}), graph.nodes['fixture_tool']?.data.targets?.['pack']?.metadata?.description]).toStrictEqual([
             ['release'],
@@ -83,7 +84,7 @@ describe('pack', () => {
 
         const { success } = await ran(workspace, graph, 'fixture_tool', 'pack');
 
-        expect([success, outputs(graph, 'fixture_tool', 'pack')]).toStrictEqual([true, [folder]]);
+        expect([success, Workspace.outputs({ graph, project: 'fixture_tool', target: 'pack' })]).toStrictEqual([true, [folder]]);
         expect(readdirSync(join(workspace.root, folder))).toContainEqual(expect.stringMatching(/^fixture_tool-0\.1\.0-.+\.tar\.gz$/u));
     });
 });

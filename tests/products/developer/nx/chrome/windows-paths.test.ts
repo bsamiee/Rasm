@@ -1,5 +1,6 @@
 import chrome from '@rasm/nx-chrome';
-import { it, unportable } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { Formatter, Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
@@ -20,7 +21,7 @@ describe('@rasm/nx-chrome under Windows path separators', () => {
             })
             .graph(chrome, { outputPath: '.artifacts/chrome/{projectName}' });
 
-        expect(unportable(graph)).toStrictEqual([]);
+        expect(Workspace.unportable(graph)).toStrictEqual([]);
         expect(Record.keys(Record.filter(graph.nodes, ({ data }) => Formatter.formatJson(data.targets).includes(workspace.root)))).toStrictEqual([]);
         expect(graph.nodes['mezrab']?.data.root).toBe('products/apps/chrome/mezrab');
     });

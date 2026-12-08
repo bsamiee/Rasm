@@ -112,7 +112,7 @@ describe('executor inputs', () => {
             .install(...['runner', 'shared', 'deep'].map((tool) => pathToFileURL(join(workspace.root, 'tools', tool, 'package.json')).href))
             .graph(executing('@fixture/runner:run'));
 
-        const { files } = await workspace.planned(graph, 'app', target, true);
+        const { files } = await workspace.planned({ graph, project: 'app', target }, true);
 
         expect(files.filter((file) => file.startsWith('tools/')).toSorted()).toStrictEqual(['tools/deep/index.ts', 'tools/runner/executors/run/executor.ts', 'tools/runner/executors/run/schema.json', 'tools/runner/executors/run/script.py', 'tools/runner/late.ts', 'tools/shared/index.ts']);
     });
@@ -123,7 +123,7 @@ describe('executor inputs', () => {
             .install(pathToFileURL(join(workspace.root, 'tools/runner/package.json')).href)
             .graph(executing('@fixture/runner:run'));
 
-        const { files } = await workspace.planned(graph, 'app', 'check--shell', true);
+        const { files } = await workspace.planned({ graph, project: 'app', target: 'check--shell' }, true);
 
         expect(files.filter((file) => file.startsWith('tools/'))).toStrictEqual([]);
     });
@@ -314,9 +314,9 @@ describe('inferred projects', () => {
         const host = await workspace.write(provider).graph(stating(hosted));
         const mixed = await workspace.graph(stating({ ...hosted, [`${verb}--ordinary`]: { command: 'true' } }));
 
-        expect(workspace.context(host, 'app', verb).taskGraph).toBeUndefined();
-        expect(workspace.context(host, 'app', `${verb}--host`).taskGraph?.roots).toStrictEqual([`app:${verb}--host`]);
-        expect(workspace.context(mixed, 'app', verb).taskGraph?.roots).toStrictEqual([`app:${verb}--ordinary`]);
+        expect(workspace.context({ graph: host, project: 'app', target: verb }).taskGraph).toBeUndefined();
+        expect(workspace.context({ graph: host, project: 'app', target: `${verb}--host` }).taskGraph?.roots).toStrictEqual([`app:${verb}--host`]);
+        expect(workspace.context({ graph: mixed, project: 'app', target: verb }).taskGraph?.roots).toStrictEqual([`app:${verb}--ordinary`]);
     });
 
     it('plans ordinary tests, benchmarks and linked inputs across plugin scopes without a standalone task or input', async ({ workspace }) => {
@@ -328,13 +328,13 @@ describe('inferred projects', () => {
         });
 
         const nx = fileURLToPath(import.meta.resolve('nx/bin/nx'));
-        const json = execFileSync(...workspace.spawned(execPath, [nx, 'run-many', '-t', AGGREGATES.join(','), '--projects=app', '--graph=stdout'], { encoding: 'utf-8' }, { NX_ISOLATE_PLUGINS: 'false' }));
+        const json = execFileSync(...workspace.spawned(execPath, [nx, 'run-many', '-t', AGGREGATES.join(','), '--projects=app', '--graph=stdout'], { encoding: 'utf-8', env: { NX_ISOLATE_PLUGINS: 'false' } }));
 
         const { graph, tasks } = parseJson<GraphJson>(json);
 
         expect(Record.keys(tasks?.tasks ?? {}).toSorted()).toStrictEqual(['app:bench', 'app:bench--first', 'app:bench--second', 'app:test', 'app:test--first', 'app:test--second']);
 
-        const inputs = await Promise.all(AGGREGATES.map((verb) => workspace.planned(graph, 'app', verb)));
+        const inputs = await Promise.all(AGGREGATES.map((verb) => workspace.planned({ graph, project: 'app', target: verb })));
 
         expect(inputs.map(({ files }) => files.filter(String.startsWith(`${LINKED_ROOT}/`)).toSorted())).toStrictEqual([
             ['linked/first.txt', 'linked/second.txt'],
@@ -421,7 +421,7 @@ describe('inferred projects', () => {
         });
 
         const nx = fileURLToPath(import.meta.resolve('nx/bin/nx'));
-        const json = execFileSync(...workspace.spawned(execPath, [nx, 'show', 'project', 'app', '--json'], { encoding: 'utf-8' }, { NX_ISOLATE_PLUGINS: 'false' }));
+        const json = execFileSync(...workspace.spawned(execPath, [nx, 'show', 'project', 'app', '--json'], { encoding: 'utf-8', env: { NX_ISOLATE_PLUGINS: 'false' } }));
         const project = parseJson<{ readonly targets?: Readonly<Record<string, TargetConfiguration>> }>(json);
 
         expect(project.targets?.['clean']).toMatchObject({

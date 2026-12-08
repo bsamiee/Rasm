@@ -1,5 +1,6 @@
 import plugin from '@rasm/nx-workspace';
-import { it, unportable } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
@@ -25,6 +26,6 @@ describe('@rasm/nx-workspace under Windows path separators', () => {
     it('states every root, input, and output of the root project as a workspace-relative posix path', async ({ workspace }) => {
         const graph = await workspace.write(files).graph(plugin);
 
-        expect([unportable(graph), Record.keys(graph.nodes)]).toStrictEqual([[], ['repo']]);
+        expect([Workspace.unportable(graph), Record.keys(graph.nodes)]).toStrictEqual([[], ['repo']]);
     });
 });

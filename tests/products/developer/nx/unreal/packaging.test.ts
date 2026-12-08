@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import { ZipFile } from 'node:zlib';
 import plugin from '@rasm/nx-unreal';
 import { unreal } from '@rasm/nx-unreal/executors/unreal';
-import { it, prependPath, type Workspace } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
@@ -47,13 +48,13 @@ describe('@rasm/nx-unreal build, check, pack, and install', () => {
             })
             .graph(plugin);
 
-        expect([...workspace.cached(graph, 'Game', 'build')].toSorted()).toStrictEqual(['games/Game/Binaries/Mac/Game.dylib', 'games/Shared/Lights/Binaries/Mac/Lights.dylib']);
+        expect([...workspace.cached({ graph, project: 'Game', target: 'build' })].toSorted()).toStrictEqual(['games/Game/Binaries/Mac/Game.dylib', 'games/Shared/Lights/Binaries/Mac/Lights.dylib']);
     });
 
     it('builds nx.packages via cmake CLI without nested nx, runs Fab checks, packs a per-engine zip with EngineVersion rewritten, and installs to external hosts', async ({ workspace }) => {
         const log = join(workspace.root, 'commands.log');
         vi.stubEnv('FIXTURE_LOG', log);
-        prependPath(join(workspace.root, '.bin'), {
+        Workspace.prependPath(join(workspace.root, '.bin'), {
             cmake: [String.raw`printf "cmake %s\n" "$*" >> "$FIXTURE_LOG"`, 'case "$1" in', '  --install) shift; shift; shift; mkdir -p "$1/lib" && printf "lib" > "$1/lib/native.a" ;;', 'esac'].join('\n'),
         });
         workspace.write({
@@ -76,10 +77,10 @@ describe('@rasm/nx-unreal build, check, pack, and install', () => {
         chmodSync(join(workspace.root, 'Engine/Engine/Build/BatchFiles/RunUAT.sh'), 0o755);
         const graph = await workspace.graph(plugin, { outputPath: '.artifacts/unreal/{projectName}' });
 
-        await workspace.execute(unreal, graph, 'Marker', 'build');
-        await workspace.execute(unreal, graph, 'Marker', 'check');
-        await workspace.execute(unreal, graph, 'Marker', 'pack');
-        await workspace.execute(unreal, graph, 'Marker', 'install');
+        await workspace.execute(unreal, { graph, project: 'Marker', target: 'build' });
+        await workspace.execute(unreal, { graph, project: 'Marker', target: 'check' });
+        await workspace.execute(unreal, { graph, project: 'Marker', target: 'pack' });
+        await workspace.execute(unreal, { graph, project: 'Marker', target: 'install' });
 
         const archive = '.artifacts/unreal/Marker/archive/Marker-5.6.zip';
         const commands = readFileSync(log, 'utf-8').trim().split('\n');
@@ -99,7 +100,7 @@ describe('@rasm/nx-unreal build, check, pack, and install', () => {
         });
         const graph = await workspace.graph(plugin, { outputPath: '.artifacts/unreal/{projectName}' });
 
-        await expect(workspace.execute(unreal, graph, 'Bad', 'check')).rejects.toThrow(/^Game\/Plugins\/Bad\/Bad\.uplugin: refused/u);
+        await expect(workspace.execute(unreal, { graph, project: 'Bad', target: 'check' })).rejects.toThrow(/^Game\/Plugins\/Bad\/Bad\.uplugin: refused/u);
     });
 
     it('installs into available enabling hosts when another enabling host engine is absent and excludes generated ThirdParty .gitignore from Fab archives', async ({ workspace }) => {
@@ -116,8 +117,8 @@ describe('@rasm/nx-unreal build, check, pack, and install', () => {
         });
         const graph = await workspace.graph(plugin, { outputPath: '.artifacts/unreal/{projectName}' });
 
-        await workspace.execute(unreal, graph, 'Marker', 'pack');
-        await workspace.execute(unreal, graph, 'Marker', 'install');
+        await workspace.execute(unreal, { graph, project: 'Marker', target: 'pack' });
+        await workspace.execute(unreal, { graph, project: 'Marker', target: 'install' });
 
         expect(listed(workspace, '.artifacts/unreal/Marker/archive/Marker-5.6.zip')).toStrictEqual(['Marker/Marker.uplugin', 'Marker/Source/Marker/Marker.cpp', 'Marker/Source/ThirdParty/Native/Mac/lib/native.a']);
         expect(existsSync(join(workspace.root, 'GamePresent/Plugins/Marker/Source/ThirdParty/Native/Mac/lib/native.a'))).toBe(true);

@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import python from '@rasm/nx-python';
-import { unportable } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { BUILT, it } from '#/fixtures';
@@ -35,6 +35,6 @@ describe('@rasm/nx-python under Windows path separators', () => {
         const graph = await workspace.graph(python, { outputPath: '.artifacts/uv/{projectName}' });
 
         expect(Record.fromEntries(Record.values(graph.nodes).map(({ name, data }) => [name, data.root] as const))).toStrictEqual({ app: 'python/libs/app', cli: 'other/cli', core: 'python/libs/deep/core', middle: 'python/libs/middle', other: 'other', root: 'python', sdk: 'other/sdk' });
-        expect(unportable(graph)).toStrictEqual([]);
+        expect(Workspace.unportable(graph)).toStrictEqual([]);
     });
 });

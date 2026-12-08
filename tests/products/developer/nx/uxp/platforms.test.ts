@@ -2,7 +2,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import uxp from '@rasm/nx-uxp';
 import { installUxp } from '@rasm/nx-uxp/executors/install';
-import { it, taskGraph } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
@@ -73,7 +74,7 @@ describe('@rasm/nx-uxp platforms and installation', () => {
         host.home = '';
         const graph = await workspace.write(FILES).graph(uxp);
 
-        await expect(installUxp({}, workspace.context(graph, 'com.example.panel', 'install'))).rejects.toThrow(/ unsupported linux darwin, win32$/u);
+        await expect(installUxp({}, workspace.context({ graph, project: 'com.example.panel', target: 'install' }))).rejects.toThrow(/ unsupported linux darwin, win32$/u);
     });
 
     it('installs after build without packing into .ccx', async ({ workspace }) => {
@@ -84,7 +85,7 @@ describe('@rasm/nx-uxp platforms and installation', () => {
                 'panel/project.json': '{ "name": "com.example.panel", "targets": { "build": { "executor": "nx:noop", "outputs": ["{workspaceRoot}/.artifacts/vite/panel"] } } }',
             })
             .graph(uxp);
-        const { dependencies } = taskGraph(graph, ['com.example.panel'], ['install']);
+        const { dependencies } = Workspace.taskGraph({ graph, projects: ['com.example.panel'], targets: ['install'] });
 
         expect(dependencies['com.example.panel:install']?.map(({ id }) => id)).toStrictEqual(['com.example.panel:build']);
     });
@@ -107,7 +108,7 @@ describe('@rasm/nx-uxp platforms and installation', () => {
 
         const graph = await workspace.write(MULTI_HOST_FILES).graph(uxp);
 
-        await installUxp({}, workspace.context(graph, 'com.example.suite', 'install'));
+        await installUxp({}, workspace.context({ graph, project: 'com.example.suite', target: 'install' }));
 
         const installedTarget = join(adobe, 'UXP', 'Plugins', 'External', 'com.example.suite_2.0.0');
         const indesignRegistry = join(adobe, 'UXP', 'PluginsInfo', 'v1', 'ID.json');

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildDotnet } from '@rasm/nx-dotnet/executors/build';
-import { replacePath, taskGraph, taskTimes } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { it } from '#/analyzer';
@@ -29,7 +29,9 @@ describe('one MSBuild run per batch', () => {
             })
             .graph({});
 
-        const ran = await Array.fromAsync(buildDotnet(taskGraph(graph, ['lib', 'bad'], ['build']), { 'lib:build': { project: 'lib/lib.csproj', command: DEBUG }, 'bad:build': { project: 'bad/bad.csproj', command: DEBUG } }, {}, workspace.context(graph, 'bad', 'build')));
+        const ran = await Array.fromAsync(
+            buildDotnet(Workspace.taskGraph({ graph, projects: ['lib', 'bad'], targets: ['build'] }), { 'lib:build': { project: 'lib/lib.csproj', command: DEBUG }, 'bad:build': { project: 'bad/bad.csproj', command: DEBUG } }, {}, workspace.context({ graph, project: 'bad', target: 'build' })),
+        );
 
         const terminalOutput: unknown = expect.stringMatching(/Linked\.cs\(1,\d+\): (?:warning|error) CS1030: .*diagnostic from linked compilation/u);
 
@@ -53,7 +55,12 @@ describe('one MSBuild run per batch', () => {
             .graph({});
 
         const ran = await Array.fromAsync(
-            buildDotnet(taskGraph(graph, ['lib', 'app', 'bad'], ['build']), { 'lib:build': { project: 'lib/lib.csproj', command: DEBUG }, 'app:build': { project: 'app/app.csproj', command: DEBUG }, 'bad:build': { project: 'bad/bad.csproj', command: DEBUG } }, {}, workspace.context(graph, 'app', 'build')),
+            buildDotnet(
+                Workspace.taskGraph({ graph, projects: ['lib', 'app', 'bad'], targets: ['build'] }),
+                { 'lib:build': { project: 'lib/lib.csproj', command: DEBUG }, 'app:build': { project: 'app/app.csproj', command: DEBUG }, 'bad:build': { project: 'bad/bad.csproj', command: DEBUG } },
+                {},
+                workspace.context({ graph, project: 'app', target: 'build' }),
+            ),
         );
 
         expect(Record.fromIterableWith(ran, ({ task, result: { success, terminalOutput } }) => [task, { success, errors: terminalOutput.match(/\w+\.cs\(\d+,\d+\): error CS\d+/gu) ?? [] }] as const)).toStrictEqual({
@@ -75,7 +82,9 @@ describe('one MSBuild run per batch', () => {
             })
             .graph({});
 
-        const ran = await Array.fromAsync(buildDotnet(taskGraph(graph, ['lib', 'app'], ['build']), { 'lib:build': { project: 'lib/lib.csproj', command: DEBUG }, 'app:build': { project: 'app/app.csproj', command: DEBUG } }, {}, workspace.context(graph, 'app', 'build')));
+        const ran = await Array.fromAsync(
+            buildDotnet(Workspace.taskGraph({ graph, projects: ['lib', 'app'], targets: ['build'] }), { 'lib:build': { project: 'lib/lib.csproj', command: DEBUG }, 'app:build': { project: 'app/app.csproj', command: DEBUG } }, {}, workspace.context({ graph, project: 'app', target: 'build' })),
+        );
 
         expect(Record.fromIterableWith(ran, ({ task, result: { success, terminalOutput } }) => [task, { success, refused: /error NU1004/u.test(terminalOutput) }] as const)).toStrictEqual({
             'lib:build': { success: false, refused: true },
@@ -86,7 +95,7 @@ describe('one MSBuild run per batch', () => {
     it('fails with the refusal of MSBuild where a forwarded switch ends the run before its binary log', async ({ workspace }) => {
         const graph = await workspace.write({ 'lib/lib.csproj': project([]), ...declared({ lib: [] }) }).graph({});
 
-        await expect(Array.fromAsync(buildDotnet({ project: 'lib/lib.csproj', command: DEBUG, __unparsed__: ['--unknown'] }, workspace.context(graph, 'lib', 'build')))).rejects.toThrow(/error MSB1001: .*\n.*--unknown/su);
+        await expect(Array.fromAsync(buildDotnet({ project: 'lib/lib.csproj', command: DEBUG, __unparsed__: ['--unknown'] }, workspace.context({ graph, project: 'lib', target: 'build' })))).rejects.toThrow(/error MSB1001: .*\n.*--unknown/su);
     });
 
     it('stamps each project with its own span from the binary log of the run, the referenced project ending before its referrer', async ({ workspace }) => {
@@ -94,13 +103,13 @@ describe('one MSBuild run per batch', () => {
         const before = vi.getRealSystemTime();
 
         const ran = Record.fromIterableWith(
-            await Array.fromAsync(buildDotnet(taskGraph(graph, ['lib', 'app'], ['build']), { 'lib:build': { project: 'lib/lib.csproj', command: DEBUG }, 'app:build': { project: 'app/app.csproj', command: DEBUG } }, {}, workspace.context(graph, 'app', 'build'))),
+            await Array.fromAsync(buildDotnet(Workspace.taskGraph({ graph, projects: ['lib', 'app'], targets: ['build'] }), { 'lib:build': { project: 'lib/lib.csproj', command: DEBUG }, 'app:build': { project: 'app/app.csproj', command: DEBUG } }, {}, workspace.context({ graph, project: 'app', target: 'build' }))),
             ({ task, result }) => [task, result] as const,
         );
 
         const after = vi.getRealSystemTime();
 
-        expect(ran).toStrictEqual({ 'lib:build': taskTimes(before, after), 'app:build': taskTimes(before, after) });
+        expect(ran).toStrictEqual({ 'lib:build': Workspace.taskTimes(before, after), 'app:build': Workspace.taskTimes(before, after) });
         expect((ran['app:build']?.endTime ?? 0) - (ran['lib:build']?.endTime ?? 0)).toBeGreaterThan(0);
     });
 });
@@ -112,11 +121,11 @@ describe('batch order', () => {
     ])('runs a batch only after the batches holding the tasks it depends on, in as many runs as the order needs ($label input)', async ({ order }, { workspace, scratch }) => {
         const folder = scratch('dotnet-batches-');
         const graph = await workspace.write(declared({ a: ['b'], b: ['c'], c: [], d: [] })).graph({});
-        replacePath(folder, { dotnet: `[ "$2" = results ] && exec /usr/bin/printf '{"projects":{},"batchErrors":""}'\necho $(/usr/bin/sed 's#.*/##' "\${2%/*}/projects") >> ${folder}/runs.log` });
+        Workspace.replacePath(folder, { dotnet: `[ "$2" = results ] && exec /usr/bin/printf '{"projects":{},"batchErrors":""}'\necho $(/usr/bin/sed 's#.*/##' "\${2%/*}/projects") >> ${folder}/runs.log` });
 
         await Array.fromAsync(
             buildDotnet(
-                taskGraph(graph, order, ['build']),
+                Workspace.taskGraph({ graph, projects: order, targets: ['build'] }),
                 {
                     'a:build': { project: 'a/a.csproj', command: DEBUG },
                     'b:build': { project: 'b/b.csproj', command: ['build', '--configuration', 'Release'] },
@@ -124,7 +133,7 @@ describe('batch order', () => {
                     'd:build': { project: 'd/d.csproj', command: DEBUG },
                 },
                 {},
-                workspace.context(graph, 'a', 'build'),
+                workspace.context({ graph, project: 'a', target: 'build' }),
             ),
         );
 

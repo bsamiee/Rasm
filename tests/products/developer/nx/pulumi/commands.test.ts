@@ -29,7 +29,7 @@ describe('program runs', () => {
     ])('$case runs the program of packages/$program in packages/$cwd with $argv', async ({ files, project, target, program, cwd, argv }, { workspace }) => {
         const graph = await workspace.write({ ...WORKSPACES, ...files }).graph(pulumi);
 
-        const { success } = await workspace.run(graph, project, target);
+        const { success } = await workspace.run({ graph, project, target });
 
         expect(success).toBe(true);
         expect(JSON.parse(readFileSync(join(workspace.root, 'packages', program, 'ran.json'), 'utf-8'))).toStrictEqual({ cwd: join(workspace.root, 'packages', cwd), argv });

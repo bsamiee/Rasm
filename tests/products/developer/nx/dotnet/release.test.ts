@@ -5,7 +5,7 @@ import type { ProjectGraph } from '@nx/devkit';
 import { FsTree, flushChanges } from '@nx/devkit/internal';
 import plugin from '@rasm/nx-dotnet';
 import DotnetVersionActions from '@rasm/nx-dotnet/version-actions';
-import { replacePath, versionActions, type Workspace } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { describe, expect } from 'vitest';
 import { it } from '#/analyzer';
 
@@ -26,7 +26,7 @@ const FILES = {
 
 const released = async (root: string, graph: ProjectGraph) => {
     const tree = new FsTree(root, false);
-    return { actions: await versionActions(DotnetVersionActions, tree, graph, 'Lib'), tree };
+    return { actions: await Workspace.versionActions(DotnetVersionActions, { tree, graph, project: 'Lib' }), tree };
 };
 
 const evaluated = (workspace: Workspace) => execFileSync(...workspace.spawned('dotnet', ['msbuild', 'libs/Lib/Lib.csproj', '-getProperty:Version'], { encoding: 'utf-8' })).trim();
@@ -105,8 +105,8 @@ describe('release of a packable project stating its Version', () => {
 describe('readCurrentVersionFromRegistry', () => {
     it('reads the highest version any NuGet source lists, prereleases included', async ({ workspace, scratch }) => {
         const tree = new FsTree(workspace.root, false);
-        const actions = await versionActions(DotnetVersionActions, tree, { nodes: { Lib: { name: 'Lib', type: 'lib', data: { root: 'libs/Lib' } } }, dependencies: {} }, 'Lib');
-        replacePath(scratch('dotnet-search-'), {
+        const actions = await Workspace.versionActions(DotnetVersionActions, { tree, graph: { nodes: { Lib: { name: 'Lib', type: 'lib', data: { root: 'libs/Lib' } } }, dependencies: {} }, project: 'Lib' });
+        Workspace.replacePath(scratch('dotnet-search-'), {
             dotnet: `case " $* " in *" --prerelease "*) feed='{ "id": "Lib", "version": "1.10.0-alpha.10" }, { "id": "Lib", "version": "1.10.0-alpha.2" }' ;; esac\necho '{ "version": 2, "problems": [], "searchResult": [{ "sourceName": "feed", "packages": ['"$feed"'] }, { "sourceName": "nuget.org", "packages": [{ "id": "Lib", "version": "1.2.0" }, { "id": "Lib", "version": "1.9.0" }] }] }'`,
         });
 

@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import { ZipFile } from 'node:zlib';
 import plugin from '@rasm/nx-claude-code';
 import { packageArchive } from '@rasm/nx/executors/package';
-import { it, type Workspace } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
+import type { Workspace } from '@rasm/testing/workspace';
 import { describe, expect } from 'vitest';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -33,13 +34,13 @@ describe('@rasm/nx-claude-code packaging', () => {
             })
             .graph(plugin, { outputPath: '.artifacts/claude-code/{projectName}' });
 
-        await workspace.execute(packageArchive, graph, '@rasm/delegate', 'pack');
+        await workspace.execute(packageArchive, { graph, project: '@rasm/delegate', target: 'pack' });
 
         const files = readdirSync(join(workspace.root, '.artifacts/claude-code/@rasm/delegate'));
 
         expect(files).toStrictEqual(['delegate.zip']);
         expect(listed(workspace, '.artifacts/claude-code/@rasm/delegate/delegate.zip')).toStrictEqual(['.claude-plugin/plugin.json', 'hooks/hooks.json', 'hooks/register.js']);
-        expect([...workspace.cached(graph, '@rasm/delegate', 'pack')]).toStrictEqual(['.artifacts/claude-code/@rasm/delegate/delegate.zip']);
+        expect([...workspace.cached({ graph, project: '@rasm/delegate', target: 'pack' })]).toStrictEqual(['.artifacts/claude-code/@rasm/delegate/delegate.zip']);
     });
 
     it('packs source files directly when no build target writes outputs', async ({ workspace }) => {
@@ -51,7 +52,7 @@ describe('@rasm/nx-claude-code packaging', () => {
             })
             .graph(plugin, { outputPath: '.artifacts/claude-code/{projectName}' });
 
-        await workspace.execute(packageArchive, graph, 'solo', 'pack');
+        await workspace.execute(packageArchive, { graph, project: 'solo', target: 'pack' });
 
         const archives = globSync('.artifacts/claude-code/solo/*.zip', { cwd: workspace.root });
 
@@ -67,11 +68,11 @@ describe('@rasm/nx-claude-code packaging', () => {
             })
             .graph(plugin);
 
-        await workspace.execute(packageArchive, graph, 'solo', 'pack');
+        await workspace.execute(packageArchive, { graph, project: 'solo', target: 'pack' });
 
         expect({
             outputs: graph.nodes['solo']?.data.targets?.['pack']?.outputs,
-            cached: [...workspace.cached(graph, 'solo', 'pack')],
+            cached: [...workspace.cached({ graph, project: 'solo', target: 'pack' })],
             entries: listed(workspace, 'plugins/claude/solo/solo.zip'),
         }).toStrictEqual({
             outputs: ['{workspaceRoot}/plugins/claude/solo/solo.zip'],

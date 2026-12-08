@@ -2,7 +2,8 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { dirname, join, relative } from 'node:path';
 import rust from '@rasm/nx-rust';
 import { refused } from '@rasm/testing/errors';
-import { it, outputs, replacePath } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { Effect, Predicate, Record, Schema, Struct } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { shared, toolchain } from '#/fixtures';
@@ -45,7 +46,7 @@ describe('inferred projects', () => {
     it('reads a nested Cargo workspace under the configuration layers of its own folder, as its tasks load them', async ({ workspace }) => {
         const graph = await workspace.write({ 'ws/.cargo/config.toml': '[build]\ntarget-dir = "out"\n', 'ws/Cargo.toml': '[package]\nname = "nested"\nversion = "0.1.0"\nedition = "2024"\n', 'ws/src/main.rs': 'fn main() {}\n' }).graph(rust);
 
-        expect(outputs(graph, 'nested', 'build')).toStrictEqual(['ws/out/debug/nested']);
+        expect(Workspace.outputs({ graph, project: 'nested', target: 'build' })).toStrictEqual(['ws/out/debug/nested']);
     });
 
     it('replaces a cached dependency when only the workspace manifest remaps its inherited alias', async ({ workspace }) => {
@@ -123,9 +124,9 @@ describe('task hashes', () => {
         { case: 'the source of a crate it depends on', edited: { 'crates/core-kit/src/lib.rs': 'pub fn one() -> u32 {\n    2 - 1\n}\n' }, changes: true },
         { case: 'a note in its folder rustc never reads', edited: { 'crates/cli/notes/plan.md': '# plan, revised\n' }, changes: false },
     ])('changes the build hash of a crate ($changes) after an edit to $case', async ({ edited, changes }, { workspace }) => {
-        const before = await workspace.hashed(await workspace.write(crates).graph(rust), 'cli', 'build');
+        const before = await workspace.hashed({ graph: await workspace.write(crates).graph(rust), project: 'cli', target: 'build' });
 
-        const after = await workspace.hashed(await workspace.write(edited).graph(rust), 'cli', 'build');
+        const after = await workspace.hashed({ graph: await workspace.write(edited).graph(rust), project: 'cli', target: 'build' });
 
         expect(before === after).toBe(!changes);
     });
@@ -141,11 +142,11 @@ describe('task hashes', () => {
         const compiles = () => spawnSync(...workspace.spawned('cargo', ['check', '--package', 'a', '--quiet'])).status === 0;
         workspace.write({ ...shared, ...written });
         const compiled = compiles();
-        const before = await workspace.hashed(await workspace.graph(rust), 'a', 'check');
+        const before = await workspace.hashed({ graph: await workspace.graph(rust), project: 'a', target: 'check' });
         workspace.write({ 'crates/b/Cargo.toml': '[package]\nname = "b"\nversion = "0.1.0"\nedition = "2024"\n\n[dependencies]\ncommon = { path = "../common", version = "0.1.0" }\n' });
         const recompiled = compiles();
 
-        const after = await workspace.hashed(await workspace.graph(rust), 'a', 'check');
+        const after = await workspace.hashed({ graph: await workspace.graph(rust), project: 'a', target: 'check' });
 
         expect([compiled !== recompiled, before !== after]).toStrictEqual([unified, unified]);
     });
@@ -158,10 +159,10 @@ describe('task hashes', () => {
         Record.toEntries(stated).forEach(([name, value]) => {
             vi.stubEnv(name, value);
         });
-        const before = await workspace.hashed(await workspace.write({ ...crates, '.cargo/config.toml': `[env]\nCLIPPY_CONF_DIR = ${row}\n`, '.config/clippy.toml': 'too-many-arguments-threshold = 7\n', 'other/clippy.toml': 'too-many-arguments-threshold = 7\n' }).graph(rust), 'cli', 'check');
-        const unread = await workspace.hashed(await workspace.write({ [skipped]: 'too-many-arguments-threshold = 1\n' }).graph(rust), 'cli', 'check');
+        const before = await workspace.hashed({ graph: await workspace.write({ ...crates, '.cargo/config.toml': `[env]\nCLIPPY_CONF_DIR = ${row}\n`, '.config/clippy.toml': 'too-many-arguments-threshold = 7\n', 'other/clippy.toml': 'too-many-arguments-threshold = 7\n' }).graph(rust), project: 'cli', target: 'check' });
+        const unread = await workspace.hashed({ graph: await workspace.write({ [skipped]: 'too-many-arguments-threshold = 1\n' }).graph(rust), project: 'cli', target: 'check' });
 
-        const edited = await workspace.hashed(await workspace.write({ [read]: 'too-many-arguments-threshold = 1\n' }).graph(rust), 'cli', 'check');
+        const edited = await workspace.hashed({ graph: await workspace.write({ [read]: 'too-many-arguments-threshold = 1\n' }).graph(rust), project: 'cli', target: 'check' });
 
         expect([unread === before, edited === unread]).toStrictEqual([true, false]);
     });
@@ -186,9 +187,9 @@ describe('task hashes', () => {
     it('changes the check hash of a crate after an edit under an input its [package.metadata.nx] targets table states, and infers a crate stating none as it did without the table', async ({ workspace }) => {
         const plain = await workspace.write({ ...crates, 'tools/lock/state.txt': 'one\n' }).graph(rust);
         const stating = await workspace.write({ 'crates/cli/Cargo.toml': `${crates['crates/cli/Cargo.toml']}\n[package.metadata.nx.targets.check]\ninputs = ["...", "{workspaceRoot}/tools/lock/**/*"]\n` }).graph(rust);
-        const before = await workspace.hashed(stating, 'cli', 'check');
+        const before = await workspace.hashed({ graph: stating, project: 'cli', target: 'check' });
 
-        const after = await workspace.hashed(await workspace.write({ 'tools/lock/state.txt': 'two\n' }).graph(rust), 'cli', 'check');
+        const after = await workspace.hashed({ graph: await workspace.write({ 'tools/lock/state.txt': 'two\n' }).graph(rust), project: 'cli', target: 'check' });
 
         expect([before === after, stating.nodes['core_kit']?.data]).toStrictEqual([false, plain.nodes['core_kit']?.data]);
     });
@@ -200,9 +201,9 @@ describe('task hashes', () => {
     ])('caches the advisories check and changes its hash ($changes) after an edit to $case', async ({ edited, changes }, { workspace }) => {
         const audited = { ...crates, 'deny.toml': '[bans]\nmultiple-versions = "deny"\n', '.cargo/config.toml': '[build]\nfingerprint = "content"\n', 'Cargo.lock': '# This file is automatically @generated by Cargo.\n# It is not intended for manual editing.\nversion = 4\n' };
         const graph = await workspace.write(audited).graph(rust);
-        const before = await workspace.hashed(graph, 'root_app', 'check--rust', 'advisories');
+        const before = await workspace.hashed({ graph, project: 'root_app', target: 'check--rust', configuration: 'advisories' });
 
-        const after = await workspace.hashed(await workspace.write(edited).graph(rust), 'root_app', 'check--rust', 'advisories');
+        const after = await workspace.hashed({ graph: await workspace.write(edited).graph(rust), project: 'root_app', target: 'check--rust', configuration: 'advisories' });
 
         expect([graph.nodes['root_app']?.data.targets?.['check--rust']?.cache, before === after]).toStrictEqual([true, !changes]);
     });
@@ -211,7 +212,7 @@ describe('task hashes', () => {
 describe('stored readings', () => {
     it('serves the stored reading while nothing cargo reads changes, with cargo gone from PATH', async ({ workspace }) => {
         await workspace.write(crates).graph(rust);
-        replacePath(join(workspace.root, '.bin'), {});
+        Workspace.replacePath(join(workspace.root, '.bin'), {});
 
         const graph = await workspace.graph(rust);
 
@@ -236,7 +237,7 @@ describe('stored readings', () => {
 
         const graph = await workspace.graph(rust);
 
-        expect(outputs(graph, 'cli', 'build')).toStrictEqual(['elsewhere/debug/cli']);
+        expect(Workspace.outputs({ graph, project: 'cli', target: 'build' })).toStrictEqual(['elsewhere/debug/cli']);
     });
 
     it('reads the workspace again once CLIPPY_CONF_DIR names another clippy folder over an unforced [env] row, no file changing', async ({ workspace }) => {
@@ -255,7 +256,7 @@ describe('stored readings', () => {
 
         const graph = await workspace.graph(rust);
 
-        expect(outputs(graph, 'cli', 'build')).toStrictEqual([`target/${host}/debug/cli`]);
+        expect(Workspace.outputs({ graph, project: 'cli', target: 'build' })).toStrictEqual([`target/${host}/debug/cli`]);
     });
 
     it('ignores empty CLIPPY_CONF_DIR and CARGO_BUILD_TARGET environment variables instead of shadowing cargo config', async ({ workspace }) => {
@@ -265,6 +266,6 @@ describe('stored readings', () => {
         const graph = await workspace.write({ ...crates, '.cargo/config.toml': '[env]\nCLIPPY_CONF_DIR = { value = ".config", relative = true }\n', '.config/clippy.toml': 'too-many-arguments-threshold = 7\n' }).graph(rust);
 
         expect(graph.nodes['cli']?.data.targets?.['check']?.inputs).toContain('{workspaceRoot}/.config/clippy.toml');
-        expect(outputs(graph, 'cli', 'build')).toStrictEqual(['target/debug/cli']);
+        expect(Workspace.outputs({ graph, project: 'cli', target: 'build' })).toStrictEqual(['target/debug/cli']);
     });
 });

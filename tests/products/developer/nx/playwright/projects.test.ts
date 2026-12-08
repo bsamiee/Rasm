@@ -1,5 +1,6 @@
 import plugin from '@rasm/nx-playwright';
-import { it, taskGraph } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { Record } from 'effect';
 import { describe, expect } from 'vitest';
 import { installPlaywright } from '#/fixtures';
@@ -53,7 +54,7 @@ describe('projects test joins', () => {
             })
             .graph(plugin);
 
-        const { dependencies } = taskGraph(graph, ['e2e'], ['test']);
+        const { dependencies } = Workspace.taskGraph({ graph, projects: ['e2e'], targets: ['test'] });
 
         expect(dependencies['e2e:test']?.map(({ id }) => id).toSorted()).toStrictEqual(['extension:build', 'lib:build']);
     });
@@ -70,7 +71,7 @@ describe('projects test joins', () => {
             })
             .graph(plugin);
 
-        const result = await workspace.run(graph, 'e2e', 'test');
+        const result = await workspace.run({ graph, project: 'e2e', target: 'test' });
 
         expect(result.success).toBe(success);
     });

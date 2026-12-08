@@ -5,6 +5,7 @@ import rust from '@rasm/nx-rust';
 import { cargo } from '@rasm/nx-rust/executors/cargo';
 import { releasePublish } from '@rasm/nx/executors/release-publish';
 import * as NxTesting from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { rustPackage, toolchain } from '#/fixtures';
@@ -43,10 +44,10 @@ const it = NxTesting.it.extend('tagged', ({ workspace }) => async (tags: readonl
         .write({ ...crates, ...written, '.gitignore': '.bin\n*.txt\nnode_modules\n', 'nx.json': JSON.stringify({ release: { projects: ['*'], projectsRelationship: 'independent' } }) })
         .committed(...tags);
     const graph = await workspace.graph(rust);
-    NxTesting.prependPath(join(workspace.root, '.bin'), { cargo: String.raw`printf '%s\n' "$*" >> "$(dirname "$0")/../cargo.txt"` });
+    Workspace.prependPath(join(workspace.root, '.bin'), { cargo: String.raw`printf '%s\n' "$*" >> "$(dirname "$0")/../cargo.txt"` });
     vi.stubGlobal('fetch', (url: string | URL) => Promise.resolve(String(url) === 'https://index.crates.io/3/a/app' ? new Response('{"name":"app","vers":"0.2.0","yanked":false}\n', { status }) : new Response(null, { status: 404 })));
     vi.stubEnv('CARGO_REGISTRY_TOKEN', 'token');
-    await workspace.execute(releasePublish, graph, 'app', 'nx-release-publish');
+    await workspace.execute(releasePublish, { graph, project: 'app', target: 'nx-release-publish' });
     return existsSync(join(workspace.root, 'cargo.txt')) ? readFileSync(join(workspace.root, 'cargo.txt'), 'utf-8').trim().split('\n') : [];
 });
 
@@ -55,9 +56,9 @@ describe('pack', () => {
         const graph = await workspace.install(rustPackage).write(crates).graph(rust);
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile'], { cwd: join(workspace.root, 'rust') }));
 
-        const { success } = await workspace.execute(cargo, graph, 'app', 'pack');
+        const { success } = await workspace.execute(cargo, { graph, project: 'app', target: 'pack' });
 
-        const [archive = ''] = NxTesting.outputs(graph, 'app', 'pack');
+        const [archive = ''] = Workspace.outputs({ graph, project: 'app', target: 'pack' });
 
         expect(success).toBe(true);
         expect(graph.nodes['app']?.data.targets?.['attach']).toMatchObject({ executor: '@rasm/nx:attach', dependsOn: ['pack'] });
@@ -123,7 +124,7 @@ describe('nx-release-publish', () => {
         });
         vi.stubEnv('CARGO_REGISTRIES_PRIVATE_TOKEN', 'token');
 
-        await workspace.execute(releasePublish, graph, 'app', 'nx-release-publish');
+        await workspace.execute(releasePublish, { graph, project: 'app', target: 'nx-release-publish' });
 
         expect(urls).toStrictEqual(['https://registry.example.com/api/index/3/a/app']);
     });

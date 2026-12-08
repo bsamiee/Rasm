@@ -25,9 +25,9 @@ it('builds a project in a configuration its reference in a folder holding XML pu
     execFileSync(...workspace.spawned('dotnet', ['restore', 'apps/App/App.csproj'], { stdio: 'ignore' }));
     const before = workspace.files();
 
-    const { success } = await workspace.execute(buildDotnet, graph, 'App', 'build', 'interface');
+    const { success } = await workspace.execute(buildDotnet, { graph, project: 'App', target: 'build', configuration: 'interface' });
 
-    const declared = workspace.cached(graph, 'App', 'build', 'interface').union(workspace.cached(graph, 'Core', 'build'));
+    const declared = workspace.cached({ graph, project: 'App', target: 'build', configuration: 'interface' }).union(workspace.cached({ graph, project: 'Core', target: 'build' }));
     const written = [...workspace.files().difference(before)];
     const [inside, outside] = Array.partition(written, (file) => (declared.has(file) ? Result.succeed(file) : Result.fail(file)));
 
@@ -50,7 +50,7 @@ it('builds a reference in the configuration it shares with a project whose defau
     execFileSync(...workspace.spawned('dotnet', ['restore', 'apps/App/App.csproj'], { stdio: 'ignore' }));
     const before = workspace.files();
 
-    const { success } = await workspace.execute(buildDotnet, graph, 'App', 'build', 'staging');
+    const { success } = await workspace.execute(buildDotnet, { graph, project: 'App', target: 'build', configuration: 'staging' });
 
     const built = [...workspace.files().difference(before)].filter((file) => file.includes('/bin/')).map((file) => file.split('/').slice(0, 4).join('/'));
 
@@ -65,9 +65,9 @@ it.for([
     execFileSync(...workspace.spawned('dotnet', ['build', 'apps/Tool/Tool.csproj', '--configuration', 'Debug'], { stdio: 'ignore' }));
     const before = workspace.files();
 
-    const { success } = await workspace.execute(buildDotnet, graph, 'Tool', target);
+    const { success } = await workspace.execute(buildDotnet, { graph, project: 'Tool', target });
 
     const produced = [...workspace.files().difference(before)].filter((file) => written.test(file));
 
-    expect({ success, produced: produced.length, cached: produced.filter((file) => workspace.cached(graph, 'Tool', target).has(file)).length }).toStrictEqual({ success: true, produced: 1, cached: 1 });
+    expect({ success, produced: produced.length, cached: produced.filter((file) => workspace.cached({ graph, project: 'Tool', target }).has(file)).length }).toStrictEqual({ success: true, produced: 1, cached: 1 });
 });

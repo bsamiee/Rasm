@@ -1,7 +1,8 @@
 import { existsSync, rmSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import cpp from '@rasm/nx-cpp';
-import { it, outputs } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { Record } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { computeAffectedTasks } from 'nx/src/project-graph/affected/affected-tasks';
@@ -32,11 +33,11 @@ describe('build', () => {
             }),
         );
         const nxJson = readNxJson(workspace.root);
-        const before = await workspace.hashed(graph, project, target);
+        const before = await workspace.hashed({ graph, project, target });
 
         const changed = async (touched: string, text: string) => {
             const projectGraph = await workspace.write({ [touched]: text }).graph(cpp);
-            const value = await workspace.hashed(projectGraph, project, target);
+            const value = await workspace.hashed({ graph: projectGraph, project, target });
             const { affectedTaskIds } = await computeAffectedTasks({ projectGraph, nxJson, targets: [target], touchedFiles: calculateFileChanges([touched]) });
             return { value, affectedTaskIds };
         };
@@ -82,7 +83,12 @@ describe('build', () => {
 
         const { success } = await ran(workspace, graph, 'fixture_tool', 'build', configuration);
 
-        expect([success, outputs(graph, 'fixture_tool', 'build', configuration), existsSync(join(workspace.root, folder, 'libs/tool/fixture_tool')), [...workspace.files().difference(before)].filter((file) => !file.startsWith(folder))]).toStrictEqual([true, [`${folder}/libs/tool/fixture_tool`], true, []]);
+        expect([success, Workspace.outputs({ graph, project: 'fixture_tool', target: 'build', configuration }), existsSync(join(workspace.root, folder, 'libs/tool/fixture_tool')), [...workspace.files().difference(before)].filter((file) => !file.startsWith(folder))]).toStrictEqual([
+            true,
+            [`${folder}/libs/tool/fixture_tool`],
+            true,
+            [],
+        ]);
     });
 
     it('configures the tree of its preset where the workspace holds none, as a restored graph cache leaves it', async ({ workspace }) => {

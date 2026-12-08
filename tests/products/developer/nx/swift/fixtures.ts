@@ -5,6 +5,7 @@ import { basename, dirname, join } from 'node:path';
 import { env } from 'node:process';
 import swiftPlugin from '@rasm/nx-swift';
 import * as Testing from '@rasm/testing/nx';
+import type { Workspace } from '@rasm/testing/workspace';
 import { Array, Effect, Function, Option, Record, Schema } from 'effect';
 import { vi } from 'vitest';
 
@@ -91,16 +92,16 @@ const PlatformsMetadata = Schema.Struct({ platforms: Schema.Array(Schema.String)
 
 const readPlatforms = (metadata: unknown) => Option.getOrThrow(Schema.decodeUnknownOption(PlatformsMetadata)(metadata)).platforms;
 
-const settings = (workspace: Testing.Workspace, argv: readonly string[]) => Effect.runSync(Schema.decodeEffect(Settings)(execFileSync(...workspace.spawned('xcodebuild', ['-showBuildSettings', '-json', ...argv], { encoding: 'utf-8' }, { CFFIXED_USER_HOME: workspace.root }))));
+const settings = (workspace: Workspace, argv: readonly string[]) => Effect.runSync(Schema.decodeEffect(Settings)(execFileSync(...workspace.spawned('xcodebuild', ['-showBuildSettings', '-json', ...argv], { encoding: 'utf-8', env: { CFFIXED_USER_HOME: workspace.root } }))));
 
 const invoked = (action: string) => [['xcodebuild', action, '-workspace', 'Fixture.xcworkspace', '-skipMacroValidation', '-skipPackagePluginValidation', '-onlyUsePackageVersionsFromResolvedFile', '-scheme', 'Fixture-Package', '-destination', `platform=macOS,arch=${machine()},variant=macos`]];
 
-const compiledBy = (workspace: Testing.Workspace, folder: string) =>
+const compiledBy = (workspace: Workspace, folder: string) =>
     Effect.runSync(Schema.decodeEffect(Described)(execFileSync(...workspace.spawned('swift', ['package', '--package-path', folder, 'describe', '--type', 'json'], { encoding: 'utf-8' })))).targets.flatMap(({ path, sources }) => sources.map((source) => join(folder, path, source)));
 
 const resolved = (path: string): string => (existsSync(path) ? realpathSync(path) : join(resolved(dirname(path)), basename(path)));
 
-const modular = (workspace: Testing.Workspace, nested: Record.ReadonlyRecord<string, string>) => workspace.install(...INSTALLED).write({ '.gitignore': '.build\n', ...Record.filter(PACKAGES, (_, at) => !at.startsWith('packages/') && !at.startsWith(SHELL)), ...XCODE, ...nested });
+const modular = (workspace: Workspace, nested: Record.ReadonlyRecord<string, string>) => workspace.install(...INSTALLED).write({ '.gitignore': '.build\n', ...Record.filter(PACKAGES, (_, at) => !at.startsWith('packages/') && !at.startsWith(SHELL)), ...XCODE, ...nested });
 
 const unregisterLaunchServices = (root: string) => {
     const registered = readdirSync(root, { recursive: true, withFileTypes: true })

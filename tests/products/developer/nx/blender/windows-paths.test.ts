@@ -1,5 +1,6 @@
 import blender from '@rasm/nx-blender';
-import { it, unportable } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
@@ -30,7 +31,7 @@ describe('@rasm/nx-blender under Windows path separators', () => {
     it('emits strictly workspace-relative POSIX paths across every root, input, output, and target option', async ({ workspace }) => {
         const graph = await workspace.write(FILES).graph(blender, { testSupport: 'tests/support/blender' });
 
-        expect(unportable(graph)).toStrictEqual([]);
+        expect(Workspace.unportable(graph)).toStrictEqual([]);
         expect(Record.keys(graph.nodes).toSorted()).toStrictEqual(['rasm-darkroom', 'rasm-darkroom-tests', 'rasm-extension-tests']);
     });
 

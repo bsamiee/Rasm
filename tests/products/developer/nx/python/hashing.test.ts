@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import python from '@rasm/nx-python';
-import { targetOptions } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import * as fixtures from '#/fixtures';
@@ -51,10 +51,10 @@ describe('python task hashing', () => {
             { project: 'application', target: 'build' },
         ];
         const graph = await workspace.graph(python);
-        const before = await Promise.all(tasks.map(({ project, target }) => workspace.hashed(graph, project, target)));
+        const before = await Promise.all(tasks.map(({ project, target }) => workspace.hashed({ graph, project, target })));
 
         const edited = await workspace.write({ [file]: content }).graph(python);
-        const after = await Promise.all(tasks.map(({ project, target }) => workspace.hashed(edited, project, target)));
+        const after = await Promise.all(tasks.map(({ project, target }) => workspace.hashed({ graph: edited, project, target })));
 
         expect(
             Iterator.zip([after, before])
@@ -66,9 +66,9 @@ describe('python task hashing', () => {
     it('keeps the check hash of a member after a .python-version in the member root, whose minor uv run never picks', async ({ workspace }) => {
         fixtures.locked(workspace, fixtures.workspacedUv(['mypy']));
         const picked = () => execFileSync(...workspace.spawned('uv', ['run', '--no-active', '--quiet', 'python', '-c', 'import sys; print(sys.version_info[:2])'], { cwd: join(workspace.root, 'proj/library'), encoding: 'utf-8' }));
-        const [before, interpreter] = [await workspace.hashed(await workspace.graph(python), 'library', 'check'), picked()];
+        const [before, interpreter] = [await workspace.hashed({ graph: await workspace.graph(python), project: 'library', target: 'check' }), picked()];
 
-        const after = await workspace.hashed(await workspace.write({ 'proj/library/.python-version': '3.14\n' }).graph(python), 'library', 'check');
+        const after = await workspace.hashed({ graph: await workspace.write({ 'proj/library/.python-version': '3.14\n' }).graph(python), project: 'library', target: 'check' });
 
         expect([picked(), after]).toStrictEqual([interpreter, before]);
     });
@@ -85,9 +85,9 @@ describe('python task hashing', () => {
         { case: 'an edit to a dependency of a workspace member its dependency group installs', project: 'library', target: 'test', files: { ...fixtures.workspacedUv(['pytest>=8', 'helper'], ['helper']), ...WORDS, ...HELPER, ...fixtures.TESTED }, edited: { 'proj/words/src/words/__init__.py': 'WORD = "two"\n' } },
     ])('changes the hash of $project:$target after $case', async ({ project, target, files, edited }, { workspace }) => {
         fixtures.locked(workspace, files);
-        const before = await workspace.hashed(await workspace.graph(python), project, target);
+        const before = await workspace.hashed({ graph: await workspace.graph(python), project, target });
 
-        const after = await workspace.hashed(await workspace.write(edited).graph(python), project, target);
+        const after = await workspace.hashed({ graph: await workspace.write(edited).graph(python), project, target });
 
         expect(after).not.toBe(before);
     });
@@ -114,10 +114,10 @@ describe('python task hashing', () => {
     ])('applies the <tool>.plugins entry-point filter: $case', async ({ dev, edited, changes }, { workspace }) => {
         fixtures.locked(workspace, { ...fixtures.workspacedUv(dev, ['checks', 'words-stubs']), ...CHECKS, ...STUBS });
         const graph = await workspace.graph(python);
-        const before = await workspace.hashed(graph, 'library', 'check');
+        const before = await workspace.hashed({ graph, project: 'library', target: 'check' });
 
         const edits = await workspace.write(edited).graph(python);
-        const after = await workspace.hashed(edits, 'library', 'check');
+        const after = await workspace.hashed({ graph: edits, project: 'library', target: 'check' });
 
         expect(after !== before).toBe(changes);
     });
@@ -132,7 +132,7 @@ describe('python task hashing', () => {
 
         const graph = await workspace.graph(python);
 
-        const options = await Promise.all(Record.keys(ranges).map((name) => targetOptions(BatchedCommands, graph, name, 'check')));
+        const options = await Promise.all(Record.keys(ranges).map((name) => Workspace.targetOptions(BatchedCommands, { graph, project: name, target: 'check' })));
         const floors = Iterator.zip([Record.keys(ranges), options])
             .map(([name, { commands }]) => {
                 const words = commands[0]?.command ?? [];
@@ -151,11 +151,11 @@ describe('python task hashing', () => {
     ])('changes the $target hash and result of $project in the graph built before $case', async ({ project, target, source, edited }, { workspace }) => {
         fixtures.locked(workspace, { ...fixtures.workspacedUv(['mypy', 'ty']), 'proj/library/src/library/__init__.py': source });
         const graph = await workspace.graph(python);
-        const [before, passed] = [await workspace.hashed(graph, project, target), await fixtures.runCheck(workspace, graph, project, target)];
+        const [before, passed] = [await workspace.hashed({ graph, project, target }), await fixtures.runCheck(workspace, graph, project, target)];
 
         await workspace.write(edited).graph(python);
 
-        const [after, failed] = [await workspace.hashed(graph, project, target), await fixtures.runCheck(workspace, graph, project, target)];
+        const [after, failed] = [await workspace.hashed({ graph, project, target }), await fixtures.runCheck(workspace, graph, project, target)];
 
         expect([passed, failed, after === before]).toStrictEqual([true, false, false]);
     });
@@ -165,10 +165,10 @@ describe('python task hashing', () => {
         { variable: 'MYPYPATH', value: 'stubs', project: 'library', target: 'check' },
         { variable: 'TY_CONFIG_FILE', value: 'other.toml', project: 'uv-tutorial', target: 'check--python' },
     ])('changes the hash of $project:$target once $variable is set', async ({ variable, value, project, target }, { allTools: { workspace, graph } }) => {
-        const before = await workspace.hashed(graph, project, target);
+        const before = await workspace.hashed({ graph, project, target });
         vi.stubEnv(variable, value);
 
-        const after = await workspace.hashed(graph, project, target);
+        const after = await workspace.hashed({ graph, project, target });
 
         expect(after).not.toBe(before);
     });
@@ -176,11 +176,11 @@ describe('python task hashing', () => {
     it('changes the pytest hash of a member in the graph built before a conftest.py in a folder above it', async ({ workspace }) => {
         fixtures.locked(workspace, { ...fixtures.workspacedUv(['pytest>=8']), ...fixtures.TESTED });
         const graph = await workspace.graph(python);
-        const before = await workspace.hashed(graph, 'library', 'test');
+        const before = await workspace.hashed({ graph, project: 'library', target: 'test' });
 
         await workspace.write({ 'proj/conftest.py': '' }).graph(python);
 
-        const after = await workspace.hashed(graph, 'library', 'test');
+        const after = await workspace.hashed({ graph, project: 'library', target: 'test' });
 
         expect(after).not.toBe(before);
     });
@@ -196,10 +196,10 @@ describe('python task hashing', () => {
         execFileSync(...workspace.spawned('uv', ['lock', '--quiet'], { cwd: join(workspace.root, 'nested/owner') }));
         const graph = await workspace.graph(python);
         const inputs = graph.nodes['owner']?.data.targets?.['check']?.inputs ?? [];
-        const before = await workspace.hashed(graph, 'owner', 'check');
+        const before = await workspace.hashed({ graph, project: 'owner', target: 'check' });
 
-        const afterReadme = await workspace.hashed(await workspace.write({ 'nested/owner/child/README.md': '# updated\n' }).graph(python), 'owner', 'check');
-        const afterSource = await workspace.hashed(await workspace.write({ 'nested/owner/child/src/child/__init__.py': 'VALUE = 2\n' }).graph(python), 'owner', 'check');
+        const afterReadme = await workspace.hashed({ graph: await workspace.write({ 'nested/owner/child/README.md': '# updated\n' }).graph(python), project: 'owner', target: 'check' });
+        const afterSource = await workspace.hashed({ graph: await workspace.write({ 'nested/owner/child/src/child/__init__.py': 'VALUE = 2\n' }).graph(python), project: 'owner', target: 'check' });
 
         expect(inputs).toContain('!{workspaceRoot}/nested/owner/child/**/*');
         expect(inputs).toContainEqual({ input: 'default', projects: ['child'] });
@@ -215,10 +215,10 @@ describe('python task hashing', () => {
         });
         execFileSync(...workspace.spawned('uv', ['lock', '--offline', '--quiet'], { cwd: join(workspace.root, 'proj/library/foreign') }));
         const graph = await workspace.graph(python);
-        const [beforeCheck, beforeTest] = await Promise.all([workspace.hashed(graph, 'library', 'check'), workspace.hashed(graph, 'library', 'test')]);
+        const [beforeCheck, beforeTest] = await Promise.all([workspace.hashed({ graph, project: 'library', target: 'check' }), workspace.hashed({ graph, project: 'library', target: 'test' })]);
 
         const edited = await workspace.write({ 'proj/library/foreign/src/foreign/__init__.py': 'X = 2\n' }).graph(python);
-        const [afterCheck, afterTest] = await Promise.all([workspace.hashed(edited, 'library', 'check'), workspace.hashed(edited, 'library', 'test')]);
+        const [afterCheck, afterTest] = await Promise.all([workspace.hashed({ graph: edited, project: 'library', target: 'check' }), workspace.hashed({ graph: edited, project: 'library', target: 'test' })]);
 
         expect(graph.nodes['library']?.data.targets?.['check']?.inputs).toContain('!{workspaceRoot}/proj/library/foreign/**/*');
         expect(graph.nodes['library']?.data.targets?.['test']?.inputs).toContain('!{workspaceRoot}/proj/library/foreign/**/*');
@@ -228,10 +228,10 @@ describe('python task hashing', () => {
     it('ignores Typing :: Stubs Only packages in pytest inputs while keeping them in mypy inputs', async ({ workspace }) => {
         fixtures.locked(workspace, { ...fixtures.workspacedUv(['mypy', 'pytest>=8', 'words-stubs'], ['words-stubs']), ...STUBS, ...fixtures.TESTED });
         const graph = await workspace.graph(python);
-        const [beforeCheck, beforeTest] = await Promise.all([workspace.hashed(graph, 'library', 'check'), workspace.hashed(graph, 'library', 'test')]);
+        const [beforeCheck, beforeTest] = await Promise.all([workspace.hashed({ graph, project: 'library', target: 'check' }), workspace.hashed({ graph, project: 'library', target: 'test' })]);
 
         const edited = await workspace.write({ 'proj/words-stubs/src/words-stubs/__init__.pyi': 'WORD: int\n' }).graph(python);
-        const [afterCheck, afterTest] = await Promise.all([workspace.hashed(edited, 'library', 'check'), workspace.hashed(edited, 'library', 'test')]);
+        const [afterCheck, afterTest] = await Promise.all([workspace.hashed({ graph: edited, project: 'library', target: 'check' }), workspace.hashed({ graph: edited, project: 'library', target: 'test' })]);
 
         expect([afterCheck !== beforeCheck, afterTest === beforeTest]).toStrictEqual([true, true]);
     });

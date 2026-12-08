@@ -3,7 +3,8 @@ import { existsSync, globSync } from 'node:fs';
 import { join } from 'node:path';
 import rust from '@rasm/nx-rust';
 import { cargo } from '@rasm/nx-rust/executors/cargo';
-import { it, outputs, targetOptions } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { Array } from 'effect';
 import { describe, expect } from 'vitest';
 import { rustPackage, toolchain } from '#/fixtures';
@@ -33,10 +34,10 @@ describe('build', () => {
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
         const before = globSync('**', { cwd: workspace.root });
 
-        const { success } = await workspace.execute(cargo, graph, 'cli', 'build');
+        const { success } = await workspace.execute(cargo, { graph, project: 'cli', target: 'build' });
 
         expect(success).toBe(true);
-        expect(outputs(graph, 'cli', 'build')).toStrictEqual([`${folder(host)}/cli`]);
+        expect(Workspace.outputs({ graph, project: 'cli', target: 'build' })).toStrictEqual([`${folder(host)}/cli`]);
         expect(existsSync(join(workspace.root, folder(host), 'cli'))).toBe(true);
         expect(Array.difference(globSync('**', { cwd: workspace.root }), before).filter((file) => !file.startsWith('target'))).toStrictEqual([]);
     });
@@ -47,11 +48,11 @@ describe('build', () => {
             .write({ ...crates, 'Cargo.toml': WITH_DIST })
             .graph(rust);
 
-        const cliRelease = await targetOptions(cargo.options, graph, 'cli', 'build', 'release');
-        const libRelease = await targetOptions(cargo.options, graph, 'core_kit', 'build', 'release');
+        const cliRelease = await Workspace.targetOptions(cargo.options, { graph, project: 'cli', target: 'build', configuration: 'release' });
+        const libRelease = await Workspace.targetOptions(cargo.options, { graph, project: 'core_kit', target: 'build', configuration: 'release' });
 
         expect(cliRelease.commands[0].args).toContain('dist');
-        expect(outputs(graph, 'cli', 'build', 'release')).toStrictEqual(['target/dist/cli']);
+        expect(Workspace.outputs({ graph, project: 'cli', target: 'build', configuration: 'release' })).toStrictEqual(['target/dist/cli']);
         expect(libRelease.commands[0].args).toContain('release');
     });
 });

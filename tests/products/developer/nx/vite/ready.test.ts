@@ -1,5 +1,6 @@
 import plugin from '@rasm/nx-vite';
-import { it, listen } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
+import { listen } from '@rasm/testing/server';
 import { describe, expect } from 'vitest';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -13,7 +14,7 @@ describe('readiness of the Vite servers', () => {
     it('waits for the ready signal of a config that loads an nx-ready-signal plugin', async ({ workspace }) => {
         const graph = await workspace.write({ 'apps/web/vite.config.ts': "export default { plugins: [{ name: 'nx-ready-signal' }] };\n" }).graph(plugin);
 
-        expect([workspace.ready(graph, 'web', 'serve')?.kind, workspace.ready(graph, 'web', 'preview')?.kind]).toStrictEqual(['signal', 'signal']);
+        expect([workspace.ready({ graph, project: 'web', target: 'serve' })?.kind, workspace.ready({ graph, project: 'web', target: 'preview' })?.kind]).toStrictEqual(['signal', 'signal']);
     });
 
     it.for([
@@ -24,7 +25,7 @@ describe('readiness of the Vite servers', () => {
         await server.close();
         await preview.close();
         const graph = await workspace.write({ 'apps/web/vite.config.ts': `export default { server: { port: ${server.port}, strictPort: true }, preview: { port: ${preview.port}, strictPort: true } };\n` }).graph(plugin);
-        const settled = workspace.poll(graph, 'web', target);
+        const settled = workspace.poll({ graph, project: 'web', target });
 
         const early = await settled('200 millis');
         await listen(block === 'server' ? server.port : preview.port);
@@ -36,10 +37,10 @@ describe('readiness of the Vite servers', () => {
         const graph = await workspace.write({ 'apps/web/vite.config.ts': "export default { server: { port: 0 }, preview: { port: 4410, host: '127.0.0.1' } };\n" }).graph(plugin);
 
         expect({
-            ephemeral: workspace.ready(graph, 'web', 'serve'),
-            overridden: workspace.ready(graph, 'web', 'serve', { port: 4999 }),
-            customHost: workspace.ready(graph, 'web', 'preview'),
-            hostOverride: workspace.ready(graph, 'web', 'preview', { host: 'localhost', port: 4411 }),
+            ephemeral: workspace.ready({ graph, project: 'web', target: 'serve' }),
+            overridden: workspace.ready({ graph, project: 'web', target: 'serve' }, { port: 4999 }),
+            customHost: workspace.ready({ graph, project: 'web', target: 'preview' }),
+            hostOverride: workspace.ready({ graph, project: 'web', target: 'preview' }, { host: 'localhost', port: 4411 }),
         }).toMatchObject({
             ephemeral: null,
             overridden: { kind: 'port', port: 4999 },

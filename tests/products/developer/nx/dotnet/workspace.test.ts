@@ -4,7 +4,7 @@ import { platform } from 'node:process';
 import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-dotnet';
 import { buildDotnet } from '@rasm/nx-dotnet/executors/build';
-import { outputs, unportable, type Workspace } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { Effect, Option, Record, Schema, Struct } from 'effect';
 import { describe, expect } from 'vitest';
 import { it as base } from '#/analyzer';
@@ -81,11 +81,11 @@ describe('MsbuildAnalyzer evaluation of a workspace', () => {
     it('declares as build outputs the output and publish folders MSBuild evaluates for each configuration, leaving the intermediate folder to MSBuild as machine state', async ({ analyzed: { workspace, graph } }) => {
         const evaluations = await Effect.runPromise(Effect.all([folders(workspace, 'Debug'), folders(workspace, 'Release')]));
 
-        expect([new Set(outputs(graph, 'Tool', 'build')), new Set(outputs(graph, 'Tool', 'build', 'release'))]).toStrictEqual(evaluations);
+        expect([new Set(Workspace.outputs({ graph, project: 'Tool', target: 'build' })), new Set(Workspace.outputs({ graph, project: 'Tool', target: 'build', configuration: 'release' }))]).toStrictEqual(evaluations);
     });
 
     it('states every root, input, output, and working folder workspace-relative and posix, naming no folder of this machine', ({ analyzed: { graph, workspace } }) => {
-        expect([unportable(graph), JSON.stringify(graph).includes(workspace.root)]).toStrictEqual([[], false]);
+        expect([Workspace.unportable(graph), JSON.stringify(graph).includes(workspace.root)]).toStrictEqual([[], false]);
     });
 });
 

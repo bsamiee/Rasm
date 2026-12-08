@@ -41,7 +41,7 @@ describe('release-publish executor', () => {
     ])('handles $case', async ({ tags, options, published }, { workspace, released }) => {
         const { graph, recorded } = released(registry, tags);
 
-        await releasePublish({ commands: [COMMAND], ...options }, workspace.context(graph, 'lib', 'nx-release-publish'));
+        await releasePublish({ commands: [COMMAND], ...options }, workspace.context({ graph, project: 'lib', target: 'nx-release-publish' }));
 
         expect(recorded('published.txt')).toStrictEqual(published);
     });
@@ -49,7 +49,7 @@ describe('release-publish executor', () => {
     test('skips publish and names every unset or empty credential variable', async ({ workspace, released, log }) => {
         const { graph, recorded } = released(registry, ['lib@1.0.0']);
 
-        await releasePublish({ commands: [COMMAND], credentials: ['LIB_SECRET', 'UNSET_TOKEN', 'BLANK_TOKEN'] }, workspace.context(graph, 'lib', 'nx-release-publish'));
+        await releasePublish({ commands: [COMMAND], credentials: ['LIB_SECRET', 'UNSET_TOKEN', 'BLANK_TOKEN'] }, workspace.context({ graph, project: 'lib', target: 'nx-release-publish' }));
 
         expect(recorded('published.txt')).toStrictEqual([]);
         expect(log).toHaveBeenCalledWith('skipped lib: UNSET_TOKEN, BLANK_TOKEN not set');
@@ -59,7 +59,7 @@ describe('release-publish executor', () => {
         const hostile = '.artifacts/lib/lib-$(touch PWNED).tgz';
         const { graph, recorded } = released({ 'lib/project.json': registry['lib/project.json'], [hostile]: 'archive' }, ['lib@1.0.0']);
 
-        await releasePublish({ commands: [String.raw`printf '%s\n' {args.file} >> published.txt`], credentials: ['LIB_SECRET'] }, workspace.context(graph, 'lib', 'nx-release-publish'));
+        await releasePublish({ commands: [String.raw`printf '%s\n' {args.file} >> published.txt`], credentials: ['LIB_SECRET'] }, workspace.context({ graph, project: 'lib', target: 'nx-release-publish' }));
 
         expect([recorded('published.txt'), existsSync(join(workspace.root, 'PWNED'))]).toStrictEqual([[hostile], false]);
     });
@@ -67,7 +67,7 @@ describe('release-publish executor', () => {
     test('derives distTag from the first prerelease identifier and cleans up {args.scratch} after running', async ({ workspace, released }) => {
         const { graph, recorded } = released(registry, ['lib@1.0.0-beta.2'], { projects: ['*'], projectsRelationship: 'independent', releaseTag: { strictPreid: false } });
 
-        await releasePublish({ commands: [String.raw`printf '%s|%s\n' {args.distTag} {args.scratch} >> published.txt`], credentials: ['LIB_SECRET'] }, workspace.context(graph, 'lib', 'nx-release-publish'));
+        await releasePublish({ commands: [String.raw`printf '%s|%s\n' {args.distTag} {args.scratch} >> published.txt`], credentials: ['LIB_SECRET'] }, workspace.context({ graph, project: 'lib', target: 'nx-release-publish' }));
 
         const [line = ''] = recorded('published.txt');
         const [distTag, scratchDir = ''] = line.split('|');
@@ -104,7 +104,7 @@ describe('release-publish executor', () => {
         );
         const graph = await workspace.graph({});
 
-        await releasePublish({ commands: [COMMAND], credentials: ['LIB_SECRET'] }, workspace.context(graph, 'lib', 'nx-release-publish'));
+        await releasePublish({ commands: [COMMAND], credentials: ['LIB_SECRET'] }, workspace.context({ graph, project: 'lib', target: 'nx-release-publish' }));
 
         expect(recorded('published.txt')).toStrictEqual([]);
         expect(log).toHaveBeenCalledWith(expect.stringContaining('already holds 1.0.0'));

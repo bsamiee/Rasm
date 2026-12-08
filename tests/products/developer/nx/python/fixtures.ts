@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
 import { runCommands } from '@rasm/nx/executors/run';
 import * as nx from '@rasm/testing/nx';
+import type { Workspace } from '@rasm/testing/workspace';
 import type { Record } from 'effect';
 import { vi } from 'vitest';
 
@@ -31,11 +32,11 @@ const workspacedUv = (dev: readonly string[], sourced: readonly string[] = [], t
     ...LIBRARY,
 });
 
-const locked = (workspace: nx.Workspace, files: Record.ReadonlyRecord<string, string>, folder = '.') => execFileSync(...workspace.write(files).spawned('uv', ['lock', '--quiet'], { cwd: join(workspace.root, folder) }));
+const locked = (workspace: Workspace, files: Record.ReadonlyRecord<string, string>, folder = '.') => execFileSync(...workspace.write(files).spawned('uv', ['lock', '--quiet'], { cwd: join(workspace.root, folder) }));
 
-const runCheck = (workspace: nx.Workspace, graph: ProjectGraph, project: string, target: string) =>
+const runCheck = (workspace: Workspace, graph: ProjectGraph, project: string, target: string) =>
     workspace
-        .execute(runCommands, graph, project, target)
+        .execute(runCommands, { graph, project, target })
         .then(() => true)
         .catch(() => false);
 

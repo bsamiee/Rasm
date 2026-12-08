@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import python from '@rasm/nx-python';
 import { runCommands } from '@rasm/nx/executors/run';
 import { refused } from '@rasm/testing/errors';
-import { prependPath, type Workspace } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { BUILT, it } from '#/fixtures';
@@ -37,7 +37,7 @@ const locked = (workspace: Workspace, folder: string) => execFileSync(...workspa
 
 const counted = (workspace: Workspace, name: string) => {
     const log = join(workspace.root, 'tmp', `${name}.log`);
-    prependPath(join(workspace.root, 'tmp', name), { uv: `echo "$*" >> "${log}"\nPATH="\${PATH#*:}" exec uv "$@"` });
+    Workspace.prependPath(join(workspace.root, 'tmp', name), { uv: `echo "$*" >> "${log}"\nPATH="\${PATH#*:}" exec uv "$@"` });
     return () => (existsSync(log) ? readFileSync(log, 'utf-8').trim().split('\n') : []).filter((call) => call.includes('workspace metadata'));
 };
 
@@ -94,7 +94,7 @@ describe('uv workspace metadata', () => {
 
         const graph = await workspace.write(UNLOCKED).graph(python);
         const checked = await workspace
-            .execute(runCommands, graph, 'root', 'check--python')
+            .execute(runCommands, { graph, project: 'root', target: 'check--python' })
             .then(() => true)
             .catch(() => false);
         locked(workspace, '.');
@@ -125,7 +125,7 @@ describe('uv workspace metadata', () => {
             'nested/other/pyproject.toml': '[tool.uv.workspace]\nmembers = ["pkg", "stale"]\n',
             'nested/other/stale/pyproject.toml': '[project]\nname = "stale"\nversion = "0.1.0"\n',
         });
-        const rootCheck = await workspace.execute(runCommands, graph, 'root', 'check--python');
+        const rootCheck = await workspace.execute(runCommands, { graph, project: 'root', target: 'check--python' });
 
         expect([Record.keys(graph.nodes).toSorted(), rootCheck.success]).toStrictEqual([['library', 'other', 'pkg', 'root'], true]);
     });

@@ -47,6 +47,6 @@ describe('@rasm/nx-unreal host platforms', () => {
         host.platform = 'darwin';
         const graph = await workspace.write(FILES).graph(plugin);
 
-        await expect(workspace.execute(unreal, graph, 'Game', 'build')).rejects.toThrow(new RegExp(`^${RegExp.escape(join(workspace.root, 'Game/Game.uproject'))}: missing\nsearched: ${RegExp.escape(join(workspace.root, 'Engine/Engine/Build/Build.version'))}`, 'u'));
+        await expect(workspace.execute(unreal, { graph, project: 'Game', target: 'build' })).rejects.toThrow(new RegExp(`^${RegExp.escape(join(workspace.root, 'Game/Game.uproject'))}: missing\nsearched: ${RegExp.escape(join(workspace.root, 'Engine/Engine/Build/Build.version'))}`, 'u'));
     });
 });

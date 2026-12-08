@@ -126,8 +126,8 @@ describe('@rasm/nx-uxp discovery and hashing', () => {
             'panel/main.js': 'export const main = 1;\n',
             'panel/main.spec.js': 'main;\n',
         };
-        const before = await workspace.hashed(await workspace.write(files).graph(uxp), 'com.example.panel', 'pack');
-        const after = await workspace.hashed(await workspace.write(edited).graph(uxp), 'com.example.panel', 'pack');
+        const before = await workspace.hashed({ graph: await workspace.write(files).graph(uxp), project: 'com.example.panel', target: 'pack' });
+        const after = await workspace.hashed({ graph: await workspace.write(edited).graph(uxp), project: 'com.example.panel', target: 'pack' });
 
         expect(before === after).toBe(!changes);
     });

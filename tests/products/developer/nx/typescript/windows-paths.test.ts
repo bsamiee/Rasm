@@ -1,5 +1,6 @@
 import plugin from '@rasm/nx-typescript';
-import { it, typescript, unportable } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { describe, expect, vi } from 'vitest';
 
 vi.mock(import('node:path'), async (actual) => {
@@ -12,7 +13,7 @@ vi.mock(import('node:path'), async (actual) => {
 describe('inference under Windows path separators', () => {
     it('hands Nx posix roots, inputs, outputs, and working folders', async ({ workspace }) => {
         const graph = await workspace
-            .install(typescript, new URL('../package.json', import.meta.resolve('knip')).href)
+            .install(Workspace.typescript, new URL('../package.json', import.meta.resolve('knip')).href)
             .write({
                 'package.json': '{"name":"root","workspaces":["libs/*"]}',
                 'package-lock.json': '',
@@ -26,6 +27,6 @@ describe('inference under Windows path separators', () => {
             })
             .graph(plugin, { outputPath: '.artifacts/npm/{projectName}' });
 
-        expect([graph.nodes['lib']?.data.targets?.['build']?.inputs?.includes('{workspaceRoot}/libs/shared/units.ts'), 'pack' in (graph.nodes['lib']?.data.targets ?? {}), unportable(graph)]).toStrictEqual([true, true, []]);
+        expect([graph.nodes['lib']?.data.targets?.['build']?.inputs?.includes('{workspaceRoot}/libs/shared/units.ts'), 'pack' in (graph.nodes['lib']?.data.targets ?? {}), Workspace.unportable(graph)]).toStrictEqual([true, true, []]);
     });
 });

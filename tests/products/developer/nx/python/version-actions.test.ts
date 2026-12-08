@@ -2,7 +2,7 @@ import { assert, describe, expect, it } from '@effect/vitest';
 import type { NxJsonConfiguration, ProjectGraph, Tree } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import PythonVersionActions from '@rasm/nx-python/version-actions';
-import { versionActions } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { Arbitrary, Array, Effect, Record, Schema, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -36,7 +36,7 @@ const RELEASES = Arbitrary.schema(Release).pipe(
 const versioned = async (files: Record.ReadonlyRecord<string, string>, release?: NxJsonConfiguration['release']) => {
     const tree: Tree = createTreeWithEmptyWorkspace();
     Record.toEntries(files).forEach(([path, text]) => tree.write(path, text));
-    return { tree, actions: await versionActions(PythonVersionActions, tree, GRAPH, 'my-lib', release) };
+    return { tree, actions: await Workspace.versionActions(PythonVersionActions, { tree, graph: GRAPH, project: 'my-lib', release }) };
 };
 
 const read = async (version: string): Promise<unknown> => {

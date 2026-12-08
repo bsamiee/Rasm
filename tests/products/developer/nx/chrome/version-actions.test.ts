@@ -4,7 +4,8 @@ import { effect } from '@effect/vitest';
 import type { ProjectGraph, Tree } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import ChromeVersionActions from '@rasm/nx-chrome/version-actions';
-import { it, versionActions } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { Effect, Formatter, Record, Schema } from 'effect';
 import { FsTree } from 'nx/src/generators/tree';
 import { assert, describe, expect, vi } from 'vitest';
@@ -35,7 +36,7 @@ const StoredManifest = Schema.fromJsonString(Schema.Struct({ version: Schema.Str
 const inMemory = Effect.fnUntraced(function* (files: Record.ReadonlyRecord<string, string>) {
     const tree: Tree = createTreeWithEmptyWorkspace();
     Record.toEntries(files).forEach(([path, text]) => tree.write(path, text));
-    const actions = yield* Effect.promise(() => versionActions(ChromeVersionActions, tree, GRAPH, 'clipper'));
+    const actions = yield* Effect.promise(() => Workspace.versionActions(ChromeVersionActions, { tree, graph: GRAPH, project: 'clipper' }));
     return { actions, tree };
 });
 
@@ -144,7 +145,7 @@ describe('@rasm/nx-chrome version actions', () => {
         });
         execFileSync(...workspace.spawned('zip', ['--quiet', 'clipper.zip', 'manifest.json'], { cwd: join(workspace.root, 'out') }));
         const tree = new FsTree(workspace.root, false);
-        const actions = await versionActions(ChromeVersionActions, tree, GRAPH, 'clipper');
+        const actions = await Workspace.versionActions(ChromeVersionActions, { tree, graph: GRAPH, project: 'clipper' });
 
         await expect(actions.readCurrentVersionFromRegistry(tree, { file: 'out/clipper.zip' })).rejects.toThrow(/clipper\.zip\/manifest\.json undecodable/u);
     });

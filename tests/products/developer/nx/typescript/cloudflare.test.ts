@@ -36,7 +36,7 @@ describe('Worker binding type generation', () => {
 
         const { dependencies } = await loadConfig(join(workspace.root, 'apps/edge/cloudflare.config.ts'));
         const reported = [...dependencies].map((at) => relative(workspace.root, at)).filter((at) => !(at.startsWith('..') || at.includes('node_modules')));
-        const { files } = await workspace.planned({ ...graph, externalNodes: CF }, 'edge', 'typegen');
+        const { files } = await workspace.planned({ graph: { ...graph, externalNodes: CF }, project: 'edge', target: 'typegen' });
         const hashed = new Set(files);
 
         expect(reported).toContain('shared/dates.ts');
@@ -58,9 +58,9 @@ describe('Worker binding type generation', () => {
             'apps/edge/sub/project.json': '{"name":"sub"}',
             'apps/edge/sub/entry.ts': "export const entrypoint = './worker.ts';\n",
         });
-        const before = await workspace.hashed({ ...(await workspace.graph(plugin)), externalNodes: CF }, 'edge', 'typegen');
+        const before = await workspace.hashed({ graph: { ...(await workspace.graph(plugin)), externalNodes: CF }, project: 'edge', target: 'typegen' });
 
-        const after = await workspace.hashed({ ...(await workspace.write(edit).graph(plugin)), externalNodes: CF }, 'edge', 'typegen');
+        const after = await workspace.hashed({ graph: { ...(await workspace.write(edit).graph(plugin)), externalNodes: CF }, project: 'edge', target: 'typegen' });
 
         expect(after).not.toBe(before);
     });
@@ -82,7 +82,7 @@ describe('Worker binding type generation', () => {
         });
 
         const nx = fileURLToPath(import.meta.resolve('nx/bin/nx'));
-        const output = execFileSync(...workspace.spawned(execPath, [nx, 'affected', '-t', 'check', '--files=apps/edge/cloudflare.config.ts', '--explain=stdout'], { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'pipe'] }, { NX_ISOLATE_PLUGINS: 'false' }));
+        const output = execFileSync(...workspace.spawned(execPath, [nx, 'affected', '-t', 'check', '--files=apps/edge/cloudflare.config.ts', '--explain=stdout'], { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'pipe'], env: { NX_ISOLATE_PLUGINS: 'false' } }));
 
         expect(Object.keys(parseJson<{ readonly affected: Readonly<Record<string, unknown>> }>(output).affected)).toStrictEqual(['edge:check']);
     });

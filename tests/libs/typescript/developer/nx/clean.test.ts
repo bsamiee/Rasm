@@ -34,7 +34,7 @@ describe('clean executor', () => {
     it('removes each declared output of every project target and keeps each file the workspace tracks', async ({ workspace }) => {
         const graph = await workspace.write(lib).graph({});
 
-        await clean({}, workspace.context(graph, 'lib', 'clean'));
+        await clean({}, workspace.context({ graph, project: 'lib', target: 'clean' }));
 
         expect(['lib/packed/lib.tgz', 'lib/staged/built.txt', 'lib/staged/tracked.txt', 'lib/index.js'].filter((file) => existsSync(join(workspace.root, file)))).toStrictEqual(['lib/staged/tracked.txt', 'lib/index.js']);
     });
@@ -48,7 +48,7 @@ describe('clean executor', () => {
             })
             .graph({});
 
-        await clean({}, workspace.context(graph, 'lib', 'clean'));
+        await clean({}, workspace.context({ graph, project: 'lib', target: 'clean' }));
 
         expect(['lib/packed/lib.tgz', 'lib/packed/lib.tgz.sig'].filter((file) => existsSync(join(workspace.root, file)))).toStrictEqual(['lib/packed/lib.tgz']);
     });
@@ -61,7 +61,7 @@ describe('clean executor', () => {
             })
             .graph({});
 
-        await clean({}, workspace.context(graph, 'lib', 'clean'));
+        await clean({}, workspace.context({ graph, project: 'lib', target: 'clean' }));
 
         expect(['lib/packed', 'lib'].filter((file) => existsSync(join(workspace.root, file)))).toStrictEqual(['lib']);
     });
@@ -76,7 +76,7 @@ describe('clean executor', () => {
             })
             .graph({});
 
-        await clean({}, workspace.context(graph, 'lib', 'clean'));
+        await clean({}, workspace.context({ graph, project: 'lib', target: 'clean' }));
 
         expect(['lib/..cache/out', 'lib/..cache', 'lib'].filter((file) => existsSync(join(workspace.root, file)))).toStrictEqual(['lib']);
     });
@@ -84,7 +84,7 @@ describe('clean executor', () => {
     it('removes the outputs of every configuration of a target', async ({ workspace }) => {
         const graph = await workspace.write(lib).graph({});
 
-        await clean({}, workspace.context(graph, 'lib', 'clean'));
+        await clean({}, workspace.context({ graph, project: 'lib', target: 'clean' }));
 
         expect(['.artifacts/distribution/lib', '.artifacts/release/lib', '.artifacts'].filter((file) => existsSync(join(workspace.root, file)))).toStrictEqual(['.artifacts']);
     });
@@ -98,7 +98,7 @@ describe('clean executor', () => {
             })
             .graph({});
 
-        await clean({}, workspace.context(graph, 'lib', 'clean'));
+        await clean({}, workspace.context({ graph, project: 'lib', target: 'clean' }));
 
         expect(existsSync(join(workspace.root, 'dist/lib/kept.txt'))).toBe(true);
     });
@@ -115,7 +115,7 @@ describe('clean executor', () => {
             })
             .graph({});
 
-        await clean({}, workspace.context(graph, 'lib', 'clean'));
+        await clean({}, workspace.context({ graph, project: 'lib', target: 'clean' }));
 
         expect(['lib/out/a.txt', 'lib/out/b.txt', 'lib/out/c.txt'].filter((file) => existsSync(join(workspace.root, file)))).toStrictEqual(['lib/out/c.txt']);
     });
@@ -125,7 +125,7 @@ describe('clean executor', () => {
         const packed = join(workspace.root, 'lib/packed');
         chmodSync(packed, 0o500);
 
-        const cleaned = clean({}, workspace.context(graph, 'lib', 'clean')).finally(() => {
+        const cleaned = clean({}, workspace.context({ graph, project: 'lib', target: 'clean' })).finally(() => {
             chmodSync(packed, 0o755);
         });
 
@@ -145,7 +145,7 @@ describe('clean executor', () => {
         vi.stubEnv('NX_WORKSPACE_DATA_DIRECTORY', 'cache/nx/workspace-data');
         vi.stubEnv('CLEAN_FIXTURE_CACHE', join(root, 'cache'));
 
-        await clean({ folders: [{ variable: 'CLEAN_FIXTURE_CACHE' }] }, { ...workspace.context(graph, 'lib', 'clean'), root });
+        await clean({ folders: [{ variable: 'CLEAN_FIXTURE_CACHE' }] }, { ...workspace.context({ graph, project: 'lib', target: 'clean' }), root });
 
         expect(['cache/nx/workspace-data/project-graph.json', 'cache/tool/dump.txt'].filter((file) => existsSync(join(root, file)))).toStrictEqual(['cache/nx/workspace-data/project-graph.json']);
     });
@@ -154,7 +154,7 @@ describe('clean executor', () => {
         const scattered = { 'lib/pkg/__pycache__/a.pyc': '', 'lib/pkg/deep/__pycache__/b.pyc': '', 'other/__pycache__/c.pyc': '', 'lib/kept/__pycache__/d.pyc': '', 'lib/kept/__pycache__/tracked.py': 'source' };
         const graph = await workspace.write({ '.gitignore': '*.pyc\n', 'lib/project.json': Formatter.formatJson({ name: 'lib' }), ...scattered }).graph({});
 
-        await clean({ patterns: ['lib/**/__pycache__'] }, workspace.context(graph, 'lib', 'clean'));
+        await clean({ patterns: ['lib/**/__pycache__'] }, workspace.context({ graph, project: 'lib', target: 'clean' }));
 
         expect(['lib/pkg/__pycache__', 'lib/pkg/deep/__pycache__', 'other/__pycache__', 'lib/kept/__pycache__/d.pyc', 'lib/kept/__pycache__/tracked.py'].filter((file) => existsSync(join(workspace.root, file)))).toStrictEqual(['other/__pycache__', 'lib/kept/__pycache__/tracked.py']);
     });
@@ -168,7 +168,7 @@ describe('clean executor', () => {
                 cwd: 'lib',
                 __unparsed__: ['--verbose', 'all'],
             },
-            workspace.context(graph, 'lib', 'clean'),
+            workspace.context({ graph, project: 'lib', target: 'clean' }),
         );
 
         expect([readFileSync(join(workspace.root, 'lib/cleaned.txt'), 'utf-8'), readFileSync(join(workspace.root, 'other/nested.txt'), 'utf-8')]).toStrictEqual(['swept\n--verbose\nall', 'scoped\n--verbose\nall']);
@@ -191,11 +191,11 @@ describe('clean executor', () => {
             cachePatterns: ['lib/*.tmp'],
         };
 
-        await clean({ ...cacheOptions, cache: false }, workspace.context(graph, 'lib', 'clean'));
+        await clean({ ...cacheOptions, cache: false }, workspace.context({ graph, project: 'lib', target: 'clean' }));
 
         expect([existsSync(join(workspace.root, 'cached.txt')), existsSync(join(workspace.root, 'lib/a.tmp')), existsSync(join(workspace.root, 'ext-cache/entry.bin'))]).toStrictEqual([false, true, true]);
 
-        await clean({ ...cacheOptions, cache: true }, workspace.context(graph, 'lib', 'clean'));
+        await clean({ ...cacheOptions, cache: true }, workspace.context({ graph, project: 'lib', target: 'clean' }));
 
         expect([readFileSync(join(workspace.root, 'cached.txt'), 'utf-8'), existsSync(join(workspace.root, 'lib/a.tmp')), existsSync(join(workspace.root, 'ext-cache/entry.bin'))]).toStrictEqual(['purged', false, false]);
     });
@@ -211,7 +211,7 @@ describe('clean executor', () => {
                 ],
                 cwd: 'lib',
             },
-            workspace.context(graph, 'lib', 'clean'),
+            workspace.context({ graph, project: 'lib', target: 'clean' }),
         );
 
         await expect(cleaned).rejects.toSatisfy(refused(/ exited 1$/u));

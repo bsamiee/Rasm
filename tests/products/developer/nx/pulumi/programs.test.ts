@@ -1,5 +1,6 @@
 import pulumi from '@rasm/nx-pulumi';
-import { it, taskGraph } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { computeAffectedTasks } from 'nx/src/project-graph/affected/affected-tasks';
 import { calculateFileChanges } from 'nx/src/project-graph/file-utils';
@@ -89,7 +90,7 @@ describe('Pulumi programs and the packages running them', () => {
                 [stories]: '{}',
             })
             .graph(pulumi);
-        const { dependencies } = taskGraph(graph, ['site'], ['install', 'deploy', 'dry-run']);
+        const { dependencies } = Workspace.taskGraph({ graph, projects: ['site'], targets: ['install', 'deploy', 'dry-run'] });
         const nxJson = readNxJson(workspace.root);
         const affected = async (file: string) => {
             const { affectedTaskIds } = await computeAffectedTasks({ projectGraph: graph, nxJson, targets: ['deploy'], touchedFiles: calculateFileChanges([file]) });
@@ -125,8 +126,8 @@ describe('Pulumi programs and the packages running them', () => {
                 [unrelated]: 'export {};',
             })
             .graph(pulumi);
-        const { dependencies } = taskGraph(graph, ['site'], ['deploy']);
-        const { files } = await workspace.planned(graph, 'site', 'deploy');
+        const { dependencies } = Workspace.taskGraph({ graph, projects: ['site'], targets: ['deploy'] });
+        const { files } = await workspace.planned({ graph, project: 'site', target: 'deploy' });
 
         expect({ dependencies: dependencies['site:deploy']?.map(({ id }) => id).toSorted(), hashesProgram: files.includes(entry), hashesUnrelated: files.includes(unrelated) }).toStrictEqual({
             dependencies: ['site:build', 'stacks:deploy'],
@@ -172,7 +173,7 @@ describe('Pulumi programs and the packages running them', () => {
                 'tools/cloud/stacks.mjs': 'export {};\n',
             })
             .graph(pulumi);
-        const { dependencies } = taskGraph(graph, ['site'], ['deploy']);
+        const { dependencies } = Workspace.taskGraph({ graph, projects: ['site'], targets: ['deploy'] });
 
         expect(dependencies['site:deploy']?.map(({ id }) => id).toSorted()).toStrictEqual(['cloud-infra:deploy', 'site:build']);
     });

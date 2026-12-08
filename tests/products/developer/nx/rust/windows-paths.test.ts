@@ -1,5 +1,6 @@
 import rust from '@rasm/nx-rust';
-import { it, unportable } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { toolchain } from '#/fixtures';
@@ -32,7 +33,7 @@ describe('Windows path separators', () => {
         const graph = await workspace.write(crates).graph(rust);
 
         expect(Record.keys(graph.nodes).toSorted()).toStrictEqual(['api_checker_core', 'cli', 'core_kit', 'root']);
-        expect(unportable(graph)).toStrictEqual([]);
+        expect(Workspace.unportable(graph)).toStrictEqual([]);
         expect(graph.nodes['cli']?.data.release?.version?.versionActionsOptions).toStrictEqual({ workspace: 'rust/Cargo.toml', lock: 'rust/Cargo.lock' });
     });
 

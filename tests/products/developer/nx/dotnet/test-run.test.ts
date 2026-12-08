@@ -51,7 +51,7 @@ it.for([
 });
 
 it('cleans passing run directories on repeated runs while keeping non-empty failing reports outside the test hash', async ({ built: { workspace, graph } }) => {
-    const run = (words: readonly string[]) => workspace.execute(testDotnet, graph, 'application', 'test', 'release', { __unparsed__: words });
+    const run = (words: readonly string[]) => workspace.execute(testDotnet, { graph, project: 'application', target: 'test', configuration: 'release' }, { __unparsed__: words });
     const reports = () => [...workspace.files()].map(normalizePath).filter((file) => /^tests\/application\/TestResults\/application\.csproj\/Release\/run-[^/]+\//u.test(file));
 
     const firstRun = await run(['--filter-method', '*AlwaysRuns']);
@@ -68,15 +68,15 @@ it('cleans passing run directories on repeated runs while keeping non-empty fail
     expect(failedReports.length).toBeGreaterThan(0);
 
     const rerun = await workspace.graph(plugin);
-    const withReports = await workspace.hashed(rerun, 'application', 'test', 'release');
+    const withReports = await workspace.hashed({ graph: rerun, project: 'application', target: 'test', configuration: 'release' });
     workspace.remove(...[...workspace.files()].filter((file) => normalizePath(file).startsWith('tests/application/TestResults/')));
     const cleared = await workspace.graph(plugin);
 
-    await expect(workspace.hashed(cleared, 'application', 'test', 'release')).resolves.toBe(withReports);
+    await expect(workspace.hashed({ graph: cleared, project: 'application', target: 'test', configuration: 'release' })).resolves.toBe(withReports);
 });
 
 it('requires a fresh TRX report even when dotnet test exits successfully without running tests', async ({ built: { workspace, graph } }) => {
-    const run = (words: readonly string[]) => workspace.execute(testDotnet, graph, 'application', 'test', 'release', { __unparsed__: words });
+    const run = (words: readonly string[]) => workspace.execute(testDotnet, { graph, project: 'application', target: 'test', configuration: 'release' }, { __unparsed__: words });
 
     await expect(run(['--filter-method', '*AlwaysRuns'])).resolves.toStrictEqual({ success: true });
     await expect(run(['--help'])).rejects.toThrow(/completed without a TRX report/u);
@@ -85,11 +85,11 @@ it('requires a fresh TRX report even when dotnet test exits successfully without
 it('enforces the minimum in each MTP module when forwarding module arguments', async ({ built: { workspace, graph } }) => {
     const words = ['--', '--filter-method', '*OnlyInEleven'];
 
-    await expect(workspace.execute(testDotnet, graph, 'application', 'test', 'release', { __unparsed__: words })).rejects.toThrow(/exited 9/u);
+    await expect(workspace.execute(testDotnet, { graph, project: 'application', target: 'test', configuration: 'release' }, { __unparsed__: words })).rejects.toThrow(/exited 9/u);
 });
 
 it('preserves the native warning failure in Nx', async ({ built: { workspace, graph } }) => {
-    await expect(workspace.execute(testDotnet, graph, 'application', 'test', 'release', { __unparsed__: ['--filter-method', '*Warned'] })).rejects.toThrow(/exited 2[\s\S]*FAIL_WARN/u);
+    await expect(workspace.execute(testDotnet, { graph, project: 'application', target: 'test', configuration: 'release' }, { __unparsed__: ['--filter-method', '*Warned'] })).rejects.toThrow(/exited 2[\s\S]*FAIL_WARN/u);
 });
 
 it.for([
@@ -98,5 +98,5 @@ it.for([
 ])('requires a report only for the selected $syntax, including hidden filenames', async ({ options }, { built: { workspace, graph } }) => {
     const words = [...options, '--', '--filter-method', '*OnlyInEleven', '--report-trx-filename', '.selected.trx'];
 
-    await expect(workspace.execute(testDotnet, graph, 'application', 'test', 'release', { __unparsed__: words })).resolves.toStrictEqual({ success: true });
+    await expect(workspace.execute(testDotnet, { graph, project: 'application', target: 'test', configuration: 'release' }, { __unparsed__: words })).resolves.toStrictEqual({ success: true });
 });

@@ -29,8 +29,8 @@ describe('checker targets', () => {
         vi.stubEnv('NX_WORKSPACE_ROOT', workspace.root);
         const graph = await workspace.graph(python, { environmentPath: 'tmp/environments/{projectName}' });
 
-        const [firstCheck, firstTest] = [await runCheck(workspace, graph, 'library', 'check'), await workspace.run(graph, 'library', 'test')];
-        const second = repeats ? [await runCheck(workspace, graph, 'library', 'check'), await workspace.run(graph, 'library', 'test').then(({ success }) => success)] : [];
+        const [firstCheck, firstTest] = [await runCheck(workspace, graph, 'library', 'check'), await workspace.run({ graph, project: 'library', target: 'test' })];
+        const second = repeats ? [await runCheck(workspace, graph, 'library', 'check'), await workspace.run({ graph, project: 'library', target: 'test' }).then(({ success }) => success)] : [];
         const kept = workspace.files('.venv');
 
         expect([firstCheck, firstTest.success, ...second]).toStrictEqual(repeats ? [true, true, true, true] : [true, true]);

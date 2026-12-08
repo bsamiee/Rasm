@@ -1,6 +1,7 @@
 import { arch } from 'node:os';
 import { join } from 'node:path';
-import { it, outputs } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { configuredGraph } from '#/fixtures';
@@ -45,7 +46,7 @@ describe('vcpkg overlay ports', () => {
 
         const graph = await configuredGraph(workspace.write(ported(cacheVariables, configuration)));
 
-        expect([graph.nodes['fixture-port']?.data.root, outputs(graph, 'fixture-port', 'build')]).toStrictEqual(['ports/fixture-port', expect.arrayContaining([expect.stringMatching(/^build\/default\/vcpkg_installed\/[^/]+\/share\/fixture-port\/copyright$/u)])]);
+        expect([graph.nodes['fixture-port']?.data.root, Workspace.outputs({ graph, project: 'fixture-port', target: 'build' })]).toStrictEqual(['ports/fixture-port', expect.arrayContaining([expect.stringMatching(/^build\/default\/vcpkg_installed\/[^/]+\/share\/fixture-port\/copyright$/u)])]);
     });
 
     it('maps imported targets owned by an overlay port to a static edge, hashes active overlay triplets, and wires upgrade--vcpkg with install root and lock wait', async ({ workspace }) => {

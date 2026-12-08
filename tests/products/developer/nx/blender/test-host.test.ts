@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import blender from '@rasm/nx-blender';
 import { testBlenderHost } from '@rasm/nx-blender/executors/test-host';
-import { it, prependPath, type Workspace } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { describe, expect, vi } from 'vitest';
 
 vi.mock(import('node:process'), async (actual) => ({
@@ -66,9 +67,9 @@ describe('@rasm/nx-blender:test-host', () => {
         ].join('\n');
         setupSuite(workspace);
         const graph = await workspace.graph(blender, SETTINGS);
-        prependPath(join(workspace.root, '.bin'), { uv });
+        Workspace.prependPath(join(workspace.root, '.bin'), { uv });
 
-        const result = await workspace.execute(testBlenderHost, graph, 'rasm-darkroom-tests', 'test-host', undefined, { blenderBin: '/opt/blender/bin/blender' });
+        const result = await workspace.execute(testBlenderHost, { graph, project: 'rasm-darkroom-tests', target: 'test-host' }, { blenderBin: '/opt/blender/bin/blender' });
         const [mode, consumer, bin, archive, args] = readFileSync(dump, 'utf-8').trim().split('|');
 
         expect(result).toStrictEqual({ success: true });
@@ -99,9 +100,9 @@ describe('@rasm/nx-blender:test-host', () => {
         });
         packArchive(workspace, '.artifacts/blender/probe-tests/probe_ext-1.0.0.zip', MANIFEST('probe_ext', '1.0.0'));
         const graph = await workspace.graph(blender, SETTINGS);
-        prependPath(join(workspace.root, '.bin'), { uv });
+        Workspace.prependPath(join(workspace.root, '.bin'), { uv });
 
-        await workspace.execute(testBlenderHost, graph, 'probe-tests', 'test-host', 'ui');
+        await workspace.execute(testBlenderHost, { graph, project: 'probe-tests', target: 'test-host', configuration: 'ui' });
 
         expect(readFileSync(dump, 'utf-8').trim()).toBe('ui|1');
     });
@@ -121,7 +122,7 @@ describe('@rasm/nx-blender:test-host', () => {
         packArchive(workspace, '.artifacts/blender/rasm-darkroom/darkroom-1.2.2.zip', MANIFEST('darkroom', '1.2.2'));
         const graph = await workspace.graph(blender, SETTINGS);
 
-        await expect(workspace.execute(testBlenderHost, graph, 'rasm-darkroom-tests', 'test-host')).rejects.toThrow('rasm-darkroom-tests:test-host: unbuilt');
+        await expect(workspace.execute(testBlenderHost, { graph, project: 'rasm-darkroom-tests', target: 'test-host' })).rejects.toThrow('rasm-darkroom-tests:test-host: unbuilt');
     });
 
     it('refuses multiple matching archives for the same host platform', async ({ workspace }) => {
@@ -129,7 +130,7 @@ describe('@rasm/nx-blender:test-host', () => {
         packArchive(workspace, '.artifacts/blender/rasm-darkroom/darkroom-1.2.3-macos_arm64.zip', MANIFEST('darkroom', '1.2.3', 'platforms = ["macos-arm64"]\n'));
         const graph = await workspace.graph(blender, SETTINGS);
 
-        await expect(workspace.execute(testBlenderHost, graph, 'rasm-darkroom-tests', 'test-host')).rejects.toThrow(/^rasm-darkroom-tests:test-host: ambiguous archives=.*darkroom-1\.2\.3\.zip/u);
+        await expect(workspace.execute(testBlenderHost, { graph, project: 'rasm-darkroom-tests', target: 'test-host' })).rejects.toThrow(/^rasm-darkroom-tests:test-host: ambiguous archives=.*darkroom-1\.2\.3\.zip/u);
     });
 
     it.for([
@@ -156,8 +157,8 @@ describe('@rasm/nx-blender:test-host', () => {
     ])('refuses a run with $reason', async ({ script, pattern }, { workspace }) => {
         setupSuite(workspace);
         const graph = await workspace.graph(blender, SETTINGS);
-        prependPath(join(workspace.root, '.bin'), { uv: script });
+        Workspace.prependPath(join(workspace.root, '.bin'), { uv: script });
 
-        await expect(workspace.execute(testBlenderHost, graph, 'rasm-darkroom-tests', 'test-host')).rejects.toThrow(pattern);
+        await expect(workspace.execute(testBlenderHost, { graph, project: 'rasm-darkroom-tests', target: 'test-host' })).rejects.toThrow(pattern);
     });
 });

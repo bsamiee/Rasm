@@ -3,7 +3,8 @@ import type { ProjectGraph } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import uxp from '@rasm/nx-uxp';
 import UxpVersionActions from '@rasm/nx-uxp/version-actions';
-import { it, versionActions, type Workspace } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { Effect, Schema } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { FsTree } from 'nx/src/generators/tree';
@@ -21,7 +22,7 @@ const manifestText = (version: string) => `{\n\t"manifestVersion": 5,\n\t"id": "
 const versioned = async (workspace: Workspace, text: string) => {
     const graph = await workspace.write({ 'nx.json': '{ "release": { "projects": ["*"], "projectsRelationship": "independent" } }', [FILE]: text }).graph(uxp);
     const tree = new FsTree(workspace.root, false);
-    return { actions: await versionActions(UxpVersionActions, tree, graph, 'com.example.panel', readNxJson(workspace.root).release), file: FILE, tree };
+    return { actions: await Workspace.versionActions(UxpVersionActions, { tree, graph, project: 'com.example.panel', release: readNxJson(workspace.root).release }), file: FILE, tree };
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -34,7 +35,7 @@ describe('@rasm/nx-uxp version actions', () => {
             const version = parts.join('.');
             const tree = createTreeWithEmptyWorkspace();
             tree.write(FILE, manifestText('1.0.0'));
-            const actions = yield* Effect.promise(() => versionActions(UxpVersionActions, tree, GRAPH, 'com.example.panel'));
+            const actions = yield* Effect.promise(() => Workspace.versionActions(UxpVersionActions, { tree, graph: GRAPH, project: 'com.example.panel' }));
 
             yield* Effect.promise(() => actions.updateProjectVersion(tree, version));
 

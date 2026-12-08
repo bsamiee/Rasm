@@ -2,7 +2,8 @@ import { readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { CreateNodes, ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-vitest';
-import { it, outputs, type Workspace } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { Record } from 'effect';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { describe, expect } from 'vitest';
@@ -24,7 +25,7 @@ const targets = (graph: ProjectGraph) => Record.fromEntries(Record.values(graph.
 
 const external = (graph: ProjectGraph): ProjectGraph => ({ ...graph, externalNodes: Record.fromEntries(['vitest', 'vite'].map((name) => [`npm:${name}`, { type: 'npm' as const, name: `npm:${name}`, data: { packageName: name, version: '5.0.0', hash: `${name}@5.0.0` } }])) });
 
-const hashed = (workspace: Workspace, graph: ProjectGraph, project: string) => workspace.planned(external(graph), project, 'test').then(({ files }) => files);
+const hashed = (workspace: Workspace, graph: ProjectGraph, project: string) => workspace.planned({ graph: external(graph), project, target: 'test' }).then(({ files }) => files);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -261,7 +262,7 @@ describe('test hashes the files a run loads outside its project', () => {
         const graph = await workspace.write({ ...LIB, 'libs/lib/vitest.config.ts': "export default { test: { forceRerunTriggers: ['/etc/hosts'], reporters: [['junit', { outputFile: '../../../report.xml' }]] } };\n" }).graph(plugin);
 
         await expect(hashed(workspace, graph, 'lib')).resolves.toContain('libs/lib/vitest.config.ts');
-        expect(outputs(graph, 'lib', 'test')).toStrictEqual(['libs/lib/.vitest/attachments']);
+        expect(Workspace.outputs({ graph, project: 'lib', target: 'test' })).toStrictEqual(['libs/lib/.vitest/attachments']);
     });
 
     it('leaves out of a suite the module a plugin of another suite loads from inside that suite', async ({ workspace }) => {
@@ -296,10 +297,10 @@ describe('test hashes the output files of the codegen tasks it depends on', () =
                 'libs/lib/vitest.config.ts': 'export default {};\n',
             })
             .graph(plugin);
-        const first = await workspace.hashed(external(before), 'lib', 'test');
+        const first = await workspace.hashed({ graph: external(before), project: 'lib', target: 'test' });
 
         const after = await workspace.write({ [edited]: '{"rows":2}\n' }).graph(plugin);
 
-        expect((await workspace.hashed(external(after), 'lib', 'test')) !== first).toBe(changes);
+        expect((await workspace.hashed({ graph: external(after), project: 'lib', target: 'test' })) !== first).toBe(changes);
     });
 });

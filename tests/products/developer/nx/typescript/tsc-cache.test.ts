@@ -1,7 +1,8 @@
 import fs, { rmSync } from 'node:fs';
 import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-typescript';
-import { it, typescript } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { describe, expect, vi } from 'vitest';
 
@@ -58,7 +59,7 @@ describe('tsc inference reused across graph runs', () => {
         },
         { case: 'the extended base config turns emitting on', before: {}, files: { 'tsconfig.base.json': '{"compilerOptions":{"strict":true,"outDir":"dist"}}' } },
     ])('infers from a warm cache what a cold read infers after $case', async ({ before, files }, { workspace }) => {
-        workspace.install(typescript).write({ ...WORKSPACE, ...before });
+        workspace.install(Workspace.typescript).write({ ...WORKSPACE, ...before });
         const initial = targets(await workspace.graph(plugin));
 
         const warm = targets(await workspace.write(files).graph(plugin));
@@ -70,7 +71,7 @@ describe('tsc inference reused across graph runs', () => {
     });
 
     it('infers the targets it read before once the compiler stops resolving, while every config and source is unchanged', async ({ workspace }) => {
-        workspace.install(typescript).write(WORKSPACE);
+        workspace.install(Workspace.typescript).write(WORKSPACE);
         const fresh = targets(await workspace.graph(plugin));
 
         const cached = targets(await workspace.remove('node_modules/typescript').graph(plugin));
@@ -80,7 +81,7 @@ describe('tsc inference reused across graph runs', () => {
     });
 
     it('caches unregistered tsconfigs and dual-manifest project.json files so warm passes never re-read manifests', async ({ workspace }) => {
-        workspace.install(typescript).write({
+        workspace.install(Workspace.typescript).write({
             ...WORKSPACE,
             'apps/app/project.json': '{"name":"app"}',
         });

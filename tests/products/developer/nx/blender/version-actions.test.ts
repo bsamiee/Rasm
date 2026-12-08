@@ -7,7 +7,8 @@ import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import blender from '@rasm/nx-blender';
 import BlenderVersionActions from '@rasm/nx-blender/version-actions';
 import { releasePublish } from '@rasm/nx/executors/release-publish';
-import { it, prependPath, versionActions, type Workspace } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { Effect, Schema } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { FsTree } from 'nx/src/generators/tree';
@@ -32,7 +33,7 @@ const inferred = Effect.fnUntraced(function* (workspace: Workspace, text: string
             .graph(blender),
     );
     const tree = new FsTree(workspace.root, false);
-    const actions = yield* Effect.promise(() => versionActions(BlenderVersionActions, tree, graph, PROJECT, readNxJson(workspace.root).release));
+    const actions = yield* Effect.promise(() => Workspace.versionActions(BlenderVersionActions, { tree, graph, project: PROJECT, release: readNxJson(workspace.root).release }));
     return { actions, tree };
 });
 
@@ -64,7 +65,7 @@ describe('@rasm/nx-blender/version-actions', () => {
             const next = parts.join('.');
             const tree = createTreeWithEmptyWorkspace();
             tree.write(FILE, RENDER('1.0.0'));
-            const actions = yield* Effect.promise(() => versionActions(BlenderVersionActions, tree, GRAPH, PROJECT));
+            const actions = yield* Effect.promise(() => Workspace.versionActions(BlenderVersionActions, { tree, graph: GRAPH, project: PROJECT }));
 
             yield* Effect.promise(() => actions.updateProjectVersion(tree, next));
 
@@ -109,7 +110,7 @@ describe('@rasm/nx-blender/version-actions', () => {
 
     test('integrates with @rasm/nx:release-publish to skip published archives, upload unpublished ones, and gate on HEAD tags and credentials', async ({ workspace, store, log }) => {
         const curlLog = join(workspace.root, 'curl.log');
-        prependPath(join(workspace.root, '.bin'), { curl: `printf '%s\\n' "$*" >> "${curlLog}"` });
+        Workspace.prependPath(join(workspace.root, '.bin'), { curl: `printf '%s\\n' "$*" >> "${curlLog}"` });
         vi.stubEnv('BLENDER_EXTENSIONS_TOKEN', 'secret-token');
         workspace
             .install(import.meta.resolve('@rasm/nx-blender/package.json'))
@@ -124,7 +125,7 @@ describe('@rasm/nx-blender/version-actions', () => {
         const graph = await workspace.graph(blender, { outputPath: '.artifacts/blender/{projectName}' });
 
         const git = workspace.committed();
-        await workspace.execute(releasePublish, graph, PROJECT, 'nx-release-publish');
+        await workspace.execute(releasePublish, { graph, project: PROJECT, target: 'nx-release-publish' });
 
         expect(log).toHaveBeenCalledWith(expect.stringMatching(/^skipped marker_tools: no tag at HEAD$/u));
 
@@ -139,7 +140,7 @@ describe('@rasm/nx-blender/version-actions', () => {
             }),
         );
 
-        await workspace.execute(releasePublish, graph, PROJECT, 'nx-release-publish');
+        await workspace.execute(releasePublish, { graph, project: PROJECT, target: 'nx-release-publish' });
 
         const uploaded = readFileSync(curlLog, 'utf-8').trim().split('\n');
 

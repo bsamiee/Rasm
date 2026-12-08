@@ -1,5 +1,6 @@
 import { refused } from '@rasm/testing/errors';
 import * as NxTesting from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { Record } from 'effect';
 import { describe, expect } from 'vitest';
 import { configuredGraph, presets, ran } from '#/fixtures';
@@ -25,7 +26,7 @@ const it = NxTesting.it.extend('ready', { scope: 'file' }, async ({ fileWorkspac
 
 describe('test', () => {
     it('runs for each project holding tests after that project builds, building no other project', ({ ready: { graph } }) => {
-        const { tasks } = NxTesting.taskGraph(graph, ['passing'], ['test']);
+        const { tasks } = Workspace.taskGraph({ graph, projects: ['passing'], targets: ['test'] });
 
         expect([Record.keys(tasks).toSorted(), Record.keys(graph.nodes).filter((name) => 'test' in (graph.nodes[name]?.data.targets ?? {}))].map((names) => names.toSorted())).toStrictEqual([
             ['passing:build:default', 'passing:test:default'],

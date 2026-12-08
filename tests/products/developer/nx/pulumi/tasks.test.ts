@@ -4,7 +4,8 @@ import { execPath } from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { ProjectGraph } from '@nx/devkit';
 import pulumi from '@rasm/nx-pulumi';
-import { it as nx, taskGraph, type Workspace } from '@rasm/testing/nx';
+import { it as nx } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -63,7 +64,7 @@ const withExternalNodes = (graph: ProjectGraph, versions: Readonly<Record<string
     },
 });
 
-const hashed = (workspace: Workspace, graph: ProjectGraph, project: string, target: string, versions: Readonly<Record<string, string>>) => workspace.hashed(withExternalNodes(graph, versions), project, target, undefined, {});
+const hashed = (workspace: Workspace, graph: ProjectGraph, project: string, target: string, versions: Readonly<Record<string, string>>) => workspace.hashed({ graph: withExternalNodes(graph, versions), project, target }, {});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -80,7 +81,7 @@ describe('task order', () => {
     ])('$task runs $before first: $runs', ({ task, before, runs }, { stacks: { graph } }) => {
         const [project = '', target = ''] = task.split(':');
 
-        const { dependencies } = taskGraph(graph, [project], [target]);
+        const { dependencies } = Workspace.taskGraph({ graph, projects: [project], targets: [target] });
 
         expect(dependencies[task]?.some(({ id }) => id === before)).toBe(runs);
     });
@@ -92,7 +93,7 @@ describe('task order', () => {
             .graph(pulumi);
 
         const resolved = execFileSync(...workspace.spawned(execPath, ['--input-type=module', '--eval', "console.log(import.meta.resolve('typed'))"], { cwd: join(workspace.root, 'packages/conditioned'), encoding: 'utf-8' }));
-        const { dependencies } = taskGraph(graph, ['conditioned'], ['deploy']);
+        const { dependencies } = Workspace.taskGraph({ graph, projects: ['conditioned'], targets: ['deploy'] });
 
         expect({ resolved: fileURLToPath(resolved.trim()), built: dependencies['conditioned:deploy']?.some(({ id }) => id === 'typed:build') }).toStrictEqual({ resolved: join(workspace.root, 'packages/typed/index.ts'), built: false });
     });
@@ -101,7 +102,7 @@ describe('task order', () => {
 describe('what the program targets hash', () => {
     it('hashes for a hosted project the packages its program depends on and the import closure of its hosting config', async ({ stacks: { workspace, graph } }) => {
         const installed = withExternalNodes(graph, { '@pulumi/pulumi': '3.0.0', '@pulumi/cloudflare': '6.0.0', react: '19.0.0' });
-        const { files } = await workspace.planned(installed, 'site', 'dry-run');
+        const { files } = await workspace.planned({ graph: installed, project: 'site', target: 'dry-run' });
 
         expect(files).toContain('packages/shared/package.json');
         expect(files).toContain('packages/shared/hosting.ts');

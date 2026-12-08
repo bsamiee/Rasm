@@ -25,13 +25,13 @@ describe('python clean', () => {
         vi.stubEnv('PYTHONPYCACHEPREFIX', undefined);
         const graph = await workspace.graph(python, { environmentPath: 'tmp/environments/{projectName}' });
         const before = workspace.files();
-        const checked = await workspace.execute(runCommands, graph, 'library', 'check');
-        const tested = await workspace.run(graph, 'library', 'test');
+        const checked = await workspace.execute(runCommands, { graph, project: 'library', target: 'check' });
+        const tested = await workspace.run({ graph, project: 'library', target: 'test' });
         const written = [...workspace.files().difference(before)].filter(kept);
 
-        await workspace.execute(clean, graph, 'library', 'clean');
+        await workspace.execute(clean, { graph, project: 'library', target: 'clean' });
         const plain = [...workspace.files()].filter(kept);
-        await workspace.execute(clean, graph, 'library', 'clean', 'cache');
+        await workspace.execute(clean, { graph, project: 'library', target: 'clean', configuration: 'cache' });
         const emptied = [...workspace.files()].filter(kept);
 
         expect([checked.success, tested.success]).toStrictEqual([true, true]);

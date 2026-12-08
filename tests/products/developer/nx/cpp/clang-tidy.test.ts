@@ -57,7 +57,7 @@ describe('clang-tidy targets', () => {
             }),
         );
 
-        const { success } = await workspace.execute(cmake, graph, 'fixture_core', 'fix');
+        const { success } = await workspace.execute(cmake, { graph, project: 'fixture_core', target: 'fix' });
         const fixesDir = join(workspace.root, 'build/fix/fixes');
 
         expect([success, readFileSync(join(workspace.root, 'libs/core/core.cpp'), 'utf-8'), readFileSync(join(workspace.root, 'build/lint/CMakeCache.txt'), 'utf-8').includes('EXPORT_FIXES_DIR'), existsSync(fixesDir) && readdirSync(fixesDir, { recursive: true }).length > 0]).toStrictEqual([
@@ -89,7 +89,7 @@ describe('clang-tidy targets', () => {
             }),
         });
 
-        const { success } = await workspace.execute(cmake, graph, 'fixture_core', 'fix');
+        const { success } = await workspace.execute(cmake, { graph, project: 'fixture_core', target: 'fix' });
 
         expect([success, readFileSync(join(workspace.root, 'libs/core/none.c'), 'utf-8')]).toStrictEqual([true, 'int *none(void) { return nullptr; }\n']);
     });

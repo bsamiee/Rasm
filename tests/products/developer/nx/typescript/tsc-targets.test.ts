@@ -1,6 +1,7 @@
 import plugin from '@rasm/nx-typescript';
 import { refused } from '@rasm/testing/errors';
-import { it, taskGraph, typescript } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -23,22 +24,18 @@ describe('projects nx check type-checks', () => {
         },
     ])('schedules $checked for nx check of a tsconfig.json $case', async ({ files, checked }, { workspace }) => {
         const graph = await workspace
-            .install(typescript)
+            .install(Workspace.typescript)
             .write({ ...ROOT, ...files })
             .graph(plugin);
 
-        const { tasks } = taskGraph(
-            graph,
-            Object.keys(graph.nodes).filter((project) => 'check' in (graph.nodes[project]?.data.targets ?? {})),
-            ['check'],
-        );
+        const { tasks } = Workspace.taskGraph({ graph, projects: Object.keys(graph.nodes).filter((project) => 'check' in (graph.nodes[project]?.data.targets ?? {})), targets: ['check'] });
 
         expect(Object.keys(tasks).filter((task) => task.endsWith(':check'))).toStrictEqual(checked);
     });
 
     it('schedules for an emitting project its build after upstream build, with no no-op check--tsc, and schedules build before check on publishable packages', async ({ workspace }) => {
         const graph = await workspace
-            .install(typescript, new URL('../package.json', import.meta.resolve('publint')).href)
+            .install(Workspace.typescript, new URL('../package.json', import.meta.resolve('publint')).href)
             .write({
                 ...ROOT,
                 'libs/lib/package.json': '{"name":"lib"}',
@@ -52,7 +49,7 @@ describe('projects nx check type-checks', () => {
 
         expect(graph.nodes['lib']?.data.targets?.['check--tsc']).toBeUndefined();
         expect(graph.nodes['lib']?.data.targets?.['check']).toBeUndefined();
-        expect(taskGraph(graph, ['pub'], ['check']).dependencies).toMatchObject({
+        expect(Workspace.taskGraph({ graph, projects: ['pub'], targets: ['check'] }).dependencies).toMatchObject({
             'pub:check': [{ id: 'lib:build' }, { id: 'pub:build' }],
             'pub:build': [{ id: 'lib:build' }],
         });
@@ -60,7 +57,7 @@ describe('projects nx check type-checks', () => {
 
     it('writes OS constraints to metadata.platforms and emits zero technology:* or os:* tags', async ({ workspace }) => {
         const graph = await workspace
-            .install(typescript)
+            .install(Workspace.typescript)
             .write({
                 ...ROOT,
                 'libs/mac/package.json': '{"name":"mac","version":"1.0.0","os":["darwin"]}',
@@ -77,7 +74,7 @@ describe('projects nx check type-checks', () => {
 
     it('honors target name overrides from plugin options', async ({ workspace }) => {
         const graph = await workspace
-            .install(typescript)
+            .install(Workspace.typescript)
             .write({ ...ROOT, 'libs/lib/package.json': '{"name":"lib","version":"1.0.0"}', 'libs/lib/tsconfig.json': EMITTING, 'libs/lib/index.ts': 'export {};' })
             .graph(plugin, { buildTargetName: 'compile', packTargetName: 'tarball' });
 
@@ -90,7 +87,7 @@ describe('projects nx check type-checks', () => {
     });
 
     it('refuses the graph when the compiler package does not resolve, naming it', async ({ workspace }) => {
-        workspace.install(typescript).write({ ...ROOT, 'libs/lib/package.json': '{"name":"lib"}', 'libs/lib/tsconfig.json': '{"files":["index.ts"]}', 'libs/lib/index.ts': 'export {};' });
+        workspace.install(Workspace.typescript).write({ ...ROOT, 'libs/lib/package.json': '{"name":"lib"}', 'libs/lib/tsconfig.json': '{"files":["index.ts"]}', 'libs/lib/index.ts': 'export {};' });
 
         await expect(workspace.graph(plugin, { compiler: '@absent/compiler' })).rejects.toSatisfy(refused(/@absent\/compiler\/sync opens no snapshot/u));
     });

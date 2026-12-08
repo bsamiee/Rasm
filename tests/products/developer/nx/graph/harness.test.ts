@@ -3,7 +3,7 @@ import { dirname } from 'node:path';
 import { execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import type { ProjectGraph } from '@nx/devkit';
-import { limitToTest } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { Effect, Option, Result, Schema } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { harness } from '#/harness';
@@ -365,7 +365,7 @@ describe('harness.selectBatchSamples & renderMarkdownSummary', () => {
     });
 
     it('prints CLI help with exit 0 when invoked directly under Node', () => {
-        const output = execFileSync(...limitToTest(execPath, ['--disable-warning=ExperimentalWarning', HARNESS_PATH, '--help'], { cwd: dirname(HARNESS_PATH), encoding: 'utf-8', stdio: ['ignore', 'pipe', 'pipe'] }));
+        const output = execFileSync(...Workspace.spawned(execPath, ['--disable-warning=ExperimentalWarning', HARNESS_PATH, '--help'], { cwd: dirname(HARNESS_PATH), encoding: 'utf-8', stdio: ['ignore', 'pipe', 'pipe'] }));
 
         expect(output).toContain('nx-bench');
         expect(output).toContain('--suite');

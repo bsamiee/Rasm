@@ -2,7 +2,8 @@ import { spawnSync } from 'node:child_process';
 import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-typescript';
 import { refused } from '@rasm/testing/errors';
-import { it, typescript, type Workspace } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { assert, describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -11,7 +12,7 @@ const ROOT = { 'package.json': '{"name":"root","type":"module","workspaces":["li
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const hashed = (workspace: Workspace, graph: ProjectGraph, target: string, tool: string) => workspace.planned({ ...graph, externalNodes: { [`npm:${tool}`]: { type: 'npm', name: `npm:${tool}`, data: { packageName: tool, version: '6.0.0' } } } }, 'root', target).then(({ files }) => files.toSorted());
+const hashed = (workspace: Workspace, graph: ProjectGraph, target: string, tool: string) => workspace.planned({ graph: { ...graph, externalNodes: { [`npm:${tool}`]: { type: 'npm', name: `npm:${tool}`, data: { packageName: tool, version: '6.0.0' } } } }, project: 'root', target }).then(({ files }) => files.toSorted());
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -51,7 +52,7 @@ describe('workspace root checks', () => {
 
     it('hashes the sources, manifests, configurations, and lockfile knip reads for check--typescript, leaving out documents, stylesheets, and manifests no knip plugin reads', async ({ workspace }) => {
         const graph = await workspace
-            .install(typescript, new URL('../package.json', import.meta.resolve('knip')).href)
+            .install(Workspace.typescript, new URL('../package.json', import.meta.resolve('knip')).href)
             .write({
                 ...ROOT,
                 '.config/knip.json': '{"ignoreBinaries":["uv"]}',
@@ -72,7 +73,7 @@ describe('workspace root checks', () => {
 
     it('wires root clean -c cache and mergeable root fix for unowned scripts', async ({ workspace }) => {
         const graph = await workspace
-            .install(typescript, import.meta.resolve('oxlint/package.json'))
+            .install(Workspace.typescript, import.meta.resolve('oxlint/package.json'))
             .write({
                 'package.json': '{"name":"root","type":"module"}',
                 'pnpm-lock.yaml': '',

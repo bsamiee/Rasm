@@ -2,7 +2,8 @@ import { assert, describe, expect, it } from '@effect/vitest';
 import type { Tree } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import SwiftVersionActions from '@rasm/nx-swift/version-actions';
-import { listen, versionActions } from '@rasm/testing/nx';
+import { listen } from '@rasm/testing/server';
+import { Workspace } from '@rasm/testing/workspace';
 import { Effect, Schema, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -60,7 +61,8 @@ const MANIFESTS = {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const createVersionActions = (tree: Tree, versionActionsOptions: Readonly<Record<string, unknown>>) => versionActions(SwiftVersionActions, tree, { nodes: { 'my-lib': { name: 'my-lib', type: 'app', data: { root: 'packages/my-lib', release: { version: { versionActionsOptions } } } } }, dependencies: {} }, 'my-lib');
+const createVersionActions = (tree: Tree, versionActionsOptions: Readonly<Record<string, unknown>>) =>
+    Workspace.versionActions(SwiftVersionActions, { tree, graph: { nodes: { 'my-lib': { name: 'my-lib', type: 'app', data: { root: 'packages/my-lib', release: { version: { versionActionsOptions } } } } }, dependencies: {} }, project: 'my-lib' });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

@@ -6,7 +6,8 @@ import { DependencyType, type NxJsonConfiguration, type ProjectGraph, type Tree 
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import rust from '@rasm/nx-rust';
 import RustVersionActions, { afterAllProjectsVersioned } from '@rasm/nx-rust/version-actions';
-import { it, versionActions } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { Arbitrary, Effect, Record, Schema } from 'effect';
 import { describe, expect } from 'vitest';
 import { toolchain } from '#/fixtures';
@@ -19,8 +20,13 @@ const graph: ProjectGraph = { nodes: { dependency: { name: 'dependency', type: '
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const actioned = (tree: Tree, project = 'my-lib', versionConfig?: NonNullable<NxJsonConfiguration['release']>['version']) =>
-    versionActions(RustVersionActions, tree, { nodes: { [project]: { name: project, type: 'lib', data: { root: 'packages/my-lib', release: { version: { versionActionsOptions: { workspace: 'Cargo.toml', lock: 'Cargo.lock' } } } } } }, dependencies: {} }, project, {
-        groups: { crates: { projects: [project], projectsRelationship: 'independent', ...(versionConfig !== undefined && { version: versionConfig }) } },
+    Workspace.versionActions(RustVersionActions, {
+        tree,
+        graph: { nodes: { [project]: { name: project, type: 'lib', data: { root: 'packages/my-lib', release: { version: { versionActionsOptions: { workspace: 'Cargo.toml', lock: 'Cargo.lock' } } } } } }, dependencies: {} },
+        project,
+        release: {
+            groups: { crates: { projects: [project], projectsRelationship: 'independent', ...(versionConfig !== undefined && { version: versionConfig }) } },
+        },
     });
 
 const written = (files: Readonly<Record<string, string>>) => {
@@ -143,8 +149,13 @@ describe('preserveMatchingDependencyRanges', () => {
         const depManifest = '[package]\nname = "dependency"\nversion = "1.0.0"\n';
         const appManifest = '[package]\nname = "my-lib"\nversion = "1.0.0"\n\n[dependencies]\ndependency.workspace = true\n';
         const tree = written({ 'Cargo.toml': rootManifest, 'packages/dependency/Cargo.toml': depManifest, [MANIFEST]: appManifest });
-        const depActions = await versionActions(RustVersionActions, tree, { nodes: { dependency: { name: 'dependency', type: 'lib', data: { root: 'packages/dependency', release: { version: { versionActionsOptions: { workspace: 'Cargo.toml', lock: 'Cargo.lock' } } } } } }, dependencies: {} }, 'dependency', {
-            groups: { crates: { projects: ['dependency'], projectsRelationship: 'independent', version: { preserveMatchingDependencyRanges: true } } },
+        const depActions = await Workspace.versionActions(RustVersionActions, {
+            tree,
+            graph: { nodes: { dependency: { name: 'dependency', type: 'lib', data: { root: 'packages/dependency', release: { version: { versionActionsOptions: { workspace: 'Cargo.toml', lock: 'Cargo.lock' } } } } } }, dependencies: {} },
+            project: 'dependency',
+            release: {
+                groups: { crates: { projects: ['dependency'], projectsRelationship: 'independent', version: { preserveMatchingDependencyRanges: true } } },
+            },
         });
         const appActions = await actioned(tree, 'my-lib', { preserveMatchingDependencyRanges: true });
 

@@ -1,5 +1,5 @@
 import plugin from '@rasm/nx-dotnet';
-import { unportable } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { expect, vi } from 'vitest';
 import { mode, node, report, reported as it } from '#/analyzer';
 
@@ -35,5 +35,5 @@ it('states posix roots, inputs, outputs, and edges for nested, Yak, and parent-r
         })
         .graph(plugin);
 
-    expect([unportable(graph), graph.dependencies['App'], graph.dependencies['App.Tests']]).toStrictEqual([[], [{ source: 'App', target: 'Core', type: 'static' }], [{ source: 'App.Tests', target: 'App', type: 'static' }]]);
+    expect([Workspace.unportable(graph), graph.dependencies['App'], graph.dependencies['App.Tests']]).toStrictEqual([[], [{ source: 'App', target: 'Core', type: 'static' }], [{ source: 'App.Tests', target: 'App', type: 'static' }]]);
 });

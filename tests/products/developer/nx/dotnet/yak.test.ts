@@ -6,7 +6,8 @@ import { installYak } from '@rasm/nx-dotnet/executors/yak-install';
 import { packYak } from '@rasm/nx-dotnet/executors/yak-pack';
 import DotnetVersionActions from '@rasm/nx-dotnet/version-actions';
 import { refused } from '@rasm/testing/errors';
-import { listen, prependPath, versionActions } from '@rasm/testing/nx';
+import { listen } from '@rasm/testing/server';
+import { Workspace } from '@rasm/testing/workspace';
 import { Effect, Option, Record, Schema } from 'effect';
 import { Yaml } from 'effect/encoding';
 import { describe, expect, vi } from 'vitest';
@@ -151,7 +152,7 @@ describe('yak-pack and yak-install executors', () => {
     it('stages publish files excluding earlier .yak archives, forwards --platform, and replaces earlier archives in outputPath', async ({ workspace }) => {
         host.platform = 'darwin';
         const log = join(workspace.root, 'yak.log');
-        prependPath(join(workspace.root, '.bin'), {
+        Workspace.prependPath(join(workspace.root, '.bin'), {
             yak: `printf '%s\\n' "$@" > '${log}'\ncontents=$(find . -type f | sort)\nprintf '%s\\n' "$contents" > arches-0.1.0-rh9_0-mac.yak`,
         });
         const graph = await workspace
@@ -167,7 +168,7 @@ describe('yak-pack and yak-install executors', () => {
             })
             .graph(plugin);
 
-        await expect(workspace.execute(packYak, graph, 'Arches', 'pack')).resolves.toStrictEqual({ success: true });
+        await expect(workspace.execute(packYak, { graph, project: 'Arches', target: 'pack' })).resolves.toStrictEqual({ success: true });
 
         expect({
             args: readFileSync(log, 'utf-8').trim().split('\n'),
@@ -185,7 +186,7 @@ describe('yak-pack and yak-install executors', () => {
     it('replaces an earlier archive when source and outputPath are the same folder and omits --platform for any', async ({ workspace }) => {
         host.platform = 'darwin';
         const log = join(workspace.root, 'yak.log');
-        prependPath(join(workspace.root, '.bin'), {
+        Workspace.prependPath(join(workspace.root, '.bin'), {
             yak: `printf '%s\\n' "$@" > '${log}'\ncontents=$(find . -type f | sort)\nprintf '%s\\n' "$contents" > marker-1.2.3-any-any.yak`,
         });
         const graph = await workspace
@@ -197,7 +198,7 @@ describe('yak-pack and yak-install executors', () => {
             })
             .graph(plugin);
 
-        await expect(workspace.execute(packYak, graph, 'Marker', 'pack')).resolves.toStrictEqual({ success: true });
+        await expect(workspace.execute(packYak, { graph, project: 'Marker', target: 'pack' })).resolves.toStrictEqual({ success: true });
 
         expect({
             args: readFileSync(log, 'utf-8').trim().split('\n'),
@@ -213,7 +214,7 @@ describe('yak-pack and yak-install executors', () => {
     it('uninstalls before installing built .yak archives on darwin and refuses linux', async ({ workspace }) => {
         host.platform = 'darwin';
         const log = join(workspace.root, 'install.log');
-        prependPath(join(workspace.root, '.bin'), { yak: `printf '%s\\n' "$*" >> '${log}'` });
+        Workspace.prependPath(join(workspace.root, '.bin'), { yak: `printf '%s\\n' "$*" >> '${log}'` });
         const graph = await workspace
             .write({
                 'apps/Arches/Arches.csproj': CSPROJ('0.1.0'),
@@ -223,12 +224,12 @@ describe('yak-pack and yak-install executors', () => {
             })
             .graph(plugin);
 
-        await expect(workspace.execute(installYak, graph, 'Arches', 'install')).resolves.toStrictEqual({ success: true });
+        await expect(workspace.execute(installYak, { graph, project: 'Arches', target: 'install' })).resolves.toStrictEqual({ success: true });
         expect(readFileSync(log, 'utf-8').trim().split('\n')).toStrictEqual(['uninstall arches', `install ${join(workspace.root, 'out/package/arches-0.1.0-rh9_0-mac.yak')}`]);
 
         host.platform = 'linux';
 
-        await expect(workspace.execute(installYak, graph, 'Arches', 'install')).rejects.toThrow(/darwin or win32, not linux/u);
+        await expect(workspace.execute(installYak, { graph, project: 'Arches', target: 'install' })).rejects.toThrow(/darwin or win32, not linux/u);
     });
 });
 
@@ -243,7 +244,7 @@ describe('DotnetVersionActions for Yak', () => {
             })
             .graph(plugin);
         const tree = new FsTree(workspace.root, false);
-        const actions = await versionActions(DotnetVersionActions, tree, graph, 'Arches');
+        const actions = await Workspace.versionActions(DotnetVersionActions, { tree, graph, project: 'Arches' });
 
         await expect(actions.readCurrentVersionFromSourceManifest(tree)).resolves.toStrictEqual({ currentVersion: '0.1.0', manifestPath: 'apps/Arches/Arches.csproj' });
 
@@ -264,7 +265,7 @@ describe('DotnetVersionActions for Yak', () => {
             })
             .graph(plugin);
         const tree = new FsTree(workspace.root, false);
-        const actions = await versionActions(DotnetVersionActions, tree, graph, 'Marker');
+        const actions = await Workspace.versionActions(DotnetVersionActions, { tree, graph, project: 'Marker' });
 
         await expect(actions.readCurrentVersionFromSourceManifest(tree)).resolves.toStrictEqual({ currentVersion: '1.0.0', manifestPath: 'rhino/manifest.yml' });
 
@@ -308,8 +309,8 @@ describe('DotnetVersionActions for Yak', () => {
             })
             .graph(plugin, { yakSource: `${source}///` });
         const tree = new FsTree(workspace.root, false);
-        const arches = await versionActions(DotnetVersionActions, tree, graph, 'Arches');
-        const missing = await versionActions(DotnetVersionActions, tree, graph, 'Missing');
+        const arches = await Workspace.versionActions(DotnetVersionActions, { tree, graph, project: 'Arches' });
+        const missing = await Workspace.versionActions(DotnetVersionActions, { tree, graph, project: 'Missing' });
         const [latest, matchedFile, unmatchedFile, notFound] = await Promise.all([
             arches.readCurrentVersionFromRegistry(tree, {}),
             arches.readCurrentVersionFromRegistry(tree, { file: String.raw`out\ARCHES-0.1.0-RH9_0-MAC.YAK` }),

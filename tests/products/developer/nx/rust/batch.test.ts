@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { stdout } from 'node:process';
 import rust from '@rasm/nx-rust';
 import { cargo } from '@rasm/nx-rust/executors/cargo';
-import { it, taskTimes } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { rustPackage, shared, toolchain } from '#/fixtures';
@@ -42,7 +43,7 @@ describe('cargo batch', () => {
             .graph(rust);
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
 
-        const results = await workspace.batch(cargo, graph, ['app', 'two'], 'build');
+        const results = await workspace.batch(cargo, { graph, projects: ['app', 'two'], target: 'build' });
 
         expect(Record.map(results, ({ success, status }) => ({ success, status }))).toStrictEqual({ 'two:build': { success: false, status: undefined }, 'app:build': { success: false, status: 'skipped' } });
         expect([results['two:build']?.terminalOutput.includes('absent_function'), existsSync(join(workspace.root, 'target/debug/app'))]).toStrictEqual([true, true]);
@@ -59,7 +60,7 @@ describe('cargo batch', () => {
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
         const [written, logged] = [vi.spyOn(stdout, 'write').mockReturnValue(true), vi.spyOn(console, 'log').mockReturnValue(undefined)];
 
-        const results = await workspace.batch(cargo, graph, projects, 'build');
+        const results = await workspace.batch(cargo, { graph, projects, target: 'build' });
 
         const printed = [...written.mock.calls.map(([chunk]) => String(chunk)), ...logged.mock.calls.map(([text]) => String(text)), ...Record.values(results).map(({ terminalOutput }) => terminalOutput)].join('');
 
@@ -73,10 +74,10 @@ describe('cargo batch', () => {
             .graph(rust, { moduleFilesEnvPrefix: 'MODULE_FILES_' });
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
         const compiled = () => globSync('target/debug/**/libtwo-*.rlib', { cwd: workspace.root }).map((file) => statSync(join(workspace.root, file)).mtimeMs);
-        await workspace.batch(cargo, graph, ['app'], 'build');
+        await workspace.batch(cargo, { graph, projects: ['app'], target: 'build' });
         const alone = compiled();
 
-        await workspace.batch(cargo, graph, ['app', 'two'], 'build');
+        await workspace.batch(cargo, { graph, projects: ['app', 'two'], target: 'build' });
 
         expect([alone.length, compiled()]).toStrictEqual([1, alone]);
     });
@@ -86,11 +87,11 @@ describe('cargo batch', () => {
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
         const before = vi.getRealSystemTime();
 
-        const results = await workspace.batch(cargo, graph, ['app', 'two'], 'build');
+        const results = await workspace.batch(cargo, { graph, projects: ['app', 'two'], target: 'build' });
 
         const after = vi.getRealSystemTime();
 
-        expect(results).toStrictEqual({ 'two:build': taskTimes(before, after), 'app:build': taskTimes(before, after) });
+        expect(results).toStrictEqual({ 'two:build': Workspace.taskTimes(before, after), 'app:build': Workspace.taskTimes(before, after) });
         expect((results['app:build']?.endTime ?? 0) - (results['two:build']?.endTime ?? 0)).toBeGreaterThan(0);
     });
 
@@ -105,7 +106,7 @@ describe('cargo batch', () => {
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
         const built = Record.fromIterableWith(['a', 'b'], (crate) => [`${crate}:build`, spawnSync(...workspace.spawned('cargo', ['build', '--package', crate, '--quiet'])).status === 0] as const);
 
-        const results = await workspace.batch(cargo, graph, ['a', 'b'], 'build');
+        const results = await workspace.batch(cargo, { graph, projects: ['a', 'b'], target: 'build' });
 
         expect([built, Record.map(results, ({ success }) => success)]).toStrictEqual([alone, alone]);
     });
@@ -122,7 +123,7 @@ describe('test batch', () => {
             .graph(rust);
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
 
-        const results = await workspace.batch(cargo, graph, ['app', 'two'], 'test');
+        const results = await workspace.batch(cargo, { graph, projects: ['app', 'two'], target: 'test' });
 
         expect(Record.map(results, ({ success }) => success)).toStrictEqual({ 'two:test': false, 'app:test': true });
         expect([results['two:test']?.terminalOutput.includes(said), results['app:test']?.terminalOutput.includes(said)]).toStrictEqual([true, false]);
@@ -141,11 +142,11 @@ describe('test batch', () => {
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
         const before = vi.getRealSystemTime();
 
-        const results = await workspace.batch(cargo, graph, ['app', 'two'], 'test');
+        const results = await workspace.batch(cargo, { graph, projects: ['app', 'two'], target: 'test' });
 
         const after = vi.getRealSystemTime();
 
-        expect(results).toStrictEqual({ 'two:test': taskTimes(before, after), 'app:test': taskTimes(before, after) });
+        expect(results).toStrictEqual({ 'two:test': Workspace.taskTimes(before, after), 'app:test': Workspace.taskTimes(before, after) });
         expect(['two', 'app'].filter((crate) => (results[`${crate}:test`]?.endTime ?? 0) < Number(readFileSync(join(workspace.root, 'crates', crate, 'ran'), 'utf-8')))).toStrictEqual([]);
     });
 });

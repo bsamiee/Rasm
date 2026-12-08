@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { type ProjectGraph, readJsonFile, type TargetConfiguration } from '@nx/devkit';
 import type { PackageJson } from '@nx/devkit/internal';
 import plugin from '@rasm/nx-dotnet';
-import { environment, type Workspace } from '@rasm/testing/nx';
+import type { Workspace } from '@rasm/testing/workspace';
 import { describe, expect } from 'vitest';
 import { mode, node, report, reported as it } from '#/analyzer';
 
@@ -35,7 +35,7 @@ const TESTED = {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const hashed = (workspace: Workspace, graph: ProjectGraph, project: string, target: string, set: Readonly<Record<string, string>> = {}) => workspace.hashed(graph, project, target, undefined, environment(workspace.root, set));
+const hashed = (workspace: Workspace, graph: ProjectGraph, project: string, target: string, set: Readonly<Record<string, string>> = {}) => workspace.hashed({ graph, project, target }, workspace.environment(set));
 
 const stated = (folder: string, target: string, inferred: Readonly<Record<string, TargetConfiguration>> = {}) => {
     const manifest = readJsonFile<PackageJson>(join(import.meta.dirname, '../../../../..', folder, 'package.json'));

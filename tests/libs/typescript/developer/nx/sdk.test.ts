@@ -14,7 +14,8 @@ import { paths } from '@rasm/nx/paths';
 import { runtime } from '@rasm/nx/runtime';
 import { versionActions } from '@rasm/nx/version-actions';
 import { evaluate } from '@rasm/nx/worker';
-import { it, versionActions as loadVersionActions } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { DateTime, Effect, Formatter, Option, Schema, SemVer, Stream } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
@@ -47,8 +48,8 @@ describe('executor.batch', () => {
             })
             .graph({});
 
-        const single = await workspace.execute(batched, graph, 'a', 'check');
-        const batchResults = await workspace.batch(batched, graph, ['a', 'b'], 'check');
+        const single = await workspace.execute(batched, { graph, project: 'a', target: 'check' });
+        const batchResults = await workspace.batch(batched, { graph, projects: ['a', 'b'], target: 'check' });
 
         expect(single).toMatchObject({ success: true, task: 'a:check', result: { success: true, terminalOutput: 'a:alpha' } });
         expect(batchResults).toStrictEqual({
@@ -75,7 +76,7 @@ describe('run executor', () => {
                 parallel: true,
                 __unparsed__: ['--flag'],
             },
-            workspace.context(graph, 'repo', 'run'),
+            workspace.context({ graph, project: 'repo', target: 'run' }),
         );
 
         expect([readFileSync(join(workspace.root, 'first.txt'), 'utf-8'), readFileSync(join(workspace.root, 'sub/second.txt'), 'utf-8')]).toStrictEqual(['base|one,--flag', 'scoped|two']);
@@ -95,7 +96,7 @@ describe('package executor', () => {
             .graph({});
         chmodSync(join(workspace.root, 'app/dist/bin.sh'), 0o755);
 
-        await packageArchive({ source: 'app/dist', outputPath: 'out/app.zip' }, workspace.context(graph, 'app', 'package'));
+        await packageArchive({ source: 'app/dist', outputPath: 'out/app.zip' }, workspace.context({ graph, project: 'app', target: 'package' }));
 
         const listing = execFileSync('unzip', ['-Z', '-1', join(workspace.root, 'out/app.zip')], { encoding: 'utf-8' })
             .trim()
@@ -328,7 +329,7 @@ describe(versionActions, () => {
             nodes: { pkg: { name: 'pkg', type: 'lib' as const, data: { root: 'pkg', release: { version: { versionActionsOptions: { file: 'custom.json' } } } } } },
             dependencies: {},
         };
-        const actions = await loadVersionActions(CustomActions, tree, graph, 'pkg');
+        const actions = await Workspace.versionActions(CustomActions, { tree, graph, project: 'pkg' });
 
         const source = await actions.readCurrentVersionFromSourceManifest(tree);
         const logs = await actions.updateProjectVersion(tree, '1.2.0');
@@ -370,7 +371,7 @@ describe(versionActions, () => {
             manifests: null,
             readVersion: ({ text }) => Schema.decodeEffect(Manifest)(text).pipe(Effect.map(({ version }) => version)),
         });
-        const empty = await loadVersionActions(EmptyActions, tree, graph, 'pkg');
+        const empty = await Workspace.versionActions(EmptyActions, { tree, graph, project: 'pkg' });
         const multi = new MultiActions(empty.releaseGroup, graph.nodes.pkg, empty.finalConfigForProject);
 
         await expect(multi.readCurrentVersionFromSourceManifest(tree)).resolves.toStrictEqual({ currentVersion: '2.0.0', manifestPath: 'pkg/second.json' });

@@ -104,7 +104,7 @@ describe('central package versions', () => {
                 [lockPath]: locked('4.3.0', 'c2VyaWxvZw=='),
             })
             .graph(plugin);
-        const hashes = (held: ProjectGraph) => Promise.all(['First', 'Second'].map((solution) => workspace.hashed(held, solution, 'check--dotnet')));
+        const hashes = (held: ProjectGraph) => Promise.all(['First', 'Second'].map((solution) => workspace.hashed({ graph: held, project: solution, target: 'check--dotnet' })));
         const before = await hashes(graph);
 
         const after = await hashes(await workspace.write({ [lockPath]: locked('4.3.1', 'bmV4dA==') }).graph(plugin));
@@ -161,15 +161,15 @@ describe('central package versions', () => {
 
         expect([configs.includes(join(workspace.root, member)), configs.includes(join(workspace.root, solution))]).toStrictEqual([true, false]);
 
-        const hash = await workspace.hashed(graph, 'First', 'check--dotnet');
+        const hash = await workspace.hashed({ graph, project: 'First', target: 'check--dotnet' });
         const after = await workspace.write({ [solution]: nugetConfig('https://changed.example/v3/index.json') }).graph(plugin);
 
-        await expect(workspace.hashed(after, 'First', 'check--dotnet')).resolves.toBe(hash);
+        await expect(workspace.hashed({ graph: after, project: 'First', target: 'check--dotnet' })).resolves.toBe(hash);
         expect(after.nodes['First']?.data.targets?.['upgrade--dotnet']?.inputs).toContain(`{workspaceRoot}/${solution}`);
 
         const importedChange = await workspace.write({ [imported]: '<Project><!-- changed --></Project>\n' }).graph(plugin);
 
-        await expect(workspace.hashed(importedChange, 'First', 'check--dotnet')).resolves.not.toBe(hash);
+        await expect(workspace.hashed({ graph: importedChange, project: 'First', target: 'check--dotnet' })).resolves.not.toBe(hash);
     });
 
     it.for([
@@ -194,10 +194,10 @@ describe('central package versions', () => {
                 'apps/App/packages.lock.json': locked('4.3.0', 'c2VyaWxvZw=='),
             })
             .graph(plugin);
-        const [built, checked] = [await workspace.hashed(before, 'App', 'build'), await workspace.hashed(before, 'Workspace', 'check--dotnet')];
+        const [built, checked] = [await workspace.hashed({ graph: before, project: 'App', target: 'build' }), await workspace.hashed({ graph: before, project: 'Workspace', target: 'check--dotnet' })];
 
         const after = await workspace.write(edited).graph(plugin);
 
-        expect([built !== (await workspace.hashed(after, 'App', 'build')), checked !== (await workspace.hashed(after, 'Workspace', 'check--dotnet'))]).toStrictEqual([build, restore]);
+        expect([built !== (await workspace.hashed({ graph: after, project: 'App', target: 'build' })), checked !== (await workspace.hashed({ graph: after, project: 'Workspace', target: 'check--dotnet' }))]).toStrictEqual([build, restore]);
     });
 });

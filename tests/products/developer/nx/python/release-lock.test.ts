@@ -4,7 +4,7 @@ import { join, normalize } from 'node:path';
 import { FsTree } from '@nx/devkit/internal';
 import python from '@rasm/nx-python';
 import PythonVersionActions, { afterAllProjectsVersioned } from '@rasm/nx-python/version-actions';
-import { versionActions } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { describe, expect } from 'vitest';
 import { BUILT, it } from '#/fixtures';
 
@@ -30,7 +30,7 @@ describe('readDependencies', () => {
         execFileSync(...workspace.write(LINKED).spawned('uv', ['lock', '--offline', '--quiet']));
         const graph = await workspace.graph(python);
         const tree = new FsTree(workspace.root, false);
-        const actions = await versionActions(PythonVersionActions, tree, graph, 'application');
+        const actions = await Workspace.versionActions(PythonVersionActions, { tree, graph, project: 'application' });
 
         const dependencies = await actions.readDependencies(tree, graph);
 
@@ -52,7 +52,7 @@ describe('readCurrentVersionFromRegistry', () => {
         });
         execFileSync(...workspace.spawned('uv', ['build', '--wheel', '--quiet', '--out-dir', join(workspace.root, 'nested/proj/wheels')], { cwd: join(workspace.root, 'released') }));
         const tree = new FsTree(workspace.root, false);
-        const actions = await versionActions(PythonVersionActions, tree, { nodes: { 'my-lib': { name: 'my-lib', type: 'lib', data: { root: 'nested/proj/packages/my-lib', release: { version: { versionActionsOptions: { lock: 'nested/proj/uv.lock' } } } } } }, dependencies: {} }, 'my-lib');
+        const actions = await Workspace.versionActions(PythonVersionActions, { tree, graph: { nodes: { 'my-lib': { name: 'my-lib', type: 'lib', data: { root: 'nested/proj/packages/my-lib', release: { version: { versionActionsOptions: { lock: 'nested/proj/uv.lock' } } } } } }, dependencies: {} }, project: 'my-lib' });
 
         const read = await actions.readCurrentVersionFromRegistry(tree, {});
 
@@ -66,7 +66,11 @@ describe('readCurrentVersionFromRegistry', () => {
             'nested/proj/packages/my-lib/pyproject.toml': `[project]\nname = "unpublished-lib"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n${BUILT}`,
         });
         const tree = new FsTree(workspace.root, false);
-        const actions = await versionActions(PythonVersionActions, tree, { nodes: { 'unpublished-lib': { name: 'unpublished-lib', type: 'lib', data: { root: 'nested/proj/packages/my-lib', release: { version: { versionActionsOptions: { lock: 'nested/proj/uv.lock' } } } } } }, dependencies: {} }, 'unpublished-lib');
+        const actions = await Workspace.versionActions(PythonVersionActions, {
+            tree,
+            graph: { nodes: { 'unpublished-lib': { name: 'unpublished-lib', type: 'lib', data: { root: 'nested/proj/packages/my-lib', release: { version: { versionActionsOptions: { lock: 'nested/proj/uv.lock' } } } } } }, dependencies: {} },
+            project: 'unpublished-lib',
+        });
 
         const read = await actions.readCurrentVersionFromRegistry(tree, {});
 

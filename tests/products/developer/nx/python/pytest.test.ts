@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import python from '@rasm/nx-python';
-import { targetOptions, type Workspace } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { APPLICATION, it, LIBRARY, locked, TESTED, workspacedUv } from '#/fixtures';
@@ -46,7 +46,7 @@ describe('pytest and benchmark targets', () => {
         });
         const graph = await workspace.graph(python);
 
-        const result = await workspace.run(graph, 'library', 'test');
+        const result = await workspace.run({ graph, project: 'library', target: 'test' });
 
         expect(result.success).toBe(true);
     });
@@ -55,11 +55,11 @@ describe('pytest and benchmark targets', () => {
         const files = workspacedUv([], [], ['pytest>=8']);
         locked(workspace, { ...files, ...APPLICATION, ...TESTED });
         const graph = await workspace.graph(python);
-        const before = await workspace.hashed(graph, 'library', 'test');
+        const before = await workspace.hashed({ graph, project: 'library', target: 'test' });
 
         const edited = await workspace.write({ 'proj/application/pyproject.toml': APPLICATION['proj/application/pyproject.toml'].replace('["library"]', '["library", "packaging"]') }).graph(python);
-        const after = await workspace.hashed(edited, 'library', 'test');
-        const result = await workspace.run(edited, 'library', 'test');
+        const after = await workspace.hashed({ graph: edited, project: 'library', target: 'test' });
+        const result = await workspace.run({ graph: edited, project: 'library', target: 'test' });
 
         expect(after).not.toBe(before);
         expect(result.terminalOutput).toContain('lockfile');
@@ -68,12 +68,12 @@ describe('pytest and benchmark targets', () => {
 
     it.for(['.', 'nested'])('infers uncached bench under benchmarkPath, excludes hosted blender members from pytest targets, and separates tests from benchmarks with a uv root at %s', async (folder, { workspace }) => {
         const graph = await benchmarked(workspace, folder);
-        const { command } = await targetOptions(Commanded, graph, 'library', 'bench');
+        const { command } = await Workspace.targetOptions(Commanded, { graph, project: 'library', target: 'bench' });
         const hostedTargets = graph.nodes['hosted']?.data.targets ?? {};
 
-        const test = await workspace.run(graph, 'library', 'test');
+        const test = await workspace.run({ graph, project: 'library', target: 'test' });
         vi.stubEnv('PYTEST_ADDOPTS', '--benchmark-disable');
-        const bench = await workspace.run(graph, 'library', 'bench');
+        const bench = await workspace.run({ graph, project: 'library', target: 'bench' });
 
         expect({
             storageFlag: command.includes('--benchmark-autosave --benchmark-storage'),
@@ -98,7 +98,7 @@ describe('pytest and benchmark targets', () => {
         locked(workspace, { ...workspacedUv([], [], ['pytest>=8']), 'proj/library/tests/test_library.py': 'from library import one\n' });
         const graph = await workspace.graph(python);
 
-        const result = await workspace.run(graph, 'library', 'test');
+        const result = await workspace.run({ graph, project: 'library', target: 'test' });
 
         expect(result.terminalOutput).toContain('collected 0 items');
         expect(result.success).toBe(false);

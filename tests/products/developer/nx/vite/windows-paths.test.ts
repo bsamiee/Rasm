@@ -1,5 +1,6 @@
 import plugin from '@rasm/nx-vite';
-import { it, unportable } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
@@ -37,7 +38,7 @@ describe('@rasm/nx-vite under Windows path separators', () => {
         const graph = await workspace.graph(plugin, options);
         const planned = await Schema.decodePromise(Planned)([graph.nodes['web']?.data.targets?.['build']?.options, graph.nodes['web']?.data.targets?.['preview']?.options]);
 
-        expect(unportable(graph)).toStrictEqual([]);
+        expect(Workspace.unportable(graph)).toStrictEqual([]);
         expect(planned.filter(({ command }) => command.includes('\\'))).toStrictEqual([]);
     });
 });

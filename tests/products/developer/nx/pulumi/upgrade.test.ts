@@ -5,6 +5,7 @@ import { upgradeDocker } from '@rasm/nx-docker/executors/upgrade';
 import pulumi from '@rasm/nx-pulumi';
 import { upgradePulumi } from '@rasm/nx-pulumi/executors/upgrade';
 import * as Testing from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { describe, expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -47,9 +48,9 @@ const it = Testing.it
     .extend('upgraded', ({ workspace }) => async (metadata: string, served: Readonly<Record<string, readonly object[]>>, options: { readonly dryRun?: boolean } = {}, meanwhile = '') => {
         const documents = serializeServed(served);
         const graph = await workspace.write({ ...documents, 'package.json': '{"name":"root","workspaces":["packages/*"]}', 'packages/infra/package.json': program(metadata), 'packages/infra/stacks.mjs': 'export {};\n' }).graph(pulumi);
-        Testing.prependPath(join(workspace.root, '.bin'), { gh: `${meanwhile}\nexec jq --compact-output "$4" '${workspace.root}'/"\${5%\\?per_page=100}"` });
+        Workspace.prependPath(join(workspace.root, '.bin'), { gh: `${meanwhile}\nexec jq --compact-output "$4" '${workspace.root}'/"\${5%\\?per_page=100}"` });
         vi.stubGlobal('fetch', ({ host, pathname }: URL) => Promise.resolve(new Response(documents[`${host}${pathname}`], { status: `${host}${pathname}` in documents ? 200 : 404 })));
-        const [ended] = await Promise.allSettled([workspace.execute(upgradePulumi, graph, 'infra', 'upgrade--pulumi', undefined, options)]);
+        const [ended] = await Promise.allSettled([workspace.execute(upgradePulumi, { graph, project: 'infra', target: 'upgrade--pulumi' }, options)]);
         return { ...ended, written: readFileSync(join(workspace.root, 'packages/infra/package.json'), 'utf-8') };
     });
 
@@ -185,14 +186,14 @@ describe('pulumi upgrade', () => {
                 'packages/infra/stacks.mjs': 'export {};\n',
             })
             .graph(merged);
-        Testing.prependPath(join(workspace.root, '.bin'), {
+        Workspace.prependPath(join(workspace.root, '.bin'), {
             gh: `exec jq --compact-output "$4" '${workspace.root}'/"\${5%\\?per_page=100}"`,
             regctl: String.raw`printf '%s\n' v3.8.0 v3.9.0`,
         });
 
-        const { dependencies } = Testing.taskGraph(graph, ['infra'], ['upgrade']);
-        const first = await workspace.execute(upgradePulumi, graph, 'infra', 'upgrade--pulumi');
-        const second = await workspace.execute(upgradeDocker, graph, 'infra', 'upgrade--docker');
+        const { dependencies } = Workspace.taskGraph({ graph, projects: ['infra'], targets: ['upgrade'] });
+        const first = await workspace.execute(upgradePulumi, { graph, project: 'infra', target: 'upgrade--pulumi' });
+        const second = await workspace.execute(upgradeDocker, { graph, project: 'infra', target: 'upgrade--docker' });
         const updated = readFileSync(join(workspace.root, 'packages/infra/package.json'), 'utf-8');
 
         expect({

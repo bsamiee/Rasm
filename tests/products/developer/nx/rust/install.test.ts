@@ -2,7 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import rust from '@rasm/nx-rust';
 import { cargo } from '@rasm/nx-rust/executors/cargo';
-import { it, prependPath } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { describe, expect, vi } from 'vitest';
 import { rustPackage, toolchain } from '#/fixtures';
 
@@ -23,11 +24,11 @@ const crates = {
 describe('install', () => {
     it('installs every binary of the crate into bin of the Cargo install root, built in the release profile', async ({ workspace }) => {
         vi.stubEnv('CARGO_INSTALL_ROOT', join(workspace.root, '.install'));
-        prependPath(join(workspace.root, '.install/bin'), {});
+        Workspace.prependPath(join(workspace.root, '.install/bin'), {});
         const graph = await workspace.install(rustPackage).write(crates).graph(rust);
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
 
-        const { success } = await workspace.execute(cargo, graph, 'cli', 'install');
+        const { success } = await workspace.execute(cargo, { graph, project: 'cli', target: 'install' });
 
         expect(success).toBe(true);
         expect([execFileSync(...workspace.spawned(join(workspace.root, '.install/bin/cli'), [], { encoding: 'utf-8' })), execFileSync(...workspace.spawned(join(workspace.root, '.install/bin/second'), [], { encoding: 'utf-8' }))]).toStrictEqual(['checked\n', '']);
@@ -41,7 +42,7 @@ describe('install', () => {
             .graph(rust);
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
 
-        const { success } = await workspace.execute(cargo, graph, 'cli', 'install');
+        const { success } = await workspace.execute(cargo, { graph, project: 'cli', target: 'install' });
 
         expect(success).toBe(false);
     });

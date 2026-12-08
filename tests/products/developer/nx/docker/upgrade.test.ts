@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import docker from '@rasm/nx-docker';
 import { upgradeDocker } from '@rasm/nx-docker/executors/upgrade';
 import * as nx from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { describe, expect, vi } from 'vitest';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -26,9 +27,9 @@ describe('docker upgrade', () => {
     ])('moves an image to the newest tag regctl lists in its form, rewriting no other byte, with $case: $service', async ({ service, listed, moved, asked }, { workspace }) => {
         const [file, recorded] = [join(workspace.root, 'stack/package.json'), join(workspace.root, 'asked')];
         const graph = await workspace.write({ 'stack/package.json': manifest(service) }).graph(docker);
-        nx.prependPath(join(workspace.root, '.bin'), { regctl: `printf '%s\\n' "$3" >> '${recorded}'\nprintf '%s\\n' ${listed.join(' ')} | grep -Ex -- "$5"` });
+        Workspace.prependPath(join(workspace.root, '.bin'), { regctl: `printf '%s\\n' "$3" >> '${recorded}'\nprintf '%s\\n' ${listed.join(' ')} | grep -Ex -- "$5"` });
 
-        await workspace.execute(upgradeDocker, graph, 'stack', 'upgrade--docker');
+        await workspace.execute(upgradeDocker, { graph, project: 'stack', target: 'upgrade--docker' });
 
         expect({
             target: graph.nodes['stack']?.data.targets?.['upgrade--docker']?.executor,
@@ -45,9 +46,9 @@ describe('docker upgrade', () => {
 
     it('prints each move under a dry run and writes nothing', async ({ workspace, log }) => {
         const graph = await workspace.write({ 'stack/package.json': manifest('docker.io/library/postgres:17.2') }).graph(docker);
-        nx.prependPath(join(workspace.root, '.bin'), { regctl: String.raw`printf '%s\n' 17.2 17.3` });
+        Workspace.prependPath(join(workspace.root, '.bin'), { regctl: String.raw`printf '%s\n' 17.2 17.3` });
 
-        await workspace.execute(upgradeDocker, graph, 'stack', 'upgrade--docker', undefined, { dryRun: true });
+        await workspace.execute(upgradeDocker, { graph, project: 'stack', target: 'upgrade--docker' }, { dryRun: true });
 
         expect([readFileSync(join(workspace.root, 'stack/package.json'), 'utf-8'), log.mock.calls]).toStrictEqual([manifest('docker.io/library/postgres:17.2'), [[expect.stringContaining('docker.io/library/postgres:17.3')]]]);
     });
@@ -56,27 +57,30 @@ describe('docker upgrade', () => {
         const file = join(workspace.root, 'stack/package.json');
         const graph = await workspace.write({ 'stack/package.json': manifest('docker.io/library/postgres:17.2') }).graph(docker);
         workspace.write({ upgraded: manifest('docker.io/library/postgres:17.2', { vitest: '5.0.0' }) });
-        nx.prependPath(join(workspace.root, '.bin'), { regctl: `cp '${join(workspace.root, 'upgraded')}' '${file}'\nprintf '%s\\n' 17.2 17.3` });
+        Workspace.prependPath(join(workspace.root, '.bin'), { regctl: `cp '${join(workspace.root, 'upgraded')}' '${file}'\nprintf '%s\\n' 17.2 17.3` });
 
-        await workspace.execute(upgradeDocker, graph, 'stack', 'upgrade--docker');
+        await workspace.execute(upgradeDocker, { graph, project: 'stack', target: 'upgrade--docker' });
 
         expect(readFileSync(file, 'utf-8')).toBe(manifest('docker.io/library/postgres:17.3', { vitest: '5.0.0' }));
     });
 
     it('moves each image whose tags regctl lists and fails the run, naming the repository whose listing failed', async ({ workspace }) => {
         const graph = await workspace.write({ 'stack/package.json': manifest('docker.io/library/postgres:17.2', { sidecar: 'ghcr.io/acme/gone:1.0.0' }) }).graph(docker);
-        nx.prependPath(join(workspace.root, '.bin'), { regctl: `if [ "$3" = ghcr.io/acme/gone ]; then echo unauthorized >&2; exit 1; fi\nprintf '%s\\n' 17.2 17.3` });
+        Workspace.prependPath(join(workspace.root, '.bin'), { regctl: `if [ "$3" = ghcr.io/acme/gone ]; then echo unauthorized >&2; exit 1; fi\nprintf '%s\\n' 17.2 17.3` });
 
-        await expect(workspace.execute(upgradeDocker, graph, 'stack', 'upgrade--docker')).rejects.toThrow(/ghcr\.io\/acme\/gone .*unauthorized/u);
+        await expect(workspace.execute(upgradeDocker, { graph, project: 'stack', target: 'upgrade--docker' })).rejects.toThrow(/ghcr\.io\/acme\/gone .*unauthorized/u);
 
         expect(readFileSync(join(workspace.root, 'stack/package.json'), 'utf-8')).toBe(manifest('docker.io/library/postgres:17.3', { sidecar: 'ghcr.io/acme/gone:1.0.0' }));
     });
 
-    it.for(nx.refusalCases('regctl'))('fails the run and writes nothing with $case of regctl', async ({ scripts }, { workspace }) => {
+    it.for([
+        { case: 'a missing executable', scripts: {} },
+        { case: 'a non-zero exit', scripts: { regctl: 'echo refused >&2\nexit 3' } },
+    ])('fails the run and writes nothing with $case of regctl', async ({ scripts }, { workspace }) => {
         const graph = await workspace.write({ 'stack/package.json': manifest('docker.io/library/postgres:17.2') }).graph(docker);
-        nx.replacePath(join(workspace.root, '.bin'), scripts);
+        Workspace.replacePath(join(workspace.root, '.bin'), scripts);
 
-        await expect(workspace.execute(upgradeDocker, graph, 'stack', 'upgrade--docker')).rejects.toThrow('regctl');
+        await expect(workspace.execute(upgradeDocker, { graph, project: 'stack', target: 'upgrade--docker' })).rejects.toThrow('regctl');
 
         expect(readFileSync(join(workspace.root, 'stack/package.json'), 'utf-8')).toBe(manifest('docker.io/library/postgres:17.2'));
     });
@@ -103,15 +107,15 @@ describe('docker upgrade', () => {
             })
             .graph(docker);
         const renamed = await workspace.graph(docker, { upgradeDockerTargetName: 'upgrade--containers', upgradeTargetName: 'bump' });
-        nx.prependPath(join(workspace.root, '.bin'), {
+        Workspace.prependPath(join(workspace.root, '.bin'), {
             regctl: String.raw`if [ "$3" = alpine ]; then printf '%s\r\n' 3.24 3.25; else printf '%s\r\n' 17.2 17.3; fi`,
         });
 
-        const dry = await workspace.execute(upgradeDocker, graph, 'stack', 'upgrade--docker', undefined, { dryRun: true });
+        const dry = await workspace.execute(upgradeDocker, { graph, project: 'stack', target: 'upgrade--docker' }, { dryRun: true });
         const unchanged = readFileSync(join(workspace.root, 'stack/Dockerfile'), 'utf-8');
 
-        const applied = await workspace.execute(upgradeDocker, graph, 'stack', 'upgrade--docker');
-        const solo = await workspace.execute(upgradeDocker, graph, 'docker-only', 'upgrade--docker');
+        const applied = await workspace.execute(upgradeDocker, { graph, project: 'stack', target: 'upgrade--docker' });
+        const solo = await workspace.execute(upgradeDocker, { graph, project: 'docker-only', target: 'upgrade--docker' });
 
         expect({
             flags: [dry.success, unchanged === dockerfile, applied.success, solo.success],

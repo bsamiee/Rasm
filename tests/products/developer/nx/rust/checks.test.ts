@@ -2,7 +2,8 @@ import { execFileSync } from 'node:child_process';
 import process from 'node:process';
 import rust from '@rasm/nx-rust';
 import { cargo } from '@rasm/nx-rust/executors/cargo';
-import { it, targetOptions } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { describe, expect, vi } from 'vitest';
 import { rustPackage, toolchain } from '#/fixtures';
 
@@ -33,7 +34,7 @@ describe('check', () => {
             .graph(rust);
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
 
-        const { success } = await workspace.execute(cargo, graph, project, 'check');
+        const { success } = await workspace.execute(cargo, { graph, project, target: 'check' });
 
         expect(success).toBe(passed);
     });
@@ -48,9 +49,9 @@ describe('check', () => {
             })
             .graph(rust);
 
-        const kitDefault = await targetOptions(cargo.options, graph, 'kit', 'check');
-        const kitClippy = await targetOptions(cargo.options, graph, 'kit', 'check', 'clippy');
-        const suiteDefault = await targetOptions(cargo.options, graph, 'suite', 'check');
+        const kitDefault = await Workspace.targetOptions(cargo.options, { graph, project: 'kit', target: 'check' });
+        const kitClippy = await Workspace.targetOptions(cargo.options, { graph, project: 'kit', target: 'check', configuration: 'clippy' });
+        const suiteDefault = await Workspace.targetOptions(cargo.options, { graph, project: 'suite', target: 'check' });
 
         expect(kitDefault.commands.map(({ args }) => args[0])).toStrictEqual(['clippy', 'doc']);
         expect(kitClippy.commands.map(({ args }) => args[0])).toStrictEqual(['clippy']);
@@ -75,8 +76,8 @@ describe('check', () => {
             })
             .graph(rust);
 
-        const checkOptions = await targetOptions(cargo.options, graph, 'kit', 'check');
-        const fixOptions = await targetOptions(cargo.options, graph, 'kit', 'fix');
+        const checkOptions = await Workspace.targetOptions(cargo.options, { graph, project: 'kit', target: 'check' });
+        const fixOptions = await Workspace.targetOptions(cargo.options, { graph, project: 'kit', target: 'fix' });
         const hasRuntime = (graph.nodes['kit']?.data.targets?.['check']?.inputs ?? []).some((input) => typeof input === 'object' && 'runtime' in input && input.runtime === 'cargo dylint --version');
 
         expect([checkOptions.commands.map(({ args }) => args[0]), fixOptions.commands.map(({ args }) => args[0]), hasRuntime]).toStrictEqual([check, fix, hasDylintInput]);

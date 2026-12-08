@@ -3,7 +3,8 @@ import type { ProjectGraph } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import plugin from '@rasm/nx-claude-code';
 import ClaudeCodeVersionActions from '@rasm/nx-claude-code/version-actions';
-import { it, versionActions, type Workspace } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { Effect, type Record, Schema } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { FsTree } from 'nx/src/generators/tree';
@@ -32,7 +33,7 @@ const openVersionActions = Effect.fnUntraced(function* (workspace: Workspace, fi
             .graph(plugin),
     );
     const tree = new FsTree(workspace.root, false);
-    const actions = yield* Effect.promise(() => versionActions(ClaudeCodeVersionActions, tree, graph, project, readNxJson(workspace.root).release));
+    const actions = yield* Effect.promise(() => Workspace.versionActions(ClaudeCodeVersionActions, { tree, graph, project, release: readNxJson(workspace.root).release }));
     return { actions, tree };
 });
 
@@ -46,7 +47,7 @@ describe('@rasm/nx-claude-code version actions', () => {
             const version = parts.join('.');
             const tree = createTreeWithEmptyWorkspace();
             tree.write(MANIFEST_FILE, manifestText('1.0.0'));
-            const actions = yield* Effect.promise(() => versionActions(ClaudeCodeVersionActions, tree, GRAPH, 'delegate'));
+            const actions = yield* Effect.promise(() => Workspace.versionActions(ClaudeCodeVersionActions, { tree, graph: GRAPH, project: 'delegate' }));
 
             yield* Effect.promise(() => actions.updateProjectVersion(tree, version));
 
@@ -85,7 +86,7 @@ describe('@rasm/nx-claude-code version actions', () => {
         git('remote', 'add', 'origin', 'https://github.com/bsamiee/Rasm.git');
         const graph = await workspace.graph(plugin);
         const tree = new FsTree(workspace.root, false);
-        const actions = await versionActions(ClaudeCodeVersionActions, tree, graph, '@rasm/delegate', readNxJson(workspace.root).release);
+        const actions = await Workspace.versionActions(ClaudeCodeVersionActions, { tree, graph, project: '@rasm/delegate', release: readNxJson(workspace.root).release });
 
         const logs = await actions.updateProjectVersion(tree, '0.2.0');
         const updated = tree.read('.claude-plugin/marketplace.json', 'utf-8') ?? '';
@@ -136,7 +137,7 @@ describe('@rasm/nx-claude-code version actions', () => {
         git('remote', 'add', 'origin', 'https://github.com/bsamiee/Rasm.git');
         const graph = await workspace.graph(plugin, { marketplace: 'custom/marketplace.json' });
         const tree = new FsTree(workspace.root, false);
-        const actions = await versionActions(ClaudeCodeVersionActions, tree, graph, '@rasm/delegate', readNxJson(workspace.root).release);
+        const actions = await Workspace.versionActions(ClaudeCodeVersionActions, { tree, graph, project: '@rasm/delegate', release: readNxJson(workspace.root).release });
 
         const logs = await actions.updateProjectVersion(tree, '0.3.0');
 

@@ -2,7 +2,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import plugin from '@rasm/nx-typescript';
 import { upgradeTypescript } from '@rasm/nx-typescript/executors/upgrade';
-import { it, prependPath } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -45,11 +46,11 @@ describe('upgrade pins', () => {
             time: { '10.6.8': '2026-11-20T08:21:41.941Z', '11.0.0-beta.3': '2026-11-13T15:44:40.887Z' },
         },
     ])('holds $case, touching neither the catalog nor the lockfile: $name $pin', async ({ name, pin, tags, time }, { workspace }) => {
-        prependPath(join(workspace.root, '.bin'), answering(workspace.root, 'pnpm'));
+        Workspace.prependPath(join(workspace.root, '.bin'), answering(workspace.root, 'pnpm'));
         const catalog = `packages: []\ncatalog:\n    ${name}: ${pin}\n`;
         const graph = await workspace.write({ ...PNPM, 'pnpm-workspace.yaml': catalog, ...published(name, { tags, time }) }).graph(plugin);
 
-        const { success } = await workspace.execute(upgradeTypescript, graph, 'root', 'upgrade--pnpm');
+        const { success } = await workspace.execute(upgradeTypescript, { graph, project: 'root', target: 'upgrade--pnpm' });
 
         expect([success, readFileSync(join(workspace.root, 'pnpm-workspace.yaml'), 'utf-8'), ran(workspace.root)]).toStrictEqual([true, catalog, []]);
     });
@@ -60,10 +61,10 @@ describe('upgrade lock steps', () => {
         { manager: 'pnpm', files: { ...PNPM, 'pnpm-workspace.yaml': CATALOG.pinned }, file: 'pnpm-workspace.yaml', text: CATALOG.moved, ran: ['pnpm dedupe'] },
         { manager: 'npm', files: { 'package.json': MANIFEST.pinned, 'package-lock.json': '' }, file: 'package.json', text: MANIFEST.moved, ran: ['npm install', 'npm dedupe'] },
     ])('moves a stable pin to the newer stable head and relocks with $manager', async ({ manager, files, file, text, ran: commands }, { workspace }) => {
-        prependPath(join(workspace.root, '.bin'), answering(workspace.root, manager, 'npm'));
+        Workspace.prependPath(join(workspace.root, '.bin'), answering(workspace.root, manager, 'npm'));
         const graph = await workspace.write({ ...files, ...published('@floating-ui/dom', PACKAGE_VERSIONS) }).graph(plugin);
 
-        const { success } = await workspace.execute(upgradeTypescript, graph, 'root', `upgrade--${manager}`);
+        const { success } = await workspace.execute(upgradeTypescript, { graph, project: 'root', target: `upgrade--${manager}` });
 
         expect([success, readFileSync(join(workspace.root, file), 'utf-8'), ran(workspace.root)]).toStrictEqual([true, text, commands]);
     });

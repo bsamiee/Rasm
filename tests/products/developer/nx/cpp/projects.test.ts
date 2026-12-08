@@ -7,6 +7,7 @@ import cpp from '@rasm/nx-cpp';
 import { cmake } from '@rasm/nx-cpp/executors/cmake';
 import { refused } from '@rasm/testing/errors';
 import * as NxTesting from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { Record } from 'effect';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { describe, expect, vi } from 'vitest';
@@ -90,7 +91,7 @@ describe('inferred projects', () => {
             ],
         });
         const unconfigured = await workspace.write({ ...tree, 'CMakePresets.json': conditioned }).graph(cpp);
-        await workspace.execute(cmake, unconfigured, 'Fixture', 'configure', 'host-only');
+        await workspace.execute(cmake, { graph: unconfigured, project: 'Fixture', target: 'configure', configuration: 'host-only' });
         const graph = await workspace.graph(cpp);
 
         expect([graph.nodes['Fixture']?.data.metadata?.['platforms'], graph.nodes['fixture_examples']?.data.metadata?.['platforms']]).toStrictEqual([undefined, [process.platform]]);
@@ -120,7 +121,7 @@ describe('inferred projects', () => {
     it('builds a project whose one list file adds its targets', async ({ workspace }) => {
         const graph = await configuredGraph(workspace.write({ 'CMakePresets.json': presets({ default: {} }), 'CMakeLists.txt': 'cmake_minimum_required(VERSION 4.5)\nproject(single LANGUAGES CXX)\nadd_executable(single main.cpp)\n', 'main.cpp': 'int main() { return 0; }\n' }));
 
-        await expect(NxTesting.targetOptions(cmake.options, graph, 'single', 'build')).resolves.toStrictEqual({ tree: '.', presets: [{ configure: 'default', build: ['--preset', 'default'] }], outputs: ['build/default/single'] });
+        await expect(Workspace.targetOptions(cmake.options, { graph, project: 'single', target: 'build' })).resolves.toStrictEqual({ tree: '.', presets: [{ configure: 'default', build: ['--preset', 'default'] }], outputs: ['build/default/single'] });
     });
 
     it.for([
@@ -207,21 +208,21 @@ describe('graph cache', () => {
         await workspace.graph(cpp);
         const afterPrune = readdirSync(recordFolder).length;
 
-        await expect(NxTesting.targetOptions(cmake.options, first, 'fixture_tool', 'build', 'variant').then(({ outputs }) => outputs)).resolves.toStrictEqual(['build/variant-one/libs/tool/fixture_tool']);
-        await expect(NxTesting.targetOptions(cmake.options, second, 'fixture_tool', 'build', 'variant').then(({ outputs }) => outputs)).resolves.toStrictEqual(['build/variant-two/libs/tool/fixture_tool']);
+        await expect(Workspace.targetOptions(cmake.options, { graph: first, project: 'fixture_tool', target: 'build', configuration: 'variant' }).then(({ outputs }) => outputs)).resolves.toStrictEqual(['build/variant-one/libs/tool/fixture_tool']);
+        await expect(Workspace.targetOptions(cmake.options, { graph: second, project: 'fixture_tool', target: 'build', configuration: 'variant' }).then(({ outputs }) => outputs)).resolves.toStrictEqual(['build/variant-two/libs/tool/fixture_tool']);
         expect([beforePrune, afterPrune]).toStrictEqual([3, 2]);
     });
 
     it('serves the graph with no process while nothing cmake read changes, and reads the reply of the next configure once a list file changes', async ({ workspace }) => {
         const tooled = await configuredGraph(workspace.write(configured));
-        NxTesting.replacePath(join(workspace.root, '.bin'), {});
+        Workspace.replacePath(join(workspace.root, '.bin'), {});
         const bare = await workspace.graph(cpp);
         vi.unstubAllEnvs();
 
         const edited = await configuredGraph(workspace.write({ 'libs/core/CMakeLists.txt': `${configured['libs/core/CMakeLists.txt']}add_executable(fixture_core_tool test.cpp)\n` }));
 
         expect({ nodes: bare.nodes, dependencies: bare.dependencies }).toStrictEqual({ nodes: tooled.nodes, dependencies: tooled.dependencies });
-        await expect(NxTesting.targetOptions(cmake.options, edited, 'fixture_core', 'build').then(({ outputs }) => outputs)).resolves.toStrictEqual(['build/default/libs/core/libfixture_core.a', 'build/default/libs/core/fixture_core_test', 'build/default/libs/core/fixture_core_tool']);
+        await expect(Workspace.targetOptions(cmake.options, { graph: edited, project: 'fixture_core', target: 'build' }).then(({ outputs }) => outputs)).resolves.toStrictEqual(['build/default/libs/core/libfixture_core.a', 'build/default/libs/core/fixture_core_test', 'build/default/libs/core/fixture_core_tool']);
     });
 
     it('warns of a configure preset no recorded tree answers on the graph it serves from the cache, as on the graph it computes', async ({ workspace }) => {

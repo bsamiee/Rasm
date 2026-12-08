@@ -3,7 +3,8 @@ import swiftPlugin from '@rasm/nx-swift';
 import { packSwift } from '@rasm/nx-swift/executors/pack';
 import { runSwift } from '@rasm/nx-swift/executors/run';
 import { releasePublish } from '@rasm/nx/executors/release-publish';
-import { it, outputs, targetOptions } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { Record } from 'effect';
 import { describe, expect } from 'vitest';
 import { FEED_PLIST, invoked, modular, PACKAGED, PLAN, PLIST, TOOLS, VERSIONED, XCODE } from '#/fixtures';
@@ -56,15 +57,15 @@ describe('custom SwiftPM and Xcode graph topologies', () => {
             'apps/Viewer/Package.swift': `${TOOLS}let package = Package(name: "Viewer", platforms: [.macOS(.v27)], targets: [.executableTarget(name: "Viewer", path: "Probe")])\n`,
             'apps/Viewer/Probe/Info.plist': VERSIONED,
         }).graph(swiftPlugin, { outputPath: 'dist' });
-        const dev = await targetOptions(packSwift.options, graph, 'Viewer', 'pack');
-        const release = await targetOptions(packSwift.options, graph, 'Viewer', 'pack', 'release');
+        const dev = await Workspace.targetOptions(packSwift.options, { graph, project: 'Viewer', target: 'pack' });
+        const release = await Workspace.targetOptions(packSwift.options, { graph, project: 'Viewer', target: 'pack', configuration: 'release' });
 
         expect({
             executables: (dev.products ?? []).map(({ executable }) => basename(executable)),
             releaseArchives: (release.exports ?? []).map(({ archive }) => basename(archive ?? '')),
-            devWritten: outputs(graph, 'Viewer', 'pack').toSorted(),
-            releaseWritten: outputs(graph, 'Viewer', 'pack', 'release').toSorted(),
-            archiveWritten: outputs(graph, 'Viewer', 'build', 'release').toSorted(),
+            devWritten: Workspace.outputs({ graph, project: 'Viewer', target: 'pack' }).toSorted(),
+            releaseWritten: Workspace.outputs({ graph, project: 'Viewer', target: 'pack', configuration: 'release' }).toSorted(),
+            archiveWritten: Workspace.outputs({ graph, project: 'Viewer', target: 'build', configuration: 'release' }).toSorted(),
         }).toStrictEqual({
             executables: ['Viewer'],
             releaseArchives: ['Viewer.xcarchive'],
@@ -79,10 +80,10 @@ describe('custom SwiftPM and Xcode graph topologies', () => {
         { case: 'in a folder of its own', nested: {} },
     ])('hashes build again after an edit to a source of a build file folder $case', async ({ nested }, { workspace }) => {
         modular(workspace, nested);
-        const before = await workspace.hashed(await workspace.graph(swiftPlugin), 'Viewer', 'build', 'debug');
+        const before = await workspace.hashed({ graph: await workspace.graph(swiftPlugin), project: 'Viewer', target: 'build', configuration: 'debug' });
 
         workspace.write({ 'apps/Viewer/Sources/ViewerApp.swift': 'import SwiftUI\n\n@main\nstruct ViewerApp: App {\n    var body: some Scene {\n        WindowGroup { Text("edited") }\n    }\n}\n' });
-        const after = await workspace.hashed(await workspace.graph(swiftPlugin), 'Viewer', 'build', 'debug');
+        const after = await workspace.hashed({ graph: await workspace.graph(swiftPlugin), project: 'Viewer', target: 'build', configuration: 'debug' });
 
         expect(after).not.toBe(before);
     });
@@ -94,7 +95,7 @@ describe('custom SwiftPM and Xcode graph topologies', () => {
         }).graph(swiftPlugin, { outputPath: 'dist', exportOptions: 'custom/ExportOptions.plist' });
         const viewer = graph.nodes['Viewer']?.data;
         const publish = viewer?.targets?.['nx-release-publish'];
-        const publishOptions = await targetOptions(releasePublish.options, graph, 'Viewer', 'nx-release-publish', 'release');
+        const publishOptions = await Workspace.targetOptions(releasePublish.options, { graph, project: 'Viewer', target: 'nx-release-publish', configuration: 'release' });
 
         expect({
             versionActionsOptions: viewer?.release?.version?.versionActionsOptions,
@@ -167,11 +168,11 @@ describe('custom SwiftPM and Xcode graph topologies', () => {
     it('excludes uncompiled module files from scheme build hashing while still hashing excluded Info.plist into executable pack', async ({ workspace }) => {
         modular(workspace, {});
         const beforeGraph = await workspace.graph(swiftPlugin);
-        const [buildBefore, packBefore] = await Promise.all([workspace.hashed(beforeGraph, 'Fixture-Package', 'build'), workspace.hashed(beforeGraph, 'Tool', 'pack')]);
+        const [buildBefore, packBefore] = await Promise.all([workspace.hashed({ graph: beforeGraph, project: 'Fixture-Package', target: 'build' }), workspace.hashed({ graph: beforeGraph, project: 'Tool', target: 'pack' })]);
 
         workspace.write({ 'apps/Tool/Info.plist': VERSIONED.replace('1.0.0', '1.0.1'), 'apps/Tool/server/main.ts': 'console.log("edited");\n' });
         const afterGraph = await workspace.graph(swiftPlugin);
-        const [buildAfter, packAfter] = await Promise.all([workspace.hashed(afterGraph, 'Fixture-Package', 'build'), workspace.hashed(afterGraph, 'Tool', 'pack')]);
+        const [buildAfter, packAfter] = await Promise.all([workspace.hashed({ graph: afterGraph, project: 'Fixture-Package', target: 'build' }), workspace.hashed({ graph: afterGraph, project: 'Tool', target: 'pack' })]);
 
         expect({ buildStable: buildAfter === buildBefore, packChanged: packAfter !== packBefore }).toStrictEqual({ buildStable: true, packChanged: true });
     });
@@ -181,17 +182,17 @@ describe('custom SwiftPM and Xcode graph topologies', () => {
         const planned = XCODE[scheme].replace(/<Testables>[\s\S]*<\/Testables>/u, '<TestPlans>\n            <TestPlanReference reference="container:Fixture.xctestplan" default="YES"/>\n            <TestPlanReference reference="container:Performance.xctestplan"/>\n        </TestPlans>');
         modular(workspace, { [scheme]: planned, 'Fixture.xctestplan': PLAN, 'Performance.xctestplan': PLAN });
         const graph = await workspace.graph(swiftPlugin, { outputPath: 'dist' });
-        const configured = (configuration: string) => targetOptions(runSwift.options, graph, 'Fixture-Package', 'test', configuration);
+        const configured = (configuration: string) => Workspace.targetOptions(runSwift.options, { graph, project: 'Fixture-Package', target: 'test', configuration });
         const [asan, tsan, performance] = await Promise.all([configured('asan'), configured('tsan'), configured('performance')]);
         const targets = graph.nodes['Fixture-Package']?.data.targets;
         const [run = []] = invoked('test');
-        const buildBefore = await workspace.hashed(graph, 'Fixture-Package', 'build');
-        const testBefore = await workspace.hashed(graph, 'Fixture-Package', 'test');
+        const buildBefore = await workspace.hashed({ graph, project: 'Fixture-Package', target: 'build' });
+        const testBefore = await workspace.hashed({ graph, project: 'Fixture-Package', target: 'test' });
 
         workspace.write({ 'Performance.xctestplan': PLAN.replace('"Test Scheme Action"', '"Perf Updated"') });
         const afterGraph = await workspace.graph(swiftPlugin, { outputPath: 'dist' });
-        const buildAfter = await workspace.hashed(afterGraph, 'Fixture-Package', 'build');
-        const testAfter = await workspace.hashed(afterGraph, 'Fixture-Package', 'test');
+        const buildAfter = await workspace.hashed({ graph: afterGraph, project: 'Fixture-Package', target: 'build' });
+        const testAfter = await workspace.hashed({ graph: afterGraph, project: 'Fixture-Package', target: 'test' });
 
         expect({
             cached: targets?.['test']?.cache,
@@ -217,24 +218,32 @@ describe('custom SwiftPM and Xcode graph topologies', () => {
         const cold = await workspace.graph(swiftPlugin, { outputPath: 'dist' });
         const warm = await workspace.graph(swiftPlugin, { outputPath: 'dist' });
         const [toolPackBefore, viewerBuildBefore, schemeBuildBefore, schemeCheckBefore, schemeTestBefore] = await Promise.all([
-            workspace.hashed(warm, 'Tool', 'pack'),
-            workspace.hashed(warm, 'Viewer', 'build', 'debug'),
-            workspace.hashed(warm, 'Fixture-Package', 'build'),
-            workspace.hashed(warm, 'Fixture-Package', 'check'),
-            workspace.hashed(warm, 'Fixture-Package', 'test'),
+            workspace.hashed({ graph: warm, project: 'Tool', target: 'pack' }),
+            workspace.hashed({ graph: warm, project: 'Viewer', target: 'build', configuration: 'debug' }),
+            workspace.hashed({ graph: warm, project: 'Fixture-Package', target: 'build' }),
+            workspace.hashed({ graph: warm, project: 'Fixture-Package', target: 'check' }),
+            workspace.hashed({ graph: warm, project: 'Fixture-Package', target: 'test' }),
         ]);
 
         workspace.write({ 'libs/tests/CoreTests/CoreTests.swift': 'import Core\nimport Testing\n\n@Test func oneIsStillOne() { #expect(one() == 1) }\n' });
         const afterTest = await workspace.graph(swiftPlugin, { outputPath: 'dist' });
-        const [schemeBuildAfterTest, schemeCheckAfterTest, schemeTestAfterTest] = await Promise.all([workspace.hashed(afterTest, 'Fixture-Package', 'build'), workspace.hashed(afterTest, 'Fixture-Package', 'check'), workspace.hashed(afterTest, 'Fixture-Package', 'test')]);
+        const [schemeBuildAfterTest, schemeCheckAfterTest, schemeTestAfterTest] = await Promise.all([
+            workspace.hashed({ graph: afterTest, project: 'Fixture-Package', target: 'build' }),
+            workspace.hashed({ graph: afterTest, project: 'Fixture-Package', target: 'check' }),
+            workspace.hashed({ graph: afterTest, project: 'Fixture-Package', target: 'test' }),
+        ]);
 
         workspace.write({ 'libs/Loose/Loose.swift': 'public let loose = 1\n' });
         const afterSibling = await workspace.graph(swiftPlugin, { outputPath: 'dist' });
-        const [toolPackAfterSibling, viewerBuildAfterSibling, schemeBuildAfterSibling] = await Promise.all([workspace.hashed(afterSibling, 'Tool', 'pack'), workspace.hashed(afterSibling, 'Viewer', 'build', 'debug'), workspace.hashed(afterSibling, 'Fixture-Package', 'build')]);
+        const [toolPackAfterSibling, viewerBuildAfterSibling, schemeBuildAfterSibling] = await Promise.all([
+            workspace.hashed({ graph: afterSibling, project: 'Tool', target: 'pack' }),
+            workspace.hashed({ graph: afterSibling, project: 'Viewer', target: 'build', configuration: 'debug' }),
+            workspace.hashed({ graph: afterSibling, project: 'Fixture-Package', target: 'build' }),
+        ]);
 
         workspace.write({ 'libs/Core/Core.swift': 'public func one() -> Int { 2 }\n' });
         const afterCore = await workspace.graph(swiftPlugin, { outputPath: 'dist' });
-        const [toolPackAfterCore, viewerBuildAfterCore] = await Promise.all([workspace.hashed(afterCore, 'Tool', 'pack'), workspace.hashed(afterCore, 'Viewer', 'build', 'debug')]);
+        const [toolPackAfterCore, viewerBuildAfterCore] = await Promise.all([workspace.hashed({ graph: afterCore, project: 'Tool', target: 'pack' }), workspace.hashed({ graph: afterCore, project: 'Viewer', target: 'build', configuration: 'debug' })]);
 
         expect({
             coldScheme: targetNames(cold.dependencies['Fixture-Package']),
@@ -302,11 +311,11 @@ describe('custom SwiftPM and Xcode graph topologies', () => {
         });
 
         const before = await workspace.graph(swiftPlugin);
-        const [buildBefore, testBefore] = await Promise.all([workspace.hashed(before, 'Standalone', 'build'), workspace.hashed(before, 'Standalone', 'test')]);
+        const [buildBefore, testBefore] = await Promise.all([workspace.hashed({ graph: before, project: 'Standalone', target: 'build' }), workspace.hashed({ graph: before, project: 'Standalone', target: 'test' })]);
 
         workspace.write({ 'analyzer/Tests/CliTests/CliTests.swift': 'import Testing\n@Test func ok() { #expect(1 == 1) }\n' });
         const after = await workspace.graph(swiftPlugin);
-        const [buildAfter, testAfter] = await Promise.all([workspace.hashed(after, 'Standalone', 'build'), workspace.hashed(after, 'Standalone', 'test')]);
+        const [buildAfter, testAfter] = await Promise.all([workspace.hashed({ graph: after, project: 'Standalone', target: 'build' }), workspace.hashed({ graph: after, project: 'Standalone', target: 'test' })]);
 
         expect({
             edges: before.dependencies['Standalone'],

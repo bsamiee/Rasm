@@ -1,5 +1,6 @@
 import uxp from '@rasm/nx-uxp';
-import { it, unportable } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { Option, Record, Schema, String } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
@@ -28,7 +29,7 @@ describe('@rasm/nx-uxp under Windows path separators', () => {
 
         const leaked = Record.keys(Record.filter(graph.nodes, ({ data }) => Schema.encodeOption(Json)(data.targets).pipe(Option.exists(String.includes(workspace.root)))));
 
-        expect(unportable(graph)).toStrictEqual([]);
+        expect(Workspace.unportable(graph)).toStrictEqual([]);
         expect(leaked).toStrictEqual([]);
         expect(graph.nodes['app.rasm.atelier.indesign']?.data.root).toBe('products/apps/adobe/indesign/atelier');
     });

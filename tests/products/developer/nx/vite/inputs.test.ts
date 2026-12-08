@@ -4,7 +4,8 @@ import { env } from 'node:process';
 import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-vite';
 import { refused } from '@rasm/testing/errors';
-import { it, taskGraph, type Workspace } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { Option, Record, Schema } from 'effect';
 import { describe, expect } from 'vitest';
 
@@ -16,7 +17,7 @@ const Json = Schema.fromJsonString(Schema.Unknown);
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const hashed = (workspace: Workspace, graph: ProjectGraph, { versions = INSTALLED, variables = {} }: { readonly versions?: Record.ReadonlyRecord<string, string>; readonly variables?: Record.ReadonlyRecord<string, string> } = {}) =>
-    workspace.hashed({ ...graph, externalNodes: Record.fromEntries(Record.toEntries(versions).map(([name, version]) => [`npm:${name}`, { type: 'npm', name: `npm:${name}`, data: { packageName: name, version, hash: `${name}@${version}` } }])) }, 'web', 'build', undefined, { ...env, ...variables });
+    workspace.hashed({ graph: { ...graph, externalNodes: Record.fromEntries(Record.toEntries(versions).map(([name, version]) => [`npm:${name}`, { type: 'npm', name: `npm:${name}`, data: { packageName: name, version, hash: `${name}@${version}` } }])) }, project: 'web', target: 'build' }, { ...env, ...variables });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -149,7 +150,7 @@ describe('what build hashes', () => {
             })
             .graph(plugin);
 
-        const { dependencies } = taskGraph(graph, ['web'], ['build']);
+        const { dependencies } = Workspace.taskGraph({ graph, projects: ['web'], targets: ['build'] });
 
         expect(dependencies['web:build']?.map(({ id }) => id).toSorted()).toStrictEqual(['shared:build']);
     });

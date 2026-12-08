@@ -2,7 +2,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import { basename } from 'node:path';
 import plugin from '@rasm/nx-playwright';
 import { clean } from '@rasm/nx/executors/clean';
-import { environment, it } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
 import { installPlaywright } from '#/fixtures';
 
@@ -23,14 +23,14 @@ describe(clean, () => {
     it('keeps the transform cache a passing run wrote under a plain clean and empties it under configuration cache', async ({ workspace, scratch }) => {
         const cache = scratch('playwright-transform-');
         vi.stubEnv('PLAYWRIGHT_TRANSFORM_CACHE_DIR', cache);
-        vi.stubEnv('PATH', environment(workspace.root).PATH);
+        vi.stubEnv('PATH', workspace.environment().PATH);
         const graph = await workspace.write({ 'apps/e2e/typed.spec.ts': "import { test } from '@playwright/test';\n\ntest('typed', () => {});\n", 'apps/e2e/playwright.config.js': config('media') }).graph(plugin);
         const cleaned = async (configuration?: 'cache') => {
-            await workspace.execute(clean, graph, 'e2e', 'clean', configuration);
+            await workspace.execute(clean, { graph, project: 'e2e', target: 'clean', configuration });
             return existsSync(cache) ? readdirSync(cache, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).length : 0;
         };
 
-        const { success } = await workspace.run(graph, 'e2e', 'test');
+        const { success } = await workspace.run({ graph, project: 'e2e', target: 'test' });
         const written = readdirSync(cache, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).length;
         const kept = await cleaned();
         const left = await cleaned('cache');
@@ -51,11 +51,11 @@ describe('declared outputs of test', () => {
         const graph = await workspace.write({ 'apps/e2e/playwright.config.js': config('media', reporter) }).graph(plugin, options);
         const before = workspace.files('node_modules', 'tmp');
 
-        const { success } = await workspace.run(graph, 'e2e', 'test');
+        const { success } = await workspace.run({ graph, project: 'e2e', target: 'test' });
 
         const written = workspace.files('node_modules', 'tmp').difference(before);
 
-        expect({ success, reached: [...written].some((file) => basename(file) === writes), undeclared: [...written.difference(workspace.cached(graph, 'e2e', 'test'))] }).toStrictEqual({ success: true, reached: true, undeclared: [] });
+        expect({ success, reached: [...written].some((file) => basename(file) === writes), undeclared: [...written.difference(workspace.cached({ graph, project: 'e2e', target: 'test' }))] }).toStrictEqual({ success: true, reached: true, undeclared: [] });
     });
 
     it('routes no folder under outputPath to the json and junit reporters, which print to stdout when no file name reaches them', async ({ workspace }) => {

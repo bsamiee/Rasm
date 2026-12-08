@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-dotnet';
 import { testDotnet } from '@rasm/nx-dotnet/executors/test';
-import { prependPath } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { computeAffectedTasks } from 'nx/src/project-graph/affected/affected-tasks';
 import { calculateFileChanges } from 'nx/src/project-graph/file-utils';
@@ -87,7 +87,7 @@ describe('TRX report validation and restore skipping', () => {
         const log = join(fixture.path, 'verbs.log');
         const sample = join(fixture.path, 'sample.trx');
         writeFileSync(sample, trx(PASSED, COUNTERS));
-        prependPath(fixture.path, {
+        Workspace.prependPath(fixture.path, {
             dotnet: `echo "$1" >> '${log}'
 [ "$1" = restore ] && exit 0
 [ "$1" = test ] || exit 0
@@ -97,10 +97,10 @@ cp '${sample}' "$2/application/net10.0_arm64/test.trx"
 cp '${sample}' "$2/application/net11.0_arm64/test.trx"`,
         });
 
-        await expect(trxWorkspace.execute(testDotnet, STUB_GRAPH, 'application', 'test', 'release')).resolves.toStrictEqual({ success: true });
+        await expect(trxWorkspace.execute(testDotnet, { graph: STUB_GRAPH, project: 'application', target: 'test', configuration: 'release' })).resolves.toStrictEqual({ success: true });
         expect(readFileSync(log, 'utf-8').trim().split('\n')).toStrictEqual(['test']);
 
-        await expect(trxWorkspace.execute(testDotnet, STUB_GRAPH, 'application', 'test', 'release', { assetsFile: 'tests/application/obj/missing.assets.json' })).resolves.toStrictEqual({ success: true });
+        await expect(trxWorkspace.execute(testDotnet, { graph: STUB_GRAPH, project: 'application', target: 'test', configuration: 'release' }, { assetsFile: 'tests/application/obj/missing.assets.json' })).resolves.toStrictEqual({ success: true });
         expect(readFileSync(log, 'utf-8').trim().split('\n')).toStrictEqual(['test', 'restore', 'test']);
         expect(existsSync(join(trxWorkspace.root, 'tests/application/obj/missing.assets.json'))).toBe(false);
     });
@@ -128,7 +128,7 @@ cp '${sample}' "$2/application/net11.0_arm64/test.trx"`,
         if (report !== undefined) {
             writeFileSync(second, report);
         }
-        prependPath(fixture.path, {
+        Workspace.prependPath(fixture.path, {
             dotnet: `
 [ "$1" = test ] || exit 0
 while [ "$1" != --results-directory ] && [ "$#" -gt 0 ]; do shift; done
@@ -142,14 +142,14 @@ if [ -f '${second}' ]; then
 fi`,
         });
 
-        await expect(trxWorkspace.execute(testDotnet, STUB_GRAPH, 'application', 'test', 'release')).rejects.toThrow(error);
+        await expect(trxWorkspace.execute(testDotnet, { graph: STUB_GRAPH, project: 'application', target: 'test', configuration: 'release' })).rejects.toThrow(error);
     });
 
     it('does not let a duplicate VSTest result replace another framework’s report', async ({ trxWorkspace }) => {
         using fixture = mkdtempDisposableSync(join(tmpdir(), 'dotnet-reports-'));
         const sample = join(fixture.path, 'sample.trx');
         writeFileSync(sample, trx(PASSED, COUNTERS));
-        prependPath(fixture.path, {
+        Workspace.prependPath(fixture.path, {
             dotnet: `
 [ "$1" = test ] || exit 0
 while [ "$#" -gt 0 ]; do
@@ -166,7 +166,7 @@ fi`,
         });
         vi.stubEnv('DOTNET_TEST_RUNNER', 'VSTest');
 
-        await expect(trxWorkspace.execute(testDotnet, STUB_GRAPH, 'application', 'test', 'release')).rejects.toThrow(/without its VSTest report for net11\.0/u);
+        await expect(trxWorkspace.execute(testDotnet, { graph: STUB_GRAPH, project: 'application', target: 'test', configuration: 'release' })).rejects.toThrow(/without its VSTest report for net11\.0/u);
     });
 });
 
@@ -236,9 +236,9 @@ describe('test host, benchmark, and affected discovery', () => {
 
         expect(linked.affectedTaskIds).toStrictEqual(new Set(['Cases:test']));
 
-        const hash = await workspace.hashed(discovered, 'Cases', 'test');
+        const hash = await workspace.hashed({ graph: discovered, project: 'Cases', target: 'test' });
         const edited = await workspace.write({ 'shared/fixture.txt': 'changed test input' }).graph(plugin);
 
-        await expect(workspace.hashed(edited, 'Cases', 'test')).resolves.not.toBe(hash);
+        await expect(workspace.hashed({ graph: edited, project: 'Cases', target: 'test' })).resolves.not.toBe(hash);
     });
 });

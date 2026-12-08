@@ -2,7 +2,8 @@ import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-playwright';
-import { it, type Workspace } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
+import type { Workspace } from '@rasm/testing/workspace';
 import { Option, Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { installPlaywright } from '#/fixtures';
@@ -15,7 +16,7 @@ const Json = Schema.fromJsonString(Schema.Unknown);
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const hashed = (workspace: Workspace, graph: ProjectGraph, { versions = INSTALLED, env = { CI: 'true' } }: { readonly versions?: Record.ReadonlyRecord<string, string>; readonly env?: Record.ReadonlyRecord<string, string> } = {}) =>
-    workspace.hashed({ ...graph, externalNodes: Record.fromEntries(Record.toEntries(versions).map(([name, version]) => [`npm:${name}`, { type: 'npm', name: `npm:${name}`, data: { packageName: name, version, hash: `${name}@${version}` } }])) }, 'e2e', 'test', undefined, { ...env });
+    workspace.hashed({ graph: { ...graph, externalNodes: Record.fromEntries(Record.toEntries(versions).map(([name, version]) => [`npm:${name}`, { type: 'npm', name: `npm:${name}`, data: { packageName: name, version, hash: `${name}@${version}` } }])) }, project: 'e2e', target: 'test' }, { ...env });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { env, execPath, platform } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { workspaceRoot } from '@nx/devkit';
-import { limitToTest } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { type Array, Option, Schema } from 'effect';
 import { nxProjectGraph } from 'nx/src/project-graph/nx-deps-cache';
 import { describe, it } from 'vitest';
@@ -30,7 +30,7 @@ const NX = fileURLToPath(import.meta.resolve('nx/bin/nx'));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const nx = (...args: readonly string[]) => execFileSync(...limitToTest(execPath, [NX, ...args], { cwd: workspaceRoot, env: { ...env, NX_DAEMON: 'false', NX_TUI: 'false', NX_NO_CLOUD: 'true' }, stdio: ['ignore', 'pipe', 'pipe'] }));
+const nx = (...args: readonly string[]) => execFileSync(...Workspace.spawned(execPath, [NX, ...args], { cwd: workspaceRoot, env: { ...env, NX_DAEMON: 'false', NX_TUI: 'false', NX_NO_CLOUD: 'true' }, stdio: ['ignore', 'pipe', 'pipe'] }));
 
 const resolveLeafTargets = (): readonly string[] => {
     const cached = Option.flatMap(Option.liftThrowable((path: string) => readFileSync(path, 'utf-8'))(resolve(workspaceRoot, nxProjectGraph)), Schema.decodeOption(GraphSnapshot));

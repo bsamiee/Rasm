@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import pulumi from '@rasm/nx-pulumi';
-import { it, unportable } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { describe, expect, vi } from 'vitest';
 
 vi.mock(import('node:path'), async (actual) => {
@@ -24,13 +25,13 @@ describe('Windows path separators', () => {
     it('hands Nx workspace-relative posix roots, inputs, and working folders', async ({ workspace }) => {
         const graph = await workspace.write(NESTED).graph(pulumi);
 
-        expect(unportable(graph)).toStrictEqual([]);
+        expect(Workspace.unportable(graph)).toStrictEqual([]);
     });
 
     it('runs a program in a parent-relative folder from a package it hosts', async ({ workspace }) => {
         const graph = await workspace.write(NESTED).graph(pulumi);
 
-        const { success } = await workspace.run(graph, 'web', 'deploy');
+        const { success } = await workspace.run({ graph, project: 'web', target: 'deploy' });
 
         expect(success).toBe(true);
         expect(readFileSync(`${workspace.root}/stacks/cloud/infra/bin/ran.txt`, 'utf-8')).toBe('deploy');

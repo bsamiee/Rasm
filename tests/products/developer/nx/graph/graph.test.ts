@@ -4,7 +4,8 @@ import { delimiter, dirname, join } from 'node:path';
 import { env, execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { workspaceRoot } from '@nx/devkit';
-import { it, limitToTest } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { Result, Schema } from 'effect';
 import { nxProjectGraph } from 'nx/src/project-graph/nx-deps-cache';
 import { describe, expect } from 'vitest';
@@ -92,7 +93,7 @@ describe('warm workspace graph', () => {
         const trace = join(scratch('nx-graph-'), 'trace.jsonl');
         const graph = () =>
             execFileSync(
-                ...limitToTest(execPath, [NX, 'show', 'projects', '--json'], {
+                ...Workspace.spawned(execPath, [NX, 'show', 'projects', '--json'], {
                     cwd: workspaceRoot,
                     env: { ...env, ...OWNERS, NX_DAEMON: 'false', NODE_OPTIONS: `--import=${TRACER}`, GRAPH_TRACE: trace },
                     stdio: ['ignore', 'pipe', 'pipe'],

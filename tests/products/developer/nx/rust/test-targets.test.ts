@@ -32,7 +32,7 @@ describe('test', () => {
             .graph(rust);
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile'], { cwd: join(workspace.root, 'rust') }));
 
-        const { success } = await workspace.execute(cargo, graph, 'kit', 'test');
+        const { success } = await workspace.execute(cargo, { graph, project: 'kit', target: 'test' });
 
         expect([success, existsSync(join(workspace.root, 'rust/crates/kit/unit-ran')), existsSync(join(workspace.root, 'rust/crates/kit/doc-ran'))]).toStrictEqual([true, true, true]);
     });
@@ -49,7 +49,7 @@ describe('test', () => {
             .graph(rust);
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile'], { cwd: join(workspace.root, 'rust') }));
 
-        const { success } = await workspace.execute(cargo, graph, 'kit', 'test');
+        const { success } = await workspace.execute(cargo, { graph, project: 'kit', target: 'test' });
 
         expect([success, existsSync(join(workspace.root, 'rust/crates/kit/doc-ran'))]).toStrictEqual([true, true]);
     });

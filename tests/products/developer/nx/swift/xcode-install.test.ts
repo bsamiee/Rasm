@@ -22,7 +22,7 @@ describe('live Xcode application archive and install', () => {
         vi.stubEnv('CFFIXED_USER_HOME', workspace.root);
         vi.stubEnv('XDG_CONFIG_HOME', join(workspace.root, '.config'));
 
-        const { success } = await workspace.execute(installSwift, graph, 'Viewer', 'install', undefined, { __unparsed__: [`LOCAL_APPS_DIR=${applications}`] });
+        const { success } = await workspace.execute(installSwift, { graph, project: 'Viewer', target: 'install' }, { __unparsed__: [`LOCAL_APPS_DIR=${applications}`] });
 
         const ledger = join(workspace.root, 'Library', 'Group Containers', 'group.com.apple.replayd', 'ScreenCaptureApprovals.plist');
         const approved = ['kScreenCaptureApprovalLastAlerted', 'kScreenCapturePrivacyHintDate'].map((field) => execFileSync(...workspace.spawned('plutil', ['-extract', `example\\.fixture\\.viewer.${field}`, 'raw', '-o', '-', ledger], { encoding: 'utf-8' })).trim());

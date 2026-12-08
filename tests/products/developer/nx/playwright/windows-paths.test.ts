@@ -1,5 +1,6 @@
 import plugin from '@rasm/nx-playwright';
-import { it, unportable } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { installPlaywright } from '#/fixtures';
@@ -34,7 +35,7 @@ describe('@rasm/nx-playwright under Windows path separators', () => {
         const graph = await workspace.graph(plugin, options);
         const { command, env = {} } = await Schema.decodeUnknownPromise(Planned)(graph.nodes['e2e']?.data.targets?.['test']?.options);
 
-        expect(unportable(graph)).toStrictEqual([]);
+        expect(Workspace.unportable(graph)).toStrictEqual([]);
         expect([command, ...Record.values(env)].filter((stated) => stated.includes('\\'))).toStrictEqual([]);
     });
 });

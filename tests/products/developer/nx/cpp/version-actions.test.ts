@@ -2,7 +2,7 @@ import { assert, describe, expect, it } from '@effect/vitest';
 import type { ProjectGraph } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import CppVersionActions from '@rasm/nx-cpp/version-actions';
-import { versionActions } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { Effect, Schema } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -15,7 +15,7 @@ const graph: ProjectGraph = { nodes: { 'my-lib': { name: 'my-lib', type: 'lib', 
 const manifested = async (text: string) => {
     const tree = createTreeWithEmptyWorkspace();
     tree.write(MANIFEST, text);
-    return { tree, actions: await versionActions(CppVersionActions, tree, graph, 'my-lib') };
+    return { tree, actions: await Workspace.versionActions(CppVersionActions, { tree, graph, project: 'my-lib' }) };
 };
 
 describe('project(VERSION) in CMakeLists.txt', () => {

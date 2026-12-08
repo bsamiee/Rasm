@@ -1,5 +1,6 @@
 import plugin from '@rasm/nx-unreal';
-import { it, taskGraph, unportable } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { Option, Record, Schema, String } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
@@ -36,7 +37,7 @@ describe('@rasm/nx-unreal under Windows path separators', () => {
         const graph = await workspace.write({ ...FILES, ...ENGINE }).graph(plugin);
         const leaked = Record.keys(Record.filter(graph.nodes, ({ data }) => Schema.encodeOption(Json)(data.targets).pipe(Option.exists(String.includes(workspace.root)))));
 
-        expect(unportable(graph)).toStrictEqual([]);
+        expect(Workspace.unportable(graph)).toStrictEqual([]);
         expect(Record.keys(graph.nodes).toSorted()).toStrictEqual(['Game', 'Marker', 'Retired', 'Tools']);
         expect(leaked).toStrictEqual([]);
     });
@@ -44,7 +45,7 @@ describe('@rasm/nx-unreal under Windows path separators', () => {
     it('builds a nested project after installing external enabled plugins and links only enabled plugins', async ({ workspace }) => {
         const graph = await workspace.write({ ...FILES, ...ENGINE }).graph(plugin);
         const stated = Record.filterMap(graph.nodes, ({ data }) => Schema.decodeUnknownResult(Built)(data.targets?.['build']?.options));
-        const { dependencies } = taskGraph(graph, ['Game'], ['build']);
+        const { dependencies } = Workspace.taskGraph({ graph, projects: ['Game'], targets: ['build'] });
 
         expect([graph.dependencies['Game']?.map(({ target }) => target).toSorted(), stated, dependencies['Game:build']?.map(({ id }) => id)]).toStrictEqual([
             ['Marker', 'Tools'],

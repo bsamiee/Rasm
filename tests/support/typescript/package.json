@@ -6,7 +6,8 @@
     "type": "module",
     "sideEffects": false,
     "imports": {
-        "#/*.json": "./*.json"
+        "#/*.json": "./*.json",
+        "#/*": "./*.ts"
     },
     "exports": {
         "./axe": "./axe.ts",
@@ -16,6 +17,8 @@
         "./nx": "./nx.ts",
         "./path": "./path.ts",
         "./playwright": "./playwright.ts",
+        "./server": "./server.ts",
+        "./workspace": "./workspace.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {

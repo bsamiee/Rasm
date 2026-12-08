@@ -3,7 +3,8 @@ import type { ProjectGraph } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import plugin from '@rasm/nx-unreal';
 import UnrealVersionActions from '@rasm/nx-unreal/version-actions';
-import { it, versionActions, type Workspace } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { Effect, Schema } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { FsTree } from 'nx/src/generators/tree';
@@ -36,7 +37,7 @@ const openVersionActions = Effect.fnUntraced(function* (workspace: Workspace, te
             .graph(plugin),
     );
     const tree = new FsTree(workspace.root, false);
-    const actions = yield* Effect.promise(() => versionActions(UnrealVersionActions, tree, graph, 'Marker', readNxJson(workspace.root).release));
+    const actions = yield* Effect.promise(() => Workspace.versionActions(UnrealVersionActions, { tree, graph, project: 'Marker', release: readNxJson(workspace.root).release }));
     return { actions, tree };
 });
 
@@ -50,7 +51,7 @@ describe('@rasm/nx-unreal version actions', () => {
             const version = parts.join('.');
             const tree = createTreeWithEmptyWorkspace();
             tree.write(FILE, manifestText('1.0.0'));
-            const actions = yield* Effect.promise(() => versionActions(UnrealVersionActions, tree, GRAPH, 'Marker'));
+            const actions = yield* Effect.promise(() => Workspace.versionActions(UnrealVersionActions, { tree, graph: GRAPH, project: 'Marker' }));
 
             yield* Effect.promise(() => actions.updateProjectVersion(tree, version));
 

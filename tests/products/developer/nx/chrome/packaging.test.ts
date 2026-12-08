@@ -5,7 +5,8 @@ import chrome from '@rasm/nx-chrome';
 import { installExtension } from '@rasm/nx-chrome/executors/install';
 import { attach } from '@rasm/nx/executors/attach';
 import { packageArchive } from '@rasm/nx/executors/package';
-import { it, prependPath } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { describe, expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -52,7 +53,7 @@ describe('@rasm/nx-chrome packaging and delivery', () => {
             })
             .graph(chrome, SETTINGS);
 
-        await workspace.execute(packageArchive, graph, 'Clipper', 'pack');
+        await workspace.execute(packageArchive, { graph, project: 'Clipper', target: 'pack' });
 
         const files = readdirSync(join(workspace.root, '.artifacts/chrome/Clipper')).toSorted();
 
@@ -68,12 +69,12 @@ describe('@rasm/nx-chrome packaging and delivery', () => {
     it('uploads the packed zip with visible files from dependent media suites and excludes dotfiles', async ({ workspace }) => {
         vi.spyOn(console, 'log').mockReturnValue(undefined);
         const ghScript = [`if [ "$1 $2" = "api graphql" ]; then`, `  printf '{"data":{"repository":{"release":{"tagName":"clipper@1.2.4","releaseAssets":{"nodes":[]}}}}}\n'`, `  exit 0`, `fi`, `printf '%s\\n' "$@" > "$(dirname "$0")/../gh.txt"`].join('\n');
-        prependPath(join(workspace.root, '.bin'), { gh: ghScript });
+        Workspace.prependPath(join(workspace.root, '.bin'), { gh: ghScript });
         workspace.write({ '.gitignore': '.bin\n.artifacts\n*.txt\n', 'nx.json': '{"release":{"projects":["*"],"projectsRelationship":"independent"}}', ...DELIVERABLE }).committed('clipper@1.2.4');
         const graph = await workspace.graph(chrome);
 
-        await workspace.execute(packageArchive, graph, 'clipper', 'pack');
-        await attach({}, workspace.context(graph, 'clipper', 'attach'));
+        await workspace.execute(packageArchive, { graph, project: 'clipper', target: 'pack' });
+        await attach({}, workspace.context({ graph, project: 'clipper', target: 'attach' }));
 
         expect(readFileSync(join(workspace.root, 'gh.txt'), 'utf-8').trim().split('\n')).toStrictEqual(['release', 'upload', 'clipper@1.2.4', '.artifacts/playwright/test-clipper/media/screenshot-copy.png', '.artifacts/playwright/test-clipper/media/small-promo-tile.png', 'clipper/clipper.zip']);
     });
@@ -92,7 +93,7 @@ describe('@rasm/nx-chrome packaging and delivery', () => {
             `  evaluate_script) printf '{}' ;;`,
             `esac`,
         ].join('\n');
-        prependPath(join(workspace.root, '.bin'), { 'chrome-devtools': devtoolsScript });
+        Workspace.prependPath(join(workspace.root, '.bin'), { 'chrome-devtools': devtoolsScript });
         const graph = await workspace
             .install(import.meta.resolve('@rasm/nx-chrome/package.json'))
             .write({
@@ -102,7 +103,7 @@ describe('@rasm/nx-chrome packaging and delivery', () => {
             })
             .graph(chrome);
 
-        await workspace.execute(installExtension, graph, 'Clipper', 'install');
+        await workspace.execute(installExtension, { graph, project: 'Clipper', target: 'install' });
 
         const calls = readFileSync(log, 'utf-8').trim().split('\n');
 
@@ -116,7 +117,7 @@ describe('@rasm/nx-chrome packaging and delivery', () => {
             .write({ ...CLIPPER, '.artifacts/vite/clipper/worker.js': 'chrome.runtime.id;\n' })
             .graph(chrome);
 
-        await expect(workspace.execute(installExtension, graph, 'Clipper', 'install')).rejects.toThrow('Clipper:install finds no manifest.json it takes in what its builds wrote');
+        await expect(workspace.execute(installExtension, { graph, project: 'Clipper', target: 'install' })).rejects.toThrow('Clipper:install finds no manifest.json it takes in what its builds wrote');
     });
 
     it('matches dependent media suites by package.json name when project.json renames the extension, and resolves unregistered outputPath with folderName', async ({ workspace }) => {

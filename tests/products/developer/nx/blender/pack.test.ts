@@ -5,7 +5,9 @@ import type { RequestListener } from 'node:http';
 import { join } from 'node:path';
 import blender from '@rasm/nx-blender';
 import { packBlender } from '@rasm/nx-blender/executors/pack';
-import { it, listen, prependPath } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
+import { listen } from '@rasm/testing/server';
+import { Workspace } from '@rasm/testing/workspace';
 import { Option, type Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
@@ -19,7 +21,7 @@ const SETTINGS = { outputPath: '.artifacts/blender/{projectName}' };
 describe('@rasm/nx-blender:pack', () => {
     it('stages sources of an extension whose folder name holds glob characters and caches exact zip outputs', async ({ workspace }) => {
         const uv = `case "$*" in *export*) printf 'requires-python = "==3.13.*"\\npackages = []\\n' ;; *--target*) for folder; do :; done; mkdir -p "$folder" ;; *--source-dir*) while [ "$1" != --source-dir ]; do shift; done; (cd "$2" && find . -type f | sort) > "$4/marker_tools-1.2.3.zip" ;; esac`;
-        prependPath(join(workspace.root, '.bin'), { uv });
+        Workspace.prependPath(join(workspace.root, '.bin'), { uv });
         const graph = await workspace
             .install(PLUGIN_MANIFEST)
             .write({
@@ -30,18 +32,18 @@ describe('@rasm/nx-blender:pack', () => {
             })
             .graph(blender, SETTINGS);
 
-        await workspace.execute(packBlender, graph, 'marker-tools', 'pack');
+        await workspace.execute(packBlender, { graph, project: 'marker-tools', target: 'pack' });
 
         const archive = '.artifacts/blender/marker-tools/marker_tools-1.2.3.zip';
 
         expect(readFileSync(join(workspace.root, archive), 'utf-8')).toBe('./blender_manifest.toml\n./panels/mark.py\n./pyproject.toml\n');
-        expect([...workspace.cached(graph, 'marker-tools', 'pack')]).toStrictEqual([archive]);
+        expect([...workspace.cached({ graph, project: 'marker-tools', target: 'pack' })]).toStrictEqual([archive]);
     });
 
     it('packs a manifest-only extension without calling uv export and removes stale archives while keeping unrelated files', async ({ workspace }) => {
         const calls = join(workspace.root, 'uv-calls.log');
         const uv = `printf '%s\\n' "$*" >> "${calls}"; case "$*" in *--source-dir*) while [ "$1" != --source-dir ]; do shift; done; printf 'packed' > "$4/marker_tools-1.2.3.zip" ;; esac`;
-        prependPath(join(workspace.root, '.bin'), { uv });
+        Workspace.prependPath(join(workspace.root, '.bin'), { uv });
         const graph = await workspace
             .install(PLUGIN_MANIFEST)
             .write({
@@ -52,7 +54,7 @@ describe('@rasm/nx-blender:pack', () => {
             })
             .graph(blender);
 
-        await workspace.execute(packBlender, graph, 'marker_tools', 'pack');
+        await workspace.execute(packBlender, { graph, project: 'marker_tools', target: 'pack' });
 
         expect(readdirSync(join(workspace.root, 'tools')).toSorted()).toStrictEqual(['blender_manifest.toml', 'marker_tools-1.2.3.zip', 'notes.txt']);
         expect(readFileSync(calls, 'utf-8')).not.toContain('export');
@@ -60,7 +62,7 @@ describe('@rasm/nx-blender:pack', () => {
 
     it('refuses a pyproject requires-python that does not pin a single Python minor', async ({ workspace }) => {
         const uv = `case "$*" in *export*) printf 'requires-python = ">=3.13"\\npackages = []\\n' ;; esac`;
-        prependPath(join(workspace.root, '.bin'), { uv });
+        Workspace.prependPath(join(workspace.root, '.bin'), { uv });
         const graph = await workspace
             .install(PLUGIN_MANIFEST)
             .write({
@@ -70,7 +72,7 @@ describe('@rasm/nx-blender:pack', () => {
             })
             .graph(blender, SETTINGS);
 
-        await expect(workspace.execute(packBlender, graph, 'marker-tools', 'pack')).rejects.toThrow(/a single Python minor/u);
+        await expect(workspace.execute(packBlender, { graph, project: 'marker-tools', target: 'pack' })).rejects.toThrow(/a single Python minor/u);
     });
 
     it('downloads split-platform wheels verified by SHA-256 into wheelStore and reuses cached wheels on subsequent packs', async ({ workspace }) => {
@@ -116,7 +118,7 @@ describe('@rasm/nx-blender:pack', () => {
             '    if grep -q macos-arm64 "$src/blender_manifest.toml"; then cp "$src/blender_manifest.toml" "$out/marker_tools-1.2.3-macos_arm64.zip"; fi ;;',
             'esac',
         ].join('\n');
-        prependPath(join(workspace.root, '.bin'), { uv });
+        Workspace.prependPath(join(workspace.root, '.bin'), { uv });
         const wheelStore = '.cache/custom-wheels';
         const graph = await workspace
             .install(PLUGIN_MANIFEST)
@@ -127,8 +129,8 @@ describe('@rasm/nx-blender:pack', () => {
             })
             .graph(blender, { ...SETTINGS, wheelStore });
 
-        await workspace.execute(packBlender, graph, 'marker-tools', 'pack');
-        await workspace.execute(packBlender, graph, 'marker-tools', 'pack');
+        await workspace.execute(packBlender, { graph, project: 'marker-tools', target: 'pack' });
+        await workspace.execute(packBlender, { graph, project: 'marker-tools', target: 'pack' });
 
         expect(serve).toHaveBeenCalledTimes(2);
         expect(existsSync(join(workspace.root, wheelStore, `${linuxSha}.whl`))).toBe(true);
@@ -152,7 +154,7 @@ describe('@rasm/nx-blender:pack', () => {
             '  *--source-dir*) while [ "$1" != --source-dir ]; do shift; done; printf "zip" > "$4/marker_tools-1.2.3.zip" ;;',
             'esac',
         ].join('\n');
-        prependPath(join(workspace.root, '.bin'), { uv });
+        Workspace.prependPath(join(workspace.root, '.bin'), { uv });
         const graph = await workspace
             .install(PLUGIN_MANIFEST)
             .write({
@@ -165,7 +167,7 @@ describe('@rasm/nx-blender:pack', () => {
             })
             .graph(blender, SETTINGS);
 
-        await workspace.execute(packBlender, graph, 'marker-tools', 'pack');
+        await workspace.execute(packBlender, { graph, project: 'marker-tools', target: 'pack' });
 
         const log = readFileSync(calls, 'utf-8');
 

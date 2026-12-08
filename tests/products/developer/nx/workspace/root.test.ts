@@ -5,7 +5,8 @@ import { execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import plugin from '@rasm/nx-workspace';
 import { upgradeWorkspace } from '@rasm/nx-workspace/executors/upgrade';
-import { it, prependPath } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { Option, Record, Schema } from 'effect';
 import { describe, expect } from 'vitest';
 
@@ -90,9 +91,9 @@ describe('override rows', () => {
     ])('hash into the verb target of their project where $case states them', async ({ file, stated }, { workspace }) => {
         const held = { ...repository, 'package.json': '{ "name": "repo", "private": true, "workspaces": ["lib"] }', 'lib/stated/one.txt': 'one\n' };
         const graph = await workspace.write({ ...held, [file]: Schema.encodeSync(Json)(stated) }).graph(plugin);
-        const before = await workspace.hashed(graph, 'lib', 'check');
+        const before = await workspace.hashed({ graph, project: 'lib', target: 'check' });
 
-        const after = await workspace.hashed(await workspace.write({ 'lib/stated/one.txt': 'two\n' }).graph(plugin), 'lib', 'check');
+        const after = await workspace.hashed({ graph: await workspace.write({ 'lib/stated/one.txt': 'two\n' }).graph(plugin), project: 'lib', target: 'check' });
 
         expect([graph.nodes['lib']?.data.targets?.['check']?.dependsOn, before === after]).toStrictEqual([[{ target: 'check--*', params: 'forward' }], false]);
     });
@@ -117,9 +118,9 @@ describe('task hashes', () => {
         { edited: { 'tools/setup/action.yml': 'runs:\n    using: composite\n    steps: []\n' }, changes: true },
         { edited: { 'tools/setup/notes.txt': 'unrelated\n' }, changes: false },
     ])('upgrade--jactionlint hash changes ($changes) after editing $edited', async ({ edited, changes }, { workspace }) => {
-        const before = await workspace.hashed(await workspace.write(repository).graph(plugin), 'repo', 'upgrade--jactionlint');
+        const before = await workspace.hashed({ graph: await workspace.write(repository).graph(plugin), project: 'repo', target: 'upgrade--jactionlint' });
 
-        const after = await workspace.hashed(await workspace.write(edited).graph(plugin), 'repo', 'upgrade--jactionlint');
+        const after = await workspace.hashed({ graph: await workspace.write(edited).graph(plugin), project: 'repo', target: 'upgrade--jactionlint' });
 
         expect(before === after).toBe(!changes);
     });
@@ -128,7 +129,7 @@ describe('task hashes', () => {
 describe('upgrade executor', () => {
     it('wires upgrade--mise to @rasm/nx-workspace:upgrade, bumps each locked mise environment independently in parent-before-child order, and syncs .config/hk.pkl with .config/mise.lock', async ({ workspace }) => {
         const log = join(workspace.root, 'mise.log');
-        prependPath(join(workspace.root, '.bin'), {
+        Workspace.prependPath(join(workspace.root, '.bin'), {
             mise: `printf '%s\\n' "$*" >> '${log}'\ncase "$*" in *"lock --bump"*) printf '%s\\n' '[[tools.hk]]' 'version = "2.16.1"' 'backend = "packslip:github.com/jdx/hk"' > '${join(workspace.root, '.config/mise.lock')}' ;; esac`,
         });
         const graph = await workspace
@@ -144,7 +145,7 @@ describe('upgrade executor', () => {
             .graph(plugin);
 
         expect(graph.nodes['repo']?.data.targets?.['upgrade--mise']?.executor).toBe('@rasm/nx-workspace:upgrade');
-        await expect(workspace.execute(upgradeWorkspace, graph, 'repo', 'upgrade--mise')).resolves.toStrictEqual({ success: true });
+        await expect(workspace.execute(upgradeWorkspace, { graph, project: 'repo', target: 'upgrade--mise' })).resolves.toStrictEqual({ success: true });
 
         expect({
             commands: readFileSync(log, 'utf-8').trim().split('\n'),
@@ -157,7 +158,7 @@ describe('upgrade executor', () => {
 
     it('previews mise upgrades, per-env lock bumps, and hk.pkl updates without writing files in dryRun mode', async ({ workspace }) => {
         const log = join(workspace.root, 'mise.log');
-        prependPath(join(workspace.root, '.bin'), { mise: `printf '%s\\n' "$*" >> '${log}'` });
+        Workspace.prependPath(join(workspace.root, '.bin'), { mise: `printf '%s\\n' "$*" >> '${log}'` });
         const graph = await workspace
             .write({
                 'package.json': '{ "name": "repo", "private": true }',
@@ -168,7 +169,7 @@ describe('upgrade executor', () => {
             })
             .graph(plugin);
 
-        await expect(workspace.execute(upgradeWorkspace, graph, 'repo', 'upgrade--mise', undefined, { dryRun: true })).resolves.toStrictEqual({ success: true });
+        await expect(workspace.execute(upgradeWorkspace, { graph, project: 'repo', target: 'upgrade--mise' }, { dryRun: true })).resolves.toStrictEqual({ success: true });
 
         expect({
             commands: readFileSync(log, 'utf-8').trim().split('\n'),

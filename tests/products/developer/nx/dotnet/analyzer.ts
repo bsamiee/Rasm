@@ -1,5 +1,6 @@
 import { join, parse } from 'node:path';
-import { prependPath, it as workspaced } from '@rasm/testing/nx';
+import { it as workspaced } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -53,7 +54,7 @@ const it = workspaced.extend('serverless', { auto: true }, ({}) => {
 
 const reported = it.extend('analyzer', { auto: true }, ({ workspace }) => {
     const folder = join(workspace.root, '.stub', 'dotnet');
-    prependPath(folder, { dotnet: `[ "$1" = --version ] && exec /bin/cat ${folder}/version\nexec /bin/cat ${STUB.report}` });
+    Workspace.prependPath(folder, { dotnet: `[ "$1" = --version ] && exec /bin/cat ${folder}/version\nexec /bin/cat ${STUB.report}` });
     return { folder };
 });
 

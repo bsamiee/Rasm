@@ -1,4 +1,4 @@
-import type { Workspace } from '@rasm/testing/nx';
+import type { Workspace } from '@rasm/testing/workspace';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

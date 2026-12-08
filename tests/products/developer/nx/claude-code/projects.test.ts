@@ -1,6 +1,7 @@
 import plugin from '@rasm/nx-claude-code';
 import { refused } from '@rasm/testing/errors';
-import { it, unportable } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/workspace';
 import { Record } from 'effect';
 import { describe, expect } from 'vitest';
 
@@ -26,7 +27,7 @@ describe('@rasm/nx-claude-code inference', () => {
             standaloneTags: graph.nodes['standalone']?.data.tags,
             draftTags: graph.nodes['@rasm/draft']?.data.tags,
             draftTargets: Record.keys(graph.nodes['@rasm/draft']?.data.targets ?? {}).toSorted(),
-            unportable: unportable(graph),
+            unportable: Workspace.unportable(graph),
         }).toStrictEqual({
             names: ['@rasm/delegate', '@rasm/draft', 'standalone'],
             delegateTargets: ['attach', 'clean', 'install', 'pack'],
