@@ -4,7 +4,7 @@ import cpp from '@rasm/nx-cpp';
 import { cmake } from '@rasm/nx-cpp/executors/cmake';
 import { it } from '@rasm/testing/nx';
 import { Workspace } from '@rasm/testing/workspace';
-import { Record, Schema } from 'effect';
+import { Formatter, Record } from 'effect';
 import { describe, expect } from 'vitest';
 import { configuredGraph } from '#/configured-graph';
 import { presets } from '#/presets';
@@ -72,7 +72,7 @@ describe('release of a packaged project', () => {
             workflowPresets: [{ name: 'default', steps: [{ type: 'configure', name: 'default' }] }],
             packagePresets: [{ name: 'archive', configurePreset: 'elsewhere', generators: ['TGZ'] }],
         };
-        const graph = await configuredGraph(workspace.write({ ...packaged, 'CMakePresets.json': Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))(elsewhere) }));
+        const graph = await configuredGraph(workspace.write({ ...packaged, 'CMakePresets.json': Formatter.formatJson(elsewhere) }));
 
         expect(['pack' in (graph.nodes['fixture_tool']?.data.targets ?? {}), graph.nodes['fixture_tool']?.data.tags]).toStrictEqual([false, []]);
     });

@@ -2,16 +2,15 @@ import { arch } from 'node:os';
 import { join } from 'node:path';
 import { it } from '@rasm/testing/nx';
 import { Workspace } from '@rasm/testing/workspace';
-import { Schema } from 'effect';
+import { Formatter, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { configuredGraph } from '#/configured-graph';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const Json = Schema.fromJsonString(Schema.Unknown);
 const ported = (cacheVariables: Readonly<Record<string, string>>, configuration: Readonly<Record<string, unknown>>) => ({
     'CMakeLists.txt': 'cmake_minimum_required(VERSION 4.5)\nproject(Fixture LANGUAGES NONE)\n',
-    'CMakePresets.json': Schema.encodeSync(Json)({
+    'CMakePresets.json': Formatter.formatJson({
         version: 10,
         configurePresets: [
             {
@@ -23,8 +22,8 @@ const ported = (cacheVariables: Readonly<Record<string, string>>, configuration:
             },
         ],
     }),
-    'vcpkg.json': Schema.encodeSync(Json)({ name: 'fixture', dependencies: ['fixture-port'], ...configuration }),
-    'ports/fixture-port/vcpkg.json': Schema.encodeSync(Json)({ name: 'fixture-port', version: '1.0.0' }),
+    'vcpkg.json': Formatter.formatJson({ name: 'fixture', dependencies: ['fixture-port'], ...configuration }),
+    'ports/fixture-port/vcpkg.json': Formatter.formatJson({ name: 'fixture-port', version: '1.0.0' }),
     'ports/fixture-port/portfile.cmake': 'set(VCPKG_POLICY_EMPTY_INCLUDE_FOLDER enabled)\nfile(WRITE "${CURRENT_PACKAGES_DIR}/share/${PORT}/copyright" "fixture\\n")\n',
 });
 

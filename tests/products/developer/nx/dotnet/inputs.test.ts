@@ -4,7 +4,7 @@ import { readJsonFile, type TargetConfiguration } from '@nx/devkit';
 import type { PackageJson } from '@nx/devkit/internal';
 import plugin from '@rasm/nx-dotnet';
 import type { Workspace } from '@rasm/testing/workspace';
-import { Schema } from 'effect';
+import { Formatter } from 'effect';
 import { describe, expect } from 'vitest';
 import { test } from '#/analyzer';
 
@@ -14,17 +14,13 @@ const PROJECT = '<Project Sdk="Microsoft.NET.Sdk" />\n';
 const PLUGIN = 'products/developer/nx/dotnet';
 const SUITE = 'tests/products/developer/nx/dotnet';
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Json = Schema.fromJsonString(Schema.Unknown);
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const hashed = (workspace: Workspace, task: Parameters<Workspace['hashed']>[0], set: Readonly<Record<string, string>> = {}) => workspace.hashed(task, workspace.environment(set));
 
 const stated = (folder: string, target: string, inferred: Readonly<Record<string, TargetConfiguration>> = {}) => {
     const manifest = readJsonFile<PackageJson>(join(import.meta.dirname, '../../../../..', folder, 'package.json'));
-    return { [`${folder}/package.json`]: Schema.encodeSync(Json)({ ...manifest, scripts: { [target]: 'true' }, nx: { ...manifest.nx, targets: { ...manifest.nx?.targets, ...inferred } } }) };
+    return { [`${folder}/package.json`]: Formatter.formatJson({ ...manifest, scripts: { [target]: 'true' }, nx: { ...manifest.nx, targets: { ...manifest.nx?.targets, ...inferred } } }) };
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -115,7 +111,7 @@ describe('analyzer binary', () => {
         const before = await workspace
             .write({
                 '.gitignore': 'dist/\n',
-                'package.json': Schema.encodeSync(Json)({ name: '@fixture/root', workspaces: [PLUGIN, SUITE] }),
+                'package.json': Formatter.formatJson({ name: '@fixture/root', workspaces: [PLUGIN, SUITE] }),
                 ...stated(PLUGIN, 'pack'),
                 ...stated(SUITE, 'test'),
                 [`${PLUGIN}/analyzer/MsbuildAnalyzer.csproj`]: PROJECT,

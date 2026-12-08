@@ -8,7 +8,7 @@ import DotnetVersionActions from '@rasm/nx-dotnet/version-actions';
 import { refused } from '@rasm/testing/errors';
 import { listen } from '@rasm/testing/server';
 import { Workspace } from '@rasm/testing/workspace';
-import { Effect, Option, Record, Schema } from 'effect';
+import { Effect, Formatter, Option, Record, Schema } from 'effect';
 import { Yaml } from 'effect/encoding';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/analyzer';
@@ -288,7 +288,7 @@ describe('DotnetVersionActions for Yak', () => {
             if (request.url === '/versions/arches') {
                 response.writeHead(200, { 'content-type': 'application/json' });
                 response.end(
-                    Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))([
+                    Formatter.formatJson([
                         { version: '0.1.0', distributions: [{ filename: 'arches-0.1.0-rh9_0-mac.yak' }] },
                         { version: '0.2.0-alpha.2', distributions: [{ filename: 'arches-0.2.0-alpha.2-rh9_0-mac.yak' }] },
                     ]),

@@ -4,7 +4,7 @@ import { platform } from 'node:process';
 import plugin from '@rasm/nx-dotnet';
 import { buildDotnet } from '@rasm/nx-dotnet/executors/build';
 import { Workspace } from '@rasm/testing/workspace';
-import { Effect, Option, Record, Schema, Struct } from 'effect';
+import { Effect, Formatter, Option, Record, Schema, Struct } from 'effect';
 import { describe, expect } from 'vitest';
 import { test } from '#/analyzer';
 
@@ -25,7 +25,6 @@ const FILES = {
 
 const Properties = Schema.Struct({ MSBuildProjectName: Schema.String, PackageId: Schema.String, OutputType: Schema.String, IsPackable: Schema.String, IsPublishable: Schema.String, IsTestProject: Schema.String, TargetPlatformIdentifier: Schema.String, OutputPath: Schema.String, PublishDir: Schema.String });
 const Evaluated = Schema.fromJsonString(Schema.Struct({ properties: Properties, items: Schema.Struct({ ProjectReference: Schema.Struct({ FullPath: Schema.String }).pipe(Schema.Array, Schema.optionalKey) }) }).pipe(Schema.encodeKeys({ properties: 'Properties', items: 'Items' })));
-const Json = Schema.fromJsonString(Schema.Unknown);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -73,7 +72,7 @@ describe('MsbuildAnalyzer evaluation of a workspace', () => {
     });
 
     it('states every root, input, output, and working folder workspace-relative and posix, naming no folder of this machine', ({ analyzed: { graph, workspace } }) => {
-        expect([Workspace.unportable(graph), Schema.encodeSync(Json)(graph).includes(workspace.root)]).toStrictEqual([[], false]);
+        expect([Workspace.unportable(graph), Formatter.formatJson(graph).includes(workspace.root)]).toStrictEqual([[], false]);
     });
 });
 
@@ -82,7 +81,7 @@ describe('solution folders', () => {
         { beside: 'the root package.json (even with an unnamed nx section)', files: { 'Workspace.slnx': '<Solution />\n' }, named: '@fixture/root', root: '.' },
         { beside: 'no package.json', files: { 'tools/Tools.sln': '\nMicrosoft Visual Studio Solution File, Format Version 12.00\nGlobal\nEndGlobal\n' }, named: 'Tools', root: 'tools' },
     ])('gives a solution folder with $beside check--dotnet, upgrade--dotnet, and clean, named as Nx names the project at its root', async ({ files, named, root }, { workspace }) => {
-        const graph = await workspace.write({ 'package.json': Schema.encodeSync(Json)({ name: '@fixture/root', nx: { targets: {} }, workspaces: ['tools'] }), ...files }).graph(plugin);
+        const graph = await workspace.write({ 'package.json': Formatter.formatJson({ name: '@fixture/root', nx: { targets: {} }, workspaces: ['tools'] }), ...files }).graph(plugin);
 
         expect(
             Record.map(

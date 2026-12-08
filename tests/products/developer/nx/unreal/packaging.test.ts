@@ -5,7 +5,7 @@ import plugin from '@rasm/nx-unreal';
 import { unreal } from '@rasm/nx-unreal/executors/unreal';
 import { it } from '@rasm/testing/nx';
 import { Workspace } from '@rasm/testing/workspace';
-import { Schema } from 'effect';
+import { Formatter } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
 vi.mock(import('node:process'), async (actual) => {
@@ -22,10 +22,6 @@ const MARKER = {
     FabURL: 'https://www.fab.com/listings/00000000-0000-0000-0000-000000000000',
     Modules: [{ Name: 'Marker', Type: 'Runtime', PlatformAllowList: ['Mac', 'Linux'] }],
 };
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Json = Schema.fromJsonString(Schema.Unknown);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -71,7 +67,7 @@ describe('@rasm/nx-unreal build, check, pack, and install', () => {
                 String.raw`printf "*\n" > "$pkg/Source/ThirdParty/Native/Mac/.gitignore"`,
             ].join('\n'),
             'Game/Game.uproject': '{ "FileVersion": 3, "EngineAssociation": "../Engine", "Plugins": [{ "Name": "Marker", "Enabled": true }] }',
-            'Plugins/Marker/Marker.uplugin': Schema.encodeSync(Json)({ ...MARKER, nx: { packages: { 'Source/ThirdParty/Native': { project: 'native_lib', target: 'install', configuration: 'unreal' } } } }),
+            'Plugins/Marker/Marker.uplugin': Formatter.formatJson({ ...MARKER, nx: { packages: { 'Source/ThirdParty/Native': { project: 'native_lib', target: 'install', configuration: 'unreal' } } } }),
             'Plugins/Marker/Source/Marker/Marker.cpp': '// Copyright 2026 Rasm. All Rights Reserved.\nint marker() { return 0; }\n',
         });
         chmodSync(join(workspace.root, 'Engine/Engine/Build/BatchFiles/RunUAT.sh'), 0o755);
@@ -110,7 +106,7 @@ describe('@rasm/nx-unreal build, check, pack, and install', () => {
             'Engine/Engine/Build/Build.version': '{ "MajorVersion": 5, "MinorVersion": 6, "PatchVersion": 0 }\n',
             'GamePresent/GamePresent.uproject': '{ "FileVersion": 3, "EngineAssociation": "../Engine", "Plugins": [{ "Name": "Marker", "Enabled": true }] }',
             'GameMissing/GameMissing.uproject': '{ "FileVersion": 3, "EngineAssociation": "../NoEngine", "Plugins": [{ "Name": "Marker", "Enabled": true }] }',
-            'Plugins/Marker/Marker.uplugin': Schema.encodeSync(Json)({ ...MARKER, nx: { packages: { 'Source/ThirdParty/Native': { project: 'native_lib' } } } }),
+            'Plugins/Marker/Marker.uplugin': Formatter.formatJson({ ...MARKER, nx: { packages: { 'Source/ThirdParty/Native': { project: 'native_lib' } } } }),
             'Plugins/Marker/Source/Marker/Marker.cpp': '// Copyright 2026 Rasm. All Rights Reserved.\nint marker() { return 0; }\n',
             'Plugins/Marker/Source/ThirdParty/Native/Mac/.gitignore': '*\n',
             '.artifacts/unreal/Marker/package/5.6/Marker/Source/ThirdParty/Native/Mac/lib/native.a': 'lib',

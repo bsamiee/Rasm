@@ -1,19 +1,16 @@
+import { readJson } from '@nx/devkit';
 import { generate } from '@rasm/nx-claude-code/generators/marketplaces';
 import { it } from '@rasm/testing/nx';
-import { Schema } from 'effect';
+import { Formatter } from 'effect';
 import { FsTree } from 'nx/src/generators/tree';
 import { describe, expect } from 'vitest';
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Json = Schema.fromJsonString(Schema.Unknown, { space: 4 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('@rasm/nx-claude-code marketplaces generator', () => {
     it('syncs Claude and Codex plugin folders into one marketplace while keeping released archive rows', async ({ workspace }) => {
         workspace.write({
-            '.claude-plugin/marketplace.json': Schema.encodeSync(Json)({
+            '.claude-plugin/marketplace.json': Formatter.formatJson({
                 name: 'rasm',
                 plugins: [
                     {
@@ -34,7 +31,7 @@ describe('@rasm/nx-claude-code marketplaces generator', () => {
         const first = await generate(tree);
 
         expect(first.outOfSyncDetails).toStrictEqual(['.claude-plugin/marketplace.json']);
-        expect(Schema.decodeSync(Json)(tree.read('.claude-plugin/marketplace.json', 'utf-8') ?? '{}')).toStrictEqual({
+        expect(readJson(tree, '.claude-plugin/marketplace.json')).toStrictEqual({
             name: 'rasm',
             plugins: [
                 { name: 'code', source: './plugins/shared/code' },

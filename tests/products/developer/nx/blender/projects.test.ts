@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import blender from '@rasm/nx-blender';
 import { refused } from '@rasm/testing/errors';
 import { it } from '@rasm/testing/nx';
-import { Effect, Option, Record, Schema, Struct } from 'effect';
+import { Effect, Formatter, Option, Record, Schema, Struct } from 'effect';
 import { Yaml } from 'effect/encoding';
 import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config';
 import { readNxJson } from 'nx/src/config/nx-json';
@@ -257,7 +257,7 @@ describe('@rasm/nx-blender project inference', () => {
         const graph = await workspace
             .write({
                 'tools/blender_manifest.toml': MANIFEST('marker_tools'),
-                'tools/project.json': Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))({
+                'tools/project.json': Formatter.formatJson({
                     name: 'marker_tools',
                     targets: {
                         check: {

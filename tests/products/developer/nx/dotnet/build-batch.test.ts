@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildDotnet } from '@rasm/nx-dotnet/executors/build';
 import { Workspace } from '@rasm/testing/workspace';
-import { Record, Schema } from 'effect';
+import { Formatter, Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/analyzer';
 
@@ -10,15 +10,11 @@ import { test } from '#/analyzer';
 
 const DEBUG = ['build', '--configuration', 'Debug'] as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Json = Schema.fromJsonString(Schema.Unknown);
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const project = (references: readonly string[]) => `<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>\n    <TargetFramework>net10.0</TargetFramework>\n  </PropertyGroup>\n  <ItemGroup>\n${references.map((reference) => `    <ProjectReference Include="${reference}" />\n`).join('')}  </ItemGroup>\n</Project>\n`;
 
-const declared = (dependencies: Record.ReadonlyRecord<string, readonly string[]>) => Record.mapEntries(dependencies, (implicitDependencies, name) => [`${name}/project.json`, Schema.encodeSync(Json)({ name, implicitDependencies, targets: { build: { executor: '@rasm/nx-dotnet:build', dependsOn: ['^build'] } } })]);
+const declared = (dependencies: Record.ReadonlyRecord<string, readonly string[]>) => Record.mapEntries(dependencies, (implicitDependencies, name) => [`${name}/project.json`, Formatter.formatJson({ name, implicitDependencies, targets: { build: { executor: '@rasm/nx-dotnet:build', dependsOn: ['^build'] } } })]);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -80,7 +76,7 @@ describe('one MSBuild run per batch', () => {
                 'lib/lib.csproj': project([]),
                 'lib/Shapes.cs': 'namespace Lib;\n\npublic static class Shapes;\n',
                 'app/app.csproj': project(['../lib/lib.csproj']).replace('</PropertyGroup>', '  <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>\n    <RestoreLockedMode>true</RestoreLockedMode>\n  </PropertyGroup>'),
-                'app/packages.lock.json': Schema.encodeSync(Json)({ version: 2, dependencies: { 'net10.0': {} } }),
+                'app/packages.lock.json': Formatter.formatJson({ version: 2, dependencies: { 'net10.0': {} } }),
                 'app/Views.cs': 'namespace App;\n\npublic static class Views;\n',
                 ...declared({ lib: [], app: ['lib'] }),
             })

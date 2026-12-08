@@ -5,7 +5,7 @@ import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-dotnet';
 import { testDotnet } from '@rasm/nx-dotnet/executors/test';
 import { Workspace } from '@rasm/testing/workspace';
-import { Record, Schema } from 'effect';
+import { Formatter, Record } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { computeAffectedTasks } from 'nx/src/project-graph/affected/affected-tasks';
 import { calculateFileChanges } from 'nx/src/project-graph/file-utils';
@@ -75,7 +75,7 @@ const trx = ({ results = PASSED, counters = COUNTERS, outcome = 'Completed', inf
 const it = test
     .extend('trxWorkspace', ({ workspace }) =>
         workspace.write({
-            'global.json': Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))({ test: { runner: 'Microsoft.Testing.Platform' } }),
+            'global.json': Formatter.formatJson({ test: { runner: 'Microsoft.Testing.Platform' } }),
             [PROJECT]: '<Project Sdk="Microsoft.NET.Sdk" />',
             [ASSETS]: '{}',
         }))

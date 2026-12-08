@@ -1,5 +1,5 @@
 import { effect } from '@effect/vitest';
-import type { ProjectGraph } from '@nx/devkit';
+import { type ProjectGraph, readJson } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import plugin from '@rasm/nx-unreal';
 import UnrealVersionActions from '@rasm/nx-unreal/version-actions';
@@ -20,10 +20,6 @@ vi.mock(import('node:process'), async (actual) => {
 const FILE = 'Plugins/Marker/Marker.uplugin';
 const GRAPH: ProjectGraph = { nodes: { Marker: { name: 'Marker', type: 'lib', data: { root: 'Plugins/Marker' } } }, dependencies: {} };
 const manifestText = (version: string, build = 1) => `{\n    "FileVersion": 3,\n    "Version": ${build},\n    "VersionName": "${version}",\n    "FriendlyName": "Marker"\n}\n`;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Json = Schema.fromJsonString(Schema.Unknown);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -65,7 +61,7 @@ describe('@rasm/nx-unreal version actions', () => {
 
         await actions.updateProjectVersion(tree, '0.2.0');
 
-        expect(Schema.decodeUnknownSync(Json)(tree.read(FILE, 'utf-8'))).toStrictEqual({ FileVersion: 3, Version: 1, VersionName: '0.2.0', FriendlyName: 'Marker' });
+        expect(readJson(tree, FILE)).toStrictEqual({ FileVersion: 3, Version: 1, VersionName: '0.2.0', FriendlyName: 'Marker' });
         await expect(actions.readCurrentVersionFromSourceManifest(tree)).resolves.toStrictEqual({ currentVersion: '0.2.0', manifestPath: FILE });
     });
 

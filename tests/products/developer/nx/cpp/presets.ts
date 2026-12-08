@@ -1,13 +1,9 @@
-import { Record, Schema } from 'effect';
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Json = Schema.fromJsonString(Schema.Unknown);
+import { Formatter, Record } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const presets = (configurations: Readonly<Record<string, Readonly<Record<string, unknown>>>>, extra: Readonly<Record<string, unknown>> = {}) =>
-    Schema.encodeSync(Json)({
+    Formatter.formatJson({
         version: 10,
         configurePresets: Record.collect(configurations, (name, cacheVariables) => ({ name, generator: 'Ninja', binaryDir: `\${sourceDir}/build/\${presetName}`, cacheVariables })),
         buildPresets: Record.keys(configurations).map((name) => ({ name, configurePreset: name })),

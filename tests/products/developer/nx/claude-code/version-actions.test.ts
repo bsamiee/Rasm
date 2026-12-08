@@ -1,11 +1,11 @@
 import { effect } from '@effect/vitest';
-import type { ProjectGraph } from '@nx/devkit';
+import { type ProjectGraph, readJson } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import plugin from '@rasm/nx-claude-code';
 import ClaudeCodeVersionActions from '@rasm/nx-claude-code/version-actions';
 import { it } from '@rasm/testing/nx';
 import { Workspace } from '@rasm/testing/workspace';
-import { Effect, type Record, Schema } from 'effect';
+import { Effect, Formatter, type Record, Schema } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { FsTree } from 'nx/src/generators/tree';
 import { assert, describe, expect } from 'vitest';
@@ -16,10 +16,6 @@ const MANIFEST_FILE = 'plugins/claude/delegate/.claude-plugin/plugin.json';
 const GRAPH: ProjectGraph = { nodes: { delegate: { name: 'delegate', type: 'app', data: { root: 'plugins/claude/delegate' } } }, dependencies: {} };
 
 const manifestText = (version: string) => `{\n    "name": "delegate",\n    "version": "${version}",\n    "description": "Delegate"\n}\n`;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Json = Schema.fromJsonString(Schema.Unknown, { space: 4 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -131,7 +127,7 @@ describe('@rasm/nx-claude-code version actions', () => {
             'nx.json': '{ "release": { "projects": ["tag:release"], "projectsRelationship": "independent" } }',
             'plugins/claude/delegate/package.json': '{ "name": "@rasm/delegate", "private": true }',
             [MANIFEST_FILE]: manifestText('0.1.0'),
-            'custom/marketplace.json': Schema.encodeSync(Json)({ name: 'custom', plugins: [{ name: 'delegate', source: { source: 'archive', url: 'https://github.com/acme/repo/releases/download/old/delegate.zip' } }] }),
+            'custom/marketplace.json': Formatter.formatJson({ name: 'custom', plugins: [{ name: 'delegate', source: { source: 'archive', url: 'https://github.com/acme/repo/releases/download/old/delegate.zip' } }] }),
         });
         const git = workspace.committed();
         git('remote', 'add', 'origin', 'https://github.com/bsamiee/Rasm.git');
@@ -142,7 +138,7 @@ describe('@rasm/nx-claude-code version actions', () => {
         const logs = await actions.updateProjectVersion(tree, '0.3.0');
 
         expect(logs).toStrictEqual([`wrote: ${MANIFEST_FILE}`, 'wrote: custom/marketplace.json']);
-        expect(Schema.decodeSync(Json)(tree.read('custom/marketplace.json', 'utf-8') ?? '{}')).toStrictEqual({
+        expect(readJson(tree, 'custom/marketplace.json')).toStrictEqual({
             name: 'custom',
             plugins: [{ name: 'delegate', source: { source: 'archive', url: 'https://github.com/bsamiee/Rasm/releases/download/%40rasm/delegate%400.3.0/delegate.zip' } }],
         });

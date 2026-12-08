@@ -8,7 +8,7 @@ import { cmake } from '@rasm/nx-cpp/executors/cmake';
 import { refused } from '@rasm/testing/errors';
 import { it } from '@rasm/testing/nx';
 import { Workspace } from '@rasm/testing/workspace';
-import { Record, Schema } from 'effect';
+import { Formatter, Record } from 'effect';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { describe, expect, vi } from 'vitest';
 import { configuredGraph } from '#/configured-graph';
@@ -17,7 +17,6 @@ import { tree } from '#/tree';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const Json = Schema.fromJsonString(Schema.Unknown);
 const configured = { ...tree, 'CMakePresets.json': presets({ default: {}, examples: { FIXTURE_EXAMPLES: true } }) };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -49,7 +48,7 @@ describe('inferred projects', () => {
     });
 
     it('exposes configure family configurations for hidden base presets alongside per-preset configurations', async ({ workspace }) => {
-        const familyPresets = Schema.encodeSync(Json)({
+        const familyPresets = Formatter.formatJson({
             version: 10,
             configurePresets: [
                 { name: 'base', hidden: true, generator: 'Ninja', binaryDir: '${sourceDir}/build/${presetName}' },
@@ -72,7 +71,7 @@ describe('inferred projects', () => {
 
     it('derives metadata.platforms from preset hostSystemName conditions while leaving portable projects unconstrained', async ({ workspace }) => {
         const host = type().replace(/^Windows_NT$/u, 'Windows');
-        const conditioned = Schema.encodeSync(Json)({
+        const conditioned = Formatter.formatJson({
             version: 10,
             configurePresets: [
                 { name: 'portable', generator: 'Ninja', binaryDir: '${sourceDir}/build/${presetName}' },
@@ -86,7 +85,7 @@ describe('inferred projects', () => {
 
     it('leaves the tree project unconstrained while its host-conditioned tree alone holds a reply, as its configure target runs every preset', async ({ workspace }) => {
         const host = type().replace(/^Windows_NT$/u, 'Windows');
-        const conditioned = Schema.encodeSync(Json)({
+        const conditioned = Formatter.formatJson({
             version: 10,
             configurePresets: [
                 { name: 'portable', generator: 'Ninja', binaryDir: '${sourceDir}/build/${presetName}' },
@@ -144,7 +143,7 @@ describe('inferred projects', () => {
             },
             projects: ['Fixture', 'fixture_core', 'fixture_examples', 'fixture_tool'],
         },
-        { case: 'a presets file an include names through ${fileDir}', files: { 'CMakePresets.json': Schema.encodeSync(Json)({ version: 10, include: ['${fileDir}/cmake/presets.json'] }), 'cmake/presets.json': presets({ default: {} }) }, projects: ['Fixture', 'fixture_core', 'fixture_tool'] },
+        { case: 'a presets file an include names through ${fileDir}', files: { 'CMakePresets.json': Formatter.formatJson({ version: 10, include: ['${fileDir}/cmake/presets.json'] }), 'cmake/presets.json': presets({ default: {} }) }, projects: ['Fixture', 'fixture_core', 'fixture_tool'] },
     ])('lists the projects of $case', async ({ files, projects }, { workspace }) => {
         const graph = await configuredGraph(workspace.write({ ...tree, ...files }));
 
@@ -166,7 +165,7 @@ describe('inferred projects', () => {
     });
 
     it('fails with the refusal of cmake where presets files include each other', async ({ workspace }) => {
-        workspace.write({ ...tree, 'CMakePresets.json': Schema.encodeSync(Json)({ version: 10, include: ['other.json'] }), 'other.json': Schema.encodeSync(Json)({ version: 10, include: ['CMakePresets.json'] }) });
+        workspace.write({ ...tree, 'CMakePresets.json': Formatter.formatJson({ version: 10, include: ['other.json'] }), 'other.json': Formatter.formatJson({ version: 10, include: ['CMakePresets.json'] }) });
 
         await expect(workspace.graph(cpp)).rejects.toSatisfy(refused(/Cyclic include among presets files/u));
     });
@@ -180,7 +179,7 @@ describe('inferred projects', () => {
 
 describe('graph cache', () => {
     it('uses the workspace context for recorded CMake trees and preserves project.json namedInputs when called from a subdirectory', async ({ workspace }) => {
-        workspace.write({ ...tree, 'CMakePresets.json': presets({ default: {} }), 'libs/tool/project.json': Schema.encodeSync(Json)({ namedInputs: { default: ['{projectRoot}/main.cpp'] } }) });
+        workspace.write({ ...tree, 'CMakePresets.json': presets({ default: {} }), 'libs/tool/project.json': Formatter.formatJson({ namedInputs: { default: ['{projectRoot}/main.cpp'] } }) });
         chdir(join(workspace.root, 'libs'));
 
         const graph = await configuredGraph(workspace);
@@ -191,7 +190,7 @@ describe('graph cache', () => {
 
     it('keys configure records by [tree, preset, $env] and prunes records of deleted presets', async ({ workspace }) => {
         vi.stubEnv('FIXTURE_VARIANT', 'one');
-        const envPresets = Schema.encodeSync(Json)({
+        const envPresets = Formatter.formatJson({
             version: 10,
             configurePresets: [
                 { name: 'variant', generator: 'Ninja', binaryDir: '${sourceDir}/build/${presetName}-$env{FIXTURE_VARIANT}' },
@@ -204,7 +203,7 @@ describe('graph cache', () => {
         const recordFolder = join(workspaceDataDirectoryForWorkspace(workspace.root), 'cpp', hashArray(['.']));
         const beforePrune = readdirSync(recordFolder).length;
 
-        workspace.write({ 'CMakePresets.json': Schema.encodeSync(Json)({ version: 10, configurePresets: [{ name: 'variant', generator: 'Ninja', binaryDir: '${sourceDir}/build/${presetName}-$env{FIXTURE_VARIANT}' }] }) });
+        workspace.write({ 'CMakePresets.json': Formatter.formatJson({ version: 10, configurePresets: [{ name: 'variant', generator: 'Ninja', binaryDir: '${sourceDir}/build/${presetName}-$env{FIXTURE_VARIANT}' }] }) });
         await workspace.graph(cpp);
         const afterPrune = readdirSync(recordFolder).length;
 

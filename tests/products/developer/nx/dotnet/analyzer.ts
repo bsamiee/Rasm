@@ -1,7 +1,7 @@
 import { join, parse } from 'node:path';
 import { it } from '@rasm/testing/nx';
 import { Workspace } from '@rasm/testing/workspace';
-import { Record, Schema } from 'effect';
+import { Formatter, Record } from 'effect';
 import { vi } from 'vitest';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -17,7 +17,7 @@ const test = it
         return { folder, report };
     })
     .extend('report', ({ analyzer }) => (stated: Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, unknown> & { readonly evaluated?: Record.ReadonlyRecord<string, unknown> }>) => ({
-        [analyzer.report]: Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))({
+        [analyzer.report]: Formatter.formatJson({
             nodes: Record.toEntries(stated).map(([file, { evaluated, ...node }]) => ({
                 file,
                 name: parse(file).name,

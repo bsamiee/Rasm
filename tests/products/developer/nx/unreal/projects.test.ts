@@ -1,17 +1,13 @@
 import plugin from '@rasm/nx-unreal';
 import { refused } from '@rasm/testing/errors';
 import { it } from '@rasm/testing/nx';
-import { Record, Schema } from 'effect';
+import { Formatter, Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
 vi.mock(import('node:process'), async (actual) => {
     const platform: NodeJS.Platform = 'darwin';
     return { ...(await actual()), platform };
 });
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Json = Schema.fromJsonString(Schema.Unknown);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -22,7 +18,7 @@ describe('@rasm/nx-unreal projects and metadata', () => {
                 'Engine/Engine/Build/Build.version': '{ "MajorVersion": 5, "MinorVersion": 6, "PatchVersion": 0 }\n',
                 'Engine/Plugins/Bundled/Bundled.uplugin': '{ "FileVersion": 3, "VersionName": "1.0.0", "Installed": true }',
                 'Game/Game.uproject': '{ "FileVersion": 3, "EngineAssociation": "../Engine", "Plugins": [{ "Name": "MacOnly", "Enabled": true }, { "Name": "Draft", "Enabled": true }] }',
-                'Game/Plugins/MacOnly/MacOnly.uplugin': Schema.encodeSync(Json)({
+                'Game/Plugins/MacOnly/MacOnly.uplugin': Formatter.formatJson({
                     FileVersion: 3,
                     Version: 1,
                     VersionName: '1.2.3',
@@ -113,7 +109,7 @@ describe('@rasm/nx-unreal projects and metadata', () => {
             .write({
                 'Engine/Engine/Build/Build.version': '{ "MajorVersion": 5, "MinorVersion": 6, "PatchVersion": 0 }\n',
                 'Game/Game.uproject': '{ "FileVersion": 3, "EngineAssociation": "../Engine", "Plugins": [{ "Name": "WinOnly", "Enabled": true }] }',
-                'Game/Plugins/WinOnly/WinOnly.uplugin': Schema.encodeSync(Json)({
+                'Game/Plugins/WinOnly/WinOnly.uplugin': Formatter.formatJson({
                     FileVersion: 3,
                     Version: 1,
                     VersionName: '',

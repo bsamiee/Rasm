@@ -1,7 +1,7 @@
 import plugin from '@rasm/nx-unreal';
 import { it } from '@rasm/testing/nx';
 import { Workspace } from '@rasm/testing/workspace';
-import { Option, Record, Schema, String } from 'effect';
+import { Formatter, Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
 vi.mock(import('node:path'), async (actual) => {
@@ -28,14 +28,13 @@ const FILES = {
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Built = Schema.Struct({ descriptor: Schema.String, hosts: Schema.Array(Schema.String) });
-const Json = Schema.fromJsonString(Schema.Unknown);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('@rasm/nx-unreal under Windows path separators', () => {
     it('states every root, input, and output as a workspace-relative POSIX path with zero machine paths', async ({ workspace }) => {
         const graph = await workspace.write({ ...FILES, ...ENGINE }).graph(plugin);
-        const leaked = Record.keys(Record.filter(graph.nodes, ({ data }) => Schema.encodeOption(Json)(data.targets).pipe(Option.exists(String.includes(workspace.root)))));
+        const leaked = Record.keys(Record.filter(graph.nodes, ({ data }) => Formatter.formatJson(data.targets).includes(workspace.root)));
 
         expect(Workspace.unportable(graph)).toStrictEqual([]);
         expect(Record.keys(graph.nodes).toSorted()).toStrictEqual(['Game', 'Marker', 'Retired', 'Tools']);

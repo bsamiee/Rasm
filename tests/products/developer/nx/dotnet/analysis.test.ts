@@ -4,17 +4,13 @@ import { join } from 'node:path';
 import plugin from '@rasm/nx-dotnet';
 import { refused } from '@rasm/testing/errors';
 import { Workspace } from '@rasm/testing/workspace';
-import { Record, Schema } from 'effect';
+import { Formatter, Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/analyzer';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const LIBRARY = '<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>\n    <TargetFramework>net10.0</TargetFramework>\n  </PropertyGroup>\n</Project>\n';
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Json = Schema.fromJsonString(Schema.Unknown);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -113,7 +109,7 @@ describe('analyzer process', () => {
         Workspace.replacePath(scratch('dotnet-absent-'), {});
         const logged = vi.spyOn(console, 'warn').mockReturnValue(undefined);
 
-        const graph = await workspace.write({ 'package.json': Schema.encodeSync(Json)({ name: '@fixture/root', workspaces: ['tools/*'] }), 'tools/web/package.json': Schema.encodeSync(Json)({ name: '@fixture/web' }), 'apps/App/App.csproj': LIBRARY, 'libs/Core/Core.csproj': LIBRARY }).graph(plugin);
+        const graph = await workspace.write({ 'package.json': Formatter.formatJson({ name: '@fixture/root', workspaces: ['tools/*'] }), 'tools/web/package.json': Formatter.formatJson({ name: '@fixture/web' }), 'apps/App/App.csproj': LIBRARY, 'libs/Core/Core.csproj': LIBRARY }).graph(plugin);
 
         expect([Record.keys(graph.nodes).toSorted(), logged.mock.calls.filter((call) => call.join(' ').includes('no MSBuild project: dotnet absent')).length]).toStrictEqual([['@fixture/web'], 1]);
     });

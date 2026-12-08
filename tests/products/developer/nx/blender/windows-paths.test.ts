@@ -1,7 +1,7 @@
 import blender from '@rasm/nx-blender';
 import { it } from '@rasm/testing/nx';
 import { Workspace } from '@rasm/testing/workspace';
-import { Record, Schema } from 'effect';
+import { Formatter, Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
 vi.mock(import('node:path'), async (actual) => {
@@ -40,7 +40,7 @@ describe('@rasm/nx-blender under Windows path separators', () => {
 
         const leaking = Record.keys(
             Record.filter(
-                Record.map(graph.nodes, ({ data }) => Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))(data.targets)),
+                Record.map(graph.nodes, ({ data }) => Formatter.formatJson(data.targets)),
                 (serialized) => serialized.includes(workspace.root),
             ),
         );
