@@ -19,6 +19,10 @@
         "#css-tree": {
             "types": "css-tree",
             "default": "css-tree/dist/csstree.esm"
+        },
+        "#opentype": {
+            "types": "opentype.js",
+            "default": "opentype.js/dist/opentype.mjs"
         }
     },
     "exports": {
@@ -33,9 +37,9 @@
         "./rendition/renderer.node": "./rendition/renderer.node.ts",
         "./containers/ico": "./containers/ico.ts",
         "./containers/icns": "./containers/icns.ts",
+        "./containers/font": "./containers/font.ts",
         "./sprite/sheet": "./sprite/sheet.ts",
         "./sprite/symbol": "./sprite/symbol.ts",
-        "./platforms/chrome.node": "./platforms/chrome.node.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -44,6 +48,10 @@
             "#css-tree": {
                 "types": "css-tree",
                 "default": "css-tree/dist/csstree.esm"
+            },
+            "#opentype": {
+                "types": "opentype.js",
+                "default": "opentype.js/dist/opentype.mjs"
             }
         },
         "exports": {
@@ -58,9 +66,9 @@
             "./rendition/renderer.node": "./dist/rendition/renderer.node.js",
             "./containers/ico": "./dist/containers/ico.js",
             "./containers/icns": "./dist/containers/icns.js",
+            "./containers/font": "./dist/containers/font.js",
             "./sprite/sheet": "./dist/sprite/sheet.js",
             "./sprite/symbol": "./dist/sprite/symbol.js",
-            "./platforms/chrome.node": "./dist/platforms/chrome.node.js",
             "./package.json": "./package.json"
         },
         "access": "public"
@@ -73,6 +81,7 @@
         "colorjs.io": "catalog:",
         "css-tree": "catalog:",
         "fast-png": "catalog:",
+        "opentype.js": "catalog:",
         "resvg-napi": "catalog:",
         "svgo": "catalog:",
         "whatwg-mimetype": "catalog:"
@@ -81,6 +90,7 @@
         "@types/aria-query": "catalog:",
         "@types/css-tree": "catalog:",
         "@types/node": "catalog:",
+        "@types/opentype.js": "catalog:",
         "@types/whatwg-mimetype": "catalog:",
         "effect": "catalog:"
     },

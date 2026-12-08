@@ -1,0 +1,125 @@
+diff --git a/index.d.ts b/index.d.ts
+index c13ffe466ddfc8ffa744246d508ab06485d0dda8..71502bf640e7b7610919e3287d9bbaffb2008925 100644
+--- a/index.d.ts
++++ b/index.d.ts
+@@ -17,6 +17,8 @@ export class Font {
+     glyphs: GlyphSet;
+     encoding: Encoding;
+     substitution: Substitution;
++    palettes: PaletteManager;
++    layers: LayerManager;
+ 
+     readonly defaultRenderOptions: RenderOptions;
+ 
+@@ -296,6 +298,18 @@ export class Path {
+     toPathData(decimalPlaces: number): string;
+     toSVG(decimalPlaces: number): string;
+     unitsPerEm: number;
++    static fromSVG(pathData: string | SVGPathElement, options?: SVGParsingOptions): Path;
++    fromSVG(pathData: string | SVGPathElement, options?: SVGParsingOptions): this;
++}
++
++export interface SVGParsingOptions {
++    decimalPlaces?: number | undefined;
++    optimize?: boolean | undefined;
++    flipY?: boolean | undefined;
++    flipYBase?: number | undefined;
++    scale?: number | undefined;
++    x?: number | undefined;
++    y?: number | undefined;
+ }
+ 
+ export type PathCommand =
+@@ -353,8 +367,90 @@ export interface Encoding {
+     font: Font;
+ }
+ 
+-export type Substitution = (font: Font) => any;
+-// TODO add methods
++export interface SingleSubstitution {
++    sub: number;
++    by: number;
++}
++
++export interface MultipleSubstitution {
++    sub: number;
++    by: number[];
++}
++
++export interface Ligature {
++    sub: number[];
++    by: number;
++}
++
++export class Substitution {
++    font: Font;
++    tableName: "gsub";
++    constructor(font: Font);
++    getSingle(feature: string, script?: string, language?: string): SingleSubstitution[];
++    getMultiple(feature: string, script?: string, language?: string): MultipleSubstitution[];
++    getAlternates(feature: string, script?: string, language?: string): MultipleSubstitution[];
++    getLigatures(feature: string, script?: string, language?: string): Ligature[];
++    addSingle(feature: string, substitution: SingleSubstitution, script?: string, language?: string): void;
++    addMultiple(feature: string, substitution: MultipleSubstitution, script?: string, language?: string): void;
++    addAlternate(feature: string, substitution: MultipleSubstitution, script?: string, language?: string): void;
++    addLigature(feature: string, ligature: Ligature, script?: string, language?: string): void;
++    add(feature: "liga" | "dlig" | "rlig", sub: Ligature, script?: string, language?: string): void;
++    add(feature: "ccmp", sub: Ligature | MultipleSubstitution, script?: string, language?: string): void;
++    add(feature: "aalt" | "salt", sub: SingleSubstitution | MultipleSubstitution, script?: string, language?: string): void;
++    add(feature: `ss${number}`, sub: SingleSubstitution, script?: string, language?: string): void;
++}
++
++export type ColorFormat = "hexa" | "hex8" | "hex-8" | "hex" | "hex6" | "hex-6" | "rgba" | "rgb" | "hsla" | "hsl";
++
++export interface BgraColor {
++    b: number;
++    g: number;
++    r: number;
++    a: number;
++}
++
++export type PaletteColor = string | number | BgraColor;
++
++export class PaletteManager {
++    defaultValue: number;
++    font: Font;
++    constructor(font: Font);
++    getAll(colorFormat?: ColorFormat): string[][];
++    getAll(colorFormat: "raw" | "cpal"): number[][];
++    getAll(colorFormat: "bgra"): BgraColor[][];
++    toCPALcolor(color: PaletteColor): number;
++    toCPALcolor(color: readonly PaletteColor[]): number[];
++    fillPalette(palette: number | readonly PaletteColor[], colors?: readonly PaletteColor[], _colorCount?: number): number[];
++    extend(num: number): void;
++    get(paletteIndex: number, colorFormat?: ColorFormat): string[] | null;
++    get(paletteIndex: number, colorFormat: "raw" | "cpal"): number[] | null;
++    get(paletteIndex: number, colorFormat: "bgra"): BgraColor[] | null;
++    getColor(index: number, paletteIndex?: number, colorFormat?: ColorFormat): string;
++    getColor(index: number, paletteIndex: number, colorFormat: "raw" | "cpal"): number | "currentColor";
++    getColor(index: number, paletteIndex: number, colorFormat: "bgra"): BgraColor | "currentColor";
++    setColor(index: number, colors: PaletteColor | readonly PaletteColor[], paletteIndex?: number): void;
++    add(colors?: readonly PaletteColor[]): void;
++    delete(paletteIndex: number): void;
++    deleteColor(colorIndex: number, replacementIndex: number): void;
++    ensureCPAL(colors?: readonly PaletteColor[]): boolean;
++    updateIndices(): void;
++}
++
++export interface ColorLayer {
++    glyph: Glyph | number;
++    paletteIndex: number;
++}
++
++export class LayerManager {
++    font: Font;
++    constructor(font: Font);
++    ensureCOLR(): Font;
++    get(glyphIndex: number): Array<{ glyph: Glyph; paletteIndex: number }>;
++    add(glyphIndex: number, layers: ColorLayer | readonly ColorLayer[], position?: number): void;
++    setPaletteIndex(glyphIndex: number, layerIndex: number, paletteIndex: number): void;
++    remove(glyphIndex: number, start: number, end?: number): void;
++    updateColrTable(glyphIndex: number, layers: ReadonlyArray<{ glyphID: number; paletteIndex: number }>): void;
++}
+ 
+ /******************************************
+  * STATIC
