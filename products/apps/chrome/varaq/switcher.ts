@@ -97,7 +97,12 @@ const pin = (event: KeyboardEvent | MouseEvent): void => {
 
 const dismiss: Act = Cause.done(undefined);
 
-const choose: Act = Effect.suspend(() => Effect.transposeOption(Option.map(Option.fromUndefinedOr(tab()), (picked) => Cause.done(picked))));
+const choose: Act = Effect.suspend(() =>
+    Option.fromUndefinedOr(tab()).pipe(
+        Option.map((picked) => Cause.done(picked)),
+        Effect.transposeOption,
+    ),
+);
 
 const toward = (by: number) => step(document.documentElement.matches(':dir(rtl)') ? -by : by);
 
@@ -168,15 +173,16 @@ if (globalThis.origin === location.origin) {
                     Object.assign(document, {
                         onkeydown: (event) => {
                             pin(event);
-                            const letter = Option.filter(Option.fromUndefinedOr(layout.get(event.code)), (typed) => query.readOnly && /^[\p{L}\p{Nd}]$/u.test(typed));
                             const act = event.isComposing
                                 ? undefined
                                 : (bindings[event.key]?.(event) ??
-                                  Option.getOrUndefined(
-                                      Option.map(letter, (value) => {
+                                  Option.fromUndefinedOr(layout.get(event.code)).pipe(
+                                      Option.filter((typed) => query.readOnly && /^[\p{L}\p{Nd}]$/u.test(typed)),
+                                      Option.map((value) => {
                                           Object.assign(query, { readOnly: false, value });
                                           return filter;
                                       }),
+                                      Option.getOrUndefined,
                                   ));
                             if (act !== undefined) {
                                 event.preventDefault();
