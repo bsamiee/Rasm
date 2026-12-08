@@ -18,9 +18,8 @@ type Elongation = Extract<TextStyle['kashida'], { readonly _tag: 'Tatweel' | 'St
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const TATWEEL = 0x6_40;
-const mechanism = 'kashida';
 const BY_RANK = Order.Struct({ rank: Order.Number, cluster: Order.flip(Order.Number) });
-const BY_ADDED_WIDTH = Order.mapInput(Order.Number, (justification: Justification) => justification.addedWidth(mechanism));
+const BY_ADDED_WIDTH = Order.mapInput(Order.Number, (justification: Justification) => justification.added.kashida);
 const SAFE_TO_INSERT = new WeakMap<ShapedText, Map<number, boolean>>();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -144,14 +143,13 @@ const elongate = (justification: Justification, elongation: Elongation, { cluste
             return { elongated, gain: elongated.shaped.advance - justification.shaped.advance };
         }),
         Option.filter(({ elongated, gain }) => gain > 0 && !Option.exists(scaledRoom, (limit) => gain > limit + globalThis.Number.EPSILON * (justification.shaped.advance + elongated.shaped.advance))),
-        Option.match({ onNone: () => justification, onSome: ({ elongated, gain }) => elongated.gain(mechanism, gain) }),
+        Option.match({ onNone: () => justification, onSome: ({ elongated, gain }) => elongated.gain('kashida', gain) }),
     );
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const KashidaJustification = {
-    mechanism,
     joins: (text: string) => Span.words(text).flatMap((word) => ArabicJoins.find(text, word)),
     isSupported: (face: Face, text: string) => {
         const families = Span.words(text).map((word) => ScriptFamily.of(word.slice(text)));
@@ -176,14 +174,14 @@ const KashidaJustification = {
                         capacity: capacity * Math.max(0, justification.settings.spacing.glyph.desired),
                         continuous: false,
                         take: (current: Justification, amount: number) => {
-                            const added = (state: Justification) => (state.addedWidth(mechanism) - current.addedWidth(mechanism)) * current.settings.spacing.glyph.desired;
+                            const added = (state: Justification) => (state.added.kashida - current.added.kashida) * current.settings.spacing.glyph.desired;
                             const { state, applied } = (stretched ? eligible(current, elongation, { stretched, rank: Option.some(rank) }) : []).reduce(
                                 (held, cluster) => {
                                     const left = amount - added(held.state);
                                     return Array.findFirst(held.state.shaped.glyphs, (each) => each.cluster === cluster && held.state.face.layout.covers(Layout.justificationAlternates, each.glyph)).pipe(
                                         Option.filter(() => left > 0 && !Option.exists(elongation.limit, (cap) => held.applied.size >= cap)),
                                         Option.map((target) =>
-                                            Array.getSomes(held.state.face.layout.variants(Layout.justificationAlternates, target.glyph).map((_, index) => held.state.applyFeature(new Feature(Layout.justificationAlternates, index + 1, cluster, cluster + 1), left))).map(({ next, gain }) => next.gain(mechanism, gain)),
+                                            Array.getSomes(held.state.face.layout.variants(Layout.justificationAlternates, target.glyph).map((_, index) => held.state.applyFeature(new Feature(Layout.justificationAlternates, index + 1, cluster, cluster + 1), left))).map(({ next, gain }) => next.gain('kashida', gain)),
                                         ),
                                         Option.filter(Array.isArrayNonEmpty),
                                         Option.match({ onNone: () => held, onSome: (probes) => ({ state: Array.max(probes, BY_ADDED_WIDTH), applied: new Set([...held.applied, cluster]) }) }),

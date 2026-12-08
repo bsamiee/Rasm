@@ -1,4 +1,4 @@
-import { Array, Data, Function, Number, Option, Order, Predicate, Record, Result, Struct } from 'effect';
+import { Array, Data, Function, Number, Option, Order, Record, Result, Schema, Struct } from 'effect';
 import { Feature, type Font } from 'harfbuzzjs';
 import type { Face } from '#/font/face';
 import { Layout } from '#/font/layout';
@@ -23,19 +23,20 @@ const WORD_SPACE = /^[\u{20}\u{A0}]$/u;
 const SPACE_SEPARATOR = /^\p{Zs}$/u;
 const BY_SPAN_START = Order.mapInput(Order.Number, (span: Span) => span.start);
 const SCRIPTS = { latin: undefined, 'perso-arabic': KashidaJustification } as const satisfies Record<ScriptFamily, unknown>;
-const MECHANISMS = [...Struct.keys(TextStyle.fields.spacing.schema.fields), 'alternates', ...Record.values(SCRIPTS).filter(Predicate.isNotUndefined).map(Struct.get('mechanism'))];
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+const Mechanism = Schema.Literals([...Struct.keys(TextStyle.fields.spacing.schema.fields), 'alternates', 'kashida']);
 class Justification extends Data.Class<
     Item & {
         readonly shaped: ShapedText;
         readonly base: { readonly word: number; readonly slots: ReadonlySet<number>; readonly space: number; readonly glyph: number };
         readonly scales: ReadonlyMap<number, number>;
-        readonly added: Record.ReadonlyRecord<string, number>;
+        readonly added: Record.ReadonlyRecord<typeof Mechanism.Type, number>;
         readonly amounts: Record.ReadonlyRecord<keyof TextStyle['spacing'], number>;
     }
 > {
+    static readonly Mechanism = Mechanism;
     static readonly measureWidth = (items: Array.NonEmptyReadonlyArray<Item>) => lineWidth(Array.map(items, prepare));
     static readonly justify = (items: Array.NonEmptyReadonlyArray<Item>, width: number, justified: boolean) => {
         const unjustified = Array.map(items, prepare);
@@ -131,13 +132,13 @@ class Justification extends Data.Class<
                               { ...scaled, xAdvance },
                           ] as const);
                 });
-                const added: Record.ReadonlyRecord<string, number> = { ...justification.added, word: measured.word - justification.base.word, letter: measured.letter, glyph: measured.glyph - justification.base.glyph };
+                const added = { ...justification.added, word: measured.word - justification.base.word, letter: measured.letter, glyph: measured.glyph - justification.base.glyph };
                 return { shaped: ShapedText.make({ text: shaped.text, glyphs, missing: shaped.missing }), ratios: { word: divideOr(measured.word, justification.base.word, spacing.word.desired), letter: divideOr(slot, base.space, spacing.letter.desired), glyph: widening }, added };
             },
         );
         return {
             runs: Array.map(finished, Struct.pick(['shaped', 'ratios'])),
-            addedWidths: Record.fromIterableWith(MECHANISMS, (mechanism) => [mechanism, Math.sumPrecise(finished.map(({ added }) => added[mechanism] ?? 0))]),
+            addedWidths: Record.map(Struct.Record(Mechanism.literals, 0), (_, mechanism) => Math.sumPrecise(finished.map(({ added }) => added[mechanism]))),
         };
     };
 
@@ -152,14 +153,11 @@ class Justification extends Data.Class<
         const lineGain = after - before;
         return Option.liftPredicate({ next, gain: next.shaped.advance - this.shaped.advance, lineGain }, () => lineGain > 0 && lineGain <= limit + globalThis.Number.EPSILON * (Math.abs(before) + Math.abs(after)));
     }
-    addedWidth(mechanism: string) {
-        return this.added[mechanism] ?? 0;
-    }
     adjustSpacing(axis: keyof TextStyle['spacing'], amount: number) {
         return new Justification({ ...this, amounts: { ...this.amounts, [axis]: this.amounts[axis] + amount } });
     }
-    gain(mechanism: string, width: number) {
-        return new Justification({ ...this, added: { ...this.added, [mechanism]: this.addedWidth(mechanism) + width } });
+    gain(mechanism: typeof Mechanism.Type, width: number) {
+        return new Justification({ ...this, added: { ...this.added, [mechanism]: this.added[mechanism] + width } });
     }
 }
 
@@ -211,7 +209,7 @@ const prepare = (item: Item): Justification => {
         ],
     };
     const shaped = ShapedText.of(item.face, run, item.settings);
-    const justification = new Justification({ ...item, run, shaped, base: bases({ ...item, run }, shaped), scales: new Map(), added: {}, amounts: { word: 0, letter: 0, glyph: 0 } });
+    const justification = new Justification({ ...item, run, shaped, base: bases({ ...item, run }, shaped), scales: new Map(), added: Struct.Record(Mechanism.literals, 0), amounts: { word: 0, letter: 0, glyph: 0 } });
     return item.scriptFamily.pipe(scriptJustification, Option.match({ onNone: () => justification, onSome: (rule) => rule.prepare(justification) }));
 };
 

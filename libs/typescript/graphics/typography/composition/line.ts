@@ -21,7 +21,7 @@ class Line extends Schema.Class<Line, { readonly brand: unique symbol }>('Line')
     runs: Schema.NonEmptyArray(Schema.Struct({ shaped: ShapedText, ratios: Schema.Struct(Struct.Record(Struct.keys(TextStyle.fields.spacing.schema.fields), Schema.Finite)), level: Schema.Int })).annotate({ description: 'Shaped runs in logical order with bidi embedding levels' }),
     direction: Direction,
     ...Struct.Record(['offset', 'slack'], Schema.Finite),
-    addedWidths: Schema.Record(Schema.String, Schema.Finite),
+    addedWidths: Schema.Record(Justification.Mechanism, Schema.Finite),
 }) {
     static readonly natural = (runs: Array.NonEmptyReadonlyArray<Styled>) => Justification.measureWidth(Array.map(itemize(runs).items, Struct.get('item')));
     static readonly of = (runs: Array.NonEmptyReadonlyArray<Styled>, width: number, last = false): Line => {
