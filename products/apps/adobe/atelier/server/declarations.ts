@@ -43,14 +43,14 @@ const Host = Schema.Literals([...Record.keys(CHECKED), 'illustrator', 'aftereffe
 
 class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declarations', {
     make: Effect.gen(function* () {
-        const [{ entries: rows }, server, { cache }, scope] = yield* Effect.all([ApplicationCatalog, Server, Cli, Effect.scope]);
+        const [{ entries }, server, { cache }, scope] = yield* Effect.all([ApplicationCatalog, Server, Cli, Effect.scope]);
         const opened = yield* TypeScriptDeclarations.open(join(import.meta.dirname, 'node_modules'), Option.liftPredicate({ executable: join(dirname(process.execPath), 'tsc'), library: join(import.meta.dirname, 'typescript') }, isSea)).pipe(Scope.provide(scope), cacheSuccess);
         const compiled = yield* Effect.all(Record.map(CHECKED, (row) => cacheSuccess(opened.pipe(Effect.flatMap((reader) => reader.load(Struct.omit(row, ['product'])))))));
         const illustrator = yield* cacheSuccess(readInstalledOmv.pipe(Effect.flatMap((text) => readDeclarations(text, cache('ExtendScript', 'declarations')))));
         const mediaencoder = yield* cacheSuccess(
             Effect.gen(function* () {
                 const { url } = yield* Effect.fromOption(
-                    Array.findFirst(yield* rows, (row) => row.product === UxpManifest.hosts.ame.product),
+                    Array.findFirst(yield* entries, (row) => row.product === UxpManifest.hosts.ame.product),
                     () => new Cause.NoSuchElementError(`No installed application with product code ${UxpManifest.hosts.ame.product}`),
                 );
                 return yield* MediaEncoderDeclarations.read(url);
@@ -58,22 +58,25 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
         );
         const aftereffects = yield* Effect.cached(readDocuments(AFTEREFFECTS));
         const resolved: Record.ReadonlyRecord<typeof Host.Type, Effect.Effect<Effect.Success<ReturnType<typeof readDeclarations>>, CatalogError>> = { ...Record.map(compiled, Effect.flatMap(Struct.get('catalog'))), illustrator, mediaencoder, aftereffects };
-        const check = Effect.fnUntraced(function* (row: Effect.Success<typeof rows>[number], program: string, line: (at: number) => Option.Option<number>): Effect.fn.Return<void, CatalogError | Cause.IllegalArgumentError> {
-            const host = Option.getOrUndefined(Record.get(PRODUCTS, row.product));
-            if (host === undefined) {
-                return;
-            }
-            const diagnostics = yield* Effect.flatMap(compiled[host], (loaded) => loaded.check(program));
-            if (!Array.isReadonlyArrayNonEmpty(diagnostics)) {
-                return;
-            }
-            const [{ index }, { add }] = yield* Effect.all([resolved[host], ToolCall]);
-            const named = Array.intersection(Array.dedupe(Array.getSomes(Array.map(diagnostics, Struct.get('declared')))), [...index.classes, ...index.enumerations]);
-            const linked = [...Array.map(named, (name) => ({ uri: server.uri(`object-model/${host}/${name}`), name: `${host} ${name}` })), { uri: server.uri(`object-model/${host}`), name: `${host} object model` }];
-            yield* Effect.forEach(linked, (link) => add(McpSchema.ResourceLink.make({ ...link, mimeType: 'application/json' })), { discard: true });
-            return yield* new Cause.IllegalArgumentError([`${row.name} declarations refused the body before it ran:`, ...Array.map(diagnostics, (diagnostic) => diagnostic.line.pipe(Option.flatMap(line), Option.match({ onNone: () => diagnostic.text, onSome: (at) => `line ${at}: ${diagnostic.text}` })))].join('\n'));
-        });
-        return { index: (host: typeof Host.Type) => Effect.map(resolved[host], Struct.get('index')), definition: (host: typeof Host.Type, name: string) => Effect.flatMap(resolved[host], (catalog) => catalog.definition(name)), check } as const;
+        return {
+            index: (host: typeof Host.Type) => Effect.map(resolved[host], Struct.get('index')),
+            definition: (host: typeof Host.Type, name: string) => Effect.flatMap(resolved[host], (catalog) => catalog.definition(name)),
+            check: Effect.fnUntraced(function* (row: Effect.Success<typeof entries>[number], program: string, line: (at: number) => Option.Option<number>): Effect.fn.Return<void, CatalogError | Cause.IllegalArgumentError> {
+                const host = Option.getOrUndefined(Record.get(PRODUCTS, row.product));
+                if (host === undefined) {
+                    return;
+                }
+                const diagnostics = yield* Effect.flatMap(compiled[host], (loaded) => loaded.check(program));
+                if (!Array.isReadonlyArrayNonEmpty(diagnostics)) {
+                    return;
+                }
+                const [{ index }, { add }] = yield* Effect.all([resolved[host], ToolCall]);
+                const named = Array.intersection(Array.dedupe(Array.getSomes(Array.map(diagnostics, Struct.get('declared')))), [...index.classes, ...index.enumerations]);
+                const linked = [...Array.map(named, (name) => ({ uri: server.uri(`object-model/${host}/${name}`), name: `${host} ${name}` })), { uri: server.uri(`object-model/${host}`), name: `${host} object model` }];
+                yield* Effect.forEach(linked, (link) => add(McpSchema.ResourceLink.make({ ...link, mimeType: 'application/json' })), { discard: true });
+                return yield* new Cause.IllegalArgumentError([`${row.name} declarations refused the body before it ran:`, ...Array.map(diagnostics, (diagnostic) => diagnostic.line.pipe(Option.flatMap(line), Option.match({ onNone: () => diagnostic.text, onSome: (at) => `line ${at}: ${diagnostic.text}` })))].join('\n'));
+            }),
+        } as const;
     }),
 }) {
     static readonly layer = Layer.effect(Declarations, Declarations.make);

@@ -29,42 +29,6 @@ import { scripts } from '#/scripts';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const tools = Effect.fnUntraced(function* (identifier: string) {
-    const links = yield* Peer.listen(UxpPeer.group(UxpPeer.Evaluate.merge(UxpPeer.Render, InterfaceDescription.Rpcs, PeerTools.Rpcs)), UxpPeer.listener()).pipe(Effect.provide(RpcSerialization.layerJson));
-    type Connected = Effect.Success<typeof links.peers>[number];
-    const applications = yield* Applications;
-    const label = ({ identity: { application, plugin } }: Connected) => `${plugin} in ${Predicate.isString(application) ? application : parse(fileURLToPath(application)).name}`;
-    yield* Upstream.serve([Upstream.fromPeers(links.changes, { label, events: ({ client }) => client.events() }), Native.upstreams], { route: applications.route });
-    yield* Declarations.resources;
-    const matching =
-        <Sub extends Rpc.Any>(row: { readonly url: URL; readonly name: string }, group: RpcGroup.RpcGroup<Sub>) =>
-        (peer: Connected) =>
-            UxpPeer.runsIn(row)(peer.identity) && peer.serves(group);
-    const pick = (holds: Predicate.Predicate<Connected>, subject: string) => links.peers.pipe(Effect.flatMap((peers) => Unmatched.single(peers.filter(holds), { subject, names: ({ key }) => [key] })));
-    return AutomationTools.layer({
-        descriptions: {
-            applications: 'a product code or name opens the Beta of an Adobe product, and a year release opens by its listed name',
-            view: 'object renders a document, page, spread, page item, artboard, layer, composition, or sequence through the linked plugin of the target, without a window',
-            diagnostics: 'an Adobe application adds its UXP log lines',
-        },
-        script: {
-            description: `code is a TypeScript function body returning its result. It runs in the target's linked plugin, or else via the script command as InDesign UXP, Acrobat JavaScript, or ExtendScript; failures report the body line. Only linked plugins support await and resolve(specifier). UXP scripts load their host module with require('<host>'). ${Declarations.checked.join(', ')} scripts are type-checked before running, linking any broken declarations. Acrobat scripts access host objects through proxies that dismiss or refuse dialogs, while dynamic code strings (Function, indirect eval, setTimeOut, action scripts) still display dialogs`,
-            run: yield* scripts(links, identifier),
-        },
-        render: Effect.fnUntraced(function* (row, id) {
-            const [target, { client }] = yield* Effect.all([Schema.decodeEffect(Specifier.FromString)(id), pick(matching(row, UxpPeer.Render), `linked plugin of ${row.name} rendering objects`)]);
-            return { image: (yield* client.render({ target })).image, title: target.leaf };
-        }),
-        logs: applications.logs,
-        source: (row) =>
-            Effect.map(links.peers, (peers) =>
-                Option.map(Array.findFirst(peers, matching(row, InterfaceDescription.Rpcs)), ({ client }) => ({
-                    describe: (payload) => Effect.map(Effect.all([client.describe(payload), applications.toolbar(row)], { concurrency: 'unbounded' }), Function.tupled(InterfaceDescription.applyTools)),
-                    operate: client.operate,
-                })),
-            ),
-    });
-}, Layer.unwrap);
 Effect.gen(function* () {
     const { identifier, version, executable, address, descriptors, exitTimeout, preferences } = yield* Job;
     const exitWindow = Option.map(exitTimeout, Duration.divideUnsafe(2));
@@ -84,7 +48,44 @@ Effect.gen(function* () {
         descriptors,
         gracefulShutdownTimeout: exitWindow,
         provider: preferences,
-        app: tools(identifier).pipe(Layer.provide(Layer.provideMerge(Declarations.layer, Applications.layer)), Layer.provide(layerNodeHttpOptions({ keepAlive: true })), Layer.provideMerge(application)),
+        app: Layer.unwrap(
+            Effect.gen(function* () {
+                const links = yield* Peer.listen(UxpPeer.group(UxpPeer.Evaluate.merge(UxpPeer.Render, InterfaceDescription.Rpcs, PeerTools.Rpcs)), UxpPeer.listener()).pipe(Effect.provide(RpcSerialization.layerJson));
+                type Connected = Effect.Success<typeof links.peers>[number];
+                const applications = yield* Applications;
+                yield* Upstream.serve([Upstream.fromPeers(links.changes, { label: ({ identity }: Connected) => `${identity.plugin} in ${Predicate.isString(identity.application) ? identity.application : parse(fileURLToPath(identity.application)).name}`, events: ({ client }) => client.events() }), Native.upstreams], {
+                    route: applications.route,
+                });
+                yield* Declarations.resources;
+                const matching =
+                    <Sub extends Rpc.Any>(row: { readonly url: URL; readonly name: string }, group: RpcGroup.RpcGroup<Sub>) =>
+                    (peer: Connected) =>
+                        UxpPeer.runsIn(row)(peer.identity) && peer.serves(group);
+                return AutomationTools.layer({
+                    descriptions: {
+                        applications: 'a product code or name opens the Beta of an Adobe product, and a year release opens by its listed name',
+                        view: 'object renders a document, page, spread, page item, artboard, layer, composition, or sequence through the linked plugin of the target, without a window',
+                        diagnostics: 'an Adobe application adds its UXP log lines',
+                    },
+                    script: {
+                        description: `code is a TypeScript function body returning its result. It runs in the target's linked plugin, or else via the script command as InDesign UXP, Acrobat JavaScript, or ExtendScript; failures report the body line. Only linked plugins support await and resolve(specifier). UXP scripts load their host module with require('<host>'). ${Declarations.checked.join(', ')} scripts are type-checked before running, linking any broken declarations. Acrobat scripts access host objects through proxies that dismiss or refuse dialogs, while dynamic code strings (Function, indirect eval, setTimeOut, action scripts) still display dialogs`,
+                        run: yield* scripts(links, identifier),
+                    },
+                    render: Effect.fnUntraced(function* (row, id) {
+                        const [target, { client }] = yield* Effect.all([Schema.decodeEffect(Specifier.FromString)(id), links.peers.pipe(Effect.flatMap((peers) => Unmatched.single(peers.filter(matching(row, UxpPeer.Render)), { subject: `linked plugin of ${row.name} rendering objects`, names: ({ key }) => [key] })))]);
+                        return { image: (yield* client.render({ target })).image, title: target.leaf };
+                    }),
+                    logs: applications.logs,
+                    source: (row) =>
+                        Effect.map(links.peers, (peers) =>
+                            Option.map(Array.findFirst(peers, matching(row, InterfaceDescription.Rpcs)), ({ client }) => ({
+                                describe: (payload) => Effect.map(Effect.all([client.describe(payload), applications.toolbar(row)], { concurrency: 'unbounded' }), Function.tupled(InterfaceDescription.applyTools)),
+                                operate: client.operate,
+                            })),
+                        ),
+                });
+            }),
+        ).pipe(Layer.provide(Layer.provideMerge(Declarations.layer, Applications.layer)), Layer.provide(layerNodeHttpOptions({ keepAlive: true })), Layer.provideMerge(application)),
         ending: ended,
     });
 }).pipe(Effect.provide(Layer.provideMerge(Layer.mergeAll(Job.layer, Host.layer.pipe(Layer.provide(SecureRandom.layerWebCrypto)), UnifiedLog, KernelStatistics, Digest.layerWebCrypto), layer)), runMain({ teardown: NodeTelemetry.teardown }));

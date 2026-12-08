@@ -44,12 +44,18 @@ const SHORTCUTS: Record.ReadonlyRecord<
 class Applications extends Context.Service<Applications>()('@rasm/atelier/applications', {
     make: Effect.gen(function* () {
         const [catalog, files] = yield* Effect.all([ApplicationCatalog, FileSystem.FileSystem]);
-        const readByKey = Effect.fnUntraced(function* ({ href }: { readonly href: string; readonly version: Option.Option<string> }) {
-            const bundles = yield* catalog.byBundle;
-            const listed = yield* Effect.fromOption(Record.get(bundles, href), () => new Cause.NoSuchElementError(`application ${href}: not listed`));
-            return yield* read(listed);
-        });
-        const declared = yield* Cache.makeWith(readByKey, { capacity: 64, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) });
+        const declared = yield* Cache.makeWith(
+            Effect.fnUntraced(function* ({ href }: { readonly href: string; readonly version: Option.Option<string> }) {
+                const row = yield* Effect.fromOption(Record.get(yield* catalog.byBundle, href), () => new Cause.NoSuchElementError(`application ${href}: not listed`));
+                const [shortcuts, catalogued] = yield* Effect.all([Record.get(SHORTCUTS, row.product).pipe(Option.map(Function.apply(row)), Effect.transposeOption), readToolCatalog(row)], { concurrency: 'unbounded' });
+                const found = Option.getOrUndefined(shortcuts);
+                return {
+                    tools: Array.reduce([...(found?.rows ?? []), ...catalogued], HashMap.empty<string, HashMap.HashMap.Value<ToolSpecs['tools']>>(), (acc, [key, tool]) => HashMap.set(acc, key, { ...tool, ...acc.pipe(HashMap.get(key), Option.getOrUndefined) })),
+                    ...(found?.toolbar === undefined ? {} : { toolbar: found.toolbar }),
+                } satisfies ToolSpecs;
+            }),
+            { capacity: 64, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) },
+        );
         return {
             toolbar: (row: Listed) => Cache.get(declared, { href: row.url.href, version: Option.firstSomeOf([row.build, row.version]) }),
             logs: (row: Listed) => Effect.provideService(findUxpLogs(row), FileSystem.FileSystem, files),
@@ -72,18 +78,6 @@ class Applications extends Context.Service<Applications>()('@rasm/atelier/applic
     });
     static readonly layer = Layer.effect(Applications, Applications.make).pipe(Layer.provideMerge(ApplicationCatalog.layer(ProductRegistry.fromInstallations)), Layer.provideMerge([Layer.effect(ProductRegistry, Applications.Registry), Layer.succeed(PreferencesFolder, join(homedir(), 'Library', 'Preferences'))]));
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const read = Effect.fnUntraced(function* (row: Listed) {
-    const [shortcuts, catalogued] = yield* Effect.all([Record.get(SHORTCUTS, row.product).pipe(Option.map(Function.apply(row)), Effect.transposeOption), readToolCatalog(row)], { concurrency: 'unbounded' });
-    const found = Option.getOrUndefined(shortcuts);
-    const declaration: ToolSpecs = {
-        tools: Array.reduce([...(found?.rows ?? []), ...catalogued], HashMap.empty<string, HashMap.HashMap.Value<ToolSpecs['tools']>>(), (acc, [key, tool]) => HashMap.set(acc, key, { ...tool, ...acc.pipe(HashMap.get(key), Option.getOrUndefined) })),
-        ...(found?.toolbar === undefined ? {} : { toolbar: found.toolbar }),
-    };
-    return declaration;
-});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

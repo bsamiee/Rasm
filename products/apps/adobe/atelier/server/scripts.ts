@@ -22,7 +22,6 @@ import { Declarations } from '#/declarations';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Listed = Effect.Success<typeof Target.current>['row'];
 type EvaluationPeer = Peer<RpcGroup.Rpcs<typeof UxpPeer.Evaluate>, UxpPeer>;
 type Route = Data.TaggedEnum<{
     Linked: { readonly peer: EvaluationPeer };
@@ -56,37 +55,41 @@ const reline = (line: (at: number) => Option.Option<number>) => (error: HostErro
 const scripts = Effect.fnUntraced(function* (links: { readonly peers: Effect.Effect<readonly EvaluationPeer[]>; readonly changes: Stream.Stream<readonly EvaluationPeer[]> }, identifier: string) {
     const [server, declarations, platform] = yield* Effect.all([AutomationClient, Declarations, Effect.map(Effect.context<FileSystem.FileSystem | Path.Path>(), Context.pick(FileSystem.FileSystem, Path.Path))]);
     const dictionaries = yield* Cache.makeWith(({ href }: { readonly href: string; readonly version: Option.Option<string> }) => server.dictionary({ url: new URL(href) }), { capacity: 128, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) });
-    const route = Effect.fnUntraced(function* (row: Listed) {
-        const app = Array.findFirst(Struct.keys(UxpManifest.hosts), (key) => UxpManifest.hosts[key].product === row.product);
-        const listed = yield* Effect.updateContext(app.pipe(Option.map(UxpPackage.listInstalled), Effect.transposeOption), (current: Context.Context<never>) => Context.merge(platform, current));
-        const plugged = Option.getOrElse(listed, Array.empty)
-            .filter(({ pluginId, status }) => pluginId.startsWith(`${identifier}.`) && status === 'enabled')
-            .some(({ hostMinVersion }) => hostMinVersion !== undefined && Option.exists(row.version, Order.isGreaterThanOrEqualTo(ProductRegistry.VersionOrder)(hostMinVersion)));
-        const uxp = Record.get(UXP, row.product);
-        const stated = yield* dictionaries.pipe(Cache.get({ href: row.url.href, version: Option.firstSomeOf([row.build, row.version]) }), Effect.when(Effect.succeed(Option.isSome(uxp) || !plugged)));
-        const command = Option.flatMap(stated, ({ script }) => script);
-        const parameters = Option.toArray(command).flatMap(Struct.get('parameters'));
-        const commands = Option.toArray(stated).flatMap(({ command: entries }) => entries.map(Struct.get('name')));
-        const around = Option.map(Record.get(EXTENDSCRIPT, row.product), Struct.get('around'));
-        const scripted = Option.flatMap(stated, ({ suite }) => Option.as(command, Array.contains(suite.map(Struct.get('code')), AcrobatEnvelope.suite) ? Route.Acrobat() : Route.Script({ around })));
-        const found = pipe(
-            Option.match(uxp, {
-                onNone: Option.none,
-                onSome: (script) =>
-                    Option.map(
-                        Array.findFirst(parameters, ({ enumerators }) => Array.contains(enumerators.map(Struct.get('code')), script.language)),
-                        ({ name }) => Route.Uxp({ parameter: name, script }),
-                    ),
-            }),
-            Option.orElse(() => (plugged ? Option.some(Route.Unlinked()) : Option.none())),
-            Option.orElse(() => scripted),
-        );
-        return yield* Effect.fromOption(found, () => Unmatched.of({ subject: `linked plugin or script command in the dictionary of ${row.name}`, candidates: commands }));
-    });
     return Effect.fnUntraced(function* ({ row, live }: Effect.Success<typeof Target.current>, code: string) {
         const [peers, { returnEarly }] = yield* Effect.all([links.peers, ToolCall]);
         const serving = (peer: EvaluationPeer) => UxpPeer.runsIn(row)(peer.identity) && peer.serves(UxpPeer.Evaluate);
-        const found = yield* Option.match(Array.findFirst(peers, serving), { onNone: () => route(row), onSome: (peer) => Effect.succeed(Route.Linked({ peer })) });
+        const found = yield* Option.match(Array.findFirst(peers, serving), {
+            onNone: Effect.fnUntraced(function* () {
+                const app = Array.findFirst(Struct.keys(UxpManifest.hosts), (key) => UxpManifest.hosts[key].product === row.product);
+                const listed = yield* Effect.updateContext(app.pipe(Option.map(UxpPackage.listInstalled), Effect.transposeOption), (current: Context.Context<never>) => Context.merge(platform, current));
+                const plugged = Option.getOrElse(listed, Array.empty)
+                    .filter(({ pluginId, status }) => pluginId.startsWith(`${identifier}.`) && status === 'enabled')
+                    .some(({ hostMinVersion }) => hostMinVersion !== undefined && Option.exists(row.version, Order.isGreaterThanOrEqualTo(ProductRegistry.VersionOrder)(hostMinVersion)));
+                const uxp = Record.get(UXP, row.product);
+                const stated = yield* dictionaries.pipe(Cache.get({ href: row.url.href, version: Option.firstSomeOf([row.build, row.version]) }), Effect.when(Effect.succeed(Option.isSome(uxp) || !plugged)));
+                const command = Option.flatMap(stated, ({ script }) => script);
+                const parameters = Option.toArray(command).flatMap(Struct.get('parameters'));
+                const commands = Option.toArray(stated).flatMap(({ command: entries }) => entries.map(Struct.get('name')));
+                const around = Option.map(Record.get(EXTENDSCRIPT, row.product), Struct.get('around'));
+                const scripted = Option.flatMap(stated, ({ suite }) => Option.as(command, Array.contains(suite.map(Struct.get('code')), AcrobatEnvelope.suite) ? Route.Acrobat() : Route.Script({ around })));
+                return yield* Effect.fromOption(
+                    pipe(
+                        Option.match(uxp, {
+                            onNone: Option.none,
+                            onSome: (script) =>
+                                Option.map(
+                                    Array.findFirst(parameters, ({ enumerators }) => Array.contains(enumerators.map(Struct.get('code')), script.language)),
+                                    ({ name }) => Route.Uxp({ parameter: name, script }),
+                                ),
+                        }),
+                        Option.orElse(() => (plugged ? Option.some(Route.Unlinked()) : Option.none())),
+                        Option.orElse(() => scripted),
+                    ),
+                    () => Unmatched.of({ subject: `linked plugin or script command in the dictionary of ${row.name}`, candidates: commands }),
+                );
+            }),
+            onSome: (peer) => Effect.succeed(Route.Linked({ peer })),
+        });
         const { program, engine, offset } = Match.value(found).pipe(
             Match.tag('Uxp', ({ script }) => ({ program: UxpPeer.Evaluate.wrapBody(code, false), engine: { targets: UxpManifest.engine }, offset: script.offset })),
             Match.tag('Acrobat', () => ({ program: AcrobatEnvelope.program(UxpPeer.Evaluate.wrapBody(code, false)), engine: { targets: AcrobatEnvelope.engine }, offset: AcrobatEnvelope.offset })),
