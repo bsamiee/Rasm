@@ -1,7 +1,7 @@
 {
     "name": "@rasm/pdf",
     "version": "0.1.0",
-    "description": "PDF reading, rendering, writing, security, conformance, and prepress across Node and the browser, with the PDF.js viewer and its Vite asset plugin",
+    "description": "PDF reading, rendering, recognition, writing, security, conformance, and prepress across Node and the browser, with the PDF.js viewer and its Vite asset plugin",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -53,6 +53,10 @@
         "./conversion/web-capture": "./conversion/web-capture.ts",
         "./conversion/web-capture.node": "./conversion/web-capture.node.ts",
         "./conversion/typesetting.node": "./conversion/typesetting.node.ts",
+        "./ocr/recognition": "./ocr/recognition.ts",
+        "./ocr/recognizer": "./ocr/recognizer.ts",
+        "./ocr/paddle.node": "./ocr/paddle.node.ts",
+        "./ocr/text-layer": "./ocr/text-layer.ts",
         "./viewer/pdfjs": "./viewer/pdfjs.ts",
         "./viewer/vite": "./viewer/vite.ts",
         "./package.json": "./package.json"
@@ -97,6 +101,10 @@
             "./conversion/web-capture": "./dist/conversion/web-capture.js",
             "./conversion/web-capture.node": "./dist/conversion/web-capture.node.js",
             "./conversion/typesetting.node": "./dist/conversion/typesetting.node.js",
+            "./ocr/recognition": "./dist/ocr/recognition.js",
+            "./ocr/recognizer": "./dist/ocr/recognizer.js",
+            "./ocr/paddle.node": "./dist/ocr/paddle.node.js",
+            "./ocr/text-layer": "./dist/ocr/text-layer.js",
             "./viewer/pdfjs": "./dist/viewer/pdfjs.js",
             "./viewer/vite": "./dist/viewer/vite.js",
             "./package.json": "./package.json"
@@ -128,8 +136,11 @@
         "@types/node": "catalog:",
         "@types/whatwg-mimetype": "catalog:",
         "effect": "catalog:",
+        "onnxruntime-node": "catalog:",
+        "onnxruntime-web": "catalog:",
         "pdfjs-dist": "catalog:",
         "playwright-core": "catalog:",
+        "ppu-paddle-ocr": "catalog:",
         "vite": "catalog:"
     },
     "peerDependencies": {
@@ -138,8 +149,11 @@
         "@rasm/vite": "workspace:^",
         "@rasm/web-ui": "workspace:^",
         "effect": "catalog:peers",
+        "onnxruntime-node": "catalog:peers",
+        "onnxruntime-web": "catalog:peers",
         "pdfjs-dist": "catalog:peers",
         "playwright-core": "catalog:peers",
+        "ppu-paddle-ocr": "catalog:peers",
         "vite": "catalog:peers"
     },
     "peerDependenciesMeta": {
@@ -155,10 +169,19 @@
         "@rasm/web-ui": {
             "optional": true
         },
+        "onnxruntime-node": {
+            "optional": true
+        },
+        "onnxruntime-web": {
+            "optional": true
+        },
         "pdfjs-dist": {
             "optional": true
         },
         "playwright-core": {
+            "optional": true
+        },
+        "ppu-paddle-ocr": {
             "optional": true
         },
         "vite": {

@@ -3,7 +3,7 @@ import { Standard } from '#/conformance/standard';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Engine = Schema.Literals(['mupdf', 'pdfjs', 'kura', 'ghostscript', 'libpdf', 'pkijs', 'page-validation', 'pdfnative', 'printing-services', 'qpdf', 'pixelmatch', 'chromium', 'gotenberg', 'typst']);
+const Engine = Schema.Literals(['mupdf', 'pdfjs', 'kura', 'ghostscript', 'libpdf', 'pkijs', 'page-validation', 'pdfnative', 'printing-services', 'qpdf', 'pixelmatch', 'chromium', 'gotenberg', 'typst', 'paddle']);
 
 // --- [ERRORS] --------------------------------------------------------------------------
 

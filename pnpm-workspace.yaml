@@ -39,6 +39,7 @@ patchedDependencies:
     jscolorengine@1.7.3: .config/patches/jscolorengine@1.7.3.patch # TypeScript declarations for `src/embeddedProfile.js`, the container reader `Profile.loadBinary` runs, and for `Spectral`'s illuminant and observer tables and tristimulus integration, until the package declares the module beside `main.d.ts` and types `Spectral` past `[key: string]: any`
     kura-pdf-wasm@1.4.1: .config/patches/kura-pdf-wasm@1.4.1.patch # `engine/kura.d.ts` declaring the raw engine module and its `convert`, `verifyPassword`, and `version` members, until the package ships types beside its `./engine/kura.js` export
     mupdf@1.28.6: .config/patches/mupdf@1.28.6.patch # `Path` and `Text` `getBounds` taking a null stroke state for fill bounds, as `mupdf.js` passes `strokeState?.pointer`, until `mupdf.d.ts` declares it nullable
+    ppu-paddle-ocr@6.9.0: .config/patches/ppu-paddle-ocr@6.9.0.patch # Table cells keep the recognized items `fillCells` placed in them as `lines`, moved to the source image beside each cell box, so a cell's words keep their boxes, until `TableCell` carries its items upstream
     spectral.js@3.0.0: .config/patches/spectral.js@3.0.0.patch # TypeScript declarations and `Color#inGamut` epsilon object forwarding for Kubelka-Munk pigment mixing
 
 # --- [CATALOG] --------------------------------------------------------------------------
@@ -447,11 +448,14 @@ catalog:
     kura-pdf: 1.4.1 # PDF/X and PDF/A conversion and preflight
     kura-pdf-wasm: 1.4.1
     mupdf: 1.28.6 # PDF painted object walk and bounds
+    onnxruntime-node: 1.33.0-dev.20261112-74f861c52 # ONNX Runtime on Node running the PaddleOCR models
+    onnxruntime-web: 1.33.0-dev.20261112-74f861c52 # ONNX Runtime on WebAssembly and WebGPU running the PaddleOCR models in browsers and workers
     page-validation-wasm: 0.12.1 # PDF/A and PDF/UA rule check
     papersizes-guide: 1.1.1 # Named paper formats with their standards
     pdfjs-dist: 6.5.438
     pdfnative: 1.9.0 # PDF/X-4 check, page boxes, printer marks
     playwright-core: 1.66.0-alpha-2026-12-06 # Chromium printing HTML, SVG, and web pages to tagged PDF with an outline, at the @playwright/test release
+    ppu-paddle-ocr: 6.9.0 # PaddleOCR page orientation, layout, tables, formulas, and script readers recognizing scanned pages
     printing-services: 1.6.0 # Cover dimensions and print service constants
 
     # --- [ADOBE_HOSTS]
@@ -679,8 +683,11 @@ catalogs:
         mime-types: ^3.0.2
         miniflare: ^5.0.0-0
         nx: '~24.2.0-0'
+        onnxruntime-node: ^1.33.0-0
+        onnxruntime-web: ^1.33.0-0
         pdfjs-dist: ^6.0.0
         playwright-core: ^1.66.0-0
+        ppu-paddle-ocr: ^6.9.0
         vite: ^8.0.0
         vitest: ^5.0.0
 
@@ -707,6 +714,8 @@ peerDependencyRules:
         '@google/model-viewer>three': ^0.187.0 # Its peer range stops at 0.183, while it loads, renders, and captures glTF models on three 0.187
         bun-ffi-structs>typescript: '>=6.0.0-0' # Its peer range stops at 5, while its declarations, the one part reading TypeScript, type-check under 6 and 7
         html-validate>vitest: '>=5.0.0-0'
+        ppu-paddle-ocr>onnxruntime-node: '>=1.23.2-0' # Semver keeps the catalog's ONNX Runtime dev build out of `^1.23.2`, a range stating any later release
+        ppu-paddle-ocr>onnxruntime-web: '>=1.23.2-0'
         stylelint-use-nesting>stylelint: ^18.0.0 # Its peer range `> 18` reads as 19 and up, while the plugin builds and tests on Stylelint 18
 
 # --- [BUILDS] ---------------------------------------------------------------------------
@@ -719,6 +728,7 @@ allowBuilds:
     cpu-features: false
     esbuild: true
     nx: true
+    onnxruntime-node: false
     protobufjs: true
     ssh2: false
     tree-sitter-c-sharp: false

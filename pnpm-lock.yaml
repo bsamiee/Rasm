@@ -579,6 +579,12 @@ catalogs:
     nx:
       specifier: 24.2.0-canary.20261204-2074541
       version: 24.2.0-canary.20261204-2074541
+    onnxruntime-node:
+      specifier: 1.33.0-dev.20261112-74f861c52
+      version: 1.33.0-dev.20261112-74f861c52
+    onnxruntime-web:
+      specifier: 1.33.0-dev.20261112-74f861c52
+      version: 1.33.0-dev.20261112-74f861c52
     opentype.js:
       specifier: 2.0.0
       version: 2.0.0
@@ -624,6 +630,9 @@ catalogs:
     postcss-custom-media:
       specifier: 12.0.4
       version: 12.0.4
+    ppu-paddle-ocr:
+      specifier: 6.9.0
+      version: 6.9.0
     printing-services:
       specifier: 1.6.0
       version: 1.6.0
@@ -789,6 +798,7 @@ patchedDependencies:
   jscolorengine@1.7.3: 9894926e5e954657a46d9947eae45d7b96915c579e2ea257a82d190d55cec643
   kura-pdf-wasm@1.4.1: 3f0a49cdb83c16ed157e3c139e2438a1366863c360ccee02044c19507f142ac9
   mupdf@1.28.6: 5dae658db69b1203c67aede5a3366745d7e50f820c7c3a0ab87bfd71088669dc
+  ppu-paddle-ocr@6.9.0: 377167a32e085f6c4ee633149f189487bcfe325ffcc0e50ff0529b00782e57e9
   spectral.js@3.0.0: efbe6c73772ba6bbbe05bcbc572b8ee8f86f6492aeb559f94a37d014792bf800
 
 importers:
@@ -1714,12 +1724,21 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=81ad768bb7261b72be25fc4185812e4a52ced9fd4031da79b07f9ca379fcdb68)
+      onnxruntime-node:
+        specifier: 'catalog:'
+        version: 1.33.0-dev.20261112-74f861c52
+      onnxruntime-web:
+        specifier: 'catalog:'
+        version: 1.33.0-dev.20261112-74f861c52
       pdfjs-dist:
         specifier: 'catalog:'
         version: 6.5.438
       playwright-core:
         specifier: 'catalog:'
         version: 1.66.0-alpha-2026-12-06
+      ppu-paddle-ocr:
+        specifier: 'catalog:'
+        version: 6.9.0(patch_hash=377167a32e085f6c4ee633149f189487bcfe325ffcc0e50ff0529b00782e57e9)(onnxruntime-node@1.33.0-dev.20261112-74f861c52)(onnxruntime-web@1.33.0-dev.20261112-74f861c52)
       vite:
         specifier: 'catalog:'
         version: 8.4.1(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2)
@@ -8665,6 +8684,9 @@ packages:
   '@swc/wasm@1.16.30':
     resolution: {integrity: sha512-FTSQGWPlx+Jp51yGKElTAoWz6RLha3Yh46m413i5bioRj9gCBqN/0V+EQHEQgT1qh5AsvNr/qnvrnELJ0e4yJQ==}
 
+  '@techstark/opencv-js@5.0.0-release.1':
+    resolution: {integrity: sha512-PIm+eB0MFtieXoNC2GRao0dv/02sehG+Nv2nSW5D6pQm6J/4WqvDHm0RyoqOmGYQm67jdGiaOdIeTShCY3PIUg==}
+
   '@testcontainers/clickhouse@12.2.2':
     resolution: {integrity: sha512-Om+K/f5VJ1KhJNGSFGBn97bre1xOwqyubjsRv62Tmd/hK+T1PK5sf6kq2Lnwb8/rRwyaQqawKcaFcHK8wEWbcw==}
 
@@ -9332,6 +9354,10 @@ packages:
     resolution: {integrity: sha512-XNAb/a6TCqou+TufU8/u11HCu9x1gYvOoxLwtlXgIqmkrYQADVv6ljyW2zwiPhHz9R1gItAWpuDrdJMmrOBFEA==}
     engines: {node: '>= 16.0.0'}
 
+  adm-zip@0.6.1:
+    resolution: {integrity: sha512-Xwrja8nx9e5o2N1my4DsKCeKpdrnACyr1wtbPxBDgGzKzKyE9kRtBFA8mWldI+RVlD7CBZNWY/wQ2+ydwOR6kQ==}
+    engines: {node: '>=14.0'}
+
   ag-psd@34.2.4:
     resolution: {integrity: sha512-lZUwkz+m58iNVzofT6lG2rtT3KbDXvy3n3tW/ghTQiPG/31t7uYxvOs3r0/NsQyhgm4GZHKFRENOPLX6QvbjWg==}
 
@@ -9879,6 +9905,10 @@ packages:
     resolution: {integrity: sha512-N+MeXYoqr3pOgn8xfyRPREN7gHakLYjhsHhWGT3fWAiL4IkAt0iDw14QiiEm2bE30c5XX5q0FtAA3CK5f9/BUg==}
     engines: {node: '>=12'}
 
+  define-properties@1.2.1:
+    resolution: {integrity: sha512-8QmQKqEASLd5nx0U1B1okLElbUuuttJ/AnYmRXbbbGDWh6uS208EjD4Xqq/I9wK7u0v6O08XhTWnt5XtEbR6Dg==}
+    engines: {node: '>= 0.4'}
+
   defu@6.1.7:
     resolution: {integrity: sha512-7z22QmUWiQ/2d0KkdYmANbRUVABpZ9SNYyH5vx6PZ+nE5bcC0l7uFvEfHlyld/HcGBFTL536ClDt3DEcSlEJAQ==}
 
@@ -10372,9 +10402,17 @@ packages:
     deprecated: Old versions of glob are not supported, and contain widely publicized security vulnerabilities, which have been fixed in the current version. Please update. Support for old versions may be purchased (at exorbitant rates) by contacting i@izs.me
     hasBin: true
 
+  global-agent@4.1.8:
+    resolution: {integrity: sha512-w0d9uka6hldJV85fYj/FsKNsGoUNQzJiWdUxWYYbIlHZVoZEhybFJO4XlkJ6uhAG2qytMfNOyLhN8zQxXYjfjg==}
+    engines: {node: '>=10.0'}
+
   globals@17.15.0:
     resolution: {integrity: sha512-OyBOdPnzu9B2lFpums9/4wcyNHx4haAxY2X5PgO9LqCvXJgKYMMr/1y4TU7om/vTy4eYqRsVes1ZTJEJYKap8Q==}
     engines: {node: '>=18'}
+
+  globalthis@1.0.4:
+    resolution: {integrity: sha512-DpLKbNU4WylpxJykQujfCcwYWiV/Jhm50Goo0wrVILAv5jOr9d+H+UR3PhSCD2rCCEIg0uc+G+muBTwD54JhDQ==}
+    engines: {node: '>= 0.4'}
 
   globster@1.0.1:
     resolution: {integrity: sha512-vQKXkjX2W/gG5tm4ONpQTQe/7kDnij4Zb7M+QD7px80jVo9xZLwep2jz3UuYvY18WrsJkzKPGafp1nvwshe/0w==}
@@ -10413,6 +10451,9 @@ packages:
   gtoken@8.0.0:
     resolution: {integrity: sha512-+CqsMbHPiSTdtSO14O51eMNlrp9N79gmeqmXeouJOhfucAedHw9noVe/n5uJk3tbKE6a+6ZCQg3RPhVhHByAIw==}
     engines: {node: '>=18'}
+
+  guid-typescript@1.0.9:
+    resolution: {integrity: sha512-Y8T4vYhEfwJOTbouREvG+3XDsjr8E3kIr7uf+JZ0BYloFsttiHU0WfvANVsR7TxNUJa/WpCnw/Ino/p+DeBhBQ==}
 
   has-flag@4.0.0:
     resolution: {integrity: sha512-EykJT/Q1KjTWctppgIAgfSO0tKVuZUjhgMr17kqTumMl6Afv3EISleU7qZUzoXDFTAHTDC4NOoG/ZxU3EvlMPQ==}
@@ -10939,6 +10980,10 @@ packages:
   magic-string@1.4.5:
     resolution: {integrity: sha512-oLLC2+YvQUfAa+vxoufE/yc1icb87M9iXIRqAoR/2EhE/8cb3SF/+Gi0c2By1B+5Vz2e2vQtUvHiu1+63Znh+w==}
 
+  matcher@4.0.0:
+    resolution: {integrity: sha512-S6x5wmcDmsDRRU/c2dkccDwQPXoFczc5+HpQ2lON8pnvHlnvHAHj5WlLVvw6n6vNyHuVugYrFohYxbS+pvFpKQ==}
+    engines: {node: '>=10'}
+
   math-intrinsics@1.1.0:
     resolution: {integrity: sha512-/IXtbwEk5HTPyEwyKX6hGkYXxM9nbj64B+ilVJnC/R6B0pH5G4V3b0pVbL7DBj4tkhBAppbQUlf6F6Xl9LHu1g==}
     engines: {node: '>= 0.4'}
@@ -11170,6 +11215,10 @@ packages:
     resolution: {integrity: sha512-RSn9F68PjH9HqtltsSnqYC1XXoWe9Bju5+213R98cNGttag9q9yAOTzdbsqvIa7aNm5WffBZFpWYr2aWrklWAw==}
     engines: {node: '>= 6'}
 
+  object-keys@1.1.1:
+    resolution: {integrity: sha512-NuAESUOUMrlIXOfHKzD6bpPu3tYt3xvjNdRIQ+FeT0lNb4K8WR70CaDxhuNguS2XG+GjkyMwOzsN5ZktImfhLA==}
+    engines: {node: '>= 0.4'}
+
   obug@3.0.0:
     resolution: {integrity: sha512-5vvB5+W7ePv+p3uqxi+RcW1XAzLW0/hxt3/4X4Lc4qHudzOhmBiBwOY6DRob4WnanAEGvNcLjF+KNOufrUoEQw==}
     engines: {node: '>=12.20.0'}
@@ -11180,6 +11229,16 @@ packages:
   onetime@5.1.2:
     resolution: {integrity: sha512-kbpaSSGJTWdAY5KPVeMOKXSrPtr8C8C7wodJbcsd51jRnmD+GZu8Y0VoU6Dm5Z4vWr0Ig/1NKuWRKf7j5aaYSg==}
     engines: {node: '>=6'}
+
+  onnxruntime-common@1.33.0-dev.20261112-74f861c52:
+    resolution: {integrity: sha512-N4X9MFc6dWSjgM+OM3IW1K9uthDNlz13KSy9LCHdeqw6yDSh9OyHDvF1gGdwHDfJu6ZOw4iBvqDWF1Wplo07FA==}
+
+  onnxruntime-node@1.33.0-dev.20261112-74f861c52:
+    resolution: {integrity: sha512-S6a6CkgWhGGvwzgTkbIiBdJnKucsDraw+jV7CX/0ZZpZBk3vSDngllu8LDkbOc7rlqKT7NvGKl5nFLcZ/yP3Mw==}
+    os: [win32, darwin, linux]
+
+  onnxruntime-web@1.33.0-dev.20261112-74f861c52:
+    resolution: {integrity: sha512-2QfrQbE8whWCFzFRQmG00YzTZfsBsQEiml6H1iIgzFad4ryKCLw/r3Ce4irclG/9BOvfT7WaQUkwQ4CLCAOpGg==}
 
   open@11.0.4:
     resolution: {integrity: sha512-++Zlftm0kVLPmzC06t6epuWmcRMDbI4z5P3NNX979WA/k23+NtSOynEGzsVfZwguKw2mi5umVgnBlJQMwRz4Pg==}
@@ -11373,6 +11432,9 @@ packages:
     resolution: {integrity: sha512-V9kOzaItwDgqlryhXysQsAXUEKi5O7kqWUaP3dXI7MLvkPqWWMb4wVb1QAtmEDCKI+XIAINsZoNKMFF7sZb1eg==}
     engines: {node: '>=16.0.0'}
 
+  platform@1.3.6:
+    resolution: {integrity: sha512-fnWVljUchTro6RiCFvCXBbNhJc2NijN7oIQxbwsyL0buWJPG85v81ehlHI9fXrJsMNgTofEoWIQeClKpgxFLrg==}
+
   playwright-core@1.66.0-alpha-2026-12-06:
     resolution: {integrity: sha512-SY9Y2iUOL1S3cYZtu5+F52AsL5DqYZjloyrDbAv0xgI/VSnaiWQd3RMKCkPJZg7bxzsW1vId1sLvscvZEQegVw==}
     engines: {node: '>=20'}
@@ -11431,6 +11493,35 @@ packages:
   powershell-utils@0.2.1:
     resolution: {integrity: sha512-C+y9x90UElAddDZmV4qOx9W53B61PO7cIqWz2dQsWlwswuq4mr8NEwytdGKboYbQlGZ3awrkTeNvcZiZNHnQ8A==}
     engines: {node: '>=20'}
+
+  ppu-ocv@4.0.1:
+    resolution: {integrity: sha512-vULFg0CUALPxs+OYMQZl7GQwAY8cGuWUxeJ2Xvg5nYac2fnEvp1jJp5093MXQj3VFfDBCzpGHQkbyeHLvl+S6g==}
+    peerDependencies:
+      '@shopify/react-native-skia': '>=1.0.0'
+    peerDependenciesMeta:
+      '@shopify/react-native-skia':
+        optional: true
+
+  ppu-paddle-ocr@6.9.0:
+    resolution: {integrity: sha512-QC0iLHdocW23kB072ilt9ArVL0upxMemk6VICC5indvKs/n6tLmC3Wo4Htrg2XjWmfzpIPKnNu2StbEuPrvxvg==}
+    hasBin: true
+    peerDependencies:
+      '@embedpdf/pdfium': ^2.15.1
+      '@shopify/react-native-skia': '>=1.0.0'
+      onnxruntime-node: ^1.23.2
+      onnxruntime-react-native: ^1.23.2
+      onnxruntime-web: ^1.23.2
+    peerDependenciesMeta:
+      '@embedpdf/pdfium':
+        optional: true
+      '@shopify/react-native-skia':
+        optional: true
+      onnxruntime-node:
+        optional: true
+      onnxruntime-react-native:
+        optional: true
+      onnxruntime-web:
+        optional: true
 
   prelude-ls@1.2.1:
     resolution: {integrity: sha512-vkcDPrRZo1QZLbn5RLGPpg/WmIQ65qoWWhcGKf/b5eplkkarX0m9z8ppCat4mlOqUsWpyNuYgO3VRyrYHSzX5g==}
@@ -11758,6 +11849,10 @@ packages:
     resolution: {integrity: sha512-9lpSSU4Mly3mrtruwLs1eLK6+gzbzqeBFwRNjIjE+9LuDpWdYctrQlQ3ej1Ilgi7gknpsTRnPoLP8DpCHqHIJw==}
     engines: {node: '>=10'}
     hasBin: true
+
+  serialize-error@8.1.0:
+    resolution: {integrity: sha512-3NnuWfM6vBYoy5gZFvHiYsVbafvI9vZv/+jlIigFn4oP4zjNPK3LhcY0xSCgeb1a5L8jO71Mit9LlNoi2UfDDQ==}
+    engines: {node: '>=10'}
 
   set-function-length@1.2.2:
     resolution: {integrity: sha512-pgRc4hJ4/sNjWCSS9AmnS40x3bNMDTknHgL5UaMBTMyJnU90EgWh1Rz+MC9eFu4BuN/UwZjKQuY/1v3rM7HMfg==}
@@ -12182,6 +12277,10 @@ packages:
   type-check@0.4.0:
     resolution: {integrity: sha512-XleUoc9uwGXqjWwXaUTZAmzMcFZ5858QA2vvx1Ur5xIcixXIP+8LnFDgRplU30us6teqdlskFfu+ae4K79Ooew==}
     engines: {node: '>= 0.8.0'}
+
+  type-fest@0.20.2:
+    resolution: {integrity: sha512-Ne+eE4r0/iWnpAxD852z3A+N0Bt5RN//NjJwRd2VFHEmrywxf5vsZlh4R6lixl6B+wz/8d+maTSAkN1FIkI3LQ==}
+    engines: {node: '>=10'}
 
   typescript@6.0.3:
     resolution: {integrity: sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw==}
@@ -16196,6 +16295,8 @@ snapshots:
 
   '@swc/wasm@1.16.30': {}
 
+  '@techstark/opencv-js@5.0.0-release.1': {}
+
   '@testcontainers/clickhouse@12.2.2(bare-buffer@3.7.3)(supports-color@10.2.2)':
     dependencies:
       testcontainers: 12.2.2(bare-buffer@3.7.3)(supports-color@10.2.2)
@@ -16734,6 +16835,8 @@ snapshots:
   acorn@8.19.0: {}
 
   address@2.0.3: {}
+
+  adm-zip@0.6.1: {}
 
   ag-psd@34.2.4:
     dependencies:
@@ -17275,6 +17378,12 @@ snapshots:
       gopd: 1.2.0
 
   define-lazy-prop@3.0.0: {}
+
+  define-properties@1.2.1:
+    dependencies:
+      define-data-property: 1.1.4
+      has-property-descriptors: 1.0.2
+      object-keys: 1.1.1
 
   defu@6.1.7: {}
 
@@ -17840,7 +17949,19 @@ snapshots:
       package-json-from-dist: 1.0.1
       path-scurry: 1.11.1
 
+  global-agent@4.1.8:
+    dependencies:
+      globalthis: 1.0.4
+      matcher: 4.0.0
+      semver: 7.8.6
+      serialize-error: 8.1.0
+
   globals@17.15.0: {}
+
+  globalthis@1.0.4:
+    dependencies:
+      define-properties: 1.2.1
+      gopd: 1.2.0
 
   globster@1.0.1:
     dependencies:
@@ -17901,6 +18022,8 @@ snapshots:
       jws: 4.0.1
     transitivePeerDependencies:
       - supports-color
+
+  guid-typescript@1.0.9: {}
 
   has-flag@4.0.0: {}
 
@@ -18369,6 +18492,10 @@ snapshots:
     dependencies:
       '@jridgewell/sourcemap-codec': 1.6.0
 
+  matcher@4.0.0:
+    dependencies:
+      escape-string-regexp: 4.0.0
+
   math-intrinsics@1.1.0: {}
 
   mdn-data@2.0.28: {}
@@ -18674,6 +18801,8 @@ snapshots:
 
   object-hash@3.0.0: {}
 
+  object-keys@1.1.1: {}
+
   obug@3.0.0: {}
 
   once@1.4.0:
@@ -18683,6 +18812,23 @@ snapshots:
   onetime@5.1.2:
     dependencies:
       mimic-fn: 2.1.0
+
+  onnxruntime-common@1.33.0-dev.20261112-74f861c52: {}
+
+  onnxruntime-node@1.33.0-dev.20261112-74f861c52:
+    dependencies:
+      adm-zip: 0.6.1
+      global-agent: 4.1.8
+      onnxruntime-common: 1.33.0-dev.20261112-74f861c52
+
+  onnxruntime-web@1.33.0-dev.20261112-74f861c52:
+    dependencies:
+      flatbuffers: 25.9.23
+      guid-typescript: 1.0.9
+      long: 5.3.2
+      onnxruntime-common: 1.33.0-dev.20261112-74f861c52
+      platform: 1.3.6
+      protobufjs: 7.6.6
 
   open@11.0.4:
     dependencies:
@@ -18919,6 +19065,8 @@ snapshots:
       pvutils: 1.2.0
       tslib: 2.9.1
 
+  platform@1.3.6: {}
+
   playwright-core@1.66.0-alpha-2026-12-06: {}
 
   playwright@1.66.0-alpha-2026-12-06:
@@ -18964,6 +19112,18 @@ snapshots:
       source-map-js: 1.3.0
 
   powershell-utils@0.2.1: {}
+
+  ppu-ocv@4.0.1:
+    dependencies:
+      '@napi-rs/canvas': 1.1.1
+      '@techstark/opencv-js': 5.0.0-release.1
+
+  ppu-paddle-ocr@6.9.0(patch_hash=377167a32e085f6c4ee633149f189487bcfe325ffcc0e50ff0529b00782e57e9)(onnxruntime-node@1.33.0-dev.20261112-74f861c52)(onnxruntime-web@1.33.0-dev.20261112-74f861c52):
+    dependencies:
+      ppu-ocv: 4.0.1
+    optionalDependencies:
+      onnxruntime-node: 1.33.0-dev.20261112-74f861c52
+      onnxruntime-web: 1.33.0-dev.20261112-74f861c52
 
   prelude-ls@1.2.1: {}
 
@@ -19299,6 +19459,10 @@ snapshots:
   semver@6.3.2: {}
 
   semver@7.8.6: {}
+
+  serialize-error@8.1.0:
+    dependencies:
+      type-fest: 0.20.2
 
   set-function-length@1.2.2:
     dependencies:
@@ -19804,6 +19968,8 @@ snapshots:
   type-check@0.4.0:
     dependencies:
       prelude-ls: 1.2.1
+
+  type-fest@0.20.2: {}
 
   typescript@6.0.3: {}
 
