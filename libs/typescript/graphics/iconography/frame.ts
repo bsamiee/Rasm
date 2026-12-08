@@ -6,14 +6,14 @@ import type { Master } from '#/master';
 // --- [MODELS] --------------------------------------------------------------------------
 
 const isBox = Schema.is(Box);
-const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0));
-const NonNegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
-const Framed = { width: PositiveInt, background: Schema.optionalKey(Color.FromInput) };
+const Pixels = Schema.Int.check(Schema.isGreaterThan(0));
+const Padding = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
+const Framed = { width: Pixels, background: Schema.optionalKey(Color.FromInput) };
 const FrameUnion = Schema.Union([
     Schema.TaggedStruct('Intrinsic', {}),
     Schema.TaggedStruct('PixelGrid', Framed),
-    Schema.TaggedStruct('OpticalPad', { ...Framed, padding: NonNegative }).check(Schema.makeFilter(({ width, padding }) => 2 * padding < width || `padding ${padding} leaves no inner width inside ${width}`)),
-    Schema.TaggedStruct('Contain', { ...Framed, height: PositiveInt, padding: NonNegative.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0)), Schema.withConstructorDefault(Effect.succeed(0))) }).check(
+    Schema.TaggedStruct('OpticalPad', { ...Framed, padding: Padding }).check(Schema.makeFilter(({ width, padding }) => 2 * padding < width || `padding ${padding} leaves no inner width inside ${width}`)),
+    Schema.TaggedStruct('Contain', { ...Framed, height: Pixels, padding: Padding.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0)), Schema.withConstructorDefault(Effect.succeed(0))) }).check(
         Schema.makeFilter(({ width, height, padding }) => 2 * padding < Math.min(width, height) || `padding ${padding} leaves no inner area inside ${width}x${height}`),
     ),
 ]).pipe(Schema.toTaggedUnion('_tag'));

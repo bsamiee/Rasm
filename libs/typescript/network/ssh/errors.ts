@@ -40,7 +40,7 @@ class SshError extends Schema.TaggedError<SshError, { readonly brand: unique sym
         Unreachable: { output: Schema.optionalKey(Schema.NonEmptyString.check(Schema.isTrimmed())) },
         Refused: { detail: Schema.String },
         Protocol: { detail: Schema.String },
-        Sftp: { code: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)), detail: Schema.String },
+        Sftp: { code: Schema.Natural, detail: Schema.String },
     }),
     subject: Schema.String,
     cause: Schema.optionalKey(Schema.Defect()),
