@@ -4,7 +4,7 @@ import { PdfError } from '#/errors';
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Kura extends Context.Service<Kura>()('@rasm/pdf/kura', {
+class Kura extends Context.Service<Kura>()('@rasm/pdf/node/kura', {
     make: Effect.gen(function* () {
         const engine = yield* Config.Literals(['kura-pdf', 'kura-pdf-wasm'], 'engine').pipe(Config.nested('kura'), Config.withDefault(binaryPath() === null ? 'kura-pdf-wasm' : 'kura-pdf'));
         const load = {

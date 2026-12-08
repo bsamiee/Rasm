@@ -77,7 +77,7 @@ const probe = Effect.fn('MediaAsset.probe')(function* (file: File, { scaling, co
         ),
         Match.when(String.startsWith('audio/'), () => probeMedia('audio', file, (node) => Option.liftPredicate(node.duration, Number.isFinite).pipe(Option.map((seconds) => Cases.Audio({ duration: Duration.seconds(seconds) }))))),
         Match.when('application/pdf', () =>
-            Effect.tryPromise({ try: () => import('@rasm/pdf/viewer'), catch: MediaError.of({ _tag: 'Unavailable' }, file.name) }).pipe(
+            Effect.tryPromise({ try: () => import('@rasm/pdf/pdfjs/viewer'), catch: MediaError.of({ _tag: 'Unavailable' }, file.name) }).pipe(
                 Effect.flatMap(({ Pdf }) => Pdf.pages(file, { concurrency })),
                 Effect.map((pages) => Cases.Pdf({ pages })),
             ),

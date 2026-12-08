@@ -18,7 +18,7 @@ const STANDARDS = {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class PdfSeparation extends Context.Service<PdfSeparation>()('@rasm/pdf/separation/PdfSeparation', {
+class PdfSeparation extends Context.Service<PdfSeparation>()('@rasm/pdf/node/separation/PdfSeparation', {
     make: Effect.gen(function* () {
         const ghostscript = yield* Effect.cached(
             Effect.gen(function* () {

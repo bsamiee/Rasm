@@ -18,14 +18,14 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./document": "./document.ts",
         "./errors": "./errors.ts",
-        "./kura": "./kura.ts",
         "./paper": "./paper.ts",
-        "./preflight": "./preflight.ts",
-        "./separation": "./separation.ts",
-        "./viewer": "./viewer.ts",
-        "./vite": "./vite.ts",
+        "./node/document": "./node/document.ts",
+        "./node/kura": "./node/kura.ts",
+        "./node/preflight": "./node/preflight.ts",
+        "./node/separation": "./node/separation.ts",
+        "./pdfjs/viewer": "./pdfjs/viewer.ts",
+        "./pdfjs/vite": "./pdfjs/vite.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -33,14 +33,14 @@
             "#/*": "./dist/*.js"
         },
         "exports": {
-            "./document": "./dist/document.js",
             "./errors": "./dist/errors.js",
-            "./kura": "./dist/kura.js",
             "./paper": "./dist/paper.js",
-            "./preflight": "./dist/preflight.js",
-            "./separation": "./dist/separation.js",
-            "./viewer": "./dist/viewer.js",
-            "./vite": "./dist/vite.js",
+            "./node/document": "./dist/node/document.js",
+            "./node/kura": "./dist/node/kura.js",
+            "./node/preflight": "./dist/node/preflight.js",
+            "./node/separation": "./dist/node/separation.js",
+            "./pdfjs/viewer": "./dist/pdfjs/viewer.js",
+            "./pdfjs/vite": "./dist/pdfjs/vite.js",
             "./package.json": "./package.json"
         },
         "access": "public"

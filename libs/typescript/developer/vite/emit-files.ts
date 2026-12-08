@@ -1,8 +1,7 @@
-import { findPackageJSON } from 'node:module';
-import { dirname, join, posix } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { join, posix } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
-import { Cause, Effect, FileSystem, PathFilter, Scope, UndefinedOr } from 'effect';
+import { Effect, Exit, FileSystem, PathFilter, Scope } from 'effect';
 import { HttpStaticServer } from 'effect/http';
 import type { Plugin, Rolldown } from 'vite';
 
@@ -19,24 +18,27 @@ const emitFiles = Object.assign(
         return assets;
     }),
     {
-        fromPackage: ({ specifier, include, dest, mimeTypes }: { readonly specifier: string; readonly include: readonly string[]; readonly dest: string; readonly mimeTypes?: Readonly<Record<string, string>> | undefined }): Plugin => {
-            const resolve = (root: string) => dirname(UndefinedOr.getOrThrowWith(findPackageJSON(specifier, pathToFileURL(join(root, 'package.json'))), () => new Cause.NoSuchElementError(`${specifier} resolves to no package.json from ${root}`)));
+        plugin: ({ root, include, dest, mimeTypes }: { readonly root: URL; readonly include: readonly string[]; readonly dest: string; readonly mimeTypes?: Readonly<Record<string, string>> | undefined }): Plugin => {
+            const folder = fileURLToPath(root);
             return {
-                name: `@rasm/vite/package-files:${specifier}`,
+                name: `@rasm/vite/emit-files:${dest}`,
                 sharedDuringBuild: true,
                 applyToEnvironment: ({ config: { consumer } }) => consumer === 'client',
-                configureServer: ({ config: { base, root }, middlewares }) =>
+                configureServer: ({ config: { base }, middlewares, httpServer }) =>
                     Effect.gen(function* () {
                         const { layerHttpServices, makeHandler } = yield* Effect.promise(() => import('@effect/platform-node/NodeHttpServer'));
-                        const scope = yield* Scope.make();
-                        const handler = yield* HttpStaticServer.make({ root: resolve(root), index: undefined, cacheControl: 'no-cache', mimeTypes }).pipe(
+                        const [scope, services] = yield* Effect.all([Scope.make(), Effect.context<never>()]);
+                        httpServer?.once('close', () => {
+                            Effect.runForkWith(services)(Scope.close(scope, Exit.void));
+                        });
+                        const handler = yield* HttpStaticServer.make({ root: folder, index: undefined, cacheControl: 'no-cache', mimeTypes }).pipe(
                             Effect.flatMap((app) => makeHandler(app, { scope })),
                             Effect.provide(layerHttpServices),
                         );
                         middlewares.use(posix.join(base, dest), handler);
                     }).pipe(Effect.runPromise),
                 generateBundle() {
-                    return emitFiles(this, { root: resolve(this.environment.config.root), include, dest }).pipe(Effect.asVoid, Effect.provide(layer), Effect.runPromise);
+                    return emitFiles(this, { root: folder, include, dest }).pipe(Effect.asVoid, Effect.provide(layer), Effect.runPromise);
                 },
             };
         },

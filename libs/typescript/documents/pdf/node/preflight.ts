@@ -2,9 +2,9 @@ import { Array, Effect, Option, Record, Schema, Struct } from 'effect';
 import { CHECK_ONLY_LEVELS, LEVELS } from 'kura-pdf';
 import { type SafetyLimitsOptions, validatePdfBytes, ValidationProfile } from 'page-validation-wasm';
 import { validatePdfUA, validatePdfX } from 'pdfnative';
-import { PdfDocument } from '#/document';
 import { PdfError } from '#/errors';
-import { Kura } from '#/kura';
+import { PdfDocument } from '#/node/document';
+import { Kura } from '#/node/kura';
 import { Paper } from '#/paper';
 
 // --- [TYPES] ---------------------------------------------------------------------------

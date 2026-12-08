@@ -46,7 +46,7 @@ const OutputIntent = Schema.Struct({
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class PdfDocument extends Context.Service<PdfDocument>()('@rasm/pdf/document/PdfDocument', {
+class PdfDocument extends Context.Service<PdfDocument>()('@rasm/pdf/node/document/PdfDocument', {
     make: Effect.promise(initNodeDecompression_parser).pipe(
         Effect.andThen(Effect.sync(enableICC)),
         Effect.as({

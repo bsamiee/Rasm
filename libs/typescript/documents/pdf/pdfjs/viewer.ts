@@ -6,6 +6,7 @@ import type { DocumentInitParameters } from 'pdfjs-dist/types/src/display/api.js
 import type { PDFViewerOptions } from 'pdfjs-dist/types/web/pdf_viewer.js';
 import { EventBus, PDFFindController, PDFLinkService, PDFViewer } from 'pdfjs-dist/web/pdf_viewer.mjs';
 import { PdfError } from '#/errors';
+import { PdfjsAssets } from '#/pdfjs/assets';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -52,7 +53,7 @@ const worker = Atom.make(
 const open = Effect.fn('Pdf.open')(function* (source: DocumentInitParameters, subject: string) {
     const shared = yield* Atom.getResult(worker);
     const task = yield* Effect.acquireRelease(
-        Effect.sync(() => getDocument({ ...Record.map({ cMapUrl: 'cmaps', iccUrl: 'iccs', standardFontDataUrl: 'standard_fonts', wasmUrl: 'wasm' } satisfies { readonly [K in keyof DocumentInitParameters]?: string }, (directory) => `${import.meta.env.BASE_URL}pdfjs/${directory}/`), ...source, worker: shared })),
+        Effect.sync(() => getDocument({ ...Record.map(PdfjsAssets.folders, (folder) => `${import.meta.env.BASE_URL}${PdfjsAssets.base}/${folder}/`), ...source, worker: shared })),
         (loading) => Effect.promise(() => loading.destroy()),
     );
     return yield* Effect.tryPromise({

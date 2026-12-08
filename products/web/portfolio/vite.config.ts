@@ -1,6 +1,6 @@
 import { cloudflare } from '@cloudflare/vite-plugin';
 import { DevToolsVite } from '@effect/ui-devtools/node';
-import { pdfjs } from '@rasm/pdf/vite';
+import { pdfjs } from '@rasm/pdf/pdfjs/vite';
 import { checks } from '@rasm/vite/checks';
 import { emitFiles } from '@rasm/vite/emit-files';
 import { readySignal } from '@rasm/vite/ready-signal';
@@ -21,8 +21,8 @@ export default defineConfig({
     plugins: [
         checks(),
         devTools,
-        pdfjs(),
-        emitFiles.fromPackage({ specifier: '@6over3/zeroperl-ts', include: ['dist/esm/zeroperl.wasm'], dest: 'exiftool' }),
+        pdfjs,
+        emitFiles.plugin({ root: new URL('.', import.meta.resolve('@6over3/zeroperl-ts/zeroperl.wasm')), include: ['zeroperl.wasm'], dest: 'exiftool/dist/esm' }),
         readySignal(),
         siteAssets({ stylesheet: 'site/theme.css', fill: '--color-accent', background: '--color-canvas', icon: 'icons/mark.svg' }),
         cloudflare({ types: { generate: false } }),
