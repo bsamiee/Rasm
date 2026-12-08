@@ -1,16 +1,13 @@
 import { AVRO_TYPE, AvroDeserializer, type AvroSerdeConfig, AvroSerializer } from '@confluentinc/schemaregistry';
 import avro, { type ForSchemaOptions } from 'avsc';
-import { Effect, Option, Schema, SchemaGetter, SchemaIssue } from 'effect';
+import { Effect, Option, Schema, SchemaGetter, SchemaIssue, Struct } from 'effect';
 import { toBuffers } from '#/buffers.node';
+import { SchemaRegistryError } from '#/errors';
 import { ConfluentSerde } from '#/serde';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type AvroSchemaInput = Parameters<typeof avro.Type.forSchema>[0];
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const decodeRecordHeader = Schema.decodeUnknownOption(Schema.Struct({ type: Schema.Literal('record'), name: Schema.NonEmptyString, namespace: Schema.optionalKey(Schema.NonEmptyString) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -41,16 +38,15 @@ const schema = <S extends Schema.Top = Schema.Unknown>(input: AvroSchemaInput, o
 };
 
 const codec = <S extends Schema.Top = Schema.Unknown>(input: AvroSchemaInput, options: ConfluentSerde & AvroSerdeConfig & { readonly domainSchema?: S } = {}) =>
-    toSchemaInfo(input, options).pipe(
-        Effect.fromResult,
-        Effect.flatMap((schemaInfo) =>
+    Effect.all({
+        schemaInfo: Effect.fromResult(toSchemaInfo(input, options)),
+        type: Effect.try({ try: () => avro.Type.forSchema(input, Struct.pick(options, ['namespace'])), catch: SchemaRegistryError.of({ _tag: 'Configuration' }, AVRO_TYPE) }),
+    }).pipe(
+        Effect.flatMap(({ schemaInfo, type }) =>
             ConfluentSerde.codec({
                 message: Schema.Unknown.pipe(Schema.decodeTo(Schema.Unknown, { decode: SchemaGetter.passthrough(), encode: SchemaGetter.transform(toBuffers) }), Schema.decodeTo(options.domainSchema ?? Schema.Unknown)),
                 schemaInfo,
-                recordName: decodeRecordHeader(input).pipe(
-                    Option.map(({ name, namespace }) => (namespace === undefined || name.includes('.') ? name : `${namespace}.${name}`)),
-                    Option.getOrUndefined,
-                ),
+                recordName: type instanceof avro.types.RecordType ? type.name : undefined,
                 Serializer: AvroSerializer,
                 Deserializer: AvroDeserializer,
                 options,
