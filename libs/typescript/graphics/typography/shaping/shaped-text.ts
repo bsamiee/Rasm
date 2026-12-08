@@ -242,6 +242,7 @@ const position = ({ font }: Pick<Face, 'font'>, run: Run, style: CharacterStyle)
     BUFFER.guessSegmentProperties();
     const characters = BUFFER.getGlyphInfos();
     const precise = PRECISE(font);
+    precise.font.setPtem(style.size);
     shape(precise.font, BUFFER, [
         ...Record.collect(style.resolveFeatures(false), (tag, value) => new Feature(tag, value)),
         ...scripts.filter(({ spacing }) => spacing !== 'cursive').flatMap(({ span: { start, end } }) => Record.collect(style.resolveFeatures(true), (tag, value) => new Feature(tag, value, start, end))),
