@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import { layer as served } from '@effect/platform-node/NodeHttpServer';
+import { layer } from '@effect/platform-node/NodeHttpServer';
 import { layerWebSocketConstructor } from '@effect/platform-node/NodeSocket';
 import { assert, it } from '@effect/vitest';
 import { assertTrue } from '@effect/vitest/utils';
@@ -10,7 +10,7 @@ import { Peer } from '@rasm/rpc/peer';
 import { UxpHost } from '@rasm/uxp/host';
 import { UxpPeer } from '@rasm/uxp/peer';
 import { UxpPlugin } from '@rasm/uxp/plugin';
-import { Array, Cause, Context, Deferred, Effect, flow, Layer, MutableRef, Option, Record, Schema, type Scope, Stream, Struct } from 'effect';
+import { Array, Cause, Context, Deferred, Effect, Function, flow, Layer, MutableRef, Option, Record, Schema, type Scope, Stream, Struct } from 'effect';
 import { HttpRouter, HttpServer, Url } from 'effect/http';
 import { NetAddress } from 'effect/net';
 import { RpcSerialization } from 'effect/rpc';
@@ -26,7 +26,6 @@ const DIALOGS = Record.fromIterableWith(['alert', 'confirm', 'prompt'], (name) =
         throw new Error(`host ${name}`);
     },
 ]);
-const ANSWERED = "return Number(alert('saved') === undefined) + Number(confirm('replace?')) * 2 + Number(prompt('name', 'untitled') === null) * 4;";
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -35,7 +34,7 @@ const firstClient = (links: Effect.Success<typeof linked>) => links.peers.pipe(E
 const dialed = Effect.fnUntraced(function* (dialogs: (host: { level: string }) => Effect.Effect<unknown, HostError, Scope.Scope>, ended: Stream.Stream<never, HostError>) {
     const [ready, host, seen, subscribed] = [yield* Deferred.make<Effect.Success<typeof linked>>(), { level: 'interactive' }, MutableRef.make<readonly string[]>([]), yield* Deferred.make<void>()];
     const routes = Effect.flatMap(linked, (listened) => Deferred.succeed(ready, listened)).pipe(Layer.effectDiscard);
-    const { address } = yield* HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(served(createServer, { port: 0 })), Layer.build, Effect.map(Context.get(HttpServer.HttpServer)));
+    const { address } = yield* HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(layer(createServer, { port: 0 })), Layer.build, Effect.map(Context.get(HttpServer.HttpServer)));
     assertTrue(NetAddress.isInetAddress(address), 'the UXP peer listener must bind to an IP address');
     const links = yield* Deferred.await(ready);
     const observed = Effect.sync(() => {
@@ -60,9 +59,6 @@ const dialed = Effect.fnUntraced(function* (dialogs: (host: { level: string }) =
         subscribed: Deferred.await(subscribed).pipe(Effect.timeoutOrElse({ duration: '20 seconds', orElse: () => new Cause.TimeoutError('the events subscription reached no host events of the suite plugin within 20 seconds') })),
     };
 });
-const raising = (error: Error): never => {
-    throw error;
-};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -81,7 +77,7 @@ it.effect(
     'decodes the host module require resolves by name through the given schema, and refuses a name it resolves none for',
     Effect.fnUntraced(function* () {
         yield* Effect.sync(() => {
-            vi.stubGlobal('require', (module: string) => (module === 'indesign' ? { app: { version: '21.2' } } : raising(new Error(`Cannot find module '${module}'`))));
+            vi.stubGlobal('require', (module: string) => Record.get(Record.fromEntries([['indesign', { app: { version: '21.2' } }]]), module).pipe(Option.getOrThrowWith(Function.constant(new Error(`Cannot find module '${module}'`)))));
         });
         const [loaded, refused] = yield* Effect.all([UxpHost.require('indesign', Schema.Struct({ app: Schema.Struct({ version: Schema.String }) })), Effect.flip(UxpHost.require('photoshop', Schema.Never))]);
         assert.instanceOf(refused, HostError);
@@ -119,7 +115,7 @@ it.effect('answers alert with undefined, confirm with false, and prompt with nul
             vi.stubGlobal(name, raise);
         });
     }).pipe(
-        Effect.andThen(UxpHost.execute(new Containment({}, {}), UxpPeer.Evaluate.wrapBody(ANSWERED, false))),
+        Effect.andThen(UxpHost.execute(new Containment({}, {}), UxpPeer.Evaluate.wrapBody("return Number(alert('saved') === undefined) + Number(confirm('replace?')) * 2 + Number(prompt('name', 'untitled') === null) * 4;", false))),
         Effect.map((result) => assert.deepStrictEqual(result, Option.some(5))),
     ),
 );
@@ -135,7 +131,7 @@ it.live(
         yield* client.events().pipe(Stream.runDrain, Effect.forkScoped);
         yield* subscribed;
         assert.deepStrictEqual([evaluated, between, yield* seen, host.level, Array.map(yield* links.peers, Struct.get('requests'))], [{ result: Option.some('suppressed') }, 'interactive', ['suppressed', 'suppressed', 'interactive'], 'interactive', [new Set(['events', 'evaluate', 'describe', 'operate'])]]);
-    }, Effect.scoped),
+    }),
 );
 
 it.live(
@@ -147,7 +143,7 @@ it.live(
         const [evaluated, described] = yield* Effect.all([Effect.flip(client.evaluate({ code: 'unused', label: 'Run probe' })), Effect.flip(client.describe({}))]);
         assert.instanceOf(evaluated, HostError);
         assert.deepStrictEqual([evaluated.message, described.message, yield* seen], [refusal.message, refusal.message, []]);
-    }, Effect.scoped),
+    }),
 );
 
 it.live(
@@ -158,5 +154,5 @@ it.live(
         const client = yield* firstClient(links);
         const failed = yield* client.events().pipe(Stream.runDrain, Effect.flip, Effect.timeoutOrElse({ duration: '20 seconds', orElse: () => new Cause.TimeoutError('the events subscription ended with no failure within 20 seconds') }));
         assert.strictEqual(failed.message, refusal.message);
-    }, Effect.scoped),
+    }),
 );
