@@ -31,6 +31,7 @@
         "./text/direction": "./text/direction.ts",
         "./text/script": "./text/script.ts",
         "./text/bidi": "./text/bidi.ts",
+        "./text/breaks": "./text/breaks.ts",
         "./shaping/shaped-text": "./shaping/shaped-text.ts",
         "./kerning/optical": "./kerning/optical.ts",
         "./composition/line": "./composition/line.ts",
@@ -57,6 +58,7 @@
             "./text/direction": "./dist/text/direction.js",
             "./text/script": "./dist/text/script.js",
             "./text/bidi": "./dist/text/bidi.js",
+            "./text/breaks": "./dist/text/breaks.js",
             "./shaping/shaped-text": "./dist/shaping/shaped-text.js",
             "./kerning/optical": "./dist/kerning/optical.js",
             "./composition/line": "./dist/composition/line.js",
@@ -74,6 +76,7 @@
         "fontkit": "catalog:",
         "harfbuzzjs": "catalog:",
         "icu": "catalog:",
+        "justif": "catalog:",
         "utopia-core": "catalog:",
         "woff-lib": "catalog:"
     },

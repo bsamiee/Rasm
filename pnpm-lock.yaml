@@ -501,6 +501,9 @@ catalogs:
     jsonc-parser:
       specifier: 4.0.0-next.2
       version: 4.0.0-next.2
+    justif:
+      specifier: 0.10.0
+      version: 0.10.0
     knip:
       specifier: 6.53.0
       version: 6.53.0
@@ -1705,6 +1708,9 @@ importers:
       icu:
         specifier: 'catalog:'
         version: 2.4.0
+      justif:
+        specifier: 'catalog:'
+        version: 0.10.0
       utopia-core:
         specifier: 'catalog:'
         version: 1.6.0
@@ -10267,6 +10273,9 @@ packages:
   jszip@3.10.2:
     resolution: {integrity: sha512-3l+rb15IOWtUhU0H5MFqES/T6Kh7abYwjosBey/vD6hDt8zoEffkSC5Ws5SGtgVw3gBx2NEbhTeSW1+kWkpyTQ==}
 
+  justif@0.10.0:
+    resolution: {integrity: sha512-1wwqqO441dhF4kbSPUETukOQq5sm17wYrOJ7K5QleiEM1v/AXNUk6m5myjCP4HJ1FaZ51GSq3g74c+W0pZHGkA==}
+
   jwa@2.0.1:
     resolution: {integrity: sha512-hRF04fqJIP8Abbkq5NKGN0Bbr3JxlQ+qhZufXVr0DvujKy93ZCbXZMHDL4EOtodSbCWxOqR8MS1tXA5hwqCXDg==}
 
@@ -17508,6 +17517,8 @@ snapshots:
       pako: 1.0.11
       readable-stream: 2.3.8
       setimmediate: 1.0.5
+
+  justif@0.10.0: {}
 
   jwa@2.0.1:
     dependencies:
