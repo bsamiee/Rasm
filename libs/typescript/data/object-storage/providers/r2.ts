@@ -1,15 +1,7 @@
-import { Array, Bytes, ByteSize, Config, Context, DateTime, Effect, Exit, Layer, Option, Predicate, Record, Stream, UndefinedOr } from 'effect';
+import { Array, Bytes, ByteSize, type Config, DateTime, Effect, Exit, Option, Predicate, Record, Stream, UndefinedOr } from 'effect';
 import { r2Store } from 'partial-content/r2';
 import { StorageError } from '#/errors';
 import { ObjectStorage } from '#/storage';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-interface R2Config {
-    readonly bucket: R2Bucket;
-    readonly name: string;
-    readonly signing?: Config.Success<typeof ObjectStorage.awsEnvConfig> | undefined;
-}
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -29,7 +21,10 @@ const toObjectInfo = (object: R2Object) => ({
     metadata: object.customMetadata,
 });
 const toHeaders = (fields: Record.ReadonlyRecord<string, unknown>) => new Headers(Record.filter(fields, Predicate.isString));
-const makeBackend = ({ bucket, name, signing }: R2Config) =>
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const R2 = ObjectStorage.layers(({ bucket, name, signing }: { readonly bucket: R2Bucket; readonly name: string; readonly signing?: Config.Success<typeof ObjectStorage.awsEnvConfig> | undefined }) =>
     ObjectStorage.make({
         objects: r2Store({ bucket, reservedPrefix: '' }),
         ...UndefinedOr.map(signing, (config) => ObjectStorage.sigV4(name, config)),
@@ -46,12 +41,13 @@ const makeBackend = ({ bucket, name, signing }: R2Config) =>
             const { info } = yield* ObjectStorage.resolveRead(toObjectInfo(object), { range }).pipe(Effect.onError(() => Effect.ignore(Effect.tryPromise({ try: () => object.body.cancel(), catch: fail('get', key) }))));
             return { info, stream: Stream.fromReadableStream<Uint8Array, StorageError>({ evaluate: () => object.body, onError: fail('get', key) }) };
         }),
-        put: (key, stream, options) => {
+        put: Effect.fnUntraced(function* (key, stream, options) {
             const headers = toHeaders({ 'content-type': options.contentType, 'content-encoding': options.contentEncoding, 'cache-control': options.cacheControl, 'if-match': options.ifMatch, 'if-none-match': options.ifNoneMatch });
             const partSize = ByteSize.toNumberUnsafe(ObjectStorage.multipart.partSize);
-            return Option.match(Option.fromUndefinedOr(options.size), {
+            const context = yield* Effect.context<never>();
+            return yield* Option.match(Option.fromUndefinedOr(options.size), {
                 onSome: (size) =>
-                    Effect.tryPromise({ try: (signal) => bucket.put(key, Stream.toReadableStreamWith(stream, Context.empty(), { signal }).pipeThrough(new FixedLengthStream(ByteSize.toBigInt(size))), { httpMetadata: headers, onlyIf: headers, customMetadata: { ...options.metadata } }), catch: fail('put', key) }).pipe(
+                    Effect.tryPromise({ try: (signal) => bucket.put(key, Stream.toReadableStreamWith(stream, context, { signal }).pipeThrough(new FixedLengthStream(ByteSize.toBigInt(size))), { httpMetadata: headers, onlyIf: headers, customMetadata: { ...options.metadata } }), catch: fail('put', key) }).pipe(
                         Effect.flatMap((stored) => Effect.fromOption(Option.map(Option.fromNullOr(stored), toObjectInfo), StorageError.of({ _tag: 'PreconditionFailed' }, 'put', key))),
                     ),
                 onNone: () =>
@@ -82,7 +78,7 @@ const makeBackend = ({ bucket, name, signing }: R2Config) =>
                           }).pipe(Effect.scoped)
                         : StorageError.of({ _tag: 'Unsupported' }, 'put', key)(),
             });
-        },
+        }),
         delete: (key) => Effect.tryPromise({ try: () => bucket.delete(key), catch: fail('delete', key) }),
         deleteMany: (keys) => Effect.forEach(Array.chunksOf(keys, MAX_KEYS), (chunk) => Effect.tryPromise({ try: () => bucket.delete([...chunk]), catch: fail('delete') }), { discard: true }),
         list: ({ prefix, delimiter, limit }) =>
@@ -93,14 +89,8 @@ const makeBackend = ({ bucket, name, signing }: R2Config) =>
                 }).pipe(Effect.map((page) => [[...page.objects.map(toObjectInfo), ...page.delimitedPrefixes], page.truncated ? Option.some(page.cursor) : Option.none()] as const)),
             ),
         abortUpload: (key, uploadId) => Effect.tryPromise({ try: () => bucket.resumeMultipartUpload(key, uploadId).abort(), catch: fail('abort', key) }).pipe(Effect.catchReason('StorageError', 'NotFound', () => Effect.void)),
-    });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const R2 = {
-    layer: (config: R2Config) => Layer.effect(ObjectStorage, makeBackend(config)),
-    layerConfig: (config: Config.Wrap<R2Config>) => Config.unwrap(config).pipe(Effect.flatMap(makeBackend), Layer.effect(ObjectStorage)),
-} as const;
+    }),
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
