@@ -139,14 +139,14 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
     // --- [DERIVATION]
 
     #space() {
-        const { width, size, relativeTo } = this.type;
+        const { width, size } = this.type;
         const { ratio, steps, pairs = [] } = this.space;
         const config = {
             minWidth: width.min,
             maxWidth: width.max,
             minSize: size.min,
             maxSize: size.max,
-            relativeTo,
+            ...Struct.pick(this.type, ['relativeTo']),
             negativeSteps: Array.makeBy(steps.negative, (index) => ratio ** -(index + 1)),
             positiveSteps: Array.makeBy(steps.positive, (index) => ratio ** (index + 1)),
         };
