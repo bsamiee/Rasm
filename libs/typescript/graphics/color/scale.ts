@@ -59,10 +59,10 @@ class Scale extends Schema.Class<Scale, { readonly brand: unique symbol }>('Scal
 
     // --- [OPERATIONS]
 
-    static readonly gradient = (stops: Array.NonEmptyReadonlyArray<Color>, count: number, { gamut = spaces.sRGB, ...options }: NonNullable<Parameters<typeof Color.interpolate>[1]> & { readonly gamut?: Color['space'] } = {}): Array.NonEmptyReadonlyArray<Color> => {
+    static readonly gradient = (stops: Array.NonEmptyReadonlyArray<Color>, count: number, { gamut = Color.gamuts.sRGB, ...options }: NonNullable<Parameters<typeof Color.interpolate>[1]> & { readonly gamut?: (typeof Color.gamuts)[keyof typeof Color.gamuts] } = {}): Array.NonEmptyReadonlyArray<Color> => {
         const at = Color.interpolate(stops, options);
         const positions = Array.makeBy(count, Function.identity);
-        return Array.map(positions, (index) => at(Number.divide(index, positions.length - 1).pipe(Option.getOrElse(() => 0.5))).toGamut({ space: gamut }));
+        return Array.map(positions, (index) => at(Number.divide(index, positions.length - 1).pipe(Option.getOrElse(() => 0.5))).toGamut({ space: gamut.space }));
     };
 
     at(level: Parameters<Color['margin']>[1]): Option.Option<Color> {

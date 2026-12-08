@@ -119,7 +119,7 @@ class Roles extends Schema.Opaque<Roles>()(
             threshold,
         ]);
         const turn = (degrees: number) => hues.accent.withOklch({ hue: (hue) => hue + degrees }, space);
-        const arm = (seed: Color) => Scale.gradient(Scale.solve(seed, { backdrops: behind, targets: [Array.headNonEmpty(ladder), Array.lastNonEmpty(ladder)], gamut }).stops, ladder.length, { gamut: space });
+        const arm = (seed: Color) => Scale.gradient(Scale.solve(seed, { backdrops: behind, targets: [Array.headNonEmpty(ladder), Array.lastNonEmpty(ladder)], gamut }).stops, ladder.length, { gamut });
         return {
             candidate: (index: number) => Array.headNonEmpty(Scale.solve(turn(index * 180 * (3 - Math.sqrt(5))), { backdrops: behind, targets: [Array.getUnsafe(ladder, index % ladder.length)], gamut }).stops),
             roles: {
