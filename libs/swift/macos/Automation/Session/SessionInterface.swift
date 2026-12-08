@@ -70,6 +70,7 @@ extension ApplicationSession {
             guard elements.count < walkBudget, !Task.isCancelled else { return (elements, ([next] + pending).compactMap(\.parent)) }
             guard elements[next.id] == nil, let element = handles[next.id] else { continue }
             let (answer, node) = try read(element)
+            if next.parent != nil, next.reach == .window, node.role == .menu { continue }
             switch answer {
                 case .success: elements[next.id] = node
                 case .cannotComplete, .apiDisabled: throw applicationElement.failure(answer, reading: NSAccessibility.Attribute.children.rawValue)
@@ -373,7 +374,8 @@ extension ApplicationSession {
     func track(_ menu: AXUIElement, openedBy control: Control? = nil) throws(ApplicationFailure) {
         guard let head = try readAvailable(menu) else { return }
         guard head.role == .menu, let frame = head.frame, !frame.isEmpty else { return }
-        let row: InstanceState.Window? = rows.filter { row in row.onScreen && row.layer >= CGWindowLevelForKey(.popUpMenuWindow) && row.frame.contains(frame) }
+        let row: InstanceState.Window? = try InstanceState.Window.all(.optionOnScreenOnly, of: instance.process.pid, remote: true)
+            .filter { row in row.layer >= CGWindowLevelForKey(.popUpMenuWindow) && row.frame.contains(frame) }
             .min { first, second in first.frame.width * first.frame.height < second.frame.width * second.frame.height }
         let listing: Int? = owners[head.id].flatMap { ref in locators.firstIndex(of: Locator(steps: Array(locators[ref].steps.dropLast()))) }
         let parent: Int? = head.values[.parent]?.element.flatMap { id in owners[id] }
