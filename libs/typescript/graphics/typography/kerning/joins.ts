@@ -36,7 +36,7 @@ const Boundary = Schema.Struct({
     .annotate({ description: 'Line in preceding join em, moved to touch its outline from the gap side' })
     .check(Schema.makeFilter(({ top, foot }) => Option.match(Option.all([top, foot]), { onNone: () => true, onSome: ([upper, lower]) => lower < upper }), { expected: 'foot < top' }));
 const Rule = Schema.Struct({
-    side: Schema.Literals(['following', 'preceding']).annotate({ description: 'Letters groups match: first two of following join or last of preceding join' }),
+    side: Schema.Literals(['following', 'preceding']).annotate({ description: 'Letters groups match: first two of its word from following join, or last of preceding join' }),
     groups: Schema.Array(Joining.Group),
     boundary: Boundary.pipe(Schema.withDecodingDefaultKey(Effect.succeed({})), Schema.withConstructorDefault(Effect.succeed(Boundary.make({})))),
     correction: Schema.Finite.annotate({ description: 'Em join closes past its boundary, negative leaves a gap' }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(0)), Schema.withConstructorDefault(Effect.succeed(0))),
