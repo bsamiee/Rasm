@@ -1678,9 +1678,6 @@ importers:
       '@solana/codecs':
         specifier: 'catalog:'
         version: 8.7.0-canary-20261203203350(@typescript/typescript6@6.0.2)
-      colorjs.io:
-        specifier: 'catalog:'
-        version: 0.7.1(patch_hash=af0a87fd03751c1baa6de18f630f0dcb23cfed884fe01dd2bff58b5f1ad5c8f9)
       css-tree:
         specifier: 'catalog:'
         version: 3.2.1

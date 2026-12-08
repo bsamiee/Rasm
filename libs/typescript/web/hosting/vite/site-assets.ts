@@ -173,13 +173,13 @@ const services = Layer.unwrap(Effect.tryPromise({ try: () => import('@effect/pla
 const siteAssets = (options: SiteAssetsOptions): Plugin => {
     const { icon, manifest } = options;
     const iconFile = parse(icon);
-    const { stem } = Schema.decodeUnknownSync(MasterFile.Name)(iconFile.base);
     const state: { config?: ResolvedConfig; hex?: Effect.Success<ReturnType<typeof resolveThemeColors>>['hex']; watched: ReadonlySet<string>; watcher?: ViteDevServer['watcher'] } = { watched: new Set() };
     const watch = (files: readonly string[]) => {
         state.watched = state.watched.union(new Set(files));
         state.watcher?.add(files);
     };
-    const isMaster = (root: string, file: string) => posix.dirname(file) === normalizePath(resolve(root, iconFile.dir)) && Option.exists(Schema.decodeUnknownOption(MasterFile.Name)(posix.basename(file)), (named) => named.stem === stem);
+    const isMaster = (root: string, file: string) =>
+        posix.dirname(file) === normalizePath(resolve(root, iconFile.dir)) && Option.exists(Option.all([Schema.decodeUnknownOption(MasterFile.Name)(iconFile.base), Schema.decodeUnknownOption(MasterFile.Name)(posix.basename(file))]), ([named, changed]) => named.stem === changed.stem);
     const [built, invalidate] = Effect.runSync(
         Effect.gen(function* () {
             const config = yield* Effect.fromNullishOr(state.config);
@@ -204,7 +204,7 @@ const siteAssets = (options: SiteAssetsOptions): Plugin => {
                 { concurrency: 'unbounded' },
             );
             const themes = Record.map(colors, ({ fill }) => Theme.make({ color: fill }));
-            const [renderer, family] = yield* Effect.all([Effect.provide(Renderer, Renderer.layer), Icon.fromDirectory(resolve(config.root, iconFile.dir), stem)]).pipe(Effect.mapError(failed));
+            const [renderer, family] = yield* Effect.all([Effect.provide(Renderer, Renderer.layer), Schema.decodeUnknownEffect(MasterFile.Name)(iconFile.base).pipe(Effect.flatMap(({ stem }) => Icon.fromDirectory(resolve(config.root, iconFile.dir), stem)))]).pipe(Effect.mapError(failed));
             const [light, adaptive] = yield* Effect.all([renderer.svg(family, { theme: themes.light }), Effect.when(renderer.svg(family, { theme: themes }), Effect.succeed(hex.light.fill !== hex.dark.fill))]).pipe(Effect.mapError(failed));
             const resizeOptions = { background: hex.light.background, fit: 'contain' as const };
             const unsized = manifest === undefined && { sizes: [] };

@@ -19,20 +19,16 @@ type Declaration = { readonly property: string; readonly value: Value; readonly 
 const ENCODER = new TextEncoder();
 const CURRENT_COLOR = 'currentColor';
 const CURRENT: Identifier = { type: 'Identifier', name: CURRENT_COLOR };
-const DATA = 'data:';
 const UNITS = { '': Option.some(1), px: Option.some(1), in: Option.some(96), cm: Option.some(96 / 2.54), mm: Option.some(96 / 25.4), q: Option.some(96 / 101.6), pt: Option.some(96 / 72), pc: Option.some(96 / 6), '%': Option.none<number>() } as const;
 const EVENT_ATTRIBUTES = new Set(Array.getSomes(['animationEvent', 'documentEvent', 'documentElementEvent', 'globalEvent', 'graphicalEvent'].map((group) => Record.get(_collections.attrsGroups, group))).flatMap((attributes) => [...attributes]));
-const ACTIVE = new Map<string, (url: URL) => boolean>([
-    ['javascript:', Function.constTrue],
-    ['vbscript:', Function.constTrue],
-    [DATA, ({ pathname }) => Option.exists(Option.fromNullOr(MIMEType.parse(Array.headNonEmpty(String.split(pathname, ',')))), (media) => media.isHTML() || media.isXML())],
-]);
+const ACTIVE = { javascript: Function.constTrue, vbscript: Function.constTrue, data: ({ pathname }: URL) => Option.exists(Option.fromNullOr(MIMEType.parse(Array.headNonEmpty(String.split(pathname, ',')))), (media) => media.isHTML() || media.isXML()) } as const;
 const URI_ESCAPE = /[\t\r\n%#<>"{}|\\^`]/gu;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Paint = Data.taggedEnum<Paint>();
 const PaintAttribute = Schema.Literals(['fill', 'stroke']);
+const Scheme = Schema.TemplateLiteralParser([Schema.Literals(Struct.keys(ACTIVE)), ':']);
 const Length = Schema.TemplateLiteralParser([Schema.Finite, Schema.Literals(Struct.keys(UNITS))]).check(Schema.makeFilter(([amount]) => amount > 0, { expected: 'a positive length' }));
 const ViewBox = Box.ViewBox.check(Schema.makeFilter((box) => !box.isEmpty, { expected: 'a viewBox of positive width and height' }));
 const Finding = Schema.TaggedUnion({
@@ -86,9 +82,18 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
         const subject = Master.subject({ sourcePath });
         const source = yield* Effect.try({ try: () => new TextDecoder('utf-8', { fatal: true }).decode(Predicate.isString(input) ? ENCODER.encode(input) : input), catch: IconographyError.of({ _tag: 'Malformed', format: 'svg' }, subject) });
         const root = yield* Master.parseSvgRoot(source, subject);
-        const attribute = <A>(name: string, decode: (raw: string) => Result.Result<A, Schema.SchemaError>) => Effect.transposeOption(Option.map(Xml.attribute(root, '', name), (value) => Effect.mapError(Effect.fromResult(decode(value)), IconographyError.of({ _tag: 'Attribute', name, value }, subject))));
-        const [viewBox, width, height, preserveAspectRatio] = yield* Effect.all([attribute('viewBox', Schema.decodeUnknownResult(ViewBox)), attribute('width', decodeLength), attribute('height', decodeLength), attribute('preserveAspectRatio', Schema.decodeUnknownResult(Transform.PreserveAspectRatio))]);
-        const resolved = yield* Match.value({ viewBox: Option.getOrUndefined(viewBox), width: Option.getOrUndefined(Option.flatten(width)), height: Option.getOrUndefined(Option.flatten(height)) }).pipe(
+        const decodeAttribute = <A>(name: string, decode: (raw: string) => Result.Result<A, Schema.SchemaError>) =>
+            Xml.attribute(root, '', name).pipe(
+                Option.map((value) => decode(value).pipe(Effect.fromResult, Effect.mapError(IconographyError.of({ _tag: 'Attribute', name, value }, subject)))),
+                Effect.transposeOption,
+            );
+        const [viewBox, width, height, preserveAspectRatio] = yield* Effect.all([
+            decodeAttribute('viewBox', Schema.decodeUnknownResult(ViewBox)),
+            decodeAttribute('width', decodeLength),
+            decodeAttribute('height', decodeLength),
+            decodeAttribute('preserveAspectRatio', Schema.decodeUnknownResult(Transform.PreserveAspectRatio)),
+        ]);
+        const resolved = yield* Match.value({ viewBox: Option.getOrUndefined(viewBox), width: width.pipe(Option.flatten, Option.getOrUndefined), height: height.pipe(Option.flatten, Option.getOrUndefined) }).pipe(
             Match.when({ width: Match.number, height: Match.number }, (given) => ({ size: { width: given.width, height: given.height }, viewBox: given.viewBox ?? Box.make({ x: 0, y: 0, width: given.width, height: given.height }) })),
             Match.when({ viewBox: Match.defined, width: Match.number }, (given) => ({ size: { width: given.width, height: (given.width * given.viewBox.height) / given.viewBox.width }, viewBox: given.viewBox })),
             Match.when({ viewBox: Match.defined, height: Match.number }, (given) => ({ size: { width: (given.height * given.viewBox.width) / given.viewBox.height, height: given.height }, viewBox: given.viewBox })),
@@ -100,7 +105,11 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
         const painted = elements.map((element) => ({
             element,
             declarations: [
-                ..._collections.colorsProps.values().flatMap((property) => Option.toArray(Option.flatMap(Xml.attribute(element, '', property), valueOf)).map((value) => declaration(property, value))),
+                ..._collections.colorsProps.values().flatMap((property) =>
+                    Xml.attribute(element, '', property)
+                        .pipe(Option.flatMap(valueOf), Option.toArray)
+                        .map((value) => declaration(property, value)),
+                ),
                 ...Option.toArray(Xml.attribute(element, '', 'style')).flatMap((style) => declarationsIn(parse(style, { context: 'declarationList' }))),
             ],
         }));
@@ -126,7 +135,10 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
                 ...(element.localName === 'script' ? [Finding.cases.ScriptElement.make({})] : []),
                 ...Record.toEntries(element.attributes).flatMap(([name, value]): Master['findings'] => [
                     ...(EVENT_ATTRIBUTES.has(String.toLowerCase(name)) ? [Finding.cases.EventHandler.make({ attribute: name })] : []),
-                    ...Option.toArray(Option.map(executableScheme(value), (scheme) => Finding.cases.ExecutableUrl.make({ scheme }))),
+                    ...executableScheme(value).pipe(
+                        Option.map((scheme) => Finding.cases.ExecutableUrl.make({ scheme })),
+                        Option.toArray,
+                    ),
                 ]),
                 ...(Option.exists(Xml.attribute(element, '', 'class'), String.hasNonWhitespace)
                     ? []
@@ -139,7 +151,7 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
                 ...(element.localName === 'image' || element.localName === 'feImage'
                     ? Array.getSomes([Xml.attribute(element, '', 'href'), Xml.attribute(element, 'http://www.w3.org/1999/xlink', 'href')])
                           .map(String.trim)
-                          .filter((href) => String.isNonEmpty(href) && Option.match(Option.fromNullOr(URL.parse(href)), { onNone: () => !URL.canParse(href, 'about:blank'), onSome: ({ protocol }) => protocol !== DATA }))
+                          .filter((href) => String.isNonEmpty(href) && Option.match(Option.fromNullOr(URL.parse(href)), { onNone: () => !URL.canParse(href, 'about:blank'), onSome: ({ protocol }) => !Option.exists(Schema.decodeUnknownOption(Scheme)(protocol), ([scheme]) => scheme === 'data') }))
                           .map((href) => Finding.cases.ExternalImage.make({ href }))
                     : []),
             ]),
@@ -232,8 +244,8 @@ const repaint = ({ value, paint }: Declaration): Value => (Paint.$is('Fixed')(pa
 
 const executableScheme = (value: string): Option.Option<string> =>
     Option.fromNullOr(URL.parse(value)).pipe(
-        Option.filter((url) => Option.exists(Option.fromUndefinedOr(ACTIVE.get(url.protocol)), (active) => active(url))),
-        Option.map(({ protocol }) => protocol.slice(0, -1)),
+        Option.flatMap((url) => Schema.decodeUnknownOption(Scheme)(url.protocol).pipe(Option.filter(([scheme]) => ACTIVE[scheme](url)))),
+        Option.map(([scheme]) => scheme),
     );
 
 const decodeLength = flow(
