@@ -406,6 +406,7 @@ const plugin = createPlugin({
                             ),
                         ).pipe(
                             Option.map((sets) => sets.flat()),
+                            Option.filter(Array.isReadonlyArrayNonEmpty<NodeJS.Platform>),
                             Option.getOrUndefined,
                         );
                         const cleaned = Array.dedupe([...(configuring ? readings.map(Struct.get('folder')) : []), ...manifests.map(Struct.get('installed'))]).filter(paths.isContained);

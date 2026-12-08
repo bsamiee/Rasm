@@ -471,7 +471,7 @@ const createPlugin = <Options, Encoded>(
                                 Result.getOrThrow,
                                 Option.fromUndefinedOr,
                                 Option.map((held) => Array.dedupe(held).toSorted()),
-                                Option.filter((held) => Array.isReadonlyArrayNonEmpty(held) && held.length < Platform.literals.length),
+                                Option.filter((held) => held.length < Platform.literals.length),
                             );
                             const described: NonNullable<ProjectConfiguration['metadata']> = { ...Struct.omit(metadata ?? {}, ['platforms']), ...Option.match(platforms, { onNone: () => ({}), onSome: (held) => ({ platforms: held }) }) };
                             const rest = { ...Struct.omit(project, ['targets', 'clean', 'release', 'metadata']), ...(Struct.keys(described).length > 0 && { metadata: described }) };
