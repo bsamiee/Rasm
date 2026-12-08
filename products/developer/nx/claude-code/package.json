@@ -16,6 +16,9 @@
     ],
     "type": "module",
     "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "exports": {
         ".": "./plugin.ts",
         "./version-actions": "./version-actions.ts",

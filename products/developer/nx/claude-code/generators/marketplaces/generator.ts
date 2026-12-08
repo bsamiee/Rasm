@@ -4,19 +4,18 @@ import type { SyncGeneratorResult } from '@nx/devkit/internal';
 import { paths } from '@rasm/nx/paths';
 import { runtime } from '@rasm/nx/runtime';
 import { Array, Cause, Effect, Equal, Option, Order, Predicate, Record, Schema, Struct } from 'effect';
+import { Marketplace } from '#/marketplace';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 class Options extends Schema.Opaque<Options>()(
     Schema.Struct({
-        marketplace: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('.claude-plugin/marketplace.json'))),
+        marketplace: Marketplace.Location,
         pluginsDir: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('plugins'))),
     }),
 ) {}
 
 const PluginManifest = Schema.fromJsonString(Schema.Struct({ name: Schema.NonEmptyString }));
-class Row extends Schema.Opaque<Row>()(Schema.StructWithRest(Schema.Struct({ name: Schema.String, source: Schema.Unknown }), [Schema.Record(Schema.String, Schema.Unknown)])) {}
-const Marketplace = Schema.fromJsonString(Schema.StructWithRest(Schema.Struct({ name: Schema.String, plugins: Schema.Array(Row) }), [Schema.Record(Schema.String, Schema.Unknown)]));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -30,7 +29,7 @@ const generate = (tree: Tree, raw: typeof Options.Encoded = {}) =>
         Effect.gen(function* () {
             const decoded = yield* Schema.decodeEffect(Options)(raw);
             const [marketplace, pluginsDir] = [paths.normalizeRoot(decoded.marketplace), paths.normalizeRoot(decoded.pluginsDir)];
-            const held = yield* readJson(tree, marketplace, Marketplace);
+            const held = yield* readJson(tree, marketplace, Marketplace.Json);
             const released = Record.fromIterableBy(
                 held.plugins.filter(({ source }) => !Predicate.isString(source)),
                 Struct.get('name'),
@@ -44,7 +43,7 @@ const generate = (tree: Tree, raw: typeof Options.Encoded = {}) =>
                 Effect.fnUntraced(function* (file: string) {
                     const folder = posix.dirname(posix.dirname(file));
                     const { name } = yield* readJson(tree, file, PluginManifest);
-                    return { folder, row: Option.getOrElse(Record.get(released, name), (): Row => ({ name, source: folder === '.' ? '.' : `./${folder}` })) };
+                    return { folder, row: Option.getOrElse(Record.get(released, name), (): Marketplace['plugins'][number] => ({ name, source: Marketplace.relative(folder) })) };
                 }),
             );
             const duplicated = Record.filter(

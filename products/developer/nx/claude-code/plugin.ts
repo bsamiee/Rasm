@@ -3,13 +3,14 @@ import { escapeGlob } from '@nx/devkit';
 import { paths } from '@rasm/nx/paths';
 import { createPlugin } from '@rasm/nx/plugin';
 import { Cause, Effect, FileSystem, Option, Schema } from 'effect';
+import { Marketplace } from '#/marketplace';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const PluginManifest = Schema.fromJsonString(Schema.Struct({ name: Schema.NonEmptyString, version: Schema.optionalKey(Schema.NonEmptyString) }));
 const Options = Schema.Struct({
     outputPath: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('{projectRoot}'))),
-    marketplace: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('.claude-plugin/marketplace.json'))),
+    marketplace: Marketplace.Location,
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -47,7 +48,7 @@ const plugin = createPlugin({
                                     target: {
                                         executor: nxExecutor('run'),
                                         dependsOn: [targetGlob('build')],
-                                        options: { commands: [['claude', 'plugin', 'install', name, ...(listed ? ['--marketplace', posix.dirname(marketplace).replace(/(?:^|\/)\.claude-plugin$/u, '') || '.'] : [])]], cwd: '.' },
+                                        options: { commands: [['claude', 'plugin', 'install', name, ...(listed ? ['--marketplace', Marketplace.source(marketplace)] : [])]], cwd: '.' },
                                         metadata: { description: `Installs ${name} through claude plugin install`, help: { command: 'claude plugin install --help', example: { args: ['--scope', 'project'] } } },
                                     },
                                 },

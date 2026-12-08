@@ -2,6 +2,7 @@ import { paths } from '@rasm/nx/paths';
 import { versionActions } from '@rasm/nx/version-actions';
 import { Array, Cause, Effect, Option, Predicate, Schema } from 'effect';
 import { applyEdits, modify } from 'jsonc-parser';
+import { Marketplace } from '#/marketplace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -9,9 +10,8 @@ const MANIFEST = '.claude-plugin/plugin.json';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Options = Schema.Struct({ marketplace: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('.claude-plugin/marketplace.json'))) });
+const Options = Schema.Struct({ marketplace: Marketplace.Location });
 const PluginManifest = Schema.fromJsonString(Schema.Struct({ name: Schema.NonEmptyString, version: Schema.NonEmptyString }));
-const MarketplaceManifest = Schema.fromJsonString(Schema.Struct({ plugins: Schema.Array(Schema.Struct({ name: Schema.String, source: Schema.Unknown })) }));
 const Archive = Schema.Struct({ source: Schema.Literal('archive') });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -46,7 +46,7 @@ const ClaudeCodeVersionActions = versionActions({
         );
         const listed = yield* Effect.gen(function* () {
             const [text, { name }] = yield* Effect.all([Effect.fromNullishOr(tree.read(marketplace, 'utf-8')), Effect.fromNullishOr(edits[0])]);
-            const { plugins } = yield* Schema.decodeEffect(MarketplaceManifest)(text).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `${marketplace} does not decode`)));
+            const { plugins } = yield* Schema.decodeEffect(Marketplace.Json)(text).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `${marketplace} does not decode`)));
             const index = yield* Effect.fromOption(Array.findFirstIndex(plugins, (row) => row.name === name && Schema.is(Archive)(row.source)));
             const [{ ReleaseVersion }, { GithubRemoteReleaseClient }] = yield* Effect.all(
                 [
