@@ -1,9 +1,8 @@
-import { Array, Data, Effect, Equal, flow, Function, Match, Number, Option, Order, Predicate, Record, Result, Stream, Struct } from 'effect';
+import { Array, Data, Effect, Equal, Filter, flow, Function, Match, Number, Option, Order, Predicate, Record, Stream, Struct } from 'effect';
 import { EastAsianWidth, Script } from 'icu';
-import { breakParagraph, composeProtrusion, defaultBuildOptions, INF_PENALTY, ItemType, latinProtrusion, layoutLines, lineWidthAt, type ParagraphItems, type ProtrusionCodes, type ProtrusionTable, protrusionCodes, withSums } from 'justif/core';
+import { breakParagraph, breakRp, composeProtrusion, defaultBuildOptions, INF_PENALTY, ItemType, latinProtrusion, layoutLines, lineWidthAt, type ParagraphItems, type ProtrusionCodes, type ProtrusionTable, protrusionCodes, withSums } from 'justif/core';
 import { Justification } from '#/composition/justification';
 import { Line } from '#/composition/line';
-import type { Face } from '#/font/face';
 import type { FontStack } from '#/font/stack';
 import { Variations } from '#/font/variations';
 import { OpticalKerning } from '#/kerning/optical';
@@ -23,23 +22,29 @@ import { Words } from '#/text/words';
 type Widths = number | readonly number[] | ((line: number) => number);
 type Shaping = Parameters<typeof Justification.capacity>[0];
 type Placed = { readonly span: Span; readonly source: number; readonly level: number };
+type Overhang = { readonly start: number; readonly end: number };
 type Styled = Data.TaggedEnum<{
     Text: { readonly span: Span; readonly style: CharacterStyle; readonly font: FontStack };
-    Inline: { readonly span: Span; readonly width: number; readonly ascent: number; readonly descent: number };
+    Inline: { readonly span: Span; readonly width: number; readonly ascent: number; readonly descent: number; readonly overhang?: Overhang };
 }>;
 type Item = Data.TaggedEnum<{
     Text: Placed & { readonly shaping: Shaping };
     Initial: Placed & { readonly shaping: Shaping; readonly drop: number; readonly sink: number };
     Tab: Placed & { readonly shaping: Shaping };
-    Inline: Placed & { readonly width: number; readonly ascent: number; readonly descent: number };
+    Inline: Placed & { readonly width: number; readonly ascent: number; readonly descent: number; readonly overhang: Overhang };
 }>;
 type Atom = { readonly item: ParagraphItems['items'][number]; readonly span: Span; readonly tab: Option.Option<Shaping>; readonly ascent: number; readonly descent: number };
-type List = { readonly atoms: Array.NonEmptyReadonlyArray<Atom>; readonly sums: ParagraphItems; readonly cumulative: Record<'width' | 'shrink' | 'expansion' | 'first' | 'last', readonly number[]>; readonly legal: readonly number[] };
-type Measure = (line: number) => { readonly width: number; readonly start: number };
-type Reach = (start: number, at: number, line: number) => { readonly natural: number; readonly shrink: number; readonly tabs: number; readonly width: number };
-type Walk = { readonly start: number; readonly last: Option.Option<number>; readonly breaks: readonly number[] };
 type Break = Breaks['breaks'][number];
-type Fit = { readonly lines: Array.NonEmptyReadonlyArray<{ readonly start: number; readonly at: number; readonly tabs: number }>; readonly result: Parameters<typeof layoutLines>[1] };
+type List = {
+    readonly atoms: Array.NonEmptyReadonlyArray<Atom>;
+    readonly sums: ParagraphItems;
+    readonly cumulative: Record<'width' | 'shrink' | 'expansion' | 'first' | 'last', readonly number[]>;
+    readonly breaks: readonly { readonly at: number; readonly found: Break; readonly penalty: number }[];
+};
+type Measure = (line: number) => { readonly width: number; readonly indent: number };
+type Reach = (start: number, at: number, line: number) => ReturnType<Measure> & { readonly natural: number; readonly shrink: number; readonly tabs: number };
+type Walk = { readonly start: number; readonly last: Option.Option<number>; readonly breaks: readonly number[] };
+type Fit = { readonly lines: ReturnType<typeof records>; readonly result: Parameters<typeof layoutLines>[1] };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -48,6 +53,7 @@ const TABS = /\t/gu;
 const DASH = /^\p{Pd}$/u;
 const UNCOUNTED = /[\p{Mn}\p{P}]/u;
 const JOINED = new Set([EastAsianWidth.Fullwidth, EastAsianWidth.Wide, EastAsianWidth.Halfwidth]);
+const FLUSH: Overhang = { start: 0, end: 0 };
 const RIGID = { type: ItemType.Box, run: 0, lp: 0, lpFirst: 0, rp: 0, hangStretch: 0, hangShrink: 0, expStretch: 0, expShrink: 0, trackStretch: 0, trackShrink: 0 } as const;
 const GLUE = { type: ItemType.Glue, width: 0, stretch: 0, stretchFil: 0, shrink: 0, run: 0 } as const;
 const FLAT = { tab: Option.none(), ascent: 0, descent: 0 } as const;
@@ -125,13 +131,18 @@ class Paragraph extends Data.Class<{
         );
         const offset = flow(shifted, digits.offset);
         const { text } = digits;
-        const placed = Array.map(runs, (run) => ({ ...run, span: Span.make({ start: offset(run.span.start), end: offset(run.span.end) }) }));
-        const styled = placed.filter(Styled.$is('Text'));
+        const placed = Array.map(runs, (run) => {
+            const span = Span.make({ start: offset(run.span.start), end: offset(run.span.end) });
+            return Styled.$match(run, {
+                Inline: ({ overhang = FLUSH, ...inline }) => ({ ...inline, span, overhang }),
+                Text: (held) => ({ ...held, span, faces: Array.map(held.font.runs(text, held.style, span), ({ scale, ...face }) => ({ ...face, style: CharacterStyle.make({ ...held.style, size: held.style.size * scale, numberingSystem: Option.none() }) })) }),
+            });
+        });
+        const styled = Array.filterMap(placed, Filter.tagged('Text'));
         const languages = styled.map(({ span, style: { language } }) => ({ span, language }));
         const bidi = BidiInfo.of(text, style.direction, Array.getSomes(styled.map(({ span, style: { direction } }) => Option.map(direction, (overriding) => ({ span, direction: overriding })))));
         const words = Words.of(text, languages);
-        const faced = styled.flatMap((run) => run.font.runs(text, run.style, run.span).map((face) => ({ ...face, style: sized(run.style, face.scale) })));
-        const rows = yield* Array.match(faced, {
+        const rows = yield* Array.match(styled.flatMap(Struct.get('faces')), {
             onEmpty: () => Effect.succeed([]),
             onNonEmpty: (held) =>
                 OpticalKerning.make({})
@@ -143,7 +154,7 @@ class Paragraph extends Data.Class<{
         const cuts = Array.dedupe(
             Array.sort(
                 [
-                    ...changes(bidi.levels, 0),
+                    ...bidi.runs(Span.of(text)).map(({ span }) => span.start),
                     ...text.matchAll(TABS).flatMap(({ index }) => [index, index + 1]),
                     ...initial.pipe(
                         Option.map(({ span }) => span.end),
@@ -153,7 +164,7 @@ class Paragraph extends Data.Class<{
                 Order.Number,
             ),
         );
-        const levelAt = (at: number) => Option.getOrElse(Array.get(bidi.levels, at), () => bidi.baseLevel());
+        const levelAt = (at: number) => Option.getOrElse(Array.get(bidi.levels, at), () => Direction.level(bidi.base()));
         const limits = style.hyphenateLimitChars;
         return new Paragraph({
             source,
@@ -176,13 +187,15 @@ class Paragraph extends Data.Class<{
                 }),
             }),
             items: Array.flatMap(placed, (run, index): Array.NonEmptyReadonlyArray<Item> =>
-                Styled.$match(run, {
-                    Inline: ({ span, width, ascent, descent }) => Array.of(Item.Inline({ span, source: index, level: levelAt(span.start), width, ascent, descent })),
-                    Text: ({ span, style: character, font }) =>
-                        Array.flatMap(font.runs(text, character, span), ({ span: face, ...matched }) => {
-                            const shaping = { ...matched, style: sized(character, matched.scale), font: Variations.font(matched.face, sized(character, matched.scale), matched.synthesis), words };
-                            return Array.flatMap(ScriptRun.of(text, face), (script) =>
-                                Array.map(divide(script.span, cuts), (cut) => {
+                Match.valueTags(run, {
+                    Inline: ({ span, width, ascent, descent, overhang }) => Array.of(Item.Inline({ span, source: index, level: levelAt(span.start), width, ascent, descent, overhang })),
+                    Text: ({ faces }) =>
+                        Array.flatMap(faces, ({ span, ...matched }) => {
+                            const shaping = { ...matched, font: Variations.font(matched.face, matched.style, matched.synthesis), words };
+                            return Array.flatMap(ScriptRun.of(text, span), (script) => {
+                                const inner = cuts.filter((at) => script.span.start < at && at < script.span.end);
+                                return Array.zipWith(Array.prepend(inner, script.span.start), Array.append(inner, script.span.end), (start, end) => {
+                                    const cut = Span.make({ start, end });
                                     const fields = { source: index, span: cut, level: levelAt(cut.start), shaping: narrowed({ ...shaping, script, run: ShapedText.Run.make({ text, script: Option.some(script.code), kerns: rows }) }, cut, levelAt(cut.start)) };
                                     return initial.pipe(
                                         Option.filter(({ span: letter }) => Equal.equals(letter, cut)),
@@ -196,8 +209,8 @@ class Paragraph extends Data.Class<{
                                             },
                                         }),
                                     );
-                                }),
-                            );
+                                });
+                            });
                         }),
                 }),
             ),
@@ -211,52 +224,49 @@ class Paragraph extends Data.Class<{
     compose(widths: Widths) {
         const measure = this.#measure(widths);
         const reach = extent(this.#list, measure, this.style.tabs);
-        const final = this.#list.atoms.length - 1;
-        const first = (): Fit => ({ lines: records(firstFit(this.#list, reach), reach), result: UNBROKEN });
         return this.#set(
             this.#list,
-            ParagraphStyle.fields.breaking.schema.match(this.style.breaking, {
-                FirstFit: first,
-                TotalFit: (options): Fit => {
-                    const result = breakParagraph(
-                        this.#list.sums,
-                        Array.makeBy(this.#list.legal.length, (line) => measure(line).width),
-                        options,
-                    );
-                    return this.#list.atoms.some(({ tab }) => Option.isSome(tab))
-                        ? first()
-                        : {
-                              lines: records(
-                                  Array.append(
-                                      result.breakpoints.filter((at) => at < final),
-                                      final,
-                                  ),
-                                  reach,
-                              ),
-                              result,
-                          };
-                },
-            }),
-            measure,
+            Option.liftPredicate(this.style.breaking, ParagraphStyle.fields.breaking.schema.guards.TotalFit).pipe(
+                Option.filter(() => !this.#list.atoms.some(({ tab }) => Option.isSome(tab))),
+                Option.match({
+                    onNone: (): Fit => ({ lines: records(firstFit(this.#list, reach), reach), result: UNBROKEN }),
+                    onSome: (options): Fit => {
+                        const final = this.#list.atoms.length - 1;
+                        const result = breakParagraph(
+                            this.#list.sums,
+                            Array.makeBy(this.#list.breaks.length, (line) => measure(line).width),
+                            options,
+                        );
+                        const breakpoints = Array.append(
+                            result.breakpoints.filter((at) => at < final),
+                            final,
+                        );
+                        return { lines: records(breakpoints, reach), result };
+                    },
+                }),
+            ),
         );
     }
     lines(breaks: Array.NonEmptyReadonlyArray<number>, widths: Widths) {
         const given = new Set(breaks.map((at) => this.offset(at)));
-        const held = list(this, [...this.breaks.breaks, ...Array.fromIterable(given).map((at) => Breaks.Break.Opportunity({ offset: at }))]);
-        const measure = this.#measure(widths);
-        const final = held.atoms.length - 1;
-        const chosen = Array.append(
-            held.legal.filter((at) => at < final && given.has(Array.getUnsafe(held.atoms, at).span.start)),
-            final,
+        const held = Array.match(
+            given
+                .values()
+                .filter((at) => !this.breaks.breaks.some(({ offset }) => offset === at))
+                .toArray(),
+            { onEmpty: () => this.#list, onNonEmpty: (added) => list(this, [...this.breaks.breaks, ...added.map((offset) => Breaks.Break.Opportunity({ offset }))]) },
         );
-        return this.#set(held, { lines: records(chosen, extent(held, measure, this.style.tabs)), result: UNBROKEN }, measure);
+        const final = held.atoms.length - 1;
+        const reach = extent(held, this.#measure(widths), this.style.tabs);
+        const chosen = held.breaks.filter(({ at, found }) => at < final && (Breaks.Break.$is('Mandatory')(found) || given.has(found.offset))).map(Struct.get('at'));
+        return this.#set(held, { lines: records(Array.append(chosen, final), reach), result: UNBROKEN });
     }
     measure(width: number) {
         const reach = extent(this.#list, this.#measure(width), this.style.tabs);
         const lines = records(firstFit(this.#list, reach), reach);
         return {
             lines: lines.length,
-            width: Array.max(Array.map(lines, Struct.get('natural')), Order.Number),
+            width: widest(lines, this.style),
             height: Math.sumPrecise(
                 lines.map(({ start, at }) => {
                     const held = this.#list.atoms.slice(start, at + 1);
@@ -269,18 +279,21 @@ class Paragraph extends Data.Class<{
         const { indent } = this.style;
         return (line) => {
             const start = indent.start + (line === 0 ? indent.first : 0) + Option.match(this.#initial, { onNone: () => 0, onSome: ({ width, sink }) => (line > 0 && line < sink ? width : 0) });
-            return { width: (Predicate.isFunction(widths) ? widths(line) : lineWidthAt(widths, line)) - start - indent.end, start };
+            return { width: (Predicate.isFunction(widths) ? widths(line) : lineWidthAt(widths, line)) - start - indent.end, indent: start };
         };
     }
-    #set({ atoms, sums, cumulative }: List, { lines, result }: Fit, measure: Measure) {
+    #set({ atoms, sums, cumulative }: List, { lines, result }: Fit) {
         const { text, style, bidi } = this;
+        const natural = widest(lines, style);
+        const fitted = Array.map(lines, (line) => (line.width === Infinity ? { ...line, width: natural - line.indent - style.indent.end } : line));
         const laid = layoutLines(
             sums,
-            { ...result, breakpoints: lines.map(Struct.get('at')) },
-            lines.map(({ tabs }, line) => measure(line).width - tabs),
+            { ...result, breakpoints: fitted.map(Struct.get('at')) },
+            fitted.map(({ width, tabs }) => width - tabs),
             { ...defaultBuildOptions, ...parameters(style) },
         );
         const desired = Record.map(style.spacing, Struct.get('desired'));
+        const used = style.used();
         const spanOf = ({ start, end }: Span) =>
             Span.make(
                 Record.map({ start, end }, (at) =>
@@ -290,60 +303,68 @@ class Paragraph extends Data.Class<{
                     ),
                 ),
             );
-        return Array.map(lines, ({ at }, index) => {
+        return Array.map(fitted, ({ at, width, indent }, index) => {
             const line = Array.getUnsafe(laid, index);
             const content = Span.make({ start: Array.getUnsafe(atoms, line.start).span.start, end: Array.getUnsafe(atoms, Array.getUnsafe(cumulative.last, at)).span.end });
-            const levels = bidi.line(content);
-            const levelled = Array.flatMap(clip(this.items, content), (piece) =>
-                Array.map(divide(piece.span, changes(levels, content.start)), (span) =>
-                    respan(
-                        piece,
-                        span,
-                        Option.getOrElse(Array.get(levels, span.start - content.start), () => bidi.baseLevel()),
-                    ),
-                ),
-            );
+            const levelled = Array.match(bidi.runs(content, content), {
+                onEmpty: () => clip(this.items, content),
+                onNonEmpty: Array.flatMap(({ span, level }) => Array.map(clip(this.items, span), (piece) => respan(piece, piece.span, level))),
+            });
             const hyphen = Option.filter(Array.findLastIndex(levelled, Item.$is('Text')), () => line.hyphenated);
             const pieces = Array.map(levelled, (piece, position): Item =>
                 Option.liftPredicate(piece, Item.$is('Text')).pipe(
                     Option.filter(() => Option.contains(hyphen, position)),
-                    Option.match({
-                        onNone: () => piece,
-                        onSome: (ended) => {
-                            const sign = hyphenOf(ended.shaping.face);
-                            return { ...ended, shaping: { ...ended.shaping, run: { ...ended.shaping.run, text: `${text.slice(0, ended.span.end)}${sign}${text.slice(ended.span.end)}`, item: Option.some(Span.make({ start: ended.span.start, end: ended.span.end + sign.length })) } } };
-                        },
-                    }),
+                    Option.match({ onNone: () => piece, onSome: (ended) => ({ ...ended, shaping: signed(ended.shaping, ended.span) }) }),
                 ),
             );
-            const alignment = ALIGNMENTS[style.lineAlignment({ last: Option.exists(penaltyOf(Array.getUnsafe(atoms, at).item), (penalty) => penalty <= -INF_PENALTY), single: this.words.within(content).length <= 1, direction: bidi.base() })];
+            const closing = Array.getUnsafe(atoms, at).item;
+            const alignment = ALIGNMENTS[style.lineAlignment({ last: closing.type === ItemType.Penalty && closing.penalty <= -INF_PENALTY, single: this.words.within(content).length <= 1, direction: bidi.base() })];
             const justified = Array.match(pieces.filter(Item.$is('Text')), {
                 onEmpty: () => ({ runs: Array.empty<ReturnType<typeof Justification.justify>['runs'][number]>(), addedWidths: Struct.Record(Justification.Mechanism.literals, 0) }),
                 onNonEmpty: (texts) =>
-                    Justification.justify(Array.map(texts, Struct.get('shaping')), style.used(), {
+                    Justification.justify(Array.map(texts, Struct.get('shaping')), used, {
                         width: line.width + line.leftHang + line.rightHang - Math.sumPrecise(pieces.map(Item.$match({ Text: () => 0, Tab: () => 0, Inline: Struct.get('width'), Initial: ({ shaping }) => ShapedText.of(shaping.font, shaping.run, shaping.style).advance() }))),
                         justified: alignment.justified,
                     }),
             });
-            const [, settled] = Array.mapAccum(pieces, 0, (taken, piece): readonly [number, Result.Result<typeof Line.Run.Type, Data.TaggedEnum.Value<Item, 'Tab'>>] =>
+            const [, drafted] = Array.mapAccum(pieces, 0, (taken, piece): readonly [number, typeof Line.Run.Type] =>
                 Item.$match(piece, {
-                    Text: ({ span, source, level }) => [taken + 1, Result.succeed(Line.Run.cases.Shaped.make({ ...Array.getUnsafe(justified.runs, taken), level, source, span: spanOf(span) }))] as const,
+                    Text: ({ span, source, level }) => [taken + 1, Line.Run.cases.Shaped.make({ ...Array.getUnsafe(justified.runs, taken), level, source, span: spanOf(span) })] as const,
                     Initial: ({ span, source, level, shaping, drop }) => {
                         const shaped = ShapedText.of(shaping.font, shaping.run, shaping.style);
-                        return [taken, Result.succeed(Line.Run.cases.Shaped.make({ shaped: ShapedText.make({ ...shaped, glyphs: shaped.glyphs.map((glyph) => ({ ...glyph, yOffset: glyph.yOffset - drop })) }), face: shaping.face, font: shaping.font.font, ratios: desired, level, source, span: spanOf(span) }))] as const;
+                        return [taken, Line.Run.cases.Shaped.make({ shaped: ShapedText.make({ ...shaped, glyphs: shaped.glyphs.map((glyph) => ({ ...glyph, yOffset: glyph.yOffset - drop })) }), face: shaping.face, font: shaping.font.font, ratios: desired, level, source, span: spanOf(span) })] as const;
                     },
-                    Inline: ({ span, source, level, width, ascent, descent }) => [taken, Result.succeed(Line.Run.cases.Inline.make({ width, ascent, descent, level, source, span: spanOf(span) }))] as const,
-                    Tab: (tab) => [taken, Result.fail(tab)] as const,
+                    Inline: ({ span, source, level, width: advance, ascent, descent }) => [taken, Line.Run.cases.Inline.make({ width: advance, ascent, descent, level, source, span: spanOf(span) })] as const,
+                    Tab: ({ span, source, level, shaping }) => [taken, Line.Run.cases.Inline.make({ width: 0, ...metrics(shaping), level, source, span: spanOf(span) })] as const,
                 }),
             );
-            const { start, width } = measure(index);
-            const [pen, runs] = Array.mapAccum(settled, start, (position, entry, order) =>
-                Result.match(entry, {
-                    onSuccess: (run) => [position + Line.Run.match(run, { Shaped: ({ shaped }) => shaped.advance(), Inline: Struct.get('width') }), run] as const,
-                    onFailure: ({ span, source, level, shaping }) => {
-                        const following = Array.getSuccesses(Array.takeWhile(settled.slice(order + 1), Result.isSuccess));
+            const hang = { start: line.leftHang, end: line.rightHang };
+            const heights = Array.map(pieces, Item.$match({ Text: ({ shaping }) => metrics(shaping), Tab: ({ shaping }) => metrics(shaping), Inline: ({ ascent, descent }) => ({ ascent, descent }), Initial: () => ({ ascent: 0, descent: 0 }) }));
+            const draft = Line.make({
+                runs: drafted,
+                direction: bidi.base(),
+                offset: 0,
+                slack: 0,
+                ascent: Array.max(Array.map(heights, Struct.get('ascent')), Order.Number),
+                descent: Array.max(Array.map(heights, Struct.get('descent')), Order.Number),
+                ratio: Option.liftPredicate(line.ratio, globalThis.Number.isFinite),
+                overflow: line.overflowPx,
+                hyphenated: line.hyphenated,
+                overfull: line.overfull,
+                addedWidths: justified.addedWidths,
+                hang,
+            });
+            const logical = Array.zip(
+                pieces,
+                Array.sortWith(draft.placed(), ({ run }) => draft.runs.indexOf(run), Order.Number),
+            );
+            const [pen, runs] = Array.mapAccum(logical, indent, (position, [piece, { run, left, right }], order) =>
+                Option.match(Option.liftPredicate(piece, Item.$is('Tab')), {
+                    onNone: () => [position + right - left, run] as const,
+                    onSome: ({ span, source, level, shaping }) => {
+                        const following = Array.takeWhile(logical.slice(order + 1), ([next]) => !Item.$is('Tab')(next)).map(([, placed]) => placed.run);
                         const { width: room, leader } = tabStop({ tabs: style.tabs, shaping, pen: position }, (character) => {
-                            const limit = Option.match(character, { onNone: () => Infinity, onSome: (sought) => Number.clamp(text.indexOf(sought, span.end), { minimum: span.end, maximum: content.end }) });
+                            const limit = Option.flatMap(character, (sought) => Option.liftPredicate(text.indexOf(sought, span.end), Number.isGreaterThanOrEqualTo(0))).pipe(Option.getOrElse(() => Infinity));
                             return Math.sumPrecise(following.flatMap(Line.Run.match({ Shaped: ({ shaped }) => shaped.glyphs.filter(({ cluster }) => cluster < limit).map(Struct.get('xAdvance')), Inline: ({ width: advance }) => [advance] })));
                         });
                         const leaders = Option.match(leader, {
@@ -359,24 +380,9 @@ class Paragraph extends Data.Class<{
                     },
                 }),
             );
-            const hang = { start: line.leftHang, end: line.rightHang };
-            const slack = width + hang.start + hang.end - (pen - start);
-            const [left] = Direction.toVisual(bidi.base(), { indent: start, hang: hang.start, fraction: alignment.fraction }, { indent: style.indent.end, hang: hang.end, fraction: 1 - alignment.fraction });
-            const heights = Array.map(pieces, Item.$match({ Text: ({ shaping }) => metrics(shaping), Tab: ({ shaping }) => metrics(shaping), Inline: ({ ascent, descent }) => ({ ascent, descent }), Initial: () => ({ ascent: 0, descent: 0 }) }));
-            return Line.make({
-                runs,
-                direction: bidi.base(),
-                offset: left.indent - left.hang + slack * left.fraction,
-                slack,
-                ascent: Array.max(Array.map(heights, Struct.get('ascent')), Order.Number),
-                descent: Array.max(Array.map(heights, Struct.get('descent')), Order.Number),
-                ratio: Option.liftPredicate(line.ratio, globalThis.Number.isFinite),
-                overflow: line.overflowPx,
-                hyphenated: line.hyphenated,
-                overfull: line.overfull,
-                addedWidths: justified.addedWidths,
-                hang,
-            });
+            const slack = width + hang.start + hang.end - (pen - indent);
+            const [left] = Direction.toVisual(bidi.base(), { indent, hang: hang.start, fraction: alignment.fraction }, { indent: style.indent.end, hang: hang.end, fraction: 1 - alignment.fraction });
+            return Line.make({ ...draft, runs, slack, offset: left.indent - left.hang + slack * left.fraction });
         });
     }
 }
@@ -388,18 +394,16 @@ const tiled = (pieces: readonly { readonly source: string; readonly text: string
     const table = [...offsets.flat(), end];
     return { text: pieces.map(Struct.get('text')).join(''), offset: (at: number) => table[at] ?? end };
 };
-const changes = (levels: readonly number[], origin: number) => Array.filterMap(Array.window(levels, 2), ([before, after], at) => (before === after ? Result.failVoid : Result.succeed(origin + at + 1)));
-const divide = (span: Span, cuts: readonly number[]): Array.NonEmptyReadonlyArray<Span> => {
-    const inner = cuts.filter((at) => span.start < at && at < span.end);
-    return Array.zipWith(Array.prepend(inner, span.start), Array.append(inner, span.end), (start, end) => Span.make({ start, end }));
-};
 const narrowed = (shaping: Shaping, span: Span, level: number): Shaping => ({
     ...shaping,
     script: ScriptRun.make({ ...shaping.script, span }),
     run: { ...shaping.run, item: Option.some(span), direction: Option.some(Direction.ofLevel(level)), kerns: shaping.run.kerns.filter(({ index }) => span.contains(index - 1)) },
 });
-const hyphenOf = (face: Face) => (face.covers('\u{2010}') ? '\u{2010}' : '-');
-const sized = (character: CharacterStyle, scale: number) => CharacterStyle.make({ ...character, size: character.size * scale, numberingSystem: Option.none() });
+const signed = (shaping: Shaping, span: Span): Shaping => {
+    const sign = shaping.face.covers('\u{2010}') ? '\u{2010}' : '-';
+    const { text } = shaping.run;
+    return { ...shaping, run: { ...shaping.run, text: `${text.slice(0, span.end)}${sign}${text.slice(span.end)}`, item: Option.some(Span.make({ start: span.start, end: span.end + sign.length })) } };
+};
 const close = ({ breaks }: Walk, at: number): Walk => ({ start: at + 1, last: Option.none(), breaks: [...breaks, at] });
 const respan = (item: Item, span: Span, level: number): Item => (Item.$is('Inline')(item) ? { ...item, span, level } : { ...item, span, level, shaping: narrowed(item.shaping, span, level) });
 const clip = (items: Array.NonEmptyReadonlyArray<Item>, span: Span) =>
@@ -421,7 +425,6 @@ const metrics = ({ font, style }: Pick<Shaping, 'font' | 'style'>) => {
     return { ascent: ascent + half, descent: descent + half };
 };
 const parameters = (style: ParagraphStyle) => ParagraphStyle.fields.breaking.schema.match(style.breaking, { FirstFit: () => ParagraphStyle.fields.breaking.schema.cases.TotalFit.make({}), TotalFit: (fit) => fit });
-const penaltyOf = (item: Atom['item']) => (item.type === ItemType.Penalty ? Option.some(item.penalty) : Option.none());
 const tabStop = ({ tabs, shaping, pen }: { readonly tabs: ParagraphStyle['tabs']; readonly shaping: Shaping; readonly pen: number }, after: (character: Option.Option<string>) => number) => {
     const threshold = advanceOf(shaping, 0x30) / 2;
     return Array.findFirst(tabs.stops, ({ position }) => position - pen >= threshold).pipe(
@@ -436,12 +439,14 @@ const tabStop = ({ tabs, shaping, pen }: { readonly tabs: ParagraphStyle['tabs']
 };
 const list = ({ text, style, items, bidi }: Paragraph, breaks: readonly Break[]): List => {
     const tex = parameters(style);
+    const wrap = WRAPS[style.whiteSpace.wrap];
     const used = style.used();
+    const measured = (shaping: Shaping) => Justification.measureWidth([shaping], used);
     const tables = ParagraphStyle.fields.margins.schema.match(style.margins, { Flush: () => Option.none(), Optical: ({ hanging }) => Option.some(composeProtrusion(latinProtrusion, null, hanging)) });
-    const credits = (shaping: Shaping, shaped: () => ShapedText) =>
+    const credits = (shaping: Shaping) =>
         tables.pipe(
             Option.flatMap((held) => {
-                const drawn = shaped();
+                const drawn = ShapedText.of(shaping.font, shaping.run, shaping.style);
                 return Array.match(Array.sortWith(drawn.glyphs, Struct.get('cluster'), Order.Number), { onEmpty: Option.none, onNonEmpty: (glyphs) => Option.some({ ...held, glyphs, drawn }) });
             }),
             Option.match({
@@ -461,7 +466,7 @@ const list = ({ text, style, items, bidi }: Paragraph, breaks: readonly Break[])
     const fill = ({ span, shaping }: Extract<Item, { readonly shaping: Shaping }>) => {
         const capacity = Justification.capacity(shaping, used);
         const flex = (side: 'stretch' | 'shrink') => Math.sumPrecise(Record.values(Struct.omit(capacity, ['glyph'])).map(Struct.get(side)));
-        return { ...RIGID, width: Justification.measureWidth([shaping], used), text: span.slice(text), ...credits(shaping, () => ShapedText.of(shaping.font, shaping.run, shaping.style)), expStretch: capacity.glyph.stretch, expShrink: capacity.glyph.shrink, trackStretch: flex('stretch'), trackShrink: flex('shrink') };
+        return { ...RIGID, width: measured(shaping), text: span.slice(text), ...credits(shaping), expStretch: capacity.glyph.stretch, expShrink: capacity.glyph.shrink, trackStretch: flex('stretch'), trackShrink: flex('shrink') };
     };
     const ordered = Array.dedupeWith(
         Array.sortWith(
@@ -472,48 +477,58 @@ const list = ({ text, style, items, bidi }: Paragraph, breaks: readonly Break[])
         (left: Break, right: Break) => left.offset === right.offset,
     );
     const [last, opened] = Array.mapAccum(ordered, 0, (start, found) => [found.offset, { span: Span.make({ start, end: found.offset }), found }] as const);
-    const atoms = Array.flatMap(Array.append(opened, { span: Span.make({ start: last, end: text.length }), found: Breaks.Break.Mandatory({ offset: text.length }) }), ({ span, found }) => {
+    const segments = Array.map(Array.append(opened, { span: Span.make({ start: last, end: text.length }), found: Breaks.Break.Mandatory({ offset: text.length }) }), ({ span, found }) => {
         const content = Span.make({ start: span.start, end: WHITE_SPACE[style.whiteSpace.collapse].hangs ? span.start + span.slice(text).trimEnd().length : span.end });
-        const boxes = clip(items, content);
-        const at = Span.make({ start: span.end, end: span.end });
-        const penalty = (fields: { readonly penalty: number; readonly width: number; readonly flagged: boolean; readonly hyphen: boolean; readonly rp: number }, trailing: boolean): readonly Atom[] => [
-            { ...FLAT, item: { type: ItemType.Penalty, run: 0, ...fields }, span: at },
-            ...(trailing && content.end < span.end
-                ? clip(items, Span.make({ start: content.end, end: span.end })).map((piece): Atom => {
-                      const word = Item.$is('Text')(piece) ? Justification.capacity(piece.shaping, used).word : { stretch: 0, shrink: 0 };
-                      return { ...FLAT, item: { ...GLUE, width: Item.$is('Text')(piece) ? Justification.measureWidth([piece.shaping], used) : 0, stretch: word.stretch, shrink: word.shrink }, span: piece.span, tab: Item.$is('Tab')(piece) ? Option.some(piece.shaping) : Option.none() };
-                  })
-                : []),
-        ];
-        return Array.appendAll(
-            Array.map(
-                boxes,
-                Item.$match({
-                    Text: (held): Atom => ({ item: fill(held), span: held.span, tab: Option.none(), ...metrics(held.shaping) }),
-                    Initial: (held): Atom => ({ ...FLAT, item: fill(held), span: held.span }),
-                    Tab: (held): Atom => ({ item: { ...RIGID, width: 0, text: held.span.slice(text) }, span: held.span, tab: Option.some(held.shaping), ...metrics(held.shaping) }),
-                    Inline: (held): Atom => ({ item: { ...RIGID, width: held.width, text: held.span.slice(text) }, span: held.span, tab: Option.none(), ascent: held.ascent, descent: held.descent }),
+        return {
+            span,
+            found,
+            content,
+            boxes: Array.map(clip(items, content), (piece) =>
+                Item.$match(piece, {
+                    Text: (held) => ({ piece, item: fill(held), span: held.span, tab: Option.none(), ...metrics(held.shaping) }),
+                    Initial: (held) => ({ ...FLAT, piece, item: fill(held), span: held.span }),
+                    Tab: (held) => ({ piece, item: { ...RIGID, width: 0, text: held.span.slice(text) }, span: held.span, tab: Option.some(held.shaping), ...metrics(held.shaping) }),
+                    Inline: (held) => ({ piece, item: { ...RIGID, width: held.width, text: held.span.slice(text), lp: -held.overhang.start, lpFirst: -held.overhang.start, rp: -held.overhang.end }, span: held.span, tab: Option.none(), ascent: held.ascent, descent: held.descent }),
                 }),
             ),
-            Breaks.Break.$match(found, {
-                Mandatory: () => [{ ...FLAT, item: { ...GLUE, stretchFil: 1 }, span: at }, ...penalty({ penalty: -INF_PENALTY, width: 0, flagged: false, hyphen: false, rp: 0 }, false)],
-                Opportunity: ({ offset }) => {
-                    const dash = DASH.test(text.charAt(offset - 1));
-                    return penalty({ penalty: WRAPS[style.whiteSpace.wrap](dash ? tex.exHyphenPenalty : 0), width: 0, flagged: dash, hyphen: false, rp: 0 }, true);
-                },
-                Hyphenation: ({ explicit }) => {
-                    const sign = Option.match(Array.findLast(boxes, Item.$is('Text')), {
-                        onNone: () => ({ width: 0, rp: 0 }),
-                        onSome: ({ shaping }) => {
-                            const shaped = ShapedText.of(shaping.font, ShapedText.Run.make({ text: hyphenOf(shaping.face) }), shaping.style);
-                            return { width: shaped.advance(), rp: credits(shaping, () => shaped).rp };
-                        },
-                    });
-                    return penalty({ penalty: WRAPS[style.whiteSpace.wrap](tex.hyphenPenalty), width: sign.width, flagged: true, hyphen: !explicit, rp: sign.rp }, true);
-                },
-            }),
-        );
+        };
     });
+    const [, laid] = Array.mapAccum(segments, 0, (count, { span, found, content, boxes }, index) => {
+        const at = Span.make({ start: span.end, end: span.end });
+        const ending = Array.lastNonEmpty(boxes);
+        const joint = Option.all([Option.map(Array.get(segments, index + 1), ({ boxes: next }) => Array.headNonEmpty(next)), Array.findFirst(items.filter(Item.$is('Text')), (item) => item.span.start < span.end && span.end < item.span.end)]).pipe(
+            Option.filter(() => content.end === span.end),
+            Option.map(([opening, { shaping, level }]) => measured(narrowed(shaping, Span.make({ start: ending.span.start, end: opening.span.end }), level)) - ending.item.width - opening.item.width),
+            Option.getOrElse(() => 0),
+        );
+        const penalty = (fields: { readonly penalty: number; readonly width: number; readonly flagged: boolean; readonly hyphen: boolean; readonly rp: number }): Atom => ({ ...FLAT, item: { type: ItemType.Penalty, run: 0, ...fields }, span: at });
+        const trailing = (content.end < span.end ? clip(items, Span.make({ start: content.end, end: span.end })) : []).map((piece): Atom => ({
+            ...FLAT,
+            item: Option.match(Option.liftPredicate(piece, Item.$is('Text')), { onNone: () => GLUE, onSome: ({ shaping }) => ({ ...GLUE, width: measured(shaping), ...Justification.capacity(shaping, used).word }) }),
+            span: piece.span,
+            tab: Option.map(Option.liftPredicate(piece, Item.$is('Tab')), Struct.get('shaping')),
+        }));
+        const closing = Breaks.Break.$match(found, {
+            Mandatory: () => ({ before: [penalty({ penalty: INF_PENALTY, width: 0, flagged: false, hyphen: false, rp: 0 }), { ...FLAT, item: { ...GLUE, stretchFil: 1 }, span: at }], fields: { penalty: -INF_PENALTY, width: 0, flagged: false, hyphen: false, rp: 0 }, after: [] }),
+            Opportunity: ({ offset }) => {
+                const dash = DASH.test(text.charAt(offset - 1));
+                return { before: [], fields: { penalty: wrap(dash ? tex.exHyphenPenalty : 0), width: -joint, flagged: dash, hyphen: false, rp: ending.item.rp }, after: trailing };
+            },
+            Hyphenation: ({ explicit }) => {
+                const sign = Option.match(Option.liftPredicate(ending.piece, Item.$is('Text')), {
+                    onNone: () => ({ width: 0, rp: 0 }),
+                    onSome: ({ shaping, span: word }) => {
+                        const hyphenated = signed(shaping, word);
+                        return { width: measured(hyphenated) - ending.item.width, rp: credits(hyphenated).rp };
+                    },
+                });
+                return { before: [], fields: { penalty: wrap(tex.hyphenPenalty), width: sign.width - joint, flagged: true, hyphen: !explicit, rp: sign.rp }, after: trailing };
+            },
+        });
+        const atoms = Array.appendAll(Array.append([...Array.map(boxes, ({ piece: _, ...box }, position) => (position === boxes.length - 1 ? { ...box, item: { ...box.item, width: box.item.width + joint } } : box)), ...closing.before], penalty(closing.fields)), closing.after);
+        return [count + atoms.length, { atoms, at: count + boxes.length + closing.before.length, found, penalty: closing.fields.penalty }] as const;
+    });
+    const atoms = Array.flatMap(laid, Struct.get('atoms'));
     const sums = withSums(
         Array.map(atoms, Struct.get('item')),
         items.flatMap((item) => (Item.$is('Inline')(item) ? [] : [{ fontKey: item.shaping.face.name(), space: { width: advanceOf(item.shaping, 0x20), stretch: 0, shrink: 0 }, hyphenWidth: 0, ratioAtMax: 1, ratioAtMin: 1 }])),
@@ -522,34 +537,48 @@ const list = ({ text, style, items, bidi }: Paragraph, breaks: readonly Break[])
         atoms,
         sums,
         cumulative: Record.map({ width: sums.cumW, shrink: sums.cumZ, expansion: sums.cumExpZ, first: sums.firstBoxAfter, last: sums.lastBoxBefore }, (values: Iterable<number>) => Array.fromIterable(values)),
-        legal: Array.filterMap(atoms, ({ item }, at) => (Option.exists(penaltyOf(item), (value) => value < INF_PENALTY) ? Result.succeed(at) : Result.failVoid)),
+        breaks: laid.map(Struct.pick(['at', 'found', 'penalty'])),
     };
 };
 const extent =
-    ({ atoms, cumulative }: List, measure: Measure, tabs: ParagraphStyle['tabs']): Reach =>
+    ({ atoms, sums, cumulative }: List, measure: Measure, tabs: ParagraphStyle['tabs']): Reach =>
     (start, at, line) => {
         const from = Array.getUnsafe(cumulative.first, start);
         const between = (values: readonly number[]) => Array.getUnsafe(values, at) - Array.getUnsafe(values, from);
-        const { width, start: origin } = measure(line);
-        const tabbed = atoms.slice(from, at).reduce((taken, { tab }, index) => Option.match(tab, { onNone: () => taken, onSome: (shaping) => taken + tabStop({ tabs, shaping, pen: origin + Array.getUnsafe(cumulative.width, from + index) - Array.getUnsafe(cumulative.width, from) + taken }, () => 0).width }), 0);
-        return { natural: between(cumulative.width) + Array.getUnsafe(atoms, at).item.width + tabbed, shrink: between(cumulative.shrink) + between(cumulative.expansion), tabs: tabbed, width };
+        const measured = measure(line);
+        const lp = Match.value(Array.getUnsafe(atoms, from).item).pipe(
+            Match.when({ type: ItemType.Box }, (opening) => (line === 0 ? opening.lpFirst : opening.lp)),
+            Match.orElse(() => 0),
+        );
+        const tabbed = atoms.slice(from, at).reduce((taken, { tab }, index) => Option.match(tab, { onNone: () => taken, onSome: (shaping) => taken + tabStop({ tabs, shaping, pen: measured.indent + Array.getUnsafe(cumulative.width, from + index) - Array.getUnsafe(cumulative.width, from) + taken }, () => 0).width }), 0);
+        return {
+            ...measured,
+            natural: between(cumulative.width) + Array.getUnsafe(atoms, at).item.width + tabbed - lp - breakRp(sums.items, at),
+            shrink: between(cumulative.shrink) + between(cumulative.expansion),
+            tabs: tabbed,
+        };
     };
-const firstFit = ({ atoms, legal }: List, reach: Reach) => {
+const firstFit = ({ atoms, breaks }: List, reach: Reach) => {
     const final = atoms.length - 1;
     const fits = (start: number, at: number, line: number) => {
         const { natural, shrink, width } = reach(start, at, line);
         return natural - shrink <= width;
     };
-    const step = (walk: Walk, at: number): Walk =>
-        Match.value({ fitting: fits(walk.start, at, walk.breaks.length), forced: Option.exists(penaltyOf(Array.getUnsafe(atoms, at).item), (penalty) => penalty <= -INF_PENALTY) }).pipe(
-            Match.when({ fitting: false }, () => Option.match(walk.last, { onNone: () => close(walk, at), onSome: (previous) => step(close(walk, previous), at) })),
-            Match.when({ forced: true }, () => close(walk, at)),
-            Match.orElse(() => ({ ...walk, last: Option.some(at) })),
+    const step = (walk: Walk, entry: List['breaks'][number]): Walk =>
+        Match.value({ fitting: fits(walk.start, entry.at, walk.breaks.length), forced: entry.penalty <= -INF_PENALTY }).pipe(
+            Match.when({ fitting: false }, () => Option.match(walk.last, { onNone: () => close(walk, entry.at), onSome: (previous) => step(close(walk, previous), entry) })),
+            Match.when({ forced: true }, () => close(walk, entry.at)),
+            Match.orElse(() => ({ ...walk, last: Option.some(entry.at) })),
         );
-    const walked = legal.filter((at) => at < final).reduce(step, { start: 0, last: Option.none(), breaks: [] });
+    const walked = breaks.filter(({ at, penalty }) => at < final && penalty < INF_PENALTY).reduce(step, { start: 0, last: Option.none(), breaks: [] });
     return Array.append(fits(walked.start, final, walked.breaks.length) ? walked.breaks : Option.match(walked.last, { onNone: () => walked.breaks, onSome: (previous) => close(walked, previous).breaks }), final);
 };
 const records = (breakpoints: Array.NonEmptyReadonlyArray<number>, reach: Reach) => Array.mapAccum(breakpoints, 0, (start, at, line) => [at + 1, { start, at, ...reach(start, at, line) }] as const)[1];
+const widest = (lines: Array.NonEmptyReadonlyArray<{ readonly natural: number; readonly indent: number }>, { indent }: ParagraphStyle) =>
+    Array.max(
+        Array.map(lines, (line) => line.natural + line.indent),
+        Order.Number,
+    ) + indent.end;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
