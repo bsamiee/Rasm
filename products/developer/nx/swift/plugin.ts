@@ -238,7 +238,7 @@ const base = createPlugin({
                                 Effect.flatMap((dev) => fs.access(join(dev, 'usr', 'bin', 'xcodebuild'))),
                                 Effect.mapError(() => new Cause.NoSuchElementError('xcodebuild absent')),
                             );
-                            const binary = yield* analyzer(workspaceRoot);
+                            const binary = yield* analyzer();
                             const analyzerDir = analyzer.root(binary);
                             const ownerManifest = findPackageJSON(pathToFileURL(binary));
                             const inWorkspace = paths.isContained(relative(workspaceRoot, analyzerDir)) && ((yield* fs.exists(join(analyzerDir, 'Package.swift'))) || (ownerManifest !== undefined && isProject(relativize(dirname(ownerManifest)))));
@@ -250,7 +250,7 @@ const base = createPlugin({
                                       );
                                       const found = yield* sources.length > 0 ? glob(sources) : Effect.succeed(Array.empty<readonly string[]>());
                                       const changed = Array.union(found.flat(), Record.keys(files)).filter((file) => files[file] !== hashFile(join(workspaceRoot, file)));
-                                      yield* Effect.when(new Cause.UnknownError(changed, `nx-swift-analyzer predates ${changed.join(', ')}, ${analyzer.rebuildHint(binary, workspaceRoot)} rebuilds it`), Effect.succeed(Array.isReadonlyArrayNonEmpty(changed)));
+                                      yield* Effect.when(new Cause.UnknownError(changed, `nx-swift-analyzer predates ${changed.join(', ')}, ${analyzer.rebuild}`), Effect.succeed(Array.isReadonlyArrayNonEmpty(changed)));
                                       return [...sources, escapeGlob(relativize(`${binary}.hash`))];
                                   })
                                 : Effect.succeed(Array.empty<string>());
@@ -268,7 +268,7 @@ const base = createPlugin({
                                     onSome: ({ raw }) => Schema.decodeEffect(AnalyzerReportJson)(raw),
                                     onNone: Effect.fnUntraced(function* () {
                                         const { stdout } = yield* run([binary, 'analyze', ...containers], { cwd: workspaceRoot });
-                                        const decoded = yield* Schema.decodeEffect(AnalyzerReportJson)(stdout).pipe(Effect.catchTag('SchemaError', ({ message }) => new Cause.NoSuchElementError(`nx-swift-analyzer report unreadable, ${analyzer.rebuildHint(binary, workspaceRoot)} rebuilds it: ${message}`)));
+                                        const decoded = yield* Schema.decodeEffect(AnalyzerReportJson)(stdout).pipe(Effect.catchTag('SchemaError', ({ message }) => new Cause.NoSuchElementError(`nx-swift-analyzer report unreadable, ${analyzer.rebuild}: ${message}`)));
                                         yield* Effect.when(
                                             Effect.sync(() => {
                                                 cache.set(key, { stamp, raw: stdout });
@@ -422,6 +422,37 @@ const base = createPlugin({
                   const packageAt = (at: string) => Array.fromNullishOr(placed.get(resolve(workspaceRoot, at)));
                   const members = (local: DescribedPackage, products?: readonly string[]) => reach([local, ...linkedTargets(local, products)]);
                   const buildMembers = (local: DescribedPackage, products?: readonly string[]) => reach([local, ...linkedTargets(local, products).filter(({ type }) => type !== 'test')]);
+                  const linkedMasters = Record.fromEntries(
+                      yield* Effect.forEach(
+                          Array.dedupe(analyzedContainers.flatMap(({ buildFiles }) => buildFiles.filter((at) => extname(at) === '.icon').map((document) => join(dirname(document), 'icons')))),
+                          (folder) =>
+                              fs.readDirectory(join(workspaceRoot, folder)).pipe(
+                                  Effect.flatMap(Effect.forEach((entry) => fs.realPath(join(workspaceRoot, folder, entry)), { concurrency: 'unbounded' })),
+                                  Effect.map((resolved) => [folder, resolved.map(relativize).filter((at) => dirname(at) !== folder)] as const),
+                                  Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed([folder, Array.empty<string>()] as const)),
+                              ),
+                          { concurrency: 'unbounded' },
+                      ),
+                  );
+                  const codegens = Record.fromEntries(
+                      analyzedContainers.flatMap(({ path, buildFiles }) => {
+                          const icons = buildFiles.filter((at) => paths.isContained(at) && extname(at) === '.icon');
+                          const masters = Array.dedupe(icons.map((document) => join(dirname(document), 'icons')));
+                          const row = {
+                              name: targetName('codegen'),
+                              technology: 'xcode' as const,
+                              target: {
+                                  executor: executor('codegen'),
+                                  cache: true,
+                                  inputs: [...masters.flatMap((folder) => [paths.fileset(folder, '**/*'), ...(linkedMasters[folder] ?? []).map((at) => paths.fileset(at))]), { input: 'production', projects: '@rasm/iconography', dependencies: true }],
+                                  outputs: icons.map((document) => paths.fileset(document)),
+                                  options: { documents: icons },
+                                  metadata: { description: 'Writes each Icon Composer document the project builds from the mark master in the icons folder beside it' },
+                              },
+                          };
+                          return Array.isReadonlyArrayNonEmpty(icons) ? [[path, row] as const] : [];
+                      }),
+                  );
                   const allParts = [
                       ...describedPackages.flatMap((local) => {
                           const { file, folder, name, root, title, built, products, published, targets, requirements, ...bins } = local;
@@ -619,8 +650,12 @@ const base = createPlugin({
                           const maxTestResults = Math.max(defaults.length, ...Record.values(plans).map((rows) => rows.length));
                           const otherPackageNames = Array.dedupe(packages.map(Struct.get('name'))).filter((packageName) => packageName !== name);
                           const feeds = Array.dedupe(archived.flatMap(({ feed }) => Array.fromNullishOr(feed)));
+                          const codegen = Option.fromUndefinedOr(codegens[path]);
+                          const generating = Option.toArray(codegen).map(Struct.get('name'));
+                          const compiling = [...(released ? [`^${buildTarget}`] : []), ...generating];
 
                           const targets: TargetPart[] = [
+                              ...Option.toArray(codegen),
                               ...(schemes.length > 0
                                   ? [
                                         {
@@ -630,7 +665,7 @@ const base = createPlugin({
                                                 ...ranBase,
                                                 inputs: buildInputs,
                                                 ...(archived.length === 0 && { outputs: [] }),
-                                                ...(released && { dependsOn: [`^${buildTarget}`] }),
+                                                ...(Array.isReadonlyArrayNonEmpty(compiling) && { dependsOn: compiling }),
                                                 options: { runs: builds },
                                                 configurations: buildConfigurations,
                                                 ...launched,
@@ -643,7 +678,7 @@ const base = createPlugin({
                                             target: {
                                                 ...ranBase,
                                                 inputs: buildInputs,
-                                                ...(released && { dependsOn: [`^${buildTarget}`] }),
+                                                ...(Array.isReadonlyArrayNonEmpty(compiling) && { dependsOn: compiling }),
                                                 options: { runs: analyzes },
                                                 configurations: Record.mapEntries(configured, (added, variant) => [variant.toLowerCase(), { runs: analyzes.map((argv) => [...argv, ...added]) }]),
                                                 ...launched,
@@ -700,7 +735,7 @@ const base = createPlugin({
                                             target: {
                                                 executor: executor('install'),
                                                 parallelism: false,
-                                                dependsOn: [`^${buildTarget}`],
+                                                dependsOn: [`^${buildTarget}`, ...generating],
                                                 inputs: buildInputs,
                                                 options: { runs: archives.map(({ scheme, configuration }) => invoke('archive', scheme, ...generic, '-configuration', configuration)), ...(resolvedOutput !== undefined && { symbols: join(resolvedOutput, 'dSYMs') }) },
                                                 configurations: Record.map(debugged, (rows) => ({ runs: rows.map(Struct.get('run')) })),

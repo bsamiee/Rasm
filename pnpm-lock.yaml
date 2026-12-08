@@ -3143,6 +3143,9 @@ importers:
       '@rasm/darwin':
         specifier: workspace:*
         version: link:../../../../libs/typescript/macos/darwin
+      '@rasm/iconography':
+        specifier: workspace:*
+        version: link:../../../../libs/typescript/graphics/iconography
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/nx

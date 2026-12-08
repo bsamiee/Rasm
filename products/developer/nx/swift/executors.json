@@ -1,5 +1,10 @@
 {
     "executors": {
+        "codegen": {
+            "implementation": "./dist/executors/codegen/executor#codegenSwift",
+            "schema": "./executors/codegen/schema.json",
+            "description": "Replaces each Icon Composer document with the one IconComposer builds from its mark master"
+        },
         "install": {
             "implementation": "./dist/executors/install/executor#installSwift",
             "schema": "./executors/install/schema.json",

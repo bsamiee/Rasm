@@ -139,7 +139,7 @@ Collapsed target names across every ecosystem:
 - `build` compiles or bundles outputs; `pack` writes release archives (`.tgz`, `.whl`, `.nupkg`, `.yak`, `.zip`, `.dmg`, `.ccx`)
 - `test` runs portable suites; `test-host` runs isolated host suites (Blender, Rhino, Metal); `bench` runs local benchmarks
 - `configure` builds CMake preset trees and compile databases; `typegen` writes declarations (`cloudflare`, `claude-code`, `unreal`)
-- `codegen` generates SDKs (`pulumi`); `serve` and `preview` run local servers and DevTools workbenches
+- `codegen` generates SDKs (`pulumi`) and Icon Composer documents (`swift`); `serve` and `preview` run local servers and DevTools workbenches
 - `install` loads development builds into their local host or starts local services (`docker:install`, `@rasm/infra:install`)
 - `deploy` and `dry-run` apply or preview Pulumi stacks (`--stack=<name>`) or Chrome Web Store listings
 - `upgrade` moves dependency pins and lockfiles forward; `clean` removes declared outputs (`clean -c cache` clears caches and runs `nx reset`)
