@@ -83,6 +83,8 @@ const Oxlintrc = Schema.Struct({
 
 const isPublishable = (manifest: PackageManifest): boolean => manifest.version !== undefined && manifest.private !== true;
 
+const isForeign = ({ os = [] }: PackageManifest): boolean => os.includes(`!${platform}`) || (!os.includes(platform) && os.some((system) => !system.startsWith('!')));
+
 const typedDependsOn = ({ targetGlob }: createPlugin<Options>): string[] => [...['codegen', 'typegen'].flatMap((verb) => [targetGlob(verb), `^${targetGlob(verb)}`]), `^${targetGlob('build')}`];
 
 const walk = (pending: readonly string[], next: (at: string) => readonly string[], seen: ReadonlySet<string>): ReadonlySet<string> => Array.match(Array.dedupe(pending.filter((at) => !seen.has(at))), { onEmpty: () => seen, onNonEmpty: (fresh) => walk(fresh.flatMap(next), next, new Set([...seen, ...fresh])) });
@@ -371,8 +373,9 @@ const plugin = createPlugin({
         const synced = paths.findManifest('@nx/js', base) === undefined ? {} : { syncGenerators: ['@nx/js:typescript-sync'] };
         return (file: string) => {
             const root = posix.dirname(file);
-            return Match.value({ registered: roots.has(root), name: posix.basename(file), root, manifested: manifestRoots.has(root) }).pipe(
+            return Match.value({ registered: roots.has(root), name: posix.basename(file), root, manifested: manifestRoots.has(root), foreign: manifestRoots.has(root) && isForeign(manifestOf(root)) }).pipe(
                 Match.when({ registered: false }, () => Effect.succeed(context.unregistered(root, [escapeGlob(file)]))),
+                Match.when({ name: TSCONFIG, foreign: true }, () => Effect.succeed({ sources: [escapeGlob(file), escapeGlob(posix.join(root, MANIFEST))] })),
                 Match.when(
                     { name: TSCONFIG },
                     Effect.fnUntraced(function* () {
@@ -494,7 +497,7 @@ const plugin = createPlugin({
                             ),
                             Effect.transposeOption,
                         );
-                        const foreign = manifestFiles.map((at) => manifestOf(posix.dirname(at))).flatMap(({ os = [], name }) => (name !== undefined && (os.includes(`!${platform}`) || (!os.includes(platform) && os.some((system) => !system.startsWith('!')))) ? [`!${name}`] : []));
+                        const foreign = manifestFiles.map((at) => manifestOf(posix.dirname(at))).flatMap((manifest) => (manifest.name !== undefined && isForeign(manifest) ? [`!${manifest.name}`] : []));
                         const rootProgram = yield* Option.fromUndefinedOr(programs[TSCONFIG]).pipe(Option.map(Effect.fromResult), Effect.transposeOption);
                         const noEmit = Option.filter(rootProgram, ({ commands, outputs }) => commands.length > 0 && outputs.length === 0);
                         const rootOxlint = Option.flatMap(linter, (forProject) => forProject('.'));
