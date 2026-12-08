@@ -408,9 +408,6 @@ catalogs:
     cf:
       specifier: 1.0.0-rc.7
       version: 1.0.0-rc.7
-    cli-spinners:
-      specifier: 3.4.0
-      version: 3.4.0
     clipper2-ts:
       specifier: 3.0.0
       version: 3.0.0
@@ -2140,9 +2137,6 @@ importers:
       '@rasm/search':
         specifier: workspace:*
         version: link:../../data/search
-      cli-spinners:
-        specifier: 'catalog:'
-        version: 3.4.0
     devDependencies:
       '@effect/ui-opentui':
         specifier: 'catalog:'
@@ -9269,10 +9263,6 @@ packages:
   cli-spinners@2.6.1:
     resolution: {integrity: sha512-x/5fWmGMnbKQAaNwN+UZlV79qBLM9JFnJuJ03gIi5whrob0xV0ofNVHy9DhwGdsMJQc2OKv0oGmLzvaqvAVv+g==}
     engines: {node: '>=6'}
-
-  cli-spinners@3.4.0:
-    resolution: {integrity: sha512-bXfOC4QcT1tKXGorxL3wbJm6XJPDqEnij2gQ2m7ESQuE+/z9YFIWnl/5RpTiKWbMq3EVKR4fRLJGn6DVfu0mpw==}
-    engines: {node: '>=18.20'}
 
   clipper2-ts@3.0.0:
     resolution: {integrity: sha512-fpWBZ+rP3Hv7B1IfqoNZ2XI1Nc3yxbpAsd+mp+mlo7MQoj1hN83YInLSgy7JxHmUZNtn+QGehvPP9HZEZ+doKA==}
@@ -16485,8 +16475,6 @@ snapshots:
       restore-cursor: 3.1.0
 
   cli-spinners@2.6.1: {}
-
-  cli-spinners@3.4.0: {}
 
   clipper2-ts@3.0.0(patch_hash=d67d6fe7d06e4bf91282e60ab2a1bd91910746b6117c5399d70e4cadb46f2036): {}
 

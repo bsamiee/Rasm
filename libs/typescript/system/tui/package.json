@@ -60,8 +60,7 @@
     "dependencies": {
         "@rasm/color": "workspace:*",
         "@rasm/format": "workspace:*",
-        "@rasm/search": "workspace:*",
-        "cli-spinners": "catalog:"
+        "@rasm/search": "workspace:*"
     },
     "devDependencies": {
         "@effect/ui-opentui": "catalog:",
