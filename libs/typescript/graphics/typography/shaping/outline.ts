@@ -1,45 +1,52 @@
-import { Region } from '@rasm/vector/painting/region';
 import { Path } from '@rasm/vector/path';
 import { Point } from '@rasm/vector/primitives/point';
-import { Array, Match, Result, Schema } from 'effect';
-import type { Font } from 'harfbuzzjs';
+import { Array, Function } from 'effect';
+import { DrawFuncs, type Font } from 'harfbuzzjs';
 import type { Face } from '#/font/face';
 import type { ShapedText } from '#/shaping/shaped-text';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-const OUTLINES = new WeakMap<Font, Map<number, Path>>();
+type Command = Parameters<typeof Path.fromCommands>[0] extends Iterable<infer C> ? C : never;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [SERVICES] ------------------------------------------------------------------------
 
-const Drawn = Schema.Union([
-    Schema.Struct({ type: Schema.Literal('M'), values: Schema.Tuple([Schema.Finite, Schema.Finite]) }),
-    Schema.Struct({ type: Schema.Literal('L'), values: Schema.Tuple([Schema.Finite, Schema.Finite]) }),
-    Schema.Struct({ type: Schema.Literal('Q'), values: Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite]) }),
-    Schema.Struct({ type: Schema.Literal('C'), values: Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite]) }),
-    Schema.Struct({ type: Schema.Literal('Z'), values: Schema.Tuple([]) }),
-]);
+class Pen extends DrawFuncs {
+    static readonly #record = (commands: unknown, command: Command) => {
+        if (Array.isArray(commands)) {
+            commands.push(command);
+        }
+    };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const command = Match.type<typeof Drawn.Type>().pipe(
-    Match.discriminatorsExhaustive('type')({
-        M: ({ values: [x, y] }) => Path.Command.Move({ to: Point.of(x, y) }),
-        L: ({ values: [x, y] }) => Path.Command.Line({ to: Point.of(x, y) }),
-        Q: ({ values: [cx, cy, x, y] }) => Path.Command.Quad({ control: Point.of(cx, cy), to: Point.of(x, y) }),
-        C: ({ values: [c1x, c1y, c2x, c2y, x, y] }) => Path.Command.Cubic({ control1: Point.of(c1x, c1y), control2: Point.of(c2x, c2y), to: Point.of(x, y) }),
-        Z: () => Path.Command.Close(),
-    }),
-);
+    constructor() {
+        super();
+        this.setMoveToFunc((x, y, commands) => Pen.#record(commands, Path.Command.Move({ to: Point.of(x, y) })));
+        this.setLineToFunc((x, y, commands) => Pen.#record(commands, Path.Command.Line({ to: Point.of(x, y) })));
+        this.setQuadraticToFunc((cx, cy, x, y, commands) => Pen.#record(commands, Path.Command.Quad({ control: Point.of(cx, cy), to: Point.of(x, y) })));
+        this.setCubicToFunc((c1x, c1y, c2x, c2y, x, y, commands) => Pen.#record(commands, Path.Command.Cubic({ control1: Point.of(c1x, c1y), control2: Point.of(c2x, c2y), to: Point.of(x, y) })));
+        this.setClosePathFunc((commands) => Pen.#record(commands, Path.Command.Close()));
+    }
+}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+const PEN = new Pen();
+const OUTLINES = Function.memoize((font: Font) => {
+    const units = font.face.upem * 2 ** Math.ceil(-Math.log2(Path.Tolerance.binary32(font.face.upem)));
+    const scaled = font.subFont();
+    scaled.setScale(units, units);
+    const glyphs = new Map<number, Path>();
+    return (glyph: number) =>
+        glyphs.getOrInsertComputed(glyph, () => {
+            const commands: Command[] = [];
+            scaled.drawGlyph(glyph, PEN, commands);
+            return Path.fromCommands(commands).map(({ x, y }) => Point.of(x / units, y / units));
+        });
+});
 const Outline = {
-    glyph: ({ font, unitsPerEm }: Pick<Face, 'font' | 'unitsPerEm'>, glyph: number): Path =>
-        OUTLINES.getOrInsertComputed(font, () => new Map()).getOrInsertComputed(glyph, () => Path.fromCommands(Array.filterMap(font.glyphToJson(glyph), (drawn) => Result.map(Schema.decodeUnknownResult(Drawn)(drawn), command))).map((point) => Point.scale(point, 1 / unitsPerEm))),
-    text: (shaped: ShapedText, face: Pick<Face, 'font' | 'unitsPerEm'>): Path =>
+    glyph: ({ font }: Pick<Face, 'font'>, glyph: number): Path => OUTLINES(font)(glyph),
+    text: (shaped: ShapedText, face: Pick<Face, 'font'>): Path =>
         Path.concat(...Array.mapAccum(shaped.glyphs, Point.zero, (pen, placed) => [Point.add(pen, Point.of(placed.xAdvance, placed.yAdvance)), Outline.glyph(face, placed.glyph).map(({ x, y }) => Point.of(pen.x + placed.xOffset + x * shaped.size * placed.scale, pen.y + placed.yOffset + y * shaped.size))])[1]),
-    region: (shaped: ShapedText, face: Pick<Face, 'font' | 'unitsPerEm'>): Region => Region.of(Outline.text(shaped, face), 'nonzero').resolved(),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
