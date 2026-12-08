@@ -87,7 +87,7 @@ Rasm styles `effect/ui/kit` exclusively with native CSS cascade layers, `@scope`
 |  [10]   | `./overlay/tooltip`                | `Tooltip` over a button emitting `Pressed`, with `trigger` and `body` slots                          |
 |  [11]   | `./styles/overlay.css`             | `@layer components` scrim, viewport, popup, actions, close, and tooltip on part slots                |
 |  [12]   | `./collection/action-menu`         | `ActionMenu.of(item)` menu button over `Menu` emitting `Picked` with the item itself                 |
-|  [13]   | `./collection/reorderable`         | `Reorderable.of` headless `SortableList` with selection, block moves, move parts, and status         |
+|  [13]   | `./collection/reorderable`         | `Reorderable.of` headless `SortableList` with selection, block moves, move parts, status, grid keys  |
 |  [14]   | `./collection/listbox`             | `Listbox.of(item)` APG listbox over `ListNavigation` and `Typeahead` emitting `Activated`            |
 |  [15]   | `./styles/collection.css`          | `@layer components` menu, listbox, option, and sortable rules on kit part attributes                 |
 |  [16]   | `./form/field`                     | `Field` labelled text control with errors, `Field.Focus` focusing the field at an issue path         |
@@ -106,7 +106,7 @@ Rasm styles `effect/ui/kit` exclusively with native CSS cascade layers, `@scope`
 |  [29]   | `./display/skeleton`               | `Skeleton` headless `root` part hiding a placeholder element while `loading`                         |
 |  [30]   | `./styles/display.css`             | `@layer components` icon, badge, avatar, progress, and skeleton rules on part attributes             |
 |  [31]   | `./interaction/viewport`           | `Viewport` headless zoom about the pinch point, pan bounded by frame and content, key rows           |
-|  [32]   | `./interaction/spatial-navigation` | `SpatialNavigation` headless APG grid keys over the css-nav-1 distance of item rects                 |
+|  [32]   | `./interaction/spatial-navigation` | `SpatialNavigation` headless APG layout grid: css-nav-1 moves, cells entered with Enter or F2        |
 |  [33]   | `./interaction/carousel`           | `Carousel` headless scroll-snap slides with a `scrollend` status and `Messages` labels               |
 |  [34]   | `./styles/interaction.css`         | `@layer components` viewport frame, carousel viewport and slide rules on part attributes             |
 

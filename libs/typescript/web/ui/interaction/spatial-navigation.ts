@@ -1,4 +1,4 @@
-import { Array, Effect, Option, Order, Result, Schema, Struct } from 'effect';
+import { Array, Effect, Match, Option, Order, Predicate, Result, Schema, Struct } from 'effect';
 import { Command, Component, Renderer, UiSchema } from 'effect/ui';
 import { Html, HtmlKeyboard } from 'effect/ui/html';
 
@@ -15,7 +15,14 @@ const axes = {
     y: { start: 'top', end: 'bottom', across: 'x', weight: 2 },
 } as const;
 
-const item = 'data-spatial-navigation-item';
+const marks = { grid: 'data-spatial-navigation-grid', item: 'data-spatial-navigation-item', widget: 'data-spatial-navigation-widget' } as const;
+
+const modes = {
+    item: { holder: 'item', moves: true, crossings: [] },
+    cell: { holder: 'item', moves: true, crossings: ['enter'] },
+    widget: { holder: 'widget', moves: true, crossings: [] },
+    entered: { holder: 'widget', moves: false, crossings: ['exit'] },
+} as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -51,19 +58,35 @@ const moves = {
     gridEnd: { key: 'End', ctrl: true, run: (rects: readonly Edges[]) => Option.some(rects.length - 1) },
 } as const;
 
+const crossings = {
+    enter: { keys: ['Enter', 'F2'], target: (_item: HTMLElement, widgets: readonly HTMLElement[]) => Array.head(widgets) },
+    exit: { keys: ['Escape'], target: (item: HTMLElement) => Option.some(item) },
+} as const;
+
+const marked = (node: Element, mark: string) => Array.filter(Array.fromIterable(node.querySelectorAll<HTMLElement>(`[${mark}]`)), (element) => element.checkVisibility() && !element.matches(':disabled'));
+
+const landing = (item: HTMLElement) => {
+    const widgets = marked(item, marks.widget);
+    return Predicate.isTupleOf(widgets, 1) ? widgets[0] : item;
+};
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Move = Schema.Literals(Struct.keys(moves));
 
+const Focus = Schema.Literals(Struct.keys(modes));
+
 const Pressed = { move: Move, at: Schema.Int };
 
-const Message = UiSchema.TaggedEnum({ Pressed, Focused: { index: Schema.Int } });
+const Crossed = { crossing: Schema.Literals(Struct.keys(crossings)), at: Schema.Int };
+
+const Focused = { index: Schema.Int };
+
+const Message = UiSchema.TaggedEnum({ Pressed, Crossed, Focused, Settled: { index: Schema.Int, focus: Focus }, Placed: { index: Schema.Int } });
 
 const Events = UiSchema.TaggedEnum({ Moved: { index: Schema.Int } });
 
 // --- [SERVICES] ------------------------------------------------------------------------
-
-const Grid = Html.ref('SpatialNavigationGrid', 'div');
 
 const Item = Html.ref('SpatialNavigationItem', 'div');
 
@@ -75,59 +98,111 @@ const move = (rects: readonly Edges[], at: number, key: Move): Option.Option<num
         Option.filter((index) => index !== at),
     );
 
+const lookup = (at: number) => Renderer.Refs.use((refs) => refs.lookup(Item.at(at)));
+
+const reach = (element: HTMLElement) =>
+    Html.Host.useSync((host) => {
+        host.focus(element, { preventScroll: true });
+        host.scrollIntoView(element, { block: 'nearest', inline: 'nearest' });
+    });
+
 const Step = Command.make('SpatialNavigationStep', { args: Pressed }, ({ move: key, at }) =>
     Effect.gen(function* () {
-        const [grid, origin] = yield* Renderer.Refs.use((refs) => Effect.all([refs.lookup(Grid), refs.lookup(Item.at(at))]));
+        const origin = yield* lookup(at);
         const target = yield* Html.Host.useSync((host) =>
-            Option.all({ grid, origin }).pipe(
-                Option.flatMap(({ grid: node, origin: from }) => {
-                    const items = Array.filter(Array.fromIterable(node.querySelectorAll<HTMLElement>(`[${item}]`)), (element) => element.checkVisibility());
-                    return Array.findFirstIndex(items, (element) => element === from).pipe(
-                        Option.flatMap((position) =>
-                            move(
-                                Array.map(items, (element) => host.measure(element)),
-                                position,
-                                key,
+            origin.pipe(
+                Option.flatMap((from) =>
+                    Option.flatMap(Option.fromNullishOr(from.closest(`[${marks.grid}]`)), (grid) => {
+                        const items = marked(grid, marks.item);
+                        return Array.findFirstIndex(items, (element) => element === from).pipe(
+                            Option.flatMap((position) =>
+                                move(
+                                    Array.map(items, (element) => host.measure(element)),
+                                    position,
+                                    key,
+                                ),
                             ),
-                        ),
-                        Option.flatMap((index) => Array.get(items, index)),
-                    );
-                }),
+                            Option.flatMap((index) => Array.get(items, index)),
+                        );
+                    }),
+                ),
             ),
         );
-        yield* Html.Host.useSync((host) =>
-            Option.match(target, {
-                onNone: () => undefined,
-                onSome: (element) => {
-                    host.focus(element, { preventScroll: true });
-                    host.scrollIntoView(element, { block: 'nearest', inline: 'nearest' });
-                },
-            }),
-        );
+        yield* Effect.transposeOption(target.pipe(Option.map((element) => reach(landing(element)))));
         return Component.noop;
     }),
+);
+
+const Cross = Command.make('SpatialNavigationCross', { args: Crossed }, ({ crossing, at }) =>
+    lookup(at).pipe(
+        Effect.flatMap((item) =>
+            Effect.transposeOption(
+                item.pipe(
+                    Option.flatMap((node) => crossings[crossing].target(node, marked(node, marks.widget))),
+                    Option.map(reach),
+                ),
+            ),
+        ),
+        Effect.as(Component.noop),
+    ),
+);
+
+const Settle = Command.make('SpatialNavigationSettle', { args: Focused }, ({ index }) =>
+    Effect.flatMap(
+        lookup(index),
+        Option.match({
+            onNone: () => Effect.succeed(Component.noop),
+            onSome: (item) => {
+                const widgets = marked(item, marks.widget);
+                const settled = (focus: typeof Focus.Type) => Effect.succeed(Message.Settled({ index, focus }));
+                return Match.value({ item: item.matches(':focus'), widget: Array.some(widgets, (element) => element.matches(':focus')), count: widgets.length }).pipe(
+                    Match.when({ item: true, count: 1 }, () => reach(landing(item)).pipe(Effect.as(Component.noop))),
+                    Match.when({ item: true, count: 0 }, () => settled('item')),
+                    Match.when({ item: true }, () => settled('cell')),
+                    Match.when({ widget: true, count: 1 }, () => settled('widget')),
+                    Match.when({ widget: true }, () => settled('entered')),
+                    Match.orElse(() => Effect.succeed(Component.noop)),
+                );
+            },
+        }),
+    ),
 );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const SpatialNavigation = Object.assign(
-    Html.component({ name: 'SpatialNavigation', props: Schema.Struct({ focused: Schema.Int }), model: Schema.Struct({ focused: Schema.Int }), message: Message, events: Events }).make({
-        init: ($) => ({ focused: $.props.focused }),
-        onPropsChange: (props, previous) => (props.focused === previous.focused ? undefined : Message.Focused({ index: props.focused })),
+    Html.component({ name: 'SpatialNavigation', props: Schema.Struct({ focused: Schema.Int }), model: Schema.Struct({ focused: Schema.Int, focus: Focus }), message: Message, events: Events }).make({
+        init: ($) => ({ focused: $.props.focused, focus: 'item' as const }),
+        onPropsChange: (props, previous) => (props.focused === previous.focused ? undefined : Message.Placed({ index: props.focused })),
         update: {
-            Pressed: ($, { move: key, at }) => $.run(Step.make({ move: key, at })),
-            Focused: ($, { index }) => (index === $.model.focused ? $.model : $.set({ focused: index }).emit(Events.Moved({ index }))),
+            Pressed: ($, args) => $.run(Step.make(args)),
+            Crossed: ($, args) => $.run(Cross.make(args)),
+            Focused: ($, args) => $.run(Settle.make(args)),
+            Settled: ($, { index, focus }) => $.set({ focused: index, focus }).emit(...(index === $.model.focused ? [] : [Events.Moved({ index })])),
+            Placed: ($, { index }) => $.evolve({ focused: index }),
         },
-        parts: (p, model) => ({
-            grid: p.part('div', (b) => b.ref(Grid)),
-            item: p.part('div', (b, index: number) =>
-                b
-                    .ref(Item.at(index))
-                    .attrs({ [item]: '', tabindex: index === model.focused ? '0' : '-1' })
-                    .on('focus', Message.Focused({ index }))
-                    .on('keydown', HtmlKeyboard.shortcuts(Array.map(Struct.keys(moves), (key) => ({ key: moves[key].key, ctrl: moves[key].ctrl, repeat: true, message: Message.Pressed({ move: key, at: index }) }))), { preventDefault: true }),
-            ),
-        }),
+        parts: (p, model) => {
+            const holds = (index: number, holder: (typeof modes)[keyof typeof modes]['holder']) => (index === model.focused && modes[model.focus].holder === holder ? '0' : '-1');
+            return {
+                grid: p.part((b) => b.attr(marks.grid, '')),
+                item: p.part('div', (b, index: number) => {
+                    const { moves: moving, crossings: crossed } = modes[index === model.focused ? model.focus : 'item'];
+                    return b
+                        .ref(Item.at(index))
+                        .attrs({ [marks.item]: '', tabindex: holds(index, 'item') })
+                        .on('focus', Message.Focused({ index }))
+                        .on(
+                            'keydown',
+                            HtmlKeyboard.shortcuts([
+                                ...(moving ? Array.map(Struct.keys(moves), (key) => ({ key: moves[key].key, ctrl: moves[key].ctrl, repeat: true, message: Message.Pressed({ move: key, at: index }) })) : []),
+                                ...Array.flatMap(crossed, (crossing: keyof typeof crossings) => Array.map(crossings[crossing].keys, (key) => ({ key, message: Message.Crossed({ crossing, at: index }) }))),
+                            ]),
+                            { preventDefault: true },
+                        );
+                }),
+                widget: p.part((b, index: number) => b.attrs({ [marks.widget]: '', tabindex: holds(index, 'widget') }).on('focus', Message.Focused({ index }))),
+            };
+        },
     }),
     { Move, move },
 );

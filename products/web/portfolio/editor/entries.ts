@@ -54,7 +54,7 @@ const List = <Msg>(
                 list.list(h.div.class('editor-sequence')).children(
                     entries.map((item) =>
                         list.row({ element: h.div.class('sequence-row'), item }).children(
-                            list.cell(h.div.class('sequence-cell')).children(
+                            list.cell(h.div.class('sequence-cell'), item, 0).children(
                                 list.select(h.button.class('editor-checkbox', 'sequence-checkbox'), item).children(h.span.class('checkbox-box').children(Icon(h, { key: `entry-select-${item.id}`, props: { icon: Check } }))),
                                 list.handle({ element: h.button.class('sequence-handle'), item }).children(Icon(h, { key: `entry-handle-${item.id}`, props: { icon: GripVertical } })),
                                 h.div.class('entry-row').children(

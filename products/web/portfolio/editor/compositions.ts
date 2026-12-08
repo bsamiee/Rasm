@@ -84,7 +84,7 @@ const Compositions = <Msg>(
                         list.list(h.div.class('editor-sequence')).children(
                             entry.compositions.map((candidate) =>
                                 list.row({ element: h.div.class('sequence-row'), item: candidate }).children(
-                                    list.cell(h.div.class('sequence-cell')).children(
+                                    list.cell(h.div.class('sequence-cell'), candidate, 0).children(
                                         list.select(h.button.class('editor-checkbox', 'sequence-checkbox'), candidate).children(h.span.class('checkbox-box').children(Icon(h, { key: `composition-select-${candidate.id}`, props: { icon: Check } }))),
                                         list.handle({ element: h.button.class('sequence-handle'), item: candidate }).children(Icon(h, { key: `composition-handle-${candidate.id}`, props: { icon: GripVertical } })),
                                         Button(h, { onPress: onSelect(candidate.id) })
