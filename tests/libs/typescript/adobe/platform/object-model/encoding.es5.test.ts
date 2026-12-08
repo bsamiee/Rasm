@@ -1,6 +1,6 @@
 import { assert, describe, it } from '@effect/vitest';
 import { encode } from '@rasm/object-model/encoding';
-import { Arbitrary, Schema } from 'effect';
+import { Arbitrary, Formatter, Schema } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -13,12 +13,12 @@ describe(encode, () => {
     it.prop('writes every finite number, string, list, and record as the JSON value JSON.stringify writes for it', { tree: Plain }, ({ tree }) => {
         const encoded = encode(tree);
         assert.isTrue(Schema.is(Schema.Json)(encoded));
-        assert.strictEqual(Schema.encodeSync(Json)(encoded), Schema.encodeSync(Json)(tree));
+        assert.strictEqual(Formatter.formatJson(encoded), Formatter.formatJson(tree));
     });
 
     it('writes an own __proto__ key as a key of the record', () => {
         const text = '{"__proto__":{"tint":40},"name":"Swatch"}';
-        assert.strictEqual(Schema.encodeSync(Json)(encode(Schema.decodeSync(Json)(text))), text);
+        assert.strictEqual(Formatter.formatJson(encode(Schema.decodeSync(Json)(text))), text);
     });
 
     it('writes a record holding a constructor key as that record', () => {

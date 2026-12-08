@@ -3,7 +3,7 @@ import { Completion } from '@rasm/extendscript/completion';
 import { ExtendScriptHost } from '@rasm/extendscript/host';
 import { HostError } from '@rasm/object-model/errors';
 import { Unmatched } from '@rasm/search/errors';
-import { Arbitrary, Cause, Effect, flow, Option, Schema, Struct } from 'effect';
+import { Arbitrary, Cause, Effect, flow, Formatter, Option, Schema, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -34,7 +34,7 @@ describe(ExtendScriptHost.reply, () => {
     it.prop('answers every JSON value as printable ASCII that JSON.parse reads back as JSON.stringify writes it', { value: Schema.Json.pipe(Arbitrary.schema, Arbitrary.map(structuredClone)) }, ({ value }) => {
         const text = ExtendScriptHost.reply(() => value);
         assert.match(text, /^[ -~]*$/u);
-        assert.deepStrictEqual(Schema.decodeSync(Json)(text), Schema.decodeSync(Json)(Schema.encodeSync(Json)({ _tag: 'Value', value })));
+        assert.deepStrictEqual(Schema.decodeSync(Json)(text), Schema.decodeSync(Json)(Formatter.formatJson({ _tag: 'Value', value })));
     });
 
     it('answers a record holding a constructor key as that record', () => {
@@ -48,7 +48,7 @@ describe(ExtendScriptHost.reply, () => {
         const value = [Number.NaN, Number.POSITIVE_INFINITY, undefined, { at: Number.NEGATIVE_INFINITY }];
         assert.strictEqual(
             ExtendScriptHost.reply(() => value),
-            Schema.encodeSync(Json)({ _tag: 'Value', value }),
+            Formatter.formatJson({ _tag: 'Value', value }),
         );
     });
 
