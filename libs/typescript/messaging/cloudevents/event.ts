@@ -1,8 +1,8 @@
-import { MIMEType } from 'node:util';
 import { ATTR_CLOUDEVENTS_EVENT_ID, ATTR_CLOUDEVENTS_EVENT_SOURCE, ATTR_CLOUDEVENTS_EVENT_SPEC_VERSION, ATTR_CLOUDEVENTS_EVENT_SUBJECT, ATTR_CLOUDEVENTS_EVENT_TYPE } from '@opentelemetry/semantic-conventions/incubating';
 import { Context, DateTime, Effect, Function, Match, Number, Option, Predicate, Record, References, Result, Schema, SchemaIssue, SchemaTransformation, Struct, Tracer } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { Headers, HttpTraceContext } from 'effect/http';
+import { MIMEType } from 'whatwg-mimetype';
 import { CloudEventError } from '#/errors';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -20,7 +20,7 @@ const decoder = new TextDecoder('utf-8', { fatal: true });
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const parseMediaType = Option.liftThrowable((contentType: string) => new MIMEType(contentType));
+const parseMediaType = (contentType: string) => Option.fromNullishOr(MIMEType.parse(contentType));
 
 const JsonText = Schema.fromJsonString(Schema.Unknown);
 const Text = Schema.String.check(Schema.isPattern(/^[^\p{Cc}\p{Cs}\p{Noncharacter_Code_Point}]*$/u, { expected: 'a CloudEvents String without control characters, surrogates, or noncharacters' }));

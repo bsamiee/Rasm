@@ -47,10 +47,11 @@
     },
     "dependencies": {
         "@opentelemetry/semantic-conventions": "catalog:",
-        "@rasm/http": "workspace:*"
+        "@rasm/http": "workspace:*",
+        "whatwg-mimetype": "catalog:"
     },
     "devDependencies": {
-        "@types/node": "catalog:",
+        "@types/whatwg-mimetype": "catalog:",
         "avsc": "catalog:",
         "effect": "catalog:"
     },
