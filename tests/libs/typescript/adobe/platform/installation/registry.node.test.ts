@@ -4,7 +4,7 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
 import { ProductRegistry } from '@rasm/adobe-installation/registry';
 import { Installation } from '@rasm/macos-automation/application/installation';
-import { Effect, FileSystem, Option, Path } from 'effect';
+import { Effect, FileSystem, Option, Path, Schema } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -31,6 +31,10 @@ const OFFERED = [
     ['/Applications/Adobe Acrobat DC/Acrobat Uninstaller.app', 'Acrobat Uninstaller', 'Acrobat Uninstaller', 'com.adobe.Acrobat.Uninstaller', undefined, undefined],
 ] as const;
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+const Json = Schema.fromJsonString(Schema.Unknown);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const offered = OFFERED.map(([bundle, executable, name, identifier, version, schemes]) =>
@@ -46,30 +50,6 @@ const offered = OFFERED.map(([bundle, executable, name, identifier, version, sch
         appIntents: Option.some([]),
     }),
 );
-const listed = Effect.fnUntraced(
-    function* (registered: boolean) {
-        const [files, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-        const file = path.join(yield* files.makeTempDirectoryScoped(), 'hdpim.db');
-        yield* Effect.when(
-            Effect.sync(() => {
-                const database = new DatabaseSync(file);
-                database.exec('CREATE TABLE product_installation_info (SAPCode, ProductVersion, ProcessorFamily, Status, PRIMARY KEY (SAPCode, ProductVersion, ProcessorFamily)); CREATE TABLE product_installation_meta_info (SAPCode, ProductVersion, ProcessorFamily, Key, Value)');
-                const product = database.prepare("INSERT OR IGNORE INTO product_installation_info VALUES (?, ?, '64Bit', 1)");
-                const meta = database.prepare("INSERT INTO product_installation_meta_info VALUES (?, ?, '64Bit', ?, ?)");
-                REGISTRY.forEach(([code, version, key, value]) => {
-                    product.run(code, version);
-                    meta.run(code, version, key, value);
-                });
-                database.close();
-            }),
-            Effect.succeed(registered),
-        );
-        return yield* Effect.provideService(ProductRegistry.fromInstallations(offered), ProductRegistry, file);
-    },
-    Effect.scoped,
-    Effect.provide(layer),
-);
-const facts = (products: Effect.Success<ReturnType<typeof listed>>) => products.map(({ url, product, channel, version, build, urlSchemes }) => [url.pathname, product, Option.getOrUndefined(channel), Option.getOrUndefined(version), Option.getOrUndefined(build), Option.getOrUndefined(urlSchemes)]);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -97,5 +77,27 @@ describe('ProductRegistry.fromInstallations', () => {
                 ['/Applications/Adobe%20Photoshop%20(Beta)/Adobe%20Photoshop%20(Beta).app/', 'com.adobe.Photoshop', undefined, '28.2.0', undefined, ['adbps', 'adobe+phxs', 'adbps+beta']],
             ],
         },
-    ])('joins each versioned installation to $registry with the URL schemes its bundle declares, newest form of a product first', ({ registered, expected }) => Effect.map(listed(registered), (products) => assert.deepStrictEqual(facts(products), expected)));
+    ])(
+        'joins each versioned installation to $registry with the URL schemes its bundle declares, newest form of a product first',
+        Effect.fnUntraced(function* ({ registered, expected }) {
+            const [files, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+            const file = path.join(yield* files.makeTempDirectoryScoped(), 'hdpim.db');
+            const rows = yield* Schema.encodeEffect(Json)(REGISTRY);
+            yield* Effect.when(
+                Effect.sync(() => {
+                    const database = new DatabaseSync(file);
+                    database.exec('CREATE TABLE product_installation_info (SAPCode, ProductVersion, ProcessorFamily, Status, PRIMARY KEY (SAPCode, ProductVersion, ProcessorFamily)); CREATE TABLE product_installation_meta_info (SAPCode, ProductVersion, ProcessorFamily, Key, Value)');
+                    database.prepare("INSERT OR IGNORE INTO product_installation_info SELECT value ->> 0, value ->> 1, '64Bit', 1 FROM json_each(?)").run(rows);
+                    database.prepare("INSERT INTO product_installation_meta_info SELECT value ->> 0, value ->> 1, '64Bit', value ->> 2, value ->> 3 FROM json_each(?)").run(rows);
+                    database.close();
+                }),
+                Effect.succeed(registered),
+            );
+            const products = yield* Effect.provideService(ProductRegistry.fromInstallations(offered), ProductRegistry, file);
+            assert.deepStrictEqual(
+                products.map(({ url, product, channel, version, build, urlSchemes }) => [url.pathname, product, Option.getOrUndefined(channel), Option.getOrUndefined(version), Option.getOrUndefined(build), Option.getOrUndefined(urlSchemes)]),
+                expected,
+            );
+        }, Effect.provide(layer)),
+    );
 });
