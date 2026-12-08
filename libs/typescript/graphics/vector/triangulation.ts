@@ -67,7 +67,7 @@ const rotate = <A>(cycle: readonly A[], by: number): readonly A[] => [...Array.d
 
 const sides = <A>(cycle: readonly A[]): readonly (readonly [A, A])[] => Array.zip(cycle, rotate(cycle, 1));
 
-const faces = (indices: readonly number[]): readonly Face[] => globalThis.Array.from({ length: indices.length / 3 }, (_, face) => indices.slice(3 * face, 3 * face + 3)).filter(Predicate.isTupleOf(3));
+const faces = (indices: readonly number[]): readonly Face[] => Array.chunksOf(indices, 3).filter(Predicate.isTupleOf(3));
 
 const turns = ([a, b, c]: Face): readonly [Face, Face, Face] => [
     [a, b, c],
@@ -181,10 +181,7 @@ const ruppert = (mesh: Mesh, quality: Quality): Mesh => {
             const [ab, ac, area] = [Point.subtract(b, a), Point.subtract(c, a), twice(a, b, c)];
             const center = Point.add(a, Point.of((ac.y * Point.dot(ab, ab) - ab.y * Point.dot(ac, ac)) / (2 * area), (ab.x * Point.dot(ac, ac) - ac.x * Point.dot(ab, ab)) / (2 * area)));
             const corner = Array.min(
-                Array.map(turns(face), ([at, toward, away]) => {
-                    const [u, w] = [Point.subtract(point(toward), point(at)), Point.subtract(point(away), point(at))];
-                    return { angle: Math.atan2(Math.abs(Point.cross(u, w)), Point.dot(u, w)), exempt: constrained.has(key(at, toward)) && constrained.has(key(at, away)) };
-                }),
+                Array.map(turns(face), ([at, toward, away]) => ({ angle: Point.angle(Point.subtract(point(toward), point(at)), Point.subtract(point(away), point(at))), exempt: constrained.has(key(at, toward)) && constrained.has(key(at, away)) })),
                 BY_ANGLE,
             );
             return Math.abs(area) / 2 > (quality.maxArea ?? Infinity) || (corner.angle < quality.minAngle && !corner.exempt) ? [{ center, radius: Point.distance(a, center), angle: corner.angle, index }] : [];

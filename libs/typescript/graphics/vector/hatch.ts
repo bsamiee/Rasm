@@ -123,7 +123,7 @@ class Hatch extends Schema.Class<Hatch, { readonly brand: unique symbol }>('Hatc
                 Path.concat(
                     ...this.families.map(({ angle, origin, offset, dashes }) => {
                         const along = Point.polar(angle, 1);
-                        const across = Point.polar(angle + Math.PI / 2, 1);
+                        const across = Point.perpendicular(along);
                         const reach = (axis: Point) => {
                             const middle = Point.dot(Point.subtract(box.center, origin), axis);
                             const half = (Math.abs(axis.x) * box.width + Math.abs(axis.y) * box.height) / 2;

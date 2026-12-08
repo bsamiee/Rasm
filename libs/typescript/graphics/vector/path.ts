@@ -308,8 +308,7 @@ const largest = <A>(items: readonly A[], measure: (item: A) => number): number =
     ).index;
 
 const turning = ([before, vertex, after]: readonly [{ readonly point: Point }, { readonly point: Point }, { readonly point: Point }], half: number) => {
-    const [incoming, outgoing] = [Point.subtract(vertex.point, before.point), Point.subtract(after.point, vertex.point)];
-    const angle = Math.atan2(Math.abs(Point.cross(incoming, outgoing)), Point.dot(incoming, outgoing));
+    const angle = Point.angle(Point.subtract(vertex.point, before.point), Point.subtract(after.point, vertex.point));
     return { angle, corner: angle > 4 * half * (1 / Point.distance(before.point, vertex.point) + 1 / Point.distance(vertex.point, after.point)) };
 };
 

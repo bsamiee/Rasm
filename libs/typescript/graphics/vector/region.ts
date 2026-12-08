@@ -90,8 +90,8 @@ class Region extends Schema.Class<Region, { readonly brand: unique symbol }>('Re
                 const ixy = Math.sign(total) * getProdMomentOfInertia(centered);
                 const mean = (ixx + iyy) / 2;
                 const radius = Math.hypot((ixx - iyy) / 2, ixy);
-                const angle = Math.atan2(2 * ixy, iyy - ixx) / 2;
-                return { area: Math.abs(total), centroid: Point.fromTuple(centroid), ixx, iyy, ixy, principalAxes: { eigenValues: Tuple.make(mean - radius, mean + radius), eigenVectors: Tuple.make(Point.polar(angle, 1), Point.polar(angle + Math.PI / 2, 1)) } };
+                const axis = Point.polar(Math.atan2(2 * ixy, iyy - ixx) / 2, 1);
+                return { area: Math.abs(total), centroid: Point.fromTuple(centroid), ixx, iyy, ixy, principalAxes: { eigenValues: Tuple.make(mean - radius, mean + radius), eigenVectors: Tuple.make(axis, Point.perpendicular(axis)) } };
             }),
         );
     }
