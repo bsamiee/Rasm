@@ -8,7 +8,7 @@ Use `docs/Infrastructure.md` for service account `chrome-web-store` and its acce
 
 Extensions sit in `products/apps/chrome/<name>/`, each file stating one part of the extension or its store item:
 - `manifest.json` — Manifest V3, with name and description read from `_locales/<locale>/messages.json`
-- `vite.config.ts` — `chrome(import.meta.dirname)` of `@rasm/vite/chrome-extension`, which builds the unpacked extension and its icons
+- `vite.config.ts` — `checks()` and `chromeExtension()` of `@rasm/vite`, which build the unpacked extension and its icons from the manifest
 - `icons/mark.svg` — master of every icon, painted in `config.brand` of `package.json`
 - `store.json` — listing and privacy answers of the store item, and its ID once the item exists
 - `PRIVACY.md` — privacy policy the store item links, served by GitHub

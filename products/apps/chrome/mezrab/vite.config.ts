@@ -1,6 +1,7 @@
-import { chrome } from '@rasm/vite/chrome-extension';
+import { checks } from '@rasm/vite/checks';
+import { chromeExtension } from '@rasm/vite/chrome-extension';
 import { defineConfig } from 'vite';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-export default defineConfig(chrome(import.meta.dirname));
+export default defineConfig({ plugins: [checks(), chromeExtension()] });
