@@ -12,8 +12,34 @@ index 218112d..d5d4009 100644
  
  HARFBUZZ_SUBSET_SRCS = harfbuzz/src/harfbuzz-subset.cc
  HARFBUZZ_SUBSET_DEPS = config-override-subset.h harfbuzz-subset.symbols
+diff --git a/harfbuzz-subset.symbols b/harfbuzz-subset.symbols
+index 9d140c4..404c795 100644
+--- a/harfbuzz-subset.symbols
++++ b/harfbuzz-subset.symbols
+@@ -13,6 +13,9 @@ _hb_set_del
+ _hb_set_destroy
+ _hb_set_invert
+ _hb_set_union
++_hb_set_get_population
++_hb_set_next_many
++_hb_map_next
+ _hb_subset_input_create_or_fail
+ _hb_subset_input_destroy
+ _hb_subset_input_get_flags
+@@ -30,5 +33,11 @@ _hb_subset_input_unicode_set
+ _hb_subset_input_keep_everything
+ _hb_subset_or_fail
+ _hb_subset_preprocess
++_hb_subset_plan_create_or_fail
++_hb_subset_plan_execute_or_fail
++_hb_subset_plan_destroy
++_hb_subset_plan_old_to_new_glyph_mapping
++_hb_subset_plan_new_to_old_glyph_mapping
++_hb_subset_plan_unicode_to_old_glyph_mapping
+ _malloc
+ _free
 diff --git a/harfbuzz.symbols b/harfbuzz.symbols
-index 00fdc5c..62fcad3 100644
+index 00fdc5c..be64212 100644
 --- a/harfbuzz.symbols
 +++ b/harfbuzz.symbols
 @@ -25,8 +25,11 @@ _hb_buffer_set_message_func
@@ -38,7 +64,7 @@ index 00fdc5c..62fcad3 100644
  _hb_font_get_h_extents
  _hb_font_get_v_extents
  _hb_font_get_glyph_extents
-@@ -107,21 +113,40 @@ _hb_ot_color_has_paint
+@@ -107,21 +113,41 @@ _hb_ot_color_has_paint
  _hb_ot_color_glyph_has_paint
  _hb_ot_color_has_png
  _hb_ot_color_glyph_reference_png
@@ -56,6 +82,7 @@ index 00fdc5c..62fcad3 100644
  _hb_ot_layout_lookup_get_optical_bound
  _hb_ot_layout_get_glyph_class
  _hb_ot_layout_get_ligature_carets
++_hb_ot_layout_get_baseline2
 +_hb_ot_layout_get_baseline_with_fallback2
 +_hb_ot_layout_get_extender_glyphs
  _hb_ot_layout_feature_get_name_ids
@@ -79,7 +106,7 @@ index 00fdc5c..62fcad3 100644
  _hb_ot_name_list_names
  _hb_ot_name_get_utf16
  _hb_ot_tag_to_language
-@@ -129,6 +154,16 @@ _hb_ot_tag_to_script
+@@ -129,6 +155,16 @@ _hb_ot_tag_to_script
  _hb_ot_tags_from_script_and_language
  _hb_ot_tags_to_script_and_language
  _hb_ot_var_get_axis_infos
@@ -174,10 +201,10 @@ index c682a2f6..92c61ba5 100644
   * morx/mort
 diff --git a/src/constants.ts b/src/constants.ts
 new file mode 100644
-index 0000000..4f3eb71
+index 0000000..1813315
 --- /dev/null
 +++ b/src/constants.ts
-@@ -0,0 +1,24 @@
+@@ -0,0 +1,25 @@
 +export {
 +  ColorPaletteFlags,
 +  PaintExtend,
@@ -202,6 +229,7 @@ index 0000000..4f3eb71
 +  BufferSerializeFormat,
 +} from "./buffer";
 +export { TracePhase } from "./shape";
++export { SubsetFlag, SubsetSets } from "./subset";
 diff --git a/src/face.ts b/src/face.ts
 index 203aa35..ca6f6c3 100644
 --- a/src/face.ts
@@ -585,7 +613,7 @@ index 203aa35..ca6f6c3 100644
 +  }
  }
 diff --git a/src/font.ts b/src/font.ts
-index e9c0f79..da604b9 100644
+index e9c0f79..e938866 100644
 --- a/src/font.ts
 +++ b/src/font.ts
 @@ -9,9 +9,21 @@ import {
@@ -794,7 +822,7 @@ index e9c0f79..da604b9 100644
    /**
     * Fetches the optical bound of a glyph positioned at the margin of text.
     * The direction identifies which edge of the glyph to query.
-@@ -747,4 +903,190 @@ export class Font {
+@@ -747,4 +903,220 @@ export class Font {
    getMetricYVariation(metricsTag: MetricsTag): number {
      return exports.hb_ot_metrics_get_y_variation(this.ptr, metricsTag);
    }
@@ -807,6 +835,36 @@ index e9c0f79..da604b9 100644
 +   */
 +  style(tag: StyleTag): number {
 +    return exports.hb_style_get_value(this.ptr, tag);
++  }
++
++  /**
++   * Fetches a baseline the font's `BASE` table states.
++   * @param tag The {@link BaselineTag} to fetch.
++   * @param direction The text direction.
++   * @param script The ISO 15924 script tag.
++   * @param language The BCP 47 language tag, if known.
++   * @returns The baseline position, or undefined if the font does not state
++   *  it.
++   */
++  getBaseline(
++    tag: BaselineTag,
++    direction: Direction,
++    script: string,
++    language?: string,
++  ): number | undefined {
++    const sp = Module.stackSave();
++    const coordPtr = Module.stackAlloc(4);
++    const found = exports.hb_ot_layout_get_baseline2(
++      this.ptr,
++      tag,
++      direction,
++      script_from_string(script),
++      language === undefined ? 0 : language_from_string(language),
++      coordPtr,
++    );
++    const coord = Module.HEAP32[coordPtr / 4];
++    Module.stackRestore(sp);
++    return found ? coord : undefined;
 +  }
 +
 +  /**
@@ -1065,6 +1123,491 @@ index 02db097..4b523ad 100644
  const callbackData: unknown[] = [undefined];
  const freeCallbackData: number[] = [];
  
+diff --git a/src/subset.ts b/src/subset.ts
+new file mode 100644
+index 0000000..0c5559c
+--- /dev/null
++++ b/src/subset.ts
+@@ -0,0 +1,479 @@
++import { hb_tag, type ValueOf } from "./helpers";
++
++/**
++ * Subset flags, for {@link SubsetInput.setFlags}; combine them with `|`.
++ */
++export const SubsetFlag = {
++  DEFAULT: 0x0,
++  NO_HINTING: 0x1,
++  RETAIN_GIDS: 0x2,
++  DESUBROUTINIZE: 0x4,
++  NAME_LEGACY: 0x8,
++  SET_OVERLAPS_FLAG: 0x10,
++  PASSTHROUGH_UNRECOGNIZED: 0x20,
++  NOTDEF_OUTLINE: 0x40,
++  GLYPH_NAMES: 0x80,
++  NO_PRUNE_UNICODE_RANGES: 0x100,
++  NO_LAYOUT_CLOSURE: 0x200,
++  OPTIMIZE_IUP_DELTAS: 0x400,
++  NO_BIDI_CLOSURE: 0x800,
++  IFTB_REQUIREMENTS: 0x1000,
++  RETAIN_NUM_GLYPHS: 0x2000,
++  DOWNGRADE_CFF2: 0x4000,
++  CFF_IDENTITY_CHARSET: 0x8000,
++} as const;
++export type SubsetFlag = ValueOf<typeof SubsetFlag>;
++
++/**
++ * The sets of a subset input, for {@link SubsetInput.set}.
++ */
++export const SubsetSets = {
++  GLYPH_INDEX: 0,
++  UNICODE: 1,
++  NO_SUBSET_TABLE_TAG: 2,
++  DROP_TABLE_TAG: 3,
++  NAME_ID: 4,
++  NAME_LANG_ID: 5,
++  LAYOUT_FEATURE_TAG: 6,
++  LAYOUT_SCRIPT_TAG: 7,
++} as const;
++export type SubsetSets = ValueOf<typeof SubsetSets>;
++
++const HB_MEMORY_MODE_WRITABLE = 2;
++const HB_SET_VALUE_INVALID = 0xffffffff;
++
++interface SubsetExports {
++  memory: WebAssembly.Memory;
++  _initialize(): void;
++  malloc(size: number): number;
++  free(ptr: number): void;
++  hb_blob_create(
++    data: number,
++    length: number,
++    mode: number,
++    userData: number,
++    destroy: number,
++  ): number;
++  hb_blob_destroy(blob: number): void;
++  hb_blob_get_data(blob: number, length: number): number;
++  hb_blob_get_length(blob: number): number;
++  hb_face_create(blob: number, index: number): number;
++  hb_face_destroy(face: number): void;
++  hb_face_reference_blob(face: number): number;
++  hb_set_add(set: number, value: number): void;
++  hb_set_del(set: number, value: number): void;
++  hb_set_clear(set: number): void;
++  hb_set_invert(set: number): void;
++  hb_set_get_population(set: number): number;
++  hb_set_next_many(set: number, from: number, out: number, size: number): number;
++  hb_map_next(map: number, index: number, key: number, value: number): number;
++  hb_subset_input_create_or_fail(): number;
++  hb_subset_input_destroy(input: number): void;
++  hb_subset_input_set(input: number, kind: number): number;
++  hb_subset_input_get_flags(input: number): number;
++  hb_subset_input_set_flags(input: number, flags: number): void;
++  hb_subset_input_keep_everything(input: number): void;
++  hb_subset_input_pin_all_axes_to_default(input: number, face: number): number;
++  hb_subset_input_pin_axis_to_default(
++    input: number,
++    face: number,
++    tag: number,
++  ): number;
++  hb_subset_input_pin_axis_location(
++    input: number,
++    face: number,
++    tag: number,
++    value: number,
++  ): number;
++  hb_subset_input_set_axis_range(
++    input: number,
++    face: number,
++    tag: number,
++    min: number,
++    max: number,
++    defaultValue: number,
++  ): number;
++  hb_subset_or_fail(face: number, input: number): number;
++  hb_subset_plan_create_or_fail(face: number, input: number): number;
++  hb_subset_plan_execute_or_fail(plan: number): number;
++  hb_subset_plan_destroy(plan: number): void;
++  hb_subset_plan_old_to_new_glyph_mapping(plan: number): number;
++  hb_subset_plan_new_to_old_glyph_mapping(plan: number): number;
++  hb_subset_plan_unicode_to_old_glyph_mapping(plan: number): number;
++}
++
++const registry = new FinalizationRegistry<() => void>((cleanup) => {
++  cleanup();
++});
++
++function owned(obj: object, cleanup: () => void): () => void {
++  registry.register(obj, cleanup, obj);
++  return () => {
++    registry.unregister(obj);
++    cleanup();
++  };
++}
++
++/**
++ * Copy the font file of a face the subsetter made, and destroy the face.
++ */
++function font_from_face(
++  wasm: SubsetExports,
++  facePtr: number,
++): Uint8Array | undefined {
++  if (!facePtr) return;
++  const blob = wasm.hb_face_reference_blob(facePtr);
++  const length = wasm.hb_blob_get_length(blob);
++  const data = length
++    ? new Uint8Array(
++        wasm.memory.buffer,
++        wasm.hb_blob_get_data(blob, 0),
++        length,
++      ).slice()
++    : undefined;
++  wasm.hb_blob_destroy(blob);
++  wasm.hb_face_destroy(facePtr);
++  return data;
++}
++
++/**
++ * The HarfBuzz subsetter: an instance of the subset WebAssembly module, which
++ * holds its own memory apart from the shaping module's.
++ */
++export class Subsetter {
++  readonly wasm: SubsetExports;
++
++  private constructor(wasm: SubsetExports) {
++    this.wasm = wasm;
++  }
++
++  /**
++   * Instantiate the subset module.
++   * @param module The compiled `harfbuzz-subset.wasm`, which imports nothing.
++   * @returns The subsetter.
++   */
++  static async instantiate(module: WebAssembly.Module): Promise<Subsetter> {
++    const instance = await WebAssembly.instantiate(module);
++    const wasm = instance.exports as unknown as SubsetExports;
++    wasm._initialize();
++    return new Subsetter(wasm);
++  }
++
++  /**
++   * Create a face to subset from font data.
++   * @param data The font file.
++   * @param index The index of the face in a font collection.
++   * @returns The {@link SubsetFace}.
++   */
++  createFace(data: Uint8Array, index = 0): SubsetFace {
++    return new SubsetFace(this.wasm, data, index);
++  }
++
++  /**
++   * Create a subset input, its unicode and glyph sets empty and its layout
++   * feature set holding HarfBuzz's default features.
++   * @returns The {@link SubsetInput}, or undefined if allocation failed.
++   */
++  createInput(): SubsetInput | undefined {
++    const ptr = this.wasm.hb_subset_input_create_or_fail();
++    return ptr ? new SubsetInput(this.wasm, ptr) : undefined;
++  }
++
++  /**
++   * Plan a subset of a face, computing the glyphs and tables the subset keeps.
++   * @param face The face to subset.
++   * @param input The subset input.
++   * @returns The {@link SubsetPlan}, or undefined if planning failed.
++   */
++  createPlan(face: SubsetFace, input: SubsetInput): SubsetPlan | undefined {
++    const ptr = this.wasm.hb_subset_plan_create_or_fail(face.ptr, input.ptr);
++    return ptr ? new SubsetPlan(this.wasm, ptr) : undefined;
++  }
++
++  /**
++   * Subset a face.
++   * @param face The face to subset.
++   * @param input The subset input.
++   * @returns The font file of the subset, or undefined if subsetting failed.
++   */
++  subset(face: SubsetFace, input: SubsetInput): Uint8Array | undefined {
++    return font_from_face(
++      this.wasm,
++      this.wasm.hb_subset_or_fail(face.ptr, input.ptr),
++    );
++  }
++}
++
++/**
++ * A face of the subset module, holding a copy of its font file.
++ */
++export class SubsetFace {
++  readonly ptr: number;
++  readonly destroy: () => void;
++
++  constructor(wasm: SubsetExports, data: Uint8Array, index: number) {
++    const dataPtr = wasm.malloc(data.byteLength);
++    new Uint8Array(wasm.memory.buffer, dataPtr, data.byteLength).set(data);
++    const blob = wasm.hb_blob_create(
++      dataPtr,
++      data.byteLength,
++      HB_MEMORY_MODE_WRITABLE,
++      0,
++      0,
++    );
++    const ptr = wasm.hb_face_create(blob, index);
++    wasm.hb_blob_destroy(blob);
++    this.ptr = ptr;
++    this.destroy = owned(this, () => {
++      wasm.hb_face_destroy(ptr);
++      wasm.free(dataPtr);
++    });
++  }
++}
++
++/**
++ * A set of a subset input: code points, glyph indices, name IDs or tags.
++ */
++export class SubsetSet {
++  readonly ptr: number;
++  readonly wasm: SubsetExports;
++
++  constructor(wasm: SubsetExports, ptr: number) {
++    this.wasm = wasm;
++    this.ptr = ptr;
++  }
++
++  /**
++   * Add a value to the set.
++   * @param value A code point, glyph index or name ID, or a tag as a string.
++   */
++  add(value: number | string): void {
++    this.wasm.hb_set_add(
++      this.ptr,
++      typeof value === "string" ? hb_tag(value) : value,
++    );
++  }
++
++  /**
++   * Remove a value from the set.
++   * @param value A code point, glyph index or name ID, or a tag as a string.
++   */
++  delete(value: number | string): void {
++    this.wasm.hb_set_del(
++      this.ptr,
++      typeof value === "string" ? hb_tag(value) : value,
++    );
++  }
++
++  /** Remove every value from the set. */
++  clear(): void {
++    this.wasm.hb_set_clear(this.ptr);
++  }
++
++  /** Invert the set, so it holds every value it did not. */
++  invert(): void {
++    this.wasm.hb_set_invert(this.ptr);
++  }
++
++  /**
++   * Return a copy of the values of a set that is not inverted.
++   * @returns A Uint32Array of the values, ascending.
++   */
++  values(): Uint32Array {
++    const population = this.wasm.hb_set_get_population(this.ptr);
++    const out = this.wasm.malloc(population * 4);
++    const count = this.wasm.hb_set_next_many(
++      this.ptr,
++      HB_SET_VALUE_INVALID,
++      out,
++      population,
++    );
++    const values = new Uint32Array(this.wasm.memory.buffer, out, count).slice();
++    this.wasm.free(out);
++    return values;
++  }
++}
++
++/**
++ * The input of a subset: the sets of what it keeps, its flags and its
++ * variation axis instancing.
++ */
++export class SubsetInput {
++  readonly ptr: number;
++  readonly wasm: SubsetExports;
++  readonly destroy: () => void;
++
++  constructor(wasm: SubsetExports, ptr: number) {
++    this.wasm = wasm;
++    this.ptr = ptr;
++    this.destroy = owned(this, () => wasm.hb_subset_input_destroy(ptr));
++  }
++
++  /**
++   * Return a set of the input, which the input owns.
++   * @param kind The {@link SubsetSets} to return.
++   * @returns The {@link SubsetSet}.
++   */
++  set(kind: SubsetSets): SubsetSet {
++    return new SubsetSet(this.wasm, this.wasm.hb_subset_input_set(this.ptr, kind));
++  }
++
++  /**
++   * Return the subset flags of the input.
++   * @returns The {@link SubsetFlag} values combined.
++   */
++  getFlags(): number {
++    return this.wasm.hb_subset_input_get_flags(this.ptr);
++  }
++
++  /**
++   * Set the subset flags of the input.
++   * @param flags The {@link SubsetFlag} values combined.
++   */
++  setFlags(flags: number): void {
++    this.wasm.hb_subset_input_set_flags(this.ptr, flags);
++  }
++
++  /** Keep every table, glyph, feature and name of the face. */
++  keepEverything(): void {
++    this.wasm.hb_subset_input_keep_everything(this.ptr);
++  }
++
++  /**
++   * Pin every variation axis of a face to its default.
++   * @param face The face the subset instances.
++   * @returns `true` if the face holds variation axes.
++   */
++  pinAllAxesToDefault(face: SubsetFace): boolean {
++    return !!this.wasm.hb_subset_input_pin_all_axes_to_default(
++      this.ptr,
++      face.ptr,
++    );
++  }
++
++  /**
++   * Pin a variation axis of a face to its default.
++   * @param face The face the subset instances.
++   * @param tag The axis tag.
++   * @returns `true` if the face holds the axis.
++   */
++  pinAxisToDefault(face: SubsetFace, tag: string): boolean {
++    return !!this.wasm.hb_subset_input_pin_axis_to_default(
++      this.ptr,
++      face.ptr,
++      hb_tag(tag),
++    );
++  }
++
++  /**
++   * Pin a variation axis of a face to a location, clamped to its range.
++   * @param face The face the subset instances.
++   * @param tag The axis tag.
++   * @param value The axis location.
++   * @returns `true` if the face holds the axis.
++   */
++  pinAxisLocation(face: SubsetFace, tag: string, value: number): boolean {
++    return !!this.wasm.hb_subset_input_pin_axis_location(
++      this.ptr,
++      face.ptr,
++      hb_tag(tag),
++      value,
++    );
++  }
++
++  /**
++   * Restrict a variation axis of a face to a range, each limit left out
++   * keeping the axis's own.
++   * @param face The face the subset instances.
++   * @param tag The axis tag.
++   * @param min The minimum of the range.
++   * @param max The maximum of the range.
++   * @param defaultValue The default of the range.
++   * @returns `true` if the face holds the axis and the range is valid.
++   */
++  setAxisRange(
++    face: SubsetFace,
++    tag: string,
++    min?: number,
++    max?: number,
++    defaultValue?: number,
++  ): boolean {
++    return !!this.wasm.hb_subset_input_set_axis_range(
++      this.ptr,
++      face.ptr,
++      hb_tag(tag),
++      min ?? NaN,
++      max ?? NaN,
++      defaultValue ?? NaN,
++    );
++  }
++}
++
++/**
++ * A subset plan: the glyphs and tables a subset of a face keeps.
++ */
++export class SubsetPlan {
++  readonly ptr: number;
++  readonly wasm: SubsetExports;
++  readonly destroy: () => void;
++
++  constructor(wasm: SubsetExports, ptr: number) {
++    this.wasm = wasm;
++    this.ptr = ptr;
++    this.destroy = owned(this, () => wasm.hb_subset_plan_destroy(ptr));
++  }
++
++  /**
++   * Execute the plan.
++   * @returns The font file of the subset, or undefined if subsetting failed.
++   */
++  execute(): Uint8Array | undefined {
++    return font_from_face(
++      this.wasm,
++      this.wasm.hb_subset_plan_execute_or_fail(this.ptr),
++    );
++  }
++
++  /**
++   * Return the mapping from glyph indices of the face to those of the subset.
++   * @returns A Map from old to new glyph index.
++   */
++  oldToNewGlyphMapping(): Map<number, number> {
++    return this.mapping(
++      this.wasm.hb_subset_plan_old_to_new_glyph_mapping(this.ptr),
++    );
++  }
++
++  /**
++   * Return the mapping from glyph indices of the subset to those of the face.
++   * @returns A Map from new to old glyph index.
++   */
++  newToOldGlyphMapping(): Map<number, number> {
++    return this.mapping(
++      this.wasm.hb_subset_plan_new_to_old_glyph_mapping(this.ptr),
++    );
++  }
++
++  /**
++   * Return the mapping from the code points the subset keeps to glyph indices
++   * of the face.
++   * @returns A Map from code point to old glyph index.
++   */
++  unicodeToOldGlyphMapping(): Map<number, number> {
++    return this.mapping(
++      this.wasm.hb_subset_plan_unicode_to_old_glyph_mapping(this.ptr),
++    );
++  }
++
++  private mapping(mapPtr: number): Map<number, number> {
++    const cursor = this.wasm.malloc(12);
++    new Int32Array(this.wasm.memory.buffer, cursor, 1)[0] = -1;
++    const entries = new Map<number, number>();
++    while (this.wasm.hb_map_next(mapPtr, cursor, cursor + 4, cursor + 8)) {
++      const [, key, value] = new Uint32Array(this.wasm.memory.buffer, cursor, 3);
++      entries.set(key, value);
++    }
++    this.wasm.free(cursor);
++    return entries;
++  }
++}
 diff --git a/src/types.ts b/src/types.ts
 index 19c5d55..723c39d 100644
 --- a/src/types.ts
@@ -1167,7 +1710,7 @@ index 19c5d55..723c39d 100644
    m: string;
    t: unknown[];
 diff --git a/tsdown.config.ts b/tsdown.config.ts
-index 95fffe8..560d6d9 100644
+index 95fffe8..2d1e14e 100644
 --- a/tsdown.config.ts
 +++ b/tsdown.config.ts
 @@ -1,7 +1,7 @@
@@ -1175,7 +1718,7 @@ index 95fffe8..560d6d9 100644
  
  export default defineConfig({
 -  entry: ["src/index.ts"],
-+  entry: ["src/index.ts", "src/constants.ts"],
++  entry: ["src/index.ts", "src/constants.ts", "src/subset.ts"],
    format: ["esm"],
    dts: true,
    clean: false,

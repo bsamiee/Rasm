@@ -1,7 +1,7 @@
 {
     "name": "@rasm/harfbuzz",
     "version": "0.1.0",
-    "description": "HarfBuzz compiled to WebAssembly as the harfbuzzjs module, with the features its HB_TINY build leaves out restored, bindings for the HarfBuzz API harfbuzzjs leaves unexposed, a constants entry that instantiates no WebAssembly, and the subset module with growable memory and the color tables HB_TINY drops",
+    "description": "HarfBuzz compiled to WebAssembly as the harfbuzzjs module, with the features its HB_TINY build leaves out restored, bindings for the HarfBuzz API harfbuzzjs leaves unexposed, a constants entry that instantiates no WebAssembly, and the subset module with growable memory, the color tables HB_TINY drops, and typed bindings for its inputs, sets, flags and plans",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -23,6 +23,10 @@
         "./constants": {
             "types": "./dist/constants.d.mts",
             "default": "./dist/constants.mjs"
+        },
+        "./subset": {
+            "types": "./dist/subset.d.mts",
+            "default": "./dist/subset.mjs"
         },
         "./dist/*.wasm": "./dist/*.wasm",
         "./package.json": "./package.json"
