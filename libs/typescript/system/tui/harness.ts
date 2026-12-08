@@ -34,7 +34,7 @@ const themed = ({ theme, depth }: Session) =>
     Option.fromUndefinedOr(depth).pipe(
         Option.map((bits) => Schema.decodeEffect(Terminal)({ depth: bits })),
         Effect.transposeOption,
-        Effect.map((terminal) => Theme.of({ ...theme, terminal })),
+        Effect.flatMap((terminal) => Effect.fromResult(Theme.of({ ...theme, terminal }))),
         Effect.orDie,
     );
 

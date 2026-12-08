@@ -1,6 +1,7 @@
 import type { OpenTui } from '@effect/ui-opentui';
 import { type CliRenderer, CliRenderEvents, createTextAttributes, DEFAULT_BACKGROUND_RGB, measureEditText, RGBA, rgbToHex, SyntaxStyle, type TerminalColors, type ThemeMode, type ThemeTokenStyle, type WidthMethod } from '@opentui/core';
 import { Color } from '@rasm/color/color';
+import type { ColorError } from '@rasm/color/errors';
 import { ColorScheme } from '@rasm/color/theme/scheme';
 import { Terminal } from '@rasm/color/theme/terminal';
 import { Array, Data, Effect, Function, Layer, Match, Number, Option, Predicate, Queue, Record, Result, Schema, type Scope, ScopedRef, Stream } from 'effect';
@@ -55,10 +56,17 @@ class Theme extends Data.Class<{ readonly scheme: ColorScheme; readonly mode: Th
 
     // --- [CONSTRUCTORS]
 
-    static readonly of = ({ terminal, colors, aspect = CELL.height / CELL.width, mode, seeds, ...scheme }: Settings & { readonly terminal: Option.Option<Terminal>; readonly colors?: Pick<TerminalColors, 'defaultForeground' | 'defaultBackground'> | undefined; readonly aspect?: number | undefined }): Theme => {
+    static readonly of = ({
+        terminal,
+        colors,
+        aspect = CELL.height / CELL.width,
+        mode,
+        seeds,
+        ...scheme
+    }: Settings & { readonly terminal: Option.Option<Terminal>; readonly colors?: Pick<TerminalColors, 'defaultForeground' | 'defaultBackground'> | undefined; readonly aspect?: number | undefined }): Result.Result<Theme, ColorError> => {
         const background = Option.getOrElse(Theme.#reported(colors?.defaultBackground), () => Result.getOrThrow(Color.parse(rgbToHex(RGBA.fromInts(...DEFAULT_BACKGROUND_RGB)))));
         const resolved = mode ?? ColorScheme.mode(background, Option.getOrUndefined(Theme.#reported(colors?.defaultForeground)));
-        return new Theme({ scheme: ColorScheme.derive({ ...scheme, seeds: { ...{ dark: { dark: background }, light: { light: background } }[resolved], ...seeds } }), mode: resolved, terminal, aspect, syntax: Option.none(), widthMethod: Option.none() });
+        return Result.map(ColorScheme.derive({ ...scheme, seeds: { ...{ dark: { dark: background }, light: { light: background } }[resolved], ...seeds } }), (derived) => new Theme({ scheme: derived, mode: resolved, terminal, aspect, syntax: Option.none(), widthMethod: Option.none() }));
     };
 
     static readonly detect = Effect.fnUntraced(function* (renderer: CliRenderer, settings: Settings = {}) {
@@ -74,7 +82,7 @@ class Theme extends Data.Class<{ readonly scheme: ColorScheme; readonly mode: Th
             Option.map(({ width, height }) => height / renderer.height / (width / renderer.width)),
             Option.getOrUndefined,
         );
-        return Theme.of({ ...settings, mode: settings.mode ?? renderer.themeMode ?? undefined, colors, terminal, aspect });
+        return yield* Effect.fromResult(Theme.of({ ...settings, mode: settings.mode ?? renderer.themeMode ?? undefined, colors, terminal, aspect }));
     });
 
     static readonly #reported = (hex: string | null | undefined) => Option.flatMap(Option.fromNullishOr(hex), (value) => Result.getSuccess(Color.parse(value)));
@@ -82,7 +90,7 @@ class Theme extends Data.Class<{ readonly scheme: ColorScheme; readonly mode: Th
     // --- [STATE]
 
     static readonly atom = Atom.writable(
-        () => Theme.of({ terminal: Option.none() }),
+        () => Result.getOrThrow(Theme.of({ terminal: Option.none() })),
         (context, theme: Theme) => context.setSelf(theme),
     ).pipe(Atom.keepAlive);
 

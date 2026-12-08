@@ -257,16 +257,16 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         return { xy: xy(source), uv: uv(source) };
     }
 
-    contrast(background: Color, algorithm: Algorithms = 'WCAG21'): number {
+    contrast(background: Color, algorithm: Algorithms = 'WCAG21', view: (color: Color) => Color = Function.identity): number {
         const backdrop = background.withAlpha(1);
-        return contrast(backdrop.toPlain(), this.compositeOver(backdrop).toPlain(), algorithm);
+        return contrast(view(backdrop).toPlain(), view(this.compositeOver(backdrop)).toPlain(), algorithm);
     }
 
-    margin(backdrops: readonly Color[], level: Level): number {
+    margin(backdrops: readonly Color[], level: Level, view?: (color: Color) => Color): number {
         return Array.match(
             Array.cartesian(backdrops, Struct.keys(level)).flatMap(([backdrop, algorithm]) =>
                 Option.fromUndefinedOr(level[algorithm]).pipe(
-                    Option.map((minimum) => Math.abs(this.contrast(backdrop, algorithm)) / minimum),
+                    Option.map((minimum) => Math.abs(this.contrast(backdrop, algorithm, view)) / minimum),
                     Option.toArray,
                 ),
             ),
@@ -343,15 +343,15 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
             ),
         );
 
-    withContrast(backdrops: Array.NonEmptyReadonlyArray<Color>, { level, gamut, prefer }: { readonly level: Level; readonly gamut?: ColorSpace; readonly prefer?: 'darker' | 'lighter' }): Color {
+    withContrast(backdrops: Array.NonEmptyReadonlyArray<Color>, { level, gamut, prefer, view }: { readonly level: Level; readonly gamut?: ColorSpace; readonly prefer?: 'darker' | 'lighter'; readonly view?: (color: Color) => Color }): Color {
         const start = Color.clampUnit(this.to(spaces.OKLCH).coords[0] ?? 0);
         const curve = (lightness: number) => this.withOklch({ lightness: Function.constant(lightness) }, gamut);
         const extremes: Array.NonEmptyReadonlyArray<number> = prefer === undefined ? [0, 1] : [{ darker: 0, lighter: 1 }[prefer]];
-        return Array.match(Array.getSomes(Array.map(extremes, (extreme) => Color.solve(curve, (color) => color.margin(backdrops, level) >= 1, { from: start, to: extreme }))), {
+        return Array.match(Array.getSomes(Array.map(extremes, (extreme) => Color.solve(curve, (color) => color.margin(backdrops, level, view) >= 1, { from: start, to: extreme }))), {
             onEmpty: () =>
                 Array.max(
                     Array.map(extremes, curve),
-                    Order.mapInput(Number.Order, (color) => color.margin(backdrops, level)),
+                    Order.mapInput(Number.Order, (color) => color.margin(backdrops, level, view)),
                 ),
             onNonEmpty: (reached) =>
                 Array.min(

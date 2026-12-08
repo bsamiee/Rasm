@@ -5,8 +5,8 @@ import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import patches from '@csstools/css-syntax-patches-for-csstree' with { type: 'json' };
 import { type CssNode, fork } from 'css-tree';
-import { Option, Record } from 'effect';
-import { parse, Processor, Result, type Root } from 'postcss';
+import { Option, Record, Result } from 'effect';
+import { parse, Processor, Result as ProcessingResult, type Root } from 'postcss';
 import stylelint, { type Config, type PostcssResult, type Rule } from 'stylelint';
 import recess from 'stylelint-config-recess-order/groups';
 
@@ -76,7 +76,7 @@ const gates = Record.mapEntries(
                     Option.filter(existsSync),
                     Option.match({
                         onNone: () => Promise.resolve([]),
-                        onSome: (config) => themes.getOrInsertComputed(config, () => import(pathToFileURL(config).href).then(({ default: theme }: { readonly default: { readonly toCss: () => string } }) => [parse(theme.toCss())])),
+                        onSome: (config) => themes.getOrInsertComputed(config, () => import(pathToFileURL(config).href).then(({ default: theme }: { readonly default: { readonly toCss: () => Result.Result<string, unknown> } }) => [parse(theme.toCss().pipe(Result.getOrThrow))])),
                     }),
                 ),
             settings: true,
@@ -112,7 +112,7 @@ export default {
                         (root, result) =>
                             applies(root, result)
                                 ? references(root).then((roots) =>
-                                      stylelint.utils.checkAgainstRule({ ruleName, ruleSettings: settings, root, result: Object.assign(new Result(new Processor(), root, {}), { stylelint: { ...result.stylelint, referenceRoots: [...result.stylelint.referenceRoots, ...roots] } }) }, (warning) =>
+                                      stylelint.utils.checkAgainstRule({ ruleName, ruleSettings: settings, root, result: Object.assign(new ProcessingResult(new Processor(), root, {}), { stylelint: { ...result.stylelint, referenceRoots: [...result.stylelint.referenceRoots, ...roots] } }) }, (warning) =>
                                           stylelint.utils.report({ ruleName: name, result, message: warning.text.replace(` (${ruleName})`, ''), node: warning.node, start: { line: warning.line, column: warning.column }, end: { line: warning.endLine ?? warning.line, column: warning.endColumn ?? warning.column } }),
                                       ),
                                   )

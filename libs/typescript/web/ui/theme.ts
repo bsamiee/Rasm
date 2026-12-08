@@ -1,7 +1,8 @@
+import type { ColorError } from '@rasm/color/errors';
 import { ColorScheme } from '@rasm/color/theme/scheme';
 import { FontFallback } from '@rasm/typography/font/fallback';
 import { TypeScale } from '@rasm/typography/scale';
-import { Array, Duration, Number, Option, Record, Schema, Struct } from 'effect';
+import { Array, Duration, Number, Option, Record, Result, Schema, Struct } from 'effect';
 import type { GenericFontFamily } from 'lightningcss';
 import { createGeneratorEasing, generateLinearEasing, spring } from 'motion-dom';
 import { type ChildProps, parse, root } from 'postcss';
@@ -65,7 +66,7 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
 }) {
     // --- [EMISSION]
 
-    toCss(): string {
+    toCss(): Result.Result<string, ColorError> {
         const motion = this.#motion();
         const lengths = [...this.#space().map(({ label, clamp }) => ({ prop: `--space-${label}`, value: clamp })), { prop: '--radius', value: `calc(var(--text-0) * ${this.radius})` }, { prop: '--focus-ring', value: '2px' }];
         const times = Record.map(motion, ({ durations }, family) => durations.map((duration, index) => ({ prop: `--duration-${family}-${index + 1}`, value: `${Math.round(Duration.toMillis(duration))}ms` })));
@@ -83,29 +84,31 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
             { prop: '--measure', value: `${this.containers.measure}ch` },
         ];
         const fallbacks = Record.fromIterableWith(Record.values(this.fonts), ({ families, fallback }) => [Array.headNonEmpty(families), Option.fromUndefinedOr(fallback)]);
-        return root({
-            nodes: [
-                { name: 'layer', params: CASCADE.join(', ') },
-                ...parse(this.color.toCss({ layer: 'tokens' })).nodes,
-                ...lengths.map(register({ syntax: '<length>', initial: '0px' })),
-                ...Record.values(times)
-                    .flat()
-                    .map(register({ syntax: '<time>', initial: '0s' })),
-                ...Record.collect(Record.getSomes(fallbacks), (family, fallback) => ({
-                    name: 'font-face',
-                    nodes: [{ prop: 'font-family', value: Theme.#family(`${family} fallback`) }, { prop: 'src', value: fallback.local.map((name) => `local(${quote(name)})`).join(', ') }, ...Record.collect(fallback.descriptors(), (prop, value) => ({ prop, value }))],
-                })),
-                ...this.#media(),
-                {
-                    name: 'layer',
-                    params: 'tokens',
-                    nodes: [
-                        { selector: ':root', raws: { semicolon: true }, nodes: declarations },
-                        { name: 'media', params: '(prefers-reduced-motion: reduce)', nodes: [{ selector: ':root', raws: { semicolon: true }, nodes: times.spatial.map(({ prop }) => ({ prop, value: '0s' })) }] },
-                    ],
-                },
-            ],
-        }).toString();
+        return Result.map(this.color.toCss({ layer: 'tokens' }), (tokens) =>
+            root({
+                nodes: [
+                    { name: 'layer', params: CASCADE.join(', ') },
+                    ...parse(tokens).nodes,
+                    ...lengths.map(register({ syntax: '<length>', initial: '0px' })),
+                    ...Record.values(times)
+                        .flat()
+                        .map(register({ syntax: '<time>', initial: '0s' })),
+                    ...Record.collect(Record.getSomes(fallbacks), (family, fallback) => ({
+                        name: 'font-face',
+                        nodes: [{ prop: 'font-family', value: Theme.#family(`${family} fallback`) }, { prop: 'src', value: fallback.local.map((name) => `local(${quote(name)})`).join(', ') }, ...Record.collect(fallback.descriptors(), (prop, value) => ({ prop, value }))],
+                    })),
+                    ...this.#media(),
+                    {
+                        name: 'layer',
+                        params: 'tokens',
+                        nodes: [
+                            { selector: ':root', raws: { semicolon: true }, nodes: declarations },
+                            { name: 'media', params: '(prefers-reduced-motion: reduce)', nodes: [{ selector: ':root', raws: { semicolon: true }, nodes: times.spatial.map(({ prop }) => ({ prop, value: '0s' })) }] },
+                        ],
+                    },
+                ],
+            }).toString(),
+        );
     }
 
     plugin(): Plugin {
@@ -129,7 +132,7 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
                 },
             }),
             resolveId: { filter: { id: new RegExp(`^${RegExp.escape(MODULE)}$`, 'u') }, handler: () => resolved },
-            load: { filter: { id: new RegExp(`^${RegExp.escape(resolved)}$`, 'u') }, handler: () => css },
+            load: { filter: { id: new RegExp(`^${RegExp.escape(resolved)}$`, 'u') }, handler: () => Result.getOrThrow(css) },
         };
     }
 

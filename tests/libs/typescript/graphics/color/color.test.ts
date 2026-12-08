@@ -295,7 +295,7 @@ describe('@rasm/color', () => {
             assert.strictEqual(canvasToken.role, 'canvas');
             assert.isTrue(canvasToken.adaptive);
 
-            const layered = scheme.toCss({ layer: 'tokens' });
+            const layered = yield* Effect.fromResult(scheme.toCss({ layer: 'tokens' }));
             assert.include(layered, '@property --color-canvas-light {');
             assert.include(layered, '@layer tokens {');
             assert.include(layered, '--color-foreground: light-dark(var(--color-foreground-light), var(--color-foreground-dark));');

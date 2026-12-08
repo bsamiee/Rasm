@@ -1,8 +1,9 @@
 import { type Algorithms, type Methods, defaults, spaces } from 'colorjs.io/fn';
 import { toPrecision } from 'colorjs.io/src/util.js';
-import { Array, Data, Effect, Function, Number, Option, Order, Record, Schema, String, Struct, pipe } from 'effect';
+import { Array, Data, Effect, Function, Number, Option, Order, Record, Result, Schema, String, Struct, pipe } from 'effect';
 import { root } from 'postcss';
 import { Color } from '#/color';
+import { ColorError } from '#/errors';
 import { Interpolation } from '#/interpolation';
 import { Palette } from '#/theme/palette';
 import { Scale } from '#/theme/scale';
@@ -84,7 +85,7 @@ class Roles extends Schema.Opaque<Roles>()(
     ) => {
         const { space } = gamut;
         const { promote, ranked, ladder } = levels(contrast);
-        const { distance, toward } = sight(viewing);
+        const { distance, toward, view } = sight(viewing);
         const prefer = canvas.luminance() > pole.luminance() ? 'darker' : 'lighter';
         const white = Color.of(space, [1, 1, 1]);
         const black = Color.of(space, [0, 0, 0]);
@@ -107,7 +108,7 @@ class Roles extends Schema.Opaque<Roles>()(
         const inks = { pole, accent: hues.accent, danger: hues.danger };
         const layers = { ...grounds, ...Record.map(ROLES.washes, ({ ink, steps }) => wash(inks[ink], steps * distinction)) };
         const behind = Array.map(backdrops(layers), ({ color }) => color);
-        const solve = (start: Color, level: Parameters<Color['margin']>[1]) => start.withContrast(behind, { level, gamut: space, prefer });
+        const solve = (start: Color, level: Parameters<Color['margin']>[1]) => start.withContrast(behind, { level, gamut: space, prefer, view });
         const extreme = viewing.correlates({ darker: black, lighter: white }[prefer]).J;
         const hued = ({ J, M, h }: (typeof lines)[keyof Hues], level: Parameters<Color['margin']>[1]) => {
             const curve = (lightness: number) =>
@@ -120,19 +121,19 @@ class Roles extends Schema.Opaque<Roles>()(
                     () => viewing.match({ J: lightness, M: 0, h }).toGamut({ space }),
                 ).to(space);
             return Option.getOrElse(
-                Color.solve(curve, (color) => color.margin(behind, level) >= 1, { from: J, to: extreme }),
+                Color.solve(curve, (color) => color.margin(behind, level, view) >= 1, { from: J, to: extreme }),
                 () => curve(extreme),
             );
         };
         const fill = (rest: Color) => {
             const label = Array.max(
                 [canvas, pole],
-                Order.mapInput(Number.Order, (side: Color) => side.margin([rest], promote('text'))),
+                Order.mapInput(Number.Order, (side: Color) => side.margin([rest], promote('text'), view)),
             );
-            const target = label.margin([toward(rest, label, ROLES.washes.pressed.steps * distinction)], promote('text')) >= 1 ? label : rest.withOklch({ lightness: Function.constant(label.luminance() > rest.luminance() ? 0 : 1) }, space);
+            const target = label.margin([toward(rest, label, ROLES.washes.pressed.steps * distinction)], promote('text'), view) >= 1 ? label : rest.withOklch({ lightness: Function.constant(label.luminance() > rest.luminance() ? 0 : 1) }, space);
             const hover = toward(rest, target, ROLES.washes.hover.steps * distinction);
             const pressed = toward(rest, target, ROLES.washes.pressed.steps * distinction);
-            return { hover, pressed, label: label.withContrast([rest, hover, pressed], { level: promote('text'), gamut: space }) };
+            return { hover, pressed, label: label.withContrast([rest, hover, pressed], { level: promote('text'), gamut: space, view }) };
         };
         const threshold = solve(canvas, promote('ui'));
         const muted = solve(canvas, promote('text'));
@@ -151,9 +152,9 @@ class Roles extends Schema.Opaque<Roles>()(
             threshold,
         ]);
         const turn = (degrees: number) => hues.accent.withOklch({ hue: (hue) => hue + degrees }, space);
-        const arm = (seed: Color) => Scale.gradient(Scale.solve(seed, { backdrops: behind, targets: [Array.headNonEmpty(ladder), Array.lastNonEmpty(ladder)], gamut }).stops, Scale.Sampling.cases.Count.make({ count: ranked.length }), { gamut });
+        const arm = (seed: Color) => Scale.gradient(Scale.solve(seed, { backdrops: behind, targets: [Array.headNonEmpty(ladder), Array.lastNonEmpty(ladder)], gamut, view }).stops, Scale.Sampling.cases.Count.make({ count: ranked.length }), { gamut });
         return {
-            candidate: (index: number) => Array.headNonEmpty(Scale.solve(turn(index * 180 * (3 - Math.sqrt(5))), { backdrops: behind, targets: [Array.getUnsafe(ladder, index % ladder.length)], gamut }).stops),
+            candidate: (index: number) => Array.headNonEmpty(Scale.solve(turn(index * 180 * (3 - Math.sqrt(5))), { backdrops: behind, targets: [Array.getUnsafe(ladder, index % ladder.length)], gamut, view }).stops),
             roles: {
                 ...layers,
                 foreground,
@@ -214,7 +215,7 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
     // --- [CONSTRUCTORS]
 
     static get default(): ColorScheme {
-        return standard(SEEDS);
+        return Result.getOrThrow(standard(SEEDS));
     }
 
     static readonly derive = ({
@@ -224,7 +225,7 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
         distinction = Color.jnd,
         gamut = Color.gamuts.sRGB,
         viewing,
-    }: { readonly seeds?: Parameters<typeof Seeds.make>[0]; readonly variant?: ColorScheme['variant']; readonly contrast?: ColorScheme['contrast']; readonly distinction?: ColorScheme['distinction']; readonly gamut?: Gamut; readonly viewing?: ColorScheme['viewing'] } = {}): ColorScheme => {
+    }: { readonly seeds?: Parameters<typeof Seeds.make>[0]; readonly variant?: ColorScheme['variant']; readonly contrast?: ColorScheme['contrast']; readonly distinction?: ColorScheme['distinction']; readonly gamut?: Gamut; readonly viewing?: ColorScheme['viewing'] } = {}): Result.Result<ColorScheme, ColorError> => {
         const given = Seeds.make(seeds ?? {});
         const tuned = Record.map(
             Variant.match(variant, {
@@ -245,7 +246,7 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
         const hues = Struct.omit(tuned, MODES);
         const { white, adapting, background, surround, glare } = ViewingConditions.srgb;
         const luminance = adapting / background;
-        const viewed = viewing ?? Record.map(Struct.pick(tuned, MODES), (canvas) => ViewingConditions.of({ white, luminance, surround: surround * luminance, glare }, sight(ViewingConditions.srgb).seen(canvas)));
+        const viewed = viewing ?? Record.map(Struct.pick(tuned, MODES), (canvas) => ViewingConditions.of({ white, luminance, surround: surround * luminance, glare }, REFERENCE.seen(canvas)));
         const lines = Record.map(hues, (seed) => viewed.light.correlates(seed));
         const solved = {
             light: Roles.derive({ canvas: tuned.light, pole: tuned.dark, hues, lines }, { contrast, gamut, distinction, viewing: viewed.light }),
@@ -265,7 +266,23 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
             1,
             0,
         );
-        return ColorScheme.make({ seeds: given, variant, contrast, distinction, gamut: gamut.space, viewing: viewed, ...Record.map(solved, ({ roles }, mode) => Roles.make({ ...roles, chart: chart[mode] })) });
+        const scheme = ColorScheme.make({ seeds: given, variant, contrast, distinction, gamut: gamut.space, viewing: viewed, ...Record.map(solved, ({ roles }, mode) => Roles.make({ ...roles, chart: chart[mode] })) });
+        return Array.match(scheme.verify(), {
+            onEmpty: () => Result.succeed(scheme),
+            onNonEmpty: (findings) => {
+                const worst = Array.min(
+                    Array.map(
+                        findings,
+                        Finding.$match({
+                            Contrast: (shortfall) => ({ subject: [shortfall.mode, shortfall.role, shortfall.index + 1, 'on', ...shortfall.backdrop, shortfall.algorithm].join(' '), measured: shortfall.contrast, minimum: shortfall.minimum }),
+                            Distinction: ({ mode, role, backdrop, distance, minimum }) => ({ subject: [mode, role, 'from', ...backdrop].join(' '), measured: distance, minimum }),
+                        }),
+                    ),
+                    Order.mapInput(Number.Order, ({ measured, minimum }: { readonly measured: number; readonly minimum: number }) => measured / minimum),
+                );
+                return Result.fail(ColorError.of({ _tag: 'Unsolved', residual: worst.minimum - worst.measured }, worst.subject)());
+            },
+        });
     };
 
     static readonly mode = (
@@ -307,41 +324,39 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
         });
     }
 
-    toCss({ layer }: { readonly layer?: string } = {}): string {
-        const {
-            names,
-            blocks: [base, ...overrides],
-        } = cascade(this);
-        const rules = [
-            {
-                selector: ':root',
-                raws: { semicolon: true },
-                nodes: [...names.map((name) => ({ prop: `--color-${name}`, value: `light-dark(${Record.collect(modes(this), (mode) => `var(--color-${name}-${mode})`).join(', ')})` })), { prop: 'color-scheme', value: Struct.keys(modes(this)).join(' ') }],
-            },
-            ...overrides.filter(({ declarations }) => Array.isArrayNonEmpty(declarations)).map(({ query, declarations }) => ({ name: 'media', params: query, nodes: [{ selector: ':root', raws: { semicolon: true }, nodes: declarations.map(({ prop, color }) => ({ prop, value: color.toCss() })) }] })),
-        ];
-        return root({
-            nodes: [
-                ...base.declarations.map(({ prop, color }) => ({
-                    name: 'property',
-                    params: prop,
+    toCss({ layer }: { readonly layer?: string } = {}): Result.Result<string, ColorError> {
+        return Result.map(cascade(this), ({ names, blocks: [base, ...overrides] }) => {
+            const rules = [
+                {
+                    selector: ':root',
                     raws: { semicolon: true },
-                    nodes: [
-                        { prop: 'syntax', value: "'<color>'" },
-                        { prop: 'inherits', value: 'true' },
-                        { prop: 'initial-value', value: color.toCss() },
-                    ],
-                })),
-                ...(layer === undefined ? rules : [{ name: 'layer', params: layer, nodes: rules }]),
-            ],
-        }).toString();
+                    nodes: [...names.map((name) => ({ prop: `--color-${name}`, value: `light-dark(${Record.collect(modes(this), (mode) => `var(--color-${name}-${mode})`).join(', ')})` })), { prop: 'color-scheme', value: Struct.keys(modes(this)).join(' ') }],
+                },
+                ...overrides.filter(({ declarations }) => Array.isArrayNonEmpty(declarations)).map(({ query, declarations }) => ({ name: 'media', params: query, nodes: [{ selector: ':root', raws: { semicolon: true }, nodes: declarations.map(({ prop, color }) => ({ prop, value: color.toCss() })) }] })),
+            ];
+            return root({
+                nodes: [
+                    ...base.declarations.map(({ prop, color }) => ({
+                        name: 'property',
+                        params: prop,
+                        raws: { semicolon: true },
+                        nodes: [
+                            { prop: 'syntax', value: "'<color>'" },
+                            { prop: 'inherits', value: 'true' },
+                            { prop: 'initial-value', value: color.toCss() },
+                        ],
+                    })),
+                    ...(layer === undefined ? rules : [{ name: 'layer', params: layer, nodes: rules }]),
+                ],
+            }).toString();
+        });
     }
 
     verify(): readonly Finding[] {
         const { promote } = levels(this.contrast);
         return Record.collect(modes(this), (mode, roles) => {
             const ground = backdrops(roles);
-            const { distance } = sight(this.viewing[mode]);
+            const { distance, view } = sight(this.viewing[mode]);
             return [
                 ...Record.collect(KINDS, (role, kind) => ({
                     role,
@@ -354,7 +369,7 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
                     Array.cartesianWith(
                         Array.map(Array.ensure<Color>(roles[role]), (color, index) => ({ color, index })),
                         behind,
-                        ({ color, index }, backdrop) => Struct.keys(level).map((algorithm) => Finding.Contrast({ mode, role, index, backdrop: backdrop.layers, algorithm, contrast: Math.abs(color.contrast(backdrop.color, algorithm)), minimum: level[algorithm] })),
+                        ({ color, index }, backdrop) => Struct.keys(level).map((algorithm) => Finding.Contrast({ mode, role, index, backdrop: backdrop.layers, algorithm, contrast: Math.abs(color.contrast(backdrop.color, algorithm, view)), minimum: level[algorithm] })),
                     ).flat(),
                 ),
                 ...Array.cartesian([...GROUNDS, ...Struct.keys(ROLES.washes)], GROUNDS).flatMap(([role, base]) =>
@@ -382,8 +397,10 @@ const sight = ({ white, glare }: Pick<ViewingConditions, 'white' | 'glare'>) => 
     const seen = veil(glare / (1 + glare));
     const unseen = veil(-glare);
     const distance = (from: Color, to: Color, method: Methods = 'OK') => seen(from).deltaE(seen(to), method);
-    return { seen, distance, toward: (from: Color, to: Color, step: number) => unseen(seen(from).mix(seen(to), { ratio: Color.clampUnit(step / distance(from, to)) })) };
+    return { seen, unseen, distance, toward: (from: Color, to: Color, step: number) => unseen(seen(from).mix(seen(to), { ratio: Color.clampUnit(step / distance(from, to)) })), view: Function.memoize((color: Color): Color => REFERENCE.unseen(seen(color))) };
 };
+
+const REFERENCE = sight(ViewingConditions.srgb);
 
 const levels = (contrast: (typeof Contrast)['Type']) => {
     const ranked = Array.sort(
@@ -414,32 +431,42 @@ const SEEDS = Seeds.make({});
 
 const standard = Function.memoize((seeds: Seeds) => ColorScheme.derive({ seeds }));
 
-const cascade = Function.memoize((scheme: ColorScheme) => {
-    const variants = Array.flatMap(Array.prepend(Contrast.match(scheme.contrast, { Standard: () => [{ features: ['raised' as const], contrast: Contrast.cases.High.make({}) }], High: () => [] }), { features: Array.empty<keyof typeof MEDIA>(), contrast: scheme.contrast }), (axis) =>
-        Array.map(
-            [
-                { features: Array.empty<keyof typeof MEDIA>(), gamut: Color.gamuts.sRGB },
-                { features: ['wide' as const], gamut: Color.gamuts.P3 },
-            ] as const,
-            ({ features, gamut }) => ({ features: new Set([...axis.features, ...features]), variant: axis.contrast === scheme.contrast && gamut.space === scheme.gamut ? scheme : ColorScheme.derive({ ...Struct.pick(scheme, ['seeds', 'variant', 'distinction', 'viewing']), contrast: axis.contrast, gamut }) }),
+const cascade = Function.memoize((scheme: ColorScheme) =>
+    pipe(
+        Array.prepend(Contrast.match(scheme.contrast, { Standard: () => [{ features: ['raised' as const], contrast: Contrast.cases.High.make({}) }], High: () => [] }), { features: Array.empty<keyof typeof MEDIA>(), contrast: scheme.contrast }),
+        Array.flatMap((axis) =>
+            Array.map(
+                [
+                    { features: Array.empty<keyof typeof MEDIA>(), gamut: Color.gamuts.sRGB },
+                    { features: ['wide' as const], gamut: Color.gamuts.P3 },
+                ] as const,
+                ({ features, gamut }) =>
+                    Result.map(axis.contrast === scheme.contrast && gamut.space === scheme.gamut ? Result.succeed(scheme) : ColorScheme.derive({ ...Struct.pick(scheme, ['seeds', 'variant', 'distinction', 'viewing']), contrast: axis.contrast, gamut }), (variant) => ({
+                        features: new Set([...axis.features, ...features]),
+                        variant,
+                    })),
+            ),
         ),
-    );
-    const lengths = Record.map(Struct.Record(ROLES.series, 0), (_, role) =>
-        Array.min(
-            Array.flatMap(variants, ({ variant }) => [variant.light[role].length, variant.dark[role].length] as const),
-            Number.Order,
-        ),
-    );
-    const shared = (roles: Roles) => tokens({ ...roles, ...Record.map(lengths, (length, role) => Array.take(roles[role], length)) });
-    const [, blocks] = Array.mapAccum(variants, Array.empty<{ readonly features: ReadonlySet<keyof typeof MEDIA>; readonly values: ReadonlyMap<string, Color> }>(), (earlier, { features, variant }) => {
-        const prior = new Map(earlier.filter((block) => block.features.isSubsetOf(features)).flatMap(({ values }) => [...values]));
-        const emitted = Record.collect(modes(variant), (mode, roles) => shared(roles).map(({ name, color }) => ({ prop: `--color-${name}-${mode}`, color: color.to(spaces.OKLCH).rounded() })))
-            .flat()
-            .filter(({ prop, color }) => !Option.exists(Option.fromUndefinedOr(prior.get(prop)), (held) => held.equals(color)));
-        return [Array.append(earlier, { features, values: new Map(emitted.map(({ prop, color }) => [prop, color])) }), { query: [...features].map((feature) => MEDIA[feature]).join(' and '), declarations: emitted }] as const;
-    });
-    return { names: shared(scheme.light).map(({ name }) => name), blocks };
-});
+        Result.all,
+        Result.map((variants) => {
+            const lengths = Record.map(Struct.Record(ROLES.series, 0), (_, role) =>
+                Array.min(
+                    Array.flatMap(variants, ({ variant }) => [variant.light[role].length, variant.dark[role].length] as const),
+                    Number.Order,
+                ),
+            );
+            const shared = (roles: Roles) => tokens({ ...roles, ...Record.map(lengths, (length, role) => Array.take(roles[role], length)) });
+            const [, blocks] = Array.mapAccum(variants, Array.empty<{ readonly features: ReadonlySet<keyof typeof MEDIA>; readonly values: ReadonlyMap<string, Color> }>(), (earlier, { features, variant }) => {
+                const prior = new Map(earlier.filter((block) => block.features.isSubsetOf(features)).flatMap(({ values }) => [...values]));
+                const emitted = Record.collect(modes(variant), (mode, roles) => shared(roles).map(({ name, color }) => ({ prop: `--color-${name}-${mode}`, color: color.to(spaces.OKLCH).rounded() })))
+                    .flat()
+                    .filter(({ prop, color }) => !Option.exists(Option.fromUndefinedOr(prior.get(prop)), (held) => held.equals(color)));
+                return [Array.append(earlier, { features, values: new Map(emitted.map(({ prop, color }) => [prop, color])) }), { query: [...features].map((feature) => MEDIA[feature]).join(' and '), declarations: emitted }] as const;
+            });
+            return { names: shared(scheme.light).map(({ name }) => name), blocks };
+        }),
+    ),
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

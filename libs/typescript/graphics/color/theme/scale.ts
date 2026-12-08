@@ -21,7 +21,13 @@ class Scale extends Schema.Class<Scale, { readonly brand: unique symbol }>('Scal
 
     static readonly solve = (
         seed: Color,
-        { backdrops, targets, gamut = Color.gamuts.sRGB, shift = 0 }: { readonly backdrops: Array.NonEmptyReadonlyArray<Color>; readonly targets: Array.NonEmptyReadonlyArray<Parameters<Color['margin']>[1]>; readonly gamut?: (typeof Color.gamuts)[keyof typeof Color.gamuts]; readonly shift?: number },
+        {
+            backdrops,
+            targets,
+            gamut = Color.gamuts.sRGB,
+            shift = 0,
+            view,
+        }: { readonly backdrops: Array.NonEmptyReadonlyArray<Color>; readonly targets: Array.NonEmptyReadonlyArray<Parameters<Color['margin']>[1]>; readonly gamut?: (typeof Color.gamuts)[keyof typeof Color.gamuts]; readonly shift?: number; readonly view?: Parameters<Color['margin']>[2] },
     ): Scale => {
         const [anchor, chroma, hue] = seed.to(spaces.OKLCH).coords;
         const share = Option.match(Option.fromNullOr(hue), {
@@ -40,7 +46,7 @@ class Scale extends Schema.Class<Scale, { readonly brand: unique symbol }>('Scal
             Order.mapInput(Number.Order, (end: number) => {
                 const color = tone(end);
                 return Array.min(
-                    Array.map(targets, (level) => color.margin(backdrops, level)),
+                    Array.map(targets, (level) => color.margin(backdrops, level, view)),
                     Number.Order,
                 );
             }),
@@ -55,7 +61,7 @@ class Scale extends Schema.Class<Scale, { readonly brand: unique symbol }>('Scal
                 targets,
                 Array.map((level) =>
                     Option.getOrElse(
-                        Color.solve(tone, (color) => color.margin(backdrops, level) >= 1, { from, to: extreme }),
+                        Color.solve(tone, (color) => color.margin(backdrops, level, view) >= 1, { from, to: extreme }),
                         () => tone(extreme),
                     ),
                 ),
