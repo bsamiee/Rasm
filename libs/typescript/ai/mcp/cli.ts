@@ -17,6 +17,7 @@ import { HttpBody, HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse
 import { AddressResolver, Host, NetAddress } from 'effect/net';
 import { UserDirectories } from 'effect/persistence';
 import { type RpcMessage, RpcSerialization } from 'effect/rpc';
+import { HandlesApi } from '#/handles';
 import { Server } from '#/server';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -228,7 +229,10 @@ const serveHttp = Effect.fnUntraced(function* <E, R>(
                 const encoded = parser.encode(messages.filter(Schema.is(Called)).map(({ id }): RpcMessage.ResponseExitEncoded => ({ _tag: 'Exit', requestId: id, exit })));
                 return encoded === undefined ? HttpServerResponse.empty({ status: HttpStatus.fromLiteral('Accepted') }) : HttpServerResponse.raw(encoded, { contentType: serialization.contentType });
             });
-            return Effect.andThen(Effect.logError('application failed to start', cause), HttpRouter.toHttpEffect(Layer.mergeAll(HttpRouter.add('POST', '/', answered), HttpRouter.add('GET', '/', unavailable), HttpRouter.add('DELETE', '/', unavailable), HttpRouter.add('*', '/handles/*', unavailable))));
+            return Effect.andThen(
+                Effect.logError('application failed to start', cause),
+                HttpRouter.toHttpEffect(Layer.mergeAll(HttpRouter.add('POST', '/', answered), HttpRouter.add('GET', '/', unavailable), HttpRouter.add('DELETE', '/', unavailable), ...Record.values(HandlesApi.groups.handles.endpoints).map(({ method, path }) => HttpRouter.add(method, path, unavailable)))),
+            );
         }),
     );
     const handler = yield* Deferred.make<Effect.Success<typeof building>>();

@@ -19,15 +19,8 @@ interface RendererConfig {
 
 class Renderer extends Context.Service<Renderer>()('@rasm/web-hosting/html/renderer', {
     make: Effect.fnUntraced(function* ({ readTemplate, cache = true, budget = Duration.millis(500), noncePlaceholder, responses = ResponsePolicy.make({}) }: RendererConfig) {
-        const load = (path: string) =>
-            readTemplate(path).pipe(
-                Effect.filterOrFail(
-                    (source) => ['<!--app-html-->', '</head>', '</body>'].every((marker) => source.includes(marker)),
-                    () => HostingError.of({ _tag: 'Invalid' }, path)(),
-                ),
-            );
         return {
-            shell: cache ? yield* Cache.makeWith(load, { capacity: 32, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) }).pipe(Effect.map((cached) => (path: string) => Cache.get(cached, path))) : load,
+            shell: cache ? yield* Cache.makeWith(readTemplate, { capacity: 32, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) }).pipe(Effect.map((cached) => (path: string) => Cache.get(cached, path))) : readTemplate,
             defaults: { budget, noncePlaceholder, responses },
         };
     }),
