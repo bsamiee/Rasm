@@ -1,7 +1,7 @@
 import { Array, Option, Record, Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
-import { Field, RadioGroup } from 'effect/ui/kit';
+import { Field } from 'effect/ui/kit';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -28,6 +28,7 @@ const of = <A, I>(value: Schema.Codec<A, I>) => {
         update: ($, message) => $.emit(message),
         view: (h) => {
             const { label, description, required, disabled, control = 'radios', options, value: chosen, errors = [] } = h.props;
+            const name = h.id('options');
             const keyed = options.map((option, index) => ({ ...option, key: `${index}` }));
             const byKey = Record.fromIterableWith(keyed, (option) => [option.key, option.value]);
             const picked = Option.fromNullOr(chosen).pipe(
@@ -62,18 +63,26 @@ const of = <A, I>(value: Schema.Codec<A, I>) => {
                                       ),
                                   ),
                           )
-                        : RadioGroup(h, {
-                              props: { value: Option.getOrNull(picked), items: keyed.map((option) => ({ value: option.key, disabled: option.disabled })), disabled: field.disabled, required, invalid: field.invalid },
-                              onEmit: { Picked: ({ value: key }) => changed(key) },
-                              view: (group) =>
-                                  field
-                                      .root(h.div.attr('data-field', ''))
-                                      .children(
-                                          field.legend(h.span.attr('data-field-label', '')).children(label),
-                                          notes,
-                                          group.root(field.group(h.div.attr('data-choice', ''))).children(keyed.map((option) => group.radio({ element: field.member(h.button.attr('data-choice-option', '')).key(option.key), value: option.key }).children(option.label))),
-                                      ),
-                          });
+                        : field.root(field.group(h.fieldset.attr('data-field', ''))).children(
+                              field.legend(h.legend.attr('data-field-label', '')).children(label),
+                              notes,
+                              h.div.attr('data-choice', '').children(
+                                  keyed.map((option) =>
+                                      h.label
+                                          .key(option.key)
+                                          .attr('data-choice-option', '')
+                                          .children(
+                                              field
+                                                  .member(h.input)
+                                                  .attrs({ type: 'radio', name, value: option.key, required: required === true ? '' : undefined })
+                                                  .disabled(option.disabled === true)
+                                                  .checked(Option.contains(picked, option.key))
+                                                  .on('change', ({ value: key }) => changed(key)),
+                                              option.label,
+                                          ),
+                                  ),
+                              ),
+                          );
                 },
             });
         },

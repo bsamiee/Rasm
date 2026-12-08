@@ -92,7 +92,7 @@ Rasm styles `effect/ui/kit` exclusively with native CSS cascade layers, `@scope`
 |  [15]   | `./styles/collection.css`          | `@layer components` menu, listbox, option, and sortable rules on kit part attributes                 |
 |  [16]   | `./form/field`                     | `Field` labelled text control with errors, `Field.Focus` focusing the field at an issue path         |
 |  [17]   | `./form/error-summary`             | `ErrorSummary` GOV.UK summary of a `SchemaIssue`, `lines` and `at` reading its messages              |
-|  [18]   | `./form/choice`                    | `Choice.of(value)` single choice over kit `RadioGroup`, or a native select with `control`            |
+|  [18]   | `./form/choice`                    | `Choice.of(value)` single choice over native radios in a fieldset, or a native select with `control` |
 |  [19]   | `./styles/form.css`                | `@layer components` field, choice, select, and error summary rules on part attributes                |
 |  [20]   | `./navigation/app-shell`           | `AppShell` header, main, and footer slots, a sticky header, and its own `SkipLink`                   |
 |  [21]   | `./navigation/section-nav`         | `SectionNav` in-page links marking the section scrolling settles on with `aria-current`              |
