@@ -30,8 +30,6 @@ type Finding = Data.TaggedEnum<{
 
 const MODES = ['light', 'dark'] as const;
 
-const VEILING_GLARE = 0.01;
-
 const ROLES = {
     grounds: { planes: ['canvas', 'surface', 'panel'], raised: ['overlay', 'elevated'] },
     washes: { hover: { ink: 'pole', steps: 2 }, pressed: { ink: 'pole', steps: 4 }, highlight: { ink: 'accent', steps: 2 }, selected: { ink: 'accent', steps: 4 }, dangerSurface: { ink: 'danger', steps: 4 }, disabledSurface: { ink: 'pole', steps: 1 } },
@@ -86,7 +84,7 @@ class Roles extends Schema.Opaque<Roles>()(
     ) => {
         const { space } = gamut;
         const { promote, ranked, ladder } = levels(contrast);
-        const { distance, toward } = sight(viewing.white);
+        const { distance, toward } = sight(viewing);
         const prefer = canvas.luminance() > pole.luminance() ? 'darker' : 'lighter';
         const white = Color.of(space, [1, 1, 1]);
         const black = Color.of(space, [0, 0, 0]);
@@ -245,9 +243,9 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
             (seed) => seed.toGamut({ space: gamut.space }),
         );
         const hues = Struct.omit(tuned, MODES);
-        const { white, adapting, background, surround } = ViewingConditions.srgb;
+        const { white, adapting, background, surround, glare } = ViewingConditions.srgb;
         const luminance = adapting / background;
-        const viewed = viewing ?? Record.map(Struct.pick(tuned, MODES), (canvas) => ViewingConditions.of({ white, luminance, surround: surround * luminance }, sight(white).seen(canvas)));
+        const viewed = viewing ?? Record.map(Struct.pick(tuned, MODES), (canvas) => ViewingConditions.of({ white, luminance, surround: surround * luminance, glare }, sight(ViewingConditions.srgb).seen(canvas)));
         const lines = Record.map(hues, (seed) => viewed.light.correlates(seed));
         const solved = {
             light: Roles.derive({ canvas: tuned.light, pole: tuned.dark, hues, lines }, { contrast, gamut, distinction, viewing: viewed.light }),
@@ -343,7 +341,7 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
         const { promote } = levels(this.contrast);
         return Record.collect(modes(this), (mode, roles) => {
             const ground = backdrops(roles);
-            const { distance } = sight(this.viewing[mode].white);
+            const { distance } = sight(this.viewing[mode]);
             return [
                 ...Record.collect(KINDS, (role, kind) => ({
                     role,
@@ -379,10 +377,10 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const sight = (white: Color) => {
+const sight = ({ white, glare }: Pick<ViewingConditions, 'white' | 'glare'>) => {
     const veil = (ratio: number) => (color: Color) => color.mix(white, { ratio, space: spaces.XYZ_D65 });
-    const seen = veil(VEILING_GLARE / (1 + VEILING_GLARE));
-    const unseen = veil(-VEILING_GLARE);
+    const seen = veil(glare / (1 + glare));
+    const unseen = veil(-glare);
     const distance = (from: Color, to: Color, method: Methods = 'OK') => seen(from).deltaE(seen(to), method);
     return { seen, distance, toward: (from: Color, to: Color, step: number) => unseen(seen(from).mix(seen(to), { ratio: Color.clampUnit(step / distance(from, to)) })) };
 };

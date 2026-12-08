@@ -20,13 +20,16 @@ const MODELS = {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+const Share = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
+
 class Correlates extends Schema.Opaque<Correlates>()(Schema.Struct(Struct.Record(['J', 'C', 'h', 's', 'Q', 'M', 'H'], Schema.Finite))) {}
 
 class ViewingConditions extends Schema.Class<ViewingConditions, { readonly brand: unique symbol }>('ViewingConditions')({
     white: Color,
     adapting: Schema.Finite.check(Schema.isGreaterThan(0)),
-    background: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
+    background: Share,
     surround: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
+    glare: Share,
     adaptation: Schema.TaggedUnion({ Discounted: {}, Partial: {} }),
 }) {
     // --- [SCHEMAS]
@@ -37,12 +40,12 @@ class ViewingConditions extends Schema.Class<ViewingConditions, { readonly brand
 
     // --- [CONSTRUCTORS]
 
-    static readonly of = ({ white, luminance, surround }: { readonly white: Color; readonly luminance: number; readonly surround: number }, background: Color): ViewingConditions => {
+    static readonly of = ({ white, luminance, surround, glare }: { readonly white: Color; readonly luminance: number; readonly surround: number; readonly glare: number }, background: Color): ViewingConditions => {
         const relative = background.luminance() / white.luminance();
-        return ViewingConditions.make({ white, adapting: luminance * relative, background: relative, surround: surround / luminance, adaptation: { _tag: 'Partial' } });
+        return ViewingConditions.make({ white, adapting: luminance * relative, background: relative, surround: surround / luminance, glare, adaptation: { _tag: 'Partial' } });
     };
 
-    static readonly srgb = ViewingConditions.of({ white: Color.of(spaces.sRGB, [1, 1, 1]), luminance: 80, surround: (64 * 0.2) / Math.PI }, Color.of(spaces.sRGB_Linear, [0.2, 0.2, 0.2]));
+    static readonly srgb = ViewingConditions.of({ white: Color.of(spaces.sRGB, [1, 1, 1]), luminance: 80, surround: (64 * 0.2) / Math.PI, glare: 0.01 }, Color.of(spaces.sRGB_Linear, [0.2, 0.2, 0.2]));
 
     // --- [CORRELATES]
 
