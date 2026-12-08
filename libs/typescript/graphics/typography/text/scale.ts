@@ -6,7 +6,7 @@ import { calculateTypeScale, type UtopiaTypeConfig } from 'utopia-core';
 const Range = Schema.Struct(Struct.Record(['min', 'max'], Schema.Finite.check(Schema.isGreaterThan(0))));
 const Ends = Schema.Struct(Struct.Record(['smallest', 'largest'], Schema.Finite));
 class TypeScale extends Schema.Class<TypeScale, { readonly brand: unique symbol }>('TypeScale')({
-    width: Range,
+    width: Range.check(Schema.makeFilter(({ min, max }) => min < max, { expected: 'min < max' })),
     size: Range,
     ratio: Range,
     range: Schema.Struct(Struct.Record(['negative', 'positive'], Schema.Natural)),

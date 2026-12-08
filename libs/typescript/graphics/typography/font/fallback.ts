@@ -21,7 +21,7 @@ class FontFallback extends Schema.Class<FontFallback, { readonly brand: unique s
             const names = yield* Array.match(Array.dedupe(Array.getSomes([local.fullName, local.postscriptName])), { onEmpty: () => Result.fail(TypographyError.unsupported(`local() name of ${local.name}`)), onNonEmpty: Result.succeed });
             const sizeAdjust = advance.web / advance.local;
             const { ascender, descender, lineGap } = web.metrics.extents.horizontal;
-            return FontFallback.make({ local: names, sizeAdjust, ascentOverride: ascender / sizeAdjust, descentOverride: -descender / sizeAdjust, lineGapOverride: lineGap / sizeAdjust });
+            return yield* Result.fromOption(FontFallback.makeOption({ local: names, sizeAdjust, ascentOverride: ascender / sizeAdjust, descentOverride: -descender / sizeAdjust, lineGapOverride: lineGap / sizeAdjust }), () => TypographyError.unsupported(`negative line metrics of ${web.name}`));
         });
 }
 
