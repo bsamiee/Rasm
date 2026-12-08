@@ -1,6 +1,6 @@
 import { events } from '@rasm/indesign/events';
 import { inspect } from '@rasm/indesign/inspection/readings';
-import { preflight } from '@rasm/indesign/preflight/preflight';
+import { preflight } from '@rasm/indesign/preflight/process';
 import { render } from '@rasm/indesign/render';
 import { Handlers } from '@rasm/indesign/requests/handlers';
 import { Adjust, Call, Change, FindChange, Inspect, Preflight } from '@rasm/indesign/requests/records';

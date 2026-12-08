@@ -14,7 +14,7 @@
         "./events": "./events.ts",
         "./inspection/readings": "./inspection/readings.ts",
         "./inspection/records": "./inspection/records.shared.ts",
-        "./preflight/preflight": "./preflight/preflight.ts",
+        "./preflight/process": "./preflight/process.ts",
         "./preflight/records": "./preflight/records.shared.ts",
         "./render": "./render.ts",
         "./requests/handlers": "./requests/handlers.ts",
