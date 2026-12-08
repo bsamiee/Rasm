@@ -370,29 +370,41 @@ export default definePlugin({
         }),
         'single-export': defineRule({
             meta: { messages: { multipleExports: 'Export at most one concept per module (`{{first}}` is already exported; fold `{{name}}` under `{{first}}` or split into its own module).' } },
-            create: (context) => ({
-                Program: ({ body }) =>
-                    Array.matchLeft(
-                        Array.dedupeWith(
+            create: (context) => {
+                const schemaRooted = (node: ESTree.Node | null): boolean =>
+                    Match.value(node).pipe(
+                        Match.when({ type: 'CallExpression' }, ({ callee }) => schemaRooted(callee)),
+                        Match.when({ type: 'MemberExpression', computed: false, property: { type: 'Identifier', name: Match.is('Class', 'TaggedClass', 'Opaque') } }, ({ object }) => Option.exists(imported(context.sourceCode, object), ({ source, name }) => source === 'effect' && name === 'Schema')),
+                        Match.orElse(Function.constFalse),
+                    );
+                return {
+                    Program: ({ body }) => {
+                        const exported = Array.dedupeWith(
                             body.flatMap(
                                 Match.type<ESTree.Program['body'][number]>().pipe(
-                                    Match.when({ type: 'ExportDefaultDeclaration' }, (node): readonly { readonly name: string; readonly node: ESTree.Node }[] => [{ name: 'default', node }]),
+                                    Match.when({ type: 'ExportDefaultDeclaration' }, (node): readonly { readonly name: string; readonly node: ESTree.Node; readonly declared: Option.Option<ESTree.Node> }[] => [{ name: 'default', node, declared: Option.some(node.declaration) }]),
                                     Match.when({ type: 'ExportNamedDeclaration' }, (node) => [
-                                        ...node.specifiers.map((specifier) => ({ name: nameOf(specifier.exported), node: specifier })),
-                                        ...Option.toArray(Option.fromNullishOr(node.declaration))
-                                            .flatMap((declaration) => context.sourceCode.getDeclaredVariables(declaration))
-                                            .filter(({ scope }) => scope === context.sourceCode.getScope(node))
-                                            .flatMap(({ identifiers }) => identifiers)
-                                            .map((identifier) => ({ name: identifier.name, node: identifier })),
+                                        ...node.specifiers.map((specifier) => ({ name: nameOf(specifier.exported), node: specifier, declared: resolve(context.sourceCode, specifier.local).pipe(Option.flatMapNullishOr(({ defs }) => defs[0]?.node)) })),
+                                        ...Option.toArray(Option.fromNullishOr(node.declaration)).flatMap((declaration) =>
+                                            context.sourceCode
+                                                .getDeclaredVariables(declaration)
+                                                .filter(({ scope }) => scope === context.sourceCode.getScope(node))
+                                                .flatMap(({ identifiers }) => identifiers)
+                                                .map((identifier) => ({ name: identifier.name, node: identifier, declared: Option.some<ESTree.Node>(declaration) })),
+                                        ),
                                     ]),
                                     Match.orElse(() => []),
                                 ),
                             ),
                             (left, right) => left.name === right.name,
-                        ),
-                        { onEmpty: Function.constVoid, onNonEmpty: (first, rest) => rest.forEach(({ name, node }) => context.report({ node, messageId: 'multipleExports', data: { first: first.name, name } })) },
-                    ),
-            }),
+                        );
+                        Array.matchLeft(exported.every(({ declared }) => Option.exists(declared, (node) => node.type === 'ClassDeclaration' && schemaRooted(node.superClass))) ? [] : exported, {
+                            onEmpty: Function.constVoid,
+                            onNonEmpty: (first, rest) => rest.forEach(({ name, node }) => context.report({ node, messageId: 'multipleExports', data: { first: first.name, name } })),
+                        });
+                    },
+                };
+            },
         }),
     },
 });
