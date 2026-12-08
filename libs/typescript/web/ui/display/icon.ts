@@ -25,7 +25,7 @@ const Icon = Html.component({
         const { icon, label } = h.props;
         return Match.value(icon)
             .pipe(
-                Match.when(Schema.is(SpriteSymbol), (symbol) => h.svg.attr('viewBox', symbol.viewBox.toViewBox()).children(h.use.attr('href', symbol.href))),
+                Match.when(Schema.is(SpriteSymbol), (symbol) => h.svg.attr('viewBox', symbol.viewBox.join(' ')).children(h.use.attr('href', symbol.href))),
                 Match.orElse((nodes) =>
                     h.svg
                         .class('lucide')

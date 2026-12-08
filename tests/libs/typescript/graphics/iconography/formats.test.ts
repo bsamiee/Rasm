@@ -7,7 +7,6 @@ import { Icon } from '@rasm/iconography/source/icon';
 import { Master } from '@rasm/iconography/source/master';
 import { SpriteSheet } from '@rasm/iconography/sprite/sheet';
 import { SpriteSymbol } from '@rasm/iconography/sprite/symbol';
-import { Box } from '@rasm/vector/primitives/box';
 import { Effect, Layer, Path, Predicate } from 'effect';
 import { Digest } from 'effect/crypto';
 import { decode } from 'fast-png';
@@ -103,8 +102,8 @@ describe(SpriteSheet, () => {
                     Master.parse('<svg:svg xmlns:svg="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><svg:path d="M0 0h20v20H0z"/></svg:svg>'),
                 ]);
                 const sprite = yield* SpriteSheet.build({ a, 'a-b': ab, 'v1.2': dotted, ns: prefixed }, { prefix: 'ic-', optimize: true });
-                assert.deepStrictEqual(sprite.symbols['a'], SpriteSymbol.make({ id: 'ic-a', viewBox: Box.make({ x: 0, y: 0, width: 24, height: 24 }) }));
-                assert.deepStrictEqual([sprite.symbols['v1.2']?.href, sprite.symbols['v1.2']?.viewBox.toViewBox()], ['#ic-v1.2', '0 0 16 16']);
+                assert.deepStrictEqual(sprite.symbols['a'], SpriteSymbol.make({ id: 'ic-a', viewBox: [0, 0, 24, 24] }));
+                assert.deepStrictEqual([sprite.symbols['v1.2']?.href, sprite.symbols['v1.2']?.viewBox], ['#ic-v1.2', [0, 0, 16, 16]]);
                 assert.strictEqual(sprite.svg.includes('<svg:') || sprite.svg.includes('display:none'), false);
                 assert.strictEqual(sprite.svg.includes('aria-hidden="true"'), true);
                 const root = yield* Master.parseSvgRoot(sprite.svg, 'sprite');

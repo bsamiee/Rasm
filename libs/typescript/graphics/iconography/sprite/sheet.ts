@@ -140,7 +140,7 @@ class SpriteSheet extends Schema.Class<SpriteSheet, { readonly brand: unique sym
                 children: [...(defs.length > 0 ? [{ name: 'defs', attributes: {}, children: [...defs] } satisfies Xml.Element] : []), ...extracted.map(Struct.get('symbol'))],
             }),
         ).pipe(Stream.pipeThroughChannel(Xml.encodeString()), Stream.mkString, Effect.orDie);
-        return SpriteSheet.make({ svg, symbols: Record.fromEntries(validated.map(({ name, symbolId, master }) => [name, SpriteSymbol.make({ id: symbolId, viewBox: master.viewBox })] as const)) });
+        return SpriteSheet.make({ svg, symbols: Record.fromEntries(validated.map(({ name, symbolId, master: { viewBox } }) => [name, SpriteSymbol.make({ id: symbolId, viewBox: [viewBox.x, viewBox.y, viewBox.width, viewBox.height] })] as const)) });
     });
 }
 
