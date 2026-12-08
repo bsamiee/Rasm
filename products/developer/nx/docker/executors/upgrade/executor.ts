@@ -1,4 +1,5 @@
 import { join, posix } from 'node:path';
+import { parseDockerfileAst, ShellLex } from '@e2b/dockerfile-utils';
 import { executor } from '@rasm/nx/executor';
 import { run } from '@rasm/process/run';
 import { Array, Cause, Console, Effect, FileSystem, flow, Number, Option, Order, Record, Schema, String, Struct } from 'effect';
@@ -7,7 +8,6 @@ import { applyEdits, modify } from 'jsonc-parser';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PIN_PATTERN = /^(?<repository>[^@]+):(?<version>v?\d+(?:\.\d+)*)(?<tail>[\w.-]*)$/u;
-const ESCAPE_DIRECTIVE = /^#\s*escape\s*=\s*(?<char>[\\`])\s*$/iu;
 const NUMERIC_ORDER = Order.make(flow(new Intl.Collator('en', { numeric: true }).compare, Number.sign));
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -28,29 +28,23 @@ const ManifestImages = Schema.fromJsonString(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const parseDockerfilePins = (text: string) => {
-    const lines = text.split(/(?<=\n)/u);
-    const escape =
-        Array.takeWhile(lines, (line) => line.trim().startsWith('#'))
-            .flatMap((line) => Array.fromNullishOr(ESCAPE_DIRECTIVE.exec(line.trim())?.groups?.['char']))
-            .at(0) ?? '\\';
-    const trailing = new RegExp(`${RegExp.escape(escape)}+$`, 'u');
-    const masked = lines
-        .map((raw) => {
-            const body = raw.replace(/\r?\n$/u, '');
-            const end = ((trailing.exec(body.trimEnd())?.[0].length ?? 0) & 1) === 1 ? body.lastIndexOf(escape) : raw.length;
-            return raw.slice(0, /^\s*(?:#|$)/u.test(body) ? 0 : end).padEnd(raw.length);
-        })
-        .join('');
-    return [...masked.matchAll(/[^\n]+/gu)]
-        .map((instruction) => ({ offset: instruction.index, words: [...instruction[0].matchAll(/\S+/gu)] }))
-        .filter(({ words }) => words[0]?.[0].toUpperCase() === 'FROM')
-        .flatMap(({ offset, words }) =>
-            Array.fromNullishOr(words.slice(1).find((word) => !word[0].startsWith('--')))
-                .filter((word) => !word[0].includes('$'))
-                .map((word) => ({ value: word[0], start: offset + word.index, end: offset + word.index + word[0].length, line: text.slice(0, offset + word.index).split('\n').length })),
-        );
-};
+const dockerfile = (file: string) => (text: string) =>
+    Effect.try({ try: () => parseDockerfileAst(text), catch: (cause) => new Cause.UnknownError(cause, `${file} does not parse`) }).pipe(
+        Effect.map(({ instructions, escapeToken }) => {
+            const literal = new ShellLex(escapeToken, { skipUnsetEnv: false });
+            const lines = text.split(/(?<=\n)/u);
+            const pins = instructions
+                .filter(({ name }) => name === 'FROM')
+                .flatMap(({ args, startLine, endLine }) =>
+                    Array.head(args).pipe(
+                        Option.filter((image) => literal.processWord(image) === image),
+                        Option.flatMap((image) => Option.map(Array.findFirstIndex(lines.slice(startLine - 1, endLine), String.includes(image)), (index) => ({ value: image, line: startLine + index }))),
+                        Option.toArray,
+                    ),
+                );
+            return { lines, pins };
+        }),
+    );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -87,8 +81,16 @@ const upgradeDocker = executor(
                 ),
             { concurrency: 'unbounded' },
         );
-        const parsed = yield* Effect.forEach(dockerfiles, (name) => Effect.map(fs.readFileString(join(folder, name)), (text) => ({ file: posix.join(project.data.root, name), spans: parseDockerfilePins(text) })), { concurrency: 'unbounded' });
-        const pins = Array.dedupe([...Record.values(images), ...parsed.flatMap(({ spans }) => spans.map(Struct.get('value')))]).flatMap((from) =>
+        const parsed = yield* Effect.forEach(
+            dockerfiles.map((name) => posix.join(project.data.root, name)),
+            (file) =>
+                fs.readFileString(join(root, file)).pipe(
+                    Effect.flatMap(dockerfile(file)),
+                    Effect.map(({ pins }) => ({ file, pins })),
+                ),
+            { concurrency: 'unbounded' },
+        );
+        const pins = Array.dedupe([...Record.values(images), ...parsed.flatMap((read) => read.pins.map(Struct.get('value')))]).flatMap((from) =>
             Array.fromNullishOr(PIN_PATTERN.exec(from)?.groups).map(({ repository = '', version = '', tail = '' }) => ({ from, repository, pattern: `${version.replaceAll(/\d+/gu, '[0-9]+')}${tail}`.replaceAll('.', '[.]') })),
         );
         const [moved, failures] = yield* Effect.partition(
@@ -123,18 +125,13 @@ const upgradeDocker = executor(
         );
         yield* Effect.forEach(
             parsed,
-            Effect.fnUntraced(function* ({ file, spans }) {
-                const text = yield* Effect.when(fs.readFileString(join(root, file)), Effect.succeed(!dryRun && spans.some(({ value }) => moves.has(value))));
-                const moving = Option.match(text, { onNone: () => spans, onSome: parseDockerfilePins }).flatMap((span) => Array.fromNullishOr(moves.get(span.value)).map((to) => ({ ...span, to })));
+            Effect.fnUntraced(function* ({ file, pins: stated }) {
+                const held = yield* Effect.when(Effect.flatMap(fs.readFileString(join(root, file)), dockerfile(file)), Effect.succeed(!dryRun && stated.some(({ value }) => moves.has(value))));
+                const moving = Option.match(held, { onNone: () => stated, onSome: Struct.get('pins') }).flatMap((pin) => Array.fromNullishOr(moves.get(pin.value)).map((to) => ({ ...pin, to })));
                 yield* Effect.forEach(moving, ({ line, value, to }) => Console.log(`${file}:${line} ${value} -> ${to}`), { discard: true });
-                yield* text.pipe(
+                yield* held.pipe(
                     Option.filter(() => Array.isReadonlyArrayNonEmpty(moving)),
-                    Option.map((held) =>
-                        fs.writeFileString(
-                            join(root, file),
-                            moving.toReversed().reduce((edited, { start, end, to }) => `${edited.slice(0, start)}${to}${edited.slice(end)}`, held),
-                        ),
-                    ),
+                    Option.map(({ lines }) => fs.writeFileString(join(root, file), lines.map((source, index) => moving.filter(({ line }) => line === index + 1).reduce((edited, { value, to }) => edited.replace(value, () => to), source)).join(''))),
                     Effect.transposeOption,
                 );
             }),

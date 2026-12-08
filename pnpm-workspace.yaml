@@ -62,6 +62,7 @@ catalog:
     # --- [PARSING]
 
     '@decimalturn/toml-patch': 3.3.5 # TOML edits keeping layout and comments
+    '@e2b/dockerfile-utils': 0.1.2 # BuildKit's Dockerfile parser and shell lexer ported to TypeScript
     '@plist/parse': 1.1.0 # Binary, XML, and OpenStep property-list parser
     '@types/whatwg-mimetype': 5.0.0
     '@types/yargs': 17.0.35

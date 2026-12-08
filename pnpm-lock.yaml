@@ -66,6 +66,9 @@ catalogs:
     '@decimalturn/toml-patch':
       specifier: 3.3.5
       version: 3.3.5
+    '@e2b/dockerfile-utils':
+      specifier: 0.1.2
+      version: 0.1.2
     '@effect/chat-discord':
       specifier: 4.2.1
       version: 4.2.1
@@ -2805,6 +2808,9 @@ importers:
 
   products/developer/nx/docker:
     dependencies:
+      '@e2b/dockerfile-utils':
+        specifier: 'catalog:'
+        version: 0.1.2
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/nx
@@ -5851,6 +5857,10 @@ packages:
   '@decimalturn/toml-patch@3.3.5':
     resolution: {integrity: sha512-wDpbuGijCxafoiTksxv8K85f/7KwRyd3+YegiwU5f3ztBZ7mr9YhA8J8wKq1lQmcXMuun2/cukTUQ5Rd+eJJ1g==}
     engines: {node: '>=16'}
+
+  '@e2b/dockerfile-utils@0.1.2':
+    resolution: {integrity: sha512-05xv2gW5JRlHe/AJK6bpO7ux/+1CQDKT27icQWeH1caqq7YySfQ7NwuN4WHRe5rM2jCJH79fML0JWXTkbn4d6A==}
+    engines: {node: '>=22'}
 
   '@effect/chat-discord@4.2.1':
     resolution: {integrity: sha512-aNT3EvOs1Yh9ZqeGAWcRBwp8Otzur3Iuf/xpddBeeIoijSd9x9s68FE02A3tdLUeGbDh1wp7VhNsUJb9xEIW5g==}
@@ -13537,6 +13547,8 @@ snapshots:
       postcss-selector-parser: 7.2.1
 
   '@decimalturn/toml-patch@3.3.5': {}
+
+  '@e2b/dockerfile-utils@0.1.2': {}
 
   '@effect/chat-discord@4.2.1(dfx@1.1.2(effect@4.2.1(patch_hash=a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2)))(effect@4.2.1(patch_hash=a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2))':
     dependencies:

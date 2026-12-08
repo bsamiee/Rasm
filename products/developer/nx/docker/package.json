@@ -32,6 +32,7 @@
         "access": "public"
     },
     "dependencies": {
+        "@e2b/dockerfile-utils": "catalog:",
         "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",
         "effect": "catalog:",
