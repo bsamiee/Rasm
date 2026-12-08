@@ -29,6 +29,8 @@ const ROLES = {
     series: ['chart', 'sequential', 'diverging'],
 } as const;
 
+const MEDIA = { wide: '(color-gamut: p3)', raised: '(prefers-contrast: more)' } as const;
+
 const KINDS = {
     ...Struct.Record(ROLES.inks.body, 'body' as const),
     ...Struct.Record(ROLES.inks.text, 'text' as const),
@@ -159,6 +161,7 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
     variant: Variant,
     contrast: Contrast,
     distinction: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(Color.jnd)),
+    gamut: Color.fields.space,
     light: Roles,
     dark: Roles,
 }) {
@@ -208,7 +211,7 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
             1,
             0,
         );
-        return ColorScheme.make({ seeds: given, variant, contrast, distinction, ...Record.map(solved, ({ roles }, mode) => Roles.make({ ...roles, chart: chart[mode] })) });
+        return ColorScheme.make({ seeds: given, variant, contrast, distinction, gamut: gamut.space, ...Record.map(solved, ({ roles }, mode) => Roles.make({ ...roles, chart: chart[mode] })) });
     };
 
     // --- [OPERATIONS]
@@ -229,21 +232,18 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
     }
 
     toCss({ layer }: { readonly layer?: string } = {}): string {
-        const declarations = (scheme: ColorScheme) => Record.collect(modes(scheme), (mode, roles) => tokens(roles).map(({ name, color }) => ({ prop: `--color-${name}-${mode}`, color: color.to(spaces.OKLCH) }))).flat();
-        const base = declarations(this);
-        const narrow = Record.fromIterableWith(base, ({ prop, color }) => [prop, color]);
-        const wide = declarations(displayP3(this)).filter(({ prop, color }) => Option.exists(Record.get(narrow, prop), (held) => !held.equals(color)));
+        const [base, ...overrides] = cascade(this);
         const rules = [
             {
                 selector: ':root',
                 raws: { semicolon: true },
                 nodes: [...tokens(this.light).map(({ name }) => ({ prop: `--color-${name}`, value: `light-dark(${Record.collect(modes(this), (mode) => `var(--color-${name}-${mode})`).join(', ')})` })), { prop: 'color-scheme', value: Struct.keys(modes(this)).join(' ') }],
             },
-            ...(Array.isArrayNonEmpty(wide) ? [{ name: 'media', params: '(color-gamut: p3)', nodes: [{ selector: ':root', raws: { semicolon: true }, nodes: wide.map(({ prop, color }) => ({ prop, value: color.toCss() })) }] }] : []),
+            ...overrides.filter(({ declarations }) => Array.isArrayNonEmpty(declarations)).map(({ query, declarations }) => ({ name: 'media', params: query, nodes: [{ selector: ':root', raws: { semicolon: true }, nodes: declarations.map(({ prop, color }) => ({ prop, value: color.toCss() })) }] })),
         ];
         return root({
             nodes: [
-                ...base.map(({ prop, color }) => ({
+                ...base.declarations.map(({ prop, color }) => ({
                     name: 'property',
                     params: prop,
                     raws: { semicolon: true },
@@ -327,7 +327,28 @@ const SEEDS = Seeds.make({});
 
 const standard = Function.memoize((seeds: Seeds) => ColorScheme.derive({ seeds }));
 
-const displayP3 = Function.memoize((scheme: ColorScheme) => ColorScheme.derive({ ...Struct.pick(scheme, ['seeds', 'variant', 'contrast', 'distinction']), gamut: Color.gamuts.P3 }));
+const cascade = Function.memoize((scheme: ColorScheme) => {
+    const [, blocks] = Array.mapAccum(
+        Array.flatMap(Array.prepend(Contrast.match(scheme.contrast, { Standard: () => [{ features: ['raised' as const], contrast: Contrast.cases.High.make({}) }], High: () => [] }), { features: Array.empty<keyof typeof MEDIA>(), contrast: scheme.contrast }), (axis) =>
+            Array.map(
+                [
+                    { features: Array.empty<keyof typeof MEDIA>(), gamut: Color.gamuts.sRGB },
+                    { features: ['wide' as const], gamut: Color.gamuts.P3 },
+                ] as const,
+                ({ features, gamut }) => ({ features: new Set([...axis.features, ...features]), variant: axis.contrast === scheme.contrast && gamut.space === scheme.gamut ? scheme : ColorScheme.derive({ ...Struct.pick(scheme, ['seeds', 'variant', 'distinction']), contrast: axis.contrast, gamut }) }),
+            ),
+        ),
+        Array.empty<{ readonly features: ReadonlySet<keyof typeof MEDIA>; readonly values: ReadonlyMap<string, Color> }>(),
+        (earlier, { features, variant }) => {
+            const prior = new Map(earlier.filter((block) => block.features.isSubsetOf(features)).flatMap(({ values }) => [...values]));
+            const emitted = Record.collect(modes(variant), (mode, roles) => tokens(roles).map(({ name, color }) => ({ prop: `--color-${name}-${mode}`, color: color.to(spaces.OKLCH) })))
+                .flat()
+                .filter(({ prop, color }) => !Option.exists(Option.fromUndefinedOr(prior.get(prop)), (held) => held.equals(color)));
+            return [Array.append(earlier, { features, values: new Map(emitted.map(({ prop, color }) => [prop, color])) }), { query: [...features].map((feature) => MEDIA[feature]).join(' and '), declarations: emitted }] as const;
+        },
+    );
+    return blocks;
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
