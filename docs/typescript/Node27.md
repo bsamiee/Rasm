@@ -60,6 +60,7 @@ Built-in usage rules:
 - `effect/encoding` `Zip` builds and reads ZIP archives on every host, as `node:zlib` ZIP members emit `ExperimentalWarning`
 - `node:fs` `mkdtempDisposableSync` integrates with `using` and `Effect.acquireDisposable` to delete temporary test directories automatically
 - `node:module` `findPackageJSON` and `node:crypto` `hash` replace custom manifest walks and third-party hashing packages on Node
+- `--build-sea` with `useCodeCache` writes `node:sea:compile-cache` entries that no Node 27 release reads at startup, so single executables cache through `NODE_COMPILE_CACHE` until Node ships that reader
 
 ## [05]-[FLAGS_AND_DIAGNOSTICS]
 
