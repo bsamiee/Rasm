@@ -1,11 +1,10 @@
 import { dirname } from 'node:path';
 import { layer } from '@effect/platform-node/NodeFileSystem';
-import { Array, ByteSize, Console, DateTime, Duration, Effect, Equal, FileSystem, Formatter, Logger, Option, Predicate, Ref, Schedule, Schema, SchemaTransformation, ScopedRef } from 'effect';
+import { Array, ByteSize, Console, DateTime, Duration, Effect, Equal, FileSystem, Formatter, Logger, Option, Ref, Schema, SchemaTransformation, ScopedRef } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const DEFAULTS = { size: ByteSize.mebibytes(8), age: Duration.days(1), backups: 7, batchWindow: Duration.millis(100) };
-const LOCK = { attempts: 50, staleAge: Duration.seconds(30), retryWait: Duration.millis(10) };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -67,19 +66,6 @@ const toLogger = Effect.fnUntraced(function* <Message>(
                             files.open(lock, { flag: 'wx', mode: 0o600 }).pipe(
                                 Effect.flatMap((created) => created.stat),
                                 Effect.scoped,
-                                Effect.catchReason('PlatformError', 'AlreadyExists', (_reason, error) =>
-                                    Effect.all([stat(lock), olderThan(LOCK.staleAge)]).pipe(
-                                        Effect.flatMap(([existing, stale]) =>
-                                            existing.pipe(
-                                                Option.filter((info) => Option.exists(info.mtime, stale)),
-                                                Option.map(release),
-                                                Effect.transposeOption,
-                                            ),
-                                        ),
-                                        Effect.andThen(error),
-                                    ),
-                                ),
-                                Effect.retry({ while: (error) => Predicate.isTagged(error.reason, 'AlreadyExists'), times: LOCK.attempts - 1, schedule: Schedule.spaced(LOCK.retryWait) }),
                             ),
                             release,
                         );
@@ -88,12 +74,23 @@ const toLogger = Effect.fnUntraced(function* <Message>(
                             Array.makeBy(shifting ? policy.backups + 1 : policy.backups, (step) => policy.backups - step),
                             (index) =>
                                 stat(slot(index)).pipe(
-                                    Effect.map(Option.map((entry) => ((shifting && index === policy.backups) || Option.exists(entry.mtime, expired) ? files.remove(slot(index), { force: true }) : files.rename(slot(index), slot(index + 1)).pipe(Effect.when(Effect.succeed(shifting)))))),
+                                    Effect.map(Option.map((entry) => ((shifting && index === policy.backups) || (index > 0 && Option.exists(entry.mtime, expired)) ? files.remove(slot(index), { force: true }) : files.rename(slot(index), slot(index + 1)).pipe(Effect.when(Effect.succeed(shifting)))))),
                                     Effect.flatMap(Effect.transposeOption),
                                 ),
                             { discard: true },
                         );
                     }).pipe(
+                        Effect.catchReason('PlatformError', 'AlreadyExists', () =>
+                            Effect.all([stat(lock), olderThan(Duration.seconds(30))]).pipe(
+                                Effect.flatMap(([existing, stale]) =>
+                                    existing.pipe(
+                                        Option.filter((info) => Option.exists(info.mtime, stale)),
+                                        Option.map(release),
+                                        Effect.transposeOption,
+                                    ),
+                                ),
+                            ),
+                        ),
                         Effect.scoped,
                         Effect.andThen(files.open(file, { flag: 'a', mode: 0o600 })),
                         Effect.flatMap((writer) => Effect.map(writer.stat, (info) => Option.some({ writer, info }))),
