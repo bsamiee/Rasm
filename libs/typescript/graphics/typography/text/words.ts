@@ -1,5 +1,5 @@
 import { Array, Data, Equal, Number, Option, Order, Struct } from 'effect';
-import { Locale, SegmenterWordType, WordSegmenter } from 'icu';
+import { Locale, WordSegmenter } from 'icu';
 import { Span } from '#/text/span';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -12,7 +12,7 @@ type Word = Data.TaggedEnum<{
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const BOUNDS = Struct.makeReducer({ start: Number.ReducerMin, end: Number.ReducerMax });
-const BY_END = Order.mapInput(Order.Number, ({ end }: { readonly end: number }) => end);
+const SIGNIFICANT = { Letter: /[\p{Alphabetic}--\p{M}]/v, Number: /\p{Nd}/v } as const satisfies Record<Word['_tag'], RegExp>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -20,23 +20,23 @@ const Word = Data.taggedEnum<Word>();
 
 class Words extends Data.Class<{ readonly text: string; readonly words: readonly Word[] }> {
     static readonly Word = Word;
-    static readonly #types = new Map<SegmenterWordType, (word: { readonly span: Span }) => Word>([
-        [SegmenterWordType.Letter, Word.Letter],
-        [SegmenterWordType.Number, Word.Number],
-    ]);
     static readonly of = (text: string, languages: readonly { readonly span: Span; readonly language: Option.Option<string> }[]): Words => {
-        const ends = Array.dedupeWith([Option.none<string>(), ...languages.map(Struct.get('language'))], Equal.equals)
+        const ends = Array.dedupe([Option.none<string>(), ...languages.map(Struct.get('language'))])
             .flatMap((language) =>
-                Array.unfold(Option.match(language, { onNone: () => WordSegmenter.createAuto(), onSome: (tag) => WordSegmenter.createAutoWithContentLocale(Locale.fromString(tag)) }).segment(text), (iterator) =>
-                    Option.map(
-                        Option.liftPredicate(iterator.next(), (end) => end >= 0),
-                        (end) => [{ end, type: iterator.wordType }, iterator] as const,
-                    ),
-                ).filter(({ end }) => end > 0 && Equal.equals(Array.findFirst(languages, ({ span }) => span.contains(end - 1)).pipe(Option.flatMap(Struct.get('language'))), language)),
+                Array.unfold(language.pipe(Option.map(Locale.fromString), Option.match({ onNone: WordSegmenter.createAuto, onSome: WordSegmenter.createAutoWithContentLocale })).segment(text), (iterator) =>
+                    Option.map(Option.liftPredicate(iterator.next(), Number.isGreaterThanOrEqualTo(0)), (end) => [end, iterator] as const),
+                ).filter((end) => Equal.equals(Array.findFirst(languages, ({ span }) => span.contains(end - 1)).pipe(Option.flatMap(Struct.get('language'))), language)),
             )
-            .toSorted(BY_END);
-        const [, words] = Array.mapAccum(ends, 0, (start, { end, type }) => [end, Option.map(Option.fromUndefinedOr(Words.#types.get(type)), (make) => make({ span: Span.make({ start, end }) }))] as const);
-        return new Words({ text, words: Array.getSomes(words) });
+            .toSorted(Order.Number);
+        return new Words({
+            text,
+            words: Array.window(ends, 2).flatMap(([start, end]) =>
+                Array.findFirst(Struct.keys(SIGNIFICANT), (tag) => SIGNIFICANT[tag].test(text.slice(start, end))).pipe(
+                    Option.map((tag) => Word[tag]({ span: Span.make({ start, end }) })),
+                    Option.toArray,
+                ),
+            ),
+        });
     };
 
     within(span: Span): readonly Word[] {
