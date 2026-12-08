@@ -5,7 +5,7 @@ import { DebugSession, ExitedEvent, Handles, InitializedEvent, OutputEvent, Resp
 import type { DebugProtocol } from '@vscode/debugprotocol';
 import { parse } from 'acorn-loose';
 import { base, simple } from 'acorn-walk';
-import { Array, Cause, Config, Context, Data, Deferred, Effect, Exit, FileSystem, Function, Layer, Logger, ManagedRuntime, Number, Option, Order, Path, Predicate, Queue, Record, Ref, Result, Schema, SchemaGetter, Semaphore, Stream, Struct } from 'effect';
+import { Array, Cause, Config, Context, Data, Deferred, Effect, Exit, FileSystem, Formatter, Function, Layer, Logger, ManagedRuntime, Number, Option, Order, Path, Predicate, Queue, Record, Ref, Result, Schema, SchemaGetter, Semaphore, Stream, Struct } from 'effect';
 import { ExtendScript } from '#/script.node';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -484,8 +484,7 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const quote = Schema.encodeSync(Schema.fromJsonString(Schema.String));
-const propertyExpression = (object: Option.Option<string>, name: string) => Option.match(object, { onNone: () => name, onSome: (prefix) => `${prefix}[${quote(name)}]` });
+const propertyExpression = (object: Option.Option<string>, name: string) => Option.match(object, { onNone: () => name, onSome: (prefix) => `${prefix}[${Formatter.formatJson(name)}]` });
 const invoke = <A>(subject: string, run: () => Promise<A>) => Effect.tryPromise({ try: run, catch: HostError.refused(subject) });
 const query = <S extends Schema.Top>(subject: string, run: () => Promise<unknown>, schema: S) => invoke(subject, run).pipe(Effect.flatMap(Schema.decodeUnknownEffect(schema)));
 const hostLine = ({ maps, firstLine }: SessionState, file: string, line: number) => Option.match(Record.get(maps, file), { onNone: () => Option.some<number>, onSome: Struct.get('host') })(line - firstLine + 1);
@@ -498,7 +497,7 @@ const buildBreakpointSet = (session: SessionState, engine: string) => ({
             Option.match(hostLine(session, file, line), {
                 onNone: () => Result.failVoid,
                 onSome: (target) => {
-                    const parts = logMessage?.split(/\{(?<expression>[^{}]*)\}/u).map((part, index) => (index % 2 === 0 ? quote(part) : `(${part})`));
+                    const parts = logMessage?.split(/\{(?<expression>[^{}]*)\}/u).map((part, index) => (index % 2 === 0 ? Formatter.formatJson(part) : `(${part})`));
                     const expressions = [...(condition !== undefined && condition.length > 0 ? [parts === undefined ? condition : `(${condition})`] : []), ...(parts === undefined ? [] : [`($.writeln(${parts.join(' + ')}), false)`])];
                     return Result.succeed({
                         '@file': file,
