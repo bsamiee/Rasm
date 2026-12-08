@@ -82,7 +82,7 @@ const make = Effect.fnUntraced(function* (config: { readonly fonts?: Fonts } = {
                 children: [
                     ...viewport.background.pipe(
                         Option.filter(({ alpha }) => alpha !== 0),
-                        Option.map((background) => ({ name: 'rect', attributes: { ...attributesOf(viewport.viewBox), style: `fill:${background.toHex()};stroke:none` }, children: [] })),
+                        Option.map((background) => ({ name: 'rect', attributes: { ...attributesOf(viewport.viewBox), style: `fill:${Theme.paint(background)};stroke:none` }, children: [] })),
                         Option.toArray,
                     ),
                     ...css.pipe(
@@ -110,7 +110,7 @@ const make = Effect.fnUntraced(function* (config: { readonly fonts?: Fonts } = {
             const { ink } = yield* extentsOf(icon.select(), { theme, fonts, dpi: undefined });
             return ink;
         }, Effect.scoped),
-        svg: Effect.fn('Renderer.svg')(function* (icon: Icon, { theme, optimize: minified = false, ...options }: Omit<RenderOptions, 'theme' | 'dpi'> & { readonly theme?: Theme | Parameters<typeof Theme.adaptiveCss>[0]; readonly optimize?: boolean } = {}) {
+        svg: Effect.fn('Renderer.svg')(function* (icon: Icon, { theme, optimize: minified = false, ...options }: Omit<RenderOptions, 'theme' | 'dpi'> & { readonly theme?: Theme | typeof Theme.Schemes.Type; readonly optimize?: boolean } = {}) {
             const styling = Match.value(theme).pipe(
                 Match.when(Match.undefined, () => ({ themes: Array.of(undefined), paint: Option.none<Theme>(), css: Option.none<string>() })),
                 Match.when(isTheme, (painted) => ({ themes: Array.of(painted), paint: Option.some(painted), css: Option.none<string>() })),

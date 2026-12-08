@@ -66,6 +66,7 @@
         "@rasm/vector": "workspace:*",
         "@solana/codecs": "catalog:",
         "aria-query": "catalog:",
+        "colorjs.io": "catalog:",
         "css-tree": "catalog:",
         "fast-png": "catalog:",
         "resvg-napi": "catalog:",
