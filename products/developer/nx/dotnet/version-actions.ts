@@ -109,27 +109,19 @@ const DotnetVersionActions = versionActions({
         const search = ['dotnet', 'package', 'search', actions.projectGraphNode.name, '--exact-match', '--prerelease', '--format', 'json'] as const;
         return yak !== undefined || Option.exists(archive, String.endsWith('.yak'))
             ? HttpClient.get(url).pipe(
-                  Effect.flatMap(
-                      HttpClientResponse.matchStatus({
-                          404: () => Effect.succeed(null),
-                          orElse: flow(
-                              HttpClientResponse.filterStatusOk,
-                              Effect.flatMap(HttpClientResponse.schemaBodyJson(YakVersions)),
-                              Effect.map((listed) =>
-                                  archive.pipe(
-                                      Option.map((path) => basename(path.replaceAll('\\', '/'))),
-                                      Option.match({
-                                          onNone: () => latestSemver(Array.map(listed, Struct.get('version')), url),
-                                          onSome: (name) =>
-                                              Array.findFirst(listed, ({ distributions }) => distributions.some(({ filename }) => filename.toLowerCase() === name.toLowerCase())).pipe(
-                                                  Option.map(({ version }) => ({ currentVersion: version, logText: `${url} (${name})` })),
-                                                  Option.getOrNull,
-                                              ),
-                                      }),
+                  Effect.flatMap(HttpClientResponse.matchStatus({ 404: () => Effect.succeed([]), orElse: flow(HttpClientResponse.filterStatusOk, Effect.flatMap(HttpClientResponse.schemaBodyJson(YakVersions))) })),
+                  Effect.map((listed) =>
+                      archive.pipe(
+                          Option.map((path) => basename(path.replaceAll('\\', '/'))),
+                          Option.match({
+                              onNone: () => latestSemver(Array.map(listed, Struct.get('version')), url),
+                              onSome: (name) =>
+                                  Array.findFirst(listed, ({ distributions }) => distributions.some(({ filename }) => filename.toLowerCase() === name.toLowerCase())).pipe(
+                                      Option.map(({ version }) => ({ currentVersion: version, logText: `${url} (${name})` })),
+                                      Option.getOrNull,
                                   ),
-                              ),
-                          ),
-                      }),
+                          }),
+                      ),
                   ),
               )
             : run(search, { cwd: tree.root }).pipe(
@@ -166,15 +158,10 @@ const DotnetVersionActions = versionActions({
                     pending.replaceAll('\r\n', '\n').split('\n'),
                     Result.liftPredicate((row: string) => !row.trimStart().startsWith(';'), Function.identity),
                 );
-                return Option.liftPredicate(rules.join('\n').trim(), String.isNonEmpty).pipe(
-                    Option.match({
-                        onNone: () => [],
-                        onSome: (body) => [
-                            [shipped, [released.trimEnd(), `## Release ${SemVer.format(version)}\n\n${body}\n`].filter(String.isNonEmpty).join('\n\n')],
-                            [unshipped, comments.map((comment) => `${comment}\n`).join('')],
-                        ],
-                    }),
-                );
+                return Option.toArray(Option.liftPredicate(rules.join('\n').trim(), String.isNonEmpty)).flatMap((body) => [
+                    [shipped, [released.trimEnd(), `## Release ${SemVer.format(version)}\n\n${body}\n`].filter(String.isNonEmpty).join('\n\n')] as const,
+                    [unshipped, comments.map((comment) => `${comment}\n`).join('')] as const,
+                ]);
             }),
         );
         return [...written, ...moved.flat()].map(([file, content]) => {
