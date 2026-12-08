@@ -728,9 +728,9 @@ patchedDependencies:
   culori@4.0.2: 74ea287b757e8cd37431bba7d48476bda390097e764aea23570fc0a7970f62c4
   effect@4.2.1: a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2
   flo-bezier3@10.0.1: 49e23c3a13ed375e43377dcb0f3c20bd0ca78337511da64593cbc5d3dcd6f08f
-  jscolorengine@1.7.3: 7b6c66397e6d20e4906079626a1445c96326b7e54e5a3931adc4838e6764d9fc
+  jscolorengine@1.7.3: 9894926e5e954657a46d9947eae45d7b96915c579e2ea257a82d190d55cec643
   mupdf@1.28.6: 5dae658db69b1203c67aede5a3366745d7e50f820c7c3a0ab87bfd71088669dc
-  spectral.js@3.0.0: 01bfc3fa333f7e3016588bd3847bcffb96725d36597cf3ec72db84da657844ea
+  spectral.js@3.0.0: efbe6c73772ba6bbbe05bcbc572b8ee8f86f6492aeb559f94a37d014792bf800
 
 importers:
 
@@ -1644,13 +1644,13 @@ importers:
         version: 4.0.2(patch_hash=74ea287b757e8cd37431bba7d48476bda390097e764aea23570fc0a7970f62c4)
       jscolorengine:
         specifier: 'catalog:'
-        version: 1.7.3(patch_hash=7b6c66397e6d20e4906079626a1445c96326b7e54e5a3931adc4838e6764d9fc)
+        version: 1.7.3(patch_hash=9894926e5e954657a46d9947eae45d7b96915c579e2ea257a82d190d55cec643)
       postcss:
         specifier: 'catalog:'
         version: 8.5.34
       spectral.js:
         specifier: 'catalog:'
-        version: 3.0.0(patch_hash=01bfc3fa333f7e3016588bd3847bcffb96725d36597cf3ec72db84da657844ea)
+        version: 3.0.0(patch_hash=efbe6c73772ba6bbbe05bcbc572b8ee8f86f6492aeb559f94a37d014792bf800)
     devDependencies:
       '@types/culori':
         specifier: 'catalog:'
@@ -17524,7 +17524,7 @@ snapshots:
     dependencies:
       argparse: 3.0.4
 
-  jscolorengine@1.7.3(patch_hash=7b6c66397e6d20e4906079626a1445c96326b7e54e5a3931adc4838e6764d9fc): {}
+  jscolorengine@1.7.3(patch_hash=9894926e5e954657a46d9947eae45d7b96915c579e2ea257a82d190d55cec643): {}
 
   jsesc@3.1.0: {}
 
@@ -18763,7 +18763,7 @@ snapshots:
 
   spdx-license-ids@3.0.24: {}
 
-  spectral.js@3.0.0(patch_hash=01bfc3fa333f7e3016588bd3847bcffb96725d36597cf3ec72db84da657844ea): {}
+  spectral.js@3.0.0(patch_hash=efbe6c73772ba6bbbe05bcbc572b8ee8f86f6492aeb559f94a37d014792bf800): {}
 
   split-ca@1.0.1: {}
 

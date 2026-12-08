@@ -40,3 +40,91 @@ index 0000000000000000000000000000000000000000..fdc1be2ddb27ef86c50980a11139d7e6
 +}
 +
 +export = embeddedProfile;
+diff --git a/src/main.d.ts b/src/main.d.ts
+index b3bd78eb40d57c7fc9e3d408219fc6e0ea5b6421..0bfe55be543107383694b6948adfc783428ff4c5 100644
+--- a/src/main.d.ts
++++ b/src/main.d.ts
+@@ -814,13 +814,81 @@ declare namespace jsColorEngine {
+     // Spectral
+     // ---------------------------------------------------------------------
+ 
+-    /** Spectral data and calculations. Loosely typed. */
++    /** The CIE standard illuminants `Spectral` tabulates. */
++    type SpectralIlluminantName = 'A' | 'C' | 'D50' | 'D55' | 'D65';
++
++    /** The CIE standard observers: `'2'` is CIE 1931 2°, `'10'` is CIE 1964 10°. */
++    type SpectralObserverName = '2' | '10';
++
++    /** Samples on a regular wavelength grid, as `toSpectral` wraps them. */
++    interface SpectralData {
++        /** First wavelength in `data`, in nm. */
++        startnm: number;
++        /** Last wavelength in `data`, in nm. */
++        endnm: number;
++        /** Spacing between consecutive `data` values, in nm. */
++        step: number;
++        /** Reflectance, transmittance, or SPD samples. */
++        data: readonly number[];
++    }
++
++    /** A relative spectral power distribution, about 100 at 560 nm. */
++    interface SpectralIlluminant extends SpectralData {
++        name: SpectralIlluminantName;
++        description: string;
++        /** Set on D50 alone. */
++        isDefault?: boolean;
++        /** Legacy scale denominator; `calculateXYZ` does not read it. */
++        range: number;
++        /** Correlated colour temperature, in kelvin. */
++        temp: number;
++        /** The tabulated 2° whitepoint `calculateXYZ` attaches to its result. */
++        whitePoint: WhitePoint;
++    }
++
++    /** The colour-matching functions x̄, ȳ, z̄ of one observer, on one grid. */
++    interface SpectralObserver {
++        name: SpectralObserverName;
++        description: string;
++        /** Set on `'2'` alone. */
++        isDefault?: boolean;
++        startnm: number;
++        endnm: number;
++        step: number;
++        /** Legacy scale denominator; `calculateXYZ` does not read it. */
++        range: number;
++        X: readonly number[];
++        Y: readonly number[];
++        Z: readonly number[];
++    }
++
++    /** Spectral data and reflectance to XYZ integration. Stateless. */
+     class Spectral {
+         constructor();
+         version: string;
+         name: string;
+         description: string;
+-        [key: string]: any;
++        /** The shared illuminant table. Treat as read-only. */
++        getIlluminants(): readonly SpectralIlluminant[];
++        /** An illuminant by its case-sensitive name, or false for a name the table lacks. */
++        getIlluminant(name: SpectralIlluminantName): SpectralIlluminant;
++        getIlluminant(name: string): SpectralIlluminant | false;
++        /** The shared observer table. Treat as read-only. */
++        getObservers(): readonly SpectralObserver[];
++        /** An observer by name, or false for a name the table lacks. */
++        getObserver(name: SpectralObserverName): SpectralObserver;
++        getObserver(name: string): SpectralObserver | false;
++        /** Wraps samples; a missing `nmStep` spreads the span over `data.length - 1`. */
++        toSpectral(startnm: number, endnm: number, data: readonly number[], nmStep?: number): SpectralData;
++        /**
++         * CIE tristimulus integration over the spectrum's own grid, with the
++         * illuminant and observer interpolated linearly onto it. The range
++         * clamps to the narrowest coverage of the three inputs, so a spectrum
++         * starting below that coverage must sit on a grid reaching its start.
++         * @returns X, Y, Z with Y = 1 for a perfect diffuser, carrying
++         *   `illuminant.whitePoint`
++         */
++        calculateXYZ(spectrum: SpectralData, illuminant: SpectralIlluminant, observer: SpectralObserver): XYZColor;
+     }
+ }
+ 

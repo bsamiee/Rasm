@@ -24,6 +24,7 @@
         "./palette": "./palette.ts",
         "./scale": "./scale.ts",
         "./scheme": "./scheme.ts",
+        "./spectral/spectrum": "./spectral/spectrum.ts",
         "./terminal": "./terminal.ts",
         "./vision/appearance": "./vision/appearance.ts",
         "./package.json": "./package.json"
@@ -39,6 +40,7 @@
             "./palette": "./dist/palette.js",
             "./scale": "./dist/scale.js",
             "./scheme": "./dist/scheme.js",
+            "./spectral/spectrum": "./dist/spectral/spectrum.js",
             "./terminal": "./dist/terminal.js",
             "./vision/appearance": "./dist/vision/appearance.js",
             "./package.json": "./package.json"

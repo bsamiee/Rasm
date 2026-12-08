@@ -106,6 +106,10 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
 
     static readonly FromInput = Schema.Union([Schema.toType(Color), Color.Css]);
 
+    static readonly Illuminant = Schema.Literals(Struct.keys(whitepoint[2]).filter((name) => Record.has(whitepoint[10], name))).pipe(Schema.brand('Illuminant'));
+
+    static readonly Adaptation = Schema.String.check(Schema.makeFilter((id) => Record.has(CATs, id), { expected: 'a registered chromatic adaptation transform id' })).pipe(Schema.brand('Adaptation'));
+
     // --- [GAMUTS]
 
     static readonly gamuts = {
@@ -143,11 +147,11 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
             catch: ColorError.of({ _tag: 'Parse' }, input),
         });
 
-    static readonly fromCctDuv = (cct: number, duv = 0, alpha: Color['alpha'] = 1) => fromXyz100(colorSpace['cct-duv'].xyz(cct, duv), alpha);
+    static readonly fromCctDuv = (cct: number, duv = 0, alpha: Color['alpha'] = 1) => measured(colorSpace['cct-duv'].xyz(cct, duv), alpha);
 
-    static readonly fromWavelength = (wavelength: number, alpha: Color['alpha'] = 1) => fromXyz100(colorSpace.wavelength.xyz(wavelength), alpha);
+    static readonly fromWavelength = (wavelength: number, alpha: Color['alpha'] = 1) => measured(colorSpace.wavelength.xyz(wavelength), alpha);
 
-    static readonly fromIlluminant = (illuminant: string, observer: 2 | 10 = 2) => Option.flatMap(Record.get(whitepoint[observer], illuminant), (xyz) => fromXyz100(xyz, 1));
+    static readonly fromIlluminant = (illuminant: typeof Color.Illuminant.Type, observer: 2 | 10 = 2): Color => fromXyz100(Struct.get(whitepoint[observer], illuminant), 1);
 
     // --- [MIXING]
 
@@ -271,8 +275,8 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         );
     }
 
-    adapt(from: Color, target: Color, method = 'Bradford'): Option.Option<Color> {
-        return Option.flatMap(Record.get(CATs, method), ({ id }) => fromXyz100(adapt(from.toXyz100(), target.toXyz100(), this.toXyz100(), { method: id }), this.alpha));
+    adapt(from: Color, target: Color, method?: typeof Color.Adaptation.Type): Color {
+        return fromXyz100(adapt(from.toXyz100(), target.toXyz100(), this.toXyz100(), { method }), this.alpha);
     }
 
     simulate(deficiency: keyof typeof DEFICIENCIES, severity = 1): Color {
@@ -430,15 +434,17 @@ const finite = (value: number | null | undefined): number | null => (Predicate.i
 
 const sanitized = (space: ColorSpace, coords: readonly (number | null | undefined)[], alpha: number | null | undefined): Color => Color.make({ space, coords: [finite(coords[0]), finite(coords[1]), finite(coords[2])], alpha: alpha === null ? null : Color.clampUnit(finite(alpha) ?? 1) });
 
-const fromXyz100 = (xyz: readonly number[], alpha: Color['alpha']) =>
+const fromXyz100 = (xyz: readonly number[], alpha: Color['alpha']): Color =>
+    sanitized(
+        spaces.XYZ_D65,
+        xyz.map((value) => value / 100),
+        alpha,
+    );
+
+const measured = (xyz: readonly number[], alpha: Color['alpha']) =>
     Option.map(
         Option.liftPredicate(xyz, (values) => values.every(Number.Number.isFinite)),
-        (values) =>
-            sanitized(
-                spaces.XYZ_D65,
-                values.map((value) => value / 100),
-                alpha,
-            ),
+        (values) => fromXyz100(values, alpha),
     );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

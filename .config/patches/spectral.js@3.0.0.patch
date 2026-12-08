@@ -19,11 +19,11 @@ index 0000000..1111111
 +export declare class Color {
 +    readonly sRGB: readonly [number, number, number];
 +    readonly lRGB: readonly [number, number, number];
-+    readonly R: readonly number[];
++    readonly R: readonly [number, ...number[]];
 +    readonly XYZ: readonly [number, number, number];
 +    readonly OKLab: readonly [number, number, number];
 +    readonly OKLCh: readonly [number, number, number];
-+    readonly KS: readonly number[];
++    readonly KS: readonly [number, ...number[]];
 +    readonly luminance: number;
 +    tintingStrength: number;
 +
