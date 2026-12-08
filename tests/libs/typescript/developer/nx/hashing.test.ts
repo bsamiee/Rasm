@@ -144,11 +144,13 @@ describe('executor inputs', () => {
 });
 
 describe('cache passes', () => {
-    it.for(['shared', 'relative'] as const)('keeps cache entries for each Nx context root under a %s data directory, skipping disk writes on warm hits', async (location, { workspace }) => {
+    it.for([
+        { location: 'shared', directory: (root: string) => join(root, 'tmp/project-graph-cache'), written: [true, false, false] },
+        { location: 'relative', directory: () => 'tmp/project-graph-cache', written: [false, true, true] },
+    ])('keeps cache entries for each Nx context root under a $location data directory, skipping disk writes on warm hits', async ({ directory, written }, { workspace }) => {
         const [first, second] = [join(workspace.root, 'first'), join(workspace.root, 'second')];
         workspace.write({ 'first/nx.json': '{}', 'first/read.txt': 'first', 'first/tool.lock': '1', 'second/nx.json': '{}', 'second/read.txt': 'second', 'second/tool.lock': '1' });
-        const directory = 'tmp/project-graph-cache';
-        vi.stubEnv('NX_WORKSPACE_DATA_DIRECTORY', location === 'shared' ? join(workspace.root, directory) : directory);
+        vi.stubEnv('NX_WORKSPACE_DATA_DIRECTORY', directory(workspace.root));
         const read = reading(['tool.lock']).createNodes?.[1];
 
         expect(read).toBeDefined();
@@ -157,7 +159,7 @@ describe('cache passes', () => {
 
         const initial = await inWorkspace(first);
         const other = await inWorkspace(second);
-        const hashFile = join(location === 'shared' ? workspace.root : first, directory, 'test-nx.hash');
+        const hashFile = resolve(first, directory(workspace.root), 'test-nx.hash');
         utimesSync(hashFile, 1000, 1000);
         workspace.write({ 'first/read.txt': 'edited', 'second/read.txt': 'edited' });
         const warm = await inWorkspace(first);
@@ -170,7 +172,7 @@ describe('cache passes', () => {
 
         expect(warmMtime).toBe(1_000_000);
         expect([initial, other, warm, moved, kept].map((rows) => rows[0]?.[1].projects?.['lib']?.metadata?.description)).toStrictEqual(['first', 'second', 'first', 'edited', 'second']);
-        expect([workspace.root, first, second].map((root) => existsSync(join(root, directory, 'test-nx.hash')))).toStrictEqual(location === 'shared' ? [true, false, false] : [false, true, true]);
+        expect([workspace.root, first, second].map((root) => existsSync(join(root, 'tmp/project-graph-cache/test-nx.hash')))).toStrictEqual(written);
     });
 
     it('invalidates cached entries when an exact or prefix-wildcard environment variable changes', async ({ workspace }) => {
@@ -360,9 +362,9 @@ describe('inferred projects', () => {
     });
 
     it.for([
-        { sourceFile: 'lib/index.ts', type: 'static' },
-        { sourceFile: 'lib/ignored.ts', type: 'implicit' },
-        { sourceFile: 'app/index.ts', type: 'implicit' },
+        { sourceFile: 'lib/index.ts', type: DependencyType.static },
+        { sourceFile: 'lib/ignored.ts', type: DependencyType.implicit },
+        { sourceFile: 'app/index.ts', type: DependencyType.implicit },
     ])('links a project by its edge from $sourceFile as Nx accepts it: $type', async ({ sourceFile, type }, { workspace }) => {
         const graph = await workspace.write({ '.gitignore': 'ignored.ts\n', 'app/project.json': '{ "name": "app" }', 'app/index.ts': '', 'lib/project.json': '{ "name": "lib" }', 'lib/index.ts': '', 'lib/ignored.ts': '' }).graph(
             createPlugin({
