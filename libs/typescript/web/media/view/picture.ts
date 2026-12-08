@@ -4,10 +4,9 @@ import { Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlHead } from 'effect/ui/html';
 import { MediaAsset } from '#/asset';
 import { Rendition } from '#/asset/rendition';
+import { Failure } from '#/view/failure';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
-
-const undetermined = new Intl.Locale('und');
 
 const high = '(dynamic-range: high)';
 
@@ -17,15 +16,6 @@ const loads = {
     deferred: { lazy: true, fetchpriority: undefined, decoding: 'async', preload: false },
     hidden: { lazy: true, fetchpriority: 'low', decoding: 'async', preload: false },
 } as const satisfies Record<string, { readonly lazy: boolean; readonly fetchpriority: 'high' | 'low' | undefined; readonly decoding: 'async' | undefined; readonly preload: boolean }>;
-
-const messages = Messages.make(
-    'en',
-    { failed: 'Image failed to load', retry: 'Try again', original: 'Open original image' },
-    {
-        fa: { failed: 'بارگذاری تصویر انجام نشد', retry: 'تلاش دوباره', original: 'باز کردن تصویر اصلی' },
-        ar: { failed: 'تعذّر تحميل الصورة', retry: 'إعادة المحاولة', original: 'فتح الصورة الأصلية' },
-    },
-);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -108,14 +98,10 @@ const Picture = Object.assign(
         view: (h, { attempt, status }) => {
             const { image, src, alt, focus, sizes, priority } = h.props;
             const { lazy, fetchpriority, decoding } = loads[priority];
-            const text = messages(h.reads.locale ?? undetermined);
             const pending = status === 'pending';
             const sized = lazy ? `auto, ${sizes}` : sizes;
             return status === 'failed'
-                ? h.div
-                      .attrs({ role: 'status', 'data-media-picture': '', 'data-status': status })
-                      .style({ aspectRatio: `${image.width} / ${image.height}` })
-                      .children(h.p(text.failed), h.button.attr('type', 'button').on('click', Message.ClickedRetry()).children(text.retry), h.a.attrs({ href: src, rel: 'noreferrer', target: '_blank' }).children(text.original))
+                ? Failure(h, { kind: 'image', href: src, extent: image, locale: h.reads.locale, retry: Message.ClickedRetry() })
                 : h.picture
                       .key(`${attempt}`)
                       .attrs({ 'data-media-picture': '', 'data-status': status })
@@ -124,7 +110,7 @@ const Picture = Object.assign(
                           h.img
                               .attrs({
                                   src,
-                                  alt: Alt.match(alt, { Decorative: () => '', Described: ({ text: described }) => described }),
+                                  alt: Alt.match(alt, { Decorative: () => '', Described: ({ text }) => text }),
                                   width: `${image.width}`,
                                   height: `${image.height}`,
                                   loading: lazy ? 'lazy' : undefined,

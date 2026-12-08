@@ -1,0 +1,23 @@
+/* --- [MODEL_VIEWER] ----------------------------------------------------------------- */
+
+@layer components {
+    model-viewer[data-model-viewer] {
+        display: block;
+        background-color: var(--media-color, transparent);
+        background-image: var(--media-placeholder, none);
+        background-repeat: no-repeat;
+        background-position: 50% 50%;
+        background-size: contain;
+
+        [slot='poster'] {
+            inline-size: 100%;
+            block-size: 100%;
+
+            img {
+                inline-size: 100%;
+                block-size: 100%;
+                object-fit: contain;
+            }
+        }
+    }
+}

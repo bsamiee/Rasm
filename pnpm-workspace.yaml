@@ -399,6 +399,11 @@ catalog:
     pixelmatch: 8.0.0 # Pixel difference of two equal-size RGBA images by OKLab HyAB distance, skipping anti-aliased pixels and drawing a diff mask
     thumbhash: 0.1.1 # Image placeholders holding alpha and aspect ratio in about 25 bytes, decoded to a PNG data URL in plain JavaScript
 
+    # --- [PLAYBACK]
+
+    '@videojs/html': 10.8.0 # Video player custom elements whose skins wrap a slotted native video with controls, captions, and keyboard shortcuts
+    hls.js: 1.7.4 # HLS playback through Media Source Extensions where a browser's video element plays no HLS itself
+
     # --- [TYPOGRAPHY]
 
     '@fontsource-variable/google-sans-flex': 5.3.5
@@ -700,6 +705,7 @@ peerDependencyRules:
         '@axe-core/playwright>playwright-core': '>=1.0.0-0' # Semver keeps the catalog's Playwright alpha out of `>= 1.0.0`, a range stating any release
         '@effect/doctest>vitest': '>=5.0.0-0'
         '@effect/sql-sqlite-wasm>@effect/wa-sqlite': ^0.2.1 # Its peer range stops below 0.2, while the package builds and tests on wa-sqlite 0.2.1
+        '@google/model-viewer>three': ^0.187.0 # Its peer range stops at 0.183, while it loads, renders, and captures glTF models on three 0.187
         bun-ffi-structs>typescript: '>=6.0.0-0' # Its peer range stops at 5, while its declarations, the one part reading TypeScript, type-check under 6 and 7
         html-validate>vitest: '>=5.0.0-0'
         stylelint-use-nesting>stylelint: ^18.0.0 # Its peer range `> 18` reads as 19 and up, while the plugin builds and tests on Stylelint 18
