@@ -5,11 +5,18 @@ import { Mount } from 'effect/ui';
 
 type Move = (rects: readonly DOMRectReadOnly[], at: number, tolerance: number) => Option.Option<number>;
 
+interface Candidate {
+    readonly index: number;
+    readonly offset: number;
+    readonly aligned: boolean;
+    readonly score: number;
+}
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const rows = { start: 'top', end: 'bottom' } as const;
 const columns = { start: 'left', end: 'right' } as const;
-const ranking = Order.Struct({ aligned: Order.flip(Order.Boolean), score: Order.Number, offset: Order.Number });
+const ranking: Order.Order<Candidate> = Order.Struct({ aligned: Order.flip(Order.Boolean), score: Order.Number, offset: Order.Number });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -18,14 +25,14 @@ const ahead =
     (rects, at, tolerance) =>
         Array.get(rects, at).pipe(
             Option.map((current) =>
-                rects.flatMap((rect, index) => {
+                rects.flatMap((rect, index): readonly Candidate[] => {
                     const gap = sign * (rect[near] - current[far]);
                     const offset = Math.abs(rect[across.start] + rect[across.end] - current[across.start] - current[across.end]) / 2;
                     const aligned = rect[across.start] < current[across.end] && rect[across.end] > current[across.start];
                     return index === at || gap < -tolerance ? [] : [{ index, offset, aligned, score: aligned ? gap : gap + 2 * offset }];
                 }),
             ),
-            Option.filter(Array.isReadonlyArrayNonEmpty),
+            Option.filter((candidates) => Array.isReadonlyArrayNonEmpty(candidates)),
             Option.map((candidates) => Array.min(candidates, ranking).index),
         );
 
