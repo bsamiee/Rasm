@@ -38,7 +38,6 @@
         "access": "public"
     },
     "dependencies": {
-        "@nx/oxlint": "catalog:",
         "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",
         "effect": "catalog:",

@@ -265,7 +265,7 @@ const plugin = createPlugin({
                 );
             }, Effect.scoped),
         });
-        const oxlintManifest = Option.filter(Option.fromUndefinedOr(paths.findManifest('oxlint', base)), () => Array.isReadonlyArrayNonEmpty(missedTsconfigs) || rootMissed);
+        const oxlintManifests = Option.filter(Option.all(['oxlint', '@nx/oxlint'].map((name) => Option.fromUndefinedOr(paths.findManifest(name, base)))), () => Array.isReadonlyArrayNonEmpty(missedTsconfigs) || rootMissed);
         const members = [...tsRoots].filter((root) => root !== '.');
         const [discovered, scanned] = yield* Effect.all(
             [
@@ -276,14 +276,14 @@ const plugin = createPlugin({
                             onSome: (config) => Effect.sync(() => [[config].filter((at) => existsSync(join(workspaceRoot, at)))]),
                         }),
                     ),
-                    Effect.succeed(Option.isSome(oxlintManifest)),
+                    Effect.succeed(Option.isSome(oxlintManifests)),
                 ),
                 Effect.when(
                     glob(
                         [SCRIPTS],
                         members.map((root) => posix.join(escapeGlob(root), '**')),
                     ),
-                    Effect.succeed(Option.isSome(oxlintManifest) && rootMissed),
+                    Effect.succeed(Option.isSome(oxlintManifests) && rootMissed),
                 ),
             ],
             { concurrency: 'unbounded' },
@@ -349,11 +349,11 @@ const plugin = createPlugin({
         const upstreamManifest = 'manifest' in namedInputs ? '^manifest' : `^{projectRoot}/${MANIFEST}`;
         const compilerDeps = [context.options.compiler, ...context.options.patches];
         const manifestRoots = new Set(manifestFiles.map(posix.dirname));
-        const oxlint = Option.map(oxlintManifest, (manifest) => {
+        const oxlint = Option.map(oxlintManifests, (installed) => {
             const backends = ['tsrs', 'oxlint-tsgolint'].filter((name) => paths.findManifest(name, base) !== undefined);
             const help = { command: `${context.exec()} oxlint --help`, example: { args: ['--type-check'] } };
             return {
-                installed: [manifest],
+                installed,
                 forProject: (folder: string) =>
                     Option.map(
                         Option.liftPredicate(folder, (at) => at !== '.' || unowned.length > 0),
@@ -386,7 +386,7 @@ const plugin = createPlugin({
                                 },
                                 inputs: [...[...(root === '.' ? unowned : []), ...configFiles].map((at) => paths.fileset(at)), ...(root === '.' ? [] : [posix.join('{projectRoot}', SCRIPTS)]), { externalDependencies: Array.dedupe(['oxlint', ...backends, ...held.flatMap(Struct.get('named'))]) }],
                                 configFiles,
-                                installed: [manifest],
+                                installed,
                                 help,
                             };
                         },

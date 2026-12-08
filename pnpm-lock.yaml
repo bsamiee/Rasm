@@ -2958,9 +2958,6 @@ importers:
 
   products/developer/nx/typescript:
     dependencies:
-      '@nx/oxlint':
-        specifier: 'catalog:'
-        version: 24.2.0-canary.20261204-2074541(@babel/traverse@7.29.14(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(nx@24.2.0-canary.20261204-2074541(@typescript/typescript6@6.0.2))(oxlint@1.96.0)(supports-color@10.2.2)(typescript@7.1.1-rc)
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/nx

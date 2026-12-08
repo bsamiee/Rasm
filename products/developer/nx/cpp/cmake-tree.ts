@@ -1,7 +1,7 @@
-import { createRequire } from 'node:module';
 import { type } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, posix, resolve } from 'node:path';
 import { env } from 'node:process';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { hashArray } from '@nx/devkit';
 import { paths } from '@rasm/nx/paths';
@@ -356,7 +356,7 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
         const { workspaceRoot, tree, presets } = this;
         return Effect.gen({ self: this }, function* () {
             const record = (yield* presets).record(preset);
-            yield* run(['cmake', '--preset', preset, '-C', createRequire(import.meta.url).resolve('#/executors/cmake/file-api.cmake'), ...words], {
+            yield* run(['cmake', '--preset', preset, '-C', fileURLToPath(import.meta.resolve('#/executors/cmake/file-api.cmake')), ...words], {
                 cwd: join(workspaceRoot, tree),
                 env: { NX_CPP_RECORD: record, NX_CPP_PRESET: preset, NX_CPP_QUERIES: KINDS.map((kind) => `${CLIENT}/${kind}`).join(';') },
                 stdout: 'inherit',
