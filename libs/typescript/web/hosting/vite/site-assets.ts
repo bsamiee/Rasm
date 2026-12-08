@@ -1,5 +1,6 @@
 import { parse, posix, resolve } from 'node:path';
 import { ColorScheme } from '@rasm/color/theme/scheme';
+import { CacheControl } from '@rasm/http/message/cache-control';
 import { MasterFile } from '@rasm/iconography/source/file';
 import { Array, Cause, Duration, Effect, Exit, Layer, Option, Record, Schema, String, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
@@ -109,6 +110,7 @@ const siteAssets = ({
         configureServer: ({ middlewares, watcher }) => {
             state.watcher = watcher;
             watcher.add([...state.watched]);
+            const cacheControl = Effect.runSync(Schema.encodeEffect(CacheControl)({ 'no-cache': true }));
             middlewares.use((request, response, next) => {
                 if (request.method !== 'GET' && request.method !== 'HEAD') {
                     next();
@@ -126,7 +128,7 @@ const siteAssets = ({
                                         response
                                             .setHeader('Content-Type', type)
                                             .setHeader('Content-Length', bytes.byteLength)
-                                            .setHeader('Cache-Control', 'no-cache')
+                                            .setHeader('Cache-Control', cacheControl)
                                             .end(request.method === 'HEAD' ? undefined : bytes),
                                 }),
                         }),
