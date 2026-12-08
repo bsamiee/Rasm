@@ -2,7 +2,7 @@ import { Form } from '@rasm/web-ui/form';
 import { Array, Effect, Match, Optic, Option, Predicate, Schema, String, Struct } from 'effect';
 import { FetchHttpClient, type HttpClientError } from 'effect/http';
 import { type HttpApi, HttpApiClient, type HttpApiEndpoint, type HttpApiGroup } from 'effect/http-api';
-import { Command } from 'effect/ui';
+import { Command, UiSchema } from 'effect/ui';
 import { Api, PlacementConflict, PreconditionFailed, Recovery } from '#/model/api';
 import { AssetId, Assets } from '#/model/asset';
 import { Composition, type Placement } from '#/model/placement';
@@ -26,7 +26,7 @@ const RequestError = Schema.TaggedUnion({
     HttpClientError: {},
 });
 
-const Remote = <F extends Schema.Struct.Fields>(loaded: F) => Schema.TaggedUnion({ Loading: {}, Loaded: loaded, Failed: { error: RequestError } });
+const Remote = <F extends Schema.Struct.Fields>(loaded: F) => UiSchema.TaggedEnum({ Loading: {}, Loaded: loaded, Failed: { error: RequestError } });
 
 const Tab = Schema.Literals(['entries', 'files', 'profile']);
 
@@ -72,7 +72,7 @@ const DraftLoad = Remote({ draft: Draft });
 
 const RecoveryLoad = Remote({ uploads: Schema.Array(Recovery) });
 
-const SaveDraftOutcome = Schema.TaggedUnion({
+const SaveDraftOutcome = UiSchema.TaggedEnum({
     Saved: { portfolio: Schema.toType(Portfolio), assets: Schema.toType(Assets.schema), revision: Schema.Natural, publish: Schema.Boolean },
     Failed: { error: RequestError, portfolio: Schema.toType(Portfolio) },
 });
@@ -114,8 +114,8 @@ const request = <A, B>(run: (api: Effect.Success<typeof client>) => Effect.Effec
 
 const LoadDraft = Command.make('Editor.LoadDraft', { args: {} }, () =>
     request(
-        (api) => Effect.map(api.documents.draft({}), ({ body, headers }) => DraftLoad.cases.Loaded.make({ draft: { portfolio: body.portfolio, saved: body.portfolio, assets: body.assets, revision: headers['draft-etag'] } })),
-        (error) => DraftLoad.cases.Failed.make({ error }),
+        (api) => Effect.map(api.documents.draft({}), ({ body, headers }) => DraftLoad.Loaded({ draft: { portfolio: body.portfolio, saved: body.portfolio, assets: body.assets, revision: headers['draft-etag'] } })),
+        (error) => DraftLoad.Failed({ error }),
     ),
 );
 
@@ -124,9 +124,9 @@ const SaveDraft = Command.make('Editor.SaveDraft', { args: Struct.omit(SaveDraft
         (api) =>
             Schema.encodeEffect(Portfolio)(portfolio).pipe(
                 Effect.flatMap((payload) => (publish ? api.documents.publish : api.documents.save)({ payload, headers: { 'if-match': revision } })),
-                Effect.map(({ headers }) => SaveDraftOutcome.cases.Saved.make({ portfolio, assets, revision: headers['draft-etag'], publish })),
+                Effect.map(({ headers }) => SaveDraftOutcome.Saved({ portfolio, assets, revision: headers['draft-etag'], publish })),
             ),
-        (error) => SaveDraftOutcome.cases.Failed.make({ error, portfolio }),
+        (error) => SaveDraftOutcome.Failed({ error, portfolio }),
     ),
 );
 
@@ -139,8 +139,8 @@ const DeleteAsset = Command.make('Editor.DeleteAsset', { args: { id: AssetId } }
 
 const LoadRecovery = Command.make('Editor.LoadRecovery', { args: {} }, () =>
     request(
-        (api) => Effect.map(api.assets.recovery({}), (uploads) => RecoveryLoad.cases.Loaded.make({ uploads })),
-        (error) => RecoveryLoad.cases.Failed.make({ error }),
+        (api) => Effect.map(api.assets.recovery({}), (uploads) => RecoveryLoad.Loaded({ uploads })),
+        (error) => RecoveryLoad.Failed({ error }),
     ),
 );
 

@@ -164,7 +164,7 @@ const loadRecoveryCommand = () => Command.map(EditorState.LoadRecovery.make({}),
 const saveDraftCommand = (args: Parameters<typeof EditorState.SaveDraft.make>[0]) => Command.map(EditorState.SaveDraft.make(args), (outcome) => EditorMessage.CompletedSaveDraft({ outcome }));
 const uploadFileCommand = ({ id, file, destination }: typeof EditorState.UploadItem.Type) => Command.map(Uploader.UploadFile.make({ file, destination }), (event) => EditorMessage.ReceivedUploadEvent({ id, event }));
 
-const editDraft = (model: EditorModel, update: (draft: typeof EditorState.Draft.Type) => typeof EditorState.Draft.Type): EditorModel => (EditorState.DraftLoad.guards.Loaded(model.document) ? { ...model, document: EditorState.DraftLoad.cases.Loaded.make({ draft: update(model.document.draft) }) } : model);
+const editDraft = (model: EditorModel, update: (draft: typeof EditorState.Draft.Type) => typeof EditorState.Draft.Type): EditorModel => (EditorState.DraftLoad.guards.Loaded(model.document) ? { ...model, document: EditorState.DraftLoad.Loaded({ draft: update(model.document.draft) }) } : model);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -177,7 +177,7 @@ const Editor = Html.component({
 }).make({
     init: ($) =>
         $.set({
-            document: EditorState.DraftLoad.cases.Loading.make({}),
+            document: EditorState.DraftLoad.Loading(),
             workspace: EditorState.Workspace.cases.Entries.make({ last: null }),
             tab: 'entries' as const,
             entryDetailsOpen: false,
@@ -188,7 +188,7 @@ const Editor = Html.component({
             saveError: null,
             reloadError: null,
             deleteError: null,
-            recovery: EditorState.RecoveryLoad.cases.Loading.make({}),
+            recovery: EditorState.RecoveryLoad.Loading(),
             discarding: false,
             discardError: null,
             uploadDestination: EditorState.UploadDestination.cases.Library.make({}),
@@ -201,9 +201,9 @@ const Editor = Html.component({
         }).run(loadDraftCommand(), loadRecoveryCommand()),
     onPropsChange: (props, prev) => (props.open && !prev.open ? EditorMessage.OpenedDialog() : undefined),
     update: {
-        OpenedDialog: ($) => (EditorState.DraftLoad.guards.Failed($.model.document) ? $.evolve({ document: EditorState.DraftLoad.cases.Loading.make({}) }).run(loadRecoveryCommand(), loadDraftCommand()) : $.run(loadRecoveryCommand())),
+        OpenedDialog: ($) => (EditorState.DraftLoad.guards.Failed($.model.document) ? $.evolve({ document: EditorState.DraftLoad.Loading() }).run(loadRecoveryCommand(), loadDraftCommand()) : $.run(loadRecoveryCommand())),
         RequestedClose: ($) => ($.model.busy === null ? $.send(SiteState.key, SiteState.SharedMessage.ClosedEditor()) : $.model),
-        RetriedLoad: ($) => $.evolve({ document: EditorState.DraftLoad.cases.Loading.make({}) }).run(loadDraftCommand()),
+        RetriedLoad: ($) => $.evolve({ document: EditorState.DraftLoad.Loading() }).run(loadDraftCommand()),
         CompletedLoadDraft: ($, { outcome }) => $.evolve({ document: outcome }),
         CompletedReloadDraft: ($, { outcome }) =>
             EditorState.DraftLoad.matchOrElse(
@@ -315,7 +315,7 @@ const Editor = Html.component({
                 Deleted: ({ id }) => $.set(editDraft($.model, Struct.evolve({ assets: Record.remove(id) }))).evolve({ busy: null, deleteError: null, chosenAsset: (chosen) => (chosen === id ? null : chosen) }),
                 Failed: ({ error }) => $.evolve({ busy: null, deleteError: error }).run(loadRecoveryCommand()),
             }),
-        RefreshedRecovery: ($) => $.evolve({ recovery: EditorState.RecoveryLoad.cases.Loading.make({}) }).run(loadRecoveryCommand()),
+        RefreshedRecovery: ($) => $.evolve({ recovery: EditorState.RecoveryLoad.Loading() }).run(loadRecoveryCommand()),
         CompletedLoadRecovery: ($, { outcome }) => $.evolve({ recovery: outcome }),
         ConfirmedDiscardUpload: ($, { upload }) => $.evolve({ discarding: true, discardError: null }).run(Command.map(EditorState.DiscardUpload.make({ upload }), (outcome) => EditorMessage.CompletedDiscardUpload({ outcome }))),
         CompletedDiscardUpload: ($, { outcome }) =>

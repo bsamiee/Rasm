@@ -96,6 +96,7 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 [STATE]: Editor components use `effect/ui/kit` (`Dialog`, `AlertDialog`, `Tabs`, `Toolbar`, `Form`, `Field`, `Input`, `Slider`, `Checkbox`, `CheckboxGroup`, `RadioGroup`, `Select`, `Menu`, `SortableList`, `FileDrop`, `Progress`) and `@rasm/web-ui` (`icon`, `form`, `interaction/confirm-dialog`, `interaction/action-menu`, `interaction/reorderable`):
 - Editor async operations in `editor/state.ts` run `HttpApiClient.make(Api)` inside `Command.make`, returning `Schema.TaggedUnion` outcomes
 - Draft edits are `Optic` modifications returning a new portfolio; identity against last saved or loaded snapshot marks unsaved work
+- Unions holding a draft portfolio build through `UiSchema.TaggedEnum` constructors, as schema `make` copies nested values
 - Save failures keep edits; `SchemaValidation.lines` and `SchemaValidation.fieldErrors` report issues; `FormFocusInvalid` uses `HtmlCommand.focus`
 - Draft and recovery loads each hold one `Remote` case (`Loading`, `Loaded`, `Failed`), and `busy` names the one running save, reload, or delete
 - `workspace` holds the entries panel as one `Workspace` case (list, entry with composition, or placement with file) and `tab` holds the active panel
