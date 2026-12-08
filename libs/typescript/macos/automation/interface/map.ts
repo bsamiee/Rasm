@@ -244,17 +244,12 @@ class InterfaceMap extends Data.Class<{ readonly application: typeof application
             Record.toEntries(shapes).filter(([locator, shape]) => shape.positional && !Record.has(stored, locator)),
             Record.toEntries(stored).filter(([locator, control]) => !Record.has(shapes, locator) && control.positional && Option.isNone(control.retired) && !Equal.equals(control.stats.verified, build)),
             (left, [locator, shape]) => {
-                const to = Option.getOrUndefined(shape.frame);
-                const matched =
-                    to === undefined
-                        ? undefined
-                        : Option.getOrUndefined(
-                              Array.findFirst(left, ([, control]) => {
-                                  const from = Option.getOrUndefined(control.frame);
-                                  return from !== undefined && Equal.equals(Struct.pick(control, ALIKE), Struct.pick(shape, ALIKE)) && Math.max(Math.abs(from[0][0] - to[0][0]), Math.abs(from[0][1] - to[0][1])) <= 8;
-                              }),
-                          );
-                return matched === undefined ? ([left, Option.none()] as const) : ([left.filter(([at]) => at !== matched[0]), Option.some([locator, matched[0]] as const)] as const);
+                const overlapping = left
+                    .filter(([, control]) => Equal.equals(Struct.pick(control, ALIKE), Struct.pick(shape, ALIKE)))
+                    .flatMap(([at, control]) => Option.toArray(Option.all({ from: control.frame, to: shape.frame })).map((frames) => ({ at, ...frames })))
+                    .filter(({ from: [[x1, y1], [w1, h1]], to: [[x2, y2], [w2, h2]] }) => x1 < x2 + w2 && x2 < x1 + w1 && y1 < y2 + h2 && y2 < y1 + h1);
+                const nearest = Option.liftPredicate(overlapping, Array.isArrayNonEmpty).pipe(Option.map(Array.min(Order.mapInput(Order.Number, ({ from: [[x1, y1]], to: [[x2, y2]] }: (typeof overlapping)[number]) => Math.hypot(x1 - x2, y1 - y2)))));
+                return Option.match(nearest, { onNone: () => [left, Option.none()] as const, onSome: ({ at }) => [left.filter(([remaining]) => remaining !== at), Option.some([locator, at] as const)] as const });
             },
         );
         const paired = Record.fromEntries(Array.getSomes(pairs));
