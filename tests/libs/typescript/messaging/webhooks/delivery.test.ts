@@ -18,7 +18,7 @@ import { Scheme } from '@rasm/webhooks/signing/scheme';
 import { CloudEvent, HTTP } from 'cloudevents';
 import { Array, Cause, DateTime, Duration, Effect, Exit, Fiber, Function, Layer, Metric, Number, Option, Queue, Record, Redacted, Ref, Result, Schedule, Schema, type Scope, Struct } from 'effect';
 import { Signature } from 'effect/crypto';
-import { FetchHttpClient, Headers, HttpClient, HttpClientError, HttpClientRequest, type HttpClientResponse, HttpEffect, HttpRouter, HttpServerRequest, HttpServerResponse, ProblemDetails } from 'effect/http';
+import { FetchHttpClient, Headers, HttpClient, HttpClientError, HttpClientRequest, type HttpClientResponse, HttpEffect, type HttpMethod, HttpRouter, HttpServerRequest, HttpServerResponse, ProblemDetails } from 'effect/http';
 import { CircuitBreaker, RateLimiter } from 'effect/persistence';
 import { TestClock } from 'effect/testing';
 import { Fixture } from '#/fixtures';
@@ -349,10 +349,11 @@ it.effect(
         const app = receiver.receive(({ id, event }) => Ref.update(seen, Array.append(`${id}:${event.type}`)));
         const client = yield* app.pipe(transport, Layer.build);
 
+        const allow = Option.some<readonly HttpMethod.HttpMethod[]>(['POST', 'OPTIONS']);
         const preflightGranted = yield* Effect.provide(sender.preflight(url, { rate: 60 }), client);
         const preflightClamped = yield* Effect.provide(sender.preflight(url, { rate: 200 }), client);
-        assert.deepStrictEqual(preflightGranted, { allowedOrigin: 'events.sender.example', allowedRate: Option.some(60), allow: Option.some(['POST', 'OPTIONS']) });
-        assert.deepStrictEqual(preflightClamped, { allowedOrigin: 'events.sender.example', allowedRate: Option.some(120), allow: Option.some(['POST', 'OPTIONS']) });
+        assert.deepStrictEqual(preflightGranted, { allowedOrigin: 'events.sender.example', allowedRate: Option.some(60), allow });
+        assert.deepStrictEqual(preflightClamped, { allowedOrigin: 'events.sender.example', allowedRate: Option.some(120), allow });
 
         const deniedPreflight = yield* Effect.provide(HttpClientRequest.options(url, { headers: { 'webhook-request-origin': 'evil.example' } }).pipe(HttpClient.execute, Effect.map(Struct.get('status'))), client);
         const disallowedMethod = yield* Effect.provide(
