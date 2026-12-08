@@ -9,12 +9,14 @@ import { Jwks, type JoseError, Jwt } from 'effect/jose';
 import { Head } from 'effect/ui';
 import { Html, HtmlHead, HtmlServer } from 'effect/ui/html';
 import type { WebApp } from '#/app';
+import { CurrentUser } from '#/auth/current-user';
 import { Session } from '#/auth/session';
 import { HostingError } from '#/errors';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type User = typeof Session.User.Type;
+type User = typeof CurrentUser.User.Type;
+type State = typeof Session.State.Type;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -44,7 +46,7 @@ const CloudflareClaims = Schema.Struct({
     email: Schema.optionalKey(Schema.String),
     name: Schema.optionalKey(Schema.String),
 });
-const UserJson = Schema.fromJsonString(Session.User);
+const UserJson = Schema.fromJsonString(CurrentUser.User);
 const DevelopmentCookie = Schema.Struct({ [DEVELOPMENT_COOKIE]: UserJson });
 const SignInForm = Schema.Struct({ email: Schema.Trim.check(Schema.isNonEmpty()) });
 const Provider = Schema.TaggedUnion({
@@ -149,19 +151,19 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
     // --- [LAYERS]
 
     static readonly provide = (...input: Parameters<typeof Identity.make>) => {
-        const services = Layer.mergeAll(Layer.effect(Session.RequireSignedIn, Identity.#middleware(Identity.requireSignedIn)), Layer.effect(Session.RequireAllowed, Identity.#middleware(Identity.requireAllowed))).pipe(Layer.provideMerge(Layer.effect(Identity, Identity.make(...input))));
+        const services = Layer.mergeAll(Layer.effect(CurrentUser.RequireSignedIn, Identity.#middleware(Identity.requireSignedIn)), Layer.effect(CurrentUser.RequireAllowed, Identity.#middleware(Identity.requireAllowed))).pipe(Layer.provideMerge(Layer.effect(Identity, Identity.make(...input))));
         return <A, E, R>(app: Layer.Layer<A, E, R>) => app.pipe(Layer.merge(Identity.pipe(Effect.map(Struct.get('routes')), Layer.unwrap)), HttpRouter.provideRequest(services), Layer.provide(services));
     };
 
     // --- [READERS]
 
     static readonly user = Identity.use(({ read }) => read);
-    static readonly session: Effect.Effect<Session, HttpApiError.ServiceUnavailable, Identity | HttpServerRequest.HttpServerRequest> = Identity.use(({ read, allowed }) =>
+    static readonly session: Effect.Effect<State, HttpApiError.ServiceUnavailable, Identity | HttpServerRequest.HttpServerRequest> = Identity.use(({ read, allowed }) =>
         Effect.map(
             read,
             Option.match({
-                onNone: (): Session => 'signedOut',
-                onSome: (user): Session => (isAllowed(allowed, user) ? 'allowed' : 'signedIn'),
+                onNone: (): State => 'signedOut',
+                onSome: (user): State => (isAllowed(allowed, user) ? 'allowed' : 'signedIn'),
             }),
         ),
     ).pipe(Effect.withSpan('Identity.session'));
@@ -187,7 +189,7 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
             );
             return <A, E2, R>(effect: Effect.Effect<A, E2, R>) =>
                 effect.pipe(
-                    Effect.provideServiceEffect(Session.CurrentUser, resolve),
+                    Effect.provideServiceEffect(CurrentUser, resolve),
                     HttpEffect.withPreResponseHandler((_, response) => Effect.succeed(ResponsePolicy.noStore(response))),
                 );
         });

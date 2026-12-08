@@ -10,7 +10,7 @@ const Editing = Schema.Struct({ edit: Schema.Literal('true') }).pipe(Schema.from
 
 const DialogPhase = Schema.Literals(['idle', 'open', 'closed']);
 
-class Bootstrap extends Schema.Opaque<Bootstrap>()(Schema.Struct({ published: PortfolioData, session: Session })) {}
+class Bootstrap extends Schema.Opaque<Bootstrap>()(Schema.Struct({ published: PortfolioData, session: Session.State })) {}
 
 const Shared = Schema.Struct({ ...Bootstrap.fields, reducedMotion: Schema.Boolean });
 

@@ -29,7 +29,7 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 
 [CONTRACT]: `HttpApiBuilder` serves and `HttpApiClient.make(Api)` inside `Command.make` calls one `Api` over `StoredPortfolio`, and editor mutations encode resolved `Portfolio`:
 - Expected failures are `HttpApiError` variants and `Api` member `Schema.TaggedError` classes with `httpApiStatus`, matched on `_tag`
-- `Session.RequireAllowed` is an `HttpApiMiddleware.Service` accepting allowed sessions on every endpoint except asset `read`
+- `CurrentUser.RequireAllowed` (`@rasm/web-hosting/auth/current-user`) is an `HttpApiMiddleware.Service` accepting allowed sessions on every endpoint except asset `read`
 - `Identity.provide` composes over `access` in `server/main.ts` and refuses cross-origin unsafe requests via `OriginPolicy` `crossOrigin`
 - Asset `read` types its path and failures in `Api` and answers with a ranged `HttpServerResponse` from `ObjectStorage.serve`
 - Rendered page is the only `HttpRouter` route
@@ -141,7 +141,7 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 - Suites verify SSR (`assertValidHtml`) and WCAG 2.2 AA accessibility (`Accessibility`)
 - UI suites use `TestHost` and `Locator` (`effect/ui/testing`) with `HtmlPlay`, `HtmlLocator`, and `BrowserCase` (`effect/ui/html/testing`)
 
-[IDENTITY]: Handlers read signed-in users via `Identity` (`@rasm/web-hosting/auth/identity`), and views read `Session` (`@rasm/web-hosting/auth/session`):
+[IDENTITY]: Handlers read signed-in users via `Identity` (`@rasm/web-hosting/auth/identity`), and views read the visitor-safe `Session` (`@rasm/web-hosting/auth/session`):
 - `ACCESS` holds JSON config for `ForwardAuth` headers or `CloudflareAccess` (`CF_Authorization` cookie or header)
 - `vite dev` without `ACCESS` serves an `HtmlServer` dev sign-in page; production refuses startup without `ACCESS` when `allowedEmails` is set
 - Pages stay public, access guards `Session.paths.signIn`, and owner endpoints refuse every other session

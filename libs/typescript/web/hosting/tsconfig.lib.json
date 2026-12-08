@@ -5,7 +5,7 @@
         "types": ["node"]
     },
     "include": ["**/*.ts"],
-    "exclude": ["dist", "cloudflare/serve.ts", "cloudflare/worker.ts"],
+    "exclude": ["dist", "cloudflare/kv.ts", "cloudflare/serve.ts", "cloudflare/worker.ts"],
     "references": [
         {
             "path": "../../network/http"

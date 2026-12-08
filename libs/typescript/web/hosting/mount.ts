@@ -46,8 +46,6 @@ const webCrypto = Layer.mergeAll(Digest.layerWebCrypto, Mac.layerWebCrypto, Sign
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class BackgroundTasks extends Context.Service<BackgroundTasks, { readonly waitUntil: <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) => Effect.Effect<void> }>()('@rasm/web-hosting/mount/BackgroundTasks') {}
-
 class Untraced extends Context.Service<Untraced, FindMyWay.Router<true>>()('@rasm/web-hosting/mount/Untraced') {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -66,30 +64,31 @@ const recording = (router: HttpRouter.HttpRouter, routes: FindMyWay.Router<true>
     });
 };
 
-const untraced = <A, E, R>(layer: Layer.Layer<A, E, R>) => layer.pipe(Layer.provide(Layer.effect(HttpRouter.HttpRouter, Effect.all([HttpRouter.HttpRouter, Untraced]).pipe(Effect.map(([router, held]) => recording(router, held, Option.none()))))));
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const mount = Object.assign(
-    <R, RServices, RRouter, ERouter>(
-        bindings: (context: { readonly app: WebApp; readonly options: Options<unknown> }) => Effect.Effect<
-            {
-                readonly runtime: { readonly [K in 'Sqlite' | 'Bucket' | 'Postgres' as Lowercase<K>]: (variable: string) => Effect.Effect<(typeof Bound)[K]['Type'], Config.ConfigError | Schema.SchemaError | HostingError> } & {
-                    readonly kv?: (variable: string) => Effect.Effect<(typeof Bound)['Kv']['Type'], Config.ConfigError | Schema.SchemaError | HostingError>;
-                    readonly json?: (variable: string) => unknown;
-                };
-                readonly services: Layer.Layer<Renderer | HttpClient.HttpClient, never, RServices>;
-                readonly router: Layer.Layer<HttpRouter.Request<'Requires', BackgroundTasks>, ERouter, RRouter | HttpRouter.HttpRouter>;
-            },
-            HostingError,
-            R | Scope.Scope
-        >,
-    ) =>
+class Mount extends Context.Service<Mount, { readonly waitUntil: <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) => Effect.Effect<void> }>()('@rasm/web-hosting/mount') {
+    // --- [MOUNTING]
+
+    static readonly make =
+        <R, RServices, RRouter, ERouter>(
+            bindings: (context: { readonly app: WebApp; readonly options: Options<unknown> }) => Effect.Effect<
+                {
+                    readonly runtime: { readonly [K in 'Sqlite' | 'Bucket' | 'Postgres' as Lowercase<K>]: (variable: string) => Effect.Effect<(typeof Bound)[K]['Type'], Config.ConfigError | Schema.SchemaError | HostingError> } & {
+                        readonly kv?: (variable: string) => Effect.Effect<(typeof Bound)['Kv']['Type'], Config.ConfigError | Schema.SchemaError | HostingError>;
+                        readonly json?: (variable: string) => unknown;
+                    };
+                    readonly services: Layer.Layer<Renderer | HttpClient.HttpClient, never, RServices>;
+                    readonly router: Layer.Layer<HttpRouter.Request<'Requires', Mount>, ERouter, RRouter | HttpRouter.HttpRouter>;
+                },
+                HostingError,
+                R | Scope.Scope
+            >,
+        ) =>
         <const E extends Record.ReadonlyRecord<string, Binding> = Record.ReadonlyRecord<string, Binding>, Err = never, ReadinessErr = never>(
             app: WebApp<E>,
             routes: (
                 bound: Schema.Struct<{ readonly [K in keyof E]: (typeof Bound)[E[K]['_tag']] }>['Type'],
-            ) => Layer.Layer<never, Err, Shared | Untraced | Layer.Success<typeof HttpServer.layerServices> | HttpRouter.HttpRouter | HttpRouter.Request<'Error', unknown> | HttpRouter.Request<'GlobalError', unknown> | HttpRouter.Request.From<'Requires', Shared | BackgroundTasks>>,
+            ) => Layer.Layer<never, Err, Shared | Untraced | Layer.Success<typeof HttpServer.layerServices> | HttpRouter.HttpRouter | HttpRouter.Request<'Error', unknown> | HttpRouter.Request<'GlobalError', unknown> | HttpRouter.Request.From<'Requires', Shared | Mount>>,
             options: Options<ReadinessErr> = {},
         ) => {
             const draining = Ref.makeUnsafe(false);
@@ -97,7 +96,7 @@ const mount = Object.assign(
             const serviceUnavailable = HttpServerResponse.empty({ status: HttpStatus.fromLiteral('ServiceUnavailable') });
             const probe = (options.readiness ?? Effect.void).pipe(Effect.tapError(Effect.logWarning), Effect.match({ onFailure: () => serviceUnavailable, onSuccess: () => noContent }));
             const hosted = Layer.mergeAll(
-                untraced(HttpRouter.addAll([HttpRouter.route('GET', WebApp.probes.liveness, noContent), HttpRouter.route('GET', WebApp.probes.readiness, Ref.get(draining).pipe(Effect.flatMap((closing) => (closing ? Effect.succeed(serviceUnavailable) : probe))))]).pipe(Layer.provide(HttpRouter.disableLogger))),
+                Mount.untraced(HttpRouter.addAll([HttpRouter.route('GET', WebApp.probes.liveness, noContent), HttpRouter.route('GET', WebApp.probes.readiness, Ref.get(draining).pipe(Effect.flatMap((closing) => (closing ? Effect.succeed(serviceUnavailable) : probe))))]).pipe(Layer.provide(HttpRouter.disableLogger))),
                 options.responses === false ? Layer.empty : HttpRouter.middleware((options.responses ?? ResponsePolicy.make({})).middleware(), { global: true }),
             );
             return {
@@ -153,10 +152,13 @@ const mount = Object.assign(
                     }),
                 ),
             };
-        },
-    { BackgroundTasks, untraced },
-);
+        };
+
+    // --- [ROUTES]
+
+    static readonly untraced = <A, E, R>(layer: Layer.Layer<A, E, R>) => layer.pipe(Layer.provide(Layer.effect(HttpRouter.HttpRouter, Effect.all([HttpRouter.HttpRouter, Untraced]).pipe(Effect.map(([router, held]) => recording(router, held, Option.none()))))));
+}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { mount };
+export { Mount };

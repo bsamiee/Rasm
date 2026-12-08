@@ -6,4 +6,4 @@ import '#/site/theme.css';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-hydrate(Site).pipe(Layer.provide(AtomRegistry.layer), Layer.launch, Effect.runFork);
+Site.pipe(hydrate, Layer.effectDiscard, Layer.provide(AtomRegistry.layer), Layer.launch, Effect.runFork);

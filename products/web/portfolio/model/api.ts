@@ -1,5 +1,5 @@
 import { Presigned } from '@rasm/object-storage/presigned';
-import { Session } from '@rasm/web-hosting/auth/session';
+import { CurrentUser } from '@rasm/web-hosting/auth/current-user';
 import { Array, Option, Result, Schema, SchemaTransformation } from 'effect';
 import { HttpApi, HttpApiClient, HttpApiEndpoint, HttpApiError, HttpApiGroup, HttpApiSchema } from 'effect/http-api';
 import { Asset } from '#/model/asset';
@@ -49,7 +49,7 @@ const contract = HttpApi.make('portfolio')
                     ...write,
                 }),
             )
-            .middleware(Session.RequireAllowed),
+            .middleware(CurrentUser.RequireAllowed),
         HttpApiGroup.make('assets')
             .add(
                 HttpApiEndpoint.get('recovery', '/assets/recovery', { success: Schema.Array(Recovery) }),
@@ -59,7 +59,7 @@ const contract = HttpApi.make('portfolio')
                 HttpApiEndpoint.post('complete', '/assets/:id/uploads/:attempt', { params: { id: Asset.Id, attempt: Schema.String }, error: [UploadRefused, HttpApiError.ConflictNoContent] }),
                 HttpApiEndpoint.delete('delete', '/assets/:id', { params: { id: Asset.Id }, error: [HttpApiError.ConflictNoContent] }),
             )
-            .middleware(Session.RequireAllowed)
+            .middleware(CurrentUser.RequireAllowed)
             .add(
                 HttpApiEndpoint.get('read', '/assets/:id/:width?', {
                     params: { id: Asset.Id, width: Schema.OptionFromOptionalKey(Schema.FiniteFromString.check(Schema.isInt())) },

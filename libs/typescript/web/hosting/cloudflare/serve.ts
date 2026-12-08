@@ -1,11 +1,12 @@
 import { env } from 'cloudflare:workers';
-import { Config, type Context, Effect, Function, Layer, Option, Predicate, Redacted, Schema, Struct } from 'effect';
+import { Config, Effect, Function, Layer, Option, Predicate, Redacted, Schema, Struct } from 'effect';
 import { FetchHttpClient, HttpMiddleware, HttpRouter } from 'effect/http';
 import { WebApp } from '#/app';
+import { WorkersKv } from '#/cloudflare/kv';
 import { Worker } from '#/cloudflare/worker';
 import { HostingError } from '#/errors';
 import { Renderer } from '#/html/renderer';
-import { mount } from '#/mount';
+import { Mount } from '#/mount';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -24,7 +25,7 @@ const decode = <S extends Schema.Decoder<unknown>>(schema: S, variable: string) 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const serve = Function.flow(
-    mount(({ app, options }) =>
+    Mount.make(({ app, options }) =>
         Effect.gen(function* () {
             const configured = yield* decode(Schema.NullishOr(Schema.NonEmptyString), WebApp.workerAssets.variable);
             const assets = configured === null ? undefined : yield* decode(configured === undefined ? Schema.UndefinedOr(RuntimeBinding.assets) : RuntimeBinding.assets, configured ?? WebApp.workerAssets.binding);
@@ -46,23 +47,23 @@ const serve = Function.flow(
                             { concurrency: 'unbounded' },
                         ).pipe(Effect.map(([environment, bucket, signing, { R2 }]) => R2.layer({ bucket, name: app.resourceName(environment, variable), signing }))),
                     postgres: (variable: string) => Effect.map(decode(RuntimeBinding.postgres, variable), ({ connectionString }) => Redacted.make(connectionString)),
-                    kv: (variable: string) => Effect.map(decode(RuntimeBinding.kv, variable), Worker.kv),
+                    kv: (variable: string) => Effect.map(decode(RuntimeBinding.kv, variable), WorkersKv.layer),
                     json: (variable: string): unknown => Reflect.get(env, variable),
                 },
                 services: Layer.merge(assets === undefined ? Renderer.layer({ ...options.renderer, readTemplate: (path) => HostingError.of({ _tag: 'Unavailable' }, path)() }) : Renderer.fromFetcher(assets, options.renderer), FetchHttpClient.layer),
-                router: HttpRouter.middleware<{ provides: Context.Service.Identifier<typeof mount.BackgroundTasks> }>()(
+                router: HttpRouter.middleware<{ provides: Mount }>()(
                     (effect) =>
                         Effect.provideServiceEffect(
                             effect,
-                            mount.BackgroundTasks,
-                            Effect.map(Worker.Execution, (execution) => ({ waitUntil: (task) => Effect.provideService(Worker.waitUntil(task), Worker.Execution, execution) })),
+                            Mount,
+                            Effect.map(Worker, (execution) => ({ waitUntil: (task) => Effect.provideService(Worker.waitUntil(task), Worker, execution) })),
                         ),
                     { global: true },
                 ),
             };
         }),
     ),
-    ({ app, options, served }) => Worker(Worker.telemetry({ resource: { serviceName: app.name } }), { ...options.worker, fetchMiddleware: HttpMiddleware.decompression(), fetch: served }),
+    ({ app, options, served }) => Worker.make(Worker.telemetry({ resource: { serviceName: app.name } }), { ...options.worker, fetchMiddleware: HttpMiddleware.decompression(), fetch: served }),
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

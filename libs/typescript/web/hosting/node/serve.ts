@@ -3,17 +3,17 @@ import process from 'node:process';
 import { layerNodeHttpOptions } from '@effect/platform-node/NodeHttpClient';
 import { layerConfig } from '@effect/platform-node/NodeHttpServer';
 import { NodeTelemetry } from '@rasm/telemetry/node';
-import { Config, ConfigProvider, type Context, Duration, Effect, FiberSet, FileSystem, Function, Layer, Path } from 'effect';
+import { Config, ConfigProvider, Duration, Effect, FiberSet, FileSystem, Function, Layer, Path } from 'effect';
 import { HttpMiddleware, HttpRouter, HttpServerResponse, HttpStaticServer, HttpStatus } from 'effect/http';
 import { NetAddress } from 'effect/net';
 import { WebApp } from '#/app';
 import { Renderer } from '#/html/renderer';
-import { mount } from '#/mount';
+import { Mount } from '#/mount';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const serve = Function.flow(
-    mount(({ options }) =>
+    Mount.make(({ options }) =>
         Effect.gen(function* () {
             const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
             const root = path.resolve(options.assetsRoot ?? path.join(process.argv[1] === undefined ? process.cwd() : path.dirname(process.argv[1]), WebApp.bundle.assets));
@@ -29,7 +29,7 @@ const serve = Function.flow(
                 },
                 services: Layer.merge(Renderer.fromFileSystem(root, options.renderer), layerNodeHttpOptions({ keepAlive: true })),
                 router: Layer.mergeAll(
-                    HttpRouter.middleware<{ provides: Context.Service.Identifier<typeof mount.BackgroundTasks> }>()(mount.BackgroundTasks.pipe(Effect.map((tasks) => (effect) => Effect.provideService(effect, mount.BackgroundTasks, tasks))), { global: true }),
+                    HttpRouter.middleware<{ provides: Mount }>()(Mount.pipe(Effect.map((tasks) => (effect) => Effect.provideService(effect, Mount, tasks))), { global: true }),
                     HttpRouter.add('GET', '/index.html', HttpServerResponse.redirect('/', { status: HttpStatus.fromLiteral('PermanentRedirect') })),
                     HttpStaticServer.layer({ root, index: undefined, cacheControl: 'public, max-age=0, must-revalidate' }),
                     ...[WebApp.bundle.assets, WebApp.bundle.chunks].map((folder) => HttpStaticServer.layer({ root: path.join(root, folder), prefix: `/${folder}`, index: undefined, cacheControl: `public, max-age=${Duration.toSeconds(Duration.days(365))}, immutable` })),
@@ -42,7 +42,7 @@ const serve = Function.flow(
             Effect.gen(function* () {
                 const fibers = yield* FiberSet.make<unknown, never>();
                 return served.pipe(
-                    Layer.provide(Layer.succeed(mount.BackgroundTasks, { waitUntil: (effect) => effect.pipe(Effect.scoped, Effect.ignore({ log: 'Error' }), FiberSet.run(fibers), Effect.asVoid) })),
+                    Layer.provide(Layer.succeed(Mount, { waitUntil: (effect) => effect.pipe(Effect.scoped, Effect.ignore({ log: 'Error' }), FiberSet.run(fibers), Effect.asVoid) })),
                     Layer.tap(() => fibers.pipe(FiberSet.awaitEmpty, Effect.timeoutOption(options.gracefulShutdownTimeout ?? Duration.seconds(20)), Effect.asVoid, Function.constant, Effect.addFinalizer)),
                 );
             }),
