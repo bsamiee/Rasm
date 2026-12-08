@@ -128,7 +128,7 @@ const plugin = createPlugin({
                 projects: {
                     [root]: {
                         name: projectName,
-                        ...(platforms !== undefined && { metadata: { platforms } }),
+                        metadata: { platforms },
                         ...(!isProbe && { release: { version: { versionActionsOptions: { manifest: Manifest.file, storeUrl: options.storeUrl } } } }),
                         targets: [
                             {
@@ -189,7 +189,7 @@ const plugin = createPlugin({
                     },
                     ...Record.fromIterableWith(
                         (suiteDirs.get(file) ?? []).flatMap((dir) => Array.fromNullishOr(ownerOf(dir) ?? owner).map((workspace) => ({ dir, targets: suites(dir, workspace, [{ projects: [ownerRef], target: packTarget }]) }))).filter(({ targets }) => Array.isReadonlyArrayNonEmpty(targets)),
-                        ({ dir, targets }) => [dir, { name: names.get(dir) ?? `${declared.id}-tests`, implicitDependencies: [ownerRef], ...(platforms !== undefined && { metadata: { platforms } }), targets }],
+                        ({ dir, targets }) => [dir, { name: names.get(dir) ?? `${declared.id}-tests`, implicitDependencies: [ownerRef], metadata: { platforms }, targets }],
                     ),
                 },
                 sources: Array.dedupe([escapeGlob(file), '**/uv.lock', ...[root, ...roots].map((dir) => escapeGlob(posix.join(dir, Pyproject.file))), posix.join(escapeGlob(root), CASES), ...(suiteDirs.get(file) ?? []).flatMap((dir) => [posix.join(escapeGlob(dir), CASES), escapeGlob(posix.join(dir, Pyproject.file))])]),

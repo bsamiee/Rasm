@@ -3,6 +3,7 @@ import { createConformanceRule } from '@nx/conformance';
 import { joinPathFragments, normalizePath, parseJson, readNxJson, type Tree } from '@nx/devkit';
 import { readNxMigrateConfig, readTsConfigWithoutFiles } from '@nx/devkit/internal';
 import { paths } from '@rasm/nx/paths';
+import { Platform } from '@rasm/nx/platform';
 import { Ajv } from 'ajv';
 import { Array, Cause, Effect, Formatter, Match, Option, Predicate, pipe, Record, Result, Schema, Struct } from 'effect';
 import nxManifest from 'nx/package.json' with { type: 'json' };
@@ -27,7 +28,7 @@ const CollectionManifest = Schema.Struct(Struct.Record(COLLECTION_FIELDS, Schema
 const CollectionEntry = Schema.Struct({ schema: Schema.String });
 
 const Metadata = Schema.Struct({
-    platforms: Schema.optionalKey(Schema.NonEmptyArray(Schema.Literals(['darwin', 'linux', 'win32'])).check(Schema.isUnique())),
+    platforms: Schema.optionalKey(Schema.NonEmptyArray(Platform).check(Schema.isUnique())),
     technologies: Schema.optionalKey(Schema.NonEmptyArray(Schema.NonEmptyString).check(Schema.isUnique())),
     host: Schema.optionalKey(Schema.NonEmptyString),
 });

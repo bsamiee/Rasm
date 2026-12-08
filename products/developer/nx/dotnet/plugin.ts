@@ -15,7 +15,6 @@ import which from 'which';
 
 const PROJECTS: readonly string[] = ['.csproj', '.fsproj', '.vbproj'];
 const PLATFORMS: Record.ReadonlyRecord<string, NodeJS.Platform> = { windows: 'win32', macos: 'darwin', maccatalyst: 'darwin', ios: 'darwin', tvos: 'darwin', linux: 'linux' };
-const ALL_PLATFORMS = new Set(Record.values(PLATFORMS)).size;
 const YAK_PLATFORMS: Record.ReadonlyRecord<string, 'mac' | 'win'> = { darwin: 'mac', win32: 'win' };
 const ENVIRONMENT = { DOTNET_ROLL_FORWARD_TO_PRERELEASE: '1', DOTNET_DbgEnableMiniDump: '1', DOTNET_DbgMiniDumpType: '1', DOTNET_EnableCrashReport: '1', DOTNET_EnableDiagnostics_IPC: '0' } as const;
 const CONFIG_GLOB = '**/{*.props,*.targets,global.json,nuget.config,NuGet.config,NuGet.Config}';
@@ -228,8 +227,8 @@ const plugin = createPlugin({
                         ...node,
                         root: posix.dirname(node.file),
                         platforms: Option.all(node.platforms.map((identifier) => Record.get(PLATFORMS, identifier.toLowerCase()))).pipe(
-                            Option.map((list) => Array.dedupe(list).toSorted()),
-                            Option.filter(({ length }) => length > 0 && length < ALL_PLATFORMS),
+                            Option.map((list) => Array.dedupe(list)),
+                            Option.filter(Array.isReadonlyArrayNonEmpty<NodeJS.Platform>),
                         ),
                     }));
                     const foreign = new Set(located.filter(({ platforms }) => Option.exists(platforms, (supported) => !supported.includes(platform))).map(Struct.get('root')));

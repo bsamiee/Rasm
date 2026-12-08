@@ -50,6 +50,7 @@ import { coerceToError } from 'nx/src/project-graph/error-types';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { hashMultiGlobWithWorkspaceContext, multiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
 import { paths } from '#/paths';
+import { Platform } from '#/platform';
 import type { runtime } from '#/runtime';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -461,8 +462,19 @@ const createPlugin = <Options, Encoded>(
                     const shaped = readings
                         .flatMap(({ file, stated }) => Record.toEntries(stated.projects ?? {}).map(([root, project]) => ({ file, root, project, own: owned[`${file}\0${root}`] ?? [] })))
                         .map(({ file, root, own, project }) => {
-                            const { clean, release } = project;
-                            const rest = Struct.omit(project, ['targets', 'clean', 'release']);
+                            const { clean, release, metadata } = project;
+                            const platforms = Platform.pipe(
+                                Schema.Array,
+                                Schema.UndefinedOr,
+                                Schema.decodeUnknownResult,
+                            )(metadata?.['platforms']).pipe(
+                                Result.getOrThrow,
+                                Option.fromUndefinedOr,
+                                Option.map((held) => Array.dedupe(held).toSorted()),
+                                Option.filter((held) => Array.isReadonlyArrayNonEmpty(held) && held.length < Platform.literals.length),
+                            );
+                            const described: NonNullable<ProjectConfiguration['metadata']> = { ...Struct.omit(metadata ?? {}, ['platforms']), ...Option.match(platforms, { onNone: () => ({}), onSome: (held) => ({ platforms: held }) }) };
+                            const rest = { ...Struct.omit(project, ['targets', 'clean', 'release', 'metadata']), ...(Struct.keys(described).length > 0 && { metadata: described }) };
                             const declared = Record.fromIterableWith(Array.dedupe(own.map(Struct.get('name'))), (name): readonly [string, TargetConfiguration] => {
                                 const target = merged[`${file}\0${root}\0${name}`] ?? {};
                                 const states = [target.options, ...Record.values<string, unknown>(target.configurations ?? {})].filter((held): held is { readonly outputs: readonly unknown[] } => Predicate.hasProperty(held, 'outputs') && Array.isArray(held.outputs));

@@ -1,7 +1,7 @@
 import { arch, platform } from 'node:process';
 import { quoteShellArg } from '@nx/devkit/internal';
 import { zip } from '@rasm/nx/zip';
-import { Array, Effect, Option, Path, Record, Schema } from 'effect';
+import { Array, Effect, Path, Record, Schema } from 'effect';
 import { Toml } from 'effect/encoding';
 import { BlenderError } from '#/errors';
 
@@ -45,8 +45,7 @@ class Manifest extends Schema.Class<Manifest, { readonly brand: unique symbol }>
     }
 
     get nodePlatforms() {
-        const hosts = Record.keys(Record.filter(Manifest.#hosts, (os) => this.supported?.some((entry) => entry.startsWith(`${os}-`)) ?? false));
-        return Option.getOrUndefined(Option.liftPredicate(hosts.toSorted(), (sorted) => sorted.length > 0 && sorted.length < Record.size(Manifest.#hosts)));
+        return Record.keys(Record.filter(Manifest.#hosts, (os) => this.supported?.some((entry) => entry.startsWith(`${os}-`)) ?? false));
     }
 
     // --- [ARCHIVES]

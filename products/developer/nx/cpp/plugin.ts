@@ -2,6 +2,7 @@ import { basename, dirname, join, posix } from 'node:path';
 import { DependencyType, escapeGlob, type RawProjectGraphDependency } from '@nx/devkit';
 import { findProjectForPath, quoteShellArg } from '@nx/devkit/internal';
 import { paths } from '@rasm/nx/paths';
+import { Platform } from '@rasm/nx/platform';
 import { createPlugin } from '@rasm/nx/plugin';
 import { run } from '@rasm/process/run';
 import { Array, Effect, FileSystem, Match, Option, Predicate, Record, Schema, Struct } from 'effect';
@@ -13,7 +14,6 @@ import { CMakeTree } from '#/cmake-tree';
 const SOURCES = ['default', '^default'] as const;
 const HOST = [{ env: 'CMAKE_SYSTEM_ENVIRONMENT_ID' }, { runtime: 'cmake --version' }] as const;
 const PLATFORMS: Record.ReadonlyRecord<string, NodeJS.Platform> = { Darwin: 'darwin', Linux: 'linux', Windows: 'win32' };
-const ALL_PLATFORMS = Record.values(PLATFORMS);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -46,18 +46,18 @@ const conditionPlatforms = (condition: unknown): Option.Option<readonly NodeJS.P
               Match.whenOr('equals', 'notEquals', (type) =>
                   (condition['lhs'] === '${hostSystemName}' ? hostPlatformOf(condition['rhs']) : Option.none()).pipe(
                       Option.orElse(() => (condition['rhs'] === '${hostSystemName}' ? hostPlatformOf(condition['lhs']) : Option.none())),
-                      Option.map((host) => (type === 'equals' ? [host] : ALL_PLATFORMS.filter((each) => each !== host))),
+                      Option.map((host) => (type === 'equals' ? [host] : Platform.literals.filter((each) => each !== host))),
                   ),
               ),
               Match.whenOr('inList', 'notInList', (type) =>
                   Option.map(condition['string'] === '${hostSystemName}' ? Option.liftPredicate(condition['list'], globalThis.Array.isArray) : Option.none(), (list) => {
                       const listed = Array.dedupe(Array.getSomes(list.map(hostPlatformOf)));
-                      return type === 'inList' ? listed : ALL_PLATFORMS.filter((each) => !listed.includes(each));
+                      return type === 'inList' ? listed : Platform.literals.filter((each) => !listed.includes(each));
                   }),
               ),
               Match.when('allOf', () => Option.flatMap(Option.liftPredicate(condition['conditions'], globalThis.Array.isArray), (conditions) => Option.map(Option.liftPredicate(Array.getSomes(conditions.map(conditionPlatforms)), Array.isArrayNonEmpty), intersectPlatforms))),
               Match.when('anyOf', () => Option.flatMap(Option.liftPredicate(condition['conditions'], globalThis.Array.isArray), (conditions) => Option.map(Option.all(conditions.map(conditionPlatforms)), (resolved) => Array.dedupe(resolved.flat())))),
-              Match.when('not', () => Option.map(conditionPlatforms(condition['condition']), (inner) => ALL_PLATFORMS.filter((each) => !inner.includes(each)))),
+              Match.when('not', () => Option.map(conditionPlatforms(condition['condition']), (inner) => Platform.literals.filter((each) => !inner.includes(each)))),
               Match.orElse(Option.none<readonly NodeJS.Platform[]>),
           )
         : Option.none();
@@ -405,8 +405,7 @@ const plugin = createPlugin({
                                 ),
                             ),
                         ).pipe(
-                            Option.map((sets) => Array.dedupe(sets.flat()).toSorted()),
-                            Option.filter((held) => held.length > 0 && held.length < ALL_PLATFORMS.length),
+                            Option.map((sets) => sets.flat()),
                             Option.getOrUndefined,
                         );
                         const cleaned = Array.dedupe([...(configuring ? readings.map(Struct.get('folder')) : []), ...manifests.map(Struct.get('installed'))]).filter(paths.isContained);
