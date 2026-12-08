@@ -1,6 +1,6 @@
 import { METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES, METRIC_MESSAGING_PROCESS_DURATION } from '@opentelemetry/semantic-conventions/incubating';
 import { HttpBinding } from '@rasm/cloudevents/http';
-import { Egress } from '@rasm/http/egress';
+import { Egress } from '@rasm/http/policy/egress';
 import { Array, type Cause, DateTime, Effect, Function, type Layer, Number, Option, Order, Predicate, Result, Schema, type Scope, String, type Types } from 'effect';
 import { type CryptoError, Digest } from 'effect/crypto';
 import { Headers, HttpEffect, type HttpMiddleware, HttpRouter, type HttpServerError, HttpServerRequest, HttpServerResponse, Url } from 'effect/http';

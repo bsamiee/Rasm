@@ -1,4 +1,4 @@
-import { Egress } from '@rasm/http/egress';
+import { Egress } from '@rasm/http/policy/egress';
 import { Endpoint } from '@rasm/webhooks/endpoint';
 import type { WebhookError } from '@rasm/webhooks/errors';
 import { Receiver } from '@rasm/webhooks/receiver';

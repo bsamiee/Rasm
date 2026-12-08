@@ -1,6 +1,6 @@
 import { layer } from '@effect/platform-node/NodeCrypto';
 import { assert, it } from '@effect/vitest';
-import { Egress } from '@rasm/http/egress';
+import { Egress } from '@rasm/http/policy/egress';
 import { Endpoint } from '@rasm/webhooks/endpoint';
 import { CloudEvents } from '@rasm/webhooks/providers/cloudevents';
 import { Discord } from '@rasm/webhooks/providers/discord';
