@@ -13,7 +13,7 @@ const fixture = ['a.txt', 'b.txt', '.dot.txt', 'dir/c.txt', 'space name.txt', 'a
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Count = Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0));
+const Count = Schema.FiniteFromString.pipe(Schema.decodeTo(Schema.Natural));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
