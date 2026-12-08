@@ -109,14 +109,6 @@ const plugin = createPlugin({
     options: Options,
     nodes: Effect.fnUntraced(function* (missed, context) {
         const { workspaceRoot, configFiles, isProject, input, targetName, readJson, readProjectName, readDeclaredTargets, glob } = context;
-        const compilersOf = (root: string) =>
-            Array.findFirst(paths.ancestorsOrSelf(root), (folder) => {
-                const manifest = join(workspaceRoot, folder, 'package.json');
-                const providers = Option.match(readJson(manifest, Dependencies), { onNone: Array.empty, onSome: (held) => Dependencies.names(held, ['dependencies', 'devDependencies']) })
-                    .flatMap((name) => Option.toArray(Option.flatMap(Option.fromUndefinedOr(paths.findManifest(name, manifest)), (at) => Option.map(readJson(at, Commands), (stated) => ({ name, at, stated })))))
-                    .filter(({ stated: { name: owner, bin } }) => (Predicate.isString(bin) ? posix.basename(owner) === 'tsc' : Record.has(bin ?? {}, 'tsc')));
-                return Option.liftPredicate(providers, Array.isReadonlyArrayNonEmpty);
-            }).pipe(Option.getOrElse(Array.empty));
         const manifests = yield* Effect.forEach(
             configFiles
                 .toSorted(Order.String)
@@ -153,13 +145,24 @@ const plugin = createPlugin({
                 .map((manifest) => ({
                     ...manifest,
                     entry: posix.join(manifest.root, manifest.commands[0] ?? ''),
-                    compilers: compilersOf(manifest.root),
+                    compilers: Array.findFirst(paths.ancestorsOrSelf(manifest.root), (folder) => {
+                        const at = join(workspaceRoot, folder, 'package.json');
+                        const providers = Option.match(readJson(at, Dependencies), { onNone: Array.empty, onSome: (held) => Dependencies.names(held, ['dependencies', 'devDependencies']) })
+                            .flatMap((name) =>
+                                Option.fromUndefinedOr(paths.findManifest(name, at)).pipe(
+                                    Option.flatMap((installed) => Option.map(readJson(installed, Commands), (stated) => ({ name, installed, stated }))),
+                                    Option.toArray,
+                                ),
+                            )
+                            .filter(({ stated }) => (Predicate.isString(stated.bin) ? posix.basename(stated.name) === 'tsc' : Record.has(stated.bin ?? {}, 'tsc')));
+                        return Option.liftPredicate(providers, Array.isReadonlyArrayNonEmpty);
+                    }).pipe(Option.getOrElse(Array.empty)),
                 })),
             ({ file, root, projectName, packageName, entry, compilers, declaredTargets, pulumi }) =>
                 Effect.map(inspectClosure({ workspaceRoot, entry, root, input: input(root), seedPackages: ['@pulumi/pulumi'], task: { projectRoot: join(workspaceRoot, root), sdksRoot: join(workspaceRoot, root, 'sdks'), workspacePackages } }), (inspected) => ({
                     ...pulumi,
                     ...inspected,
-                    installed: Array.dedupe([...inspected.installed, ...compilers.map(Struct.get('at'))]),
+                    installed: Array.dedupe([...inspected.installed, ...compilers.map(Struct.get('installed'))]),
                     file,
                     root,
                     projectName,

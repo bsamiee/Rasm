@@ -274,7 +274,7 @@ const plugin = createPlugin({
                                 list = identity<readonly string[]>,
                                 matches = PYTHON,
                                 ignore = Array.empty<string>(),
-                                inputGlobs = matches,
+                                inputGlobs = PYTHON,
                                 configs = ['mypy.ini', '.mypy.ini', MANIFEST, 'setup.cfg'],
                                 variables = ['MYPYPATH'],
                                 env = Record.empty<string, string>(),
@@ -389,7 +389,7 @@ const plugin = createPlugin({
                                     : []),
                                 check(['mypy'], { list: (folders) => [...folders, ...python, ...option('--cache-dir', cache('mypy'))] }),
                                 check(['refurb'], { list: (folders) => [...option('--config-file', configuration('refurb')), ...python, ...folders, ...Array.fromNullishOr(cache('refurb')).flatMap((at) => ['--', '--cache-dir', at])] }),
-                                check(['vulture'], { list: (folders) => [...option('--config', configuration('vulture')), ...folders], matches: ['*.py'], configs: [MANIFEST], variables: [], resolves: false }),
+                                check(['vulture'], { list: (folders) => [...option('--config', configuration('vulture')), ...folders], matches: ['*.py'], inputGlobs: ['*.py'], configs: [MANIFEST], variables: [], resolves: false }),
                             ]),
                             tasks: Record.getSuccesses({
                                 test: check(['pytest'], {

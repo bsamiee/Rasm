@@ -118,9 +118,7 @@ interface PluginContext<Options> extends CreateNodesContext {
     readonly platformInput: typeof PLATFORM_INPUT;
     readonly pack: (root: string, archive: { readonly name: string; readonly outputPath: string; readonly dependsOn: readonly string[]; readonly metadata: NonNullable<TargetConfiguration['metadata']> }) => TargetRow;
     readonly install: (target: { readonly dependsOn: readonly string[]; readonly metadata: NonNullable<TargetConfiguration['metadata']> }) => TargetRow;
-    readonly publish: (
-        target: Described & { readonly dependsOn?: readonly string[]; readonly files?: readonly string[] } & ({ readonly executor?: never; readonly options: (typeof releasePublish)['options']['Encoded'] } | { readonly executor: string; readonly options: object }),
-    ) => Extract<TargetRow, { readonly name: string }>;
+    readonly publish: (target: Described & { readonly dependsOn?: readonly string[]; readonly files?: readonly string[] } & ({ readonly executor?: never; readonly options: (typeof releasePublish)['options']['Encoded'] } | { readonly executor: string; readonly options: object })) => TargetRow;
     readonly upgrade: (tool: string, target: Described & { readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly options: (typeof upgrade)['options']['Encoded'] }) => TargetRow;
 }
 
@@ -461,10 +459,16 @@ const createPlugin = <Options, Encoded>(
                             },
                         }),
                         install: ({ dependsOn, metadata }) => ({ verb: 'install', target: { executor: `${pluginName}:install`, dependsOn: [...dependsOn], inputs: [{ dependentTasksOutputFiles: '**/*' }], parallelism: false, metadata } }),
-                        publish: ({ executor = `${paths.library.name}:release-publish`, dependsOn, files, options, ...described }) => ({
-                            ...Struct.pick(described, ['technology']),
+                        publish: (row) => ({
+                            ...Struct.pick(row, ['technology']),
                             name: RELEASE_PUBLISH,
-                            target: { executor, ...(dependsOn !== undefined && { dependsOn: [...dependsOn] }), ...(files !== undefined && { inputs: files.map((glob) => ({ dependentTasksOutputFiles: glob })) }), options, metadata: describe(described) },
+                            target: {
+                                executor: row.executor ?? `${paths.library.name}:release-publish`,
+                                ...(row.dependsOn !== undefined && { dependsOn: [...row.dependsOn] }),
+                                ...(row.files !== undefined && { inputs: row.files.map((glob) => ({ dependentTasksOutputFiles: glob })) }),
+                                options: row.options,
+                                metadata: describe(row),
+                            },
                         }),
                         upgrade: (tool, row) => ({ ...Struct.pick(row, ['technology']), verb: 'upgrade', tool, target: { executor: `${paths.library.name}:upgrade`, inputs: [...row.inputs], options: row.options, metadata: describe(row) } }),
                     };

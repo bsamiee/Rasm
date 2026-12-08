@@ -361,103 +361,108 @@ const plugin = createPlugin({
                                                           parallelism: false,
                                                           metadata: { help: { command: 'cargo clean --help', example: { args: ['--dry-run'] } } },
                                                       },
-                                            targets: Record.values(
-                                                Record.union(
-                                                    Record.fromIterableWith(
-                                                        [
-                                                            ...(built.length > 0
-                                                                ? [
-                                                                      {
-                                                                          name: targetName('build'),
-                                                                          target: cargoTarget(
-                                                                              'build',
-                                                                              { ...selected, commands: [{ args: ['build', ...COMPILER_FLAGS] }], outputs: outputs(products, 'debug') },
-                                                                              {
-                                                                                  ...buildCache,
-                                                                                  configurations: Record.map({ ...Record.fromIterableBy(profiles, Function.identity), release: crate.releaseProfile }, (held) => ({ commands: [{ args: ['build', ...COMPILER_FLAGS, '--profile', held] }], outputs: outputs(products, held) })),
-                                                                              },
-                                                                          ),
-                                                                      },
-                                                                  ]
-                                                                : []),
-                                                            ...(tested || doctested
-                                                                ? [
-                                                                      {
-                                                                          name: targetName('test'),
-                                                                          target: cargoTarget(
-                                                                              nextested ? 'nextest run' : 'test',
-                                                                              {
-                                                                                  ...selected,
-                                                                                  commands: nextested
-                                                                                      ? Array.make(
-                                                                                            {
-                                                                                                args: Array.make('nextest', 'run', '--locked', '--cargo-message-format', 'json-diagnostic-rendered-ansi', '--message-format', 'libtest-json-plus', '--message-format-version', '0.1'),
-                                                                                                env: { NEXTEST_EXPERIMENTAL_LIBTEST_JSON: '1', NEXTEST_FAILURE_OUTPUT: 'never' },
-                                                                                                expectTestSuites: true,
-                                                                                            },
-                                                                                            ...(doctested ? [{ args: Array.make('test', '--doc', '--locked') }] : []),
-                                                                                        )
-                                                                                      : [{ args: nextest.length > 0 ? Array.make('test', '--doc', '--locked') : Array.make('test', '--locked') }],
-                                                                              },
-                                                                              { cache: true, inputs: [...SOURCES, ...(nextested ? [...nextest.map((at) => paths.fileset(at)), { env: 'NEXTEST_PROFILE' }, { runtime: 'cargo nextest --version' }] : [])] },
-                                                                          ),
-                                                                      },
-                                                                  ]
-                                                                : []),
-                                                            {
-                                                                name: targetName('check'),
-                                                                target: cargoTarget(
-                                                                    'clippy',
-                                                                    {
-                                                                        ...selected,
-                                                                        commands: [
-                                                                            ...clippyCommands,
-                                                                            ...(dylint ? Array.map(selections, (selection) => ({ args: Array.make('dylint', '--all', '--fail-on-no-libraries'), passthroughArgs: selection })) : []),
-                                                                            ...(built.length > 0 ? [{ args: Array.make('doc', '--no-deps', '--all-features', ...COMPILER_FLAGS) }] : []),
-                                                                        ],
-                                                                    },
-                                                                    { cache: true, inputs, configurations: { clippy: { commands: clippyCommands } } },
-                                                                ),
-                                                            },
-                                                            {
-                                                                name: targetName('fix'),
-                                                                target: cargoTarget(
-                                                                    'clippy --fix',
-                                                                    {
-                                                                        ...selected,
-                                                                        commands: [
-                                                                            { args: ['clippy', '--fix', '--allow-dirty', ...features, ...COMPILER_FLAGS] },
-                                                                            ...(dylint ? [{ args: Array.make('dylint', '--all', '--fail-on-no-libraries', '--fix'), passthroughArgs: ['--allow-dirty', ...features, ...COMPILER_FLAGS] }] : []),
-                                                                        ],
-                                                                    },
-                                                                    { inputs },
-                                                                ),
-                                                            },
-                                                            ...(crate.installable
-                                                                ? [{ name: targetName('install'), target: cargoTarget('install', { cwd, commands: [{ args: installArgs }] }, { configurations: Record.fromIterableWith(profiles, (held) => [held, { commands: [{ args: [...installArgs, '--profile', held] }] }]) }) }]
-                                                                : []),
-                                                            ...(packed.length > 0 ? [{ name: targetName('pack'), release: true, target: cargoTarget('package', { cwd, packages: bundle, batchGroup: name, commands: [{ args: ['package', '--no-verify', '--locked'] }] }, { cache: true, outputs: packed }) }] : []),
-                                                            ...(crate.publishable
-                                                                ? [
-                                                                      context.publish({
-                                                                          options: {
-                                                                              cwd,
-                                                                              commands: [['cargo', 'publish', '--package', quoteShellArg(name), ...registryFlags, '--locked'].join(' ')],
-                                                                              preview: [['cargo', 'publish', ...Record.keys(bundle).flatMap((held) => ['--package', quoteShellArg(held)]), ...registryFlags, '--dry-run', '--locked'].join(' ')],
-                                                                              credentials: [crate.credential],
+                                            targets: [
+                                                ...Record.values(
+                                                    Record.union(
+                                                        Record.fromIterableWith(
+                                                            [
+                                                                ...(built.length > 0
+                                                                    ? [
+                                                                          {
+                                                                              name: targetName('build'),
+                                                                              target: cargoTarget(
+                                                                                  'build',
+                                                                                  { ...selected, commands: [{ args: ['build', ...COMPILER_FLAGS] }], outputs: outputs(products, 'debug') },
+                                                                                  {
+                                                                                      ...buildCache,
+                                                                                      configurations: Record.map({ ...Record.fromIterableBy(profiles, Function.identity), release: crate.releaseProfile }, (held) => ({
+                                                                                          commands: [{ args: ['build', ...COMPILER_FLAGS, '--profile', held] }],
+                                                                                          outputs: outputs(products, held),
+                                                                                      })),
+                                                                                  },
+                                                                              ),
                                                                           },
-                                                                          help: 'cargo publish --help',
-                                                                      }),
-                                                                  ]
-                                                                : []),
-                                                            ...(root === cwd ? workspaceTargets(true) : []),
-                                                        ],
-                                                        (row) => [row.name, row],
+                                                                      ]
+                                                                    : []),
+                                                                ...(tested || doctested
+                                                                    ? [
+                                                                          {
+                                                                              name: targetName('test'),
+                                                                              target: cargoTarget(
+                                                                                  nextested ? 'nextest run' : 'test',
+                                                                                  {
+                                                                                      ...selected,
+                                                                                      commands: nextested
+                                                                                          ? Array.make(
+                                                                                                {
+                                                                                                    args: Array.make('nextest', 'run', '--locked', '--cargo-message-format', 'json-diagnostic-rendered-ansi', '--message-format', 'libtest-json-plus', '--message-format-version', '0.1'),
+                                                                                                    env: { NEXTEST_EXPERIMENTAL_LIBTEST_JSON: '1', NEXTEST_FAILURE_OUTPUT: 'never' },
+                                                                                                    expectTestSuites: true,
+                                                                                                },
+                                                                                                ...(doctested ? [{ args: Array.make('test', '--doc', '--locked') }] : []),
+                                                                                            )
+                                                                                          : [{ args: nextest.length > 0 ? Array.make('test', '--doc', '--locked') : Array.make('test', '--locked') }],
+                                                                                  },
+                                                                                  { cache: true, inputs: [...SOURCES, ...(nextested ? [...nextest.map((at) => paths.fileset(at)), { env: 'NEXTEST_PROFILE' }, { runtime: 'cargo nextest --version' }] : [])] },
+                                                                              ),
+                                                                          },
+                                                                      ]
+                                                                    : []),
+                                                                {
+                                                                    name: targetName('check'),
+                                                                    target: cargoTarget(
+                                                                        'clippy',
+                                                                        {
+                                                                            ...selected,
+                                                                            commands: [
+                                                                                ...clippyCommands,
+                                                                                ...(dylint ? Array.map(selections, (selection) => ({ args: Array.make('dylint', '--all', '--fail-on-no-libraries'), passthroughArgs: selection })) : []),
+                                                                                ...(built.length > 0 ? [{ args: Array.make('doc', '--no-deps', '--all-features', ...COMPILER_FLAGS) }] : []),
+                                                                            ],
+                                                                        },
+                                                                        { cache: true, inputs, configurations: { clippy: { commands: clippyCommands } } },
+                                                                    ),
+                                                                },
+                                                                {
+                                                                    name: targetName('fix'),
+                                                                    target: cargoTarget(
+                                                                        'clippy --fix',
+                                                                        {
+                                                                            ...selected,
+                                                                            commands: [
+                                                                                { args: ['clippy', '--fix', '--allow-dirty', ...features, ...COMPILER_FLAGS] },
+                                                                                ...(dylint ? [{ args: Array.make('dylint', '--all', '--fail-on-no-libraries', '--fix'), passthroughArgs: ['--allow-dirty', ...features, ...COMPILER_FLAGS] }] : []),
+                                                                            ],
+                                                                        },
+                                                                        { inputs },
+                                                                    ),
+                                                                },
+                                                                ...(crate.installable
+                                                                    ? [{ name: targetName('install'), target: cargoTarget('install', { cwd, commands: [{ args: installArgs }] }, { configurations: Record.fromIterableWith(profiles, (held) => [held, { commands: [{ args: [...installArgs, '--profile', held] }] }]) }) }]
+                                                                    : []),
+                                                                ...(packed.length > 0 ? [{ name: targetName('pack'), release: true, target: cargoTarget('package', { cwd, packages: bundle, batchGroup: name, commands: [{ args: ['package', '--no-verify', '--locked'] }] }, { cache: true, outputs: packed }) }] : []),
+                                                                ...(root === cwd ? workspaceTargets(true) : []),
+                                                            ],
+                                                            (row) => [row.name, row],
+                                                        ),
+                                                        Record.map(nx.targets, (target, key) => ({ name: key, target })),
+                                                        (row, own) => ({ ...row, target: mergeTargetConfigurations(own.target, row.target) }),
                                                     ),
-                                                    Record.map(nx.targets, (target, key) => ({ name: key, target })),
-                                                    (row, own) => ({ ...row, target: mergeTargetConfigurations(own.target, row.target) }),
                                                 ),
-                                            ),
+                                                ...(crate.publishable
+                                                    ? [
+                                                          context.publish({
+                                                              options: {
+                                                                  cwd,
+                                                                  commands: [['cargo', 'publish', '--package', quoteShellArg(name), ...registryFlags, '--locked'].join(' ')],
+                                                                  preview: [['cargo', 'publish', ...Record.keys(bundle).flatMap((held) => ['--package', quoteShellArg(held)]), ...registryFlags, '--dry-run', '--locked'].join(' ')],
+                                                                  credentials: [crate.credential],
+                                                              },
+                                                              help: 'cargo publish --help',
+                                                          }),
+                                                      ]
+                                                    : []),
+                                            ],
                                         },
                                     ];
                                 }),
