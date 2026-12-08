@@ -9,6 +9,9 @@
             "path": "../../data/format"
         },
         {
+            "path": "../../graphics/vector"
+        },
+        {
             "path": "../../observability/telemetry"
         },
         {

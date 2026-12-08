@@ -1,4 +1,7 @@
 #include <CoreFoundation/CoreFoundation.h>
+#include <CoreGraphics/CoreGraphics.h>
+#include <Foundation/NSAutoreleasePool.h>
+#include <Foundation/NSKeyValueCoding.h>
 #include <Foundation/NSProcessInfo.h>
 #include <Foundation/NSValue.h>
 #include <IOKit/ps/IOPSKeys.h>
@@ -6,7 +9,9 @@
 #include <IOKit/pwr_mgt/IOPMLib.h>
 #include <Kernel/kern/cs_blobs.h>
 #include <Security/Security.h>
+#include <Vision/Vision.h>
 #include <dispatch/dispatch.h>
+#include <dlfcn.h>
 #include <launch.h>
 #include <libkern/OSThermalNotification.h>
 #include <libproc.h>
@@ -34,6 +39,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <climits>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -44,6 +50,7 @@
 #include <string_view>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -91,6 +98,21 @@ consteval auto type_name() noexcept -> std::string_view {
         return "f64";
     } else {
         static_assert(false, "node:ffi passes no struct, union, block, 128-bit integer, or long double by value");
+    }
+}
+
+template <typename Type>
+consteval auto argument_names() noexcept {
+    using Plain = std::remove_cv_t<Type>;
+    if constexpr (std::is_class_v<Plain>) {
+        auto [... fields] = Plain{};
+        using First = std::remove_cv_t<decltype(fields...[0])>;
+        static_assert((sizeof(Plain) <= 16 && ((sizeof(fields) == 8 && std::is_integral_v<decltype(fields)>) && ...))
+                          || (sizeof...(fields) <= 4 && std::is_floating_point_v<First> && (std::is_same_v<std::remove_cv_t<decltype(fields)>, First> && ...)),
+                      "AAPCS64 passes a struct field by field only when each field fills an integer register or the struct is a homogeneous floating-point aggregate");
+        return std::array<std::string_view, sizeof...(fields)>{type_name<decltype(fields)>()...};
+    } else {
+        return std::array{type_name<Plain>()};
     }
 }
 
@@ -155,13 +177,23 @@ auto text(const CFStringRef value) -> std::string {
     return text(spelling);
 }
 
-template <typename Result, typename... Parameters>
-auto signature(Result (*)(Parameters...)) -> std::string {
-    return object(entry("arguments", std::format("{}", std::array<std::string_view, sizeof...(Parameters)>{type_name<Parameters>()...})), entry("return", text(type_name<Result>())));
+auto image(const void* const address) -> std::string {
+    Dl_info found{};
+    if (dladdr(address, &found) == 0 || found.dli_fname == nullptr) {
+        __builtin_verbose_trap("sdk", "dladdr finds no image holding a symbol");
+    }
+    return text(std::string_view{found.dli_fname});
 }
 
-template <typename Result, typename... Parameters>
-auto signature(Result (*)(Parameters..., ...)) -> std::string = delete("node:ffi calls no variadic function");
+template <typename Result, typename... Parameters, std::convertible_to<std::string_view>... Entries>
+auto signature(Result (*)(Parameters...), const Entries&... entries) -> std::string {
+    std::vector<std::string_view> arguments;
+    (arguments.append_range(argument_names<Parameters>()), ...);
+    return object(entry("arguments", std::format("{}", arguments)), entry("return", text(type_name<Result>())), entries...);
+}
+
+template <typename Result, typename... Parameters, typename... Entries>
+auto signature(Result (*)(Parameters..., ...), const Entries&...) -> std::string = delete("node:ffi calls no variadic function");
 
 auto os_log_descriptor() noexcept -> OsLogDescriptor {
     const char* const argument = FORMAT;
@@ -187,14 +219,23 @@ auto os_log_descriptor() noexcept -> OsLogDescriptor {
 #define CSTRING(record, member) \
     entry(#member, object(entry("offset", number(offsetof(record, member))), entry("size", number(cstring_size<decltype(std::declval<record>().member)>())), entry("type", text("cstring"))))
 #define CONSTANT(symbol) entry(#symbol, number(symbol))
-#define SYMBOL(symbol) (static_cast<void>(&(symbol)), entry(#symbol, text(#symbol)))
+#define CASE(enumeration, name) entry(#name, number(enumeration##name))
+#define SYMBOL(symbol) entry(#symbol, image(reinterpret_cast<const void*>(&(symbol))))
 #define TEXT(symbol) entry(#symbol, text(symbol))
+#define PROPERTY(record, member) (static_cast<void>(sizeof(std::declval<record*>().member)), entry(#member, text(#member)))
 #define KEY(symbol, ...) entry(#symbol, object(entry("key", text(symbol)), GROUP(values, __VA_ARGS__)))
-#define FUNCTION(symbol) entry(#symbol, signature(static_cast<decltype(&symbol)>(nullptr)))
+#define FUNCTION(symbol) entry(#symbol, signature(&symbol, entry("image", image(reinterpret_cast<const void*>(&symbol)))))
 #define METHOD(key, selector, type, ...) entry(key, object(__VA_OPT__(__VA_ARGS__, ) entry("selector", text(#selector)), entry("signature", signature(static_cast<type>(nullptr)))))
-#define CLASS_METHOD(receiver, selector) METHOD(#receiver "." #selector, selector, decltype([receiver selector]) (*)(Class, SEL), entry("receiver", text(#receiver)))
+#define CLASS_METHOD(receiver, selector) \
+    METHOD(#receiver "." #selector, \
+           selector, \
+           decltype([receiver selector]) (*)(Class, SEL), \
+           entry("receiver", text(#receiver)), \
+           entry("image", text(std::string_view{class_getImageName([receiver class])})))
 #define INSTANCE_METHOD(receiver, selector, ...) \
     METHOD(#selector, selector, decltype([std::declval<receiver*>() selector __VA_OPT__(std::declval<__VA_ARGS__>())]) (*)(receiver*, SEL __VA_OPT__(, ) __VA_ARGS__))
+#define INSTANCE_METHOD_PAIR(receiver, first, First, second, Second) \
+    METHOD(#first ":" #second ":", first:second:, decltype([std::declval<receiver*>() first:std::declval<First>() second:std::declval<Second>()]) (*)(receiver*, SEL, First, Second))
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -293,7 +334,8 @@ int main() {
                                NUMBER(rusage_info_v6, ri_conclave_footprint),
                                NUMBER(rusage_info_v6, ri_diskio_bytesread),
                                NUMBER(rusage_info_v6, ri_diskio_byteswritten),
-                               NUMBER(rusage_info_v6, ri_logical_writes))))),
+                               NUMBER(rusage_info_v6, ri_logical_writes)))),
+            LAYOUT(CGPoint, GROUP(fields, NUMBER(CGPoint, x), NUMBER(CGPoint, y)))),
         GROUP(constants,
               CONSTANT(CTL_KERN),
               CONSTANT(KERN_PROC),
@@ -333,7 +375,10 @@ int main() {
               CONSTANT(OS_LOG_TYPE_INFO),
               CONSTANT(OS_LOG_TYPE_DEBUG),
               CONSTANT(OS_LOG_TYPE_ERROR),
-              CONSTANT(OS_LOG_TYPE_FAULT)),
+              CONSTANT(OS_LOG_TYPE_FAULT),
+              CONSTANT(CHAR_BIT),
+              CONSTANT(kCGImageAlphaLast),
+              CONSTANT(kCGRenderingIntentDefault)),
         GROUP(symbols,
               SYMBOL(objc_msgSend),
               SYMBOL(kCFBooleanTrue),
@@ -343,7 +388,8 @@ int main() {
               SYMBOL(kCFTypeDictionaryValueCallBacks),
               SYMBOL(_dispatch_source_type_memorypressure),
               SYMBOL(mach_task_self_),
-              SYMBOL(vm_kernel_page_size)),
+              SYMBOL(vm_kernel_page_size),
+              SYMBOL(kCGColorSpaceSRGB)),
         GROUP(enumerations,
               GROUP(p_stat, CONSTANT(SIDL), CONSTANT(SRUN), CONSTANT(SSLEEP), CONSTANT(SSTOP), CONSTANT(SZOMB)),
               GROUP(ri_flags, CONSTANT(RU_PROC_RUNS_RESLIDE)),
@@ -520,9 +566,15 @@ int main() {
                     CONSTANT(kSecCodeSignatureHashSHA256),
                     CONSTANT(kSecCodeSignatureHashSHA256Truncated),
                     CONSTANT(kSecCodeSignatureHashSHA384),
-                    CONSTANT(kSecCodeSignatureHashSHA512))),
+                    CONSTANT(kSecCodeSignatureHashSHA512)),
+              GROUP(VNRequestTextRecognitionLevel, CASE(VNRequestTextRecognitionLevel, Accurate), CASE(VNRequestTextRecognitionLevel, Fast))),
         GROUP(strings,
               GROUP(paths, TEXT(_PATH_STDPATH)),
+              GROUP(VNRectangleObservation,
+                    PROPERTY(VNRectangleObservation, topLeft),
+                    PROPERTY(VNRectangleObservation, topRight),
+                    PROPERTY(VNRectangleObservation, bottomLeft),
+                    PROPERTY(VNRectangleObservation, bottomRight)),
               GROUP(CFBundle, TEXT(kCFBundleIdentifierKey)),
               GROUP(launchd,
                     TEXT(LAUNCH_JOBKEY_LABEL),
@@ -789,6 +841,10 @@ int main() {
               FUNCTION(CFBundleCreate),
               FUNCTION(CFBundleGetInfoDictionary),
               FUNCTION(CFBundleCopyExecutableURL),
+              FUNCTION(CGColorSpaceCreateWithName),
+              FUNCTION(CGColorSpaceGetNumberOfComponents),
+              FUNCTION(CGDataProviderCreateWithData),
+              FUNCTION(CGImageCreate),
               FUNCTION(SecCopyErrorMessageString),
               FUNCTION(SecCertificateGetTypeID),
               FUNCTION(SecCertificateCopyData),
@@ -862,6 +918,24 @@ int main() {
               CLASS_METHOD(NSNumber, alloc),
               INSTANCE_METHOD(NSNumber, initWithUnsignedLongLong:, unsigned long long),
               CLASS_METHOD(NSProcessInfo, processInfo),
-              INSTANCE_METHOD(NSProcessInfo, isLowPowerModeEnabled)));
+              INSTANCE_METHOD(NSProcessInfo, isLowPowerModeEnabled),
+              CLASS_METHOD(NSAutoreleasePool, new),
+              INSTANCE_METHOD(NSAutoreleasePool, drain),
+              INSTANCE_METHOD(NSObject, valueForKey:, NSString*),
+              INSTANCE_METHOD_PAIR(NSValue, getValue, void*, size, NSUInteger),
+              CLASS_METHOD(VNRecognizeTextRequest, new),
+              INSTANCE_METHOD(VNRecognizeTextRequest, setRecognitionLevel:, VNRequestTextRecognitionLevel),
+              INSTANCE_METHOD(VNRecognizeTextRequest, setRecognitionLanguages:, NSArray<NSString*>*),
+              INSTANCE_METHOD(VNRecognizeTextRequest, setAutomaticallyDetectsLanguage:, BOOL),
+              INSTANCE_METHOD(VNRecognizeTextRequest, setCustomWords:, NSArray<NSString*>*),
+              INSTANCE_METHOD(VNRecognizeTextRequest, supportedRecognitionLanguagesAndReturnError:, NSError**),
+              INSTANCE_METHOD(VNRecognizeTextRequest, results),
+              CLASS_METHOD(VNImageRequestHandler, alloc),
+              INSTANCE_METHOD_PAIR(VNImageRequestHandler, initWithCGImage, CGImageRef, options, NSDictionary*),
+              INSTANCE_METHOD_PAIR(VNImageRequestHandler, performRequests, NSArray<VNRequest*>*, error, NSError**),
+              INSTANCE_METHOD(VNRecognizedTextObservation, topCandidates:, NSUInteger),
+              INSTANCE_METHOD(VNRecognizedText, string),
+              INSTANCE_METHOD(VNRecognizedText, confidence),
+              INSTANCE_METHOD_PAIR(VNRecognizedText, boundingBoxForRange, NSRange, error, NSError**)));
     std::print("{:-<90}\n\nconst sdk = {} as const;\n\n{:-<90}\n\nexport {{ sdk }};\n", "// --- [CONSTANTS] ", sdk, "// --- [EXPORTS] ");
 }

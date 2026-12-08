@@ -1,0 +1,122 @@
+import { Format } from '@rasm/format/format';
+import { Point } from '@rasm/vector/primitives/point';
+import { Quad } from '@rasm/vector/primitives/quad';
+import { Array, Context, Effect, Equal, Equivalence, Layer, Option, PlatformError, Predicate, Record } from 'effect';
+import { Ffi } from '#/ffi';
+import { CoreFoundation } from '#/frameworks/core-foundation';
+import { sdk } from '#/sdk';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const CORNERS = { upperLeft: 'topLeft', upperRight: 'topRight', lowerLeft: 'bottomLeft', lowerRight: 'bottomRight' } as const satisfies Record<keyof typeof Quad.fields, keyof typeof sdk.strings.VNRectangleObservation>;
+const WORD = /\S+/gu;
+const SCRIPT = Equivalence.mapInput(Equal.asEquivalence(), (locale: Intl.Locale) => {
+    const { language, script } = locale.maximize();
+    return [language, script];
+});
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+class Vision extends Context.Service<Vision>()('@rasm/darwin/frameworks/vision', {
+    make: Effect.gen(function* () {
+        const [{ ffi, functions, symbols, send }, cf] = yield* Effect.all([Ffi, CoreFoundation]);
+        const point = Ffi.decodeStruct(sdk.structs.CGPoint.fields);
+        const format = new Format({});
+        const list = (array: bigint) =>
+            Array.allocate(Number(functions.CFArrayGetCount(array)))
+                .keys()
+                .map((index) => functions.CFArrayGetValueAtIndex(array, index))
+                .toArray();
+        return {
+            recognizeText: Effect.fn('Vision.recognizeText')(function* (
+                image: { readonly data: Uint8ClampedArray; readonly width: number; readonly height: number },
+                { languages, words, level }: { readonly languages: readonly Intl.Locale[]; readonly words: readonly string[]; readonly level: keyof typeof sdk.enumerations.VNRequestTextRecognitionLevel },
+            ) {
+                const stack = yield* Ffi.scopedStack;
+                const pool = send['NSAutoreleasePool.new']();
+                stack.defer(() => send.drain(pool));
+                const refused = (description: string): PlatformError.PlatformError => PlatformError.badArgument({ module: Vision.key, method: 'recognizeText', description });
+                const failed = (syscall: string, description = 'returned a null reference'): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'Unknown', module: Vision.key, method: 'recognizeText', syscall, description });
+                const adopt = (syscall: string, ref: bigint) => Effect.fromOption(cf.adopt(stack, ref), () => failed(syscall));
+                const create = (value: Parameters<CoreFoundation['Service']['createValue']>[0]) => Effect.fromResult(cf.createValue(value, stack));
+                const request = yield* adopt('VNRecognizeTextRequest.new', send['VNRecognizeTextRequest.new']());
+                send['setRecognitionLevel:'](request, sdk.enumerations.VNRequestTextRecognitionLevel[level]);
+                const supported = cf.readValue(send['supportedRecognitionLanguagesAndReturnError:'](request, null)).pipe(Option.filter(Array.isArray<unknown>), Option.getOrElse(Array.empty), Array.filter(Predicate.isString));
+                const unsupported = languages.filter((locale) => !supported.some((tag) => SCRIPT(locale, new Intl.Locale(tag))));
+                yield* Effect.succeed(unsupported).pipe(Effect.filterOrFail(Array.isReadonlyArrayEmpty, (held) => refused(`${format.list(held.map(String), 'conjunction')} match none of ${format.list(supported, 'disjunction')}`)));
+                yield* Array.match(languages, {
+                    onEmpty: () => Effect.sync(() => send['setAutomaticallyDetectsLanguage:'](request, 1)),
+                    onNonEmpty: (held) => Effect.map(create(held.map(({ baseName }) => baseName)), (tags) => send['setRecognitionLanguages:'](request, tags)),
+                });
+                send['setCustomWords:'](request, yield* create(words));
+                const space = yield* adopt('CGColorSpaceCreateWithName', functions.CGColorSpaceCreateWithName(ffi.getUint64(symbols.kCGColorSpaceSRGB)));
+                const channels = Number(functions.CGColorSpaceGetNumberOfComponents(space)) + 1;
+                const bits = sdk.constants.CHAR_BIT * image.data.BYTES_PER_ELEMENT;
+                yield* Effect.succeed(image).pipe(
+                    Effect.filterOrFail(
+                        ({ data, width, height }) => data.length === width * height * channels,
+                        ({ data, width, height }) => refused(`${data.length} samples hold no ${width}x${height} image of ${channels} channels`),
+                    ),
+                );
+                const provider = yield* adopt('CGDataProviderCreateWithData', functions.CGDataProviderCreateWithData(null, image.data, image.data.byteLength, null));
+                const picture = yield* adopt('CGImageCreate', functions.CGImageCreate(image.width, image.height, bits, bits * channels, image.data.byteLength / image.height, space, sdk.constants.kCGImageAlphaLast, provider, null, 0, sdk.constants.kCGRenderingIntentDefault));
+                const handler = yield* adopt('initWithCGImage:options:', send['initWithCGImage:options:'](send['VNImageRequestHandler.alloc'](), picture, yield* create({})));
+                const requests = yield* adopt('CFArrayCreate', functions.CFArrayCreate(null, BigUint64Array.of(request), 1, symbols.kCFTypeArrayCallBacks));
+                const error = new BigUint64Array(1);
+                yield* Effect.succeed(send['performRequests:error:'](handler, requests, error)).pipe(
+                    Effect.filterOrFail(
+                        (performed) => performed !== 0,
+                        () =>
+                            failed(
+                                'performRequests:error:',
+                                Option.liftPredicate(error[0] ?? 0n, Predicate.isTruthy).pipe(
+                                    Option.flatMap((held) => cf.adopt(stack, functions.CFErrorCopyDescription(held))),
+                                    Option.flatMap(cf.readValue),
+                                    Option.filter(Predicate.isString),
+                                    Option.getOrElse(() => 'performed no request'),
+                                ),
+                            ),
+                    ),
+                );
+                const keys = yield* Effect.all(Record.map(CORNERS, (name) => create(sdk.strings.VNRectangleObservation[name])));
+                const quad = (observation: bigint) =>
+                    Quad.make(
+                        Record.map(keys, (key) => {
+                            const bytes = new Uint8Array(sdk.structs.CGPoint.size);
+                            send['getValue:size:'](send['valueForKey:'](observation, key), bytes, bytes.byteLength);
+                            const { x, y } = point(bytes);
+                            return Point.of(x * image.width, (1 - y) * image.height);
+                        }),
+                    );
+                return list(send.results(request)).flatMap((observation) =>
+                    list(send['topCandidates:'](observation, 1)).flatMap((candidate) =>
+                        cf.readValue(send.string(candidate)).pipe(
+                            Option.filter(Predicate.isString),
+                            Option.map((text) => ({
+                                text,
+                                confidence: send.confidence(candidate),
+                                quad: quad(observation),
+                                words: text
+                                    .matchAll(WORD)
+                                    .flatMap(({ 0: word, index }) =>
+                                        Option.liftPredicate(send['boundingBoxForRange:error:'](candidate, index, word.length, null), Predicate.isTruthy).pipe(
+                                            Option.map((box) => ({ text: word, quad: quad(box) })),
+                                            Option.toArray,
+                                        ),
+                                    )
+                                    .toArray(),
+                            })),
+                            Option.toArray,
+                        ),
+                    ),
+                );
+            }, Effect.scoped),
+        };
+    }),
+}) {
+    static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide([CoreFoundation.layer, Ffi.layer]));
+}
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { Vision };

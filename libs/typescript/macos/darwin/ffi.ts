@@ -71,11 +71,17 @@ const TAGS: Record.ReadonlyRecord<string, PlatformError.SystemErrorTag> = {
 class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
     make: Effect.gen(function* () {
         const ffi = yield* Effect.tryPromise({ try: () => import('node:ffi'), catch: (cause): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'NotFound', module: Ffi.key, method: 'make', pathOrDescriptor: 'node:ffi', cause }) });
+        const receivers = Array.filterMap(Record.values(sdk.methods), (method) => ('receiver' in method ? Result.succeed(method) : Result.failVoid));
+        yield* Effect.forEach(
+            new Set([...Record.values(sdk.functions).map(Struct.get('image')), ...Record.values(sdk.symbols), ...receivers.map(Struct.get('image'))]),
+            (image) => Effect.acquireDisposable(Effect.try({ try: () => new ffi.DynamicLibrary(image), catch: (cause): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'NotFound', module: Ffi.key, method: 'make', syscall: 'dlopen', pathOrDescriptor: image, cause }) })),
+            { discard: true },
+        );
         const { functions, lib } = yield* Effect.acquireDisposable(Effect.try({ try: () => ffi.dlopen(null, sdk.functions), catch: (cause): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'Unknown', module: Ffi.key, method: 'make', syscall: 'dlopen', cause }) }));
-        const symbols = yield* Effect.all(Record.map(sdk.symbols, (name) => Effect.try({ try: () => lib.getSymbol(name), catch: (cause): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'NotFound', module: Ffi.key, method: 'make', syscall: 'dlsym', pathOrDescriptor: name, cause }) })));
+        const symbols = yield* Effect.all(Record.map(sdk.symbols, (_, name) => Effect.try({ try: () => lib.getSymbol(name), catch: (cause): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'NotFound', module: Ffi.key, method: 'make', syscall: 'dlsym', pathOrDescriptor: name, cause }) })));
         const classes = yield* Effect.all(
             Record.fromIterableWith(
-                Array.filterMap(Record.values(sdk.methods), (method) => ('receiver' in method ? Result.succeed(method.receiver) : Result.failVoid)),
+                receivers.map(Struct.get('receiver')),
                 (name) =>
                     [
                         name,

@@ -23,6 +23,7 @@
     "exports": {
         "./frameworks/core-foundation": "./frameworks/core-foundation.ts",
         "./frameworks/keychain": "./frameworks/keychain.ts",
+        "./frameworks/vision": "./frameworks/vision.ts",
         "./host": "./host.ts",
         "./launchd": "./launchd.ts",
         "./notification": "./notification.ts",
@@ -38,6 +39,7 @@
         "exports": {
             "./frameworks/core-foundation": "./dist/frameworks/core-foundation.js",
             "./frameworks/keychain": "./dist/frameworks/keychain.js",
+            "./frameworks/vision": "./dist/frameworks/vision.js",
             "./host": "./dist/host.js",
             "./launchd": "./dist/launchd.js",
             "./notification": "./dist/notification.js",
@@ -52,7 +54,8 @@
         "@opentelemetry/semantic-conventions": "catalog:",
         "@rasm/format": "workspace:*",
         "@rasm/process": "workspace:*",
-        "@rasm/telemetry": "workspace:*"
+        "@rasm/telemetry": "workspace:*",
+        "@rasm/vector": "workspace:*"
     },
     "devDependencies": {
         "@types/node": "catalog:",
@@ -69,7 +72,7 @@
             "codegen": {
                 "executor": "nx:run-commands",
                 "options": {
-                    "command": "set -eu\ncache=\"$NX_WORKSPACE_ROOT/.cache\"\nmkdir -p \"$cache\"\nscratch=$(mktemp -d \"$cache/darwin-sdk.XXXXXXXX\")\ntrap 'rm -f \"$scratch/sdk\" \"$scratch/sdk.ts\"; rmdir \"$scratch\"' EXIT\ntrap 'exit 130' INT\ntrap 'exit 143' TERM\nxcrun clang++ -std=c++2c -fobjc-arc -DOS_OBJECT_USE_OBJC=0 -Wall -Wextra -Werror -framework CoreFoundation -framework Security -o \"$scratch/sdk\" sdk.mm\n\"$scratch/sdk\" > \"$scratch/sdk.ts\"\nnode --eval 'require(\"node:fs\").renameSync(process.argv[1], \"sdk.ts\")' \"$scratch/sdk.ts\"",
+                    "command": "set -eu\ncache=\"$NX_WORKSPACE_ROOT/.cache\"\nmkdir -p \"$cache\"\nscratch=$(mktemp -d \"$cache/darwin-sdk.XXXXXXXX\")\ntrap 'rm -f \"$scratch/sdk\" \"$scratch/sdk.ts\"; rmdir \"$scratch\"' EXIT\ntrap 'exit 130' INT\ntrap 'exit 143' TERM\nxcrun clang++ -std=c++2c -fno-objc-arc -DOS_OBJECT_USE_OBJC=0 -Wall -Wextra -Werror -framework CoreFoundation -framework CoreGraphics -framework Foundation -framework IOKit -framework Security -framework Vision -o \"$scratch/sdk\" sdk.mm\n\"$scratch/sdk\" > \"$scratch/sdk.ts\"\nnode --eval 'require(\"node:fs\").renameSync(process.argv[1], \"sdk.ts\")' \"$scratch/sdk.ts\"",
                     "cwd": "{projectRoot}",
                     "parallel": false
                 },
@@ -94,7 +97,7 @@
                     "{projectRoot}/sdk.ts"
                 ],
                 "metadata": {
-                    "description": "Compiles sdk.mm against the macOS SDK and writes the layouts, constants, names, os_log encoding, and node:ffi signatures it prints to sdk.ts"
+                    "description": "Compiles sdk.mm against the macOS SDK and writes the layouts, constants, names, os_log encoding, node:ffi signatures, and image paths it prints to sdk.ts"
                 }
             }
         }

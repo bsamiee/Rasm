@@ -2011,6 +2011,9 @@ importers:
       '@rasm/telemetry':
         specifier: workspace:*
         version: link:../../observability/telemetry
+      '@rasm/vector':
+        specifier: workspace:*
+        version: link:../../graphics/vector
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
