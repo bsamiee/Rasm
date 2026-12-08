@@ -24,16 +24,7 @@ const Catalog = Schema.Struct({
     workspace: Schema.optionalKey(Schema.Struct({ dependencies: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)) })),
 });
 
-const CatalogEntry = Schema.Union([
-    Schema.String,
-    Schema.Struct({
-        version: Schema.String,
-        package: Schema.optionalKey(Schema.String),
-        path: Schema.optionalKey(Schema.Never),
-        git: Schema.optionalKey(Schema.Never),
-        registry: Schema.optionalKey(Schema.Never),
-    }),
-]);
+const CatalogEntry = Schema.Union([Schema.String, Schema.Struct({ version: Schema.String, package: Schema.optionalKey(Schema.String), ...Struct.Record(['path', 'git', 'registry'], Schema.optionalKey(Schema.Never)) })]);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

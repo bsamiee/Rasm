@@ -8,17 +8,9 @@ import { readReleases } from '#/registry';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const MANIFEST = 'Cargo.toml';
 const COLLECTIONS = { dependencies: 'dependencies', 'dev-dependencies': 'devDependencies', 'build-dependencies': 'dependencies' } satisfies Record.ReadonlyRecord<string, versionActions['DependencyCollection']>;
 
 // --- [MODELS] --------------------------------------------------------------------------
-
-class Options extends Schema.Opaque<Options>()(
-    Schema.Struct({
-        workspace: Schema.optionalKey(Schema.NonEmptyString),
-        registry: Schema.optionalKey(Schema.NonEmptyString),
-    }),
-) {}
 
 const Requirements = Schema.optionalKey(
     Schema.Record(
@@ -100,8 +92,8 @@ const writePatched = (tree: Tree, edits: readonly { readonly file: string; reado
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const RustVersionActions: versionActions['Class'] = versionActions({
-    manifests: [MANIFEST],
-    options: Options,
+    manifests: ['Cargo.toml'],
+    options: Schema.Struct({ workspace: Schema.optionalKey(Schema.NonEmptyString), registry: Schema.optionalKey(Schema.NonEmptyString) }),
     decode: Effect.fnUntraced(function* ({ text, file }, { tree, options: { workspace = file } }) {
         const { own, shared } = yield* Effect.all(Record.map({ own: Effect.succeed(text), shared: versionActions.readText(tree, workspace) }, (held) => held.pipe(Effect.flatMap(flow(Toml.parse, Effect.fromResult)), Effect.flatMap(Schema.decodeEffect(Manifest)))));
         const catalog = rows(workspace, ['workspace'], shared.workspace ?? {});
@@ -113,24 +105,18 @@ const RustVersionActions: versionActions['Class'] = versionActions({
         };
     }),
 })({
-    validate: ({ actions, manifestPath, read }) =>
-        read(manifestPath(MANIFEST)).pipe(
-            Effect.map(Struct.get('manifest')),
+    validate: ({ actions, read }) =>
+        read().pipe(
             Effect.filterOrFail(
-                ({ version }) => !version.inherited || actions.releaseGroup.projectsRelationship !== 'independent',
-                ({ version }) => new Cause.UnknownError(version, `${manifestPath(MANIFEST)}: version inherited from ${version.file}, ${actions.projectGraphNode.name} needs a fixed release group, ${actions.releaseGroup.name} is independent`),
+                ({ manifest: { version } }) => !version.inherited || actions.releaseGroup.projectsRelationship !== 'independent',
+                ({ file, manifest: { version } }) => new Cause.UnknownError(version, `${file}: version inherited from ${version.file}, ${actions.projectGraphNode.name} needs a fixed release group, ${actions.releaseGroup.name} is independent`),
             ),
             Effect.asVoid,
         ),
-    readSource: ({ manifestPath, read }) =>
-        read(manifestPath(MANIFEST)).pipe(
-            Effect.map(Struct.get('manifest')),
-            Effect.map(({ version }) => ({ manifestPath: version.file, currentVersion: version.current })),
-        ),
-    readRegistry: ({ tree, root, options, manifestPath, read }) =>
-        read(manifestPath(MANIFEST)).pipe(
-            Effect.map(Struct.get('manifest')),
-            Effect.flatMap(({ name }) => Effect.fromNullishOr(name)),
+    readSource: ({ read }) => Effect.map(read(), ({ manifest: { version } }) => ({ manifestPath: version.file, currentVersion: version.current })),
+    readRegistry: ({ tree, root, options, read }) =>
+        read().pipe(
+            Effect.flatMap(({ manifest: { name } }) => Effect.fromNullishOr(name)),
             Effect.flatMap((name) => readReleases(name, { registry: options.registry, cwd: join(tree.root, root) })),
             Effect.map(
                 flow(
@@ -140,57 +126,43 @@ const RustVersionActions: versionActions['Class'] = versionActions({
                 ),
             ),
         ),
-    readDependencies: ({ actions, manifestPath, read }, projectGraph) =>
-        read(manifestPath(MANIFEST)).pipe(
-            Effect.map(Struct.get('manifest')),
-            Effect.map(({ required }) => (projectGraph.dependencies[actions.projectGraphNode.name] ?? []).filter(({ target }) => required.some(({ root }) => root === projectGraph.nodes[target]?.data.root))),
-        ),
-    readDependency: ({ manifestPath, read }, projectGraph, dependencyProjectName) =>
-        read(manifestPath(MANIFEST)).pipe(
-            Effect.map(Struct.get('manifest')),
-            Effect.map(({ required }) => {
-                const stated = required.find((row) => row.current !== undefined && row.root === projectGraph.nodes[dependencyProjectName]?.data.root);
-                return { currentVersion: stated?.current ?? null, dependencyCollection: stated?.at.join('.') ?? null };
-            }),
-        ),
-    updateVersion: ({ tree, manifestPath, read }, newVersion) =>
-        read(manifestPath(MANIFEST)).pipe(
-            Effect.map(Struct.get('manifest')),
-            Effect.flatMap(({ version }) => writePatched(tree, [{ ...version, value: newVersion }])),
-        ),
-    updateDependencies: Effect.fnUntraced(function* ({ actions, tree, manifestPath, read }, { projectGraph, dependenciesToUpdate }) {
-        const { required } = yield* read(manifestPath(MANIFEST)).pipe(Effect.map(Struct.get('manifest')));
+    readDependencies: ({ actions, read }, projectGraph) => Effect.map(read(), ({ manifest: { required } }) => (projectGraph.dependencies[actions.projectGraphNode.name] ?? []).filter(({ target }) => required.some(({ root }) => root === projectGraph.nodes[target]?.data.root))),
+    readDependency: ({ read }, projectGraph, dependencyProjectName) =>
+        Effect.map(read(), ({ manifest: { required } }) => {
+            const stated = required.find((row) => row.current !== undefined && row.root === projectGraph.nodes[dependencyProjectName]?.data.root);
+            return { currentVersion: stated?.current ?? null, dependencyCollection: stated?.at.join('.') ?? null };
+        }),
+    updateVersion: ({ tree, read }, newVersion) => Effect.flatMap(read(), ({ manifest: { version } }) => writePatched(tree, [{ ...version, value: newVersion }])),
+    updateDependencies: Effect.fnUntraced(function* ({ actions, tree, read }, { projectGraph, dependenciesToUpdate }) {
+        const { manifest } = yield* read();
         const preserve = versionActions.preservedDependencyCollections(actions.finalConfigForProject.preserveMatchingDependencyRanges);
-        const edits = yield* Effect.forEach(required, (row) =>
-            Option.all([Option.fromUndefinedOr(row.current), Record.findFirst(projectGraph.nodes, ({ data }) => data.root === row.root).pipe(Option.flatMap(([name]) => Record.get(dependenciesToUpdate, name)))]).pipe(
+        const updates = manifest.required.flatMap((row) =>
+            Option.toArray(Option.all({ current: Option.fromUndefinedOr(row.current), value: Record.findFirst(projectGraph.nodes, ({ data }) => data.root === row.root).pipe(Option.flatMap(([name]) => Record.get(dependenciesToUpdate, name))) })).map((stated) => ({ ...row, ...stated })),
+        );
+        const edits = yield* Effect.filter(updates, (row) =>
+            Result.all([
+                SemVerRange.parse(
+                    row.current
+                        .split(',')
+                        .map((comparator) => comparator.trim().replace(/^(?=[\d*])/u, '^'))
+                        .join(' '),
+                ),
+                SemVer.parse(row.value.replace(/^[~^=]\s*/u, '')),
+            ]).pipe(
+                Result.getSuccess,
+                Option.filter(([range]) => preserve.has(row.kind) && range.pipe(SemVerRange.format, SemVer.parse, Result.isFailure)),
                 Option.match({
-                    onNone: () => Effect.succeed([]),
-                    onSome: ([current, value]) =>
-                        Result.all([
-                            SemVerRange.parse(
-                                current
-                                    .split(',')
-                                    .map((comparator) => comparator.trim().replace(/^(?=[\d*])/u, '^'))
-                                    .join(' '),
-                            ),
-                            SemVer.parse(value.replace(/^[~^=]\s*/u, '')),
-                        ]).pipe(
-                            Result.getSuccess,
-                            Option.filter(([range]) => preserve.has(row.kind) && range.pipe(SemVerRange.format, SemVer.parse, Result.isFailure)),
-                            Option.match({
-                                onNone: () => Effect.succeed([{ ...row, value }]),
-                                onSome: ([range, version]) =>
-                                    Effect.filterOrFail(
-                                        Effect.succeed([]),
-                                        () => SemVerRange.matches(range, version),
-                                        () => new Cause.UnknownError(row, `"preserveMatchingDependencyRanges" is enabled for "${row.kind}" and the new version "${value}" is outside the current range "${current}" for "${row.key}" in manifest "${row.file}". Please update the range before releasing.`),
-                                    ),
-                            }),
+                    onNone: () => Effect.succeed(true),
+                    onSome: ([range, version]) =>
+                        Effect.filterOrFail(
+                            Effect.succeed(false),
+                            () => SemVerRange.matches(range, version),
+                            () => new Cause.UnknownError(row, `"preserveMatchingDependencyRanges" is enabled for "${row.kind}" and the new version "${row.value}" is outside the current range "${row.current}" for "${row.key}" in manifest "${row.file}". Please update the range before releasing.`),
                         ),
                 }),
             ),
         );
-        return yield* writePatched(tree, edits.flat());
+        return yield* writePatched(tree, edits);
     }),
 });
 
