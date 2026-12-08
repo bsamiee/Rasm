@@ -186,7 +186,9 @@ const define = <F extends Fields>(fields: F, options: TableOptions<F>, rename: (
         const name = rename(field);
         return Column.make(name, schema, {
             default: options.defaults?.[field],
-            generated: UndefinedOr.map(options.generated?.[field], (spec: { readonly from: keyof F & string; readonly path: Array.NonEmptyReadonlyArray<string> } | { readonly where: Where<F> }) => ('where' in spec ? Column.Generated.Where({ where: parseConditions(spec.where, rename) }) : Column.Generated.Path({ ...spec, from: rename(spec.from), jsonPath: ['$', ...spec.path.map((segment) => Formatter.formatJson(segment))].join('.') }))),
+            generated: UndefinedOr.map(options.generated?.[field], (spec: { readonly from: keyof F & string; readonly path: Array.NonEmptyReadonlyArray<string> } | { readonly where: Where<F> }) =>
+                'where' in spec ? Column.Generated.Where({ where: parseConditions(spec.where, rename) }) : Column.Generated.Path({ ...spec, from: rename(spec.from), jsonPath: ['$', ...spec.path.map((segment) => Formatter.formatJson(segment))].join('.') }),
+            ),
             renamedFrom: UndefinedOr.map(options.renamed?.[field], rename),
             generation: Array.countBy(retired, Equal.equals(name)),
             retype: retypes.has(field),
