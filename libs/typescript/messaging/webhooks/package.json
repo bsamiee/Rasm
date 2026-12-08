@@ -71,6 +71,7 @@
         "structured-headers": "catalog:"
     },
     "devDependencies": {
+        "@types/node": "catalog:",
         "effect": "catalog:"
     },
     "peerDependencies": {

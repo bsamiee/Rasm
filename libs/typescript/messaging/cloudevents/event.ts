@@ -1,3 +1,4 @@
+import { MIMEType } from 'node:util';
 import { ATTR_CLOUDEVENTS_EVENT_ID, ATTR_CLOUDEVENTS_EVENT_SOURCE, ATTR_CLOUDEVENTS_EVENT_SPEC_VERSION, ATTR_CLOUDEVENTS_EVENT_SUBJECT, ATTR_CLOUDEVENTS_EVENT_TYPE } from '@opentelemetry/semantic-conventions/incubating';
 import { Context, DateTime, Effect, Function, Match, Number, Option, Predicate, Record, References, Result, Schema, SchemaIssue, SchemaTransformation, Struct, Tracer } from 'effect';
 import { SecureRandom } from 'effect/crypto';
@@ -12,7 +13,6 @@ const URI_REFERENCE = new RegExp(
     'u',
 );
 const TIMESTAMP = /^(?<date>\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01]))T(?:[01]\d|2[0-3]):[0-5]\d:(?:[0-5]\d|(?<leap>60))(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/u;
-const MEDIA_TYPE = /^[\w!#$%&'*+.^`|~-]+\/[\w!#$%&'*+.^`|~-]+$/u;
 const JSON_MEDIA_TYPE = /^(?:application|text)\/json$|\+json$/u;
 const TEXT_MEDIA_TYPE = /^text\/|^application\/xml$|\+xml$/u;
 const encoder = new TextEncoder();
@@ -20,7 +20,7 @@ const decoder = new TextDecoder('utf-8', { fatal: true });
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const mediaTypeEssence = (contentType: string): string => contentType.replace(/;.*$/su, '').trim().toLowerCase();
+const parseMediaType = Option.liftThrowable((contentType: string) => new MIMEType(contentType));
 
 const JsonText = Schema.fromJsonString(Schema.Unknown);
 const Text = Schema.String.check(Schema.isPattern(/^[^\p{Cc}\p{Cs}\p{Noncharacter_Code_Point}]*$/u, { expected: 'a CloudEvents String without control characters, surrogates, or noncharacters' }));
@@ -56,7 +56,7 @@ const attributes = {
     id: NonEmptyString,
     source: UriReference,
     type: NonEmptyString,
-    datacontenttype: Schema.optionalKey(Text.check(Schema.makeFilter((value) => MEDIA_TYPE.test(mediaTypeEssence(value)), { expected: 'an RFC 2046 media type' }))),
+    datacontenttype: Schema.optionalKey(Text.check(Schema.makeFilter((value) => Option.isSome(parseMediaType(value)), { expected: 'an RFC 2046 media type' }))),
     dataschema: Schema.optionalKey(Uri),
     subject: Schema.optionalKey(NonEmptyString),
     time: Schema.optionalKey(Timestamp),
@@ -87,8 +87,8 @@ class CloudEvent<T = unknown> extends Schema.Class<CloudEvent, { readonly brand:
 
     // --- [MEDIA_TYPES]
 
-    static readonly mediaTypeEssence = mediaTypeEssence;
-    static readonly isJsonMediaType = (contentType = 'application/json'): boolean => JSON_MEDIA_TYPE.test(mediaTypeEssence(contentType));
+    static readonly parseMediaType = parseMediaType;
+    static readonly isJsonMediaType = (contentType = 'application/json'): boolean => Option.exists(parseMediaType(contentType), ({ essence }) => JSON_MEDIA_TYPE.test(essence));
 
     static readonly decodeData = (bytes: Uint8Array, contentType: string | undefined): Result.Result<unknown, CloudEventError> => {
         const text = () => Result.try({ try: () => decoder.decode(bytes), catch: CloudEventError.of({ _tag: 'Malformed' }, 'data') });
@@ -96,7 +96,7 @@ class CloudEvent<T = unknown> extends Schema.Class<CloudEvent, { readonly brand:
         return Match.value(contentType).pipe(
             Match.when(Predicate.isUndefined, () => Result.orElse(json(), () => Result.succeed(bytes))),
             Match.when(CloudEvent.isJsonMediaType, json),
-            Match.when((type) => TEXT_MEDIA_TYPE.test(mediaTypeEssence(type)), text),
+            Match.when((type) => Option.exists(parseMediaType(type), ({ essence }) => TEXT_MEDIA_TYPE.test(essence)), text),
             Match.orElse(() => Result.succeed(bytes)),
         );
     };

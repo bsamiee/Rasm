@@ -60,7 +60,7 @@ const interactionsHandler = ({
 }: {
     readonly publicKey: Redacted.Redacted<string> | Signature.PublicKey<Signature.Ed25519>;
     readonly deadline?: Duration.Duration | undefined;
-    readonly tolerance?: Duration.Input | undefined;
+    readonly tolerance?: Duration.Duration | undefined;
     readonly maxBodySize?: ByteSize.Input | undefined;
 }) =>
     Effect.zipWith(

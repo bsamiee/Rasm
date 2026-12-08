@@ -179,7 +179,7 @@ it.effect(
         const bytes = yield* endpoint.encode({ kind: 'created', count: 3 });
         const decoded = yield* Schema.decodeEffect(endpoint.asCodec())(bytes);
         const id = yield* endpoint.generateId();
-        const derived = endpoint.with({ idPrefix: 'custom_', tolerance: '10 minutes' });
+        const derived = endpoint.with({ idPrefix: 'custom_', tolerance: Duration.minutes(10) });
         const derivedId = yield* derived.generateId();
         assert.strictEqual(doc.dialect, 'draft-2020-12');
         assert.deepStrictEqual(decoded, { kind: 'created', count: 3 });

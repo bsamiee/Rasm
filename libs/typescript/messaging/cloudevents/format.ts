@@ -96,7 +96,7 @@ const parseJson = (input: string | Uint8Array): Result.Result<unknown, unknown> 
 
 const toProtoEvent = (event: CloudEvent): Result.Result<object, Schema.SchemaError> =>
     Result.transposeMapOption(event.data, (value) =>
-        Match.value({ data: value, json: CloudEvent.isJsonMediaType(event.datacontenttype), protobuf: PROTOBUF_MEDIA_TYPE.test(CloudEvent.mediaTypeEssence(event.datacontenttype ?? 'application/protobuf')) }).pipe(
+        Match.value({ data: value, json: CloudEvent.isJsonMediaType(event.datacontenttype), protobuf: Option.exists(CloudEvent.parseMediaType(event.datacontenttype ?? 'application/protobuf'), ({ essence }) => PROTOBUF_MEDIA_TYPE.test(essence)) }).pipe(
             Match.when({ data: Predicate.isUint8Array }, ({ data }) => Result.succeed(ProtoData.cases.binary_data.make({ value: data }))),
             Match.when({ data: Schema.is(ProtoAny), protobuf: true }, ({ data }) => Result.succeed(ProtoData.cases.proto_data.make({ value: data }))),
             Match.when({ json: true }, ({ data }) => Result.map(Schema.encodeUnknownResult(JsonText)(data), (text) => ProtoData.cases.text_data.make({ value: text }))),

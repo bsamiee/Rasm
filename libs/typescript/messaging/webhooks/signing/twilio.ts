@@ -1,3 +1,4 @@
+import { MIMEType } from 'node:util';
 import { Array, Cause, Data, Effect, Equivalence, Option, Order, Predicate, type Redacted, Result, String } from 'effect';
 import { Digest, Mac } from 'effect/crypto';
 import { Base64, Hex } from 'effect/encoding';
@@ -67,7 +68,7 @@ class TwilioSignature extends Data.Class<{
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const prepareMessage = ({ method, url, headers, body }: Pick<Parameters<Endpoint['protocol']['verifyMessage']>[1], 'method' | 'url' | 'headers' | 'body'>): Result.Result<{ readonly data: Uint8Array; readonly digest: Option.Option<Uint8Array> }, WebhookError> =>
-    Option.exists(Headers.get(headers, 'content-type'), (value) => String.toLowerCase(String.trim(String.split(value, ';')[0])) === 'application/x-www-form-urlencoded')
+    Headers.get(headers, 'content-type').pipe(Option.flatMap(Option.liftThrowable((value: string) => new MIMEType(value).essence)), Option.contains('application/x-www-form-urlencoded'))
         ? Result.try({
               try: () => {
                   const text = decoder.decode(body);

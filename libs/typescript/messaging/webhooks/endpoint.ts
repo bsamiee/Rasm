@@ -1,6 +1,8 @@
-import { type Array, ByteSize, Cause, Data, type DateTime, Duration, Effect, Option, Predicate, Result, Schema, type SchemaAST, SchemaGetter, SchemaIssue, String } from 'effect';
+import { MIMEType } from 'node:util';
+import { type Array, ByteSize, Cause, Data, type DateTime, Duration, Effect, Option, Result, Schema, type SchemaAST, SchemaGetter, SchemaIssue, SchemaTransformation, String } from 'effect';
 import { type CryptoError, SecureRandom } from 'effect/crypto';
 import type { Headers, HttpServerResponse } from 'effect/http';
+import { Delivery } from '#/delivery';
 import type { WebhookError } from '#/errors';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -35,8 +37,7 @@ interface EndpointFields<P extends Protocol, S extends Schema.Top> {
     readonly handshake: ((event: S['Type']) => HttpServerResponse.HttpServerResponse | undefined) | undefined;
 }
 
-type EndpointOptions<S extends Schema.Top> = { readonly [K in Exclude<keyof EndpointFields<Protocol, S>, 'protocol' | 'payload' | 'tolerance' | 'maxBodySize'>]?: EndpointFields<Protocol, S>[K] | undefined } & {
-    readonly tolerance?: Duration.Input | undefined;
+type EndpointOptions<S extends Schema.Top> = { readonly [K in Exclude<keyof EndpointFields<Protocol, S>, 'protocol' | 'payload' | 'maxBodySize'>]?: EndpointFields<Protocol, S>[K] | undefined } & {
     readonly maxBodySize?: ByteSize.Input | undefined;
 };
 
@@ -47,18 +48,24 @@ const decoder = new TextDecoder('utf-8', { fatal: true });
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+const Settings = Schema.Struct({
+    tolerance: Delivery.NonNegativeDuration,
+    contentType: Schema.String.pipe(
+        Schema.decodeTo(
+            Schema.instanceOf(MIMEType),
+            SchemaTransformation.transformEffect({
+                decode: (value, options) => Effect.try({ try: () => new MIMEType(value), catch: () => new SchemaIssue.InvalidValue({ expected: 'an RFC 9110 media type' }, value, options) }),
+                encode: (mediaType) => Effect.succeed(mediaType.toString()),
+            }),
+        ),
+    ),
+});
+
 class Endpoint<out P extends Protocol = Protocol, S extends Schema.Top = Schema.Top> extends Data.Class<EndpointFields<P, S>> {
     // --- [CONSTRUCTORS]
 
     static readonly make = <Proto extends Protocol, Payload extends Schema.Top>({ tolerance = Duration.minutes(5), maxBodySize = ByteSize.mebibytes(1), contentType = 'application/json', idPrefix = 'msg_', ...fields }: EndpointOptions<Payload> & Pick<EndpointFields<Proto, Payload>, 'protocol' | 'payload'>) =>
-        Result.all({
-            tolerance: Result.liftPredicate(Duration.fromInputUnsafe(tolerance), Predicate.not(Duration.isNegative), (value) => new Cause.IllegalArgumentError(`tolerance must be non-negative, received ${Duration.format(value)}`)),
-            essence: Result.liftPredicate(
-                mediaTypeEssence(contentType),
-                (essence) => /^[!#$%&'*+\-.^_`|~0-9a-z]+\/[!#$%&'*+\-.^_`|~0-9a-z]+$/u.test(essence),
-                () => new Cause.IllegalArgumentError(`contentType must be a valid media type, received "${contentType}"`),
-            ),
-        }).pipe(
+        Schema.decodeResult(Settings)({ tolerance, contentType }).pipe(
             Result.map(
                 (checked) =>
                     new Endpoint<Proto, Payload>({
@@ -69,16 +76,18 @@ class Endpoint<out P extends Protocol = Protocol, S extends Schema.Top = Schema.
                         ...fields,
                         tolerance: checked.tolerance,
                         maxBodySize: ByteSize.fromInputUnsafe(maxBodySize),
-                        contentType: String.trim(contentType).replace(/^[^;]*/u, () => checked.essence),
+                        contentType: checked.contentType.toString(),
                         idPrefix,
                     }),
             ),
+            Result.mapError(({ message }) => new Cause.IllegalArgumentError(message)),
             Result.getOrThrow,
         );
 
     // --- [OPERATIONS]
 
     readonly #codec = utf8.pipe(Schema.decodeTo(this.payload.pipe(Schema.toCodecJson, Schema.fromJsonString)));
+    readonly #essence = new MIMEType(this.contentType).essence;
 
     with({ tolerance = this.tolerance, maxBodySize = this.maxBodySize, contentType = this.contentType, idPrefix = this.idPrefix, ...callbacks }: EndpointOptions<S>) {
         return Endpoint.make({ ...this, ...callbacks, tolerance, maxBodySize, contentType, idPrefix });
@@ -113,7 +122,7 @@ class Endpoint<out P extends Protocol = Protocol, S extends Schema.Top = Schema.
     }
 
     matchesContentType(header: string) {
-        return mediaTypeEssence(header) === mediaTypeEssence(this.contentType);
+        return Option.contains(Option.liftThrowable(() => new MIMEType(header).essence)(), this.#essence);
     }
 
     generateId() {
@@ -134,10 +143,6 @@ const utf8 = Schema.Uint8Array.pipe(
         encode: SchemaGetter.transform((text) => encoder.encode(text)),
     }),
 );
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const mediaTypeEssence = (value: string) => String.toLowerCase(String.trim(String.split(value, ';')[0]));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

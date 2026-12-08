@@ -21,7 +21,7 @@ class Delivery extends Data.Class<{
         Schema.decodeTo(Schema.toType(Schema.DomainName), SchemaTransformation.transform({ decode: Host.toRelative, encode: Function.identity })),
     );
 
-    static readonly Timeout = Schema.Duration.check(Schema.makeIsGreaterThanOrEqualTo({ order: Duration.Order })(Duration.zero));
+    static readonly NonNegativeDuration = Schema.Duration.check(Schema.makeIsGreaterThanOrEqualTo({ order: Duration.Order })(Duration.zero));
 
     static readonly decodeOptions = <S extends Schema.Top>(schema: S) => {
         const decode = Schema.decodeEffect(schema);

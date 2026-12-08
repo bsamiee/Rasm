@@ -61,8 +61,8 @@ interface SenderConfig<KeyInput, ELoad, RLoad, ESign, ERetry, RRetry, EBreaker> 
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Settings = Schema.Struct({ timeout: Delivery.Timeout.pipe(Schema.withDecodingDefault(Effect.succeed(Duration.seconds(30)))), origin: Schema.optional(Delivery.Origin) });
-const Overrides = Schema.Struct({ timeout: Schema.optional(Delivery.Timeout) });
+const Settings = Schema.Struct({ timeout: Delivery.NonNegativeDuration.pipe(Schema.withDecodingDefault(Effect.succeed(Duration.seconds(30)))), origin: Schema.optional(Delivery.Origin) });
+const Overrides = Schema.Struct({ timeout: Schema.optional(Delivery.NonNegativeDuration) });
 const Preflight = Schema.Struct({ ...Overrides.fields, origin: Schema.optional(Delivery.Origin), rate: HttpBinding.RequestRate.pipe(Schema.toType, Schema.optional), callback: Schema.optional(Schema.Union([Schema.URL, Schema.URLFromString])) });
 const Broadcast = Schema.Struct({ concurrency: Schema.Int.check(Schema.isGreaterThan(0)).pipe(Schema.withDecodingDefault(Effect.succeed(8))) });
 

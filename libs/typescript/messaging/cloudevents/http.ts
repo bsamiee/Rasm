@@ -60,7 +60,8 @@ const readBody = <E>(message: HttpIncomingMessage.HttpIncomingMessage<E>, maxBod
 const structured = <A, E>(message: HttpIncomingMessage.HttpIncomingMessage<E>, formats: readonly EventFormat<A>[], maxBodySize: ByteSize.ByteSize | undefined): Effect.Effect<A, E | CloudEventError> => {
     const received = Headers.get(message.headers, 'content-type');
     return received.pipe(
-        Option.flatMap((type) => Array.findFirst(formats, (format) => format.mediaType === CloudEvent.mediaTypeEssence(type))),
+        Option.flatMap(CloudEvent.parseMediaType),
+        Option.flatMap(({ essence }) => Array.findFirst(formats, (format) => format.mediaType === essence)),
         Option.match({
             onNone: () => Effect.fail(CloudEventError.of({ _tag: 'UnsupportedMediaType', received, expected: formats.map((format) => format.mediaType) }, 'content-type')()),
             onSome: (format) => Effect.flatMap(readBody(message, maxBodySize), (bytes) => Effect.fromResult(format.decode(bytes))),

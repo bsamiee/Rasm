@@ -54,7 +54,7 @@ class ProtocolBinding extends Data.Class<{
     }
 
     mode(headers: Record.ReadonlyRecord<string, unknown>) {
-        const essence = Option.map(this.#header(headers, 'content-type'), CloudEvent.mediaTypeEssence);
+        const essence = this.#header(headers, 'content-type').pipe(Option.flatMap(CloudEvent.parseMediaType), Option.map(Struct.get('essence')));
         return Match.value({ batched: Option.exists(essence, (type) => BATCHED.test(type)), structured: Option.exists(essence, (type) => STRUCTURED.test(type)), binary: Record.has(this.#attributes(headers), 'specversion') }).pipe(
             Match.when({ batched: true }, () => ProtocolBinding.Mode.cases.Batched.make({})),
             Match.when({ structured: true }, () => ProtocolBinding.Mode.cases.Structured.make({})),
