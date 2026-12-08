@@ -1,6 +1,8 @@
 import { resolve } from 'node:path';
 import { joinPathFragments } from '@nx/devkit';
 import { versionActions } from '@rasm/nx/version-actions';
+import detectIndent from 'detect-indent';
+import { detectNewlineGraceful } from 'detect-newline';
 import { Cause, Effect, Option, Predicate, Pull, Record, Schema, SemVer, String } from 'effect';
 import { applyEdits, modify } from 'jsonc-parser';
 import { ChromeError } from '#/errors';
@@ -26,8 +28,8 @@ const ChromeVersionActions = versionActions({
         const stable = `${semver.major}.${semver.minor}.${semver.patch}`;
         const [major = 0, minor = 0, patch = 0, build = 0] = current.version.split('.').map(Number);
         const version = SemVer.isPrerelease(semver) || (build > 0 && Manifest.order(stable, current.version) <= 0) ? `${major}.${minor}.${patch}.${build + 1}` : stable;
-        const indent = /^[ \t]+(?=")/mu.exec(text)?.[0] ?? '    ';
-        const written = Record.reduce({ version, version_name: version === next ? undefined : next }, text, (edited, value, key) => applyEdits(edited, modify(edited, [key], value, { formattingOptions: { insertSpaces: !indent.startsWith('\t'), tabSize: indent.length, eol: text.includes('\r\n') ? '\r\n' : '\n' } })));
+        const { type, amount } = detectIndent(text);
+        const written = Record.reduce({ version, version_name: version === next ? undefined : next }, text, (edited, value, key) => applyEdits(edited, modify(edited, [key], value, { formattingOptions: { insertSpaces: type !== 'tab', tabSize: amount, eol: detectNewlineGraceful(text) } })));
         return yield* Manifest.decode(written, `${file} writing ${next}`).pipe(
             Effect.filterOrFail(
                 ({ display }) => display === next,

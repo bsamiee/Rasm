@@ -42,6 +42,8 @@
     "dependencies": {
         "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",
+        "detect-indent": "catalog:",
+        "detect-newline": "catalog:",
         "effect": "catalog:",
         "jsonc-parser": "catalog:",
         "sharp": "catalog:"
