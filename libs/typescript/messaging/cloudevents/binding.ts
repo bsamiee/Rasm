@@ -12,20 +12,23 @@ const STRUCTURED = /^application\/cloudevents(?<batched>-batch)?\+./u;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+const Values = Schema.TaggedUnion({ Percent: {}, Plain: {}, Native: {} });
+
 class ProtocolBinding extends Data.Class<{
     readonly prefixes: Array.NonEmptyReadonlyArray<string>;
     readonly normalize: (key: string) => string;
-    readonly percentEncoded: boolean;
+    readonly values: typeof Values.Type;
     readonly prefixedContentType: boolean;
-    readonly nativeValues: boolean;
 }> {
     // --- [BINDINGS]
 
-    static readonly http = new ProtocolBinding({ prefixes: ['ce-'], normalize: String.toLowerCase, percentEncoded: true, prefixedContentType: false, nativeValues: false });
-    static readonly kafka = new ProtocolBinding({ prefixes: ['ce_'], normalize: Function.identity, percentEncoded: false, prefixedContentType: false, nativeValues: false });
-    static readonly nats = new ProtocolBinding({ prefixes: ['ce-'], normalize: String.toLowerCase, percentEncoded: false, prefixedContentType: true, nativeValues: false });
-    static readonly mqtt5 = new ProtocolBinding({ prefixes: [''], normalize: Function.identity, percentEncoded: false, prefixedContentType: false, nativeValues: false });
-    static readonly amqp = new ProtocolBinding({ prefixes: ['cloudEvents_', 'cloudEvents:'], normalize: Function.identity, percentEncoded: false, prefixedContentType: false, nativeValues: true });
+    static readonly Values = Values;
+
+    static readonly http = new ProtocolBinding({ prefixes: ['ce-'], normalize: String.toLowerCase, values: Values.cases.Percent.make({}), prefixedContentType: false });
+    static readonly kafka = new ProtocolBinding({ prefixes: ['ce_'], normalize: Function.identity, values: Values.cases.Plain.make({}), prefixedContentType: false });
+    static readonly nats = new ProtocolBinding({ prefixes: ['ce-'], normalize: String.toLowerCase, values: Values.cases.Plain.make({}), prefixedContentType: true });
+    static readonly mqtt5 = new ProtocolBinding({ prefixes: [''], normalize: Function.identity, values: Values.cases.Plain.make({}), prefixedContentType: false });
+    static readonly amqp = new ProtocolBinding({ prefixes: ['cloudEvents_', 'cloudEvents:'], normalize: Function.identity, values: Values.cases.Native.make({}), prefixedContentType: false });
 
     static readonly Mode = Schema.TaggedUnion({ Binary: {}, Structured: {}, Batched: {}, Unknown: {} });
 
@@ -71,14 +74,14 @@ class ProtocolBinding extends Data.Class<{
 
     #encodeValues(attributes: CloudEvent['extensions']): Result.Result<Record.ReadonlyRecord<string, string>, CloudEventError> {
         return CloudEvent.encodeAttributes(attributes).pipe(
-            Result.map((values) => Record.map(values, (value) => (this.percentEncoded ? `${value}`.replaceAll(PERCENT_UNSAFE, encodeURIComponent) : `${value}`))),
+            Result.map((values) => Record.map(values, (value) => (Values.guards.Percent(this.values) ? `${value}`.replaceAll(PERCENT_UNSAFE, encodeURIComponent) : `${value}`))),
             Result.mapError(CloudEventError.of({ _tag: 'Malformed' }, 'attributes')),
         );
     }
 
     #decodeValue(name: string, value: unknown): Result.Result<unknown, CloudEventError> {
-        return Match.value({ raw: value, percentEncoded: this.percentEncoded, nativeValues: this.nativeValues }).pipe(
-            Match.when({ raw: Predicate.isString, percentEncoded: true }, ({ raw }) =>
+        return Match.value({ raw: value, values: this.values }).pipe(
+            Match.when({ raw: Predicate.isString, values: Values.guards.Percent }, ({ raw }) =>
                 Option.fromUndefinedOr(HEADER_VALUE.exec(raw)?.groups).pipe(
                     Option.map(({ quoted, plain = '' }) => quoted?.replaceAll(QUOTED_PAIR, '$<char>') ?? plain),
                     Result.fromOption(CloudEventError.of({ _tag: 'Malformed' }, name)),
@@ -86,7 +89,7 @@ class ProtocolBinding extends Data.Class<{
                 ),
             ),
             Match.when({ raw: Predicate.isString }, ({ raw }) => Result.succeed(raw)),
-            Match.when({ nativeValues: true }, ({ raw }) => Result.succeed(raw)),
+            Match.when({ values: Values.guards.Native }, ({ raw }) => Result.succeed(raw)),
             Match.orElse(() => Result.fail(CloudEventError.of({ _tag: 'Malformed' }, name)())),
         );
     }
@@ -98,7 +101,7 @@ class ProtocolBinding extends Data.Class<{
     }
 
     encodeNative(event: CloudEvent): Result.Result<{ readonly headers: Record.ReadonlyRecord<string, CloudEvent['extensions'][string]>; readonly body: Option.Option<Uint8Array> }, CloudEventError> {
-        return this.#message<CloudEvent['extensions'][string]>(event, (attributes) => (this.nativeValues ? Result.succeed(attributes) : this.#encodeValues(attributes)));
+        return this.#message<CloudEvent['extensions'][string]>(event, (attributes) => (Values.guards.Native(this.values) ? Result.succeed(attributes) : this.#encodeValues(attributes)));
     }
 
     decode(headers: Record.ReadonlyRecord<string, unknown>, body?: Uint8Array): Result.Result<CloudEvent, CloudEventError> {
