@@ -8,6 +8,7 @@ import { uv } from '#/uv';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const FILES = {
+    '.gitignore': '__pycache__/\n',
     'pyproject.toml': '[project]\nname = "root"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n\n[dependency-groups]\ndev = ["mypy"]\ntest = ["pytest>=8"]\n\n[tool.uv.workspace]\nmembers = ["proj/*"]\n',
     ...uv.library,
     ...uv.tested,
