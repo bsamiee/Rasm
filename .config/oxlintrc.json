@@ -358,11 +358,12 @@
                 "**/libs/typescript/messaging/**/*.ts",
                 "**/libs/typescript/network/http/**/*.ts",
                 "**/libs/typescript/network/rpc/**/*.ts",
+                "**/libs/typescript/observability/telemetry/**/*.ts",
                 "**/libs/typescript/web/hosting/**/*.ts",
                 "**/libs/typescript/web/media/**/*.ts",
                 "**/libs/typescript/web/ui/**/*.ts"
             ],
-            "excludeFiles": ["**/node/**", "**/vite/**", "**/vite.ts", "**/testing/**", "**/*.node.ts", "**/*.test.ts"],
+            "excludeFiles": ["**/node/**", "**/vite/**", "**/node.ts", "**/vite.ts", "**/testing/**", "**/*.node.ts", "**/*.test.ts"],
             "rules": {
                 "import/no-nodejs-modules": "error" // Isomorphic libraries run across Node, browsers, Workers, and UXP, where `node:` built-ins resolve on Node alone
             }
