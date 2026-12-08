@@ -5,9 +5,14 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { hashArray } from '@nx/devkit';
 import { paths } from '@rasm/nx/paths';
+import { Platform } from '@rasm/nx/platform';
 import { run } from '@rasm/process/run';
-import { Array, Cause, Data, Effect, FileSystem, Match, Option, type PlatformError, Predicate, Record, Schema, String, Struct } from 'effect';
+import { Array, Cause, Data, Effect, FileSystem, identity, Match, Option, type PlatformError, Predicate, Record, Schema, SchemaTransformation, String, Struct } from 'effect';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Condition = (typeof leaves)[number]['Type'] | { readonly type: 'anyOf' | 'allOf'; readonly conditions: readonly Condition[] } | { readonly type: 'not'; readonly condition: Condition };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -16,8 +21,30 @@ const KINDS = ['codemodel-v2', 'cmakeFiles-v1', 'toolchains-v1', 'cache-v2'] as 
 const MACRO = /\$(?<namespace>penv)?\{(?<name>\w+)\}/gu;
 const ENV_REF = /\$(?<kind>p?env)\{(?<name>\w+)\}/gu;
 const OVERLAYS = { 'overlay-ports': 'VCPKG_OVERLAY_PORTS', 'overlay-triplets': 'VCPKG_OVERLAY_TRIPLETS' } as const;
+const HOST_SYSTEM = '${hostSystemName}';
+const SYSTEMS: Record.ReadonlyRecord<string, typeof Platform.Type> = { Darwin: 'darwin', Linux: 'linux', Windows: 'win32' };
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+const Const = Schema.Struct({ type: Schema.Literal('const'), value: Schema.Boolean });
+const comparison = { lhs: Schema.String, rhs: Schema.String };
+const search = { string: Schema.String, list: Schema.Array(Schema.String) };
+const pattern = { string: Schema.String, regex: Schema.String };
+const leaves = [
+    Schema.Union([Schema.Boolean, Const]).pipe(Schema.decodeTo(Const, SchemaTransformation.transform({ decode: (held) => (Predicate.isBoolean(held) ? Const.make({ type: 'const', value: held }) : held), encode: identity }))),
+    Schema.Struct({ type: Schema.Literal('equals'), ...comparison }),
+    Schema.Struct({ type: Schema.Literal('notEquals'), ...comparison }),
+    Schema.Struct({ type: Schema.Literal('inList'), ...search }),
+    Schema.Struct({ type: Schema.Literal('notInList'), ...search }),
+    Schema.Struct({ type: Schema.Literal('matches'), ...pattern }),
+    Schema.Struct({ type: Schema.Literal('notMatches'), ...pattern }),
+] as const;
+const Condition = Schema.Union([
+    ...leaves,
+    Schema.Struct({ type: Schema.Literal('anyOf'), conditions: Schema.Array(Schema.suspend((): Schema.Decoder<Condition> => Condition)) }),
+    Schema.Struct({ type: Schema.Literal('allOf'), conditions: Schema.Array(Schema.suspend((): Schema.Decoder<Condition> => Condition)) }),
+    Schema.Struct({ type: Schema.Literal('not'), condition: Schema.suspend((): Schema.Decoder<Condition> => Condition) }),
+]).pipe(Schema.toTaggedUnion('type'));
 
 const Preset = Schema.StructWithRest(
     Schema.Struct({
@@ -25,7 +52,7 @@ const Preset = Schema.StructWithRest(
         configurePreset: Schema.optionalKey(Schema.String),
         inherits: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
         environment: Schema.optionalKey(Schema.Record(Schema.String, Schema.NullOr(Schema.String))),
-        condition: Schema.optionalKey(Schema.Unknown),
+        condition: Schema.optionalKey(Schema.NullOr(Condition)),
     }),
     [Schema.Record(Schema.String, Schema.Unknown)],
 );
@@ -120,6 +147,26 @@ const collectStrings = (value: unknown): readonly string[] =>
 
 const envRefs = (text: string) => [...text.matchAll(ENV_REF)].flatMap(({ groups = {} }) => Array.fromNullishOr(groups['name']).map((name) => ({ name, penv: groups['kind'] === 'penv' })));
 
+const complement = (platforms: readonly (typeof Platform.Type)[]) => Platform.literals.filter((each) => !platforms.includes(each));
+const compared = (lhs: string, rhs: string) =>
+    Option.map(
+        Array.findFirst([[lhs, rhs] as const, [rhs, lhs] as const], ([macro, name]) => (macro === HOST_SYSTEM ? Record.get(SYSTEMS, name) : Option.none())),
+        Array.of,
+    );
+const listed = (string: string, list: readonly string[]) => (string === HOST_SYSTEM ? Option.some(Array.dedupe(Array.getSomes(list.map((name) => Record.get(SYSTEMS, name))))) : Option.none());
+const enabledPlatforms: (condition: Condition) => Option.Option<readonly (typeof Platform.Type)[]> = Condition.matchOrElse(
+    {
+        equals: ({ lhs, rhs }) => compared(lhs, rhs),
+        notEquals: ({ lhs, rhs }) => Option.map(compared(lhs, rhs), complement),
+        inList: ({ string, list }) => listed(string, list),
+        notInList: ({ string, list }) => Option.map(listed(string, list), complement),
+        allOf: ({ conditions }) => Option.map(Option.liftPredicate(Array.getSomes(conditions.map(enabledPlatforms)), Array.isArrayNonEmpty), (sets) => sets.reduce((left, right) => Array.intersection(left, right))),
+        anyOf: ({ conditions }) => Option.map(Option.all(conditions.map(enabledPlatforms)), (sets) => Array.dedupe(sets.flat())),
+        not: ({ condition }) => Option.map(enabledPlatforms(condition), complement),
+    },
+    () => Option.none(),
+);
+
 const locate = Effect.fnUntraced(
     function* (record: string) {
         const fs = yield* FileSystem.FileSystem;
@@ -196,6 +243,15 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
             const declared = Record.values(read).flatMap(({ configurePresets = [] }) => configurePresets);
             const byName = Record.fromIterableWith(declared, (preset) => [preset.name, preset] as const);
             const lineage = (name: string, visited: ReadonlySet<string> = new Set()): readonly string[] => (visited.has(name) ? [] : Array.dedupe([name, ...Array.ensure(byName[name]?.inherits ?? []).flatMap((parent) => lineage(parent, new Set(visited).add(name)))]));
+            const condition = (name: string, visited: ReadonlySet<string> = new Set()): Option.Option<Condition> =>
+                Option.flatMap(
+                    Option.filter(Record.get(byName, name), () => !visited.has(name)),
+                    (preset) =>
+                        Option.match(Option.fromUndefinedOr(preset.condition), {
+                            onNone: () => Array.findFirst(Array.ensure(preset.inherits ?? []), (parent) => condition(parent, new Set(visited).add(name))),
+                            onSome: Option.fromNullOr,
+                        }),
+                );
             const included = Record.values(read)
                 .flatMap(({ include = [] }) => include.flatMap(envRefs))
                 .filter(Struct.get('penv'));
@@ -204,8 +260,8 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                 user,
                 tracked: project.map(([file]) => file),
                 declared,
-                byName,
                 lineage,
+                platforms: (name: string) => Option.flatMap(condition(name), enabledPlatforms),
                 record: (name: string) => {
                     const chain = lineage(name).flatMap((each) => Array.fromNullishOr(byName[each]));
                     const own = new Set(chain.flatMap(({ environment = {} }) => Record.keys(environment)));
