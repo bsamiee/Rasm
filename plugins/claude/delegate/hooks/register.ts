@@ -1,6 +1,6 @@
-import { Bash } from '@rasm/claude-harness/bash';
-import { Engine } from '@rasm/claude-harness/engine';
 import { mount } from '@rasm/claude-harness/mount';
+import { Bash } from '@rasm/claude-harness/session/bash';
+import { Engine } from '@rasm/claude-harness/session/engine';
 import { Format } from '@rasm/format/format';
 import { ProcessTree } from '@rasm/process/tree';
 import { Shell } from '@rasm/shell/shell';

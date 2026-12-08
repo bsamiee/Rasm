@@ -31,8 +31,8 @@ import type {
     UiSelectArgument,
 } from 'claude-code';
 import { Array, Data, Effect, Formatter, Function, Layer, Match, MutableRef, Option, PlatformError, Predicate, PubSub, Record, Ref, Result, Schema, Semaphore, Stream, Struct, SubscriptionRef } from 'effect';
-import type { Element } from '#/element';
 import { call } from '#/host/call';
+import type { Element } from '#/host/element';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

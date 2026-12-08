@@ -2,13 +2,13 @@ import type { Args, Caught, Chunk, EngineInterface, EventName, EventResult, Froz
 import { Array, Cause, Channel, type Context, Effect, Exit, Formatter, Function, HashSet, Layer, ManagedRuntime, MutableRef, Option, PlatformError, Predicate, Pull, Record, Ref, Schema, Scope, Struct, SubscriptionRef } from 'effect';
 import { Tool } from 'effect/ai';
 import { SecureRandom } from 'effect/crypto';
-import { Engine } from '#/engine';
 import { call } from '#/host/call';
 import { makeEngine } from '#/host/engine';
 import { makePlatform } from '#/host/platform';
 import { makeUi } from '#/host/ui';
+import { Engine } from '#/session/engine';
 import { Ledger } from '#/session/ledger';
-import { Ui } from '#/ui';
+import { Ui } from '#/session/ui';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

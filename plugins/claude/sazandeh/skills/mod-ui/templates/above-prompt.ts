@@ -1,7 +1,7 @@
-import type { Element } from '@rasm/claude-harness/element';
-import { Ledger } from '@rasm/claude-harness/ledger';
+import type { Element } from '@rasm/claude-harness/host/element';
 import { mount } from '@rasm/claude-harness/mount';
-import { Ui } from '@rasm/claude-harness/ui';
+import { Ledger } from '@rasm/claude-harness/session/ledger';
+import { Ui } from '@rasm/claude-harness/session/ui';
 import type { On } from 'claude-code';
 import { Array, DateTime, Effect, HashMap, Option, Order, Stream, SubscriptionRef } from 'effect';
 

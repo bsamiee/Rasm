@@ -6,8 +6,8 @@ import { SecureRandom } from 'effect/crypto';
 import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 import 'sh-syntax/vendors/wasm_exec';
 import { getProcessor } from 'sh-syntax/sync';
-import { Engine } from '#/engine';
-import { Mod } from '#/mod.shared';
+import { Mod } from '#/plugin/mod.shared';
+import { Engine } from '#/session/engine';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

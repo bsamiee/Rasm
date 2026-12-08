@@ -1,5 +1,5 @@
-import { Engine } from '@rasm/claude-harness/engine';
 import { mount } from '@rasm/claude-harness/mount';
+import { Engine } from '@rasm/claude-harness/session/engine';
 import { HandlesApi } from '@rasm/mcp/handles';
 import type { On, ToolMcpServer } from 'claude-code';
 import { Array, Context, Data, Duration, Effect, Equal, FiberMap, Formatter, Function, HashMap, HashSet, Layer, Match, Option, Predicate, Record, Ref, Result, Schema, Stream, Struct, SynchronizedRef } from 'effect';

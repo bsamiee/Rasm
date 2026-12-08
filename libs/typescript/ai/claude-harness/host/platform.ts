@@ -5,7 +5,7 @@ import { Headers, HttpClient, HttpClientError, HttpClientResponse } from 'effect
 import { KeyValueStore } from 'effect/persistence';
 import { ChildProcess, ChildProcessSpawner, type CommandLine } from 'effect/process';
 import { call } from '#/host/call';
-import { Mod } from '#/mod.shared';
+import { Mod } from '#/plugin/mod.shared';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

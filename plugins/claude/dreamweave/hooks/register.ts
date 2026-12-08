@@ -1,5 +1,5 @@
-import { Engine } from '@rasm/claude-harness/engine';
 import { mount } from '@rasm/claude-harness/mount';
+import { Engine } from '@rasm/claude-harness/session/engine';
 import { run } from '@rasm/process/run';
 import type { On } from 'claude-code';
 import { Array, Context, Duration, Effect, FileSystem, Layer, Match, Option, Path, Record, Ref, Semaphore, Struct } from 'effect';

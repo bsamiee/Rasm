@@ -54,11 +54,11 @@ Hooks run under engine budgets and inside one shared worker:
 ## [06]-[SERVICES]
 
 Every layer and handler reads the library's services and the platform services built on the engine:
-- `Engine` from `@rasm/claude-harness/engine`: `deliver`, `invalidate`, `callTool`, `compile`, `isRunning`, `turns`, and `Engine.Delivery`
+- `Engine` from `@rasm/claude-harness/session/engine`: `deliver`, `invalidate`, `callTool`, `compile`, `isRunning`, `turns`, and `Engine.Delivery`
 - `Engine.cwd`, `root`, and `id` read the session, and `plugin` holds `name`, `root`, `tools`, and `agents`
 - `Engine.agents` keys the session's live agents by id, `limits` reads agent bounds, `messages(agent)` a conversation, `repo` the repository
-- `Ui` from `@rasm/claude-harness/ui`: `draft`, `panes`, `placed`, `theme`, `ask`, `focus`, `scroll`, `Ui.Answer`, and `Ui.paint`
-- `Ledger` from `@rasm/claude-harness/ledger`: `track(e, next(e))` records a call's tool, agent, Bash command, times, commit, and file changes in `uses`, and the programs a Bash command ran when the mod's layer holds `Bash`
+- `Ui` from `@rasm/claude-harness/session/ui`: `draft`, `panes`, `placed`, `theme`, `ask`, `focus`, `scroll`, `Ui.Answer`, and `Ui.paint`
+- `Ledger` from `@rasm/claude-harness/session/ledger`: `track(e, next(e))` records a call's tool, agent, Bash command, times, commit, and file changes in `uses`, and the programs a Bash command ran when the mod's layer holds `Bash`
 - `FileSystem`, `Path`, `ChildProcessSpawner`, `KeyValueStore`, `ConfigProvider`: Effect's platform services over the engine, with child `pid` and `stdin`
-- `Bash` from `@rasm/claude-harness/bash`: `shell(agent)` answers the agent's shell dialect, folder, an anchored `Path`, and `exec(script)`
+- `Bash` from `@rasm/claude-harness/session/bash`: `shell(agent)` answers the agent's shell dialect, folder, an anchored `Path`, and `exec(script)`
 - `exec` of `Bash.shell` runs one parsed command as the Bash tool's shell would, its handle holding the program's pid, and needs the plugin's `hooks/main.wasm`

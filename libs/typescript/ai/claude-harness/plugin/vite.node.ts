@@ -4,11 +4,11 @@ import { run } from '@rasm/process/run';
 import { emitFiles } from '@rasm/vite/emit-files';
 import { Array, ByteSize, Effect, FileSystem, Option, Path, Predicate, Record, Schema } from 'effect';
 import { normalizePath, type Plugin, type UserConfig } from 'vite';
-import { Mod } from '#/mod.shared';
+import { Mod } from '#/plugin/mod.shared';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const NAME = '@rasm/claude-harness/vite';
+const NAME = '@rasm/claude-harness/plugin/vite.node';
 const SHELL: Record.ReadonlyRecord<string, { readonly file: string; readonly parser: boolean }> = {
     'sh-syntax': { file: 'lib/common.js', parser: false },
     'sh-syntax/sync': { file: 'lib/sync/processor.js', parser: true },

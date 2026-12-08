@@ -5,7 +5,7 @@ import { spawn } from '@rasm/process/spawn';
 import { ProcessTree } from '@rasm/process/tree';
 import { Cause, Config, Effect, Fiber, FileSystem, Function, HashSet, Latch, Option, Path, Record, Result, Schema, Stream } from 'effect';
 import { type ChildProcessSpawner, CommandLine } from 'effect/process';
-import { Mod } from '#/mod.shared';
+import { Mod } from '#/plugin/mod.shared';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

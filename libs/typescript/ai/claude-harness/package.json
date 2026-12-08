@@ -8,14 +8,14 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./host/element": "./host/element.ts",
         "./mount": "./mount.ts",
-        "./engine": "./engine.ts",
-        "./ui": "./ui.ts",
-        "./element": "./element.ts",
-        "./ledger": "./session/ledger.ts",
-        "./bash": "./session/bash.ts",
-        "./mod": "./mod.shared.ts",
-        "./vite": "./vite.node.ts",
+        "./plugin/mod": "./plugin/mod.shared.ts",
+        "./plugin/vite.node": "./plugin/vite.node.ts",
+        "./session/bash": "./session/bash.ts",
+        "./session/engine": "./session/engine.ts",
+        "./session/ledger": "./session/ledger.ts",
+        "./session/ui": "./session/ui.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
@@ -39,13 +39,13 @@
     "nx": {
         "targets": {
             "typegen": {
-                "command": "node typegen.node.ts",
+                "command": "node plugin/typegen.node.ts",
                 "options": {
                     "cwd": "{projectRoot}"
                 },
                 "cache": true,
                 "inputs": [
-                    "{projectRoot}/typegen.node.ts",
+                    "{projectRoot}/plugin/typegen.node.ts",
                     {
                         "runtime": "claude --version"
                     },

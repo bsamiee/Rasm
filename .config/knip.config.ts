@@ -1,7 +1,7 @@
 import { dirname, join, relative } from 'node:path';
 import { layer } from '@effect/platform-node/NodeServices';
-import { Mod } from '@rasm/claude-harness/mod';
-import { claudeCodePlugin } from '@rasm/claude-harness/vite';
+import { Mod } from '@rasm/claude-harness/plugin/mod';
+import { claudeCodePlugin } from '@rasm/claude-harness/plugin/vite.node';
 import { Effect, FileSystem, Record } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import type { KnipConfiguration } from 'knip';
