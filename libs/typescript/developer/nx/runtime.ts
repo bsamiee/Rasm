@@ -55,11 +55,9 @@ const managed = ManagedRuntime.make(services);
 
 type runtime = { readonly Services: Layer.Success<typeof services> | Scope.Scope };
 
-const runtime = Object.assign(<A, E>(effect: Effect.Effect<A, E, runtime['Services']>) => managed.runPromise(effect.pipe(Effect.mapError(normalizeError), Effect.scoped, Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv()))), {
-    layer: services,
-    managed,
-    normalizeError,
-});
+const provide = <A, E>(effect: Effect.Effect<A, E, runtime['Services']>) => managed.contextEffect.pipe(Effect.flatMap((context) => effect.pipe(Effect.mapError(normalizeError), Effect.scoped, Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv()), Effect.provideContext(context))));
+
+const runtime = Object.assign(<A, E>(effect: Effect.Effect<A, E, runtime['Services']>) => effect.pipe(provide, Effect.runPromise), { layer: services, provide, normalizeError });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
