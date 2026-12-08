@@ -26,7 +26,8 @@ const ChromeVersionActions = versionActions({
         const stable = `${semver.major}.${semver.minor}.${semver.patch}`;
         const [major = 0, minor = 0, patch = 0, build = 0] = current.version.split('.').map(Number);
         const version = SemVer.isPrerelease(semver) || (build > 0 && Manifest.order(stable, current.version) <= 0) ? `${major}.${minor}.${patch}.${build + 1}` : stable;
-        const written = Record.reduce({ version, version_name: next }, text, (edited, value, key) => applyEdits(edited, modify(edited, [key], value, {})));
+        const indent = /^[ \t]+(?=")/mu.exec(text)?.[0] ?? '    ';
+        const written = Record.reduce({ version, version_name: version === next ? undefined : next }, text, (edited, value, key) => applyEdits(edited, modify(edited, [key], value, { formattingOptions: { insertSpaces: !indent.startsWith('\t'), tabSize: indent.length, eol: text.includes('\r\n') ? '\r\n' : '\n' } })));
         return yield* Manifest.decode(written, `${file} writing ${next}`).pipe(
             Effect.filterOrFail(
                 ({ display }) => display === next,
