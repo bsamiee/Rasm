@@ -1,7 +1,6 @@
-import { Effect, Predicate, Schema } from 'effect';
+import { Cause, Effect, Option, Predicate, Schema } from 'effect';
 import type { Component, View } from 'effect/ui';
 import { type BrowserHost, HtmlHydrate } from 'effect/ui/html';
-import { HostingError } from '#/errors';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -24,8 +23,8 @@ const hydrate = Effect.fn('hydrate')(function* <Name extends string, Props, EPro
     } = {},
 ) {
     const [root, state] = yield* Effect.all([
-        Predicate.isString(container) ? Effect.suspend(() => Effect.fromNullishOr(document.querySelector(container))).pipe(Effect.mapError(HostingError.of({ _tag: 'Invalid' }, container))) : Effect.succeed(container),
-        Effect.suspend(() => Effect.fromNullishOr(document.getElementById(stateId)?.textContent)).pipe(Effect.flatMap(Schema.decodeEffect(StateSchema)), Effect.mapError(HostingError.of({ _tag: 'Invalid' }, `#${stateId}`))),
+        Predicate.isString(container) ? Effect.suspend(() => Effect.fromOption(Option.fromNullishOr(document.querySelector(container)), () => new Cause.NoSuchElementError(container))) : Effect.succeed(container),
+        Effect.suspend(() => Effect.fromOption(Option.fromNullishOr(document.getElementById(stateId)?.textContent), () => new Cause.NoSuchElementError(`#${stateId}`))).pipe(Effect.flatMap(Schema.decodeEffect(StateSchema))),
     ]);
     const resolved: Component.PropsInput<Props, EP | Schema.SchemaError, RP> = props ?? HtmlHydrate.decodeProps(component, state);
     return yield* HtmlHydrate.hydrateEffect(component, resolved, root, state, mount);
