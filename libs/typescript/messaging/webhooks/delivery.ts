@@ -1,8 +1,9 @@
 import { ATTR_MESSAGING_OPERATION_NAME, ATTR_MESSAGING_SYSTEM_NAME } from '@opentelemetry/semantic-conventions/incubating';
 import { OperationMetrics } from '@rasm/telemetry/operation-metrics';
-import { Cause, Data, Duration, Effect, Formatter, type Metric, Option, Predicate, Result, Schema, String } from 'effect';
+import { Cause, Data, DateTime, Duration, Effect, Formatter, type Metric, Option, Predicate, Result, Schema, String } from 'effect';
 import { Host } from 'effect/net';
 import { PersistedQueue } from 'effect/persistence';
+import { WebhookError } from '#/errors';
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -25,18 +26,21 @@ class Delivery extends Data.Class<{
 
     static readonly validateOriginDomain = (name: string, raw: string): Effect.Effect<string, Cause.IllegalArgumentError> => Effect.fromOption(Delivery.parseOriginDomain(raw), () => new Cause.IllegalArgumentError(`${name} must be a valid DNS name, received "${raw}"`));
 
-    static readonly validatePositiveInteger = (name: string, value: number): Effect.Effect<number, Cause.IllegalArgumentError> =>
-        Effect.succeed(value).pipe(
-            Effect.filterOrFail(
-                (count) => Number.isSafeInteger(count) && count >= 1,
-                () => new Cause.IllegalArgumentError(`${name} must be an integer >= 1, received ${value}`),
-            ),
-        );
+    static readonly validatePositiveInteger = (name: string, value: number): Effect.Effect<number, Cause.IllegalArgumentError> => Effect.when(new Cause.IllegalArgumentError(`${name} must be an integer >= 1, received ${value}`), Effect.succeed(!Number.isSafeInteger(value) || value < 1)).pipe(Effect.as(value));
 
     static readonly validateNonNegativeDuration = (name: string, input: Duration.Input | undefined, fallback: Duration.Duration): Effect.Effect<Duration.Duration, Cause.IllegalArgumentError> =>
         Duration.fromInput(input ?? fallback).pipe(
             Option.filter(Predicate.not(Duration.isNegative)),
             Effect.fromOption(() => new Cause.IllegalArgumentError(`${name} must be a non-negative duration, received ${Formatter.format(input)}`)),
+        );
+
+    static readonly rejectStale = (now: DateTime.Utc, tolerance: Duration.Duration, subject: string) => (timestamp: Option.Option<DateTime.Utc>) =>
+        timestamp.pipe(
+            Option.map(DateTime.distance(now)),
+            Option.map(Duration.abs),
+            Option.filter(Duration.isGreaterThan(tolerance)),
+            Option.map((skew) => WebhookError.of({ _tag: 'Stale', skew }, subject)()),
+            Effect.transposeOption,
         );
 
     // --- [CONSTRUCTORS]

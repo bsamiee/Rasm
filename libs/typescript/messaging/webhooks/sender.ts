@@ -1,5 +1,5 @@
 import { METRIC_MESSAGING_CLIENT_OPERATION_DURATION, METRIC_MESSAGING_CLIENT_SENT_MESSAGES } from '@opentelemetry/semantic-conventions/incubating';
-import { type Array, Cause, Context, DateTime, Duration, Effect, Option, type Record, type Result, Schedule, Schema, String, Struct, type Types } from 'effect';
+import { type Array, Cause, Context, DateTime, Duration, Effect, Function, Option, type Record, type Result, Schedule, Schema, String, Struct, type Types } from 'effect';
 import { type CryptoError, SecureRandom } from 'effect/crypto';
 import { Base64 } from 'effect/encoding';
 import { FetchHttpClient, Headers, HttpBody, HttpClient, HttpClientError, HttpClientRequest, type HttpClientResponse } from 'effect/http';
@@ -233,10 +233,7 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
             const challenge = overrides?.challenge ?? Base64.encode(yield* Effect.serviceOption(SecureRandom.SecureRandom).pipe(Effect.flatMap(Option.match({ onSome: (random) => random.randomBytes(32), onNone: () => Effect.sync(() => SecureRandom.randomBytesUnsafe(32)) }))));
             const signed = yield* this.#signRequest(yield* this.endpoint.generateId(), this.#post(target.href, new TextEncoder().encode('{}'), { 'webhook-challenge': challenge }));
             const response = yield* (yield* manualRedirectClient).pipe(HttpClient.timeout(timeout), HttpClient.filterStatusOk).execute(signed);
-            yield* verifyChallenge(
-                challenge,
-                Option.getOrElse(Headers.get(response.headers, 'webhook-challenge-response'), () => ''),
-            );
+            yield* verifyChallenge(challenge, Headers.get(response.headers, 'webhook-challenge-response').pipe(Option.getOrElse(Function.constant(''))));
         });
     }
 

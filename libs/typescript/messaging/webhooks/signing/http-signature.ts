@@ -1,7 +1,7 @@
 import { Array, Cause, Data, DateTime, Duration, Effect, Equivalence, Exit, Function, Match, Option, Order, Predicate, Record, Redacted, Result, String, Struct } from 'effect';
 import { CryptoError, Digest, KeyFormat, Mac, Signature } from 'effect/crypto';
 import { Headers } from 'effect/http';
-import { component, componentIdentity, createSignature, isSignatureError, type SignatureComponent, type SignatureError, type SignatureFields, type VerifiedSignature, verifySignature } from 'http-message-sig';
+import { component, componentIdentity, createSignature, isSignatureError, type RequestDescriptor, type SignatureComponent, type SignatureError, type SignatureFields, type VerifiedSignature, verifySignature } from 'http-message-sig';
 import { isValidKeyStr, parseDictionary, serializeDictionary } from 'structured-headers';
 import type { Endpoint } from '#/endpoint';
 import { WebhookError } from '#/errors';
@@ -300,7 +300,7 @@ class HttpSignature<Alg extends Algorithm = Algorithm, CD extends ContentDigestA
 
 const invalidKey = (module: 'Mac' | 'Signature', expected: string, actual: string) => new CryptoError.CryptoError({ module, method: 'key', reason: new CryptoError.InvalidKey({ description: `expected ${expected} key, received ${actual}` }) });
 
-const toDescriptor = (method: string, url: string, headers: Headers.Headers) => ({ kind: 'request' as const, method: String.toUpperCase(method), targetUri: url, fields: Array.flatMap(Record.toEntries(headers), ([name, value]) => (Predicate.isString(value) ? [{ name, value }] : [])) });
+const toDescriptor = (method: string, url: string, headers: Headers.Headers): RequestDescriptor => ({ kind: 'request', method: String.toUpperCase(method), targetUri: url, fields: Array.flatMap(Record.toEntries(headers), ([name, value]) => (Predicate.isString(value) ? [{ name, value }] : [])) });
 
 const parseHeaderDictionary = (headers: Headers.Headers, name: string, subject: string) => Effect.fromOption(Headers.get(headers, name), WebhookError.of({ _tag: 'Unsigned' }, subject)).pipe(Effect.flatMap((raw) => Effect.try({ try: () => parseDictionary(raw), catch: WebhookError.of({ _tag: 'Unsigned' }, subject) })));
 

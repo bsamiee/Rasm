@@ -1,4 +1,4 @@
-import { Array, Bytes, Cause, Data, DateTime, Duration, Effect, Function, Match, Option, Predicate, Redacted, Result, Schema, SchemaGetter, String, Struct } from 'effect';
+import { Array, Bytes, Cause, Data, DateTime, Effect, Function, Match, Option, Predicate, Redacted, Result, Schema, SchemaGetter, String, Struct } from 'effect';
 import { CryptoError, Digest, Mac, SecureRandom, Signature } from 'effect/crypto';
 import { Base64, type EncodingError, Hex } from 'effect/encoding';
 import { Headers } from 'effect/http';
@@ -275,13 +275,7 @@ class Scheme<out ESecret = EncodingError.EncodingError, out ESign = CryptoError.
             const parsed = yield* Effect.fromResult(this.parse(input.headers, input.body, input.url));
             const candidates = Array.cartesian(keys, parsed.signatures).filter(([key, { label }]) => label === key.label);
             yield* Effect.findFirst(candidates, ([key, { bytes }]) => key.verify(bytes, parsed.content)).pipe(Effect.flatMap(Effect.fromOption(WebhookError.of({ _tag: 'Mismatch' }, this.signatureHeader))));
-            yield* parsed.timestamp.pipe(
-                Option.map(DateTime.distance(input.now)),
-                Option.map(Duration.abs),
-                Option.filter(Duration.isGreaterThan(input.tolerance)),
-                Option.map((skew) => WebhookError.of({ _tag: 'Stale', skew }, this.signatureHeader)()),
-                Effect.transposeOption,
-            );
+            yield* parsed.timestamp.pipe(Delivery.rejectStale(input.now, input.tolerance, this.signatureHeader));
             return { id: parsed.id, queryAuth: parsed.queryAuth };
         });
     }
