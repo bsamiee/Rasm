@@ -1,12 +1,12 @@
 import { basename, join, posix, resolve } from 'node:path';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
+import { quoteShellArg } from '@nx/devkit/internal';
 import { paths } from '@rasm/nx/paths';
 import { createPlugin } from '@rasm/nx/plugin';
 import { run } from '@rasm/process/run';
 import { inc, major, minor, minSatisfying, RANGE_PATTERN } from '@renovatebot/pep440';
 import { Array, Config, Effect, FileSystem, Function, Glob, Graph, identity, Option, Order, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 import { Ini, Toml } from 'effect/encoding';
-import { CommandLine } from 'effect/process';
 import which from 'which';
 import { PythonError } from '#/errors';
 
@@ -316,7 +316,7 @@ const plugin = createPlugin({
                                                         paths.fileset,
                                                     ),
                                                     ...variables.map((variable) => ({ env: variable })),
-                                                    { runtime: CommandLine.display(['uv', '--color', 'never', 'python', 'find', '--show-version', '--project', root]) },
+                                                    { runtime: ['uv', '--color', 'never', 'python', 'find', '--show-version', '--project', root].map(quoteShellArg).join(' ') },
                                                     UV_VERSION,
                                                     ...(locked ? locking : resolutionInputs),
                                                     ...(scoped && others.length > 0 ? [{ input: 'default', projects: Array.dedupe(others.map((other) => context.readProjectName(other.root, other.name))).toSorted() }] : []),
@@ -463,7 +463,7 @@ const plugin = createPlugin({
                                                   {
                                                       verb: 'install',
                                                       target: {
-                                                          command: `${CommandLine.display(['uv', '--color', 'never', 'export', '--project', paths.relativize(member.root, root), '--locked', '--package', member.name, '--no-default-groups', '--no-emit-local', '--no-hashes', '--quiet'])} | ${CommandLine.display(['uv', '--project', '.', 'tool', 'install', '--constraints', '-', ...names(reach([member.id])).flatMap((local) => ['--reinstall-package', local]), ...option('--python', range), '.'])}`,
+                                                          command: `${['uv', '--color', 'never', 'export', '--project', paths.relativize(member.root, root), '--locked', '--package', member.name, '--no-default-groups', '--no-emit-local', '--no-hashes', '--quiet'].map(quoteShellArg).join(' ')} | ${['uv', '--project', '.', 'tool', 'install', '--constraints', '-', ...names(reach([member.id])).flatMap((local) => ['--reinstall-package', local]), ...option('--python', range), '.'].map(quoteShellArg).join(' ')}`,
                                                           options: { cwd: member.root },
                                                           inputs: [...projectFiles, ...resolutionInputs],
                                                           metadata: { description: 'Installs the member scripts at the versions uv.lock pins', help: { command: 'uv tool install --help', example: { args: ['--editable'] } } },
@@ -477,8 +477,8 @@ const plugin = createPlugin({
                                                       dependsOn: [context.targetName('build')],
                                                       files: ['**/*.whl', '**/*.tar.gz'],
                                                       options: {
-                                                          commands: [`${CommandLine.display(['uv', '--project', root, 'publish', ...publishIndex])} {args.file}`],
-                                                          preview: [`${CommandLine.display(['uv', '--project', root, 'publish', '--dry-run', ...publishIndex])} {args.file}`],
+                                                          commands: [`${['uv', '--project', root, 'publish', ...publishIndex].map(quoteShellArg).join(' ')} {args.file}`],
+                                                          preview: [`${['uv', '--project', root, 'publish', '--dry-run', ...publishIndex].map(quoteShellArg).join(' ')} {args.file}`],
                                                           credentials: ['ACTIONS_ID_TOKEN_REQUEST_URL'],
                                                       },
                                                       help: 'uv publish --help',
