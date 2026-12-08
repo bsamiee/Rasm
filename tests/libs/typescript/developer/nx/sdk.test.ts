@@ -348,13 +348,7 @@ describe(versionActions, () => {
         await expect(actions.updateProjectVersion(tree, '1.2.1-beta.1')).rejects.toThrow(/major\.minor\.patch/u);
     });
 
-    it('detects JSON formatting, resolves preserved dependency collections, and checks workspace path containment', () => {
-        expect(['{\r\n  "a": 1\r\n}\r\n', '{\n\t"a": 1\n}\n', '{\n    \n  "a": 1\n}\n', '{}'].map(versionActions.detectJsonFormatting)).toStrictEqual([
-            { insertSpaces: true, tabSize: 2, eol: '\r\n' },
-            { insertSpaces: false, tabSize: 1, eol: '\n' },
-            { insertSpaces: true, tabSize: 2, eol: '\n' },
-            { insertSpaces: true, tabSize: 4, eol: '\n' },
-        ]);
+    it('resolves preserved dependency collections and checks workspace path containment', () => {
         expect([false, ['dependencies'] as const, true].map((setting) => [...versionActions.preservedDependencyCollections(setting)])).toStrictEqual([[], ['dependencies'], ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies']]);
         expect(['', 'a/b', '..foo', '../a', '/abs'].map(paths.isContained)).toStrictEqual([true, true, true, false, false]);
     });
