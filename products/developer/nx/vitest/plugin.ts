@@ -44,7 +44,7 @@ const plugin = createPlugin({
     technology: 'vitest',
     options: Options,
     nodes:
-        (_missed, { workspaceRoot, configFiles, pluginName, options, exec, executor, targetGlob, isProject, input, relativize, resolveOutput, glob, platformInput }) =>
+        (_missed, { workspaceRoot, configFiles, pluginName, options, exec, executor, targetName, targetGlob, isProject, input, relativize, resolveOutput, glob, platformInput }) =>
         (file) => {
             const folder = posix.dirname(file);
             const isVitestFile = posix.parse(file).name === 'vitest.config';
@@ -195,7 +195,7 @@ const plugin = createPlugin({
                                                                         benchmark: true,
                                                                         ...(attachmentsDir !== undefined && { attachmentsDir }),
                                                                     },
-                                                                    dependsOn: Array.dedupe([...configInput.dependsOn, '^build']),
+                                                                    dependsOn: Array.dedupe([...configInput.dependsOn, `^${targetName('build')}`]),
                                                                     cache: false,
                                                                     parallelism: false,
                                                                     inputs: Array.dedupe([...sharedInputs, ...benched.flatMap(Struct.get('positive')).map((at) => posix.join('{workspaceRoot}', at))]),

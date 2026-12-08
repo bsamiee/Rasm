@@ -30,6 +30,8 @@ const plugin = createPlugin({
                 const name = context.readProjectName(root, id);
                 const outputPath = context.resolveOutput(context.options.outputPath, root, name);
                 const archive = `${id}.ccx`;
+                const build = context.targetName('build');
+                const built = [build, `^${build}`];
                 return {
                     projects: {
                         [root]: {
@@ -37,14 +39,14 @@ const plugin = createPlugin({
                             metadata: { host: 'adobe' },
                             release: { version: {} },
                             targets: [
-                                context.pack(root, { name: archive, outputPath, dependsOn: ['build', '^build'], metadata: { description: 'Writes the Adobe UXP .ccx archive from build outputs or project sources' } }),
-                                context.install({ dependsOn: ['build', '^build'], metadata: { description: 'Installs the unpacked Adobe UXP plugin build into the per-user UXP folder and PluginsInfo registry' } }),
+                                context.pack(root, { name: archive, outputPath, dependsOn: built, metadata: { description: 'Writes the Adobe UXP .ccx archive from build outputs or project sources' } }),
+                                context.install({ dependsOn: built, metadata: { description: 'Installs the unpacked Adobe UXP plugin build into the per-user UXP folder and PluginsInfo registry' } }),
                                 {
                                     verb: 'serve',
                                     target: {
                                         executor: context.executor('serve'),
                                         continuous: true,
-                                        dependsOn: ['build', '^build'],
+                                        dependsOn: built,
                                         inputs: [{ dependentTasksOutputFiles: '**/*' }],
                                         metadata: { description: 'Serves the unpacked Adobe UXP plugin build to running hosts through UXP Developer Tools, reloading on manifest updates and unloading at exit' },
                                     },

@@ -83,6 +83,8 @@ const Report = Schema.fromJsonString(
     }),
 );
 
+const ChecksumRow = Schema.TemplateLiteralParser([Schema.String.check(Schema.isPattern(/^[\dA-F]{64}$/u)), '  ', Schema.String]);
+
 const YakManifest = Schema.Struct({
     name: Schema.NonEmptyString,
     version: Schema.NonEmptyString,
@@ -149,9 +151,9 @@ const plugin = createPlugin({
                             Effect.when(
                                 Effect.all([fs.readFileString(CHECKSUM).pipe(Effect.orElseSucceed(() => '')), fs.glob('**/*.cs', { root: sourceDir }).pipe(Effect.orElseSucceed(Array.empty<string>))], { concurrency: 'unbounded' }).pipe(
                                     Effect.flatMap(([text, compiled]) => {
-                                        const sums = new Set(text.split(/\r?\n/u).filter(String.isNonEmpty).map(normalizePath));
-                                        const listed = Array.dedupe([basename(SOURCE), ...Array.flatMapNullishOr([...sums], (row) => / (?<path>.*)/u.exec(row)?.groups?.['path']?.trim()), ...compiled.map(normalizePath).filter((at) => !at.startsWith('obj/') && !at.startsWith('bin/'))]);
-                                        return Effect.filter(listed, (at) => Effect.match(fs.readFile(join(sourceDir, at)), { onFailure: Function.constTrue, onSuccess: (bytes) => !sums.has(`${hash('sha256', bytes).toUpperCase()}  ${at}`) }), { concurrency: 'unbounded' }).pipe(
+                                        const sums = new Map(Array.filterMap(Array.fromIterable(String.linesIterator(text)), (row) => Result.map(Schema.decodeUnknownResult(ChecksumRow)(row), ([digest, , path]) => [normalizePath(path), digest] as const)));
+                                        const listed = Array.dedupe([basename(SOURCE), ...sums.keys(), ...compiled.map(normalizePath).filter((at) => !at.startsWith('obj/') && !at.startsWith('bin/'))]);
+                                        return Effect.filter(listed, (at) => Effect.match(fs.readFile(join(sourceDir, at)), { onFailure: Function.constTrue, onSuccess: (bytes) => sums.get(at) !== hash('sha256', bytes).toUpperCase() }), { concurrency: 'unbounded' }).pipe(
                                             Effect.filterOrFail(Array.isReadonlyArrayEmpty, (modified) => new Cause.UnknownError(modified, `${context.relativize(ANALYZER)} predates ${modified.map((at) => context.relativize(join(sourceDir, at))).join(', ')}, ${publish}`)),
                                             Effect.as(listed),
                                         );
@@ -304,7 +306,7 @@ const plugin = createPlugin({
                         const hosted = node.testHost !== null;
                         const buildName = context.targetName('build');
                         const packName = context.targetName('pack');
-                        const buildDependencies = [`^${buildName}`, ...(node.implicit.length > 0 ? [{ projects: [...node.implicit], target: 'build' }] : [])];
+                        const buildDependencies = [`^${buildName}`, ...(node.implicit.length > 0 ? [{ projects: [...node.implicit], target: buildName }] : [])];
                         const readInputs = (files: readonly string[], ...rows: NonNullable<TargetConfiguration['inputs']>): NonNullable<TargetConfiguration['inputs']> => [
                             ...rows,
                             ...[...(node.root === '.' ? [] : node.bases), ...(node.test ? [node.testResults] : [])]
