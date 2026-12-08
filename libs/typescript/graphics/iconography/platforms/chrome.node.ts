@@ -23,6 +23,7 @@ class ChromeIcons extends Schema.Class<ChromeIcons, { readonly brand: unique sym
         const renderer = yield* Renderer;
         const [listed, shown] = yield* Effect.all([decode(icons), decode(Predicate.isString(action) ? { [CHROME.unsized]: action } : action)]);
         const store = Array.findFirst(listed, ([size]) => size === CHROME.store.size);
+        const fit = Frame.Fit.cases.Snapped.make({});
         const files = yield* Effect.forEach(
             Record.toEntries(Array.groupBy([...listed, ...shown], ([, path]) => path)),
             ([path, entries]) => {
@@ -30,7 +31,7 @@ class ChromeIcons extends Schema.Class<ChromeIcons, { readonly brand: unique sym
                     Array.map(entries, ([width]) => width),
                     Order.Number,
                 );
-                const frame = Option.exists(store, ([, stored]) => stored === path) ? Frame.cases.OpticalPad.make({ width: CHROME.store.size, padding: (CHROME.store.size - CHROME.store.artwork) / 2 / CHROME.store.size }) : Frame.square(icon.select(size), size);
+                const frame = Option.exists(store, ([, stored]) => stored === path) ? Frame.cases.OpticalPad.make({ width: CHROME.store.size, padding: (CHROME.store.size - CHROME.store.artwork) / 2 / CHROME.store.size, fit }) : Frame.square(icon.select(size), size, fit);
                 return Effect.map(renderer.png(icon, { theme, frame }), (png) => [path, png] as const);
             },
             { concurrency: 'unbounded' },

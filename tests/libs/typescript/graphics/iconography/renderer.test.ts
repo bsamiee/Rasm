@@ -51,7 +51,7 @@ describe('Theme & Frame', () => {
                 Frame.viewport(Frame.cases.PixelGrid.make({ width: 16 }), { viewBox: Box.make({ x: 0, y: 0, width: 24, height: 48 }), size: { width: 24, height: 48 } }, Effect.succeedNone),
             ]);
             const invalidPad = yield* Effect.exit(Schema.decodeEffect(Frame)({ _tag: 'OpticalPad', width: 16, padding: 1 / 2 }));
-            assert.deepStrictEqual(grid, { viewBox: Box.make({ x: -12, y: -12, width: 24, height: 24 }), size: { width: 48, height: 48 }, background: Option.none(), placement: Option.some({ scale: 2, origin: Point.of(-12, -12) }) });
+            assert.deepStrictEqual(grid, { viewBox: Box.make({ x: -12, y: -12, width: 24, height: 24 }), size: { width: 48, height: 48 }, background: Option.none(), placement: Option.some({ scale: 2, origin: Point.of(-12, -12), fit: Frame.Fit.cases.Exact.make({}) }) });
             assert.deepStrictEqual(optical.viewBox, Box.make({ x: -5 / 2, y: -5 / 2, width: 8, height: 8 }));
             assert.deepStrictEqual(emptyOptical.viewBox, Box.make({ x: -40 / 3, y: -40 / 3, width: 80 / 3, height: 80 / 3 }));
             assert.deepStrictEqual(tallDown.size, { width: 8, height: 16 });

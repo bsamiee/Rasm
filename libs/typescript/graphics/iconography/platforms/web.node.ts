@@ -35,21 +35,22 @@ class WebIcons extends Schema.Class<WebIcons, { readonly brand: unique symbol }>
         const sizes = yield* Schema.decodeEffect(Sizes)(request.sizes);
         const { theme, background, base } = request;
         const light = isTheme(theme) ? theme : theme.light;
-        const square = (size: number): Frame => Frame.square(icon.select(size), size);
+        const fit = Frame.Fit.cases.Snapped.make({});
+        const square = (size: number): Frame => Frame.square(icon.select(size), size, fit);
         const file = (name: string) => (bytes: Uint8Array) => Effect.map(Schema.decodeUnknownEffect(Schema.NonEmptyString)(lookup(name)), (type) => ({ name, href: `${base}${name}`, bytes, type }));
         const purposes = {
             any: { stem: 'icon', sizes: sizes.any, frame: square },
-            maskable: { stem: 'icon-maskable', sizes: sizes.maskable, frame: (size: number) => Frame.cases.Inscribed.make({ width: size, radius: MASKABLE_SAFE_ZONE, background }) },
+            maskable: { stem: 'icon-maskable', sizes: sizes.maskable, frame: (size: number) => Frame.cases.Inscribed.make({ width: size, radius: MASKABLE_SAFE_ZONE, background, fit }) },
             monochrome: { stem: 'icon', sizes: sizes.monochrome, frame: square },
         } as const satisfies Record<typeof Purpose.Type, { readonly stem: string; readonly sizes: readonly number[]; readonly frame: (size: number) => Frame }>;
         const { favicon, vector, touch, manifest } = yield* Effect.all(
             {
-                favicon: renderer.ico(icon, { sizes: sizes.favicon, theme: light }).pipe(Effect.flatMap(file('favicon.ico'))),
+                favicon: renderer.ico(icon, { sizes: sizes.favicon, theme: light, frame: square }).pipe(Effect.flatMap(file('favicon.ico'))),
                 vector: renderer.svg(icon, { theme, optimize: true }).pipe(
                     Effect.map((svg) => new TextEncoder().encode(svg)),
                     Effect.flatMap(file('icon.svg')),
                 ),
-                touch: renderer.png(icon, { theme: light, frame: Frame.cases.Contain.make({ width: sizes.touch, height: sizes.touch, background }) }).pipe(Effect.flatMap(file('apple-touch-icon.png'))),
+                touch: renderer.png(icon, { theme: light, frame: Frame.cases.Contain.make({ width: sizes.touch, height: sizes.touch, background, fit }) }).pipe(Effect.flatMap(file('apple-touch-icon.png'))),
                 manifest: Effect.forEach(
                     Record.values(Array.groupBy(Record.collect(purposes, (purpose, row) => row.sizes.map((size) => ({ purpose, size, name: `${row.stem}-${size}.png`, frame: row.frame(size) }))).flat(), Struct.get('name'))),
                     (uses) =>

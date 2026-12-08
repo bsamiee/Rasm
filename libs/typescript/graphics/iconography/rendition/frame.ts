@@ -8,7 +8,8 @@ import type { Master } from '#/source/master';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Frame = typeof FrameUnion.Type;
-type Viewport = { readonly viewBox: Box; readonly size: Box['size']; readonly background: Option.Option<Color>; readonly placement: Option.Option<{ readonly scale: number; readonly origin: Point }> };
+type Fit = typeof Fit.Type;
+type Viewport = { readonly viewBox: Box; readonly size: Box['size']; readonly background: Option.Option<Color>; readonly placement: Option.Option<{ readonly scale: number; readonly origin: Point; readonly fit: Fit }> };
 type Canvas = Pick<Viewport, 'viewBox' | 'size'>;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -19,8 +20,8 @@ const Fit = Schema.TaggedUnion({
     Exact: {},
     Snapped: { minimum: Pixels.pipe(Schema.withDecodingDefaultKey(Effect.succeed(1)), Schema.withConstructorDefault(Effect.succeed(1))) },
 });
-const exact = Effect.succeed(Fit.cases.Exact.make({}));
-const Raster = { width: Pixels, background: Schema.optionalKey(Color.FromInput), fit: Fit.pipe(Schema.withDecodingDefaultKey(exact), Schema.withConstructorDefault(exact)) };
+const EXACT = Fit.cases.Exact.make({});
+const Raster = { width: Pixels, background: Schema.optionalKey(Color.FromInput), fit: Fit.pipe(Schema.withDecodingDefaultKey(Effect.succeed(EXACT)), Schema.withConstructorDefault(Effect.succeed(EXACT))) };
 const FrameUnion = Schema.TaggedUnion({
     Intrinsic: {},
     PixelGrid: Raster,
@@ -40,11 +41,11 @@ const targetWidth = (frame: Frame): Option.Option<number> =>
         Inscribed: ({ width, radius }) => Option.some(2 * radius * width),
     });
 
-const square = (master: Master, size: number): Frame => (master.size.width === master.size.height ? FrameUnion.cases.PixelGrid.make({ width: size }) : FrameUnion.cases.Contain.make({ width: size, height: size }));
+const square = (master: Master, size: number, fit: Fit = EXACT): Frame => (master.size.width === master.size.height ? FrameUnion.cases.PixelGrid.make({ width: size, fit }) : FrameUnion.cases.Contain.make({ width: size, height: size, fit }));
 
 const around = (center: Point, side: number): Box => Box.centered(Box.make({ ...center, width: 0, height: 0 }), side);
 
-const placed = ({ background }: { readonly background?: Color }, { viewBox, size }: Canvas): Viewport => ({ viewBox, size, background: Option.fromUndefinedOr(background), placement: Option.some({ scale: size.width / viewBox.width, origin: Point.of(viewBox.x, viewBox.y) }) });
+const placed = ({ background, fit }: { readonly background?: Color; readonly fit: Fit }, { viewBox, size }: Canvas): Viewport => ({ viewBox, size, background: Option.fromUndefinedOr(background), placement: Option.some({ scale: size.width / viewBox.width, origin: Point.of(viewBox.x, viewBox.y), fit }) });
 
 const viewport = <E, R>(frame: Frame, { viewBox, size }: Canvas, ink: Effect.Effect<Option.Option<typeof Ink.Extent.Type>, E, R>): Effect.Effect<Viewport, E, R> => {
     const extent = Effect.map(

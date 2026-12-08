@@ -10,6 +10,7 @@ import { optimize } from 'svgo/browser';
 import { Icns } from '#/containers/icns';
 import { Ico } from '#/containers/ico';
 import { IconographyError } from '#/errors';
+import { PixelFit } from '#/rendition/fitting';
 import { Frame } from '#/rendition/frame';
 import { Theme } from '#/rendition/theme';
 import type { Icon } from '#/source/icon';
@@ -102,6 +103,13 @@ const make = Effect.fnUntraced(function* (config: { readonly fonts?: Fonts } = {
             canvas,
             Effect.map(inked(master, fonts), (ink) => ink.extent()),
         );
+        const art = yield* viewport.placement.pipe(
+            Option.flatMap(({ fit, ...placement }) => Option.liftPredicate(fit, Frame.Fit.guards.Snapped).pipe(Option.map(({ minimum }) => PixelFit.make({ ...placement, minimum })))),
+            Option.match({
+                onNone: () => Effect.succeed(nested(master.root, canvas.viewBox)),
+                onSome: (fitting) => Effect.map(inked(master, fonts), (ink) => nested(fitting.apply(ink).toSvg(), ink.canvas)),
+            }),
+        );
         const document = yield* Stream.fromIterable(
             Xml.toEvents({
                 name: 'svg',
@@ -123,7 +131,7 @@ const make = Effect.fnUntraced(function* (config: { readonly fonts?: Fonts } = {
                         Option.map((sheet) => ({ name: 'style', attributes: {}, children: [sheet] })),
                         Option.toArray,
                     ),
-                    { ...master.root, attributes: { ...master.root.attributes, ...attributesOf(canvas.viewBox), overflow: 'visible' } },
+                    art,
                 ],
             }),
         ).pipe(Stream.pipeThroughChannel(Xml.encodeString()), Stream.mkString, Effect.orDie);
@@ -261,6 +269,8 @@ const measure = (master: Master, options: ParseOptions) => {
 };
 
 const attributesOf = (box: Box) => Record.map(Struct.pick(box, Struct.keys(Box.fields)), String);
+
+const nested = (root: Xml.Element, box: Box): Xml.Element => ({ ...root, attributes: { ...root.attributes, ...attributesOf(box), overflow: 'visible' } });
 
 const bytesOf = (view: Uint8Array) => new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
 

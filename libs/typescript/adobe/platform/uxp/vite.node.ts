@@ -134,7 +134,7 @@ const uxpConfig = ({ link, mark = fileURLToPath(import.meta.resolve('#/icons/mar
                                 ({ species, stem, icon }) =>
                                     Effect.forEach(
                                         themes.flatMap(({ tone, theme }) => SCALES.map((factor) => ({ fileName: `icons/${stem}-${tone}@${factor}x.png`, theme, width: UxpManifest.iconSizes[species] * factor }))),
-                                        ({ fileName, theme, width }) => Effect.map(renderer.png(icon, { theme, frame: tools.frame.Frame.cases.PixelGrid.make({ width }) }), (png) => ({ fileName, source: png })),
+                                        ({ fileName, theme, width }) => Effect.map(renderer.png(icon, { theme, frame: tools.frame.Frame.cases.PixelGrid.make({ width, fit: tools.frame.Frame.Fit.cases.Snapped.make({}) }) }), (png) => ({ fileName, source: png })),
                                         { concurrency: 'unbounded' },
                                     ),
                                 { concurrency: 'unbounded' },
