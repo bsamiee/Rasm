@@ -1,13 +1,14 @@
 import { Digits } from '@rasm/format/digits';
-import { Array, Effect, flow, Number, Option, Predicate, Record, Schema, Struct } from 'effect';
+import { Effect, flow, Number, Option, Predicate, Record, Schema, Struct } from 'effect';
 import { Tag } from '#/font/tag';
+import { CharacterStyle } from '#/style/character';
+import { ParagraphStyle } from '#/style/paragraph';
 import { Direction } from '#/text/direction';
 import { ScriptFamily } from '#/text/script-family';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
-const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
 const Rank = Schema.Natural.annotate({ description: 'Lower ranks take slack first, equal ranks share it by capacity' });
 const LineAlignment = Schema.Literals(['start', 'center', 'end', 'justified']);
 const Alignment = Schema.TaggedUnion({
@@ -48,54 +49,6 @@ const MarkOffsets = Schema.Struct({
     x: Schema.Finite.annotate({ description: 'Em right of GDEF mark placement' }).pipe(Schema.withConstructorDefault(Effect.succeed(0))),
     y: Schema.Finite.annotate({ description: 'Em away from base, down for marks below base' }).pipe(Schema.withConstructorDefault(Effect.succeed(0))),
 });
-const Groups = Schema.Struct({
-    groups: Schema.Array(Schema.String.annotate({ description: 'ICU joining group (Beh, FarsiYeh)' })),
-    except: Schema.Boolean.annotate({ description: 'Every joining group outside listed groups' }).pipe(Schema.withConstructorDefault(Effect.succeed(false))),
-});
-const among = (...groups: readonly string[]) => Option.some(Groups.make({ groups }));
-const Next = Schema.TaggedUnion({ End: {}, Letter: { groups: Schema.OptionFromOptionalKey(Groups).pipe(Schema.withConstructorDefault(Effect.succeedNone)) } }).annotate({
-    description: 'Letter following pair in the join, End when pair closes join',
-});
-const Place = Schema.Struct({
-    rank: Rank,
-    stage: Schema.Literals(['text', 'line'])
-        .annotate({ description: 'text elongates before line breaking and reflows lines, line fits slack after line breaking' })
-        .pipe(Schema.withConstructorDefault(Effect.succeed('line'))),
-    ...Struct.Record(['before', 'after'], Schema.OptionFromOptionalKey(Groups.annotate({ description: 'Letter beside the place, any when absent' })).pipe(Schema.withConstructorDefault(Effect.succeedNone))),
-    next: Schema.OptionFromOptionalKey(Next).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
-});
-const Elongated = {
-    lower: Count.annotate({ description: 'Minimum nuqta per place, target at text stage' }),
-    upper: Count.annotate({ description: 'Maximum nuqta per place' }),
-    fractional: Schema.Boolean.annotate({ description: 'Tatweels narrow to the exact length, whole tatweels when false' }).pipe(Schema.withConstructorDefault(Effect.succeed(false))),
-    places: Schema.Array(Place)
-        .annotate({ description: 'Each word elongates at its lowest-rank matching letter pair, naskh places when absent' })
-        .pipe(
-            Schema.withConstructorDefault(
-                Effect.sync(() => {
-                    const notYeh = Option.some(Groups.make({ groups: ['Yeh', 'FarsiYeh'], except: true }));
-                    const end = Option.some(Next.cases.End.make({}));
-                    return [
-                        { rank: 2, after: among('NoJoiningGroup') },
-                        { rank: 3, before: among('Seen') },
-                        { rank: 3, before: among('Sad'), after: notYeh },
-                        { rank: 3, before: among('Sad'), next: Option.some(Next.cases.Letter.make({})) },
-                        { rank: 4, after: among('TehMarbuta', 'Heh', 'Dal'), next: end },
-                        { rank: 5, after: among('Alef', 'Tah', 'Lam', 'Kaf', 'Gaf'), next: end },
-                        { rank: 6, after: among('Beh'), next: Option.some(Next.cases.Letter.make({ groups: among('Reh', 'Yeh', 'FarsiYeh') })) },
-                        { rank: 7, after: among('Waw', 'Ain', 'Qaf', 'Feh'), next: end },
-                        { rank: 8, after: notYeh, next: end },
-                    ].map((row) => Place.make(row));
-                }),
-            ),
-        ),
-    limit: Schema.OptionFromOptionalKey(Count.annotate({ description: 'Most places per run at text stage, per run and rank at line stage, every fitting place when absent' })).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
-};
-const Kashida = Schema.TaggedUnion({ None: {}, Tatweel: Elongated, Stretched: Elongated })
-    .annotate({ description: 'Tatweel elongates by tatweel characters, Stretched by jalt alternates, then tatweels' })
-    .check(Schema.makeFilter((kashida) => kashida._tag === 'None' || kashida.lower <= kashida.upper, { expected: 'lower <= upper' }))
-    .pipe((schema) => Object.assign(schema, { elongated: schema.isAnyOf(['Tatweel', 'Stretched']) }));
-
 class Partial extends Schema.Opaque<Partial>()(
     Schema.Struct({
         direction: Schema.OptionFromNullOr(Direction.annotate({ description: 'Bidi base level, first strong character of each paragraph when null' })),
@@ -106,7 +59,7 @@ class Partial extends Schema.Opaque<Partial>()(
         marks: MarkOffsets.mapFields(Struct.map(Schema.optionalKey)),
         features: Schema.Record(Tag, Schema.NullOr(Schema.Natural)),
         spacing: Schema.Struct(Record.map(Spacing.fields, (range) => Schema.optionalKey(range.schema.mapFields(Struct.map(Schema.optionalKey))))).annotate({ description: 'Word and letter ratios of space advance, letter added between letters, glyph ratio of glyph width' }),
-        kashida: Kashida,
+        kashida: ParagraphStyle.fields.kashida,
     })
         .mapFields(Struct.map(Schema.optionalKey))
         .annotate({ description: 'Absent keys, section fields, spacing bounds, and feature tags stay unchanged, null unsets' }),
@@ -120,7 +73,7 @@ class TextStyle extends Schema.Class<TextStyle, { readonly brand: unique symbol 
     features: Schema.Record(Tag, Schema.Natural).pipe(Schema.withConstructorDefault(Effect.succeed({}))),
     spacing: Spacing.pipe(Schema.withConstructorDefault(Effect.succeed(Spacing.make({})))),
     marks: MarkOffsets.pipe(Schema.withConstructorDefault(Effect.succeed(MarkOffsets.make({})))),
-    kashida: Kashida.pipe(Schema.withConstructorDefault(Effect.succeed(Kashida.cases.None.make({})))),
+    kashida: ParagraphStyle.fields.kashida,
 }) {
     static readonly Partial = Partial;
     static readonly merge = (style: TextStyle, change: Partial) =>
@@ -139,12 +92,7 @@ class TextStyle extends Schema.Class<TextStyle, { readonly brand: unique symbol 
         }).pipe(Effect.mapError((issue) => new Schema.SchemaError(issue)));
 
     formatDigits(text: string) {
-        const [end, pieces] = Array.mapAccum(text, 0, (target, character) => {
-            const value = Option.match(this.numberingSystem, { onNone: () => character, onSome: (digits) => digits.format(character) });
-            return [target + value.length, { value, offsets: Array.makeBy(character.length, (unit) => target + Number.clamp(value.length - 1, { minimum: 0, maximum: unit })) }] as const;
-        });
-        const offsets = [...pieces.flatMap(Struct.get('offsets')), end];
-        return { text: pieces.map(Struct.get('value')).join(''), offset: (at: number) => offsets[at] ?? at };
+        return CharacterStyle.make({ numberingSystem: this.numberingSystem }).formatDigits(text);
     }
     resolveLineAlignment(line: { readonly last: boolean; readonly single: boolean }) {
         return Alignment.match(this.alignment, {
