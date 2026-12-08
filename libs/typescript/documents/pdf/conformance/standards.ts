@@ -23,7 +23,7 @@ const Rule = Schema.TemplateLiteralParser([Schema.NonEmptyString, ':', Schema.No
 
 const validate = Effect.fn('Standards.validate')(function* (bytes: Uint8Array, standard: typeof Standard.Type, options: Pick<ValidationOptions, 'limits'> & Pick<NonNullable<Parameters<Kura['Service']['check']>[2]>, 'password'> = {}) {
     const kura = yield* Kura;
-    const subject = Standard.designation(standard);
+    const subject = yield* Standard.designation(standard);
     const engine = yield* Effect.tryPromise({ try: () => import('page-validation-wasm'), catch: PdfError.of({ _tag: 'Unavailable' }, 'page-validation-wasm') });
     const profile = Array.findFirst(Record.values(engine.ValidationProfile), (value: string) => value === standard);
     const { validation, conformance } = yield* Effect.all(

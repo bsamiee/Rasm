@@ -56,20 +56,20 @@ class Kura extends Context.Service<Kura, Engine<Options>>()('@rasm/pdf/conforman
     // --- [CONSTRUCTORS]
 
     static readonly make = <O extends Options>(run: (input: Uint8Array, level: Option.Option<typeof Standard.Type | 'none'>, options: Partial<O> & { readonly check?: true }) => Effect.Effect<unknown, PdfError, Scope.Scope>): Engine<O> => {
-        const settle =
-            <S extends typeof Checked | typeof Converted>(accepted: S) =>
-            (bytes: Uint8Array, target: Option.Option<typeof Standard.Type>, options: Partial<O> & { readonly check?: true }) => {
-                const subject = Option.match(target, { onNone: () => 'document', onSome: Standard.designation });
-                return run(
+        const settle = <S extends typeof Checked | typeof Converted>(accepted: S) =>
+            Effect.fnUntraced(function* (bytes: Uint8Array, target: Option.Option<typeof Standard.Type>, options: Partial<O> & { readonly check?: true }) {
+                const subject = yield* Option.match(target, { onNone: () => Effect.succeed('document'), onSome: Standard.designation });
+                const raw = yield* run(
                     bytes,
                     Option.orElse(target, () => (options.profile === undefined ? Option.some('none' as const) : Option.none())),
                     options,
-                ).pipe(
-                    Effect.flatMap((raw) => Option.match(Schema.decodeUnknownOption(Rejected)(raw), { onNone: () => Effect.succeed(raw), onSome: (rejected) => PdfError.of(Kura.#reason(rejected, options.password), subject)(rejected) })),
-                    Effect.flatMap((raw) => Schema.decodeUnknownEffect(accepted)(raw).pipe(Effect.mapError(PdfError.of({ _tag: 'Engine', engine: 'kura' }, subject)))),
-                    Effect.scoped,
                 );
-            };
+                yield* Schema.decodeUnknownOption(Rejected)(raw).pipe(
+                    Option.map((rejected) => PdfError.of(Kura.#reason(rejected, options.password), subject)(rejected)),
+                    Effect.transposeOption,
+                );
+                return yield* Schema.decodeUnknownEffect(accepted)(raw).pipe(Effect.mapError(PdfError.of({ _tag: 'Engine', engine: 'kura' }, subject)));
+            }, Effect.scoped);
         return {
             convert: Effect.fn('Kura.convert')(function* (bytes: Uint8Array, target: Option.Option<typeof Standard.Type>, options: Partial<O> = {}) {
                 const { pdf, issues, analysis } = yield* settle(Converted)(bytes, target, options);

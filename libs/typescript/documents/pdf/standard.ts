@@ -1,51 +1,97 @@
-import { Equal, Option, Record, Schema, Struct } from 'effect';
+import { DateTime, Effect, Equal, Option, pipe, Record, Schema, SchemaGetter, SchemaIssue, String } from 'effect';
 import type { CheckOnlyLevel, Level } from 'kura-pdf-wasm';
+import type { ValidationProfile } from 'page-validation-wasm';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Facts = { readonly family: 'A' | 'X' | 'UA' | 'E' | 'VT'; readonly part: number; readonly conformance: Option.Option<string> };
+type Levels = Exclude<Level, 'none'> | CheckOnlyLevel | `${ValidationProfile}` | 'ua2';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const facts = {
-    '1a': { family: 'A', part: 1, conformance: Option.some('a') },
-    '1b': { family: 'A', part: 1, conformance: Option.some('b') },
-    '2a': { family: 'A', part: 2, conformance: Option.some('a') },
-    '2b': { family: 'A', part: 2, conformance: Option.some('b') },
-    '2u': { family: 'A', part: 2, conformance: Option.some('u') },
-    '3a': { family: 'A', part: 3, conformance: Option.some('a') },
-    '3b': { family: 'A', part: 3, conformance: Option.some('b') },
-    '3u': { family: 'A', part: 3, conformance: Option.some('u') },
-    '4': { family: 'A', part: 4, conformance: Option.none() },
-    '4e': { family: 'A', part: 4, conformance: Option.some('e') },
-    '4f': { family: 'A', part: 4, conformance: Option.some('f') },
-    x1a: { family: 'X', part: 1, conformance: Option.some('a') },
-    x3: { family: 'X', part: 3, conformance: Option.none() },
-    x4: { family: 'X', part: 4, conformance: Option.none() },
-    x4p: { family: 'X', part: 4, conformance: Option.some('p') },
-    x5g: { family: 'X', part: 5, conformance: Option.some('g') },
-    x5n: { family: 'X', part: 5, conformance: Option.some('n') },
-    x5pg: { family: 'X', part: 5, conformance: Option.some('pg') },
-    x6: { family: 'X', part: 6, conformance: Option.none() },
-    x6n: { family: 'X', part: 6, conformance: Option.some('n') },
-    x6p: { family: 'X', part: 6, conformance: Option.some('p') },
-    e1: { family: 'E', part: 1, conformance: Option.none() },
-    vt1: { family: 'VT', part: 1, conformance: Option.none() },
-    vt2: { family: 'VT', part: 2, conformance: Option.none() },
-    vt3: { family: 'VT', part: 3, conformance: Option.none() },
-    ua1: { family: 'UA', part: 1, conformance: Option.none() },
-    ua2: { family: 'UA', part: 2, conformance: Option.none() },
-} as const satisfies Record<Exclude<Level, 'none'> | CheckOnlyLevel | 'ua1' | 'ua2', Facts>;
+const FAMILIES = {
+    A: { spelling: '', namespace: 'http://www.aiim.org/pdfa/ns/id/', prefix: 'pdfaid', version: Option.none(), revisions: ['rev'], modified: Option.none(), editions: new Map([[4, 2020]]) },
+    X: {
+        spelling: 'x',
+        namespace: 'http://www.npes.org/pdfx/ns/id/',
+        prefix: 'pdfxid',
+        version: Option.some('GTS_PDFXVersion'),
+        revisions: [],
+        modified: Option.none(),
+        editions: new Map([
+            [1, 2003],
+            [3, 2003],
+        ]),
+    },
+    E: { spelling: 'e', namespace: 'http://www.aiim.org/pdfe/ns/id/', prefix: 'pdfe', version: Option.some('ISO_PDFEVersion'), revisions: [], modified: Option.none(), editions: new Map() },
+    VT: { spelling: 'vt', namespace: 'http://www.npes.org/pdfvt/ns/id/', prefix: 'pdfvtid', version: Option.some('GTS_PDFVTVersion'), revisions: ['GTS_PDFVTRev', 'rev'], modified: Option.some('GTS_PDFVTModDate'), editions: new Map([[3, 2020]]) },
+    UA: { spelling: 'ua', namespace: 'http://www.aiim.org/pdfua/ns/id/', prefix: 'pdfuaid', version: Option.none(), revisions: ['rev'], modified: Option.none(), editions: new Map([[2, 2024]]) },
+} as const satisfies Record<string, { readonly spelling: string; readonly namespace: string; readonly prefix: string; readonly version: Option.Option<string>; readonly revisions: readonly string[]; readonly modified: Option.Option<string>; readonly editions: ReadonlyMap<number, number> }>;
+
+const LEVELS = ['1a', '1b', '2a', '2b', '2u', '3a', '3b', '3u', '4', '4e', '4f', 'x1a', 'x3', 'x4', 'x4p', 'x5g', 'x5n', 'x5pg', 'x6', 'x6n', 'x6p', 'e1', 'vt1', 'vt2', 'vt3', 'ua1', 'ua2'] as const satisfies readonly Levels[];
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Standard = Object.assign(Schema.Literals(Struct.keys(facts)), {
+const Spelling = Schema.TemplateLiteralParser([
+    Schema.Union(Record.collect(FAMILIES, (family, { spelling }) => Schema.Literal(spelling).transform(family))),
+    Schema.Int,
+    Schema.String.check(Schema.isPattern(/^\p{Ll}*$/u)).pipe(Schema.decodeTo(Schema.Option(Schema.String), { decode: SchemaGetter.transform(Option.liftPredicate(String.isNonEmpty)), encode: SchemaGetter.transform(Option.getOrElse(() => '')) })),
+]);
+
+const Literals = Schema.Literals<[Levels] extends [(typeof LEVELS)[number]] ? typeof LEVELS : never>(LEVELS);
+
+const facts = (standard: typeof Literals.Type) =>
+    Schema.decodeEffect(Spelling)(standard).pipe(
+        Effect.orDie,
+        Effect.map(([family, part, conformance]) => ({ family, part, conformance })),
+    );
+
+const designation = (standard: typeof Literals.Type) =>
+    Effect.map(facts(standard), ({ family, part, conformance }) => {
+        const name = `PDF/${family}-${part}${Option.getOrElse(conformance, () => '')}`;
+        return Option.fromUndefinedOr(FAMILIES[family].editions.get(part)).pipe(
+            Option.filter(() => FAMILIES[family].revisions.length === 0),
+            Option.match({ onNone: () => name, onSome: (year) => `${name}:${year}` }),
+        );
+    });
+
+const identification = Effect.fnUntraced(function* (standard: typeof Literals.Type) {
+    const { family, part, conformance } = yield* facts(standard);
+    const { namespace, prefix, version, revisions, editions } = FAMILIES[family];
+    const designated = yield* designation(standard);
+    const properties: Record.ReadonlyRecord<string, Option.Option<string>> = {
+        ...Option.match(version, { onNone: () => ({ part: Option.some(`${part}`), conformance: Option.map(conformance, String.toUpperCase) }), onSome: (key) => ({ [key]: Option.some(designated) }) }),
+        ...Record.fromIterableWith(revisions, (key) => [key, Option.map(Option.fromUndefinedOr(editions.get(part)), (year) => `${year}`)]),
+    };
+    return { namespace, prefix, properties };
+});
+
+const Claim = Schema.Struct({ namespace: Schema.String, prefix: Schema.String, properties: Schema.Record(Schema.String, Schema.String) }).pipe(
+    Schema.decodeTo(Literals, {
+        decode: SchemaGetter.transformEffect((claim, options) =>
+            Effect.findFirst(LEVELS, (standard) => Effect.map(identification(standard), ({ namespace, properties }) => namespace === claim.namespace && Record.every(properties, (value, key) => Equal.equals(value, Record.get(claim.properties, key))))).pipe(
+                Effect.flatMap(Effect.fromOption),
+                Effect.mapError(() => new SchemaIssue.InvalidValue({ expected: 'a PDF standard identification' }, claim, options)),
+            ),
+        ),
+        encode: SchemaGetter.transformEffect((standard) => Effect.map(identification(standard), ({ namespace, prefix, properties }) => ({ namespace, prefix, properties: Record.getSomes(properties) }))),
+    }),
+);
+
+const Standard = Object.assign(Literals, {
+    Claim,
     facts,
-    designation: (standard: keyof typeof facts): string => {
-        const { family, part, conformance } = facts[standard];
-        return Option.match(conformance, { onNone: () => `PDF/${family}-${part}`, onSome: (letters) => `PDF/${family}-${part}${letters}` });
-    },
-    of: (claim: Facts): Option.Option<keyof typeof facts> => Record.findFirst(facts, (row: Facts) => row.family === claim.family && row.part === claim.part && Equal.equals(row.conformance, claim.conformance)).pipe(Option.map(([standard]) => standard)),
+    designation,
+    of: Schema.decodeUnknownOption(Claim),
+    claim: Effect.fnUntraced(function* (standard: typeof Literals.Type, at: DateTime.Utc) {
+        const { properties, ...claim } = yield* Schema.encodeEffect(Claim)(standard).pipe(Effect.orDie);
+        const { family } = yield* facts(standard);
+        const modified = pipe(
+            FAMILIES[family].modified,
+            Option.toArray,
+            Record.fromIterableWith((key) => [key, DateTime.formatIso(at).replace(/\.\d+(?=Z$)/u, '')]),
+        );
+        return { ...claim, properties: { ...properties, ...modified } };
+    }),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
