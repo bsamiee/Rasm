@@ -114,7 +114,7 @@ const mount = Object.assign(
                                     Sqlite: () => runtime.sqlite(variable),
                                     Bucket: () => runtime.bucket(variable),
                                     Postgres: () => runtime.postgres(variable),
-                                    Kv: () => (runtime.kv === undefined ? HostingError.of({ _tag: 'Unsupported', fields: [binding._tag] }, `${app.name}.${variable}`)() : runtime.kv(variable)),
+                                    Kv: () => runtime.kv?.(variable) ?? HostingError.of({ _tag: 'Unsupported', fields: [binding._tag] }, `${app.name}.${variable}`)(),
                                     Secret: () => Config.Redacted(variable),
                                     Text: ({ value }) => Config.String(variable).pipe(Config.withDefault(value)),
                                     Json: ({ value }) => (runtime.json === undefined ? Config.schema(JsonString, variable).pipe(Config.withDefault(value)) : Effect.succeed(runtime.json(variable) ?? value)),
