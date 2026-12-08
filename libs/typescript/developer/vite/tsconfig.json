@@ -10,6 +10,9 @@
         },
         {
             "path": "../../graphics/iconography"
+        },
+        {
+            "path": "../../network/http"
         }
     ]
 }

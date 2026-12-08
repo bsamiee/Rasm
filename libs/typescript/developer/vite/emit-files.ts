@@ -1,7 +1,8 @@
 import { join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
-import { Effect, Exit, FileSystem, Option, PathFilter, Scope } from 'effect';
+import { CacheControl } from '@rasm/http/message/cache-control';
+import { Effect, Exit, FileSystem, Option, PathFilter, Schema, Scope } from 'effect';
 import { HttpServerRequest, HttpServerResponse, HttpStaticServer } from 'effect/http';
 import type { Plugin, Rolldown } from 'vite';
 
@@ -33,7 +34,7 @@ const emitFiles = Object.assign(
                             Effect.runForkWith(services)(Scope.close(scope, Exit.void));
                         });
                         const files = new Set(yield* fs.glob(select(include), { root: folder }));
-                        const handler = yield* HttpStaticServer.make({ root: folder, index: undefined, cacheControl: 'no-cache', mimeTypes }).pipe(
+                        const handler = yield* HttpStaticServer.make({ root: folder, index: undefined, cacheControl: yield* Schema.encodeEffect(CacheControl)({ 'no-cache': true }).pipe(Effect.orDie), mimeTypes }).pipe(
                             Effect.map((app) =>
                                 Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) =>
                                     HttpServerRequest.toURL(request).pipe(

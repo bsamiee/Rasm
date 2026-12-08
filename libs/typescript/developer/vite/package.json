@@ -39,6 +39,7 @@
     },
     "devDependencies": {
         "@effect/platform-node": "catalog:",
+        "@rasm/http": "workspace:*",
         "@rasm/iconography": "workspace:*",
         "@rasm/process": "workspace:*",
         "@types/node": "catalog:",
@@ -47,6 +48,7 @@
     },
     "peerDependencies": {
         "@effect/platform-node": "catalog:peers",
+        "@rasm/http": "workspace:^",
         "@rasm/iconography": "workspace:^",
         "@rasm/process": "workspace:^",
         "effect": "catalog:peers",
@@ -54,6 +56,9 @@
     },
     "peerDependenciesMeta": {
         "@effect/platform-node": {
+            "optional": true
+        },
+        "@rasm/http": {
             "optional": true
         },
         "@rasm/iconography": {
