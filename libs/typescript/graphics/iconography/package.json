@@ -41,6 +41,7 @@
         "./containers/font": "./containers/font.ts",
         "./sprite/sheet": "./sprite/sheet.ts",
         "./sprite/symbol": "./sprite/symbol.ts",
+        "./platforms/apple.node": "./platforms/apple.node.ts",
         "./platforms/web.node": "./platforms/web.node.ts",
         "./package.json": "./package.json"
     },
@@ -72,6 +73,7 @@
             "./containers/font": "./dist/containers/font.js",
             "./sprite/sheet": "./dist/sprite/sheet.js",
             "./sprite/symbol": "./dist/sprite/symbol.js",
+            "./platforms/apple.node": "./dist/platforms/apple.node.js",
             "./platforms/web.node": "./dist/platforms/web.node.js",
             "./package.json": "./package.json"
         },

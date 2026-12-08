@@ -2,7 +2,7 @@ import { ErrorReporter, type LogLevel, Option, Record, Schema, String, Struct } 
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Format = Schema.Literals(['svg', 'css', 'png', 'bmp', 'ico', 'icns', 'otf']);
+const Format = Schema.Literals(['svg', 'css', 'png', 'bmp', 'ico', 'icns', 'icon', 'otf']);
 const CodecRange = Schema.Struct({ context: Schema.Struct({ codecDescription: Schema.NonEmptyString, ...Struct.Record(['min', 'max', 'value'], Schema.Union([Schema.Finite, Schema.BigInt])) }) });
 
 // --- [ERRORS] --------------------------------------------------------------------------

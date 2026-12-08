@@ -1,14 +1,15 @@
 {
-  "groups" : [
+  "groups": [
     {
-      "layers" : [
+      "layers": [
         {
-          "image-name" : "mark.svg",
-          "position" : {
-            "scale" : 33,
-            "translation-in-points" : [
-              0,
-              0
+          "name": "mark",
+          "image-name": "mark.svg",
+          "position": {
+            "scale": 22,
+            "translation-in-points": [
+              0.003349979513345147,
+              0.002870273114684352
             ]
           }
         }
