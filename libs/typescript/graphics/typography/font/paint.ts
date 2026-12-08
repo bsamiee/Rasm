@@ -48,8 +48,8 @@ const Paint = Object.assign(
         Schema.toTaggedUnion('_tag'),
     ),
     {
-        of: (face: Face, glyph: number, { palette = 0, overrides, foreground }: { readonly palette?: Parameters<Face['palettes']['select']>[0]; readonly overrides?: ReadonlyMap<number, Color>; readonly foreground: Color }): Option.Option<Paint> => {
-            const painting = new Painting({ face, glyph, colors: face.palettes.select(palette, overrides), foreground, steps: [] });
+        of: (face: Face, glyph: number, { palette, foreground }: { readonly palette?: Parameters<Face['palettes']['select']>[0]; readonly foreground: Color }): Option.Option<Paint> => {
+            const painting = new Painting({ face, glyph, colors: face.palettes.select(palette), foreground, steps: [] });
             return face.font.paintGlyphOrFail(glyph, PAINTER, painting, undefined, encode(0xff_ff)) ? painting.paint() : Option.none();
         },
     },

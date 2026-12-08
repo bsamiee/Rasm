@@ -1,8 +1,12 @@
 import { Color } from '@rasm/color/color';
-import { Array, Match, Option, Record, Schema } from 'effect';
+import { Array, Match, Number, Option, Predicate, Record, Schema } from 'effect';
 import type { Face } from 'harfbuzzjs';
 import { ColorPaletteFlags } from 'harfbuzzjs/constants';
 import type { Names } from '#/font/names';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Selection = { readonly base?: number | keyof typeof USABLE; readonly overrides?: ReadonlyMap<number, Color>; readonly mix?: never } | { readonly mix: Array.NonEmptyReadonlyArray<{ readonly palette: Selection; readonly weight?: number }>; readonly method?: Omit<NonNullable<Parameters<Color['mix']>[1]>, 'ratio'> };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -12,31 +16,41 @@ const CHANNEL = 0xff;
 // --- [MODELS] --------------------------------------------------------------------------
 
 class Palettes extends Schema.Class<Palettes, { readonly brand: unique symbol }>('Palettes')({
-    palettes: Schema.Array(
-        Schema.Struct({
-            name: Schema.OptionFromOptionalKey(Schema.String),
-            colors: Schema.Array(Schema.Struct({ color: Color, name: Schema.OptionFromOptionalKey(Schema.String) })),
-            usable: Schema.Struct(Record.map(USABLE, () => Schema.Boolean)),
-        }),
-    ),
+    palettes: Schema.Array(Schema.Struct({ name: Schema.OptionFromOptionalKey(Schema.String), colors: Schema.Array(Color), usable: Schema.Struct(Record.map(USABLE, () => Schema.Boolean)) })),
+    entries: Schema.Array(Schema.Struct({ name: Schema.OptionFromOptionalKey(Schema.String) })),
 }) {
-    static readonly of = (handle: Face, names: Names) =>
-        Palettes.make({
-            palettes: handle.getColorPalettes().map((palette) => ({
-                name: names.findById(palette.nameId),
-                colors: palette.colors.map(({ red, green, blue, alpha, nameId }) => ({ color: Color.of(Color.gamuts.sRGB.space, [red / CHANNEL, green / CHANNEL, blue / CHANNEL], alpha / CHANNEL), name: names.findById(nameId) })),
-                usable: Record.map(USABLE, (flag) => (palette.flags & flag) !== 0),
+    static readonly of = (handle: Face, names: Names) => {
+        const palettes = handle.getColorPalettes();
+        return Palettes.make({
+            palettes: palettes.map(({ nameId, colors, flags }) => ({
+                name: names.findById(nameId),
+                colors: colors.map(({ red, green, blue, alpha }) => Color.of(Color.gamuts.sRGB.space, [red / CHANNEL, green / CHANNEL, blue / CHANNEL], alpha / CHANNEL)),
+                usable: Record.map(USABLE, (flag) => (flags & flag) !== 0),
             })),
+            entries: palettes.slice(0, 1).flatMap(({ colors }) => colors.map(({ nameId }) => ({ name: names.findById(nameId) }))),
         });
+    };
 
-    select(base: number | keyof typeof USABLE, overrides: ReadonlyMap<number, Color> = new Map()) {
-        const based = Match.value(base).pipe(
-            Match.when(Match.number, (index) => Array.get(this.palettes, index)),
-            Match.orElse((background) => Array.findFirst(this.palettes, ({ usable }) => usable[background])),
-        );
-        return Option.orElse(based, () => Array.head(this.palettes)).pipe(
-            Option.map(({ colors }) => colors.map(({ color }, entry) => overrides.get(entry) ?? color)),
-            Option.getOrElse(Array.empty<Color>),
+    select(selection: Selection = {}): readonly Color[] {
+        return Match.value(selection).pipe(
+            Match.when({ mix: Match.defined }, ({ mix, method }) => {
+                const stated = Number.sumAll(mix.flatMap(({ weight }) => Array.fromNullishOr(weight).map(Color.clampUnit)));
+                const omitted = mix.filter(({ weight }) => weight === undefined).length;
+                const weighted = Array.map(mix, ({ palette, weight = Color.clampUnit(1 - stated) / omitted }) => ({ colors: this.select(palette), weight: Color.clampUnit(weight) }));
+                const mixed = Array.reduce(Array.tailNonEmpty(weighted), Array.headNonEmpty(weighted), (from, into) => {
+                    const weight = from.weight + into.weight;
+                    const ratio = Option.getOrElse(Number.divide(into.weight, weight), () => 0.5);
+                    return { weight, colors: Array.zipWith(from.colors, into.colors, (start, end) => start.mix(end, { ...method, ratio })) };
+                });
+                return mixed.colors.map((color) => color.withAlpha((color.alpha ?? 0) * Math.min(1, mixed.weight)));
+            }),
+            Match.orElse(({ base = 0, overrides = new Map<number, Color>() }) =>
+                Array.findFirst(this.palettes, ({ usable }, index) => (Predicate.isNumber(base) ? index === base : usable[base])).pipe(
+                    Option.orElse(() => Array.head(this.palettes)),
+                    Option.map(({ colors }) => colors.map((color, entry) => overrides.get(entry) ?? color)),
+                    Option.getOrElse(Array.empty<Color>),
+                ),
+            ),
         );
     }
 }
