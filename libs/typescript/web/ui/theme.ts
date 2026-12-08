@@ -91,13 +91,9 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
                 ...Record.values(times)
                     .flat()
                     .map(register({ syntax: '<time>', initial: '0s' })),
-                ...Record.collect(Record.getSomes(fallbacks), (family, { local, sizeAdjust, ascentOverride, descentOverride, lineGapOverride }) => ({
+                ...Record.collect(Record.getSomes(fallbacks), (family, fallback) => ({
                     name: 'font-face',
-                    nodes: [
-                        { prop: 'font-family', value: Theme.#family(`${family} fallback`) },
-                        { prop: 'src', value: local.map((name) => `local(${quote(name)})`).join(', ') },
-                        ...Record.collect({ 'size-adjust': sizeAdjust, 'ascent-override': ascentOverride, 'descent-override': descentOverride, 'line-gap-override': lineGapOverride }, (prop, ratio) => ({ prop, value: `${ratio * 100}%` })),
-                    ],
+                    nodes: [{ prop: 'font-family', value: Theme.#family(`${family} fallback`) }, { prop: 'src', value: fallback.local.map((name) => `local(${quote(name)})`).join(', ') }, ...Record.collect(fallback.descriptors(), (prop, value) => ({ prop, value }))],
                 })),
                 ...this.#media(),
                 {
