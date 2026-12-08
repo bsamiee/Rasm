@@ -1,11 +1,25 @@
 import { Array, Effect, Option, Order, Result, Schema, Struct } from 'effect';
 import { JoiningType } from 'icu';
 import { TypographyError } from '#/errors';
+import type { Face } from '#/font/face';
+import type { OpticalKerning } from '#/kerning/optical';
 import { Profile } from '#/kerning/profile';
-import type { ScriptKerning } from '#/kerning/rules';
 import { ShapedText } from '#/shaping/shaped-text';
 import { Joining } from '#/text/joining';
 import { Span } from '#/text/span';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Pair = {
+    readonly text: string;
+    readonly preceding: { readonly span: Span; readonly face: Pick<Face, 'metrics'> };
+    readonly following: { readonly span: Span; readonly word: Span };
+    readonly left: Profile;
+    readonly right: Profile;
+    readonly side: 'left' | 'right';
+    readonly stated: number;
+    readonly scale: number;
+};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -34,21 +48,21 @@ class JoinKerning extends Schema.Class<JoinKerning, { readonly brand: unique sym
         rise: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
             .annotate({ description: 'Most em following join shifts up or down to nest closer, 0 keeps one baseline' })
             .pipe(Schema.withDecodingDefaultKey(Effect.succeed(0)), Schema.withConstructorDefault(Effect.succeed(0))),
-    }).annotate({ description: 'Gap between Perso-Arabic joins closes to boundary of first matching row or fallback, never looser than face kerning' }),
+    }).annotate({ description: 'Gap between cursive joins closes to boundary of first matching row or fallback, never looser than face kerning' }),
 ) {
-    static readonly kerning: ScriptKerning = {
-        units: (text, word) =>
+    static readonly kerning = {
+        units: (text: string, word: Span) =>
             Array.window([word.start, ...Joining.joins(text, word).flatMap((join) => [join.start, join.end]), word.end], 2)
                 .map(([start, end]) => Span.make({ start, end }))
                 .filter((span, at) => at % 2 === 1 || LONE_PUNCTUATION.test(span.slice(text))),
         separators: /^[\p{Zs}\u{200C}]?$/u,
-        calibrate: (face) =>
+        calibrate: ({ face, settings: { joins } }: { readonly face: Face; readonly settings: Pick<OpticalKerning, 'joins'> }) =>
             Joining.letters(JoiningType.DualJoining).some((letter) => face.covers(letter) && !new Set(ShapedText.of(face, ShapedText.Run.make({ text: letter.repeat(3) })).glyphs.map(Struct.get('glyph'))).isSubsetOf(new Set(ShapedText.of(face, ShapedText.Run.make({ text: letter })).glyphs.map(Struct.get('glyph')))))
-                ? Effect.succeed({ fit: Option.none(), kern: (pair, { joins }) => joins.kern(pair) })
+                ? Effect.succeed({ fit: Option.none(), kern: (pair: Pair) => joins.kern(pair) })
                 : TypographyError.unsupported(`cursive joins of ${face.name()}`),
-    };
+    } as const;
 
-    kern({ text, preceding, following, left, right, side, stated, scale }: Parameters<Effect.Success<ReturnType<ScriptKerning['calibrate']>>['kern']>[0]) {
+    kern({ text, preceding, following, left, right, side, stated, scale }: Pair) {
         return Option.liftPredicate(following.span.slice(text), (unit) => !LONE_PUNCTUATION.test(unit)).pipe(
             Option.flatMap(() => {
                 const named = { following: new Set(Array.take(Joining.groups(text.slice(following.span.start, following.word.end)), 2).map(Struct.get('group'))), preceding: new Set(Array.takeRight(Joining.groups(preceding.span.slice(text)), 1).map(Struct.get('group'))) };

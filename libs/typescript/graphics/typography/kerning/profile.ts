@@ -36,7 +36,7 @@ class Profile extends Data.Class<{ readonly left: ReadonlyMap<number, number>; r
                     )
                     .flatMap((ring) =>
                         Array.window(
-                            ring.map(({ x, y }): Point => [(x * placed.scale + y * slant + pen[0] + placed.xOffset) * scale, (y + pen[1] + placed.yOffset) * scale * bandsPerEm]),
+                            ring.map(({ x, y }): Point => [(x * placed.scale + y * slant + (pen[0] + placed.xOffset) / shaped.size) * scale, (y + (pen[1] + placed.yOffset) / shaped.size) * scale * bandsPerEm]),
                             2,
                         ),
                     ),
@@ -48,7 +48,7 @@ class Profile extends Data.Class<{ readonly left: ReadonlyMap<number, number>; r
             return low === high ? [crossing(Math.floor(low), from[0], to[0])] : Array.range(Math.floor(low), Math.ceil(high) - 1).map((band) => crossing(band, at(Math.max(low, band)), at(Math.min(high, band + 1))));
         });
         const reduced = [...Map.groupBy(hits, Struct.get('band')).entries()].map(([band, rows]) => [band, BAND_BOUNDS.combineAll(rows)] as const);
-        return new Profile({ left: new Map(reduced.map(([band, { left }]) => [band, left])), right: new Map(reduced.map(([band, { right }]) => [band, right])), advance: shaped.advance() * scale, bandsPerEm });
+        return new Profile({ left: new Map(reduced.map(([band, { left }]) => [band, left])), right: new Map(reduced.map(([band, { right }]) => [band, right])), advance: (shaped.advance() / shaped.size) * scale, bandsPerEm });
     };
     static readonly measureGaps = (left: Profile, right: Profile, { following, rise }: { readonly following: Side; readonly rise: number }): ReadonlyMap<number, number> => {
         const { lifted, raised } = Record.map(FOLLOWING_RISE[following], Number.multiply(rise));
