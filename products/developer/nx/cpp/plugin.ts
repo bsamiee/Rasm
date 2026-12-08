@@ -2,7 +2,7 @@ import { basename, dirname, join, posix } from 'node:path';
 import { DependencyType, escapeGlob, type RawProjectGraphDependency } from '@nx/devkit';
 import { findProjectForPath, quoteShellArg } from '@nx/devkit/internal';
 import { paths } from '@rasm/nx/paths';
-import { Platform } from '@rasm/nx/platform';
+import type { Platform } from '@rasm/nx/platform';
 import { createPlugin } from '@rasm/nx/plugin';
 import { run } from '@rasm/process/run';
 import { Array, Effect, FileSystem, Option, Record, Schema, Struct } from 'effect';

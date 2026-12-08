@@ -52,7 +52,7 @@ const Preset = Schema.StructWithRest(
         configurePreset: Schema.optionalKey(Schema.String),
         inherits: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
         environment: Schema.optionalKey(Schema.Record(Schema.String, Schema.NullOr(Schema.String))),
-        condition: Schema.optionalKey(Schema.NullOr(Condition)),
+        condition: Condition.pipe(Schema.NullOr, Schema.optionalKey),
     }),
     [Schema.Record(Schema.String, Schema.Unknown)],
 );
@@ -153,13 +153,13 @@ const compared = (lhs: string, rhs: string) =>
         Array.findFirst([[lhs, rhs] as const, [rhs, lhs] as const], ([macro, name]) => (macro === HOST_SYSTEM ? Record.get(SYSTEMS, name) : Option.none())),
         Array.of,
     );
-const listed = (string: string, list: readonly string[]) => (string === HOST_SYSTEM ? Option.some(Array.dedupe(Array.getSomes(list.map((name) => Record.get(SYSTEMS, name))))) : Option.none());
+const searched = (string: string, list: readonly string[]) => (string === HOST_SYSTEM ? Option.some(Array.dedupe(Array.getSomes(list.map((name) => Record.get(SYSTEMS, name))))) : Option.none());
 const enabledPlatforms: (condition: Condition) => Option.Option<readonly (typeof Platform.Type)[]> = Condition.matchOrElse(
     {
         equals: ({ lhs, rhs }) => compared(lhs, rhs),
         notEquals: ({ lhs, rhs }) => Option.map(compared(lhs, rhs), complement),
-        inList: ({ string, list }) => listed(string, list),
-        notInList: ({ string, list }) => Option.map(listed(string, list), complement),
+        inList: ({ string, list }) => searched(string, list),
+        notInList: ({ string, list }) => Option.map(searched(string, list), complement),
         allOf: ({ conditions }) => Option.map(Option.liftPredicate(Array.getSomes(conditions.map(enabledPlatforms)), Array.isArrayNonEmpty), (sets) => sets.reduce((left, right) => Array.intersection(left, right))),
         anyOf: ({ conditions }) => Option.map(Option.all(conditions.map(enabledPlatforms)), (sets) => Array.dedupe(sets.flat())),
         not: ({ condition }) => Option.map(enabledPlatforms(condition), complement),
@@ -244,13 +244,14 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
             const byName = Record.fromIterableWith(declared, (preset) => [preset.name, preset] as const);
             const lineage = (name: string, visited: ReadonlySet<string> = new Set()): readonly string[] => (visited.has(name) ? [] : Array.dedupe([name, ...Array.ensure(byName[name]?.inherits ?? []).flatMap((parent) => lineage(parent, new Set(visited).add(name)))]));
             const condition = (name: string, visited: ReadonlySet<string> = new Set()): Option.Option<Condition> =>
-                Option.flatMap(
-                    Option.filter(Record.get(byName, name), () => !visited.has(name)),
-                    (preset) =>
+                Record.get(byName, name).pipe(
+                    Option.filter(() => !visited.has(name)),
+                    Option.flatMap((preset) =>
                         Option.match(Option.fromUndefinedOr(preset.condition), {
                             onNone: () => Array.findFirst(Array.ensure(preset.inherits ?? []), (parent) => condition(parent, new Set(visited).add(name))),
                             onSome: Option.fromNullOr,
                         }),
+                    ),
                 );
             const included = Record.values(read)
                 .flatMap(({ include = [] }) => include.flatMap(envRefs))
