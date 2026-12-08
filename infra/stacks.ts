@@ -13,8 +13,8 @@ import { Argument, Command, Flag } from 'effect/cli';
 import type { ChildProcessSpawner } from 'effect/process';
 import { hostingStacks } from '#/hosting-stack';
 import manifest from '#/package.json' with { type: 'json' };
-import { hosts, installed, local, provisioned } from '#/platform-stack';
-import { type configs, identified, repositoryStack } from '#/repository-stack';
+import { Machine } from '#/platform-stack';
+import { Repository } from '#/repository-stack';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -38,7 +38,7 @@ const Deployed = Rows([
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const read = (config: (typeof configs)[number]) => Effect.map(run(['doppler', 'secrets', 'download', '--no-file', '--format', 'json', '--config', config]), Struct.get('stdout'));
+const read = (config: (typeof Repository.configs)[number]) => Effect.map(run(['doppler', 'secrets', 'download', '--no-file', '--format', 'json', '--config', config]), Struct.get('stdout'));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -57,8 +57,8 @@ const stacks = Command.make(
         const deploy = action === 'deploy' ? Option.some({ production, rows: yield* Effect.flatMap(read('deploy'), Schema.decodeEffect(Deployed)) }) : Option.none();
         const root = relative(workspaceRoot, process.cwd()) || '.';
         const programs = Option.match(deploy, {
-            onNone: () => Effect.flatMap(read('dev'), Schema.decodeEffect(Installed)).pipe(Effect.map((rows) => [[{ stackName: local.host, program: installed(rows) }]])),
-            onSome: ({ rows }) => Effect.map(identified, (identity) => [[{ stackName: identity.project, program: repositoryStack(identity, rows) }], Record.collect(hosts, (host) => ({ stackName: host, program: provisioned(host, identity, rows) }))]),
+            onNone: () => Effect.flatMap(read('dev'), Schema.decodeEffect(Installed)).pipe(Effect.map((rows) => [[{ stackName: Machine.local.host, program: Machine.installed(rows) }]])),
+            onSome: ({ rows }) => Effect.map(Repository.read, (repository) => [[{ stackName: repository.project, program: repository.stack(rows) }], Record.collect(Machine.hosts, (host) => ({ stackName: host, program: Machine.provisioned(host, repository, rows) }))]),
         });
         const hosted = Effect.try({ try: () => Record.findFirst(readCachedProjectGraph().nodes, ({ data }) => data.root === root), catch: (cause) => new Cause.UnknownError(cause, `${root} has no cached Nx project graph, which an nx run writes`) }).pipe(
             Effect.flatMap((found) => Effect.fromOption(found, () => new Cause.NoSuchElementError(`No Nx project sits at ${root}`))),
