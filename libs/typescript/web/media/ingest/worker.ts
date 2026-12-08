@@ -36,7 +36,7 @@ class IngestWorker extends Context.Service<IngestWorker>()('@rasm/web-media/inge
                 ).pipe(
                     Effect.map((spawned) =>
                         layer(() => {
-                            const worker = new Worker(new URL('runner.js', import.meta.url), { type: 'module' });
+                            const worker = new Worker(new URL('./runner.js', import.meta.url), { type: 'module' });
                             spawned.add(worker);
                             return worker;
                         }),
