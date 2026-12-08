@@ -387,13 +387,14 @@
             }
         },
         {
-            "files": ["**/*.js"], // Claude Code and Tree-sitter run these scripts outside the workspace with untyped arguments and globals, where no package resolves
+            "files": ["**/*.js"], // Claude Code, Tree-sitter, and macOS JXA run these scripts outside the workspace with untyped arguments and globals, where no package resolves and classic scripts cannot use ESM imports or exports
             "rules": {
                 "effecttsgo/async-function": "off",
                 "effecttsgo/global-json": "off",
                 "effecttsgo/prefer-effect-number": "off",
                 "effecttsgo/prefer-effect-record": "off",
                 "effecttsgo/strict-boolean-expressions": "off",
+                "import/unambiguous": "off",
                 "typescript/no-unsafe-argument": "off",
                 "typescript/no-unsafe-assignment": "off",
                 "typescript/no-unsafe-call": "off",

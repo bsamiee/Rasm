@@ -321,7 +321,7 @@ export default definePlugin({
                                     onEmpty: () => Option.none<string>(),
                                     onNonEmpty: ({ identifier }, rest) =>
                                         Option.liftPredicate('singleUse', () => single(variable.scope, identifier) && Array.isReadonlyArrayEmpty(rest) && (identifier.range[0] < node.range[0] || identifier.range[0] >= node.range[1]) && Option.isNone(holderDepth(context.sourceCode, identifier))).pipe(
-                                            Option.orElse(() => Option.liftPredicate('hoisted', () => free && variable.scope.type !== 'module')),
+                                            Option.orElse(() => Option.liftPredicate('hoisted', () => free && !['module', 'global'].includes(variable.scope.type))),
                                         ),
                                 },
                             ).pipe(Option.match({ onNone: Function.constVoid, onSome: (messageId) => context.report({ node: variable.identifiers[0] ?? node, messageId, data: { name: variable.name } }) })),
