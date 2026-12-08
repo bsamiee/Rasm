@@ -7,6 +7,7 @@ import { ShapedText } from '#/shaping/shaped-text';
 import { ScriptFamily } from '#/text/script-family';
 import { Span } from '#/text/span';
 import { TextStyle } from '#/text/style';
+import { Words } from '#/text/words';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -174,7 +175,8 @@ const isLetter = (text: string, { class: kind, xAdvance, cluster }: ShapedText['
 const divideOr = (value: number, divisor: number, fallback: number) => Option.getOrElse(Number.divide(value, divisor), () => fallback);
 const bases = ({ face, scriptFamily, run }: Pick<Item, 'face' | 'scriptFamily' | 'run'>, shaped: ShapedText) => {
     const { text } = shaped;
-    const joined = [...Span.numerals(text), ...scriptFamily.pipe(scriptJustification, Option.match({ onNone: Array.empty, onSome: (rule) => rule.joins(text) }))];
+    const words = Words.of(text, []);
+    const joined = [...words.numbers(Span.of(text)), ...scriptFamily.pipe(scriptJustification, Option.match({ onNone: Array.empty, onSome: (rule) => rule.joins(words) }))];
     const spans = Option.match(run.item, { onNone: () => joined, onSome: (slice) => joined.filter((span) => span.overlaps(slice)) }).toSorted(BY_SPAN_START);
     const placed = Array.filterMap(shaped.glyphs, (each, at) => (isLetter(text, each) ? Result.succeed({ at, cluster: each.cluster, xAdvance: each.xAdvance }) : Result.failVoid));
     const pairs = Array.window(placed, 2);

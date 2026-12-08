@@ -11,6 +11,7 @@ import { Direction } from '#/text/direction';
 import { ScriptFamily } from '#/text/script-family';
 import { Span } from '#/text/span';
 import type { TextStyle } from '#/text/style';
+import { Words } from '#/text/words';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -24,6 +25,7 @@ type OwnedAt = { readonly at: number; readonly unit: Placed };
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const CALIBRATIONS = new WeakMap<Face, Map<ScriptFamily, Calibration>>();
+const CHUNKS = /\P{White_Space}+/gu;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -52,6 +54,7 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
     readonly #profiles = new Map<Placed, Map<number, Map<number, Profile>>>();
     readonly #seen = new Map<Face, Set<ScriptFamily>>();
     readonly #kernings = new Map<Span, Map<Span, (preceding: Span, following: Span) => number>>();
+    readonly #words = Words.of(this.text, []);
 
     bidi(direction: TextStyle['direction']) {
         return this.#bidi.getOrInsertComputed(Option.getOrUndefined(direction), () => BidiInfo.of(this.text, direction));
@@ -69,9 +72,14 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
         return bidi.runs(run.span).flatMap((split) => {
             const scriptFamily = ScriptFamily.of(split.span.slice(this.text));
             const clusters = new Set(this.shape(index, split.span, split.level).glyphs.map(Struct.get('cluster')));
-            const covered = new Set(Span.numerals(this.text, split.span).flatMap(({ start, end }) => Array.range(start, end - 1)));
-            const spans = Span.words(this.text, split.span).flatMap((word) =>
-                Array.sortWith([...Span.numerals(this.text, word), ...Option.match(scriptFamily, { onNone: Array.empty, onSome: (each) => ScriptKerning[each].units(this.text, word) }).filter(({ start }) => !covered.has(start))], Struct.get('start'), Order.Number).map((span) => ({ span, word })),
+            const covered = new Set(this.#words.numbers(split.span).flatMap(({ start, end }) => Array.range(start, end - 1)));
+            const chunks = split.span
+                .slice(this.text)
+                .matchAll(CHUNKS)
+                .map((found) => Span.make({ start: split.span.start + found.index, end: split.span.start + found.index + found[0].length }))
+                .toArray();
+            const spans = chunks.flatMap((word) =>
+                Array.sortWith([...this.#words.numbers(word), ...Option.match(scriptFamily, { onNone: Array.empty, onSome: (each) => ScriptKerning[each].units(this.text, word) }).filter(({ start }) => !covered.has(start))], Struct.get('start'), Order.Number).map((span) => ({ span, word })),
             );
             const [, grouped] = Array.mapAccum(spans, { group: 0, end: -1 }, (open, { span, word }) => {
                 const group = open.end === span.start && !clusters.has(offset(span.start - run.span.start)) ? open.group : open.group + 1;

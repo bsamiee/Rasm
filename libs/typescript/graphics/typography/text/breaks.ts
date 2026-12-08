@@ -3,6 +3,7 @@ import { LineBreak, LineBreakStrictness, LineBreakWordOption, LineSegmenter, Loc
 import type { ParagraphStyle } from '#/style/paragraph';
 import { ScriptRun } from '#/text/script';
 import { Span } from '#/text/span';
+import { Words } from '#/text/words';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -15,7 +16,6 @@ type Break = Data.TaggedEnum<{
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const SOFT_HYPHEN = '­';
-const WORDS = /\p{L}[\p{L}\p{M}\p{Default_Ignorable_Code_Point}]*/gu;
 const MANDATORY = new Set([LineBreak.MandatoryBreak, LineBreak.CarriageReturn, LineBreak.LineFeed, LineBreak.NextLine]);
 const FALLBACK = new LocaleFallbacker().forConfig({ priority: LocaleFallbackPriority.Language });
 const APPLIED = {
@@ -102,14 +102,10 @@ class Breaks extends Data.Class<{ readonly text: string; readonly breaks: readon
                     Match.orElse(() => [Break.Opportunity({ offset })]),
                 ),
             );
+        const segmented = Words.of(text, languages);
         const words = runs
-            .flatMap(({ span }) =>
-                span
-                    .slice(text)
-                    .matchAll(WORDS)
-                    .map(({ 0: word, index }) => ({ start: span.start + index, word }))
-                    .toArray(),
-            )
+            .flatMap(({ span }) => segmented.within(span).filter(Words.Word.$is('Letter')))
+            .map(({ span }) => ({ start: span.start, word: span.slice(text) }))
             .filter(({ word }) => !word.includes(SOFT_HYPHEN))
             .flatMap((word) =>
                 pipe(

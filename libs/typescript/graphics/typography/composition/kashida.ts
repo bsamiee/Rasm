@@ -10,6 +10,7 @@ import { Joining } from '#/text/joining';
 import { ScriptFamily } from '#/text/script-family';
 import { Span } from '#/text/span';
 import { TextStyle } from '#/text/style';
+import { Words } from '#/text/words';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -57,7 +58,8 @@ const eligible = (justification: Justification, { places }: Pick<Elongation, 'pl
             ),
     );
     const rows = places.filter((row) => row.stage === (Option.isNone(rank) ? 'text' : 'line'));
-    return Span.words(shaped.text)
+    return Words.of(shaped.text, [])
+        .words.map(Struct.get('span'))
         .flatMap((word) => Joining.find(shaped.text, word).map((join) => ({ word, join, letters: Joining.groups(join.slice(shaped.text)) })))
         .flatMap(({ word, join, letters }) =>
             Array.window(letters, 2).flatMap(([before, after], at) => {
@@ -150,9 +152,9 @@ const elongate = (justification: Justification, elongation: Elongation, { cluste
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Kashida = {
-    joins: (text: string) => Span.words(text).flatMap((word) => Joining.find(text, word)),
+    joins: ({ text, words }: Words) => words.flatMap(({ span }) => Joining.find(text, span)),
     isSupported: (face: Face, text: string) => {
-        const families = Span.words(text).map((word) => ScriptFamily.of(word.slice(text)));
+        const families = Words.of(text, []).words.map(({ span }) => ScriptFamily.of(span.slice(text)));
         return Option.isSome(tatweelAdvance(face)) || face.layout.substitutions.has(Layout.justificationAlternates) || (Array.isReadonlyArrayNonEmpty(families) && families.every((family) => Option.contains(family, 'latin')));
     },
     prepare: (justification: Justification) => Option.match(elongationOf(justification.settings), { onNone: () => justification, onSome: (elongation) => elongate(justification, elongation, { clusters: eligible(justification, elongation, { stretched: false, rank: Option.none() }), room: Option.none() }) }),

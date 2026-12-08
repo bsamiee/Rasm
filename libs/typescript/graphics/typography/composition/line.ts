@@ -6,6 +6,7 @@ import { Direction } from '#/text/direction';
 import { ScriptFamily } from '#/text/script-family';
 import { Span } from '#/text/span';
 import { TextStyle } from '#/text/style';
+import { Words } from '#/text/words';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -26,7 +27,7 @@ class Line extends Schema.Class<Line, { readonly brand: unique symbol }>('Line')
     static readonly natural = (runs: Array.NonEmptyReadonlyArray<Styled>) => Justification.measureWidth(Array.map(itemize(runs).items, Struct.get('item')));
     static readonly of = (runs: Array.NonEmptyReadonlyArray<Styled>, width: number, last = false): Line => {
         const { text, direction, items } = itemize(runs);
-        const alignment = Array.headNonEmpty(runs).settings.resolveLineAlignment({ last, single: Span.words(text).length <= 1 });
+        const alignment = Array.headNonEmpty(runs).settings.resolveLineAlignment({ last, single: Words.of(text, []).words.length <= 1 });
         const justified = Justification.justify(Array.map(items, Struct.get('item')), width, alignment === 'justified');
         const slack = width - Math.sumPrecise(justified.runs.map(({ shaped }) => shaped.advance()));
         return Line.make({ runs: Array.zipWith(justified.runs, items, (run, { level }) => ({ ...run, level })), direction, offset: slack * Direction.toLeftFraction(direction, ALIGNMENT_OFFSET[alignment]), slack, addedWidths: justified.addedWidths });
