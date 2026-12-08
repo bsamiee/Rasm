@@ -65,7 +65,7 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
     layout: Layout,
     palettes: Palettes,
     languages: Tables.Languages,
-    stat: Schema.Array(Tables.AxisValue.mapFields((fields) => ({ ...Struct.omit(fields, ['nameId']), name: Schema.String }))),
+    stat: Schema.Struct({ values: Schema.Array(Tables.AxisValue.mapFields((fields) => ({ ...Struct.omit(fields, ['nameId']), name: Schema.String }))), fallback: Schema.OptionFromOptionalKey(Schema.String) }),
     axes: Schema.Array(Schema.Struct({ tag: Schema.String, name: Schema.OptionFromOptionalKey(Schema.String), ...Struct.Record(['min', 'default', 'max', 'value'], Schema.Finite), hidden: Schema.Boolean })),
     namedInstances: Schema.Array(Schema.Struct({ ...Struct.Record(['style', 'postscriptName'], Schema.OptionFromOptionalKey(Schema.String)), variations: Schema.Record(Schema.String, Schema.Finite) })),
     extenders: Schema.Record(Schema.String, Schema.Array(Schema.Int)),
@@ -175,12 +175,15 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
             layout: Layout.of(member.handle, member.names, tables),
             palettes: Palettes.of(member.handle, member.names),
             languages: tables.languages,
-            stat: tables.axisValues.flatMap(({ values, nameId, elidable }) =>
-                member.names.findById(nameId).pipe(
-                    Option.map((name) => ({ values, name, elidable })),
-                    Option.toArray,
+            stat: {
+                values: tables.stat.values.flatMap(({ nameId, ...value }) =>
+                    member.names.findById(nameId).pipe(
+                        Option.map((name) => ({ ...value, name })),
+                        Option.toArray,
+                    ),
                 ),
-            ),
+                fallback: Option.flatMap(tables.stat.fallbackNameId, (id) => member.names.findById(id)),
+            },
             axes,
             namedInstances: member.namedInstances.map((row) => ({ style: row.names.style, postscriptName: row.names.postscriptName, variations: row.variations })),
             extenders: tables.extenders,

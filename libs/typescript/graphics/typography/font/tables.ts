@@ -1,4 +1,4 @@
-import { Array, Data, Effect, Number, Option, Record, Schema, SchemaGetter, SchemaIssue, String, Struct } from 'effect';
+import { Array, Data, Effect, Number, Option, Order, Record, Schema, SchemaGetter, SchemaIssue, String, Struct } from 'effect';
 import { Blob, Face } from 'harfbuzzjs';
 import { TypographyError } from '#/errors';
 
@@ -47,6 +47,7 @@ const RECORDS = {
     extended: { format: 'uint16', unitSize: 'uint16', firstGlyph: 'uint16', glyphCount: 'uint16' },
     opticalBounds: { left: 'int16', top: 'int16', right: 'int16', bottom: 'int16' },
     stat: { majorVersion: 'uint16', minorVersion: 'uint16', designAxisSize: 'uint16', designAxisCount: 'uint16', designAxesOffset: 'uint32', axisValueCount: 'uint16', offsetToAxisValueOffsets: 'uint32' },
+    elidedFallback: { elidedFallbackNameID: 'uint16' },
     axisRecord: { axisTag: 'tag', axisNameID: 'uint16', axisOrdering: 'uint16' },
     axisValue: { format: 'uint16', axisIndex: 'uint16', flags: 'uint16', valueNameID: 'uint16' },
     pointValue: { format: 'uint16', axisIndex: 'uint16', flags: 'uint16', valueNameID: 'uint16', value: 'fixed' },
@@ -56,7 +57,7 @@ const RECORDS = {
     axisValueRecord: { axisIndex: 'uint16', value: 'fixed' },
 } as const satisfies Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, keyof typeof TYPES>>;
 const USAGE = { editable: 0x00_08, preview: 0x00_04, restricted: 0x00_02 } as const;
-const [NO_SUBSETTING, BITMAP_ONLY, ELIDABLE_AXIS_VALUE_NAME, NO_NAME] = [0x01_00, 0x02_00, 0x00_02, 0xff_ff] as const;
+const [NO_SUBSETTING, BITMAP_ONLY, OLDER_SIBLING_FONT_ATTRIBUTE, ELIDABLE_AXIS_VALUE_NAME, NO_NAME] = [0x01_00, 0x02_00, 0x00_01, 0x00_02, 0xff_ff] as const;
 const INWARD = { left: 1, right: -1 } as const;
 const OUTLINES = { glyf: 'loca', 'CFF ': 'CFF ', CFF2: 'CFF2' } as const;
 const LANGUAGES = { design: 'dlng', supported: 'slng' } as const;
@@ -68,7 +69,8 @@ const Outlines = Schema.Literals(Record.keys(OUTLINES));
 class Embedding extends Schema.Opaque<Embedding>()(Schema.Struct({ permission: Schema.Literals(['installable', ...Record.keys(USAGE)]), subsetting: Schema.Boolean, outlines: Schema.Boolean })) {}
 class Bounds extends Schema.Opaque<Bounds>()(Schema.Struct(Struct.Record(['minX', 'minY', 'maxX', 'maxY'], Schema.Finite))) {}
 const Location = Schema.TaggedUnion({ Point: { value: Schema.Finite, linked: Schema.OptionFromOptionalKey(Schema.Finite) }, Range: Struct.Record(['min', 'nominal', 'max'], Schema.Finite) });
-class AxisValue extends Schema.Opaque<AxisValue>()(Schema.Struct({ values: Schema.Record(Schema.String, Location), nameId: Schema.Int, elidable: Schema.Boolean })) {}
+class AxisValue extends Schema.Opaque<AxisValue>()(Schema.Struct({ values: Schema.Record(Schema.String, Location), nameId: Schema.Int, ordering: Schema.Int, ...Struct.Record(['elidable', 'olderSibling'], Schema.Boolean) })) {}
+class Stat extends Schema.Opaque<Stat>()(Schema.Struct({ values: Schema.Array(AxisValue), fallbackNameId: Schema.OptionFromOptionalKey(Schema.Int) })) {}
 class Languages extends Schema.Opaque<Languages>()(Schema.Struct(Struct.Record(Record.keys(LANGUAGES), Schema.Array(Schema.String)))) {}
 class NamedInstance extends Schema.Opaque<NamedInstance>()(Schema.Struct({ subfamilyNameId: Schema.Int, postscriptNameId: Schema.OptionFromOptionalKey(Schema.Int), coordinates: Schema.Array(Schema.Finite) })) {}
 class Bytes extends Schema.Opaque<Bytes>()(Schema.Struct({ data: Schema.Uint8Array })) {}
@@ -154,18 +156,37 @@ const OpbdTable = Bytes.mapFields(Struct.assign({ glyphs: Schema.Int })).pipe(
     }),
 );
 const StatTable = Bytes.pipe(
-    Schema.decodeTo(Schema.Array(AxisValue), {
+    Schema.decodeTo(Stat, {
         decode: decodeTable('STAT axis value offsets inside the table', (view) => {
             const header = read(RECORDS.stat, view, 0);
-            const tags = positions(header.designAxisCount, header.designAxesOffset, header.designAxisSize).map((at) => tagName(read(RECORDS.axisRecord, view, at).axisTag));
-            return positions(header.axisValueCount, header.offsetToAxisValueOffsets, TYPES.uint16.size).flatMap((at) => {
-                const value = header.offsetToAxisValueOffsets + TYPES.uint16.read(view, at);
-                const { format, flags, valueNameID } = read(RECORDS.axisValue, view, value);
-                return Option.fromUndefinedOr(AXIS_VALUES.get(format)).pipe(
-                    Option.map((located) => ({ values: Record.fromEntries(located(view, value).map(([axis, location]) => [Array.getUnsafe(tags, axis), location] as const)), nameId: valueNameID, elidable: (flags & ELIDABLE_AXIS_VALUE_NAME) !== 0 })),
-                    Option.toArray,
-                );
-            });
+            const axes = positions(header.designAxisCount, header.designAxesOffset, header.designAxisSize).map((at) => read(RECORDS.axisRecord, view, at));
+            return {
+                values: positions(header.axisValueCount, header.offsetToAxisValueOffsets, TYPES.uint16.size).flatMap((at) => {
+                    const value = header.offsetToAxisValueOffsets + TYPES.uint16.read(view, at);
+                    const { format, flags, valueNameID } = read(RECORDS.axisValue, view, value);
+                    return Option.fromUndefinedOr(AXIS_VALUES.get(format)).pipe(
+                        Option.map((located) => located(view, value).map(([axis, location]) => [Array.getUnsafe(axes, axis), location] as const)),
+                        Option.filter(Array.isArrayNonEmpty),
+                        Option.map((located) => ({
+                            values: Record.fromEntries(located.map(([{ axisTag }, location]) => [tagName(axisTag), location] as const)),
+                            nameId: valueNameID,
+                            ordering: Array.min(
+                                Array.map(located, ([{ axisOrdering }]) => axisOrdering),
+                                Order.Number,
+                            ),
+                            elidable: (flags & ELIDABLE_AXIS_VALUE_NAME) !== 0,
+                            olderSibling: (flags & OLDER_SIBLING_FONT_ATTRIBUTE) !== 0,
+                        })),
+                        Option.toArray,
+                    );
+                }),
+                ...Record.getSomes({
+                    fallbackNameId: Option.map(
+                        Option.liftPredicate(header.minorVersion, (minor) => minor >= 1),
+                        () => read(RECORDS.elidedFallback, view, size(RECORDS.stat)).elidedFallbackNameID,
+                    ),
+                }),
+            };
         }),
         encode: SchemaGetter.forbiddenEncoding,
     }),
@@ -176,7 +197,7 @@ class Tables extends Data.Class<{
     readonly bounds: Bounds;
     readonly extenders: Record.ReadonlyRecord<string, readonly number[]>;
     readonly opticalBounds: Record.ReadonlyRecord<keyof typeof INWARD, ReadonlyMap<number, number>>;
-    readonly axisValues: readonly AxisValue[];
+    readonly stat: Stat;
     readonly outlines: Option.Option<typeof Outlines.Type>;
     readonly languages: Languages;
 }> {
@@ -214,7 +235,10 @@ class Tables extends Data.Class<{
                 ),
                 Option.getOrElse(() => Record.map(INWARD, () => new Map<number, number>())),
             ),
-            axisValues: Effect.map(optional(StatTable, table(handle, 'STAT')), Option.getOrElse(Array.empty)),
+            stat: Effect.map(
+                optional(StatTable, table(handle, 'STAT')),
+                Option.getOrElse(() => ({ values: [], fallbackNameId: Option.none() })),
+            ),
         });
         return new Tables({
             ...decoded,

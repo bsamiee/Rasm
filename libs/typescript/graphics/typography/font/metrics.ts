@@ -17,7 +17,12 @@ class Metrics extends Schema.Class<Metrics, { readonly brand: unique symbol }>('
     bounds: Schema.Struct(Struct.Record(['minX', 'minY', 'maxX', 'maxY'], Schema.Finite)),
     italicAngle: Schema.Finite,
 }) {
-    static readonly of = ({ font, tables }: { readonly font: Font; readonly tables: Pick<Tables, 'bounds'> }) => {
+    static readonly of = ({ font, tables }: { readonly font: Font; readonly tables: Pick<Tables, 'bounds'> }) =>
+        Metrics.#read(
+            font,
+            Record.map(tables.bounds, (units) => units / font.face.upem),
+        );
+    static readonly #read = (font: Font, bounds: Metrics['bounds']) => {
         const em = (units: number) => units / font.face.upem;
         const metric = (tag: MetricsTag) => Option.map(Option.fromUndefinedOr(font.getMetricPosition(tag)), em);
         const drawn = Option.filter(({ thickness }: Stroke) => thickness !== 0);
@@ -34,11 +39,14 @@ class Metrics extends Schema.Class<Metrics, { readonly brand: unique symbol }>('
             strikeout: stroke([MetricsTag.STRIKEOUT_OFFSET, MetricsTag.STRIKEOUT_SIZE]),
             superscript: shift('SUPERSCRIPT'),
             subscript: shift('SUBSCRIPT'),
-            bounds: Record.map(tables.bounds, em),
+            bounds,
             italicAngle: font.style(StyleTag.SLANT_ANGLE),
         });
     };
 
+    at(font: Font) {
+        return Metrics.#read(font, this.bounds);
+    }
     edges() {
         return { over: Option.getOrElse(Option.firstSomeOf([Option.as(this.capHeight, 'cap' as const), Option.as(this.xHeight, 'ex' as const)]), () => 'text' as const), under: 'alphabetic' as const };
     }
