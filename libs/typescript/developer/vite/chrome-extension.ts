@@ -116,7 +116,7 @@ const chrome = (directory: string): UserConfigFnPromise =>
                                     Effect.gen({ self: this }, function* () {
                                         this.addWatchFile(join(root, 'package.json'));
                                         this.addWatchFile(join(root, 'icons'));
-                                        const [{ Frame }, { Icon }, { Renderer }, { Theme }] = yield* Effect.promise(() => Promise.all([import('@rasm/iconography/frame'), import('@rasm/iconography/icon'), import('@rasm/iconography/node/renderer'), import('@rasm/iconography/theme')]));
+                                        const [{ Frame }, { Icon }, { Renderer }, { Theme }] = yield* Effect.promise(() => Promise.all([import('@rasm/iconography/frame'), import('@rasm/iconography/icon'), import('@rasm/iconography/renderer'), import('@rasm/iconography/theme')]));
                                         const [icon, { config }] = yield* Effect.all([Icon.fromDirectory(join(root, 'icons'), 'mark'), fs.readFileString(join(root, 'package.json')).pipe(Effect.flatMap(Schema.decodeEffect(PackageBrand)))], { concurrency: 'unbounded' });
                                         return { Frame, icon, theme: yield* Schema.decodeEffect(Theme)({ color: config.brand }), renderer: yield* Effect.provide(Renderer, Renderer.layer) };
                                     }),

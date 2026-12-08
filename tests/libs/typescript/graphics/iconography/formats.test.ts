@@ -3,7 +3,7 @@ import { Frame } from '@rasm/iconography/frame';
 import { Icns } from '@rasm/iconography/icns';
 import { Ico } from '@rasm/iconography/ico';
 import { Master } from '@rasm/iconography/master';
-import { Renderer } from '@rasm/iconography/node/renderer';
+import { Renderer } from '@rasm/iconography/renderer';
 import { Sprite } from '@rasm/iconography/sprite';
 import { Box } from '@rasm/vector/box';
 import { Effect, Layer, Option, Predicate } from 'effect';

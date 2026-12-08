@@ -48,10 +48,10 @@ describe('@rasm/vector', () => {
 
         const viewBox = Schema.decodeSync(Box.ViewBox)('0 0 100 50');
         const target = Box.make({ x: 10, y: 20, width: 200, height: 200 });
-        const meetMax = applyToPoint(Transform.viewport(viewBox, target, 'xMinYMin meet'), Point.of(100, 50));
+        const meetMax = applyToPoint(Transform.viewport(viewBox, target, Schema.decodeSync(Transform.PreserveAspectRatio)('xMinYMin meet')), Point.of(100, 50));
         assert.closeTo(meetMax.x, 210, 1e-9, 'xMinYMin meet max x');
         assert.closeTo(meetMax.y, 120, 1e-9, 'xMinYMin meet max y');
-        const sliceOrigin = applyToPoint(Transform.viewport(viewBox, target, 'xMaxYMax slice'), Point.of(0, 0));
+        const sliceOrigin = applyToPoint(Transform.viewport(viewBox, target, Schema.decodeSync(Transform.PreserveAspectRatio)('xMaxYMax slice')), Point.of(0, 0));
         assert.closeTo(sliceOrigin.x, -190, 1e-9, 'xMaxYMax slice origin x');
         assert.closeTo(sliceOrigin.y, 20, 1e-9, 'xMaxYMax slice origin y');
         const stretchedMax = applyToPoint(Transform.viewport(viewBox, target, 'none'), Point.of(100, 50));

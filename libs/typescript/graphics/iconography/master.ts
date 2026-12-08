@@ -1,6 +1,6 @@
 import { Box } from '@rasm/vector/box';
 import { type CssNode, findAll, generate, parse, walk } from 'css-tree/dist/csstree.esm';
-import { Array, Effect, FileSystem, Function, Match, Option, Order, Path, Predicate, pipe, Record, Result, Schema, Stream, String, Struct } from 'effect';
+import { Array, Effect, FileSystem, Function, Match, Option, Order, Predicate, pipe, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
 import { Xml } from 'effect/encoding';
 import { _collections, type CustomPlugin, optimize, type PluginConfig } from 'svgo/browser';
@@ -35,7 +35,6 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
     usesCurrentColor: Schema.Boolean,
     title: Schema.OptionFromOptionalKey(Schema.NonEmptyString),
     digest: Schema.NonEmptyString,
-    baseDir: Schema.OptionFromOptionalKey(Schema.NonEmptyString),
     sourcePath: Schema.OptionFromOptionalKey(Schema.NonEmptyString),
     findings: Schema.Array(Finding),
 }) {
@@ -54,7 +53,7 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
 
     static readonly descendants = (root: Xml.Element): readonly Xml.Element[] => [root, ...root.children.flatMap((child) => (Predicate.isString(child) ? [] : Master.descendants(child)))];
 
-    static readonly parse = Effect.fn('Master.parse')(function* (input: string | Uint8Array, { baseDir = Option.none(), sourcePath = Option.none() }: Partial<Pick<Master, 'baseDir' | 'sourcePath'>> = {}) {
+    static readonly parse = Effect.fn('Master.parse')(function* (input: string | Uint8Array, { sourcePath = Option.none() }: Partial<Pick<Master, 'sourcePath'>> = {}) {
         const digestService = yield* Digest.Digest;
         const subject = Master.subject({ sourcePath });
         const decoded = yield* Effect.try({ try: () => (Predicate.isString(input) ? input.replace(/^\uFEFF/u, '') : DECODER.decode(input)), catch: IconographyError.of({ _tag: 'Unreadable', detail: 'invalid utf-8' }, subject) });
@@ -129,15 +128,14 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
             usesCurrentColor: nodes.some((element) => (element.localName === 'style' && CURRENT_COLOR.test(textOf(element))) || COLOR_ATTRIBUTES.some((attr) => Option.exists(Xml.attribute(element, '', attr), (value) => CURRENT_COLOR.test(value)))),
             title,
             digest,
-            baseDir,
             sourcePath,
             findings,
         });
     });
 
     static readonly fromFile = Effect.fn('Master.fromFile')(function* (filePath: string) {
-        const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-        return yield* Master.parse(yield* fs.readFile(filePath), { baseDir: Option.some(path.dirname(filePath)), sourcePath: Option.some(filePath) });
+        const fs = yield* FileSystem.FileSystem;
+        return yield* Master.parse(yield* fs.readFile(filePath), { sourcePath: Option.some(filePath) });
     });
 
     // --- [OPERATIONS]
@@ -200,7 +198,7 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const runTransform = (master: Master, plugins: readonly PluginConfig[]) =>
-    Effect.try({ try: () => optimize(master.source, { multipass: true, plugins: [...plugins] }).data, catch: IconographyError.of({ _tag: 'Render', tool: 'svgo' }, Master.subject(master)) }).pipe(Effect.flatMap((transformed) => Master.parse(transformed, Struct.pick(master, ['baseDir', 'sourcePath']))));
+    Effect.try({ try: () => optimize(master.source, { multipass: true, plugins: [...plugins] }).data, catch: IconographyError.of({ _tag: 'Render', tool: 'svgo' }, Master.subject(master)) }).pipe(Effect.flatMap((transformed) => Master.parse(transformed, Struct.pick(master, ['sourcePath']))));
 const textOf = (element: Xml.Element): string => element.children.map((child) => (Predicate.isString(child) ? child : textOf(child))).join('');
 const parseLength = (raw: string | undefined, axis: 'width' | 'height', subject: string): Effect.Effect<number | undefined, IconographyError> =>
     Option.match(Option.fromUndefinedOr(raw), {

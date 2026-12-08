@@ -81,7 +81,7 @@ const uxpConfig = ({ link, mark = fileURLToPath(import.meta.resolve('#/icons/mar
                             {
                                 frame: Effect.tryPromise({ try: () => import('@rasm/iconography/frame'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @rasm/iconography/frame') }),
                                 master: Effect.tryPromise({ try: () => import('@rasm/iconography/master'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @rasm/iconography/master') }),
-                                renderer: Effect.tryPromise({ try: () => import('@rasm/iconography/node/renderer'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @rasm/iconography/node/renderer') }),
+                                renderer: Effect.tryPromise({ try: () => import('@rasm/iconography/renderer'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @rasm/iconography/renderer') }),
                                 theme: Effect.tryPromise({ try: () => import('@rasm/iconography/theme'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @rasm/iconography/theme') }),
                                 jsonc: Effect.tryPromise({ try: () => import('jsonc-parser'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load jsonc-parser') }),
                                 node: Effect.tryPromise({ try: () => import('@effect/platform-node/NodeServices'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @effect/platform-node/NodeServices') }),

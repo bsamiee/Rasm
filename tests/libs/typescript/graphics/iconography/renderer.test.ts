@@ -2,7 +2,7 @@ import { assert, describe, it, layer } from '@effect/vitest';
 import { Color } from '@rasm/color/color';
 import { Frame } from '@rasm/iconography/frame';
 import { Master } from '@rasm/iconography/master';
-import { Renderer } from '@rasm/iconography/node/renderer';
+import { Renderer } from '@rasm/iconography/renderer';
 import { Theme } from '@rasm/iconography/theme';
 import { Box } from '@rasm/vector/box';
 import { spaces } from 'colorjs.io/fn';
@@ -38,7 +38,7 @@ describe('Theme & Frame', () => {
             assert.strictEqual(light.toCss(), 'svg { color: rgba(0, 0, 0, 0.5) }\n.accent { fill: rgb(51, 154, 240) }');
             assert.strictEqual(Theme.adaptiveCss({ light, dark }), 'svg { color: rgba(0, 0, 0, 0.5) }\n.accent { fill: rgb(51, 154, 240) }\n@media (prefers-color-scheme: dark) {\nsvg { color: rgb(255, 255, 255) }\n}');
             const expectedWcag = (1 + 0.05) / (((0.5 + 0.055) / 1.055) ** 2.4 + 0.05);
-            assert.strictEqual(Math.abs(light.contrast(Color.of(spaces.sRGB, [1, 1, 1])) - expectedWcag) < 0.02, true);
+            assert.strictEqual(Math.abs(light.color.contrast(Color.of(spaces.sRGB, [1, 1, 1])) - expectedWcag) < 0.02, true);
             const invalid = yield* Effect.exit(Schema.decodeEffect(Theme)({ color: 'not-a-color' }));
             assert.strictEqual(invalid._tag, 'Failure');
 
@@ -99,7 +99,7 @@ layer(Layer.merge(Renderer.layer, Digest.layerWebCrypto), { excludeTestServices:
             assert.strictEqual(withZeroBg.match(/<rect\b/gu)?.length, 1);
             assert.deepStrictEqual([readPng(emptyPng).width, readPng(emptyPng).height], [24, 24]);
 
-            const [png96, png300, themed300, badDpi] = yield* Effect.all([renderer.png(physical, { dpi: 96 }), renderer.png(physical, { dpi: 300 }), renderer.png(physical, { theme: lightTheme, dpi: 300 }), Effect.flip(renderer.png(physical, { dpi: 96.5 }))]);
+            const [png96, png300, themed300, badDpi] = yield* Effect.all([renderer.png(physical, { dpi: 96 }), renderer.png(physical, { dpi: 300 }), renderer.png(physical, { theme: lightTheme, dpi: 300 }), Effect.flip(renderer.png(physical, { dpi: 0 }))]);
             assert.strictEqual(readPng(png300).width > readPng(png96).width * 2, true);
             assert.deepStrictEqual([readPng(themed300).width, readPng(themed300).height], [readPng(png300).width, readPng(png300).height]);
             assert.strictEqual(badDpi.reason._tag, 'Unsupported');

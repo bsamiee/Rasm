@@ -29,10 +29,6 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
         );
         return [`svg { color: ${formatSrgb(this.color)} }`, ...rules].join('\n');
     }
-
-    contrast(background: Color): number {
-        return this.color.contrast(background);
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -1,3 +1,4 @@
+import { dirname } from 'node:path';
 import type { Color } from '@rasm/color/color';
 import { Box } from '@rasm/vector/box';
 import { Transform } from '@rasm/vector/transform';
@@ -43,7 +44,7 @@ const INTRINSIC = Frame.cases.Intrinsic.make({});
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const decodeDpi = Schema.decodeOption(Schema.Int.check(Schema.isBetween({ minimum: 10, maximum: 4000 })));
+const decodeDpi = Schema.decodeOption(Schema.Finite.check(Schema.isGreaterThan(0)));
 const decodePar = Schema.decodeUnknownOption(Transform.PreserveAspectRatio);
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -129,7 +130,7 @@ const makeRenderer = Effect.fnUntraced(function* (config?: RendererConfig) {
     } as const;
 });
 
-class Renderer extends Context.Service<Renderer>()('@rasm/iconography/node/renderer', { make: makeRenderer() }) {
+class Renderer extends Context.Service<Renderer>()('@rasm/iconography/renderer.node/Renderer', { make: makeRenderer() }) {
     static readonly layer = Layer.effect(Renderer, Renderer.make);
     static readonly layerWith = (config: RendererConfig) => Layer.effect(Renderer, makeRenderer(config));
 }
@@ -144,7 +145,7 @@ const selectMaster = (source: Master | Icon, frame: Frame = INTRINSIC) => {
 const acquireTree = Effect.fnUntraced(function* (master: Master, options: RenderOptions) {
     const rawSize = tiny_skia.Size.fromWh(master.size.width, master.size.height);
     const defaultSize = rawSize === null ? undefined : yield* Effect.acquireDisposable(Effect.succeed(rawSize));
-    const resourcesDir = Option.getOrUndefined(master.baseDir);
+    const resourcesDir = master.sourcePath.pipe(Option.map(dirname), Option.getOrUndefined);
     const styleSheet = options.theme?.toCss();
     const treeOptions: usvg.Options = {
         ...(options.dpi === undefined ? {} : { dpi: options.dpi }),
@@ -167,7 +168,7 @@ const readInkBounds = (tree: usvg.Tree): Option.Option<Box> => {
 };
 const renderPixmap = Effect.fnUntraced(function* (source: Master | Icon, options?: RenderOptions) {
     const { frame, master, subject } = selectMaster(source, options?.frame);
-    const dpi = options?.dpi === undefined ? undefined : yield* Effect.fromOption(decodeDpi(options.dpi), IconographyError.of({ _tag: 'Unsupported', detail: `dpi ${options.dpi} must be an integer in 10..4000` }, subject));
+    const dpi = options?.dpi === undefined ? undefined : yield* Effect.fromOption(decodeDpi(options.dpi), IconographyError.of({ _tag: 'Unsupported', detail: `dpi ${options.dpi} is not positive` }, subject));
     const tree = yield* acquireTree(master, { ...options, dpi });
     const vp = Frame.viewport(frame, readTreeSize(tree), frame._tag === 'OpticalPad' ? readInkBounds(tree) : Option.none());
     const width = Math.max(1, Math.round(vp.size.width));
@@ -201,7 +202,7 @@ const rewriteSvg = (svg: string, subject: string, { viewport, css }: { readonly 
     Master.parseSvgRoot(svg, subject).pipe(
         Effect.flatMap((root) => {
             const prefix = root.name.slice(0, root.name.indexOf(':') + 1);
-            const par = Option.getOrElse(decodePar((root.attributes['preserveAspectRatio'] ?? '').trim().replace(/^defer\s+/u, '')), () => 'xMidYMid meet' as const);
+            const par = Option.getOrUndefined(decodePar((root.attributes['preserveAspectRatio'] ?? '').trim().replace(/^defer\s+/u, '')));
             const projected =
                 viewport?.projectFrom === undefined
                     ? { viewBox: viewport?.viewBox, preserveNone: false }
