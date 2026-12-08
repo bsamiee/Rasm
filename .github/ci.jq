@@ -79,7 +79,7 @@ def selectors: {
 def rows: [
     {name: "Lint", when: "lint", runner: "ubuntu-26.04", mise: "ci-lint", hk_remaining: true},
     {name: "Lint Java", when: "java", runner: "ubuntu-26.04", mise: "ci-java", hk: ["javac", "pmd", "google-java-format"]},
-    {name: "Linux TS", when: "ts", runner: "ubuntu-26.04", mise: "ci-ts", group: "ts", targets: "build check,test", root_targets: "check--typescript,check--jscpd,check--mise", checks: true, save_pnpm: true},
+    {name: "Linux TS", when: "ts", runner: "ubuntu-26.04", mise: "ci-ts", group: "ts", targets: "build check,test", root_targets: "check--typescript,check--jscpd,check--mise", checks: true, save_pnpm: true, hk_nx: ["oxlint", "tsc"]},
     {name: "Linux Python", when: "python", runner: "ubuntu-26.04", mise: "ci-python", group: "python", targets: "check,test,build,pack", root_targets: "check--python", uv_cache: true, hk: ["ruff", "ruff-format", "ty-scripts", "vulture"]},
     {name: "Linux .NET", when: "dotnet", runner: "ubuntu-26.04", mise: "ci-dotnet", group: "dotnet-linux", targets: "check,test,build", root_targets: "check--dotnet", dotnet: true, hk: ["dotnet-format", "dotnet-file-apps", "file-names"]},
     {name: "Linux C++", when: "cpp", runner: "ubuntu-26.04", mise: "ci-cpp", group: "cpp-linux", targets: "check,test,build", root_targets: "check--cpp", cmake: "llvm", presets: true, hk: ["clang-format", "clang-format-config", "clang-tidy-config", "cmake-presets", "gersemi", "vcpkg"]},
@@ -111,8 +111,8 @@ def plan($base; $files; $engines):
         files: ($files | length),
         rows: (rows | length),
         matrix: [rows[] | . as $row | select($fired[.when] != [])
-            | .hk = (if .hk_remaining then [rows[] | select(.runner == $row.runner) | .hk[]?] | unique | map("--skip-step \(.)") else .hk // [] | map("--step \(.)") end | join(" "))
-            | del(.when, .hk_remaining)],
+            | .hk = (if .hk_remaining then [rows[] | select(.runner == $row.runner) | .hk[]?, .hk_nx[]?] | unique | map("--skip-step \(.)") else .hk // [] | map("--step \(.)") end | join(" "))
+            | del(.when, .hk_remaining, .hk_nx)],
         selected: [rows[] | select($fired[.when] != []) | {row: "`\(.name)`", runner: "`\(.runner)`", mise: "`\(.mise)`", triggers: ($fired[.when] | map("`\(.)`") | join(" "))}],
         skipped: [rows[] | select($fired[.when] == []) | .name],
         hits: [$hits | to_entries[] | select(.key != "any" and .value != []) | {trigger: "`\(.key)`", files: (.value | length), first_file: "`\(.value[0])`"}],
