@@ -108,7 +108,7 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 - ALWAYS state consequences code cannot enforce (whole PDF public, captions burned in, keep tab open during uploads)
 
 [UPLOADS]: `uploadObject` (`@rasm/object-storage/upload`) owns direct uploads to presigned bucket URLs over Effect `HttpClient` and `effect/encoding` `Xml`, streaming `ByteSize` progress beside the multipart upload id:
-- Preprocessing renders image renditions via `probe` (`@rasm/web-media/ingest/probe`) and reads PDF sheets via `Pdf.pages`, decoding an `Asset` first
+- Preprocessing probes media in a worker via `IngestWorker` (`@rasm/web-media/ingest/worker`), PDF sheets via `Pdf.pages`, decoding an `Asset` first
 - `MetadataEngine` (`@rasm/web-media/ingest/metadata`) strips originals of location and serials, and PDFs and types ExifTool cannot write upload as is
 - Files up to one `Presigned.multipart` part run `PutObject`, larger ones multipart uploads aborting on failure unless `abortOnError` is false
 - `HttpClient.retryTransient` retries each request through transient failures and `Retry-After` delays
