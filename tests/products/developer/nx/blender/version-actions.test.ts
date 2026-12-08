@@ -105,7 +105,7 @@ describe('@rasm/nx-blender/version-actions', () => {
         workspace.write({ 'out/not-a-zip.zip': 'plain text bytes' });
 
         await expect(actions.readCurrentVersionFromRegistry(tree, { file: join(workspace.root, 'out/marker_tools-1.2.3.zip') })).rejects.toThrow(/marker_tools-1\.2\.3\.zip\/blender_manifest\.toml: undecodable/u);
-        await expect(actions.readCurrentVersionFromRegistry(tree, { file: 'out/not-a-zip.zip' })).rejects.toThrow(/invalid ZIP archive/u);
+        await expect(actions.readCurrentVersionFromRegistry(tree, { file: 'out/not-a-zip.zip' })).rejects.toThrow(/unexpected signature/u);
     });
 
     test('integrates with @rasm/nx:release-publish to skip published archives, upload unpublished ones, and gate on HEAD tags and credentials', async ({ workspace, store, log }) => {

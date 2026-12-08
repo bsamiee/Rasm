@@ -12,6 +12,7 @@ const BASE_FILES = {
     'uv.lock': 'version = 1\n',
     'pyproject.toml': '[tool.uv.workspace]\nmembers = ["tools"]\n',
     'tools/blender_manifest.toml': 'schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\n',
+    'tools/pyproject.toml': '[project]\nname = "marker_tools"\nversion = "1.2.3"\n',
     'tools/main.py': 'VALUE = 1\n',
     'tools/main.spec.py': 'VALUE = 1\n',
 };

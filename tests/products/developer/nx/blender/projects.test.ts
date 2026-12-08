@@ -184,6 +184,7 @@ describe('@rasm/nx-blender project inference', () => {
                 'tests/products/apps/blender/darkroom/pyproject.toml': '[project]\nname = "rasm-darkroom-tests"\nversion = "0.1.0"\n',
                 'tests/products/apps/blender/darkroom/case_queue.py': 'def run(addon, out): pass\n',
                 'tests/products/apps/blender/darkroom/bench_queue.py': 'def run(addon, out): pass\n',
+                'custom-suite/pyproject.toml': '[project]\nname = "darkroom-tests"\nversion = "0.1.0"\n',
                 'custom-suite/ui_overlay.py': 'def run(addon, out): yield 0.0\n',
             })
             .graph(blender, { testSupport: 'tests/support/blender', suites: { 'custom-suite': 'products/apps/blender/darkroom/blender_manifest.toml' } });
@@ -222,6 +223,7 @@ describe('@rasm/nx-blender project inference', () => {
             'uv.lock': 'version = 1\n',
             'pyproject.toml': '[tool.uv.workspace]\nmembers = ["tools"]\n',
             'tools/blender_manifest.toml': MANIFEST('marker_tools', '1.2.3', 'platforms = ["linux-x64", "macos-arm64", "windows-x64"]\n'),
+            'tools/pyproject.toml': '[project]\nname = "marker_tools"\nversion = "1.2.3"\n',
         });
         const targetsOn = async (os: NodeJS.Platform) => {
             host.platform = os;
