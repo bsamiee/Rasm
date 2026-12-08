@@ -4,7 +4,6 @@ import { joinPathFragments, type Tree } from '@nx/devkit';
 import { versionActions } from '@rasm/nx/version-actions';
 import { Array, Cause, Effect, Option, Predicate, Record, Result, Schema, SemVer, SemVerRange, Struct, flow } from 'effect';
 import { Toml } from 'effect/encoding';
-import { FetchHttpClient } from 'effect/http';
 import { readReleases } from '#/registry';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -134,7 +133,6 @@ const RustVersionActions: versionActions['Class'] = versionActions({
                     Option.getOrNull,
                 ),
             ),
-            Effect.provide(FetchHttpClient.layer),
         ),
     readDependencies: ({ actions, tree, options, manifestPath }, projectGraph) =>
         readCrate(tree, manifestPath(MANIFEST), options).pipe(Effect.map(({ required }) => (projectGraph.dependencies[actions.projectGraphNode.name] ?? []).filter(({ target }) => required.some(({ root }) => root === projectGraph.nodes[target]?.data.root)))),

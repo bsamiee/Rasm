@@ -4,7 +4,6 @@ import { newest } from '@rasm/nx/newest';
 import { run } from '@rasm/process/run';
 import { Array, Console, Effect, FileSystem, Option, Predicate, Record, Schema, SemVer, Struct } from 'effect';
 import { Toml } from 'effect/encoding';
-import { FetchHttpClient } from 'effect/http';
 import { readReleases } from '#/registry';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -58,7 +57,7 @@ const upgradeRust = executor(
         const shared = Record.collect(Record.filter(workspace?.dependencies ?? {}, Schema.is(CatalogEntry)), (name, row) => (Predicate.isString(row) ? { name, req: row } : { name: row.package ?? name, req: row.version }));
         const required = Array.groupBy([...metadata.packages.flatMap(({ dependencies }) => dependencies.filter(({ source }) => source === 'registry+https://github.com/rust-lang/crates.io-index')), ...shared], Struct.get('name'));
         const names = Record.keys(Record.filter(required, (rows) => rows.every(({ req }) => !req.includes('-') && !req.startsWith('='))));
-        const releases = yield* Effect.forEach(names, (name) => readReleases(name, { cwd: shell.cwd }), { concurrency: 16 }).pipe(Effect.provide(FetchHttpClient.layer));
+        const releases = yield* Effect.forEach(names, (name) => readReleases(name, { cwd: shell.cwd }), { concurrency: 16 });
         const selected = Array.zip(names, releases).flatMap(([name, held]) => {
             const offered = held.filter(({ yanked }) => !yanked);
             return Array.findFirst(offered, ({ version }) => !SemVer.isPrerelease(version)).pipe(
