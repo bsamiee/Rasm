@@ -10,10 +10,6 @@ import { readySignal } from '#/ready-signal';
 
 const Builds = Schema.Array(Schema.Struct({ BUILD_OUTPUT_ROOT: Schema.String }));
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const serverEndpoint = (port: number, host: string | boolean | undefined) => ({ port, ...(Predicate.isString(host) && { host }) });
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const handle = Effect.fnUntraced(function* ({ entry, outDir, command }: { readonly entry: string; readonly outDir?: string; readonly command: 'build' | 'serve' }, edges: () => readonly (readonly [url: string, specifier: string])[]) {
@@ -42,30 +38,20 @@ const handle = Effect.fnUntraced(function* ({ entry, outDir, command }: { readon
     } satisfies InlineConfig;
     const mode = command === 'build' ? 'production' : undefined;
     const priorCwd = process.cwd;
-    const config = yield* Effect.acquireUseRelease(
-        Effect.sync(() => {
-            Object.assign(process, { cwd: () => dirname(entry) });
-        }),
-        () =>
-            Effect.tryPromise({
-                try: () =>
-                    vite.resolveConfig(inline, command, mode, mode, false, undefined, (plugins) => {
-                        plugins.splice(0, plugins.length, ...plugins.map(Struct.omit(['configResolved'])));
-                    }),
-                catch: (cause) => new Cause.UnknownError(cause, `vite.resolveConfig(${command}) failed`),
+    yield* Effect.sync(() => Object.assign(process, { cwd: () => dirname(entry) }));
+    const config = yield* Effect.tryPromise({
+        try: () =>
+            vite.resolveConfig(inline, command, mode, mode, false, undefined, (plugins) => {
+                plugins.splice(0, plugins.length, ...plugins.map(Struct.omit(['configResolved'])));
             }),
-        () =>
-            Effect.sync(() => {
-                Object.assign(process, { cwd: priorCwd });
-            }),
-    );
+        catch: (cause) => new Cause.UnknownError(cause, `vite.resolveConfig(${command}) failed`),
+    }).pipe(Effect.ensuring(Effect.sync(() => Object.assign(process, { cwd: priorCwd }))));
     const directory = config.envDir === false ? undefined : config.envDir;
     const built = config.builder === undefined ? Array.fromNullishOr(config.environments[Predicate.isTruthy(config.build.ssr) ? 'ssr' : 'client']) : Record.values(config.environments);
     const library = config.build.lib !== false;
     const page = join(config.root, 'index.html');
     const paged = existsSync(page);
-    const signal = readySignal();
-    const signals = config.plugins.some(({ name }) => name === signal.name);
+    const signals = config.plugins.some(({ name }) => name === readySignal().name);
     const reached = edges();
     const emitted = yield* Effect.forEach(Array.dedupe(reached.filter(([, specifier]) => specifier === '@cloudflare/build-output-utils').map(([url]) => url)), (url) => Effect.tryPromise({ try: (): Promise<unknown> => import(url), catch: (cause) => new Cause.UnknownError(cause, `Failed to import ${url}`) }), {
         concurrency: 'unbounded',
@@ -77,10 +63,7 @@ const handle = Effect.fnUntraced(function* ({ entry, outDir, command }: { readon
         buildable: library || paged || config.builder !== undefined || built.some(({ input, build }) => input !== undefined || Predicate.isString(build.ssr) || build.rolldownOptions.input !== undefined),
         signals,
         served: MutableRef.get(serves) || (command === 'build' && !library && (paged || signals)),
-        servers: {
-            serve: serverEndpoint(config.server.port, config.server.host),
-            preview: serverEndpoint(config.preview.port, config.preview.host),
-        },
+        servers: Record.map({ serve: config.server, preview: config.preview }, ({ port, host }) => ({ port, ...(Predicate.isString(host) && { host }) })),
         singleExecutable: reached.some(([, specifier]) => specifier === '@rasm/vite/single-executable'),
         written: Array.dedupe([...built.filter(({ build }) => build.write).map(({ build }) => resolve(config.root, build.outDir)), ...emitted.map(({ BUILD_OUTPUT_ROOT }) => resolve(dirname(page), BUILD_OUTPUT_ROOT))]),
         env: {

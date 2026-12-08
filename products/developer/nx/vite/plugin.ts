@@ -71,11 +71,9 @@ const plugin = createPlugin({
                       const sharedInputs: NonNullable<TargetConfiguration['inputs']> = [
                           sourceInput,
                           ...configInput.inputs,
-                          ...Option.fromUndefinedOr(resolved.env.directory).pipe(
-                              Option.flatMap(contained),
-                              Option.map((at) => ({ fileset: paths.fileset(at, '.env*'), includeIgnored: true })),
-                              Option.toArray,
-                          ),
+                          ...Option.fromUndefinedOr(resolved.env.directory)
+                              .pipe(Option.flatMap(contained), Option.toArray)
+                              .map((at) => ({ fileset: paths.fileset(at, '.env*'), includeIgnored: true })),
                           ...(resolved.env.prefixes.length > 0 ? [{ runtime: `${ENV_PREFIX_RUNTIME} ${resolved.env.prefixes.map(quoteShellArg).join(' ')}` }] : []),
                           { env: 'NODE_ENV' },
                       ];
@@ -124,7 +122,7 @@ const plugin = createPlugin({
                           projects: {
                               [root]: {
                                   ...(resolved.buildable && { projectType: resolved.library ? ('library' as const) : ('application' as const) }),
-                                  ...(targets.length > 0 && { targets }),
+                                  targets,
                                   ...(cache !== undefined && { clean: { cachePatterns: [Glob.escape(cache)], metadata: { description: `Under configuration cache, removes Vite cacheDir ${cache}` } } }),
                               },
                           },
