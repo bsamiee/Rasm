@@ -1,9 +1,9 @@
-import { Array, Data, Effect, Match, Number, Option, Predicate, Result, Schema, SchemaIssue, SchemaTransformation, String, Struct, Tuple } from 'effect';
+import { Array, Data, Effect, Equal, Match, Number, Option, Predicate, Result, Schema, SchemaIssue, SchemaTransformation, String, Struct, Tuple } from 'effect';
 import { area, evalDeCasteljau, getBoundingBox, splitByDeviationFromStraightLine } from 'flo-bezier3';
 import { grahamScan } from 'flo-graham-scan';
 import type { EqualizeOptions, NormalSegment, PathArray, PathSegment } from 'svg-path-commander';
 import { arcTools, equalize, normalizePath, parsePathString, pathToString, resamplePath, reversePath, shapeToPathArray, simplifyPath } from 'svg-path-commander/util';
-import { applyToPoint, applyToPoints } from 'transformation-matrix';
+import { applyToPoint } from 'transformation-matrix';
 import { Box } from '#/box';
 import { VectorError } from '#/errors';
 import { Point } from '#/point';
@@ -152,6 +152,20 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
             ? Result.succeed(Tuple.make(a, b))
             : Result.try({ try: () => equalize(toPathArray(a), toPathArray(b), options), catch: VectorError.of('Refused', `equalized point count ${options?.points ?? 'auto'}`) }).pipe(Result.map(([left, right]) => Tuple.make(fromPathArray(left), fromPathArray(right))));
 
+    static readonly interpolate = (a: Path, b: Path, factor: number): Result.Result<Path, VectorError> => {
+        const structure = (path: Path) => path.contours.map(({ segments, closed }) => ({ kinds: segments.map(Struct.get('_tag')), closed }));
+        const lerp = (from: Point, to: Point) => Point.lerp(from, to, factor);
+        return Equal.equals(structure(a), structure(b))
+            ? Schema.decodeResult(Path)({
+                  contours: Array.zipWith(a.contours, b.contours, (from, to) => ({
+                      start: lerp(from.start, to.start),
+                      segments: Array.zipWith(from.segments, to.segments, (left, right) => curveToSegment(Array.zipWith(segmentPoints(left), segmentPoints(right), lerp))),
+                      closed: from.closed,
+                  })),
+              }).pipe(Result.mapError(VectorError.of('Refused', `interpolation factor ${factor}`)))
+            : Result.fail(VectorError.of('Refused', 'interpolated paths of differing structure')());
+    };
+
     // --- [PROPERTIES]
 
     get isEmpty(): boolean {
@@ -174,8 +188,11 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
 
     // --- [TRANSFORMS]
 
+    map(f: (point: Point) => Point): Path {
+        return Path.make({ contours: this.contours.map(({ start, segments, closed }) => ({ start: f(start), segments: segments.map((segment) => curveToSegment(segmentPoints(segment).map((point) => f(point)))), closed })) });
+    }
     transform(matrix: Transform): Path {
-        return Path.make({ contours: this.contours.map(({ start, segments, closed }) => ({ start: applyToPoint(matrix, start), segments: segments.map((segment) => curveToSegment(applyToPoints(matrix, segmentPoints(segment)))), closed })) });
+        return this.map((point) => applyToPoint(matrix, point));
     }
     reversed(): Path {
         return fromPathArray(reversePath(toPathArray(this)));
@@ -203,6 +220,9 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
 
     // --- [SERIALIZATION]
 
+    toPolygons(): Point[][] {
+        return this.contours.map(({ start, segments }) => [start, ...segments.map(Struct.get('to'))]);
+    }
     toBeziers(): number[][][][] {
         return this.contours.map(contourCurves);
     }
