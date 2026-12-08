@@ -5,7 +5,7 @@ import type { CreateNodes, ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-typescript';
 import { it } from '@rasm/testing/nx';
 import { Workspace } from '@rasm/testing/workspace';
-import { type Record, Schema } from 'effect';
+import { Formatter, type Record } from 'effect';
 import { describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -233,7 +233,7 @@ describe('check hashes the files tsc reads', () => {
     it('uses ^manifest and ^version named inputs when nx.json declares them', async ({ workspace }) => {
         workspace.install(Workspace.typescript).write({
             ...LAYERED,
-            'nx.json': Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))({
+            'nx.json': Formatter.formatJson({
                 namedInputs: {
                     manifest: [{ json: '{projectRoot}/package.json', fields: ['name', 'type', 'exports', 'imports', 'main', 'module', 'types', 'typings', 'typesVersions'] }],
                     version: [{ json: '{projectRoot}/package.json', fields: ['version'] }],

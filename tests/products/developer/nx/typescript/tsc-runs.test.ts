@@ -5,16 +5,12 @@ import { buildTypescript } from '@rasm/nx-typescript/executors/build';
 import { checkTypescript } from '@rasm/nx-typescript/executors/check';
 import { it } from '@rasm/testing/nx';
 import { Workspace } from '@rasm/testing/workspace';
-import { Schema } from 'effect';
+import { Formatter } from 'effect';
 import { describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const LIB = { 'package.json': '{"name":"root","workspaces":["libs/*"]}', 'package-lock.json': '', 'libs/lib/package.json': '{"name":"lib"}', 'libs/lib/index.ts': 'export const value = 1;' };
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Json = Schema.fromJsonString(Schema.Unknown);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -149,7 +145,7 @@ describe('running the batched check executor', () => {
     ])('fails on a warning the oxlint configuration raises only where its options deny warnings ($options)', async ({ options, success }, { workspace }) => {
         workspace
             .install(Workspace.typescript, import.meta.resolve('oxlint/package.json'))
-            .write({ ...LIB, 'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"noEmit":true}}', 'libs/lib/index.ts': 'debugger;\nexport const value = 1;', '.oxlintrc.json': Schema.encodeSync(Json)({ rules: { 'no-debugger': 'warn' }, options }) });
+            .write({ ...LIB, 'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"noEmit":true}}', 'libs/lib/index.ts': 'debugger;\nexport const value = 1;', '.oxlintrc.json': Formatter.formatJson({ rules: { 'no-debugger': 'warn' }, options }) });
         const graph = await workspace.graph(plugin);
 
         await expect(workspace.execute(checkTypescript, { graph, project: 'lib', target: 'check' })).resolves.toMatchObject({ success });
@@ -159,7 +155,7 @@ describe('running the batched check executor', () => {
         workspace.install(Workspace.typescript, import.meta.resolve('oxlint/package.json')).write({
             'package.json': '{"name":"root","workspaces":["libs/*"]}',
             'package-lock.json': '',
-            '.config/oxlintrc.json': Schema.encodeSync(Json)({ rules: { 'no-debugger': 'error' }, options: { denyWarnings: true } }),
+            '.config/oxlintrc.json': Formatter.formatJson({ rules: { 'no-debugger': 'error' }, options: { denyWarnings: true } }),
             'libs/clean/package.json': '{"name":"clean"}',
             'libs/clean/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"noEmit":true}}',
             'libs/clean/index.ts': 'export const ok: number = 1;\n',

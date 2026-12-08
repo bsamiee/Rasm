@@ -7,7 +7,7 @@ import { parseJson } from '@nx/devkit';
 import plugin from '@rasm/nx-typescript';
 import { refused } from '@rasm/testing/errors';
 import { it } from '@rasm/testing/nx';
-import { Record, Schema } from 'effect';
+import { Formatter, Record } from 'effect';
 import { describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -25,10 +25,6 @@ const EDGE = {
     'apps/edge/worker.ts': "import { up } from '../../libs/up/index.ts';\nexport default { fetch: () => new Response(String(up)) };\n",
 };
 const CF = { 'npm:cf': { type: 'npm', name: 'npm:cf', data: { packageName: 'cf', version: '1.0.0' } } } as const;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Json = Schema.fromJsonString(Schema.Unknown);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -82,8 +78,8 @@ describe('Worker binding type generation', () => {
             'nx.json': '{"plugins":["@rasm/nx-typescript"]}',
             'package.json': EDGE['package.json'],
             'package-lock.json': '{"name":"root","lockfileVersion":3,"packages":{}}',
-            'apps/edge/package.json': Schema.encodeSync(Json)({ name: 'edge', nx: { targets: { check: target } } }),
-            'libs/up/package.json': Schema.encodeSync(Json)({ name: 'up', nx: { targets: { check: target } } }),
+            'apps/edge/package.json': Formatter.formatJson({ name: 'edge', nx: { targets: { check: target } } }),
+            'libs/up/package.json': Formatter.formatJson({ name: 'up', nx: { targets: { check: target } } }),
         });
 
         const nx = fileURLToPath(import.meta.resolve('nx/bin/nx'));
