@@ -143,10 +143,11 @@
                 ],
                 "outputs": [
                     "{projectRoot}/composition/operator-dictionary.ts",
-                    "{projectRoot}/text/italic-mappings.ts"
+                    "{projectRoot}/text/italic-mappings.ts",
+                    "{projectRoot}/font/mac-encodings.ts"
                 ],
                 "metadata": {
-                    "description": "Reads MathML Core's operator dictionary, its Default category, the inline stretch-axis operators and the math-auto italic mappings from the w3c/mathml-core tables at the pinned revision, and writes the OperatorDictionary module Formula reads and the ItalicMappings module TextTransform reads"
+                    "description": "Reads MathML Core's operator dictionary, its Default category, the inline stretch-axis operators and the math-auto italic mappings from the w3c/mathml-core tables at the pinned revision, and the Mac OS script mapping tables in unicode.org's Apple vendor folder, and writes the OperatorDictionary module Formula reads, the ItalicMappings module TextTransform reads and the MacEncodings module Names decodes Macintosh-platform names through"
                 }
             }
         }

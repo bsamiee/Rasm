@@ -1,6 +1,8 @@
 import { Array, Data, Effect, Number, Option, Order, Record, Schema, SchemaGetter, SchemaIssue, String, Struct } from 'effect';
 import { Blob, Face } from 'harfbuzzjs';
+import { tagToString } from 'harfbuzzjs/constants';
 import { TypographyError } from '#/errors';
+import { Names } from '#/font/names';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -89,9 +91,12 @@ const RECORDS = {
     linkedValue: { format: 'uint16', axisIndex: 'uint16', flags: 'uint16', valueNameID: 'uint16', value: 'fixed', linkedValue: 'fixed' },
     combinedValue: { format: 'uint16', axisCount: 'uint16', flags: 'uint16', valueNameID: 'uint16' },
     axisValueRecord: { axisIndex: 'uint16', value: 'fixed' },
+    name: { version: 'uint16', count: 'uint16', storageOffset: 'uint16' },
+    nameRecord: { platformID: 'uint16', encodingID: 'uint16', languageID: 'uint16', nameID: 'uint16', length: 'uint16', stringOffset: 'uint16' },
 } as const satisfies Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, keyof typeof TYPES>>;
 const USAGE = { editable: 0x00_08, preview: 0x00_04, restricted: 0x00_02 } as const;
-const [NO_SUBSETTING, BITMAP_ONLY, OLDER_SIBLING_FONT_ATTRIBUTE, ELIDABLE_AXIS_VALUE_NAME, NO_NAME] = [0x01_00, 0x02_00, 0x00_01, 0x00_02, 0xff_ff] as const;
+const [NO_SUBSETTING, BITMAP_ONLY, OLDER_SIBLING_FONT_ATTRIBUTE, ELIDABLE_AXIS_VALUE_NAME] = [0x01_00, 0x02_00, 0x00_01, 0x00_02] as const;
+const FONT_SPECIFIC_NAMES = { minimum: 256, maximum: 32_767 } as const;
 const INWARD = { left: 1, right: -1 } as const;
 const LANGUAGES = { design: 'dlng', supported: 'slng' } as const;
 const UTF8 = new TextDecoder();
@@ -108,6 +113,7 @@ class Stat extends Schema.Opaque<Stat>()(Schema.Struct({ values: Schema.Array(Ax
 class Languages extends Schema.Opaque<Languages>()(Schema.Struct(Struct.Record(Record.keys(LANGUAGES), Schema.Array(Schema.String)))) {}
 class NamedInstance extends Schema.Opaque<NamedInstance>()(Schema.Struct({ subfamilyNameId: Schema.Int, postscriptNameId: Schema.OptionFromOptionalKey(Schema.Int), coordinates: Schema.Array(Schema.Finite) })) {}
 class Bytes extends Schema.Opaque<Bytes>()(Schema.Struct({ data: Schema.Uint8Array })) {}
+class NameRecord extends Schema.Opaque<NameRecord>()(Schema.Struct({ ...Struct.Record(['platformId', 'encodingId', 'languageId', 'nameId'], Schema.Int), data: Schema.Uint8Array })) {}
 const decodeTable = <To extends Schema.Constraint, From extends Schema.Constraint & { readonly Type: Bytes }>(to: To, expected: string, parse: (view: DataView, input: NoInfer<From['Type']>) => To['Encoded']) =>
     Schema.decodeTo<To, From>(to, {
         decode: SchemaGetter.transformEffect((input) => Effect.try({ try: () => parse(new DataView(input.data.buffer, input.data.byteOffset, input.data.byteLength), input), catch: () => new SchemaIssue.InvalidValue({ expected }) })),
@@ -147,7 +153,7 @@ const FvarTable = Bytes.pipe(
             const coordinates = at + size(RECORDS.instanceRecord);
             const postscriptNameId = Option.liftPredicate(coordinates + axisCount * size(RECORDS.coordinate), () => named).pipe(
                 Option.map((postscript) => read(RECORDS.postScriptName, view, postscript).postScriptNameID),
-                Option.filter((id) => id !== NO_NAME),
+                Option.filter((id) => Names.ids.postscriptName.some((postscript) => postscript === id) || Number.between(id, FONT_SPECIFIC_NAMES)),
             );
             return {
                 subfamilyNameId: read(RECORDS.instanceRecord, view, at).subfamilyNameID,
@@ -186,7 +192,7 @@ const StatTable = Bytes.pipe(
                     Option.map((located) => located(view, value).map(([axis, location]) => [Array.getUnsafe(axes, axis), location] as const)),
                     Option.filter(Array.isArrayNonEmpty),
                     Option.map((located) => ({
-                        values: Record.fromEntries(located.map(([{ axisTag }, location]) => [tagName(axisTag), location] as const)),
+                        values: Record.fromEntries(located.map(([{ axisTag }, location]) => [tagToString(axisTag), location] as const)),
                         nameId: valueNameID,
                         ordering: Array.min(
                             Array.map(located, ([{ axisOrdering }]) => axisOrdering),
@@ -207,6 +213,16 @@ const StatTable = Bytes.pipe(
         };
     }),
 );
+const NameTable = Bytes.pipe(
+    decodeTable(Schema.Array(NameRecord), 'name records inside the table', (view, { data }) => {
+        const { count, storageOffset } = read(RECORDS.name, view, 0);
+        return positions(count, size(RECORDS.name), size(RECORDS.nameRecord)).flatMap((at) => {
+            const { platformID, encodingID, languageID, nameID, length, stringOffset } = read(RECORDS.nameRecord, view, at);
+            const start = storageOffset + stringOffset;
+            return start + length <= data.byteLength ? [{ platformId: platformID, encodingId: encodingID, languageId: languageID, nameId: nameID, data: data.subarray(start, start + length) }] : [];
+        });
+    }),
+);
 class Tables extends Data.Class<{
     readonly fsType: Option.Option<Embedding>;
     readonly typo: Os2['typo'];
@@ -223,6 +239,7 @@ class Tables extends Data.Class<{
     static readonly AxisValue = AxisValue;
     static readonly Languages = Languages;
     static readonly NamedInstance = NamedInstance;
+    static readonly NameRecord = NameRecord;
     static readonly members = (data: Uint8Array, subject: string) => {
         const blob = new Blob(data);
         return Effect.fromOption(
@@ -234,6 +251,7 @@ class Tables extends Data.Class<{
         );
     };
     static readonly instances = (handle: Face) => Effect.map(optional(FvarTable, table(handle, 'fvar')), Option.getOrElse(Array.empty));
+    static readonly names = (handle: Face) => Effect.map(optional(NameTable, table(handle, 'name')), Option.getOrElse(Array.empty));
     static readonly of = Effect.fnUntraced(function* (handle: Face, subject: string) {
         const required = <A>(tag: string, schema: Schema.Codec<A, Bytes>) =>
             Effect.flatMap(
@@ -290,7 +308,6 @@ const positions = (count: number, start: number, stride: number) =>
         .keys()
         .map((index) => start + index * stride)
         .toArray();
-const tagName = (tag: number) => UTF8.decode(Uint8Array.from([24, 16, 8, 0], (shift) => (tag >>> shift) & 0xff));
 const values = (view: DataView, { start, first, count, stride }: { readonly start: number; readonly first: number; readonly count: number; readonly stride: number }) => positions(count, start, stride).map((position, index) => [first + index, TYPES.uint16.read(view, position)] as const);
 const units = <K extends string>(view: DataView, at: number, unit: Record.ReadonlyRecord<K, keyof typeof TYPES>) => {
     const { unitSize, nUnits } = read(RECORDS.binarySearch, view, at);

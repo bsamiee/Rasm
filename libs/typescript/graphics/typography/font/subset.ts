@@ -1,4 +1,5 @@
 import { Array, Context, Effect, Function, Layer, Option, Record, Schema, String, Struct } from 'effect';
+import { Buffer, shape } from 'harfbuzzjs';
 import source subsetModule from 'harfbuzzjs/dist/harfbuzz-subset.wasm';
 import { SubsetFlag, type SubsetSet, SubsetSets, Subsetter } from 'harfbuzzjs/subset';
 import { GeneralCategory, GeneralCategoryGroup, Script, ScriptWithExtensions } from 'icu';
@@ -10,6 +11,7 @@ import { Tag } from '#/font/tag';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const GLYPH_IDS = { renumber: SubsetFlag.DEFAULT, retain: SubsetFlag.RETAIN_GIDS } as const;
+const SHAPED = ['morx', 'mort', 'kerx', 'kern'] as const;
 const CONTAINERS = {
     sfnt: (sfnt: Uint8Array) => Effect.succeed(sfnt),
     woff2: (sfnt: Uint8Array, subject: string) => Effect.try({ try: () => woff2Encode(sfnt), catch: TypographyError.unsupported(`WOFF2 encoding of ${subject}`) }),
@@ -46,21 +48,28 @@ class Subset extends Context.Service<Subset, Subsetter>()('@rasm/typography/font
     static readonly file = Effect.fn('Subset.file')(function* (face: Face, plan: Plan) {
         const hb = yield* Subset;
         const subject = face.name();
+        const tables = new Set(face.font.face.tableTags());
         const sfnt = yield* Effect.scoped(
             Effect.gen(function* () {
                 const source = yield* owned(Effect.sync(() => hb.createFace(face.sfnt.data, face.sfnt.index)));
                 const input = yield* owned(Effect.fromOption(Option.fromUndefinedOr(hb.createInput()), TypographyError.unsupported(subject)));
-                const [unicodes, features] = [input.set(SubsetSets.UNICODE), input.set(SubsetSets.LAYOUT_FEATURE_TAG)];
+                const [unicodes, glyphs, features] = [input.set(SubsetSets.UNICODE), input.set(SubsetSets.GLYPH_INDEX), input.set(SubsetSets.LAYOUT_FEATURE_TAG)];
                 Unicodes.match(plan.unicodes, {
                     All: () => unicodes.invert(),
-                    Text: ({ text }) =>
+                    Text: ({ text }) => {
+                        const buffer = new Buffer();
+                        buffer.addText(text);
+                        buffer.guessSegmentProperties();
+                        shape(face.font, buffer);
                         add(
                             unicodes,
                             Iterator.from(text).map((character) => character.codePointAt(0) ?? 0),
-                        ),
+                        );
+                        add(glyphs, buffer.getGlyphInfos().map(Struct.get('codepoint')));
+                    },
                     Set: ({ codePoints }) => add(unicodes, codePoints),
                 });
-                add(input.set(SubsetSets.GLYPH_INDEX), plan.glyphs);
+                add(glyphs, plan.glyphs);
                 Features.match(plan.features, {
                     Default: ({ added }) => add(features, added),
                     Retain: () => {
@@ -72,7 +81,9 @@ class Subset extends Context.Service<Subset, Subsetter>()('@rasm/typography/font
                         add(features, tags);
                     },
                 });
-                input.setFlags(GLYPH_IDS[plan.glyphIds]);
+                const kept = SHAPED.filter((tag) => tables.has(tag));
+                add(input.set(SubsetSets.DROP_TABLE_TAG), kept, 'delete');
+                input.setFlags(GLYPH_IDS[plan.glyphIds] | (Array.isArrayNonEmpty(kept) ? SubsetFlag.RETAIN_GIDS | SubsetFlag.PASSTHROUGH_UNRECOGNIZED : SubsetFlag.DEFAULT));
                 yield* Effect.forEach(
                     Record.toEntries(plan.axes),
                     ([tag, axis]) =>
@@ -131,9 +142,9 @@ class Subset extends Context.Service<Subset, Subsetter>()('@rasm/typography/font
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const owned = <A extends { readonly destroy: () => void }>(acquire: Effect.Effect<A, TypographyError>) => Effect.acquireRelease(acquire, (held) => Effect.sync(held.destroy));
-const add = (set: SubsetSet, values: Iterable<number | string>) => {
+const add = (set: SubsetSet, values: Iterable<number | string>, change: 'add' | 'delete' = 'add') => {
     Iterator.from(values).forEach((value) => {
-        set.add(value);
+        set[change](value);
     });
 };
 

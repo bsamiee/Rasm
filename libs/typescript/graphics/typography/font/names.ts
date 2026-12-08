@@ -1,6 +1,7 @@
-import { Array, BigDecimal, Data, Effect, Option, Order, Predicate, pipe, Record, Schema, SchemaGetter, String } from 'effect';
+import { Array, BigDecimal, Data, Effect, Option, Order, Predicate, pipe, Record, Schema, SchemaGetter, String, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
 import type { Face } from 'harfbuzzjs';
+import { MacEncodings } from '#/font/mac-encodings';
 import type { Tables } from '#/font/tables';
 import { Tag } from '#/font/tag';
 
@@ -10,6 +11,28 @@ const [LEADING_ZERO, NON_ALPHANUMERIC, UTF8_ENCODER] = [/^(?<sign>-?)0\./u, /[^A
 const FIXED = 2 ** 16;
 const POSTSCRIPT_LIMIT = 127;
 const ENGLISH = 'en';
+const UNDETERMINED = 'und';
+const [UNICODE, MACINTOSH, WINDOWS] = [0, 1, 3] as const;
+const WINDOWS_UNICODE = new Set([0, 1, 10]);
+const MAC_SCRIPTS = new Map<number, keyof typeof MacEncodings>([
+    [0, 'ROMAN'],
+    [1, 'JAPANESE'],
+    [2, 'CHINTRAD'],
+    [3, 'KOREAN'],
+    [6, 'GREEK'],
+    [7, 'CYRILLIC'],
+    [25, 'CHINSIMP'],
+    [29, 'CENTEURO'],
+    [35, 'TURKISH'],
+    [37, 'ICELAND'],
+]);
+const ROMAN_LANGUAGES = new Map<number, keyof typeof MacEncodings>([[15, 'ICELAND'], [17, 'TURKISH'], [18, 'CROATIAN'], [37, 'ROMANIAN'], ...[24, 25, 26, 27, 28, 36, 38, 39, 40].map((language) => [language, 'CENTEURO'] as const)]);
+const PAIRS = new Map<keyof typeof MacEncodings, TextDecoder>([
+    ['JAPANESE', new TextDecoder('shift_jis')],
+    ['CHINTRAD', new TextDecoder('big5')],
+    ['KOREAN', new TextDecoder('euc-kr')],
+    ['CHINSIMP', new TextDecoder('gbk')],
+]);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -39,13 +62,26 @@ class Names extends Data.Class<{ readonly strings: ReadonlyMap<number, ReadonlyM
             encode: SchemaGetter.transform(({ prefix, variations }) => [prefix, '_', Record.collect(variations, (tag, value) => [value, tag] as const)] as const),
         }),
     );
-    static readonly of = (handle: Face) =>
+    static readonly of = (handle: Face, records: readonly (typeof Tables.NameRecord.Type)[]) =>
         new Names({
             strings: new Map(
-                Map.groupBy(handle.listNames(), ({ nameId }) => nameId)
+                Map.groupBy(
+                    Array.sortWith(
+                        records.flatMap((record) =>
+                            Option.fromUndefinedOr(PLATFORMS.get(record.platformId)).pipe(
+                                Option.flatMap((decoder) => decoder(record)),
+                                Option.map((decode) => ({ id: record.nameId, mac: record.platformId === MACINTOSH, language: handle.getNameRecordLanguage(record.platformId, record.languageId) ?? UNDETERMINED, text: decode(record.data) })),
+                                Option.filter(({ text }) => String.isNonEmpty(text)),
+                                Option.toArray,
+                            ),
+                        ),
+                        ({ language, mac }) => [language === UNDETERMINED, mac] as const,
+                        Order.Tuple([Order.Boolean, Order.Boolean]),
+                    ),
+                    Struct.get('id'),
+                )
                     .entries()
-                    .map(([id, entries]) => [id, new Map(entries.map(({ language }) => [language, handle.getName(id, language)] as const).filter(([, text]) => String.isNonEmpty(text)))] as const)
-                    .filter(([, languages]) => languages.size > 0),
+                    .map(([id, held]) => [id, new Map(Array.dedupeWith(held, (left, right) => left.language === right.language).map(({ language, text }) => [language, text] as const))] as const),
             ),
         });
     static readonly #subtags = Option.liftThrowable((language: string) => {
@@ -109,6 +145,25 @@ class Names extends Data.Class<{ readonly strings: ReadonlyMap<number, ReadonlyM
         );
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const utf16 = (data: Uint8Array) => new TextDecoder('utf-16be').decode(data);
+const MAC = Record.map(MacEncodings, ({ characters, leads }, script) => {
+    const pairs = Option.fromUndefinedOr(PAIRS.get(script));
+    return (data: Uint8Array) =>
+        Array.mapAccum(data, Option.none<number>(), (lead, byte) =>
+            Option.match(Option.all({ pairs, lead }), {
+                onSome: ({ pairs: decoder, lead: first }) => [Option.none(), decoder.decode(Uint8Array.of(first, byte))] as const,
+                onNone: () => (leads.has(byte) ? ([Option.some(byte), ''] as const) : ([Option.none(), characters.charAt(byte)] as const)),
+            }),
+        )[1].join('');
+});
+const PLATFORMS = new Map<number, (record: typeof Tables.NameRecord.Type) => Option.Option<(data: Uint8Array) => string>>([
+    [UNICODE, () => Option.some(utf16)],
+    [MACINTOSH, ({ encodingId, languageId }) => Option.map(Option.fromUndefinedOr(MAC_SCRIPTS.get(encodingId)), (script) => MAC[script === 'ROMAN' ? (ROMAN_LANGUAGES.get(languageId) ?? script) : script])],
+    [WINDOWS, ({ encodingId }) => Option.liftPredicate(utf16, () => WINDOWS_UNICODE.has(encodingId))],
+]);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -95,7 +95,7 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
         });
         const members = yield* Effect.forEach(yield* Tables.members(sfnt, subject), (handle, index) =>
             Effect.gen(function* () {
-                const names = Names.of(handle);
+                const names = Names.of(handle, yield* Tables.names(handle));
                 const axisInfos = Array.sortWith(Record.values(handle.getAxisInfos()), Struct.get('axisIndex'), Order.Number);
                 const postscriptName = names.find('postscriptName');
                 return {

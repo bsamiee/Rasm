@@ -1,5 +1,5 @@
 import { Array, Equivalence, Match, Number, Option, Order, Record, Result, Struct } from 'effect';
-import { StyleTag } from 'harfbuzzjs/constants';
+import { StyleTag, tagFromString, tagToString } from 'harfbuzzjs/constants';
 import type { Face } from '#/font/face';
 import { CharacterStyle } from '#/style/character';
 
@@ -9,7 +9,7 @@ type Coordinates = Record.ReadonlyRecord<string, number>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const registered = Record.map({ weight: StyleTag.WEIGHT, width: StyleTag.WIDTH, italic: StyleTag.ITALIC, slant: StyleTag.SLANT_ANGLE, size: StyleTag.OPTICAL_SIZE }, (tag) => String.fromCharCode(tag >>> 24, (tag >>> 16) & 0xff, (tag >>> 8) & 0xff, tag & 0xff));
+const registered = Record.map({ weight: StyleTag.WEIGHT, width: StyleTag.WIDTH, italic: StyleTag.ITALIC, slant: StyleTag.SLANT_ANGLE, size: StyleTag.OPTICAL_SIZE }, tagToString);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -26,7 +26,7 @@ const resolve = (face: Face, style: CharacterStyle): Coordinates => {
     );
 };
 const name = (face: Face, coordinates: Coordinates): Option.Option<string> => {
-    const at = (axis: string) => Option.getOrElse(Record.get(coordinates, axis), () => face.font.style(Iterator.from(axis).reduce((code, character) => code * 0x1_00 + character.charCodeAt(0), 0)));
+    const at = (axis: string) => Option.getOrElse(Record.get(coordinates, axis), () => face.font.style(tagFromString(axis)));
     const stated = face.stat.values.filter((named) => !named.olderSibling).map((named) => ({ named, spans: Record.map(named.values, (location) => Match.valueTags(location, { Point: ({ value }) => ({ min: value, nominal: value, max: value }), Range: (range) => range })) }));
     const [combined, single] = Array.partition(
         stated.filter(({ spans }) => Record.every(spans, ({ min, max }, axis) => Number.between(at(axis), { minimum: min, maximum: max }) || same(min, at(axis)) || same(max, at(axis)))),
