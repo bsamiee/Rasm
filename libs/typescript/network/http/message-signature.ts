@@ -55,6 +55,8 @@ class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: 
 
     readonly #covered = Array.dedupeWith([...this.components, ...(this.contentDigest === false || this.components.map(componentIdentity).includes(componentIdentity(component('content-digest', { key: this.contentDigest }))) ? [] : ['content-digest'])], Equivalence.mapInput(Equivalence.String, componentIdentity));
 
+    readonly #labels = this.label === undefined ? undefined : new RegExp(`^${RegExp.escape(this.label)}(?:_[1-9]\\d*)?$`, 'u');
+
     // --- [KEYS]
 
     loadKey(input: KeyInput<Signature.PrivateKey | Mac.Key>): Effect.Effect<Data.TaggedEnum.Value<Key, 'Signing'>, CryptoError.CryptoError, Mac.Mac | Signature.Signature | Digest.Digest>;
@@ -176,7 +178,7 @@ class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: 
                 Effect.map((dictionary) =>
                     dictionary
                         .entries()
-                        .filter(([label]) => this.label === undefined || new RegExp(`^${RegExp.escape(this.label)}(?:_[1-9]\\d*)?$`, 'u').test(label))
+                        .filter(([label]) => this.#labels?.test(label) ?? true)
                         .toArray(),
                 ),
                 Effect.filterOrFail(Array.isArrayNonEmpty, () => unsigned('signature')),

@@ -150,7 +150,14 @@ class ResponsePolicy extends Schema.Class<ResponsePolicy, { readonly brand: uniq
 
     #headersFor(request: Option.Option<HttpServerRequest.HttpServerRequest>, nonces: Nonces): Record.ReadonlyRecord<string, string> {
         return {
-            ...this.#headers[Option.exists(request, (held) => held.protocol === 'https' || (held.protocol === undefined && Option.exists(HttpServerRequest.toURL(held), ({ protocol }) => protocol === 'https:'))) ? 'https' : 'http'],
+            ...this.#headers[
+                request.pipe(
+                    Option.flatMap(HttpServerRequest.toURL),
+                    Option.exists(({ protocol }) => protocol === 'https:'),
+                )
+                    ? 'https'
+                    : 'http'
+            ],
             ...Record.getSomes(
                 Record.mapKeys(
                     Record.map(contentSecurityHeaders, (_, field) => Option.map(Option.fromUndefinedOr(this[field]), (directives) => ResponsePolicy.#serialize(directives, nonces))),
