@@ -43,7 +43,6 @@ const Fonts = Schema.Union([
     Schema.TaggedStruct('Database', { database: Schema.instanceOf(fontdb.Database) }),
 ]).pipe(Schema.toTaggedUnion('_tag'));
 const isTheme = Schema.is(Theme);
-const decodeAlignment = Schema.decodeUnknownOption(Transform.PreserveAspectRatio);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -68,12 +67,11 @@ const make = Effect.fnUntraced(function* (config: { readonly fonts?: Fonts } = {
         const measured = yield* Effect.forEach(themes, (theme) => extentsOf(master, { theme, fonts, dpi }));
         const { canvas } = Array.headNonEmpty(measured);
         const viewport = Frame.viewport(frame, canvas, Box.unionAll(Array.getSomes(measured.map(Struct.get('ink')))));
-        const root = yield* Master.parseSvgRoot(master.source, Master.subject(master));
         const document = yield* Stream.fromIterable(
             Xml.toEvents({
                 name: 'svg',
                 attributes: {
-                    ...Option.fromUndefinedOr(root.namespace).pipe(
+                    ...Option.fromUndefinedOr(master.root.namespace).pipe(
                         Option.map((xmlns) => ({ xmlns })),
                         Option.getOrUndefined,
                     ),
@@ -90,7 +88,7 @@ const make = Effect.fnUntraced(function* (config: { readonly fonts?: Fonts } = {
                         Option.map((sheet) => ({ name: 'style', attributes: {}, children: [sheet] })),
                         Option.toArray,
                     ),
-                    { ...root, attributes: { ...root.attributes, ...attributesOf(Box.make({ x: 0, y: 0, ...canvas })), overflow: 'visible' } },
+                    { ...master.root, attributes: { ...master.root.attributes, ...attributesOf(Box.make({ x: 0, y: 0, ...canvas })), overflow: 'visible' } },
                 ],
             }),
         ).pipe(Stream.pipeThroughChannel(Xml.encodeString()), Stream.mkString, Effect.orDie);
@@ -147,10 +145,8 @@ const make = Effect.fnUntraced(function* (config: { readonly fonts?: Fonts } = {
         }),
         audit: Effect.fn('Renderer.audit')(function* <F>(icon: Icon, grid: Checks<F>) {
             const master = icon.select(grid.canvas.width);
-            const subject = Master.subject(master);
-            const [tree, root] = yield* Effect.all([parseTree(master.source, optionsOf(master, { theme: undefined, fonts: fallback, dpi: undefined }, path), subject), Master.parseSvgRoot(master.source, subject)]);
-            const alignment = Xml.attribute(root, '', 'preserveAspectRatio').pipe(Option.flatMap(decodeAlignment), Option.getOrUndefined);
-            const toDesign = yield* Transform.viewport(master.viewBox, sizeOf(tree), alignment).pipe(
+            const tree = yield* parseTree(master.source, optionsOf(master, { theme: undefined, fonts: fallback, dpi: undefined }, path), Master.subject(master));
+            const toDesign = yield* Transform.viewport(master.viewBox, sizeOf(tree), Option.getOrUndefined(master.preserveAspectRatio)).pipe(
                 Option.flatMap((viewport) => viewport.inverse()),
                 Effect.fromOption,
                 Effect.orDie,

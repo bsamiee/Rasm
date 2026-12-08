@@ -49,12 +49,16 @@ describe('Master & Icon', () => {
                 assert.strictEqual(master.toCssUrl(), `url("${dataUri}")`);
                 assert.strictEqual(master.toCssMask(), `mask: url("${dataUri}") center / contain no-repeat`);
 
-                const scriptedDetails = dirty.findings.filter((finding) => finding._tag === 'Scripted').map(({ detail }) => detail);
-                assert.deepStrictEqual(scriptedDetails, ['script', 'href:javascript', 'onclick']);
-                assert.deepStrictEqual(
-                    dirty.findings.map(({ _tag }) => _tag),
-                    ['MissingViewBox', 'NonSquare', 'Scripted', 'Scripted', 'Scripted', 'FixedColor', 'FixedColor', 'ExternalImage'],
-                );
+                assert.deepStrictEqual(dirty.findings, [
+                    Master.Finding.cases.MissingViewBox.make({}),
+                    Master.Finding.cases.NonSquare.make({ width: 32, height: 16 }),
+                    Master.Finding.cases.ScriptElement.make({}),
+                    Master.Finding.cases.ExecutableUrl.make({ scheme: 'javascript' }),
+                    Master.Finding.cases.EventHandler.make({ attribute: 'onclick' }),
+                    Master.Finding.cases.FixedColor.make({ attribute: 'fill', value: '#ff0000' }),
+                    Master.Finding.cases.FixedColor.make({ attribute: 'stroke', value: '#00ff00' }),
+                    Master.Finding.cases.ExternalImage.make({ href: 'https://example.com/a.png' }),
+                ]);
 
                 const normalized = yield* dirty.normalize();
                 assert.strictEqual(normalized.usesCurrentColor, true);

@@ -71,11 +71,13 @@
         "css-tree": "catalog:",
         "fast-png": "catalog:",
         "resvg-napi": "catalog:",
-        "svgo": "catalog:"
+        "svgo": "catalog:",
+        "whatwg-mimetype": "catalog:"
     },
     "devDependencies": {
         "@types/css-tree": "catalog:",
         "@types/node": "catalog:",
+        "@types/whatwg-mimetype": "catalog:",
         "effect": "catalog:"
     },
     "peerDependencies": {

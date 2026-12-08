@@ -58,7 +58,7 @@ describe('Theme & Frame', () => {
     );
 });
 
-layer(Layer.merge(Renderer.layer.pipe(Layer.provide(Path.layer)), Digest.layerWebCrypto), { excludeTestServices: true })('Renderer', (live) => {
+layer(Layer.merge(Renderer.layer.pipe(Layer.provideMerge(Path.layer)), Digest.layerWebCrypto), { excludeTestServices: true })('Renderer', (live) => {
     live.effect(
         'measures, rasterizes straight RGBA/ARGB in-process via resvg-napi, scales DPI, and projects preserveAspectRatio',
         Effect.fnUntraced(function* () {

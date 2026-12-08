@@ -14,7 +14,7 @@ import { decode } from 'fast-png';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(Layer.merge(Renderer.layer.pipe(Layer.provide(Path.layer)), Digest.layerWebCrypto), { excludeTestServices: true })('Containers', (live) => {
+layer(Layer.merge(Renderer.layer.pipe(Layer.provideMerge(Path.layer)), Digest.layerWebCrypto), { excludeTestServices: true })('Containers', (live) => {
     live.effect(
         'round-trips PNG and 24/32-bit BMP-in-ICO, emits ICNS TOC, and rejects corrupt containers',
         Effect.fnUntraced(function* () {
@@ -85,48 +85,51 @@ layer(Layer.merge(Renderer.layer.pipe(Layer.provide(Path.layer)), Digest.layerWe
 describe(SpriteSheet, () => {
     it.effect(
         'hoists defs, scopes styles and keyframes, rewrites IDs without cross-symbol collisions, normalizes svg: prefix, and rejects invalid inputs',
-        Effect.fnUntraced(function* () {
-            const [a, ab, dotted, prefixed] = yield* Effect.all([
-                Master.parse(
-                    [
-                        '<svg xmlns="http://www.w3.org/2000/svg" id="rootA" viewBox="0 0 24 24" overflow="visible" style="stroke-linecap:round" fill="none" stroke="currentColor" stroke-width="2">',
-                        '<style>svg { color: red; } :root { opacity: 0.9; } #rootA .accent { fill: url(#b-c); } @keyframes pulse { from { opacity: 0; } to { opacity: 1; } } .accent { animation: pulse 1s; }</style>',
-                        '<defs><linearGradient id="b-c"><stop offset="0" stop-color="red"/></linearGradient><marker id="m"><path d="M0 0L4 4"/></marker></defs>',
-                        '<title id="b">Icon A</title>',
-                        '<path class="accent" aria-labelledby="b" marker-end="url(#m)" fill="url( #b-c )" d="M0 0h24v24H0z"/>',
-                        '</svg>',
-                    ].join(''),
-                ),
-                Master.parse('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><defs><linearGradient id="c"><stop offset="0" stop-color="blue"/></linearGradient></defs><rect fill="url(#c)" width="24" height="24"/></svg>'),
-                Master.parse('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><style>#dot { fill: green; }</style><circle id="dot" cx="8" cy="8" r="4"/></svg>'),
-                Master.parse('<svg:svg xmlns:svg="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><svg:path d="M0 0h20v20H0z"/></svg:svg>'),
-            ]);
-            const sprite = yield* SpriteSheet.build({ a, 'a-b': ab, 'v1.2': dotted, ns: prefixed }, { prefix: 'ic-', optimize: true });
-            assert.deepStrictEqual(sprite.symbols['a'], SpriteSymbol.make({ id: 'ic-a', viewBox: Box.make({ x: 0, y: 0, width: 24, height: 24 }) }));
-            assert.deepStrictEqual([sprite.symbols['v1.2']?.href, sprite.symbols['v1.2']?.viewBox.toViewBox()], ['#ic-v1.2', '0 0 16 16']);
-            assert.strictEqual(sprite.svg.includes('<svg:') || sprite.svg.includes('display:none'), false);
-            assert.strictEqual(sprite.svg.includes('aria-hidden="true"'), true);
-            const root = yield* Master.parseSvgRoot(sprite.svg, 'sprite');
-            const nodes = Master.descendants(root);
-            const [defsEl, extraDefs] = nodes.filter((el) => el.localName === 'defs');
-            assert.strictEqual(defsEl !== undefined && extraDefs === undefined && root.children.includes(defsEl), true);
-            const symbols = nodes.filter((el) => el.localName === 'symbol');
-            assert.strictEqual(symbols.length, 4);
-            const allIds = nodes.map((el) => el.attributes['id']).filter((id): id is string => id !== undefined && id.length > 0);
-            assert.strictEqual(new Set(allIds).size, allIds.length);
-            const symA = symbols.find((el) => el.attributes['id'] === 'ic-a');
-            const pathA = symA === undefined ? undefined : Master.descendants(symA).find((el) => el.localName === 'path');
-            assert.deepStrictEqual([symA?.attributes['overflow'], symA?.attributes['stroke']], ['visible', 'currentColor']);
-            assert.deepStrictEqual([pathA?.attributes['fill'], pathA?.attributes['marker-end'], pathA?.attributes['aria-labelledby']], ['url(#_s0_b-c)', 'url(#_s0_m)', '_s0_b']);
-            assert.strictEqual(allIds.includes('_s0_b-c') && allIds.includes('_s0_m') && allIds.includes('_s0_b'), true);
-            const styles = nodes
-                .filter((el) => el.localName === 'style')
-                .map((element) => element.children.filter(Predicate.isString).join(''))
-                .join('\n');
-            assert.strictEqual(styles.includes('#ic-a{') && styles.includes(String.raw`#ic-v1\.2`) && styles.includes('@keyframes _s0_pulse') && styles.includes('animation:_s0_pulse 1s') && !styles.includes('svg{'), true);
+        Effect.fnUntraced(
+            function* () {
+                const [a, ab, dotted, prefixed] = yield* Effect.all([
+                    Master.parse(
+                        [
+                            '<svg xmlns="http://www.w3.org/2000/svg" id="rootA" viewBox="0 0 24 24" overflow="visible" style="stroke-linecap:round" fill="none" stroke="currentColor" stroke-width="2">',
+                            '<style>svg { color: red; } :root { opacity: 0.9; } #rootA .accent { fill: url(#b-c); } @keyframes pulse { from { opacity: 0; } to { opacity: 1; } } .accent { animation: pulse 1s; }</style>',
+                            '<defs><linearGradient id="b-c"><stop offset="0" stop-color="red"/></linearGradient><marker id="m"><path d="M0 0L4 4"/></marker></defs>',
+                            '<title id="b">Icon A</title>',
+                            '<path class="accent" aria-labelledby="b" marker-end="url(#m)" fill="url( #b-c )" d="M0 0h24v24H0z"/>',
+                            '</svg>',
+                        ].join(''),
+                    ),
+                    Master.parse('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><defs><linearGradient id="c"><stop offset="0" stop-color="blue"/></linearGradient></defs><rect fill="url(#c)" width="24" height="24"/></svg>'),
+                    Master.parse('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><style>#dot { fill: green; }</style><circle id="dot" cx="8" cy="8" r="4"/></svg>'),
+                    Master.parse('<svg:svg xmlns:svg="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><svg:path d="M0 0h20v20H0z"/></svg:svg>'),
+                ]);
+                const sprite = yield* SpriteSheet.build({ a, 'a-b': ab, 'v1.2': dotted, ns: prefixed }, { prefix: 'ic-', optimize: true });
+                assert.deepStrictEqual(sprite.symbols['a'], SpriteSymbol.make({ id: 'ic-a', viewBox: Box.make({ x: 0, y: 0, width: 24, height: 24 }) }));
+                assert.deepStrictEqual([sprite.symbols['v1.2']?.href, sprite.symbols['v1.2']?.viewBox.toViewBox()], ['#ic-v1.2', '0 0 16 16']);
+                assert.strictEqual(sprite.svg.includes('<svg:') || sprite.svg.includes('display:none'), false);
+                assert.strictEqual(sprite.svg.includes('aria-hidden="true"'), true);
+                const root = yield* Master.parseSvgRoot(sprite.svg, 'sprite');
+                const nodes = Master.descendants(root);
+                const [defsEl, extraDefs] = nodes.filter((el) => el.localName === 'defs');
+                assert.strictEqual(defsEl !== undefined && extraDefs === undefined && root.children.includes(defsEl), true);
+                const symbols = nodes.filter((el) => el.localName === 'symbol');
+                assert.strictEqual(symbols.length, 4);
+                const allIds = nodes.map((el) => el.attributes['id']).filter((id): id is string => id !== undefined && id.length > 0);
+                assert.strictEqual(new Set(allIds).size, allIds.length);
+                const symA = symbols.find((el) => el.attributes['id'] === 'ic-a');
+                const pathA = symA === undefined ? undefined : Master.descendants(symA).find((el) => el.localName === 'path');
+                assert.deepStrictEqual([symA?.attributes['overflow'], symA?.attributes['stroke']], ['visible', 'currentColor']);
+                assert.deepStrictEqual([pathA?.attributes['fill'], pathA?.attributes['marker-end'], pathA?.attributes['aria-labelledby']], ['url(#_s0_b-c)', 'url(#_s0_m)', '_s0_b']);
+                assert.strictEqual(allIds.includes('_s0_b-c') && allIds.includes('_s0_m') && allIds.includes('_s0_b'), true);
+                const styles = nodes
+                    .filter((el) => el.localName === 'style')
+                    .map((element) => element.children.filter(Predicate.isString).join(''))
+                    .join('\n');
+                assert.strictEqual(styles.includes('#ic-a{') && styles.includes(String.raw`#ic-v1\.2`) && styles.includes('@keyframes _s0_pulse') && styles.includes('animation:_s0_pulse 1s') && !styles.includes('svg{'), true);
 
-            const [empty, badPrefix] = yield* Effect.all([Effect.flip(SpriteSheet.build({})), Effect.flip(SpriteSheet.build({ star: a }, { prefix: '1bad' }))]);
-            assert.deepStrictEqual([empty.reason._tag, badPrefix.reason._tag], ['Missing', 'Attribute']);
-        }, Effect.provide(Digest.layerWebCrypto)),
+                const [empty, badPrefix] = yield* Effect.all([Effect.flip(SpriteSheet.build({})), Effect.flip(SpriteSheet.build({ star: a }, { prefix: '1bad' }))]);
+                assert.deepStrictEqual([empty.reason._tag, badPrefix.reason._tag], ['Missing', 'Attribute']);
+            },
+            Effect.provide(Layer.merge(Digest.layerWebCrypto, Path.layer)),
+        ),
     );
 });
