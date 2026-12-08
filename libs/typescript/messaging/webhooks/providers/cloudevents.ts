@@ -1,4 +1,4 @@
-import { EventFormat } from '@rasm/cloudevents/format';
+import { EventFormat } from '@rasm/cloudevents/format/event';
 import { Struct } from 'effect';
 import { Endpoint } from '#/endpoint';
 import { Scheme } from '#/signing/scheme';

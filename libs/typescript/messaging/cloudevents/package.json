@@ -22,11 +22,11 @@
         "./event": "./event.ts",
         "./extension": "./extension.ts",
         "./catalog": "./catalog.ts",
-        "./format": "./format/event.ts",
-        "./avro": "./format/avro.ts",
-        "./binding": "./binding/protocol.ts",
-        "./http": "./binding/http.ts",
-        "./websocket": "./binding/websocket.ts",
+        "./format/event": "./format/event.ts",
+        "./format/avro": "./format/avro.ts",
+        "./binding/protocol": "./binding/protocol.ts",
+        "./binding/http": "./binding/http.ts",
+        "./binding/websocket": "./binding/websocket.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -38,11 +38,11 @@
             "./event": "./dist/event.js",
             "./extension": "./dist/extension.js",
             "./catalog": "./dist/catalog.js",
-            "./format": "./dist/format/event.js",
-            "./avro": "./dist/format/avro.js",
-            "./binding": "./dist/binding/protocol.js",
-            "./http": "./dist/binding/http.js",
-            "./websocket": "./dist/binding/websocket.js",
+            "./format/event": "./dist/format/event.js",
+            "./format/avro": "./dist/format/avro.js",
+            "./binding/protocol": "./dist/binding/protocol.js",
+            "./binding/http": "./dist/binding/http.js",
+            "./binding/websocket": "./dist/binding/websocket.js",
             "./package.json": "./package.json"
         },
         "access": "public"
