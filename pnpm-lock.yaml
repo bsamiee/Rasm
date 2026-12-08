@@ -780,7 +780,7 @@ patchedDependencies:
   '@types/node@26.6.11': 8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d
   '@types/opentype.js@1.3.10': 05a078795b95ff191d0e451f9682b122b3d6ed3e0743c967ca30ffd38ad60517
   clipper2-ts@3.0.0: d67d6fe7d06e4bf91282e60ab2a1bd91910746b6117c5399d70e4cadb46f2036
-  color-space@3.6.0: 5a57e361cc58f1ef270ff13d779ad5c992d0bfe8cae51c492e12e2b6f0715b0f
+  color-space@3.6.0: 77521b08a5d219789a32d92ba07616e62cae3d664fd110d475b8725fc939e1fa
   colorjs.io@0.7.1: af0a87fd03751c1baa6de18f630f0dcb23cfed884fe01dd2bff58b5f1ad5c8f9
   culori@4.0.2: 74ea287b757e8cd37431bba7d48476bda390097e764aea23570fc0a7970f62c4
   effect@4.2.1: 81ad768bb7261b72be25fc4185812e4a52ced9fd4031da79b07f9ca379fcdb68
@@ -1735,7 +1735,7 @@ importers:
         version: 1.1.11(patch_hash=b3717706409809eceb0f0f35636e4257ac577d447f03b7b84767e9adfb504a5e)
       color-space:
         specifier: 'catalog:'
-        version: 3.6.0(patch_hash=5a57e361cc58f1ef270ff13d779ad5c992d0bfe8cae51c492e12e2b6f0715b0f)
+        version: 3.6.0(patch_hash=77521b08a5d219789a32d92ba07616e62cae3d664fd110d475b8725fc939e1fa)
       colorjs.io:
         specifier: 'catalog:'
         version: 0.7.1(patch_hash=af0a87fd03751c1baa6de18f630f0dcb23cfed884fe01dd2bff58b5f1ad5c8f9)
@@ -4058,7 +4058,7 @@ importers:
         version: 26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)
       color-space:
         specifier: 'catalog:'
-        version: 3.6.0(patch_hash=5a57e361cc58f1ef270ff13d779ad5c992d0bfe8cae51c492e12e2b6f0715b0f)
+        version: 3.6.0(patch_hash=77521b08a5d219789a32d92ba07616e62cae3d664fd110d475b8725fc939e1fa)
       colorjs.io:
         specifier: 'catalog:'
         version: 0.7.1(patch_hash=af0a87fd03751c1baa6de18f630f0dcb23cfed884fe01dd2bff58b5f1ad5c8f9)
@@ -17145,7 +17145,7 @@ snapshots:
 
   color-name@1.1.4: {}
 
-  color-space@3.6.0(patch_hash=5a57e361cc58f1ef270ff13d779ad5c992d0bfe8cae51c492e12e2b6f0715b0f): {}
+  color-space@3.6.0(patch_hash=77521b08a5d219789a32d92ba07616e62cae3d664fd110d475b8725fc939e1fa): {}
 
   colord@2.14.0: {}
 

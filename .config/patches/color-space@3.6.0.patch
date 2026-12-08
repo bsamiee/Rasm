@@ -140,3 +140,123 @@ index e71f523..208f973 100644
  	readonly 'xyz': ScalarConvert3;
  }
  
+diff --git a/ocio.js b/ocio.js
+index f76906042d348cf04f454b9166cb347650c8d316..f379d128707fc95a8097852690447f734583ccfd 100644
+--- a/ocio.js
++++ b/ocio.js
+@@ -195,14 +195,26 @@ const S = {
+ 	olog2: ['O-Log2 Rec.2020', 'rec2020', logaffine({ base: 2, log_side_slope: 0.0855, log_side_offset: 0.693, lin_side_slope: 1, lin_side_offset: 0.0096 })],
+ }
+ 
+-// the scene references: linear RGB→reference matrix inverse, white, and the cone matrix per source gamut
++// the scene references: the space that is the reference, linear RGB→reference matrix inverse, white, and the
++// cone matrix per source gamut, with the sentence the config's description states that adaptation in
+ const REF = {
+ 	'aces2065-1': {
+-		name: 'ACES2065-1', white: 'ACES', inv: inv3(matrix(G.ap0)),
++		name: 'ACES2065-1', space: 'aces2065-1', white: 'ACES', inv: inv3(matrix(G.ap0)),
+ 		// ACEScsc.Academy.VLog_VGamut_to_ACES / Log3G10_RWG_to_ACES (aces-dev 1.3), OCIO PanasonicCameras.cpp, RedCameras.cpp
+ 		cat: (g) => g === 'vgamut' || g === 'rwg' ? ['Bradford', M_BRADFORD] : ['CAT02', M_CAT02],
++		whites: 'Whites adapt to the ACES white by CAT02, the Academy\'s IDT convention; V-Gamut and REDWideGamutRGB by Bradford, as the Academy\'s own transforms do.',
+ 	},
+-	'xyz-d65': { name: 'CIE XYZ D65', white: 'D65', inv: I, cat: () => ['Bradford', M_BRADFORD] },
++	'xyz-d65': {
++		name: 'CIE XYZ D65', space: 'xyz', white: 'D65', inv: I, cat: () => ['Bradford', M_BRADFORD],
++		whites: 'Whites adapt to the D65 white by Bradford, as the library\'s hub does.',
++	},
++}
++
++// a scene reference by its option, or the error naming the options there are
++const scene = (reference) => {
++	const ref = REF[reference]
++	if (!ref) throw new Error(`color-space/ocio: reference '${reference}' is not one of ${Object.keys(REF).join(', ')}`)
++	return ref
+ }
+ 
+ const num = (v) => String(Object.is(v, -0) ? 0 : v)
+@@ -218,8 +230,7 @@ const yaml = ({ type, ...p }) => `!<${type}> {${Object.entries(p).map(([k, v]) =
+  * @returns {string|null} the YAML entry, or null where OCIO's native transforms can't express the space exactly
+  */
+ export function colorspace(s, { reference = 'aces2065-1' } = {}) {
+-	const ref = REF[reference]
+-	if (!ref) throw new Error(`color-space/ocio: reference '${reference}' is not one of ${Object.keys(REF).join(', ')}`)
++	const ref = scene(reference)
+ 	const id = typeof s === 'string' ? s : s?.name
+ 	const e = Object.hasOwn(S, id) ? S[id] : null
+ 	if (!e) return null
+@@ -253,17 +264,24 @@ export function colorspace(s, { reference = 'aces2065-1' } = {}) {
+ // transforms for one), nor the cie_xyz_d65_interchange role, which must name one
+ const DISPLAYS = ['rgb-display', 'rec709-display', 'rec2020-display', 'dci-p3', 'a98rgb']
+ 
++// the description's paragraph, wrapped greedily at its 94 columns
++const wrap = (text) => text.split(' ').reduce((lines, word) => lines.length && lines[lines.length - 1].length + word.length < 94
++	? [...lines.slice(0, -1), `${lines[lines.length - 1]} ${word}`] : [...lines, word], [])
++
+ /**
+- * Every space colorspace() carries, as one OpenColorIO config to point $OCIO at: profile 2.0, scene
+- * reference ACES2065-1, the atlas's families, each library id an alias, a Raw colorspace, and a
+- * colorimetric view on five reference displays. The same bytes for the same library.
++ * Every space colorspace() carries, as one OpenColorIO config to point $OCIO at: profile 2.0, a
++ * scene reference, the atlas's families, each library id an alias, a Raw colorspace, and a
++ * colorimetric view on five reference displays. The same bytes for the same library and reference.
++ * @param {object} [opts]
++ * @param {'aces2065-1'|'xyz-d65'} [opts.reference='aces2065-1'] the config's scene reference
+  * @returns {string} the config, YAML
+  */
+-export function config() {
++export function config({ reference = 'aces2065-1' } = {}) {
++	const ref = scene(reference)
+ 	const ids = [...new Set([...CATS.flatMap((c) => c.spaces), ...Object.keys(S)])].filter((id) => Object.hasOwn(S, id))
+ 	const name = (id) => S[id][0]
+ 	// colorspace()'s entry, its family the atlas's shelf and the id an alias (OCIO matches names ignoring case)
+-	const entry = (id) => colorspace(id).replace(/^ {4}family: .*\n/m, (name(id).toLowerCase() === id ? '' : `    aliases: [${id}]\n`) +
++	const entry = (id) => colorspace(id, { reference }).replace(/^ {4}family: .*\n/m, (name(id).toLowerCase() === id ? '' : `    aliases: [${id}]\n`) +
+ 		`    family: ${CATS.find((c) => c.spaces.includes(id))?.name ?? 'color-space'}\n`)
+ 	const [ACES, CG, CCT, G22, R709] = ['aces2065-1', 'acescg', 'acescct', 'rgb-display', 'rec709-display'].map(name)
+ 	const VIEW = JSON.stringify('The scene reference in this display\'s encoding, 1.0 at its white: a conversion, no tone mapping, no look.')
+@@ -273,15 +291,15 @@ export function config() {
+ 		'environment: {}',   // no context variables: OCIO then caches without reading the shell's
+ 		`name: color-space-${pkg.version}`,
+ 		'description: |',
+-		`  color-space ${pkg.version}: ${ids.length} color spaces as OpenColorIO colorspaces, scene reference ACES2065-1.`,
+-		'  Each is built from OpenColorIO 2.0\'s native transforms (matrix, exponent, log; no LUT, no',
+-		'  BuiltinTransform) and checked in double precision against the color-space library to 1e-6 of',
+-		'  the value, code to reference and back. Whites adapt to the ACES white by CAT02, the Academy\'s',
+-		'  IDT convention; V-Gamut and REDWideGamutRGB by Bradford, as the Academy\'s own transforms do.',
+-		'  Conversions, not looks: a display\'s Colorimetric view is the scene reference in that display\'s',
+-		'  encoding, 1.0 at its white, nothing tone mapped. A space whose curve OpenColorIO cannot carry',
+-		'  exactly is left out, never approximated: sRGB\'s piecewise curve, Rec.709\'s camera curve, PQ,',
+-		'  HLG, Canon Log and Apple Log among them.',
++		`  color-space ${pkg.version}: ${ids.length} color spaces as OpenColorIO colorspaces, scene reference ${ref.name}.`,
++		...wrap([
++			'Each is built from OpenColorIO 2.0\'s native transforms (matrix, exponent, log; no LUT, no BuiltinTransform)',
++			'and checked in double precision against the color-space library to 1e-6 of the value, code to reference and back.',
++			ref.whites,
++			'Conversions, not looks: a display\'s Colorimetric view is the scene reference in that display\'s encoding, 1.0 at its white,',
++			'nothing tone mapped. A space whose curve OpenColorIO cannot carry exactly is left out, never approximated:',
++			'sRGB\'s piecewise curve, Rec.709\'s camera curve, PQ, HLG, Canon Log and Apple Log among them.',
++		].join(' ')).map((line) => `  ${line}`),
+ 		'  CC0 1.0. https://color-space.io',
+ 		'',
+ 		'roles:',
+@@ -292,7 +310,7 @@ export function config() {
+ 		`  compositing_log: ${CCT}`,
+ 		'  data: Raw',
+ 		`  default: ${G22}`,
+-		`  reference: ${ACES}`,
++		`  reference: ${name(ref.space)}`,
+ 		`  scene_linear: ${CG}`,
+ 		'',
+ 		'# as the Academy\'s CG config: an EXR is read as ACES2065-1, a movie as Rec.1886 Rec.709, any other file in the default display\'s encoding',
+diff --git a/types/ocio.d.ts b/types/ocio.d.ts
+index 2cb6ab0b63de4f9695a081f44cf4256f3b289f26..e6eae03aaee914129455f65853c585bc79c2fb99 100644
+--- a/types/ocio.d.ts
++++ b/types/ocio.d.ts
+@@ -3,5 +3,5 @@ import { ColorSpace } from './color-space.js';
+ 
+ /** Render a space (object or id) as one OpenColorIO 2.x `- !<ColorSpace>` entry; null where OCIO's native transforms can't express it exactly. */
+ export function colorspace(s: ColorSpace | string, opts?: { reference?: 'aces2065-1' | 'xyz-d65' }): string | null;
+-/** Every space colorspace() carries, as one OpenColorIO config (profile 2.0, scene reference ACES2065-1) to point $OCIO at; the same bytes for the same library. */
+-export function config(): string;
++/** Every space colorspace() carries, as one OpenColorIO config (profile 2.0, scene reference ACES2065-1 unless opts.reference names another) to point $OCIO at; the same bytes for the same library and reference. */
++export function config(opts?: { reference?: 'aces2065-1' | 'xyz-d65' | undefined }): string;
