@@ -1,6 +1,6 @@
 import { OpenTui } from '@effect/ui-opentui';
 import { ColorScheme } from '@rasm/color/scheme';
-import { Array, Context, Effect, flow, Layer, Option, Predicate, Record, Schema, Scope } from 'effect';
+import { Array, Effect, flow, Layer, Option, Predicate, Record, Schema } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
 import { Command, Component, UiSchema, Validation } from 'effect/ui';
 import { KeyMap } from '#/keymap';
@@ -10,7 +10,9 @@ import { List } from '#/widgets/list';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Hosted = Component.Requirements<Parameters<Overlay['Service']['open']>[0]['content']>;
+type Spec = Parameters<Overlay['Service']['open']>[0];
+
+type Hosted = Component.Requirements<Spec['content']>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -37,11 +39,18 @@ const Entry = Validation.make({ value: {} });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const modal = ({ title, placement = Overlay.Placement.cases.Center.make({}) }: { readonly title?: string | undefined; readonly placement?: (typeof Overlay.Placement)['Type'] | undefined }) => ({
-    kind: Overlay.Kind.cases.Modal.make({}),
-    placement,
-    frame: { title },
-});
+const custom = <P, E, A>({
+    title,
+    placement = Overlay.Placement.cases.Center.make({}),
+    ...spec
+}: {
+    readonly title?: NonNullable<Spec['frame']>['title'];
+    readonly placement?: Spec['placement'] | undefined;
+    readonly content: Component.Mountable<P, E, Hosted>;
+    readonly props: (layer: Parameters<Spec['props']>[0]) => P;
+    readonly result: Schema.Codec<A, unknown>;
+    readonly settle: (event: E) => Option.Option<A>;
+}) => Overlay.use((overlay) => overlay.open({ ...spec, kind: Overlay.Kind.cases.Modal.make({}), placement, frame: { title } }));
 
 const answered = <A>({ value }: { readonly value: A }) => Option.some(value);
 
@@ -92,7 +101,7 @@ class Confirm extends Command.Service<Confirm>()('@rasm/tui/Dialog/Confirm', { a
         },
     });
 
-    static readonly open = ({ title, placement, ...alert }: Command.ArgsOf<typeof Frame & typeof Alert>) => Overlay.use((overlay) => overlay.open({ ...modal({ title, placement }), result: Confirm.success, content: Confirm.#content, props: ({ ground }) => ({ ...alert, ground }), settle: answered }));
+    static readonly open = ({ title, placement, ...alert }: Command.ArgsOf<typeof Frame & typeof Alert>) => custom({ title, placement, result: Confirm.success, content: Confirm.#content, props: ({ ground }) => ({ ...alert, ground }), settle: answered });
 }
 
 class Prompt extends Command.Service<Prompt>()('@rasm/tui/Dialog/Prompt', { args: { ...Frame, ...Field, ...Check }, success: Schema.Option(Schema.String) }) {
@@ -148,7 +157,7 @@ class Prompt extends Command.Service<Prompt>()('@rasm/tui/Dialog/Prompt', { args
 
     static readonly open = ({ title, placement, required, rules, ...field }: Command.ArgsOf<typeof Frame & typeof Field & typeof Check>) => {
         const validation = Validation.make({ value: { required, rules } });
-        return Overlay.use((overlay) => overlay.open({ ...modal({ title, placement }), result: Prompt.success, content: Prompt.#content, props: ({ ground }) => ({ ...field, validation, ground }), settle: answered }));
+        return custom({ title, placement, result: Prompt.success, content: Prompt.#content, props: ({ ground }) => ({ ...field, validation, ground }), settle: answered });
     };
 }
 
@@ -176,36 +185,14 @@ class Choose extends Command.Service<Choose>()('@rasm/tui/Dialog/Choose', { args
             ),
     });
 
-    static readonly open = ({ title, placement, ...listing }: Command.ArgsOf<typeof Frame & typeof Listing>) => Overlay.use((overlay) => overlay.open({ ...modal({ title, placement }), result: Choose.success, content: Choose.#content, props: ({ ground }) => ({ ...listing, ground }), settle: answered }));
+    static readonly open = ({ title, placement, ...listing }: Command.ArgsOf<typeof Frame & typeof Listing>) => custom({ title, placement, result: Choose.success, content: Choose.#content, props: ({ ground }) => ({ ...listing, ground }), settle: answered });
 }
 
 const Dialog = {
     Confirm,
     Prompt,
     Choose,
-    custom: <C extends Component.Any, A>({
-        content,
-        result,
-        props,
-        settle,
-        ...frame
-    }: Command.ArgsOf<typeof Frame> & {
-        readonly content: C;
-        readonly props: (layer: { readonly ground: (typeof ColorScheme.Ground)['Type'] }) => Component.Props<C>;
-        readonly result: Schema.Codec<A, unknown>;
-        readonly settle: (event: Component.Events<C>) => Option.Option<A>;
-    }) =>
-        Effect.contextWith((context: Context.Context<Exclude<Component.Requirements<C>, Hosted>>) =>
-            Overlay.use((overlay) =>
-                overlay.open<A, Component.Props<C>, Component.Events<C>>({
-                    ...modal(frame),
-                    result,
-                    props,
-                    settle,
-                    content: Component.provide(content, () => Layer.succeedContext(Context.omit(KeyMap.Scope, Scope.Scope)(context))),
-                }),
-            ),
-        ),
+    custom,
     layer: Layer.mergeAll(Confirm.toLayer(implement(Confirm.open)), Prompt.toLayer(implement(Prompt.open)), Choose.toLayer(implement(Choose.open))),
 };
 
