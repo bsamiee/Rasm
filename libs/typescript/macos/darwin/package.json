@@ -1,7 +1,7 @@
 {
     "name": "@rasm/darwin",
     "version": "0.1.0",
-    "description": "macOS system calls of a Node process through node:ffi: Core Foundation values and preferences, Darwin notifications, host pressure and power state, keychain items, the launchd job and its sockets, process inspection and code signing, unified log writes, and network, memory, and task counters",
+    "description": "macOS system calls of a Node process through node:ffi: Core Foundation values and preferences, Darwin notifications, host pressure and power state, keychain items, Vision text and document recognition with its @rasm/pdf recognizer, the launchd job and its sockets, process inspection and code signing, unified log writes, and network, memory, and task counters",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -24,6 +24,7 @@
         "./frameworks/core-foundation": "./frameworks/core-foundation.ts",
         "./frameworks/keychain": "./frameworks/keychain.ts",
         "./frameworks/vision": "./frameworks/vision.ts",
+        "./frameworks/vision.pdf": "./frameworks/vision.pdf.ts",
         "./host": "./host.ts",
         "./launchd": "./launchd.ts",
         "./notification": "./notification.ts",
@@ -40,6 +41,7 @@
             "./frameworks/core-foundation": "./dist/frameworks/core-foundation.js",
             "./frameworks/keychain": "./dist/frameworks/keychain.js",
             "./frameworks/vision": "./dist/frameworks/vision.js",
+            "./frameworks/vision.pdf": "./dist/frameworks/vision.pdf.js",
             "./host": "./dist/host.js",
             "./launchd": "./dist/launchd.js",
             "./notification": "./dist/notification.js",
@@ -58,11 +60,18 @@
         "@rasm/vector": "workspace:*"
     },
     "devDependencies": {
+        "@rasm/pdf": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:"
     },
     "peerDependencies": {
+        "@rasm/pdf": "workspace:^",
         "effect": "catalog:peers"
+    },
+    "peerDependenciesMeta": {
+        "@rasm/pdf": {
+            "optional": true
+        }
     },
     "engines": {
         "node": ">=27.0.0-0"

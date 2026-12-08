@@ -9,6 +9,9 @@
             "path": "../../data/format"
         },
         {
+            "path": "../../documents/pdf"
+        },
+        {
             "path": "../../graphics/vector"
         },
         {

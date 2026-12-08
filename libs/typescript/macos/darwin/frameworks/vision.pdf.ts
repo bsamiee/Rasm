@@ -1,8 +1,12 @@
-import { Vision } from '@rasm/darwin/frameworks/vision';
+import { PdfError } from '@rasm/pdf/errors';
+import { Recognition } from '@rasm/pdf/ocr/recognition';
+import { Recognizer } from '@rasm/pdf/ocr/recognizer';
 import { Array, Effect, Layer, Match, Schema } from 'effect';
-import { PdfError } from '#/errors';
-import { Recognition } from '#/ocr/recognition';
-import { Recognizer } from '#/ocr/recognizer';
+import { Vision } from '#/frameworks/vision';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const ENGINE = { _tag: 'Engine', engine: 'vision' } as const satisfies PdfError['reason'];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -10,7 +14,7 @@ const line = ({ confidence, words }: { readonly confidence: number; readonly wor
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const RecognizerVision = (options: typeof Recognizer.VisionOptions.Type): Layer.Layer<Recognizer, never, Vision> =>
+const RecognizerVision = (options: typeof Recognizer.VisionOptions.Type): Layer.Layer<Recognizer, PdfError> =>
     Layer.effect(
         Recognizer,
         Vision.useSync((vision) => ({
@@ -44,12 +48,15 @@ const RecognizerVision = (options: typeof Recognizer.VisionOptions.Type): Layer.
                         'PlatformError',
                         'BadArgument',
                         (_, error) => PdfError.of({ _tag: 'Unsupported', engine: 'vision' }, 'page recognition')(error),
-                        (_, error) => PdfError.of({ _tag: 'Engine', engine: 'vision' }, 'page recognition')(error),
+                        (_, error) => PdfError.of(ENGINE, 'page recognition')(error),
                     ),
                 );
-                return yield* Schema.decodeEffect(Recognition)({ width: bitmap.width, height: bitmap.height, rotation: 0, blocks }).pipe(Effect.mapError(PdfError.of({ _tag: 'Engine', engine: 'vision' }, 'page recognition')));
+                return yield* Schema.decodeEffect(Recognition)({ width: bitmap.width, height: bitmap.height, rotation: 0, blocks }).pipe(Effect.mapError(PdfError.of(ENGINE, 'page recognition')));
             }),
         })),
+    ).pipe(
+        Layer.provide(Vision.layer),
+        Layer.catchTag('PlatformError', (error) => Layer.effect(Recognizer, error.pipe(PdfError.of(ENGINE, 'recognizer')))),
     );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

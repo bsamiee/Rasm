@@ -27,9 +27,6 @@
         },
         {
             "path": "../../developer/vite"
-        },
-        {
-            "path": "../../macos/darwin"
         }
     ]
 }
