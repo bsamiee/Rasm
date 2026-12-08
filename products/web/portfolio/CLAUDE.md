@@ -108,6 +108,7 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 
 [UPLOADS]: `uploadObject` (`@rasm/object-storage/upload`) owns direct uploads to presigned bucket URLs over Effect `HttpClient` and `effect/encoding` `Xml`, streaming `ByteSize` progress beside the multipart upload id:
 - Preprocessing measures each file and renders image renditions through `probe` (`@rasm/web-media/probe`) and reads PDF sheets through `Pdf.pages`, decoding an `Asset` before beginning upload
+- `Metadata.Engine` (`@rasm/web-media/metadata`) strips location and serials from originals, and PDFs and types ExifTool cannot write upload unchanged
 - Files up to one `ObjectStorage.multipart` part run `PutObject`, larger ones multipart uploads that abort on failure unless `abortOnError` is false
 - `HttpClient.retryTransient` retries each request through transient failures and `Retry-After` delays
 - `resume` continues a multipart upload by its id from the parts `ListParts` returns, uploading the parts it lacks

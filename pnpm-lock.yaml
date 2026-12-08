@@ -3175,9 +3175,6 @@ importers:
 
   products/web/portfolio:
     dependencies:
-      '@6over3/zeroperl-ts':
-        specifier: 'catalog:'
-        version: 1.0.10
       '@aws-sdk/client-s3':
         specifier: 'catalog:'
         version: 3.1185.0
@@ -3220,9 +3217,6 @@ importers:
       '@rasm/web-ui':
         specifier: workspace:*
         version: link:../../../libs/typescript/web/ui
-      '@uswriting/exiftool':
-        specifier: 'catalog:'
-        version: 1.0.9
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2)
