@@ -1,0 +1,72 @@
+/* --- [STACK] ------------------------------------------------------------------------ */
+
+@layer components {
+    [data-layout='stack'] {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-s);
+    }
+}
+
+/* --- [CLUSTER] ---------------------------------------------------------------------- */
+
+@layer components {
+    [data-layout='cluster'] {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-xs);
+        align-items: center;
+    }
+}
+
+/* --- [SIDEBAR] ---------------------------------------------------------------------- */
+
+@layer components {
+    [data-layout='sidebar'] {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-s);
+
+        > * {
+            flex-grow: 1;
+        }
+
+        &:not([data-side='end']) > :last-child,
+        &[data-side='end'] > :first-child {
+            flex-grow: 999;
+            flex-basis: 0;
+            min-inline-size: min(var(--measure), 100%);
+            container-type: inline-size;
+        }
+    }
+}
+
+/* --- [SWITCHER] --------------------------------------------------------------------- */
+
+@layer components {
+    [data-layout='switcher'] {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-s);
+
+        > * {
+            flex-grow: 1;
+            flex-basis: calc((var(--measure) - 100%) * 999);
+            container-type: inline-size;
+        }
+    }
+}
+
+/* --- [GRID] ------------------------------------------------------------------------- */
+
+@layer components {
+    [data-layout='grid'] {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(min(var(--measure), 100%), 1fr));
+        gap: var(--space-s);
+
+        > * {
+            container-type: inline-size;
+        }
+    }
+}
