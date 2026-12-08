@@ -5,6 +5,7 @@ import { Html } from 'effect/ui/html';
 import { Labels } from '#/media/labels';
 import { MediaStatus } from '#/media/status';
 import { assetUrl } from '#/model/api';
+import type { ImageAsset } from '#/model/asset';
 import { Placement } from '#/model/placement';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -29,6 +30,8 @@ const MediaElementMessage = UiSchema.TaggedEnum({
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const candidates = ({ id, width, renditions }: ImageAsset) => [...(renditions ?? []).map((rendition) => ({ width: rendition.width, src: assetUrl(id, rendition.width) })), { width, src: assetUrl(id) }];
 
 const LazyPdfSheet = Component.lazy('PdfSheet', () => import('#/media/pdf-sheet').then((module) => module.PdfSheet));
 
@@ -82,7 +85,7 @@ const MediaElement = Object.assign(
                                         loading: 'lazy',
                                         sizes: 'auto, 100vw',
                                         src: assetUrl(poster.id),
-                                        srcset: Rendition.srcset(poster, (rendition) => assetUrl(poster.id, rendition)),
+                                        srcset: Rendition.srcset(candidates(poster), Struct.get('src')),
                                         width: `${width}`,
                                     })
                                   : h.video
@@ -114,7 +117,7 @@ const MediaElement = Object.assign(
                                       loading: expanded || eager ? 'eager' : 'lazy',
                                       sizes: eager ? '100vw' : 'auto, 100vw',
                                       src: url,
-                                      srcset: expanded ? undefined : Rendition.srcset(image.asset, (rendition) => assetUrl(image.asset.id, rendition)),
+                                      srcset: expanded ? undefined : Rendition.srcset(candidates(image.asset), Struct.get('src')),
                                       width: `${image.asset.width}`,
                                   })
                                   .on('error', MediaElementMessage.FailedLoad()),

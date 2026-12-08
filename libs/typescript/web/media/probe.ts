@@ -1,4 +1,4 @@
-import { Duration, Effect, Match, Option, Schema, type Types } from 'effect';
+import { Array, Duration, Effect, Match, Option, Schema, type Types } from 'effect';
 import { MediaAsset } from '#/asset';
 import { MediaError } from '#/errors';
 import { Rendition } from '#/rendition';
@@ -30,12 +30,16 @@ const element = <K extends 'audio' | 'video', A>(tag: K, file: File, read: (node
         }),
     );
 
-const probe = Effect.fn('probe')(function* (file: File, { ladder, concurrency, ...encoding }: ImageEncodeOptions & { readonly ladder: typeof Rendition.Ladder.Type; readonly concurrency: Types.Concurrency }) {
+const probe = Effect.fn('probe')(function* (file: File, { ladder, concurrency }: { readonly ladder: typeof Rendition.Ladder.Type; readonly concurrency: Types.Concurrency }) {
     return yield* Match.value(file.type).pipe(
         Match.when(Schema.is(MediaAsset.cases.image.fields.mime), (mime) =>
             Effect.gen(function* () {
                 const source = yield* Rendition.decode(file, file.name);
-                const encoded = yield* Effect.forEach(ladder.widths(source.width), (width) => Rendition.encode(source, { ...encoding, width, subject: file.name }), { concurrency });
+                const encoded = yield* Effect.forEach(
+                    Array.cartesianWith(ladder.formats, Rendition.widths(ladder, source.width), (format, width) => ({ ...format, width, subject: file.name })).filter((target) => target.mime !== mime || target.width < source.width),
+                    (target) => Rendition.encode(source, target),
+                    { concurrency },
+                );
                 const kept = encoded.filter(({ blob }) => blob.size < file.size);
                 return { asset: MediaAsset.cases.image.make({ mime, width: source.width, height: source.height, renditions: kept.map(({ rendition }) => rendition) }), encoded: kept };
             }).pipe(Effect.scoped),

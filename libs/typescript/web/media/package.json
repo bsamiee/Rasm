@@ -45,6 +45,8 @@
     },
     "dependencies": {
         "@6over3/zeroperl-ts": "catalog:",
+        "@jsquash/avif": "catalog:",
+        "@jsquash/webp": "catalog:",
         "@uswriting/exiftool": "catalog:"
     },
     "devDependencies": {

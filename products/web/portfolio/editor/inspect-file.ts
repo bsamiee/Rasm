@@ -13,7 +13,6 @@ const exiftool = Semaphore.makeUnsafe(1);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const ladder = Rendition.Ladder.make({ minimumWidth: 256, ratio: 2 });
 const rewritable = Schema.Literals([...ImageAsset.fields.mime.literals, 'video/mp4']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -40,7 +39,9 @@ const inspectFile = Effect.fn('inspectFile')(function* (file: File, id: string) 
               Effect.flatMap(({ Pdf }) => Pdf.pages(stripped, { concurrency: 8 })),
               Effect.map((pages) => ({ asset: { kind: 'pdf', mime: file.type, pages }, encoded: [] })),
           )
-        : probe(stripped, { ladder, concurrency: 8, type: Schema.is(mime)(file.type) ? file.type : Array.lastNonEmpty(mime.literals) }).pipe(Effect.map((probed) => ({ ...probed, asset: MediaAsset.matchOrElse(probed.asset, { image: (image) => Struct.omit(image, ['renditions']) }, Function.identity) })));
+        : probe(stripped, { ladder: Rendition.Ladder.make({ minimumWidth: 256, ratio: 2, formats: [{ mime: Schema.is(mime)(file.type) ? file.type : Array.lastNonEmpty(mime.literals) }] }), concurrency: 8 }).pipe(
+              Effect.map((probed) => ({ ...probed, asset: MediaAsset.matchOrElse(probed.asset, { image: (image) => Struct.omit(image, ['renditions']) }, Function.identity) })),
+          );
     return {
         original: stripped,
         asset: yield* Schema.decodeUnknownEffect(Asset)({

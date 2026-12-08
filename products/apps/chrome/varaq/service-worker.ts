@@ -61,7 +61,10 @@ const capture = Effect.fnUntraced(function* ({ status, windowId }: chrome.tabs.T
     if (url === undefined) {
         return;
     }
-    const { blob } = yield* Rendition.encode(copy, { width: 512, type: 'image/webp', quality: 0.8, subject: url });
+    const { blob } = yield* Rendition.decode(copy, url).pipe(
+        Effect.flatMap((source) => Rendition.encode(source, { width: 512, mime: 'image/webp', quality: 0.8, subject: url })),
+        Effect.scoped,
+    );
     yield* Effect.promise(() => set(url, blob));
     const stored = yield* Effect.promise(() => keys<string>());
     yield* Effect.promise(() => delMany([...new Set(stored).difference(new Set(tabs.map((tab) => tab.url)))]));
@@ -95,71 +98,6 @@ const release = (key: string) =>
         }),
     );
 
-const launch = ({ key, host, held }: Opened) => Effect.promise(() => browser.scripting.executeScript({ target: { tabId: host, allFrames: true }, func: open, args: [key, held], injectImmediately: true })).pipe(Effect.ignoreCause, Effect.andThen(release(key)));
-
-const press = (by: number, held: boolean, tab: chrome.tabs.Tab | undefined) =>
-    SynchronizedRef.modifyEffect(
-        opening,
-        Effect.fnUntraced(function* (pending) {
-            const host = tab?.id ?? browser.tabs.TAB_ID_NONE;
-            if (host === browser.tabs.TAB_ID_NONE || URL.parse(tab?.url ?? '')?.protocol === 'view-source:') {
-                return [go(host, by), pending] as const;
-            }
-            if (Option.isSome(pending) && pending.value.host === host) {
-                return [Effect.void, Option.some({ ...pending.value, by: pending.value.by + by })] as const;
-            }
-            const opened: Opened = { _tag: 'Opened', key: SecureRandom.uuidV4Unsafe(), host, by, held };
-            yield* Effect.forkDetach(launch(opened), { startImmediately: true });
-            const [stepped, focused] = yield* Effect.all(
-                [
-                    Effect.promise(() =>
-                        browser.runtime
-                            .sendMessage<Message, unknown>({ _tag: 'Step', by })
-                            .then((answer) => answer === true)
-                            .catch(Function.constFalse),
-                    ),
-                    current,
-                ],
-                { concurrency: 'unbounded' },
-            );
-            return Match.value({ stepped, moved: focused?.id !== host }).pipe(
-                Match.when({ stepped: true }, () => [close(host, opened.key), pending] as const),
-                Match.when({ moved: true }, () => [Effect.andThen(close(host, opened.key), go(focused?.id ?? browser.tabs.TAB_ID_NONE, by)), pending] as const),
-                Match.orElse(
-                    () =>
-                        [
-                            pending.pipe(
-                                Option.map((one) => close(one.host, one.key)),
-                                Effect.transposeOption,
-                            ),
-                            Option.some(opened),
-                        ] as const,
-                ),
-            );
-        }),
-    ).pipe(Effect.flatten);
-
-const ready = (key: string, tabId: number) =>
-    SynchronizedRef.modifyEffect(opening, (pending) => {
-        const asked = Option.filter(pending, (one) => one.key === key);
-        return asked.pipe(
-            Option.map((opened) => Effect.ignoreCause(Effect.promise(() => browser.runtime.sendMessage<Message>(opened)))),
-            Effect.transposeOption,
-            Effect.as([asked, Option.filter(pending, (one) => one.key !== key)] as const),
-        );
-    }).pipe(
-        Effect.flatMap(
-            Option.match({
-                onNone: () => close(tabId, key),
-                onSome: () =>
-                    Effect.flatMap(
-                        Effect.promise(() => entries<string, Blob>()),
-                        (images) => Effect.promise(() => browser.runtime.sendMessage<Message>({ _tag: 'Thumbnails', key, images: new Map(images) })),
-                    ),
-            }),
-        ),
-    );
-
 const run = <A, E>(effect: Effect.Effect<A, E>): void => {
     Effect.runFork(Effect.ignoreCause(effect, { log: 'Warn' }));
 };
@@ -168,7 +106,50 @@ const pressed = (by: number, held: boolean, tab: chrome.tabs.Tab | undefined): v
     if (tab !== undefined) {
         run(capture(tab));
     }
-    run(press(by, held, tab));
+    run(
+        opening.pipe(
+            SynchronizedRef.modifyEffect(
+                Effect.fnUntraced(function* (pending) {
+                    const host = tab?.id ?? browser.tabs.TAB_ID_NONE;
+                    if (host === browser.tabs.TAB_ID_NONE || URL.parse(tab?.url ?? '')?.protocol === 'view-source:') {
+                        return [go(host, by), pending] as const;
+                    }
+                    if (Option.isSome(pending) && pending.value.host === host) {
+                        return [Effect.void, Option.some({ ...pending.value, by: pending.value.by + by })] as const;
+                    }
+                    const opened: Opened = { _tag: 'Opened', key: SecureRandom.uuidV4Unsafe(), host, by, held };
+                    yield* Effect.forkDetach(Effect.promise(() => browser.scripting.executeScript({ target: { tabId: host, allFrames: true }, func: open, args: [opened.key, held], injectImmediately: true })).pipe(Effect.ignoreCause, Effect.andThen(release(opened.key))), { startImmediately: true });
+                    const [stepped, focused] = yield* Effect.all(
+                        [
+                            Effect.promise(() =>
+                                browser.runtime
+                                    .sendMessage<Message, unknown>({ _tag: 'Step', by })
+                                    .then((answer) => answer === true)
+                                    .catch(Function.constFalse),
+                            ),
+                            current,
+                        ],
+                        { concurrency: 'unbounded' },
+                    );
+                    return Match.value({ stepped, moved: focused?.id !== host }).pipe(
+                        Match.when({ stepped: true }, () => [close(host, opened.key), pending] as const),
+                        Match.when({ moved: true }, () => [Effect.andThen(close(host, opened.key), go(focused?.id ?? browser.tabs.TAB_ID_NONE, by)), pending] as const),
+                        Match.orElse(
+                            () =>
+                                [
+                                    pending.pipe(
+                                        Option.map((one) => close(one.host, one.key)),
+                                        Effect.transposeOption,
+                                    ),
+                                    Option.some(opened),
+                                ] as const,
+                        ),
+                    );
+                }),
+            ),
+            Effect.flatten,
+        ),
+    );
 };
 
 const arrive = (windowId: number): void => {
@@ -190,7 +171,29 @@ browser.runtime.onMessage.addListener((message: Message, { tab }) => {
     const tabId = tab?.id ?? browser.tabs.TAB_ID_NONE;
     Match.value(message).pipe(
         Match.tags({
-            Ready: ({ key }) => run(ready(key, tabId)),
+            Ready: ({ key }) =>
+                run(
+                    opening.pipe(
+                        SynchronizedRef.modifyEffect((pending) => {
+                            const asked = Option.filter(pending, (one) => one.key === key);
+                            return asked.pipe(
+                                Option.map((opened) => Effect.ignoreCause(Effect.promise(() => browser.runtime.sendMessage<Message>(opened)))),
+                                Effect.transposeOption,
+                                Effect.as([asked, Option.filter(pending, (one) => one.key !== key)] as const),
+                            );
+                        }),
+                        Effect.flatMap(
+                            Option.match({
+                                onNone: () => close(tabId, key),
+                                onSome: () =>
+                                    Effect.flatMap(
+                                        Effect.promise(() => entries<string, Blob>()),
+                                        (images) => Effect.promise(() => browser.runtime.sendMessage<Message>({ _tag: 'Thumbnails', key, images: new Map(images) })),
+                                    ),
+                            }),
+                        ),
+                    ),
+                ),
             Released: ({ key }) => run(release(key)),
             Close: ({ key }) => run(close(tabId, key)),
         }),
@@ -224,6 +227,6 @@ browser.tabs.onRemoved.addListener((tabId) => {
 browser.runtime.onExtensionLoaded.addListener(({ reason }) => {
     run(survey({ windowType: 'normal' }));
     if (reason === 'install') {
-        Effect.promise(() => browser.tabs.create({ url: 'chrome://extensions/shortcuts' })).pipe(Effect.when(Effect.promise(() => browser.commands.getAll()).pipe(Effect.map((commands) => commands.some(({ name = '', shortcut }) => shortcut === '' && Object.hasOwn(DIRECTIONS, name))))), run);
+        Effect.promise(() => browser.tabs.create({ url: 'chrome://extensions/shortcuts' })).pipe(Effect.when(Effect.promise(() => browser.commands.getAll()).pipe(Effect.map((commands) => commands.some(({ name = '', shortcut }) => shortcut === '' && Record.has<string, number>(DIRECTIONS, name))))), run);
     }
 });
