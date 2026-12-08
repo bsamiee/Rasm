@@ -1,3 +1,4 @@
+import { CacheControl } from '@rasm/http/message/cache-control';
 import { WebApp } from '@rasm/web-hosting/app';
 import { Duration } from 'effect';
 
@@ -15,6 +16,7 @@ const hosting = WebApp.make({
         }),
     },
     access: { allowedEmails: ['b.samiee93@gmail.com'] },
+    cache: { document: CacheControl.noStore },
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

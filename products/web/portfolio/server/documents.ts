@@ -5,7 +5,7 @@ import { Identity } from '@rasm/web-hosting/auth/identity';
 import { Renderer } from '@rasm/web-hosting/html/renderer';
 import { Appearance } from '@rasm/web-ui/appearance';
 import { Array, Effect, Match, Option, Record, Schema, SchemaGetter } from 'effect';
-import { HttpEffect, HttpRouter, HttpServerRequest } from 'effect/http';
+import { HttpRouter, HttpServerRequest } from 'effect/http';
 import { HttpApiBuilder, HttpApiSchema } from 'effect/http-api';
 import { AtomRegistry } from 'effect/reactivity';
 import { SqlClient, SqlSchema } from 'effect/sql';
@@ -152,7 +152,6 @@ const Documents = {
                 ).pipe(Effect.provide(AtomRegistry.layerOptions({ initialValues: [Appearance.initial(request)] })));
             },
             Effect.catchTag('StorageError', unavailable),
-            HttpEffect.withPreResponseHandler((_, response) => Effect.succeed(ResponsePolicy.noStore(response))),
         ),
     ),
 } as const;
