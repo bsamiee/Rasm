@@ -67,6 +67,7 @@
         "@rasm/color": "workspace:*",
         "@rasm/vector": "workspace:*",
         "@solana/codecs": "catalog:",
+        "aria-query": "catalog:",
         "css-tree": "catalog:",
         "fast-png": "catalog:",
         "resvg-napi": "catalog:",
@@ -74,6 +75,7 @@
         "whatwg-mimetype": "catalog:"
     },
     "devDependencies": {
+        "@types/aria-query": "catalog:",
         "@types/css-tree": "catalog:",
         "@types/node": "catalog:",
         "@types/whatwg-mimetype": "catalog:",

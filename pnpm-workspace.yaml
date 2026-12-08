@@ -87,7 +87,9 @@ catalog:
 
     # --- [MARKUP]
 
+    '@types/aria-query': 5.0.4
     '@xmldom/xmldom': 0.9.12 # XML DOM parser for mupdf structured text in Node and browsers
+    aria-query: 5.3.2 # WAI-ARIA attribute value types, the IDREF and IDREFS attributes sprite symbols rewrite among them
     isomorphic-dompurify: 4.10.0
     parse5: 8.1.1 # HTML parser reading host-stated markup, InDesign tool hints among it, as plain text
 
