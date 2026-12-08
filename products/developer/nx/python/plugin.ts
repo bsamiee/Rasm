@@ -5,9 +5,10 @@ import { paths } from '@rasm/nx/paths';
 import { createPlugin } from '@rasm/nx/plugin';
 import { run } from '@rasm/process/run';
 import { inc, major, minor, minSatisfying, RANGE_PATTERN } from '@renovatebot/pep440';
-import { Array, Cause, Config, Effect, FileSystem, Function, Glob, Graph, identity, Option, Order, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
+import { Array, Config, Effect, FileSystem, Function, Glob, Graph, identity, Option, Order, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 import { Ini, Toml } from 'effect/encoding';
 import which from 'which';
+import { PythonError } from '#/errors';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -126,7 +127,7 @@ const plugin = createPlugin({
             });
             const { installed, probed } = yield* Effect.all(
                 {
-                    installed: Effect.tryPromise({ try: () => which('uv', { nothrow: true }), catch: (cause) => new Cause.UnknownError(cause, 'Failed to locate uv binary on PATH') }),
+                    installed: Effect.promise(() => which('uv', { nothrow: true })),
                     probed: context.glob(candidates.flatMap(({ lock, manifests }) => [lock, ...manifests]).map(escapeGlob)),
                 },
                 { concurrency: 'unbounded' },
@@ -178,10 +179,10 @@ const plugin = createPlugin({
                             (at) =>
                                 fs.readFileString(join(context.workspaceRoot, at)).pipe(
                                     Effect.flatMap((text) => (posix.extname(at) === '.toml' ? Effect.fromResult(Toml.parse(text)) : Effect.succeed(Ini.parse(text)))),
-                                    Effect.mapBoth({ onFailure: ({ message }) => `${at}: ${message}`, onSuccess: (table) => [at, table] as const }),
+                                    Effect.mapBoth({ onFailure: (cause) => ({ at, cause }), onSuccess: (table) => [at, table] as const }),
                                 ),
                             { concurrency: 'unbounded' },
-                        ).pipe(Effect.mapError((errors) => new Cause.UnknownError(errors, `${lock}: ${errors.join('; ')}`))),
+                        ).pipe(Effect.mapError((failures) => PythonError.of({ _tag: 'Undecodable', files: Array.map(failures, Struct.get('at')) }, lock)(failures.map(Struct.get('cause'))))),
                     );
                     const read = (file: string, keys: readonly string[]) => keys.reduce<unknown>((table, key) => (Predicate.hasProperty(table, key) ? table[key] : undefined), tables.get(file));
                     const project = (id: string) =>
@@ -219,7 +220,8 @@ const plugin = createPlugin({
                                 Option.match({ onNone: () => ['test_*.py', '*_test.py'], onSome: (held) => (Predicate.isString(held) ? held.split(/\s+/u).filter(String.isNonEmpty) : held) }),
                             );
                             const manifest = project(member.id);
-                            const { classifiers = [], dynamic = [], scripts = {}, 'requires-python': range = '' } = manifest ?? {};
+                            const { classifiers = [], dynamic = [], scripts = {} } = manifest ?? {};
+                            const range = manifest?.['requires-python'];
                             const packaged = source?.editable !== undefined;
                             const versioned = packaged && manifest?.version !== undefined && !dynamic.includes('version');
                             const resolvePath = (template: string | undefined) => UndefinedOr.map(template, (at) => context.resolveOutput(at, member.root, member.name));
@@ -238,16 +240,13 @@ const plugin = createPlugin({
                                 : [];
                             const resolutionInputs = [...settingInputs, input(lock), ...pixiInputs];
                             const locking = [...manifestInputs, ...resolutionInputs];
-                            const python = Array.fromNullishOr(
-                                minSatisfying(
-                                    range
-                                        .matchAll(CLAUSES)
-                                        .flatMap(({ groups }) => Array.fromNullishOr(groups?.['version']))
-                                        .flatMap((bound) => [bound, ...Array.fromNullishOr(inc(bound, 'patch')), ...Array.fromNullishOr(inc(bound, 'minor'))])
-                                        .toArray(),
-                                    range,
-                                ),
-                            ).flatMap((lowest) => ['--python-version', `${major(lowest)}.${minor(lowest)}`]);
+                            const bounds = Array.fromNullishOr(range)
+                                .flatMap((specifier) => specifier.matchAll(CLAUSES).toArray())
+                                .flatMap(({ groups }) => Array.fromNullishOr(groups?.['version']))
+                                .flatMap((bound) => [bound, ...Array.fromNullishOr(inc(bound, 'patch')), ...Array.fromNullishOr(inc(bound, 'minor'))]);
+                            const python = Array.fromNullishOr(range)
+                                .flatMap((specifier) => Array.fromNullishOr(minSatisfying(bounds, specifier)))
+                                .flatMap((lowest) => ['--python-version', `${major(lowest)}.${minor(lowest)}`]);
                             const cache = (tool: string) => UndefinedOr.map(environmentPath, (at) => posix.relative(base, posix.join(at, `.${tool}_cache`)));
                             const configuration = (tool: string) =>
                                 UndefinedOr.map(
@@ -480,7 +479,7 @@ const plugin = createPlugin({
                                                           quoteShellArg(member.name),
                                                           '--no-default-groups --no-emit-local --no-hashes --quiet | uv --project . tool install --constraints -',
                                                           ...names(reach([member.id])).map((local) => `--reinstall-package ${quoteShellArg(local)}`),
-                                                          ...option('--python', range === '' ? undefined : quoteShellArg(range)),
+                                                          ...option('--python', UndefinedOr.map(range, quoteShellArg)),
                                                           '.',
                                                       ].join(' '),
                                                       options: { cwd: member.root },

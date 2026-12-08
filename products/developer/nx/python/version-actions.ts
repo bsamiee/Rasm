@@ -4,8 +4,9 @@ import { joinPathFragments, type ProjectGraphProjectNode, type Tree } from '@nx/
 import { versionActions } from '@rasm/nx/version-actions';
 import { run } from '@rasm/process/run';
 import { clean, eq, explain, RANGE_PATTERN, satisfies } from '@renovatebot/pep440';
-import { Array, Cause, Effect, Equal, Option, Predicate, Record, Schema, SchemaGetter, SchemaIssue, SemVer, Stream, String, UndefinedOr } from 'effect';
+import { Array, Effect, Equal, Option, Predicate, Record, Schema, SchemaGetter, SchemaIssue, SemVer, Stream, String, UndefinedOr } from 'effect';
 import { Toml } from 'effect/encoding';
+import { PythonError } from '#/errors';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -29,13 +30,13 @@ const toSemver = (version: string) =>
         Option.flatMap(({ release: [major = 0, minor = 0, micro = 0], pre }) => Option.getSuccess(SemVer.fromInput({ major, minor, patch: micro, prerelease: Array.fromNullishOr(pre).flatMap(([id = '', number = 0]) => [PRERELEASES[id] ?? id, number]) }))),
         Option.map(SemVer.format),
         Option.filter((form) => eq(form, version)),
-        Effect.fromOption(() => new Cause.UnknownError(version, `${version}: no SemVer form, use at most three release numbers and a prerelease`)),
+        Effect.fromOption(PythonError.of({ _tag: 'Unconvertible', form: 'SemVer' }, version)),
     );
 
 const toPep440 = (version: string) =>
     Effect.fromOption(
         Option.filter(Option.fromNullishOr(clean(version)), (form) => explain(form)?.is_postrelease === false),
-        () => new Cause.UnknownError(version, `${version}: no PEP 440 form, use prerelease id alpha, beta, or rc`),
+        PythonError.of({ _tag: 'Unconvertible', form: 'PEP 440' }, version),
     );
 
 const parseRequirement = (row: string) => {
