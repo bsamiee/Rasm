@@ -9,7 +9,7 @@ const windows = (actual: typeof posix) => {
             const result = operation(...paths.map((at) => at.replaceAll('\\', '/')));
             return actual.posix.isAbsolute(result) ? result : result.replaceAll('/', '\\');
         };
-    const shaped: typeof posix = {
+    const shaped = {
         ...actual.posix,
         dirname: actual.win32.dirname,
         basename: actual.win32.basename,
