@@ -25,6 +25,7 @@
         "./scale": "./scale.ts",
         "./scheme": "./scheme.ts",
         "./terminal": "./terminal.ts",
+        "./vision/appearance": "./vision/appearance.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -39,6 +40,7 @@
             "./scale": "./dist/scale.js",
             "./scheme": "./dist/scheme.js",
             "./terminal": "./dist/terminal.js",
+            "./vision/appearance": "./dist/vision/appearance.js",
             "./package.json": "./package.json"
         },
         "access": "public"
