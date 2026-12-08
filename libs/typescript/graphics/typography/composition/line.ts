@@ -36,8 +36,7 @@ class Line extends Schema.Class<Line, { readonly brand: unique symbol }>('Line')
         return Math.sumPrecise(this.runs.map(({ shaped }) => shaped.advance));
     }
     get extents() {
-        const visual = BidiInfo.reorderVisual(this.runs.map(Struct.get('level'))).map((index) => Array.getUnsafe(this.runs, index));
-        const [, boxes] = Array.mapAccum(visual, this.offset, (left, { shaped }) => [left + shaped.advance, Option.map(shaped.extents, (box) => ({ ...box, minX: box.minX + left, maxX: box.maxX + left }))] as const);
+        const [, boxes] = Array.mapAccum(BidiInfo.reorder(this.runs), this.offset, (left, { shaped }) => [left + shaped.advance, Option.map(shaped.extents, (box) => ({ ...box, minX: box.minX + left, maxX: box.maxX + left }))] as const);
         return ShapedText.enclose(Array.getSomes(boxes));
     }
 }
@@ -55,15 +54,15 @@ const itemize = (runs: Array.NonEmptyReadonlyArray<Styled>) => {
     const text = placed.map(({ run, span }) => span.slice(run.text)).join('');
     const kerns = placed.flatMap(({ run, span, line }) => run.kerns.filter(({ index }) => span.contains(index)).map((row) => ({ ...row, index: row.index - span.start + line.start })));
     const overrides = Array.filterMap(placed, ({ run, line }) => Option.match(run.direction, { onNone: () => Result.failVoid, onSome: (overriding) => Result.succeed({ span: line, direction: overriding }) }));
-    const bidi = BidiInfo.resolve(text, Array.headNonEmpty(runs).settings.direction, overrides).resetLine();
+    const bidi = BidiInfo.of(text, Array.headNonEmpty(runs).settings.direction, overrides);
     const items = Array.flatMap(placed, ({ face, run, settings, span, line }) =>
-        Array.map(Array.match(bidi.splitRuns(line), { onEmpty: () => Array.of({ span: line, level: bidi.baseLevel, direction: bidi.base }), onNonEmpty: Function.identity }), (cut) => {
+        Array.map(Array.match(bidi.runs(line, Span.of(text)), { onEmpty: () => Array.of({ span: line, level: bidi.baseLevel(), direction: bidi.base() }), onNonEmpty: Function.identity }), (cut) => {
             const item = Span.make({ start: span.start + cut.span.start - line.start, end: span.start + cut.span.end - line.start });
             const touching = kerns.filter(({ index, length }) => index - 1 < cut.span.end && cut.span.start < index + length).map((row) => ({ ...row, index: row.index - line.start + span.start }));
             return { level: cut.level, item: { face, settings, run: { ...run, item: Option.some(item), direction: Option.some(cut.direction), kerns: touching }, scriptFamily: ScriptFamily.of(item.slice(run.text)) } };
         }),
     );
-    return { text, direction: bidi.base, items };
+    return { text, direction: bidi.base(), items };
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

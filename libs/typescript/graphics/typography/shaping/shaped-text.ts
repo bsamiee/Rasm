@@ -87,7 +87,7 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
             flags: Array.getUnsafe(GLYPH_FLAGS_BY_MASK, info.flags & GlyphFlag.DEFINED),
         }));
         const [first, last] = [infos.at(0)?.cluster ?? 0, infos.at(-1)?.cluster ?? 0];
-        const backward = !vertical && Option.match(direction, { onSome: (given) => given === 'RTL', onNone: () => (first === last ? BidiInfo.resolve(span.slice(text), Option.none()).base === 'RTL' : first > last) });
+        const backward = !vertical && Option.match(direction, { onSome: (given) => given === 'RTL', onNone: () => (first === last ? BidiInfo.of(span.slice(text), Option.none()).base() === 'RTL' : first > last) });
         const marked = Option.liftPredicate(style.marks, (marks) => marks.x !== 0 || marks.y !== 0).pipe(
             Option.match({
                 onNone: () => shaped,

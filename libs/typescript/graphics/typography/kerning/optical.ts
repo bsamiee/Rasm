@@ -54,7 +54,7 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
     readonly #kernings = new Map<Span, Map<Span, (preceding: Span, following: Span) => number>>();
 
     bidi(direction: TextStyle['direction']) {
-        return this.#bidi.getOrInsertComputed(Option.getOrUndefined(direction), () => BidiInfo.resolve(this.text, direction));
+        return this.#bidi.getOrInsertComputed(Option.getOrUndefined(direction), () => BidiInfo.of(this.text, direction));
     }
     rewritten(index: number) {
         return this.#rewrites.getOrInsertComputed(index, () => {
@@ -66,7 +66,7 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
         const run = Array.getUnsafe(this.runs, index);
         const bidi = this.bidi(run.settings.direction);
         const { offset } = this.rewritten(index);
-        return bidi.splitRuns(run.span).flatMap((split) => {
+        return bidi.runs(run.span).flatMap((split) => {
             const scriptFamily = ScriptFamily.of(split.span.slice(this.text));
             const clusters = new Set(this.shape(index, split.span, split.level).glyphs.map(Struct.get('cluster')));
             const covered = new Set(Span.numerals(this.text, split.span).flatMap(({ start, end }) => Array.range(start, end - 1)));
@@ -95,7 +95,7 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
     visual(direction: TextStyle['direction'], owners: ReadonlyMap<number, Placed>) {
         const bidi = this.bidi(direction);
         return this.#visuals.getOrInsertComputed(bidi, () => {
-            const order = bidi.reorderVisual();
+            const order = bidi.visual(Span.of(this.text));
             const owned = order.map((logical, at) => Option.map(Option.fromUndefinedOr(owners.get(logical)), (unit): OwnedAt => ({ at, unit })));
             return { order, position: new Map(order.map((logical, at) => [logical, at] as const)), nearest: { left: carry(owned), right: carry(owned.toReversed()).toReversed() } };
         });
@@ -177,7 +177,7 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
                     ShapedText.Run.make({
                         text: placed.map(Struct.get('text')).join(''),
                         item: Option.some(Span.make({ start: locate(preceding.run, preceding.item.start), end: locate(following.run, following.item.end) })),
-                        direction: Option.some(BidiInfo.directionOf(following.level)),
+                        direction: Option.some(Direction.ofLevel(following.level)),
                         features: placed.flatMap(({ text, settings, at }) => Record.collect(settings.features, (tag, value) => new Feature(tag, value, at, at + text.length))),
                     }),
                 ),
@@ -192,7 +192,7 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
     }
     shape(index: number, span: Span, level: number) {
         const run = Array.getUnsafe(this.runs, index);
-        return ShapedText.of(run.face, ShapedText.Run.make({ text: run.span.slice(this.text), item: Option.some(Span.make({ start: span.start - run.span.start, end: span.end - run.span.start })), direction: Option.some(BidiInfo.directionOf(level)) }), run.settings);
+        return ShapedText.of(run.face, ShapedText.Run.make({ text: run.span.slice(this.text), item: Option.some(Span.make({ start: span.start - run.span.start, end: span.end - run.span.start })), direction: Option.some(Direction.ofLevel(level)) }), run.settings);
     }
 }
 
