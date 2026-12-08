@@ -112,7 +112,7 @@ blank('publishes a draft to the page of the owner at once and of a visitor on th
     await editing(owner).getByRole('textbox', { name: 'Title' }).fill('Harbour Library');
     await editing(owner).getByRole('button', { name: 'Publish', exact: true }).click();
     await expect(editing(owner).getByText('Draft saved and published')).toBeVisible();
-    await editing(owner).getByRole('button', { name: 'Close portfolio editor' }).click();
+    await editing(owner).getByRole('button', { name: 'Close', exact: true }).click();
     await expect(chapters(owner)).toHaveText(['Harbour Library']);
     await page.goto('/');
     await expect(chapters(page)).toHaveText(['Harbour Library']);

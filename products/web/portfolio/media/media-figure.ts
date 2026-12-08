@@ -1,9 +1,10 @@
 import { Icon } from '@rasm/web-ui/display/icon';
+import { Dialog } from '@rasm/web-ui/overlay/dialog';
 import { Match, Schema } from 'effect';
 import { Component, Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand, HtmlMount } from 'effect/ui/html';
-import { Button, Dialog, Toolbar } from 'effect/ui/kit';
-import { ArrowUpRight, Expand, Minus, Plus, X } from 'lucide';
+import { DialogTrigger } from 'effect/ui/kit';
+import { Expand } from 'lucide';
 import { Labels } from '#/media/labels';
 import { MediaElement } from '#/media/media-element';
 import { MediaStatus } from '#/media/status';
@@ -13,7 +14,6 @@ import { Placement } from '#/model/placement';
 
 const TransitionPhase = Schema.Literals(['closed', 'arming-open', 'open', 'closing']);
 
-const PanzoomProps = Schema.Struct({ href: Schema.String });
 const MediaFigureProps = Schema.Struct({
     placement: Schema.toType(Placement),
     active: Schema.Boolean,
@@ -41,49 +41,7 @@ const MediaFigureMessage = UiSchema.TaggedEnum({
 
 const transition = (owned: boolean) => (owned ? { viewTransitionName: 'active-media' } : {});
 
-const LazyPanzoom = Component.lazy('Panzoom', () =>
-    import('@rasm/web-ui/interaction/viewport').then(({ Viewport }) =>
-        Html.component({
-            name: 'Panzoom',
-            props: PanzoomProps,
-            model: Schema.Null,
-            message: Schema.Never,
-            slots: ['content'] as const,
-        }).make({
-            init: () => null,
-            update: ($) => $.model,
-            view: (h) =>
-                Viewport(h, {
-                    key: 'viewport',
-                    props: { step: Math.exp(0.3), wheel: 0.01, bounds: { minimum: 1, maximum: 4 }, keys: true },
-                    view: (viewport) =>
-                        h.div.class('viewer-panzoom').children(
-                            h.div.class('viewer-controls').children(
-                                Toolbar(h, {
-                                    key: 'panzoom-toolbar',
-                                    props: { items: [{ value: 'zoom-out' }, { value: 'fit' }, { value: 'zoom-in' }] },
-                                    view: (tb) =>
-                                        tb
-                                            .root(h.div)
-                                            .attr('aria-label', 'Zoom')
-                                            .children(
-                                                Button(h, { element: viewport.zoomOut(tb.button({ element: h.button.key('zoom-out'), value: 'zoom-out' })) })
-                                                    .attr('aria-label', 'Zoom out')
-                                                    .children(Icon(h, { key: 'zoom-out', props: { icon: Minus } })),
-                                                Button(h, { element: viewport.reset(tb.button({ element: h.button.key('fit'), value: 'fit' })) }).children('Fit'),
-                                                Button(h, { element: viewport.zoomIn(tb.button({ element: h.button.key('zoom-in'), value: 'zoom-in' })) })
-                                                    .attr('aria-label', 'Zoom in')
-                                                    .children(Icon(h, { key: 'zoom-in', props: { icon: Plus } })),
-                                            ),
-                                }),
-                                h.a.attrs({ href: h.props.href, rel: 'noreferrer', target: '_blank' }).children('Original', Icon(h, { key: 'original', props: { icon: ArrowUpRight } })),
-                            ),
-                            viewport.frame(h.div.class('viewer-stage')).children(viewport.surface(h.div.class('viewer-surface')).children(h.slots.content)),
-                        ),
-                }),
-        }),
-    ),
-);
+const LazyPanzoom = Component.lazy('Panzoom', () => import('#/media/panzoom').then((module) => module.Panzoom));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -120,6 +78,8 @@ const MediaFigure = Html.component({
             Match.when({ kind: 'image', role: 'photograph', framing: { mode: 'cover' } }, ({ framing: { mode } }) => mode),
             Match.orElse(() => undefined),
         );
+        const popupId = `d${h.id('viewer')}`;
+        const expanded = (key: string, shown: typeof MediaElement.Presentation.Type) => MediaElement(h, { key, props: { active: true, placement, presentation: shown, priority: false } });
         const description = placement.description === undefined ? undefined : h.details.class('media-description', 'hint').children(h.summary(Labels.descriptionLabel(placement)), h.p(placement.description));
         return h.figure
             .class('media-figure')
@@ -161,58 +121,45 @@ const MediaFigure = Html.component({
                                   : undefined,
                               viewer === undefined
                                   ? undefined
-                                  : Dialog(h, {
-                                        key: 'viewer-dialog',
-                                        props: { open: isOpen, id: `d${h.id('viewer')}` },
-                                        onEmit: {
-                                            RequestedOpen: () => MediaFigureMessage.RequestedOpen(),
-                                            RequestedClose: () => MediaFigureMessage.RequestedClose(),
-                                            Settled: () => undefined,
-                                        },
-                                        view: (dialog) => {
-                                            const expanded = (key: string, shown: typeof MediaElement.Presentation.Type) => MediaElement(h, { key, props: { active: true, placement: viewer, presentation: shown, priority: false } });
-                                            return h.div.class('viewer-trigger-host').children(
-                                                dialog.trigger(h.button.class('icon-button').attrs({ id: `d${h.id('viewer-trigger')}`, 'aria-label': `Expand ${Labels.placementTitle(viewer)}` })).children(Icon(h, { key: 'expand', props: { icon: Expand } })),
-                                                dialog.portal(h.div)?.children(
-                                                    dialog.backdrop(h.div.class('modal-backdrop', 'viewer-backdrop')),
-                                                    dialog.viewport(h.div.class('modal-viewport')).children(
-                                                        dialog.popup(h.div.class('viewer-dialog')).children(
-                                                            h.div
-                                                                .class('viewer-header')
-                                                                .children(
-                                                                    dialog.title(h.h2.class('viewer-heading')).children(viewer.kind === 'pdf' ? viewer.asset.name : Labels.placementTitle(viewer)),
-                                                                    dialog.close(h.button.class('icon-button').attr('aria-label', 'Close viewer')).children(Icon(h, { key: 'close', props: { icon: X } })),
-                                                                ),
-                                                            viewer.kind === 'image' ? dialog.description(h.p.class('viewer-hint')).children('Pinch, Control-scroll, or press + and − to zoom. Drag or press arrow keys to move') : undefined,
-                                                            viewer.kind === 'pdf'
-                                                                ? h.div
-                                                                      .class('viewer-media-host')
+                                  : h.div.class('viewer-trigger-host').children(
+                                        DialogTrigger(h, {
+                                            element: h.button.class('icon-button').attr('aria-label', `Expand ${Labels.placementTitle(viewer)}`),
+                                            props: { open: isOpen, popupId },
+                                            onPress: MediaFigureMessage.RequestedOpen(),
+                                        }).children(Icon(h, { key: 'expand', props: { icon: Expand } })),
+                                        Dialog(h, {
+                                            key: 'viewer-dialog',
+                                            props: { open: isOpen, id: popupId, title: viewer.kind === 'pdf' ? viewer.asset.name : Labels.placementTitle(viewer), ...(viewer.kind === 'image' ? { description: 'Pinch, Control-scroll, or press + and − to zoom. Drag or press arrow keys to move' } : {}) },
+                                            onEmit: { RequestedClose: () => MediaFigureMessage.RequestedClose(), Settled: () => undefined },
+                                            slots: {
+                                                body: h.div.class('viewer').children(
+                                                    viewer.kind === 'pdf'
+                                                        ? h.div
+                                                              .class('viewer-media-host')
+                                                              .style(transition(isOpen))
+                                                              .children(expanded(`expanded-${viewer.asset.id}-${viewer.page.number}`, 'expanded'))
+                                                        : LazyPanzoom(h, {
+                                                              key: `panzoom-${viewer.asset.id}`,
+                                                              props: { href: viewer.asset.href },
+                                                              slots: {
+                                                                  content: h.div
+                                                                      .class('viewer-media-frame')
                                                                       .style(transition(isOpen))
-                                                                      .children(expanded(`expanded-${viewer.asset.id}-${viewer.page.number}`, 'expanded'))
-                                                                : LazyPanzoom(h, {
-                                                                      key: `panzoom-${viewer.asset.id}`,
-                                                                      props: { href: viewer.asset.href },
-                                                                      slots: {
-                                                                          content: h.div
-                                                                              .class('viewer-media-frame')
-                                                                              .style(transition(isOpen))
-                                                                              .children(expanded(`expanded-${viewer.asset.id}`, 'expanded')),
-                                                                      },
-                                                                      fallback: (result) =>
-                                                                          result._tag === 'Failure'
-                                                                              ? MediaStatus.failure(h, { asset: viewer.asset, message: 'Viewer failed to load' })
-                                                                              : h.div
-                                                                                    .class('viewer-stage', 'viewer-stage-fallback')
-                                                                                    .style(transition(isOpen))
-                                                                                    .children(expanded(`fallback-${viewer.asset.id}`, 'preview')),
-                                                                  }),
-                                                            viewer.kind === 'image' ? description : undefined,
-                                                        ),
-                                                    ),
+                                                                      .children(expanded(`expanded-${viewer.asset.id}`, 'expanded')),
+                                                              },
+                                                              fallback: (result) =>
+                                                                  result._tag === 'Failure'
+                                                                      ? MediaStatus.failure(h, { asset: viewer.asset, message: 'Viewer failed to load' })
+                                                                      : h.div
+                                                                            .class('viewer-stage', 'viewer-stage-fallback')
+                                                                            .style(transition(isOpen))
+                                                                            .children(expanded(`fallback-${viewer.asset.id}`, 'preview')),
+                                                          }),
+                                                    viewer.kind === 'image' ? description : undefined,
                                                 ),
-                                            );
-                                        },
-                                    }),
+                                            },
+                                        }),
+                                    ),
                           ),
                           viewer?.kind === 'image' ? undefined : description,
                       ],

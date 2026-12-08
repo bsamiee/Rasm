@@ -1,13 +1,14 @@
 import '#/editor/editor.css';
 import { Icon } from '@rasm/web-ui/display/icon';
 import { Field } from '@rasm/web-ui/form/field';
+import { Dialog } from '@rasm/web-ui/overlay/dialog';
 import { Overlay } from '@rasm/web-ui/overlay/host';
 import { Array, Effect, Match, Optic, Option, Predicate, Record, Schema, Stream, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { Command, Component, Mount, type Renderer, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand } from 'effect/ui/html';
-import { Button, Dialog, FileDropRejectReason, Form, Tabs, Toolbar } from 'effect/ui/kit';
-import { ArrowLeft, X } from 'lucide';
+import { Button, FileDropRejectReason, Form, Tabs, Toolbar } from 'effect/ui/kit';
+import { ArrowLeft } from 'lucide';
 import { Compositions } from '#/editor/compositions';
 import { Entries } from '#/editor/entries';
 import { Library } from '#/editor/library';
@@ -422,276 +423,267 @@ const Panel = Html.component({
         ];
         return Dialog(h, {
             key: 'editor-dialog',
-            props: { open, id: popupId, disablePointerDismissal: working },
-            onEmit: {
-                RequestedOpen: () => undefined,
-                RequestedClose: () => EditorMessage.RequestedClose(),
-                Settled: () => undefined,
+            props: {
+                open,
+                id: popupId,
+                disablePointerDismissal: working,
+                title: 'Portfolio editor',
+                ...EditorState.DraftLoad.match(model.document, {
+                    Loading: () => ({ description: 'Loading draft…' }),
+                    Failed: () => ({ description: 'Draft failed to load' }),
+                    Loaded: () => ({}),
+                }),
             },
-            view: (dialog) =>
-                h.div.children(
-                    dialog.portal(h.div)?.children(
-                        dialog.backdrop(h.div.class('modal-backdrop')),
-                        dialog.viewport(h.div.class('modal-viewport', 'editor-viewport')).children(
-                            dialog
-                                .popup(h.div.class('editor'))
-                                .onMount(MountUnsavedGuard({ dirty: pendingCount > 0 || (EditorState.DraftLoad.guards.Loaded(model.document) && model.document.draft.portfolio !== model.document.draft.saved) }))
-                                .children(
-                                    Overlay.Host(h, { key: 'overlay' }),
-                                    h.header(
-                                        dialog.title(h.h2).children('Portfolio editor', h.span.class('accent').children('.')),
-                                        EditorState.DraftLoad.match(model.document, {
-                                            Loading: () => dialog.description(h.p).children('Loading draft…'),
-                                            Failed: () => dialog.description(h.p).children('Draft failed to load'),
-                                            Loaded: () => undefined,
-                                        }),
-                                        dialog.close(h.button.class('icon-button').attrs({ 'aria-label': 'Close portfolio editor', disabled: working ? '' : undefined })).children(Icon(h, { key: 'close', props: { icon: X } })),
+            onEmit: { RequestedClose: () => EditorMessage.RequestedClose(), Settled: () => undefined },
+            slots: {
+                body: h.div
+                    .class('editor')
+                    .onMount(MountUnsavedGuard({ dirty: pendingCount > 0 || (EditorState.DraftLoad.guards.Loaded(model.document) && model.document.draft.portfolio !== model.document.draft.saved) }))
+                    .children(
+                        Overlay.Host(h, { key: 'overlay' }),
+                        EditorState.DraftLoad.match(model.document, {
+                            Loading: () => undefined,
+                            Failed: ({ error }) => h.div.class('editor-failure').children(RequestAlert(h, { error }), Button(h, { onPress: EditorMessage.RetriedLoad() }).class('button').children('Try again')),
+                            Loaded: ({ draft }) => [
+                                h.div.class('draft-bar').children(
+                                    Toolbar(h, {
+                                        key: 'draft-toolbar',
+                                        props: {
+                                            items: [
+                                                { value: 'save', disabled: working },
+                                                { value: 'preview', disabled: working },
+                                                { value: 'publish', disabled: working || pendingCount > 0 },
+                                            ],
+                                        },
+                                        view: (toolbar) =>
+                                            toolbar.root(h.div.class('draft-toolbar').attr('aria-label', 'Draft')).children(
+                                                toolbar
+                                                    .button({ element: h.button.ref(SaveRef).class('button', 'button-ghost'), value: 'save' })
+                                                    .attrs({ form: FORM_ID, type: 'submit', disabled: working ? '' : undefined })
+                                                    .on('click', EditorMessage.ArmedSubmit({ publish: false }))
+                                                    .children('Save draft'),
+                                                toolbar
+                                                    .button({ element: h.button.class('button', 'button-ghost'), value: 'preview' })
+                                                    .attrs({ type: 'button', disabled: working ? '' : undefined })
+                                                    .on('click', EditorMessage.ClickedPreview())
+                                                    .children('Preview draft'),
+                                                toolbar
+                                                    .button({ element: h.button.class('button'), value: 'publish' })
+                                                    .attrs({
+                                                        'aria-describedby': pendingCount > 0 ? UPLOADS_HINT_ID : undefined,
+                                                        form: FORM_ID,
+                                                        type: 'submit',
+                                                        disabled: working || pendingCount > 0 ? '' : undefined,
+                                                    })
+                                                    .on('click', EditorMessage.ArmedSubmit({ publish: true }))
+                                                    .children('Publish'),
+                                            ),
+                                    }),
+                                    h.output(
+                                        Match.value({ busy: model.busy, dirty: draft.portfolio !== draft.saved, saved: model.saveResult }).pipe(
+                                            Match.when({ busy: 'reloading' }, () => 'Loading latest draft…'),
+                                            Match.when({ busy: 'saving' }, () => 'Saving…'),
+                                            Match.when({ dirty: true }, () => 'Unsaved draft'),
+                                            Match.when({ saved: { publish: true } }, () => 'Draft saved and published'),
+                                            Match.when({ saved: { publish: false } }, () => 'Draft saved. Published work unchanged'),
+                                            Match.orElse(() => 'Private draft'),
+                                        ),
                                     ),
-                                    EditorState.DraftLoad.match(model.document, {
-                                        Loading: () => undefined,
-                                        Failed: ({ error }) => h.div.class('editor-failure').children(RequestAlert(h, { error }), Button(h, { onPress: EditorMessage.RetriedLoad() }).class('button').children('Try again')),
-                                        Loaded: ({ draft }) => [
-                                            h.div.class('draft-bar').children(
-                                                Toolbar(h, {
-                                                    key: 'draft-toolbar',
-                                                    props: {
-                                                        items: [
-                                                            { value: 'save', disabled: working },
-                                                            { value: 'preview', disabled: working },
-                                                            { value: 'publish', disabled: working || pendingCount > 0 },
-                                                        ],
+                                    Option.match(Option.fromNullOr(model.saveError), {
+                                        onNone: () => undefined,
+                                        onSome: ({ error, portfolio }) =>
+                                            h.div(
+                                                RequestAlert(h, { error, onField: (path) => EditorMessage.LocatedField({ path, snapshot: portfolio }) }),
+                                                EditorState.RequestError.matchOrElse(
+                                                    error,
+                                                    {
+                                                        PreconditionFailed: ({ revision }) => {
+                                                            const replacement = Labels.confirm('Replace newer draft', `Saves these edits over draft revision ${revision}. Published work changes on next publish`);
+                                                            return h.div.class('actions').children(
+                                                                Button(h, { props: { disabled: working || pendingCount > 0 }, onPress: EditorMessage.Confirming({ prompt: reload, action: Confirmed.ConfirmedReloadDraft() }) })
+                                                                    .class('button', 'button-ghost')
+                                                                    .children(reload.title),
+                                                                Button(h, { props: { disabled: working }, onPress: EditorMessage.Confirming({ prompt: replacement, action: Confirmed.ConfirmedReplaceDraft({ revision }) }) })
+                                                                    .class('button', 'button-ghost')
+                                                                    .children(replacement.title),
+                                                            );
+                                                        },
                                                     },
-                                                    view: (toolbar) =>
-                                                        toolbar.root(h.div.class('draft-toolbar').attr('aria-label', 'Draft')).children(
-                                                            toolbar
-                                                                .button({ element: h.button.ref(SaveRef).class('button', 'button-ghost'), value: 'save' })
-                                                                .attrs({ form: FORM_ID, type: 'submit', disabled: working ? '' : undefined })
-                                                                .on('click', EditorMessage.ArmedSubmit({ publish: false }))
-                                                                .children('Save draft'),
-                                                            toolbar
-                                                                .button({ element: h.button.class('button', 'button-ghost'), value: 'preview' })
-                                                                .attrs({ type: 'button', disabled: working ? '' : undefined })
-                                                                .on('click', EditorMessage.ClickedPreview())
-                                                                .children('Preview draft'),
-                                                            toolbar
-                                                                .button({ element: h.button.class('button'), value: 'publish' })
-                                                                .attrs({
-                                                                    'aria-describedby': pendingCount > 0 ? UPLOADS_HINT_ID : undefined,
-                                                                    form: FORM_ID,
-                                                                    type: 'submit',
-                                                                    disabled: working || pendingCount > 0 ? '' : undefined,
-                                                                })
-                                                                .on('click', EditorMessage.ArmedSubmit({ publish: true }))
-                                                                .children('Publish'),
-                                                        ),
-                                                }),
-                                                h.output(
-                                                    Match.value({ busy: model.busy, dirty: draft.portfolio !== draft.saved, saved: model.saveResult }).pipe(
-                                                        Match.when({ busy: 'reloading' }, () => 'Loading latest draft…'),
-                                                        Match.when({ busy: 'saving' }, () => 'Saving…'),
-                                                        Match.when({ dirty: true }, () => 'Unsaved draft'),
-                                                        Match.when({ saved: { publish: true } }, () => 'Draft saved and published'),
-                                                        Match.when({ saved: { publish: false } }, () => 'Draft saved. Published work unchanged'),
-                                                        Match.orElse(() => 'Private draft'),
-                                                    ),
+                                                    () => undefined,
                                                 ),
-                                                Option.match(Option.fromNullOr(model.saveError), {
-                                                    onNone: () => undefined,
-                                                    onSome: ({ error, portfolio }) =>
-                                                        h.div(
-                                                            RequestAlert(h, { error, onField: (path) => EditorMessage.LocatedField({ path, snapshot: portfolio }) }),
-                                                            EditorState.RequestError.matchOrElse(
-                                                                error,
+                                            ),
+                                    }),
+                                    model.reloadError === null ? undefined : RequestAlert(h, { error: model.reloadError }),
+                                    model.deleteError === null ? undefined : RequestAlert(h, { error: model.deleteError, conflict: 'Saved or published work uses file. Remove its placements and publish before deleting' }),
+                                    pendingCount > 0
+                                        ? h.p.attr('id', UPLOADS_HINT_ID).children(
+                                              `${Labels.format.count(pendingCount, { one: 'file not uploaded', other: 'files not uploaded' })}. Upload or remove before publishing or reloading `,
+                                              Button(h, { onPress: EditorMessage.SelectedTab({ tab: 'files' }) })
+                                                  .class('quiet-link')
+                                                  .children('View uploads'),
+                                          )
+                                        : undefined,
+                                ),
+                                h.fieldset.attr('disabled', working ? '' : undefined).children(
+                                    Tabs(h, {
+                                        key: 'editor-tabs',
+                                        props: {
+                                            value: model.tab,
+                                            tabs: [
+                                                { value: 'entries', disabled: working },
+                                                { value: 'files', disabled: working },
+                                                { value: 'profile', disabled: working, keepMounted: true },
+                                            ],
+                                        },
+                                        onEmit: { Selected: ({ value }) => (Schema.is(EditorState.Tab)(value) ? EditorMessage.SelectedTab({ tab: value }) : undefined) },
+                                        view: (tabs) =>
+                                            tabs.root(h.div.class('editor-tabs')).children(
+                                                tabs
+                                                    .list(h.div.class('editor-tablist').attr('aria-label', 'Portfolio editing'))
+                                                    .children(
+                                                        tabs.tab({ element: h.button.class('editor-tab'), value: 'entries' }).children('Projects and studies'),
+                                                        tabs.tab({ element: h.button.class('editor-tab'), value: 'files' }).children(pendingCount > 0 ? `Files (${pendingCount})` : 'Files'),
+                                                        tabs.tab({ element: h.button.class('editor-tab'), value: 'profile' }).children('Profile and hero'),
+                                                    ),
+                                                tabs.panel({ element: h.div.class('editor-tabpanel'), value: 'entries' })?.children(
+                                                    EditorState.Workspace.match(model.workspace, {
+                                                        Entries: ({ last }) => entriesList(draft, last),
+                                                        Place: (place) =>
+                                                            Option.match(
+                                                                Array.findFirst(draft.portfolio.entries, ({ id }) => id === place.entry),
                                                                 {
-                                                                    PreconditionFailed: ({ revision }) => {
-                                                                        const replacement = Labels.confirm('Replace newer draft', `Saves these edits over draft revision ${revision}. Published work changes on next publish`);
-                                                                        return h.div.class('actions').children(
-                                                                            Button(h, { props: { disabled: working || pendingCount > 0 }, onPress: EditorMessage.Confirming({ prompt: reload, action: Confirmed.ConfirmedReloadDraft() }) })
+                                                                    onNone: () => entriesList(draft, null),
+                                                                    onSome: (entry) => [
+                                                                        h.div.class('panel-heading').children(
+                                                                            h.h3
+                                                                                .ref(HeadingRef)
+                                                                                .attr('tabindex', '-1')
+                                                                                .children(`Add to ${Labels.entryTitle(entry)}`),
+                                                                            Button(h, { onPress: EditorMessage.OpenedEntry({ entry: entry.id, composition: null }) })
                                                                                 .class('button', 'button-ghost')
-                                                                                .children(reload.title),
-                                                                            Button(h, { props: { disabled: working }, onPress: EditorMessage.Confirming({ prompt: replacement, action: Confirmed.ConfirmedReplaceDraft({ revision }) }) })
-                                                                                .class('button', 'button-ghost')
-                                                                                .children(replacement.title),
-                                                                        );
-                                                                    },
+                                                                                .children(Icon(h, { key: 'back', props: { icon: ArrowLeft } }), 'Back to entry'),
+                                                                        ),
+                                                                        PlaceFile(h, {
+                                                                            key: `place-${entry.id}-${place.asset ?? 'none'}`,
+                                                                            props: { assets: draft.assets, assetId: place.asset },
+                                                                            onEmit: {
+                                                                                SelectedAsset: ({ assetId }) => EditorMessage.ChangedPlaceAsset({ asset: assetId }),
+                                                                                AddedCompositions: ({ compositions }) => EditorMessage.AddedPlacedCompositions({ entry: entry.id, compositions }),
+                                                                            },
+                                                                        }),
+                                                                    ],
                                                                 },
-                                                                () => undefined,
                                                             ),
-                                                        ),
-                                                }),
-                                                model.reloadError === null ? undefined : RequestAlert(h, { error: model.reloadError }),
-                                                model.deleteError === null ? undefined : RequestAlert(h, { error: model.deleteError, conflict: 'Saved or published work uses file. Remove its placements and publish before deleting' }),
-                                                pendingCount > 0
-                                                    ? h.p.attr('id', UPLOADS_HINT_ID).children(
-                                                          `${Labels.format.count(pendingCount, { one: 'file not uploaded', other: 'files not uploaded' })}. Upload or remove before publishing or reloading `,
-                                                          Button(h, { onPress: EditorMessage.SelectedTab({ tab: 'files' }) })
-                                                              .class('quiet-link')
-                                                              .children('View uploads'),
-                                                      )
-                                                    : undefined,
-                                            ),
-                                            h.fieldset.attr('disabled', working ? '' : undefined).children(
-                                                Tabs(h, {
-                                                    key: 'editor-tabs',
-                                                    props: {
-                                                        value: model.tab,
-                                                        tabs: [
-                                                            { value: 'entries', disabled: working },
-                                                            { value: 'files', disabled: working },
-                                                            { value: 'profile', disabled: working, keepMounted: true },
-                                                        ],
-                                                    },
-                                                    onEmit: { Selected: ({ value }) => (Schema.is(EditorState.Tab)(value) ? EditorMessage.SelectedTab({ tab: value }) : undefined) },
-                                                    view: (tabs) =>
-                                                        tabs.root(h.div.class('editor-tabs')).children(
-                                                            tabs
-                                                                .list(h.div.class('editor-tablist').attr('aria-label', 'Portfolio editing'))
-                                                                .children(
-                                                                    tabs.tab({ element: h.button.class('editor-tab'), value: 'entries' }).children('Projects and studies'),
-                                                                    tabs.tab({ element: h.button.class('editor-tab'), value: 'files' }).children(pendingCount > 0 ? `Files (${pendingCount})` : 'Files'),
-                                                                    tabs.tab({ element: h.button.class('editor-tab'), value: 'profile' }).children('Profile and hero'),
-                                                                ),
-                                                            tabs.panel({ element: h.div.class('editor-tabpanel'), value: 'entries' })?.children(
-                                                                EditorState.Workspace.match(model.workspace, {
-                                                                    Entries: ({ last }) => entriesList(draft, last),
-                                                                    Place: (place) =>
-                                                                        Option.match(
-                                                                            Array.findFirst(draft.portfolio.entries, ({ id }) => id === place.entry),
-                                                                            {
-                                                                                onNone: () => entriesList(draft, null),
-                                                                                onSome: (entry) => [
-                                                                                    h.div.class('panel-heading').children(
-                                                                                        h.h3
-                                                                                            .ref(HeadingRef)
-                                                                                            .attr('tabindex', '-1')
-                                                                                            .children(`Add to ${Labels.entryTitle(entry)}`),
-                                                                                        Button(h, { onPress: EditorMessage.OpenedEntry({ entry: entry.id, composition: null }) })
-                                                                                            .class('button', 'button-ghost')
-                                                                                            .children(Icon(h, { key: 'back', props: { icon: ArrowLeft } }), 'Back to entry'),
-                                                                                    ),
-                                                                                    PlaceFile(h, {
-                                                                                        key: `place-${entry.id}-${place.asset ?? 'none'}`,
-                                                                                        props: { assets: draft.assets, assetId: place.asset },
-                                                                                        onEmit: {
-                                                                                            SelectedAsset: ({ assetId }) => EditorMessage.ChangedPlaceAsset({ asset: assetId }),
-                                                                                            AddedCompositions: ({ compositions }) => EditorMessage.AddedPlacedCompositions({ entry: entry.id, compositions }),
-                                                                                        },
-                                                                                    }),
-                                                                                ],
-                                                                            },
-                                                                        ),
-                                                                    Entry: (opened) =>
-                                                                        Option.match(
-                                                                            Array.findFirst(draft.portfolio.entries, ({ id }) => id === opened.entry),
-                                                                            {
-                                                                                onNone: () => entriesList(draft, null),
-                                                                                onSome: (entry) =>
-                                                                                    h.div
-                                                                                        .key(entry.id)
-                                                                                        .class('entry-editor')
-                                                                                        .children(
-                                                                                            h.div.class('panel-heading').children(
-                                                                                                h.h3.ref(HeadingRef).attr('tabindex', '-1').children(Labels.entryTitle(entry)),
-                                                                                                Button(h, { onPress: EditorMessage.ReturnedToEntries({ last: entry.id }) })
-                                                                                                    .class('button', 'button-ghost')
-                                                                                                    .children('Back to entries'),
-                                                                                            ),
-                                                                                            Entries.Fields(h, {
-                                                                                                entry,
-                                                                                                detailsOpen: model.entryDetailsOpen,
-                                                                                                titleRef: TitleRef,
-                                                                                                onToggleDetails: (isOpen) => EditorMessage.ToggledEntryDetails({ open: isOpen }),
-                                                                                                onField: (key, value) => EditorMessage.UpdatedEntryField({ entry: entry.id, key, value }),
-                                                                                                onKind: (kind) => EditorMessage.UpdatedEntryKind({ entry: entry.id, kind }),
-                                                                                                onClearCover: EditorMessage.ClearedEntryCover({ entry: entry.id }),
-                                                                                            }),
-                                                                                            Compositions(h, {
-                                                                                                assets: draft.assets,
-                                                                                                entry,
-                                                                                                selected: opened.composition,
-                                                                                                choosing: model.choosingComposition,
-                                                                                                editorRef: ComposingRef,
-                                                                                                onToggleChoosing: EditorMessage.ToggledChoosingComposition(),
-                                                                                                onSelect: (composition) => EditorMessage.SelectedComposition({ entry: entry.id, composition }),
-                                                                                                onUpload: EditorMessage.RequestedUploadForEntry({ entry: entry.id }),
-                                                                                                onPlace: EditorMessage.OpenedPlace({ entry: entry.id, asset: null }),
-                                                                                                onUpdateCompositions: (compositions) => EditorMessage.UpdatedCompositions({ entry: entry.id, compositions }),
-                                                                                                onRemove: (prompt, compositions) => EditorMessage.Confirming({ prompt, action: Confirmed.UpdatedCompositions({ entry: entry.id, compositions }) }),
-                                                                                                onUseHero: (placement) => EditorMessage.SetHero({ placement }),
-                                                                                                onUseCover: (placement) => EditorMessage.SetEntryCover({ entry: entry.id, placement }),
-                                                                                            }),
-                                                                                        ),
-                                                                            },
-                                                                        ),
-                                                                }),
+                                                        Entry: (opened) =>
+                                                            Option.match(
+                                                                Array.findFirst(draft.portfolio.entries, ({ id }) => id === opened.entry),
+                                                                {
+                                                                    onNone: () => entriesList(draft, null),
+                                                                    onSome: (entry) =>
+                                                                        h.div
+                                                                            .key(entry.id)
+                                                                            .class('entry-editor')
+                                                                            .children(
+                                                                                h.div.class('panel-heading').children(
+                                                                                    h.h3.ref(HeadingRef).attr('tabindex', '-1').children(Labels.entryTitle(entry)),
+                                                                                    Button(h, { onPress: EditorMessage.ReturnedToEntries({ last: entry.id }) })
+                                                                                        .class('button', 'button-ghost')
+                                                                                        .children('Back to entries'),
+                                                                                ),
+                                                                                Entries.Fields(h, {
+                                                                                    entry,
+                                                                                    detailsOpen: model.entryDetailsOpen,
+                                                                                    titleRef: TitleRef,
+                                                                                    onToggleDetails: (isOpen) => EditorMessage.ToggledEntryDetails({ open: isOpen }),
+                                                                                    onField: (key, value) => EditorMessage.UpdatedEntryField({ entry: entry.id, key, value }),
+                                                                                    onKind: (kind) => EditorMessage.UpdatedEntryKind({ entry: entry.id, kind }),
+                                                                                    onClearCover: EditorMessage.ClearedEntryCover({ entry: entry.id }),
+                                                                                }),
+                                                                                Compositions(h, {
+                                                                                    assets: draft.assets,
+                                                                                    entry,
+                                                                                    selected: opened.composition,
+                                                                                    choosing: model.choosingComposition,
+                                                                                    editorRef: ComposingRef,
+                                                                                    onToggleChoosing: EditorMessage.ToggledChoosingComposition(),
+                                                                                    onSelect: (composition) => EditorMessage.SelectedComposition({ entry: entry.id, composition }),
+                                                                                    onUpload: EditorMessage.RequestedUploadForEntry({ entry: entry.id }),
+                                                                                    onPlace: EditorMessage.OpenedPlace({ entry: entry.id, asset: null }),
+                                                                                    onUpdateCompositions: (compositions) => EditorMessage.UpdatedCompositions({ entry: entry.id, compositions }),
+                                                                                    onRemove: (prompt, compositions) => EditorMessage.Confirming({ prompt, action: Confirmed.UpdatedCompositions({ entry: entry.id, compositions }) }),
+                                                                                    onUseHero: (placement) => EditorMessage.SetHero({ placement }),
+                                                                                    onUseCover: (placement) => EditorMessage.SetEntryCover({ entry: entry.id, placement }),
+                                                                                }),
+                                                                            ),
+                                                                },
                                                             ),
-                                                            tabs.panel({ element: h.div.class('editor-tabpanel'), value: 'files' })?.children(
-                                                                Uploads(h, {
-                                                                    assets: draft.assets,
-                                                                    entries: draft.portfolio.entries,
-                                                                    destination: model.uploadDestination,
-                                                                    files: model.uploads,
-                                                                    notices: model.uploadNotices,
-                                                                    selectedId: model.selectedUploadId,
-                                                                    onDestination: (destination) => EditorMessage.SetUploadDestination({ destination }),
-                                                                    onSelectFile: (id) => EditorMessage.SelectedUploadItem({ id }),
-                                                                    onFileDestination: (id, destination) => EditorMessage.SetFileDestination({ id, destination }),
-                                                                    onPicked: (files) => EditorMessage.PickedUploadFiles({ files }),
-                                                                    onRejected: (reason, files) => EditorMessage.RejectedUploadFiles({ reason, names: files.map(Struct.get('name')) }),
-                                                                    onStartAll: EditorMessage.StartedAllUploads(),
-                                                                    onRetry: (id) => EditorMessage.RetriedUpload({ id }),
-                                                                    onRemove: (id) => EditorMessage.RemovedUpload({ id }),
-                                                                    onClearDone: EditorMessage.ClearedCompletedUploads(),
-                                                                    onPlace: (entry, asset) => EditorMessage.OpenedPlace({ entry, asset }),
-                                                                }),
-                                                                UploadRecovery(h, {
-                                                                    recovery: model.recovery,
-                                                                    discarding: model.discarding,
-                                                                    discardError: model.discardError,
-                                                                    queued: model.uploads,
-                                                                    onRefresh: EditorMessage.RefreshedRecovery(),
-                                                                    onDiscard: (prompt, upload) => EditorMessage.Confirming({ prompt, action: Confirmed.ConfirmedDiscardUpload({ upload }) }),
-                                                                }),
-                                                                Library(h, {
-                                                                    assets: draft.assets,
+                                                    }),
+                                                ),
+                                                tabs.panel({ element: h.div.class('editor-tabpanel'), value: 'files' })?.children(
+                                                    Uploads(h, {
+                                                        assets: draft.assets,
+                                                        entries: draft.portfolio.entries,
+                                                        destination: model.uploadDestination,
+                                                        files: model.uploads,
+                                                        notices: model.uploadNotices,
+                                                        selectedId: model.selectedUploadId,
+                                                        onDestination: (destination) => EditorMessage.SetUploadDestination({ destination }),
+                                                        onSelectFile: (id) => EditorMessage.SelectedUploadItem({ id }),
+                                                        onFileDestination: (id, destination) => EditorMessage.SetFileDestination({ id, destination }),
+                                                        onPicked: (files) => EditorMessage.PickedUploadFiles({ files }),
+                                                        onRejected: (reason, files) => EditorMessage.RejectedUploadFiles({ reason, names: files.map(Struct.get('name')) }),
+                                                        onStartAll: EditorMessage.StartedAllUploads(),
+                                                        onRetry: (id) => EditorMessage.RetriedUpload({ id }),
+                                                        onRemove: (id) => EditorMessage.RemovedUpload({ id }),
+                                                        onClearDone: EditorMessage.ClearedCompletedUploads(),
+                                                        onPlace: (entry, asset) => EditorMessage.OpenedPlace({ entry, asset }),
+                                                    }),
+                                                    UploadRecovery(h, {
+                                                        recovery: model.recovery,
+                                                        discarding: model.discarding,
+                                                        discardError: model.discardError,
+                                                        queued: model.uploads,
+                                                        onRefresh: EditorMessage.RefreshedRecovery(),
+                                                        onDiscard: (prompt, upload) => EditorMessage.Confirming({ prompt, action: Confirmed.ConfirmedDiscardUpload({ upload }) }),
+                                                    }),
+                                                    Library(h, {
+                                                        assets: draft.assets,
+                                                        portfolio: draft.portfolio,
+                                                        published: h.reads.site.published.portfolio,
+                                                        chosenId: model.chosenAsset,
+                                                        filesRef: FilesRef,
+                                                        detailRef: FileDetailRef,
+                                                        onChoose: (id) => EditorMessage.ChoseLibraryAsset({ id }),
+                                                        onPlace: (entry, asset) => EditorMessage.OpenedPlace({ entry, asset }),
+                                                        onUseHero: (placement) => EditorMessage.SetHero({ placement }),
+                                                        onDelete: (prompt, id) => EditorMessage.Confirming({ prompt, action: Confirmed.ConfirmedDeleteAsset({ id }) }),
+                                                    }),
+                                                ),
+                                                tabs.panel({ element: h.div.class('editor-tabpanel'), value: 'profile' })?.children(
+                                                    Form(h, {
+                                                        key: 'draft-form',
+                                                        onEmit: { Submitted: () => EditorMessage.SubmittedForm() },
+                                                        view: (form) =>
+                                                            form.root(h.form.ref(FormRef).attr('id', FORM_ID)).children(
+                                                                ...Profile(h, {
                                                                     portfolio: draft.portfolio,
-                                                                    published: h.reads.site.published.portfolio,
-                                                                    chosenId: model.chosenAsset,
-                                                                    filesRef: FilesRef,
-                                                                    detailRef: FileDetailRef,
-                                                                    onChoose: (id) => EditorMessage.ChoseLibraryAsset({ id }),
-                                                                    onPlace: (entry, asset) => EditorMessage.OpenedPlace({ entry, asset }),
-                                                                    onUseHero: (placement) => EditorMessage.SetHero({ placement }),
-                                                                    onDelete: (prompt, id) => EditorMessage.Confirming({ prompt, action: Confirmed.ConfirmedDeleteAsset({ id }) }),
+                                                                    assets: draft.assets,
+                                                                    issue: Option.fromNullOr(model.saveError).pipe(Option.map(Struct.get('error')), Option.filter(EditorState.RequestError.guards.SchemaError), Option.map(Struct.get('issue'))),
+                                                                    heroHeadingRef: HeroHeadingRef,
+                                                                    onField: (name, value) => EditorMessage.UpdatedProfileField({ name, value }),
+                                                                    onHero: (placement) => EditorMessage.SetHero({ placement: placement ?? null }),
+                                                                    onChooseHero: EditorMessage.RequestedChooseHero(),
                                                                 }),
                                                             ),
-                                                            tabs.panel({ element: h.div.class('editor-tabpanel'), value: 'profile' })?.children(
-                                                                Form(h, {
-                                                                    key: 'draft-form',
-                                                                    onEmit: { Submitted: () => EditorMessage.SubmittedForm() },
-                                                                    view: (form) =>
-                                                                        form.root(h.form.ref(FormRef).attr('id', FORM_ID)).children(
-                                                                            ...Profile(h, {
-                                                                                portfolio: draft.portfolio,
-                                                                                assets: draft.assets,
-                                                                                issue: Option.fromNullOr(model.saveError).pipe(Option.map(Struct.get('error')), Option.filter(EditorState.RequestError.guards.SchemaError), Option.map(Struct.get('issue'))),
-                                                                                heroHeadingRef: HeroHeadingRef,
-                                                                                onField: (name, value) => EditorMessage.UpdatedProfileField({ name, value }),
-                                                                                onHero: (placement) => EditorMessage.SetHero({ placement: placement ?? null }),
-                                                                                onChooseHero: EditorMessage.RequestedChooseHero(),
-                                                                            }),
-                                                                        ),
-                                                                }),
-                                                            ),
-                                                        ),
-                                                }),
+                                                    }),
+                                                ),
                                             ),
-                                        ],
                                     }),
                                 ),
-                        ),
+                            ],
+                        }),
                     ),
-                ),
+            },
         });
     },
 });

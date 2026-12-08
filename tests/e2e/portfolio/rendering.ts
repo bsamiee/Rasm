@@ -77,8 +77,8 @@ const paired = () => {
 };
 
 const expanded = () => {
-    const viewer = document.querySelector('.viewer-dialog');
-    (viewer === null ? document.querySelector<HTMLElement>('[aria-label="Expand reading-room.png"]') : null)?.click();
+    const viewer = document.querySelector('.viewer')?.closest('[role="dialog"]');
+    (viewer === undefined ? document.querySelector<HTMLElement>('[aria-label="Expand reading-room.png"]') : null)?.click();
     const frame = viewer?.getBoundingClientRect();
     const stage = viewer?.querySelector('.viewer-stage')?.getBoundingClientRect();
     const margins = frame === undefined ? [] : [frame.top, frame.left, document.documentElement.clientWidth - frame.right, document.documentElement.clientHeight - frame.bottom].map(Math.round);
@@ -86,13 +86,13 @@ const expanded = () => {
         ? null
         : {
               bleeds: margins.every((margin) => margin === 0),
-              front: document.elementFromPoint(stage.left + stage.width / 2, stage.top + stage.height / 2)?.closest('.viewer-dialog') === viewer,
-              focused: document.activeElement?.closest('[role="dialog"]')?.contains(viewer) === true,
+              front: document.elementFromPoint(stage.left + stage.width / 2, stage.top + stage.height / 2)?.closest('[role="dialog"]') === viewer,
+              focused: viewer?.contains(document.activeElement) === true,
           };
 };
 
 const docked = () => {
-    const editor = document.querySelector('.editor')?.getBoundingClientRect();
+    const editor = document.querySelector('.editor')?.closest('[role="dialog"]')?.getBoundingClientRect();
     return editor === undefined ? null : { edges: [document.documentElement.clientWidth - editor.right, editor.top, document.documentElement.clientHeight - editor.bottom].map((gap) => Math.abs(Math.round(gap))), beside: Math.round(editor.left) > 0 };
 };
 
@@ -251,33 +251,33 @@ const drawn = {
             { shows: 'opens the viewer in front of the page with a margin and focus inside it at desktop width', width: DESKTOP, read: expanded, expected: { bleeds: false, front: true, focused: true }, gecko: true },
             { shows: 'opens the viewer over the whole page with focus inside it at phone width', width: PHONE, read: expanded, expected: { bleeds: true, front: true, focused: true } },
             {
-                shows: 'opens the contact sheet, which scrolls to its last composition while Close overview stays in reach and focus stays in the list',
+                shows: 'opens the contact sheet, which scrolls to its last composition while Close stays in reach and focus stays in the list',
                 width: DESKTOP,
                 read: () => {
-                    const modal = document.querySelector('.overview');
-                    (modal === null ? [...document.querySelectorAll<HTMLElement>('[aria-label="Harbour Library composition controls"] button')].find(({ textContent }) => textContent === 'Overview') : undefined)?.click();
+                    const modal = document.querySelector('.overview-list')?.closest('[role="dialog"]');
+                    (modal === undefined ? [...document.querySelectorAll<HTMLElement>('[aria-label="Harbour Library composition controls"] button')].find(({ textContent }) => textContent === 'Overview') : undefined)?.click();
                     const list = modal?.querySelector('[role="listbox"]');
                     list?.scrollTo({ top: list.scrollHeight, behavior: 'instant' });
                     const last = [...(list?.querySelectorAll('[role="option"]') ?? [])].at(-1);
-                    const close = modal?.querySelector('[aria-label="Close overview"]')?.getBoundingClientRect();
+                    const close = [...(modal?.querySelectorAll(':scope > button') ?? [])].find(({ textContent }) => textContent === 'Close')?.getBoundingClientRect();
                     const reached = close === undefined ? null : document.elementFromPoint(close.left + close.width / 2, close.top + close.height / 2);
                     return list === null || list === undefined || close === undefined
                         ? null
                         : {
                               scrolled: list.scrollTop > 0,
                               last: last?.querySelector('.eyebrow')?.textContent ?? null,
-                              close: reached?.closest('button')?.getAttribute('aria-label') ?? null,
+                              close: reached?.closest('button')?.textContent ?? null,
                               focused: list.contains(document.activeElement),
                           };
                 },
-                expected: { scrolled: true, last: 'Composition 10', close: 'Close overview', focused: true },
+                expected: { scrolled: true, last: 'Composition 10', close: 'Close', focused: true },
             },
             {
                 shows: 'fits a sheet in the viewer stage with its text under the pointer and nothing to scroll',
                 width: DESKTOP,
                 read: () => {
-                    const viewer = document.querySelector('.viewer-dialog');
-                    (viewer === null ? document.querySelector<HTMLElement>('[aria-label="Expand drawing-set.pdf · Sheet 1 of 1"]') : null)?.click();
+                    const viewer = document.querySelector('.viewer')?.closest('[role="dialog"]');
+                    (viewer === undefined ? document.querySelector<HTMLElement>('[aria-label="Expand drawing-set.pdf · Sheet 1 of 1"]') : null)?.click();
                     const scroller = viewer?.querySelector('.sheet-scroller');
                     const text = scroller?.querySelector('.textLayer span')?.getBoundingClientRect();
                     return scroller === null || scroller === undefined || text === undefined
@@ -294,8 +294,8 @@ const drawn = {
                 shows: 'scrolls a zoomed sheet inside the viewer stage to 40 across and 30 down',
                 width: DESKTOP,
                 read: () => {
-                    const viewer = document.querySelector('.viewer-dialog');
-                    (viewer === null ? document.querySelector<HTMLElement>('[aria-label="Expand drawing-set.pdf · Sheet 1 of 1"]') : null)?.click();
+                    const viewer = document.querySelector('.viewer')?.closest('[role="dialog"]');
+                    (viewer === undefined ? document.querySelector<HTMLElement>('[aria-label="Expand drawing-set.pdf · Sheet 1 of 1"]') : null)?.click();
                     const scroller = viewer?.querySelector('.sheet-scroller');
                     const spare = scroller === null || scroller === undefined || scroller.querySelector('.textLayer span') === null ? undefined : [scroller.scrollWidth - scroller.clientWidth - 40, scroller.scrollHeight - scroller.clientHeight - 30];
                     (spare?.some((gap) => gap < 0) === true ? viewer?.querySelector<HTMLElement>('[aria-label="Zoom in"]') : null)?.click();
@@ -309,8 +309,8 @@ const drawn = {
                 shows: 'passes a pointer over sheet text to the page under it with Pan on, and takes touch drags itself',
                 width: DESKTOP,
                 read: () => {
-                    const viewer = document.querySelector('.viewer-dialog');
-                    (viewer === null ? document.querySelector<HTMLElement>('[aria-label="Expand drawing-set.pdf · Sheet 1 of 1"]') : null)?.click();
+                    const viewer = document.querySelector('.viewer')?.closest('[role="dialog"]');
+                    (viewer === undefined ? document.querySelector<HTMLElement>('[aria-label="Expand drawing-set.pdf · Sheet 1 of 1"]') : null)?.click();
                     const scroller = viewer?.querySelector<HTMLElement>('.sheet-scroller');
                     const tools = [...(viewer?.querySelectorAll('details') ?? [])].find((group) => group.querySelector('summary')?.textContent === 'Tools');
                     tools?.toggleAttribute('open', true);

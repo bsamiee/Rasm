@@ -1,10 +1,11 @@
 import { Session } from '@rasm/web-hosting/auth/session';
 import { Icon } from '@rasm/web-ui/display/icon';
 import { SkipLink } from '@rasm/web-ui/navigation/skip-link';
+import { Dialog } from '@rasm/web-ui/overlay/dialog';
 import { Match, Option, Schema } from 'effect';
 import { Command, Component, Head, Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand, HtmlHead, HtmlSubscription } from 'effect/ui/html';
-import { Button, Dialog, DialogTrigger } from 'effect/ui/kit';
+import { Button, DialogTrigger } from 'effect/ui/kit';
 import { ArrowDown, ArrowUp, Plus } from 'lucide';
 import { Labels } from '#/media/labels';
 import { MediaFigure } from '#/media/media-figure';
@@ -159,23 +160,8 @@ const Site = Html.component({
                                                   result._tag === 'Failure'
                                                       ? Dialog(h, {
                                                             key: 'editor-error-dialog',
-                                                            props: { open: model.editor === 'open' },
-                                                            onEmit: {
-                                                                RequestedOpen: () => SiteMessage.OpenedEditor(),
-                                                                RequestedClose: () => SiteMessage.ClosedEditor(),
-                                                                Settled: () => undefined,
-                                                            },
-                                                            view: (dialog) =>
-                                                                h.div.children(
-                                                                    dialog
-                                                                        .portal(h.div)
-                                                                        ?.children(
-                                                                            dialog.backdrop(h.div.class('modal-backdrop')),
-                                                                            dialog
-                                                                                .viewport(h.div.class('modal-viewport'))
-                                                                                .children(dialog.popup(h.div.class('notice')).children(dialog.title(h.h2).children('Editor failed to open'), h.p.class('hint').children('Published portfolio is unaffected'), dialog.close(h.button.class('button')).children('Close'))),
-                                                                        ),
-                                                                ),
+                                                            props: { open: model.editor === 'open', id: EDITOR_POPUP_ID, title: 'Editor failed to open', description: 'Published portfolio is unaffected' },
+                                                            onEmit: { RequestedClose: () => SiteMessage.ClosedEditor(), Settled: () => undefined },
                                                         })
                                                       : h.output.class('notice').children('Opening editor…'),
                                           }),
