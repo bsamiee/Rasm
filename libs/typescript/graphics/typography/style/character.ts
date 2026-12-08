@@ -72,6 +72,38 @@ const Combine = Schema.TaggedUnion({
             .pipe(Schema.withConstructorDefault(Effect.succeed(2))),
     },
 }).annotate({ description: 'CSS text-combine-upright in vertical lines' });
+const SpacingTrim = Schema.TaggedUnion({
+    Positions: {
+        start: Schema.Literals(['trim-start', 'space-start', 'space-first'])
+            .annotate({ description: 'Fullwidth opening punctuation starting a line, space-first spacing it on the first line and after a forced break alone' })
+            .pipe(Schema.withConstructorDefault(Effect.succeed('trim-start'))),
+        adjacent: Schema.Literals(['trim-adjacent', 'space-adjacent'])
+            .annotate({ description: 'Fullwidth punctuation inside a line, trim-adjacent collapsing the blank between adjacent punctuation' })
+            .pipe(Schema.withConstructorDefault(Effect.succeed('trim-adjacent'))),
+        end: Schema.Literals(['trim-end', 'space-end', 'allow-end'])
+            .annotate({ description: 'Fullwidth closing punctuation ending a line, allow-end trimming it only where the line does not fit otherwise' })
+            .pipe(Schema.withConstructorDefault(Effect.succeed('allow-end'))),
+    },
+    TrimAll: {},
+    Auto: {},
+}).annotate({ description: 'CSS text-spacing-trim: Positions sets fullwidth punctuation per line position, TrimAll sets every fullwidth opening, closing and middle dot half-width, Auto lets the composer choose' });
+const Autospacing = Schema.TaggedUnion({
+    None: {},
+    Spaced: {
+        contexts: Schema.NonEmptyArray(Schema.Literals(['ideograph-alpha', 'ideograph-numeric', 'punctuation']))
+            .check(Schema.isUnique())
+            .annotate({ description: 'Boundaries spaced: ideographs beside letters, ideographs beside numerals, and punctuation as the content language requires' })
+            .pipe(Schema.withConstructorDefault(Effect.succeed(['ideograph-alpha', 'ideograph-numeric'] as const))),
+        existing: Schema.Literals(['insert', 'replace'])
+            .annotate({ description: 'replace also spaces a boundary holding one U+0020, removing that space' })
+            .pipe(Schema.withConstructorDefault(Effect.succeed('insert'))),
+    },
+    Auto: {},
+}).annotate({ description: 'CSS text-autospace: None for no-autospace, Auto lets the composer choose' });
+const Autospace = Schema.Struct({
+    spacing: Autospacing.pipe(Schema.withConstructorDefault(Effect.succeed(Autospacing.cases.Spaced.make({})))),
+    size: NonNegative.annotate({ description: 'CSS text-autospace-size in ic of the first available face' }).pipe(Schema.withConstructorDefault(Effect.succeed(0.125))),
+});
 
 class Partial extends Schema.Opaque<Partial>()(
     Schema.Struct({
@@ -95,6 +127,8 @@ class Partial extends Schema.Opaque<Partial>()(
         transform: Transform.mapFields(Struct.map(Schema.optionalKey)),
         orientation: Orientation,
         combine: Combine,
+        spacingTrim: SpacingTrim,
+        autospace: Autospace.mapFields(Struct.map(Schema.optionalKey)),
     })
         .mapFields(Struct.map(Schema.optionalKey))
         .annotate({ description: 'Absent keys, section fields, feature tags, and variation axes stay unchanged, null unsets' }),
@@ -122,6 +156,8 @@ class CharacterStyle extends Schema.Class<CharacterStyle, { readonly brand: uniq
     transform: Transform.pipe(Schema.withConstructorDefault(Effect.succeed(Transform.make({})))),
     orientation: Orientation.pipe(Schema.withConstructorDefault(Effect.succeed('mixed'))),
     combine: Combine.pipe(Schema.withConstructorDefault(Effect.succeed(Combine.cases.None.make({})))),
+    spacingTrim: SpacingTrim.pipe(Schema.withConstructorDefault(Effect.succeed(SpacingTrim.cases.Positions.make({ start: 'space-start' })))),
+    autospace: Autospace.pipe(Schema.withConstructorDefault(Effect.succeed(Autospace.make({})))),
 }) {
     static readonly Partial = Partial;
     static readonly merge = (style: CharacterStyle, change: Partial) =>
@@ -133,6 +169,7 @@ class CharacterStyle extends Schema.Class<CharacterStyle, { readonly brand: uniq
                 marks: (marks) => ({ ...style.marks, ...marks }),
                 features: (features) => Record.filter({ ...style.features, ...features }, Predicate.isNotNull),
                 transform: (transform) => ({ ...style.transform, ...transform }),
+                autospace: (autospace) => ({ ...style.autospace, ...autospace }),
             }),
         }).pipe(Effect.mapError((issue) => new Schema.SchemaError(issue)));
 
