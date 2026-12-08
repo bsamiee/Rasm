@@ -15,13 +15,13 @@ class FontFallback extends Schema.Class<FontFallback, { readonly brand: unique s
             const advance = yield* Result.all(
                 Record.map({ web, local }, (face) => {
                     const shaped = ShapedText.of(face, ShapedText.Run.make({ text }));
-                    return Array.isReadonlyArrayEmpty(shaped.missing) && shaped.advance() > 0 ? Result.succeed(shaped.advance()) : Result.fail(TypographyError.unsupported(`${Array.match(shaped.missing, { onEmpty: () => 'zero-width text', onNonEmpty: Array.join(' ') })} in ${face.name}`));
+                    return Array.isReadonlyArrayEmpty(shaped.missing) && shaped.advance() > 0 ? Result.succeed(shaped.advance()) : Result.fail(TypographyError.unsupported(`${Array.match(shaped.missing, { onEmpty: () => 'zero-width text', onNonEmpty: Array.join(' ') })} in ${face.name()}`));
                 }),
             );
-            const names = yield* Array.match(Array.dedupe(Array.getSomes([local.fullName, local.postscriptName])), { onEmpty: () => Result.fail(TypographyError.unsupported(`local() name of ${local.name}`)), onNonEmpty: Result.succeed });
+            const names = yield* Array.match(Array.dedupe(Array.getSomes([local.fullName, local.postscriptName])), { onEmpty: () => Result.fail(TypographyError.unsupported(`local() name of ${local.name()}`)), onNonEmpty: Result.succeed });
             const sizeAdjust = advance.web / advance.local;
             const { ascender, descender, lineGap } = web.metrics.extents.horizontal;
-            return yield* Result.fromOption(FontFallback.makeOption({ local: names, sizeAdjust, ascentOverride: ascender / sizeAdjust, descentOverride: -descender / sizeAdjust, lineGapOverride: lineGap / sizeAdjust }), () => TypographyError.unsupported(`negative line metrics of ${web.name}`));
+            return yield* Result.fromOption(FontFallback.makeOption({ local: names, sizeAdjust, ascentOverride: ascender / sizeAdjust, descentOverride: -descender / sizeAdjust, lineGapOverride: lineGap / sizeAdjust }), () => TypographyError.unsupported(`negative line metrics of ${web.name()}`));
         });
 }
 

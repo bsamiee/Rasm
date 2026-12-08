@@ -46,7 +46,7 @@ class JoinKerning extends Schema.Class<JoinKerning, { readonly brand: unique sym
         calibrate: (face) =>
             joiningLetters(JoiningType.DualJoining).some((letter) => face.draws(letter) && !new Set(ShapedText.of(face, ShapedText.Run.make({ text: letter.repeat(3) })).glyphs.map(Struct.get('glyph'))).isSubsetOf(new Set(ShapedText.of(face, ShapedText.Run.make({ text: letter })).glyphs.map(Struct.get('glyph')))))
                 ? Effect.succeed({ fit: Option.none(), kern: (pair, { joins }) => joins.kern(pair) })
-                : TypographyError.unsupported(`Perso-Arabic joins of ${face.name}`),
+                : TypographyError.unsupported(`Perso-Arabic joins of ${face.name()}`),
     };
 
     kern({ text, preceding, following, left, right, side, stated, scale }: Parameters<Effect.Success<ReturnType<ScriptKerning['calibrate']>>['kern']>[0]) {

@@ -1,7 +1,7 @@
 import { Array, Effect, Function, Option, Record, Schema, SchemaGetter, Struct } from 'effect';
-import { Feature, type FeatureNameIds } from 'harfbuzzjs';
+import { type Face, Feature, type FeatureNameIds } from 'harfbuzzjs';
 import { TypographyError } from '#/errors';
-import type { Member } from '#/font/member';
+import type { Names } from '#/font/names';
 import { Tables } from '#/font/tables';
 import type { ShapedText } from '#/shaping/shaped-text';
 
@@ -22,7 +22,7 @@ class Layout extends Schema.Class<Layout, { readonly brand: unique symbol }>('La
 }) {
     static readonly justificationAlternates = 'jalt';
     static readonly Choice = Schema.Struct({ cluster: Schema.Int, glyph: Schema.Int, feature: Schema.String });
-    static readonly of = Effect.fn('Layout.of')(function* ({ handle, names }: Pick<Member, 'handle' | 'names'>, tables: Tables) {
+    static readonly of = Effect.fn('Layout.of')(function* (handle: Face, names: Names, tables: Tables) {
         const records = yield* Effect.try({
             try: () => {
                 const { buffer } = tables.stream;

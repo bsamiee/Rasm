@@ -143,7 +143,7 @@ class Justification extends Data.Class<
     };
 
     reshape(run: Item['run'], scales: ReadonlyMap<number, number> = this.scales, font: Font = this.face.font): Justification {
-        const raw = ShapedText.of({ font, em: this.face.em }, run, this.settings.character());
+        const raw = ShapedText.of({ font, em: (units) => this.face.em(units) }, run, this.settings.character());
         const shaped =
             scales.size === 0
                 ? raw

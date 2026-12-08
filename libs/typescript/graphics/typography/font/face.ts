@@ -1,50 +1,41 @@
 import { Unmatched } from '@rasm/search/errors';
 import { Query } from '@rasm/search/query';
-import { Array, Deferred, Effect, Equal, Exit, Function, flow, Match, MutableHashMap, Number, Option, Record, Schema, SchemaGetter, Struct } from 'effect';
+import { Array, Cache, Context, Data, Duration, Effect, Equal, Exit, Function, Hash, Layer, Number, Option, Order, Record, Schema, SchemaGetter, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
-import { create } from 'fontkit';
-import { AxisFlags, Blob, Font, Variation } from 'harfbuzzjs';
+import { AxisFlags, Font, Variation } from 'harfbuzzjs';
 import { woff2Decode, woffDecode } from 'woff-lib/decode';
 import { TypographyError } from '#/errors';
 import { Color } from '#/font/color';
 import { Layout } from '#/font/layout';
-import { Member } from '#/font/member';
 import { Metrics } from '#/font/metrics';
 import { Names } from '#/font/names';
 import { Tables } from '#/font/tables';
 import { Tag } from '#/font/tag';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-interface Identity {
-    readonly digest: string;
-    readonly selection: Source['postscriptName'];
-    readonly instance: Instance;
-}
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const CONTAINERS = new Map<string, (data: Uint8Array) => Promise<Uint8Array>>([
-    ['wOFF', woffDecode],
-    ['wOF2', woff2Decode],
-]);
+const CONTAINERS: Record.ReadonlyRecord<string, (data: Uint8Array) => Promise<Uint8Array>> = { wOFF: woffDecode, wOF2: woff2Decode };
+const IDENTITY = ['digest', 'selection', 'instance'] as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Outlines = Schema.Literals(['glyf', 'CFF ', 'CFF2']);
-const MemberFvars = Schema.Array(Tables.mapFields(Struct.pick(['fvar'])));
-class Source extends Schema.Opaque<Source>()(Schema.Struct({ data: Schema.Uint8Array, postscriptName: Schema.OptionFromOptionalKey(Schema.String) })) {}
+class Source extends Schema.Opaque<Source>()(Schema.Struct({ data: Schema.Uint8Array, postscriptName: Schema.OptionFromOptionalKey(Schema.String).pipe(Schema.withConstructorDefault(Effect.succeedNone)) })) {}
 class Instance extends Schema.Opaque<Instance>()(
     Schema.Struct({
-        coordinates: Schema.Array(Schema.Finite)
-            .annotate({ description: 'Axis values in fvar order, variations winning per tag' })
-            .pipe(Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([]))),
-        variations: Schema.Record(Tag, Schema.Finite)
-            .annotate({ description: 'Axis values by tag over selected instance, clamped to axis range, tags the face lacks ignored' })
-            .pipe(Schema.withDecodingDefaultKey(Effect.succeed({})), Schema.withConstructorDefault(Effect.succeed({}))),
-        size: Schema.OptionFromOptionalKey(Schema.Finite.check(Schema.isGreaterThan(0)).annotate({ description: 'Point size for opsz axis, overrides opsz variation' })).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
+        coordinates: Schema.Array(Schema.Finite).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([]))),
+        variations: Schema.Record(Tag, Schema.Finite).pipe(Schema.withDecodingDefaultKey(Effect.succeed({})), Schema.withConstructorDefault(Effect.succeed({}))),
+        size: Schema.OptionFromOptionalKey(Schema.Finite.check(Schema.isGreaterThan(0))).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
     }),
 ) {}
+class Identity extends Data.Class<{ readonly digest: string; readonly selection: Source['postscriptName']; readonly instance: Instance; readonly data: Uint8Array }> {
+    [Equal.symbol](that: Equal.Equal) {
+        return that instanceof Identity && Equal.equals(Struct.pick(this, IDENTITY), Struct.pick(that, IDENTITY));
+    }
+    [Hash.symbol]() {
+        return Hash.structureKeys(this, IDENTITY);
+    }
+}
 class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')({
     ...Record.map(Struct.omit(Names.ids, ['prefix']), () => Schema.OptionFromOptionalKey(Schema.String)),
     ...Struct.Record(['unitsPerEm', 'glyphCount', 'codePoints'], Schema.Int),
@@ -60,75 +51,70 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
     extenders: Schema.Record(Schema.String, Schema.Array(Schema.Int)),
     font: Schema.instanceOf(Font).pipe(Schema.encodeTo(Schema.optionalKey(Schema.Never), { decode: SchemaGetter.forbidden(() => 'Encoded face omits font data'), encode: SchemaGetter.omit() })),
 }) {
-    static readonly Instance = Instance;
     static readonly Source = Source;
-    static readonly #opened = MutableHashMap.empty<Identity, WeakRef<Face>>();
-    static readonly #loading = MutableHashMap.empty<Identity, Deferred.Deferred<Face, TypographyError | Unmatched | Schema.SchemaError>>();
-    static readonly #released = new FinalizationRegistry<Identity>((identity) => {
-        Option.match(Face.#held(identity), { onNone: () => MutableHashMap.remove(Face.#opened, identity), onSome: Function.constVoid });
+    static readonly Instance = Instance;
+    static readonly layer = (capacity: number) => Layer.effect(Faces, Effect.all({ digest: Digest.Digest, faces: Cache.makeWith(Face.#read, { capacity, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) }) }));
+    static readonly open = Effect.fn('Face.open')(function* ({ data, postscriptName }: Source, instance: Instance = Instance.make({})) {
+        const { digest, faces } = yield* Faces;
+        return yield* Cache.get(faces, new Identity({ digest: yield* digest.digestHex(Digest.sha256, data), selection: postscriptName, instance, data }));
     });
-    static readonly #held = (identity: Identity) => MutableHashMap.get(Face.#opened, identity).pipe(Option.flatMapNullishOr((opened) => opened.deref()));
-    static readonly open = Effect.fn('Face.open')(function* (source: Source, instance: Instance = Instance.make({})) {
-        const digest = yield* Digest.Digest;
-        const identity: Identity = { digest: yield* digest.digestHex(Digest.sha256, source.data), selection: source.postscriptName, instance };
-        return yield* Option.match(Face.#held(identity), { onSome: Effect.succeed, onNone: () => MutableHashMap.get(Face.#loading, identity).pipe(Option.match({ onSome: Deferred.await, onNone: () => Face.#load(identity, source, instance) })) });
-    });
-    static readonly #load = (identity: Identity, source: Source, instance: Instance) =>
-        Effect.uninterruptibleMask((restore) =>
-            Effect.gen(function* () {
-                const deferred = Deferred.makeUnsafe<Face, TypographyError | Unmatched | Schema.SchemaError>();
-                MutableHashMap.set(Face.#loading, identity, deferred);
-                const exit = yield* Effect.exit(restore(Face.#read(source, instance)));
-                MutableHashMap.remove(Face.#loading, identity);
-                Exit.match(exit, {
-                    onFailure: Function.constVoid,
-                    onSuccess: (face) => {
-                        MutableHashMap.set(Face.#opened, identity, new WeakRef(face));
-                        Face.#released.register(face, identity);
-                    },
-                });
-                yield* Deferred.done(deferred, exit);
-                return yield* exit;
+    static readonly #read = Effect.fnUntraced(function* ({ data, selection, instance }: Identity) {
+        const subject = Option.getOrElse(selection, () => 'default face');
+        const sfnt = yield* Option.match(Record.get(CONTAINERS, String.fromCodePoint(...data.subarray(0, 4))), {
+            onNone: () => Effect.succeed(data),
+            onSome: (decode) => Effect.tryPromise({ try: () => decode(data), catch: TypographyError.unreadable(subject) }),
+        });
+        const members = yield* Effect.forEach(yield* Tables.members(sfnt, subject), ({ reader, index, handle }) =>
+            Effect.map(Tables.instances(reader, subject), (instances) => {
+                const names = Names.of(handle);
+                const axisInfos = Array.sortWith(Record.values(handle.getAxisInfos()), Struct.get('axisIndex'), Order.Number);
+                const postscriptName = names.find('postscriptName');
+                return {
+                    index,
+                    reader,
+                    handle,
+                    names,
+                    axisInfos,
+                    base: { names: { postscriptName, fullName: names.find('fullName'), style: names.find('style') }, keys: Option.toArray(postscriptName), variations: Record.fromIterableWith(axisInfos, ({ tag, default: fallback }) => [tag, fallback]) },
+                    namedInstances: instances.map((record) => ({ ...names.namedInstance(record), variations: Record.fromEntries(Array.zip(axisInfos.map(Struct.get('tag')), record.coord)) })),
+                };
             }),
         );
-    static readonly #read = Effect.fnUntraced(function* (source: Source, instance: Instance) {
-        const subject = Option.getOrElse(source.postscriptName, () => 'default face');
-        const data = yield* Option.match(Option.fromUndefinedOr(CONTAINERS.get(String.fromCodePoint(...source.data.subarray(0, 4)))), {
-            onNone: () => Effect.succeed(source.data),
-            onSome: (decode) => Effect.tryPromise({ try: () => decode(source.data), catch: TypographyError.unreadable(subject) }),
-        });
-        const raw = yield* Effect.try({ try: () => create(data), catch: TypographyError.unreadable(subject) });
-        const container = yield* Tables.snapshot(raw, ['type', 'fonts'], subject).pipe(Effect.flatMap((snap) => Schema.decodeUnknownEffect(Tables.Container)(snap, { errors: 'all' })));
-        const fonts = Match.value(container).pipe(
-            Match.when({ type: 'TTF' }, () => [raw]),
-            Match.orElse((collection) => collection.fonts),
+        const rows = members.flatMap((member) => [member.base, ...member.namedInstances].map((row) => ({ ...row, member })));
+        const named = Option.flatMap(selection, (wanted) => Array.findFirst(rows, (row) => Array.containsWith(Query.default.equivalence)(row.keys, wanted)));
+        const generated = Option.flatMap(Option.flatMap(selection, Schema.decodeUnknownOption(Names.Generated)), ({ prefix, variations }) =>
+            Array.findFirst(members, (member) => Option.contains(member.names.prefix(), prefix) && new Set(Record.keys(variations)).isSubsetOf(new Set(Record.keys(member.base.variations)))).pipe(Option.map((member) => ({ member, variations: { ...member.base.variations, ...variations } }))),
         );
-        const blob = new Blob(data);
-        const fvars = yield* Effect.forEach(fonts, (sfnt) => Tables.snapshot(sfnt, ['fvar'], subject)).pipe(Effect.flatMap((rawFvars) => Schema.decodeUnknownEffect(MemberFvars)(rawFvars, { errors: 'all' })));
-        const members = Array.zip(fonts, fvars).map(([sfnt, { fvar }], index) => Member.of(blob, { sfnt, instances: fvar.instance, index }));
-        const rows = members.flatMap(Struct.get('rows'));
-        const namedRow = Option.flatMap(source.postscriptName, (wanted) => Array.findFirst(rows, flow(Struct.get('keys'), Array.containsWith(Query.default.equivalence)(wanted))));
-        const { member, variations } = yield* Option.match(source.postscriptName, {
-            onNone: () => Unmatched.single(members, { subject: 'face in collection', names: ({ base, index }) => [Option.getOrElse(base.names.postscriptName, Function.constant(`face ${index}`))] }).pipe(Effect.map((single) => ({ member: single, variations: single.base.variations }))),
-            onSome: (wanted) =>
-                Effect.fromOption(namedRow).pipe(
-                    Effect.catch(() => Member.generated(members, wanted)),
-                    Effect.mapError(() => Unmatched.of({ subject: 'face or instance', query: source.postscriptName, candidates: Array.getSomes(rows.map(flow(Struct.get('names'), Struct.get('postscriptName')))) })),
+        const { member, variations } = yield* Option.match(selection, {
+            onNone: () => Effect.map(Unmatched.single(members, { subject: 'face in collection', names: ({ base, index }) => [Option.getOrElse(base.names.postscriptName, () => `face ${index}`)] }), (single) => ({ member: single, variations: single.base.variations })),
+            onSome: () =>
+                named.pipe(
+                    Option.orElse(Function.constant(generated)),
+                    Effect.fromOption(() => Unmatched.of({ subject: 'face or instance', query: selection, candidates: Array.getSomes(rows.map((row) => row.names.postscriptName)) })),
                 ),
         });
-        const tables = yield* Tables.snapshot(member.sfnt, Struct.keys(Tables.fields), subject).pipe(Effect.flatMap((rawTables) => Schema.decodeUnknownEffect(Tables)(rawTables, { errors: 'all' })));
-        const requested = { ...variations, ...Record.fromEntries(Array.zip(Array.map(member.axisInfos, Struct.get('tag')), instance.coordinates)), ...instance.variations, ...Record.getSomes({ opsz: instance.size }) };
-        const axes = member.axisInfos.map(({ tag, nameId, flags, min, default: fallback, max }) => {
-            const value = Record.get(requested, tag).pipe(Option.getOrElse(Function.constant(fallback)), Number.clamp({ minimum: min, maximum: max }));
-            return { tag, name: member.names.findById(nameId), min, default: fallback, max, value, hidden: (flags & AxisFlags.HIDDEN) !== 0 };
-        });
-        const rounded = Record.fromIterableWith(axes, ({ tag, value }) => [tag, Names.spelled(value)]);
-        const moved = axes.filter(({ value, default: fallback }) => Names.spelled(value) !== Names.spelled(fallback));
-        const matched = Array.findFirst([...Option.toArray(namedRow), member.base, ...member.namedInstances], (row) => Equal.equals(Record.map(row.variations, Names.spelled), rounded));
-        const identity = yield* Option.match(matched, {
-            onNone: () => Effect.map(member.names.generated(Record.fromIterableWith(moved, ({ tag, value }) => [tag, value])), (postscriptName) => ({ postscriptName, fullName: Option.none<string>(), style: Option.none<string>() })),
-            onSome: (row) => Effect.succeed(row.names),
-        });
+        const tables = yield* Tables.of(member.reader, subject);
+        const requested = { ...variations, ...Record.fromEntries(Array.zip(member.axisInfos.map(Struct.get('tag')), instance.coordinates)), ...instance.variations, ...Record.getSomes({ opsz: instance.size }) };
+        const axes = member.axisInfos.map(({ tag, nameId, flags, min, default: fallback, max }) => ({
+            tag,
+            name: member.names.findById(nameId),
+            min,
+            default: fallback,
+            max,
+            value: Record.get(requested, tag).pipe(Option.getOrElse(Function.constant(fallback)), Number.clamp({ minimum: min, maximum: max })),
+            hidden: (flags & AxisFlags.HIDDEN) !== 0,
+        }));
+        const spelled = Record.fromIterableWith(axes, ({ tag, value }) => [tag, Names.spelled(value)]);
+        const identity = yield* Option.match(
+            Array.findFirst([...Option.toArray(named), member.base, ...member.namedInstances], (row) => Equal.equals(Record.map(row.variations, Names.spelled), spelled)),
+            {
+                onSome: (row) => Effect.succeed(row.names),
+                onNone: () =>
+                    member.names
+                        .generated(Record.fromEntries(axes.filter(({ value, default: fallback }) => Names.spelled(value) !== Names.spelled(fallback)).map(({ tag, value }) => [tag, value] as const)))
+                        .pipe(Effect.map((postscriptName) => ({ postscriptName, fullName: Option.none<string>(), style: Option.none<string>() }))),
+            },
+        );
         const font = new Font(member.handle);
         font.setVariations(axes.map(({ tag, value }) => new Variation(tag, value)));
         return Face.make({
@@ -140,15 +126,15 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
             codePoints: member.handle.collectUnicodes().length,
             outlines: Array.findFirst(Outlines.literals, (tag) => Option.exists(Record.get(tables.directory.tables, tag), ({ length }) => length > 0)),
             embedding: Option.map(tables['OS/2'], ({ fsType: { noEmbedding, viewOnly, editable, noSubsetting, bitmapOnly } }) => ({
-                permission: Option.match(Record.findFirst({ editable, preview: viewOnly, restricted: noEmbedding }, Function.identity), { onNone: () => 'installable' as const, onSome: ([p]) => p }),
+                permission: Option.match(Record.findFirst({ editable, preview: viewOnly, restricted: noEmbedding }, Function.identity), { onNone: () => 'installable' as const, onSome: ([permission]) => permission }),
                 subsetting: !noSubsetting,
                 outlines: !bitmapOnly,
             })),
             ...Record.map({ weight: 'usWeightClass', width: 'usWidthClass' } as const, (field) => Option.map(tables['OS/2'], Struct.get(field))),
             monospace: tables.post.isFixedPitch,
             metrics: Metrics.of({ font, tables, axes }),
-            layout: yield* Layout.of(member, tables),
-            color: Color.of(member),
+            layout: yield* Layout.of(member.handle, member.names, tables),
+            color: Color.of(member.handle, member.names),
             axes,
             namedInstances: member.namedInstances.map((row) => ({ style: row.names.style, postscriptName: row.names.postscriptName, variations: row.variations })),
             extenders: Record.fromIterableWith(tables.JSTF.scriptList, ({ tag, script }) => [tag, Option.getOrElse(script.extenderGlyphs, Array.empty<number>)]),
@@ -165,10 +151,10 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
     advance(codePoint: number) {
         return Option.map(this.glyph(codePoint), (glyph) => this.em(this.font.glyphHAdvance(glyph)));
     }
-    get em() {
-        return (units: number) => units / this.unitsPerEm;
+    em(units: number) {
+        return units / this.unitsPerEm;
     }
-    get name() {
+    name() {
         return Option.getOrElse(Option.firstSomeOf([this.postscriptName, this.fullName, this.family]), () => 'unnamed face');
     }
     instance(variations: Record.ReadonlyRecord<string, number>) {
@@ -183,6 +169,10 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
         return Option.map(Option.all([this.height(codePoint), Option.filter(other.metrics[metric], Number.isGreaterThan(0))]), ([own, matched]) => own / matched);
     }
 }
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+class Faces extends Context.Service<Faces, { readonly digest: Digest.Digest['Service']; readonly faces: Cache.Cache<Identity, Face, TypographyError | Unmatched | Schema.SchemaError> }>()('@rasm/typography/font/face/Faces') {}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -1,6 +1,6 @@
 import { Record, Schema, Struct } from 'effect';
-import { ColorPaletteFlags } from 'harfbuzzjs';
-import type { Member } from '#/font/member';
+import { ColorPaletteFlags, type Face } from 'harfbuzzjs';
+import type { Names } from '#/font/names';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -8,7 +8,7 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
     palettes: Schema.Array(Schema.Struct({ name: Schema.OptionFromOptionalKey(Schema.String), colors: Schema.Array(Schema.Struct({ ...Struct.Record(['red', 'green', 'blue', 'alpha'], Schema.Int), name: Schema.OptionFromOptionalKey(Schema.String) })), ...Struct.Record(['light', 'dark'], Schema.Boolean) })),
     ...Struct.Record(['layers', 'paint', 'png'], Schema.Boolean),
 }) {
-    static readonly of = ({ handle, names }: Pick<Member, 'handle' | 'names'>) =>
+    static readonly of = (handle: Face, names: Names) =>
         Color.make({
             palettes: handle.getColorPalettes().map((palette) => ({
                 name: names.findById(palette.nameId),
