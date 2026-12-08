@@ -3,7 +3,7 @@ import conformance from 'color-space/conformance.json' with { type: 'json' };
 import { colorspace, config } from 'color-space/ocio';
 import { type ColorSpace, RGBColorSpace, spaces, to } from 'colorjs.io/fn';
 import { Array, Function, Hash, Option, Predicate, Record, Result, Schema, pipe } from 'effect';
-import { type Document, type Node, YAMLSeq, parseDocument } from 'yaml';
+import { type Document, type Node, YAMLMap, YAMLSeq, parseDocument } from 'yaml';
 import { ColorError } from '#/errors';
 import { Lut } from '#/lut';
 import { Raster } from '#/raster';
@@ -22,6 +22,8 @@ const NATIVE = Record.keys(colorSpace).filter((id) => Predicate.isNotNull(colors
 
 const isRgb = Schema.is(Schema.instanceOf(RGBColorSpace));
 
+const isMap = Schema.is(Schema.instanceOf(YAMLMap));
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Looks = Schema.Record(Schema.NonEmptyString, Schema.instanceOf(Lut));
@@ -32,10 +34,33 @@ class Ocio extends Schema.Class<Ocio, { readonly brand: unique symbol }>('Ocio')
 }) {
     // --- [CONSTRUCTORS]
 
-    static readonly config = ({ looks }: { readonly looks: typeof Looks.Type }): Result.Result<Ocio, ColorError> =>
+    static readonly config = ({ looks, reference }: { readonly looks: typeof Looks.Type; readonly reference?: NonNullable<Parameters<typeof colorspace>[1]>['reference'] }): Result.Result<Ocio, ColorError> =>
         Result.gen(function* () {
             const named = yield* Schema.decodeResult(Looks)(looks).pipe(Result.mapError(ColorError.of({ _tag: 'Domain' }, 'looks')));
             const document = parseDocument(config());
+            const top = yield* Schema.decodeUnknownResult(Schema.instanceOf(YAMLMap))(document.value).pipe(Result.mapError(ColorError.of({ _tag: 'Codec' }, 'config')));
+            const roles = yield* Schema.decodeUnknownResult(Schema.instanceOf(YAMLMap))(top.get('roles')).pipe(Result.mapError(ColorError.of({ _tag: 'Codec' }, 'roles')));
+            const listed = yield* entries(document);
+            const based = yield* entries(parseDocument(`colorspaces:\n${Array.getSomes(NATIVE.map((id) => Option.fromNullOr(colorspace(id, reference === undefined ? {} : { reference })))).join('')}`));
+            const sources = new Map(based.filter(isMap).map((entry) => [nameOf(entry), entry] as const));
+            listed.filter(isMap).forEach((entry) => {
+                Option.match(Option.fromUndefinedOr(sources.get(nameOf(entry))), {
+                    onNone: Function.constVoid,
+                    onSome: (source) => {
+                        entry.set('description', source.get('description') ?? null);
+                        entry.delete('to_scene_reference');
+                        Option.match(Option.fromNullishOr(source.get('to_scene_reference')), { onNone: Function.constVoid, onSome: (transform) => entry.set('to_scene_reference', transform) });
+                    },
+                });
+            });
+            const scene = yield* Result.fromOption(
+                Array.findFirst(based.filter(isMap), (entry) => !entry.has('to_scene_reference')),
+                ColorError.of({ _tag: 'Codec' }, 'reference'),
+            );
+            if (nameOf(scene) !== roles.get('reference')?.toString()) {
+                roles.set('reference', scene.get('name') ?? null);
+                top.delete('description');
+            }
             const express = Function.memoize((space: ColorSpace): Result.Result<{ readonly name: string; readonly entry: Option.Option<Node>; readonly files: readonly Cube[] }, ColorError> =>
                 Option.match(native(space), {
                     onSome: (id) => Result.succeed({ name: id, entry: Option.none(), files: [] }),
@@ -65,7 +90,6 @@ class Ocio extends Schema.Class<Ocio, { readonly brand: unique symbol }>('Ocio')
                 }),
             );
             const held = yield* Result.all(Array.dedupe(Record.values(named).flatMap(({ input, output }) => [input, output])).map(express));
-            const listed = yield* Schema.decodeUnknownResult(Schema.instanceOf(YAMLSeq))(document.get('colorspaces')).pipe(Result.mapError(ColorError.of({ _tag: 'Codec' }, 'colorspaces')));
             listed.push(...held.flatMap(({ entry }) => Option.toArray(entry)));
             const added = yield* Result.all(
                 Record.collect(named, (name, lut) =>
@@ -85,6 +109,10 @@ class Ocio extends Schema.Class<Ocio, { readonly brand: unique symbol }>('Ocio')
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const nameOf = (entry: YAMLMap) => entry.get('name')?.toString();
+
+const entries = (document: Document) => Schema.decodeUnknownResult(Schema.instanceOf(YAMLSeq))(document.get('colorspaces')).pipe(Result.mapError(ColorError.of({ _tag: 'Codec' }, 'colorspaces')));
 
 const native = (space: ColorSpace) => {
     const held = Array.zip(
