@@ -2,6 +2,7 @@ import { Array, Duration, Effect, Function, Match, Option, Predicate, Record, Re
 import { SecureRandom } from 'effect/crypto';
 import { Headers, HttpEffect, HttpMiddleware, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { isValidKeyStr, serializeDictionary, Token } from 'structured-headers';
+import { CacheControl } from '#/message/cache-control';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -70,10 +71,7 @@ class ResponsePolicy extends Schema.Class<ResponsePolicy, { readonly brand: uniq
             preload: Schema.Boolean.pipe(Schema.optionalKey),
         }),
     ]).pipe(Schema.withDecodingDefaultKey(Effect.succeed(false as const)), Schema.withConstructorDefault(Effect.succeed(false as const))),
-    permissionsPolicy: Schema.Record(DictionaryKey, Schema.Array(Schema.Union([AllowlistKeyword, Schema.TemplateLiteral(['https://', Schema.String]), Schema.TemplateLiteral(['http://', Schema.String])]))).pipe(
-        Schema.withDecodingDefaultKey(Effect.succeed({})),
-        Schema.withConstructorDefault(Effect.succeed({})),
-    ),
+    permissionsPolicy: Schema.Record(DictionaryKey, Schema.Array(Schema.Union([AllowlistKeyword, Schema.TemplateLiteral(['https://', Schema.String]), Schema.TemplateLiteral(['http://', Schema.String])]))).pipe(Schema.withDecodingDefaultKey(Effect.succeed({})), Schema.withConstructorDefault(Effect.succeed({}))),
     reportingEndpoints: Schema.Record(DictionaryKey, Schema.URLFromString).pipe(Schema.withDecodingDefaultKey(Effect.succeed({})), Schema.withConstructorDefault(Effect.succeed({}))),
     contentSecurity: ContentSecurity,
     contentSecurityReportOnly: ContentSecurity,
@@ -81,7 +79,7 @@ class ResponsePolicy extends Schema.Class<ResponsePolicy, { readonly brand: uniq
 }) {
     // --- [RESPONSES]
 
-    static readonly noStore = HttpServerResponse.setHeader('Cache-Control', 'private, no-store');
+    static readonly noStore = HttpServerResponse.setHeader('Cache-Control', Effect.runSync(Schema.encodeEffect(CacheControl)(CacheControl.noStore)));
 
     static readonly clearSiteData = HttpServerResponse.setHeader('Clear-Site-Data', '"cookies", "storage", "cache"');
 
@@ -150,16 +148,19 @@ class ResponsePolicy extends Schema.Class<ResponsePolicy, { readonly brand: uniq
         ),
     );
 
-    #headersFor(request: Option.Option<HttpServerRequest.HttpServerRequest>, nonces: Nonces): Record.ReadonlyRecord<string, string> {
+    static readonly #unissued: Nonces = { script: Option.none(), style: Option.none() };
+
+    static readonly #https = (request: Option.Option<HttpServerRequest.HttpServerRequest>) =>
+        request.pipe(
+            Option.flatMap(HttpServerRequest.toURL),
+            Option.exists(({ protocol }) => protocol === 'https:'),
+        );
+
+    // --- [OPERATIONS]
+
+    headers(https: boolean, nonces: Nonces = ResponsePolicy.#unissued): Record.ReadonlyRecord<string, string> {
         return {
-            ...this.#headers[
-                request.pipe(
-                    Option.flatMap(HttpServerRequest.toURL),
-                    Option.exists(({ protocol }) => protocol === 'https:'),
-                )
-                    ? 'https'
-                    : 'http'
-            ],
+            ...this.#headers[https ? 'https' : 'http'],
             ...Record.getSomes(
                 Record.mapKeys(
                     Record.map(contentSecurityHeaders, (_, field) => Option.map(Option.fromUndefinedOr(this[field]), (directives) => ResponsePolicy.#serialize(directives, nonces))),
@@ -169,18 +170,16 @@ class ResponsePolicy extends Schema.Class<ResponsePolicy, { readonly brand: uniq
         };
     }
 
-    // --- [OPERATIONS]
-
     issue(): Effect.Effect<{ readonly headers: Record.ReadonlyRecord<string, string>; readonly nonces: Nonces }, never, SecureRandom.SecureRandom> {
         return Effect.gen({ self: this }, function* () {
             const [request, script] = yield* Effect.all([Effect.serviceOption(HttpServerRequest.HttpServerRequest), this.contentSecurity === undefined && this.contentSecurityReportOnly === undefined ? Effect.succeedNone : Effect.asSome(ResponsePolicy.#nonce)]);
             const nonces = { script, style: Option.filter(script, () => this.nonceStyles) };
-            return { headers: this.#headersFor(request, nonces), nonces };
+            return { headers: this.headers(ResponsePolicy.#https(request), nonces), nonces };
         });
     }
 
     middleware() {
-        return HttpMiddleware.make(HttpEffect.withPreResponseHandler((request, response) => Effect.succeed(response.pipe(HttpServerResponse.setHeaders(Record.filter(this.#headersFor(Option.some(request), { script: Option.none(), style: Option.none() }), (_, name) => !Headers.has(response.headers, name)))))));
+        return HttpMiddleware.make(HttpEffect.withPreResponseHandler((request, response) => Effect.succeed(response.pipe(HttpServerResponse.setHeaders(Record.filter(this.headers(ResponsePolicy.#https(Option.some(request))), (_, name) => !Headers.has(response.headers, name)))))));
     }
 }
 

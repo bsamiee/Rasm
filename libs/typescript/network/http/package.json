@@ -20,6 +20,7 @@
     "exports": {
         "./errors": "./errors.ts",
         "./event-source": "./event-source.ts",
+        "./message/cache-control": "./message/cache-control.ts",
         "./message/content": "./message/content.ts",
         "./message/signature": "./message/signature.ts",
         "./policy/egress": "./policy/egress.ts",
@@ -36,6 +37,7 @@
         "exports": {
             "./errors": "./dist/errors.js",
             "./event-source": "./dist/event-source.js",
+            "./message/cache-control": "./dist/message/cache-control.js",
             "./message/content": "./dist/message/content.js",
             "./message/signature": "./dist/message/signature.js",
             "./policy/egress": "./dist/policy/egress.js",
