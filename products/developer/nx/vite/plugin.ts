@@ -3,6 +3,7 @@ import { join, posix } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { getServerAddress, quoteShellArg } from '@nx/devkit/internal';
+import { paths } from '@rasm/nx/paths';
 import { createPlugin } from '@rasm/nx/plugin';
 import { evaluate } from '@rasm/nx/worker';
 import { Array, Effect, Glob, Option, Record, Schema, Struct, UndefinedOr } from 'effect';
@@ -39,7 +40,7 @@ const plugin = createPlugin({
     glob: '**/vite.config.{js,mjs,ts,cjs,mts,cts}',
     technology: 'vite',
     options: Options,
-    nodes: (file, { options, workspaceRoot, exec, targetName, isProject, isContained, ancestors, input, relativize, resolveOutput, unregistered }) => {
+    nodes: (file, { options, workspaceRoot, exec, targetName, isProject, input, relativize, resolveOutput, unregistered }) => {
         const root = posix.dirname(file);
         return isProject(root)
             ? Effect.gen(function* () {
@@ -48,7 +49,7 @@ const plugin = createPlugin({
                   const { packages, installed } = evaluate.findPackages({ workspaceRoot, file, specifiers: ['vite'], loaded: resolved.loaded });
                   const sourceInput = input(root);
                   const configInput = yield* evaluate.configInputs({ workspaceRoot, root, input: sourceInput, loaded: resolved.loaded, packages });
-                  const contained = (at: string) => Option.liftPredicate(relativize(at), isContained);
+                  const contained = (at: string) => Option.liftPredicate(relativize(at), paths.isContained);
                   const folders = Array.dedupe(resolved.written.map(relativize));
                   const cache = Option.getOrUndefined(contained(resolved.cache));
                   const buildName = targetName('build');
@@ -74,7 +75,7 @@ const plugin = createPlugin({
                                     dependsOn: [...configInput.dependsOn, `^${buildName}`],
                                     cache: true,
                                     inputs: [...sharedInputs, ...(resolved.singleExecutable ? [{ runtime: 'node --version' }] : [])],
-                                    outputs: folders.filter((to) => !folders.some((other) => other !== to && ancestors(to).includes(other))).map((at) => posix.join('{workspaceRoot}', escapeGlob(at))),
+                                    outputs: folders.filter((to) => !folders.some((other) => other !== to && paths.ancestors(to).includes(other))).map((at) => posix.join('{workspaceRoot}', escapeGlob(at))),
                                     metadata: { help: { command: `${exec} vite build --help`, example: { args: ['--mode', 'production'] } } },
                                 } satisfies TargetConfiguration,
                             },
