@@ -1712,6 +1712,9 @@ importers:
         specifier: 'catalog:'
         version: 5.0.0
     devDependencies:
+      '@effect/platform-browser':
+        specifier: 'catalog:'
+        version: 4.2.1(effect@4.2.1(patch_hash=81ad768bb7261b72be25fc4185812e4a52ced9fd4031da79b07f9ca379fcdb68))
       '@effect/platform-node':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1(patch_hash=81ad768bb7261b72be25fc4185812e4a52ced9fd4031da79b07f9ca379fcdb68))(redis@6.3.1(@opentelemetry/api@1.10.0))

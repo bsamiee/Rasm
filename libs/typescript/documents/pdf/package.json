@@ -15,7 +15,9 @@
     ],
     "type": "module",
     "sideEffects": [
-        "./viewer/*.css"
+        "./viewer/*.css",
+        "./worker/runner.ts",
+        "./dist/worker/runner.js"
     ],
     "imports": {
         "#/*": "./*.ts"
@@ -60,6 +62,9 @@
         "./ocr/recognizer": "./ocr/recognizer.ts",
         "./ocr/paddle.node": "./ocr/paddle.node.ts",
         "./ocr/text-layer": "./ocr/text-layer.ts",
+        "./worker/client": "./worker/client.ts",
+        "./worker/runner": "./worker/runner.ts",
+        "./worker/runner.node": "./worker/runner.node.ts",
         "./viewer/pdfjs": "./viewer/pdfjs.ts",
         "./viewer/reader": "./viewer/reader.ts",
         "./viewer/reader.css": "./viewer/reader.css",
@@ -110,6 +115,9 @@
             "./ocr/recognizer": "./dist/ocr/recognizer.js",
             "./ocr/paddle.node": "./dist/ocr/paddle.node.js",
             "./ocr/text-layer": "./dist/ocr/text-layer.js",
+            "./worker/client": "./dist/worker/client.js",
+            "./worker/runner": "./dist/worker/runner.js",
+            "./worker/runner.node": "./dist/worker/runner.node.js",
             "./viewer/pdfjs": "./dist/viewer/pdfjs.js",
             "./viewer/reader": "./dist/viewer/reader.js",
             "./viewer/reader.css": "./viewer/reader.css",
@@ -137,6 +145,7 @@
         "whatwg-mimetype": "catalog:"
     },
     "devDependencies": {
+        "@effect/platform-browser": "catalog:",
         "@effect/platform-node": "catalog:",
         "@myriaddreamin/typst-ts-node-compiler": "catalog:",
         "@rasm/vite": "workspace:*",
@@ -153,6 +162,7 @@
         "vite": "catalog:"
     },
     "peerDependencies": {
+        "@effect/platform-browser": "catalog:peers",
         "@effect/platform-node": "catalog:peers",
         "@myriaddreamin/typst-ts-node-compiler": "catalog:peers",
         "@rasm/vite": "workspace:^",
@@ -167,6 +177,9 @@
         "vite": "catalog:peers"
     },
     "peerDependenciesMeta": {
+        "@effect/platform-browser": {
+            "optional": true
+        },
         "@effect/platform-node": {
             "optional": true
         },
