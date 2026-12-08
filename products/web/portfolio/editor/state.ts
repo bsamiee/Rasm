@@ -3,10 +3,10 @@ import { Array, Effect, Match, Optic, Option, Predicate, Schema, String, Struct 
 import { FetchHttpClient, type HttpClientError } from 'effect/http';
 import { type HttpApi, HttpApiClient, type HttpApiEndpoint, type HttpApiGroup } from 'effect/http-api';
 import { Command, UiSchema } from 'effect/ui';
-import { Api, PlacementConflict, PreconditionFailed, Recovery } from '#/model/api';
-import { AssetId, Assets } from '#/model/asset';
-import { Composition, type Placement } from '#/model/placement';
-import { Entry, Portfolio } from '#/model/portfolio';
+import { Api } from '#/model/api';
+import { Asset } from '#/model/asset';
+import type { Placement } from '#/model/placement';
+import { Composition, Entry, Portfolio } from '#/model/portfolio';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -15,8 +15,8 @@ const RequestError = Schema.TaggedUnion({
         lines: Schema.Array(Schema.Struct({ path: Schema.Array(Schema.Union([Schema.String, Schema.Int])), message: Schema.String })),
         fields: Schema.Record(Schema.String, Schema.Array(Schema.String)),
     },
-    PlacementConflict: { placements: Schema.Array(PlacementConflict.fields.placements.value) },
-    PreconditionFailed: { revision: PreconditionFailed.fields.revision },
+    PlacementConflict: { placements: Schema.Array(Api.PlacementConflict.fields.placements.value) },
+    PreconditionFailed: { revision: Api.PreconditionFailed.fields.revision },
     UploadRefused: { message: Schema.String },
     Unauthorized: {},
     Forbidden: {},
@@ -37,7 +37,7 @@ const ProfileField = Schema.Literals(['name', 'introduction', 'email']);
 const Workspace = Schema.TaggedUnion({
     Entries: { last: Schema.NullOr(Entry.fields.id) },
     Entry: { entry: Entry.fields.id, composition: Schema.NullOr(Composition.fields.id) },
-    Place: { entry: Entry.fields.id, asset: Schema.NullOr(AssetId) },
+    Place: { entry: Entry.fields.id, asset: Schema.NullOr(Asset.Id) },
 });
 
 const UploadDestination = Schema.TaggedUnion({
@@ -51,10 +51,10 @@ const PickedFile = Schema.declare((input): input is File => input instanceof Fil
 const UploadStatus = Schema.TaggedUnion({
     Queued: {},
     Reading: {},
-    Uploading: { asset: AssetId, uploaded: Schema.ByteSize, total: Schema.ByteSize },
-    Saving: { asset: AssetId },
-    Done: { asset: AssetId, compositions: Schema.Array(Composition.fields.id) },
-    Failed: { message: Schema.String, asset: Schema.NullOr(AssetId) },
+    Uploading: { asset: Asset.Id, uploaded: Schema.ByteSize, total: Schema.ByteSize },
+    Saving: { asset: Asset.Id },
+    Done: { asset: Asset.Id, compositions: Schema.Array(Composition.fields.id) },
+    Failed: { message: Schema.String, asset: Schema.NullOr(Asset.Id) },
 });
 
 class UploadItem extends Schema.Opaque<UploadItem>()(Schema.Struct({ id: Schema.String, file: PickedFile, destination: UploadDestination, status: UploadStatus })) {}
@@ -63,28 +63,28 @@ class Draft extends Schema.Opaque<Draft>()(
     Schema.Struct({
         portfolio: Schema.toType(Portfolio),
         saved: Schema.toType(Portfolio),
-        assets: Schema.toType(Assets.schema),
+        assets: Schema.toType(Asset.Library.schema),
         revision: Schema.Natural,
     }),
 ) {}
 
 const DraftLoad = Remote({ draft: Draft });
 
-const RecoveryLoad = Remote({ uploads: Schema.Array(Recovery) });
+const RecoveryLoad = Remote({ uploads: Schema.Array(Api.Recovery) });
 
 const SaveDraftOutcome = UiSchema.TaggedEnum({
-    Saved: { portfolio: Schema.toType(Portfolio), assets: Schema.toType(Assets.schema), revision: Schema.Natural, publish: Schema.Boolean },
+    Saved: { portfolio: Schema.toType(Portfolio), assets: Schema.toType(Asset.Library.schema), revision: Schema.Natural, publish: Schema.Boolean },
     Failed: { error: RequestError, portfolio: Schema.toType(Portfolio) },
 });
 
 const DeleteAssetOutcome = Schema.TaggedUnion({
-    Deleted: { id: AssetId },
+    Deleted: { id: Asset.Id },
     Failed: { error: RequestError },
 });
 
 const DiscardUploadOutcome = Schema.TaggedUnion({
-    Discarded: { upload: Recovery },
-    Failed: { upload: Recovery, error: RequestError },
+    Discarded: { upload: Api.Recovery },
+    Failed: { upload: Api.Recovery, error: RequestError },
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -130,7 +130,7 @@ const SaveDraft = Command.make('Editor.SaveDraft', { args: Struct.omit(SaveDraft
     ),
 );
 
-const DeleteAsset = Command.make('Editor.DeleteAsset', { args: { id: AssetId } }, ({ id }) =>
+const DeleteAsset = Command.make('Editor.DeleteAsset', { args: { id: Asset.Id } }, ({ id }) =>
     request(
         (api) => Effect.as(api.assets.delete({ params: { id } }), DeleteAssetOutcome.cases.Deleted.make({ id })),
         (error) => DeleteAssetOutcome.cases.Failed.make({ error }),
@@ -144,7 +144,7 @@ const LoadRecovery = Command.make('Editor.LoadRecovery', { args: {} }, () =>
     ),
 );
 
-const DiscardUpload = Command.make('Editor.DiscardUpload', { args: { upload: Recovery } }, ({ upload }) =>
+const DiscardUpload = Command.make('Editor.DiscardUpload', { args: { upload: Api.Recovery } }, ({ upload }) =>
     request(
         (api) => Effect.as(api.assets.discard({ params: { id: upload.id } }), DiscardUploadOutcome.cases.Discarded.make({ upload })),
         (error) => DiscardUploadOutcome.cases.Failed.make({ upload, error }),

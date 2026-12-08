@@ -10,8 +10,8 @@ import { AnnotationEditorType, AnnotationMode } from 'pdfjs-dist';
 import { ScrollMode, SpreadMode } from 'pdfjs-dist/web/pdf_viewer.mjs';
 import '#/media/pdf-sheet.css';
 import { MediaStatus } from '#/media/status';
-import { assetUrl } from '#/model/api';
-import { PdfAsset, Sheet } from '#/model/asset';
+import { Api } from '#/model/api';
+import { Asset } from '#/model/asset';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -38,7 +38,7 @@ const SheetState = Schema.TaggedUnion({
     Failed: { reason: Schema.Union([PdfError.fields.reason, Schema.TaggedStruct('Render', {})]) },
 });
 
-const PdfSheetProps = Schema.Struct({ asset: PdfAsset, page: Sheet, expanded: Schema.Boolean });
+const PdfSheetProps = Schema.Struct({ asset: Asset.cases.pdf, page: Asset.Sheet, expanded: Schema.Boolean });
 
 class PdfSheetModel extends Schema.Opaque<PdfSheetModel>()(
     Schema.Struct({
@@ -129,7 +129,7 @@ const PdfSheet = Html.component({
     },
     view: (h, model) => {
         const { asset, page, expanded } = h.props;
-        const url = assetUrl(asset.id);
+        const url = Api.assetUrl(asset.id);
         const mount = MountPdf({ url, page: page.number, expanded, attempt: model.attempt, actionSeq: model.actionSeq, action: model.action }).pipe(Mount.map((event) => PdfSheetMessage.ReceivedEvent({ event })));
         if (!expanded) {
             return h.div.class('sheet-preview-host').children(

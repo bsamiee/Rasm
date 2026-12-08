@@ -5,7 +5,7 @@ import { Button } from 'effect/ui/kit';
 import { RequestAlert } from '#/editor/request-alert';
 import { EditorState } from '#/editor/state';
 import { Labels } from '#/media/labels';
-import type { Recovery } from '#/model/api';
+import type { Api } from '#/model/api';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -13,7 +13,7 @@ const actions = {
     incomplete: { label: 'Discard incomplete upload', description: 'Deletes partial upload data. Add original file again to upload it' },
     cleanup: { label: 'Remove leftover upload data', description: 'Uploaded file and its placements stay' },
     removing: { label: 'Finish removal', description: 'Deletes remaining upload data of removed file' },
-} as const satisfies Record<Recovery['status'], { readonly label: string; readonly description: string }>;
+} as const satisfies Record<(typeof Api.Recovery.Type)['status'], { readonly label: string; readonly description: string }>;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -25,7 +25,7 @@ const UploadRecovery = <Msg>(
         readonly discardError: typeof EditorState.DiscardUploadOutcome.cases.Failed.Type | null;
         readonly queued: readonly (typeof EditorState.UploadItem.Type)[];
         readonly onRefresh: Msg;
-        readonly onDiscard: (upload: Recovery) => Msg;
+        readonly onDiscard: (upload: typeof Api.Recovery.Type) => Msg;
     },
 ) => {
     const { recovery, discarding, discardError, queued, onRefresh, onDiscard } = options;

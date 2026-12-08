@@ -15,11 +15,11 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 [SCHEMA]: Effect `Schema` under `model/` defines every value Worker, page, and editor exchange:
 - Media kinds are `Schema.Class` members of `Asset` tagged by `kind`, accepted media types derive from member `mime` literals
 - ALWAYS derive options and upload restrictions from schema `.literals` and `.members`, and fold assets through `Asset.match` and `Asset.guards`
-- `AssetId` and `id` fields of `Entry` and `Composition` brand every id, so swapped ids fail to compile
+- `Asset.Id` and `id` fields of `Entry` and `Composition` brand every id, so swapped ids fail to compile
 - Document fields added in later builds take `Schema.withDecodingDefaultKey`, keeping stored documents decodable
 - Text fields are optional keys through `Prose`, trimming on decode/encode and dropping blank text so absent text stays unset
 - Stored forms are `Schema.toEncoded` of resolved schemas, with no second declaration
-- `Placement` resolves stored asset ids through `Schema.decodeTo` and `SchemaGetter.transformEffect` against an `Assets` service
+- `Placement` resolves stored asset ids through `Schema.decodeTo` and `SchemaGetter.transformEffect` against the `Asset.Library` service
 - Dangling or mistyped asset references fail decoding with `SchemaIssue.InvalidValue` and an owner-readable message
 - Placement union cases hold only fields their renderer reads
 - Collection invariants are `Schema.makeFilter` checks on their owning struct, reporting each issue at its path
@@ -27,7 +27,7 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 - Schema checks run on encode so invalid editor requests fail before leaving the browser
 
 [CONTRACT]: `HttpApiBuilder` serves and `HttpApiClient.make(Api)` inside `Command.make` calls one `Api` over `StoredPortfolio`, and editor mutations encode resolved `Portfolio`:
-- Expected failures are `HttpApiError` variants and `Schema.TaggedError` classes with `httpApiStatus`, matched on `_tag`
+- Expected failures are `HttpApiError` variants and `Api` member `Schema.TaggedError` classes with `httpApiStatus`, matched on `_tag`
 - `Session.RequireAllowed` is an `HttpApiMiddleware.Service` accepting allowed sessions on every endpoint except asset `read`
 - `Identity.provide` composes over `access` in `server/main.ts` and refuses cross-origin unsafe requests via `OriginPolicy` `crossOrigin`
 - Asset `read` types its path and failures in `Api` and answers with a ranged `HttpServerResponse` from `ObjectStorage.serve`
@@ -46,7 +46,7 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 - Stale `If-Match` answers with stored revision, succeeding when stored draft matches submitted body, else failing with `PreconditionFailed`
 - Draft saves, publishes, and stored revision reads share one `atomic` batch, as do each release sweep and its object list
 - Drafts placing missing, mistyped, or out-of-range files fail with `PlacementConflict` naming each placement path
-- `ObjectStorage.serve` evaluates HTTP preconditions and ranges for media reads, inline under the asset name, and the `ResponsePolicy` middleware adds `nosniff`
+- `ObjectStorage.serve` evaluates preconditions and ranges for media reads inline under the asset name, and `ResponsePolicy` adds `nosniff`
 - Browsers upload media bytes straight to the bucket via `ObjectStorage.sign`, enforcing content type, size, and `If-None-Match`
 - Uploads are idempotent per asset id; matching metadata repeats succeed while differing metadata conflicts
 - Asset JSON records upload attempts and object keys so interrupted uploads and removals remain available for owner cleanup
@@ -56,16 +56,16 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 
 [RENDER]: Worker and Node entries render `Site` via `Renderer.render` (`@rasm/web-hosting/html/renderer`) with `includeProps: true`, and browsers hydrate via `hydrate` (`@rasm/web-hosting/html/hydrate`):
 - `index.html` owns `<html lang="en">` and `<div id="app"><!--app-html--></div>`; `Site` omits `HtmlHead.lang('en')`
-- Served markup holds published document and session alone; `Bootstrap` passes as root `Site` `props` (`HtmlHydrate.decodeProps`)
+- Served markup holds published document and session alone; `SiteState.Bootstrap` passes as root `Site` `props` (`HtmlHydrate.decodeProps`)
 - Root page state lives in `Site` `Model` and `shares` because `UiAtom` does not dehydrate during SSR
 - `Site` renders `<title>` and description `<meta>` through `HtmlHead`, leaving `index.html` free of duplicate document metadata
 - `site/navigation.ts` tracks fragment, selection, and scroll over Navigation API, intercepting page writes so writes avoid scrolling or focus jumps
 - Fragments name active project and selected composition; selection pushes history and scrolling replaces it
-- External fragment navigations (links, typed fragments, traversals) restore selection and scroll position from the fragment
+- In-page project links and the phone select move focus to the chapter heading; typed fragments and traversals restore selection and scroll position
 - At page end where the tracking line cannot reach last sections, scrolling keeps current fragment while its section stays in view
-- Side index and phone select render `Work index` navigation for their viewport width
-- `site/chapter.ts` mounts vanilla `embla-carousel` via `Mount.makeStream` with `kit.Toolbar`, `kit.Button`, and `InView` (`@rasm/web-ui`)
-- `site/overview.ts` composes `kit.Dialog`, `kit.VirtualGrid`, and `kit.ListNavigation` for contact-sheet keyboard navigation
+- Side index and phone select both render `Work index` navigation, and `site/theme.css` shows one per viewport width
+- `site/chapter.ts` mounts `embla-carousel` via `Mount.makeStream`, moving it to the model's selected slide, with `kit.Toolbar` and `kit.Button`
+- `site/overview.ts` lays the contact sheet out as a `listbox` grid, arrow keys moving by tile geometry through `SpatialNavigation`
 
 [STYLE]: `site/theme.css` imports `@rasm/web-ui/styles/{reset,tokens,kit}.css` (supplying `reset`) and declares layer order `tokens, base, vendor, components, editor`; lazy chunks import `editor/editor.css` and `media/pdf-sheet.css`:
 - Kebab-case classes and `effect/ui/kit` `data-*` state attributes style controls; third-party CSS enters via `@import ... layer(vendor)`
@@ -80,7 +80,7 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 
 [FIGURES]: `MediaFigure` renders placements from resolved assets, selecting loading, chrome, and expansion by presentation:
 - `Match.discriminatorsExhaustive` over placement `kind` selects each renderer
-- Labels derive in `media/labels.ts`, image source sets via `Rendition.srcset` (`@rasm/web-media/rendition`), and asset URLs via `assetUrl` in `model/api.ts`
+- Labels derive in `media/labels.ts`, source sets via `Rendition.srcset` (`@rasm/web-media/rendition`), and asset URLs via `Api.assetUrl`
 - Presentation, priority, and the `active` prop decide media loading, fetch priority, and video playback
 - Image renditions fill `srcSet` while expanded views load the original; renditions share source authorization, publication, and removal
 - Load failures render an original file link and retry action when a repeat can succeed
@@ -107,9 +107,9 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 - ALWAYS state consequences code cannot enforce (whole PDF public, captions burned in, keep tab open during uploads)
 
 [UPLOADS]: `uploadObject` (`@rasm/object-storage/upload`) owns direct uploads to presigned bucket URLs over Effect `HttpClient` and `effect/encoding` `Xml`, streaming `ByteSize` progress beside the multipart upload id:
-- Preprocessing measures each file and renders image renditions through `probe` (`@rasm/web-media/probe`) and reads PDF sheets through `Pdf.pages`, decoding an `Asset` before beginning upload
+- Preprocessing renders image renditions through `probe` (`@rasm/web-media/probe`) and reads PDF sheets through `Pdf.pages`, decoding an `Asset` first
 - `Metadata.Engine` (`@rasm/web-media/metadata`) strips location and serials from originals, and PDFs and types ExifTool cannot write upload unchanged
-- Files up to one `Presigned.multipart` part (`@rasm/object-storage/presigned`) run `PutObject`, larger ones multipart uploads that abort on failure unless `abortOnError` is false
+- Files up to one `Presigned.multipart` part run `PutObject`, larger ones multipart uploads aborting on failure unless `abortOnError` is false
 - `HttpClient.retryTransient` retries each request through transient failures and `Retry-After` delays
 - `resume` continues a multipart upload by its id from the parts `ListParts` returns, uploading the parts it lacks
 - Upload items hold the picked `File` and one `UploadStatus` case (`Queued`, `Reading`, `Uploading`, `Saving`, `Done`, `Failed`)

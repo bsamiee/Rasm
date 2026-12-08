@@ -4,13 +4,20 @@ import { Component, Mount, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Labels } from '#/media/labels';
 import { MediaStatus } from '#/media/status';
-import { assetUrl } from '#/model/api';
-import type { ImageAsset } from '#/model/asset';
+import { Api } from '#/model/api';
+import type { Asset } from '#/model/asset';
 import { Placement } from '#/model/placement';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Presentation = Schema.Literals(['expandable', 'expanded', 'full', 'preview', 'thumbnail']);
+const presentations = {
+    expandable: { decorative: false, still: false, expanded: false, expands: true },
+    expanded: { decorative: false, still: false, expanded: true, expands: false },
+    full: { decorative: false, still: false, expanded: false, expands: false },
+    preview: { decorative: false, still: true, expanded: false, expands: false },
+    thumbnail: { decorative: true, still: true, expanded: false, expands: false },
+} as const satisfies Record<typeof Presentation.Type, { readonly decorative: boolean; readonly still: boolean; readonly expanded: boolean; readonly expands: boolean }>;
 
 const MediaElementProps = Schema.Struct({
     placement: Schema.toType(Placement),
@@ -31,7 +38,7 @@ const MediaElementMessage = UiSchema.TaggedEnum({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const candidates = ({ id, width, renditions }: ImageAsset) => [...(renditions ?? []).map((rendition) => ({ width: rendition.width, src: assetUrl(id, rendition.width) })), { width, src: assetUrl(id) }];
+const candidates = ({ id, width, renditions }: typeof Asset.cases.image.Type) => [...(renditions ?? []).map((rendition) => ({ width: rendition.width, src: Api.assetUrl(id, rendition.width) })), { width, src: Api.assetUrl(id) }];
 
 const LazyPdfSheet = Component.lazy('PdfSheet', () => import('#/media/pdf-sheet').then((module) => module.PdfSheet));
 
@@ -60,12 +67,10 @@ const MediaElement = Object.assign(
         },
         view: (h, model) => {
             const { placement, active, priority, presentation } = h.props;
-            const url = assetUrl(placement.asset.id);
-            const decorative = presentation === 'thumbnail';
+            const url = Api.assetUrl(placement.asset.id);
+            const { decorative, still, expanded, expands } = presentations[presentation];
             const label = decorative ? '' : Labels.placementAlt(placement);
-            const thumbnail = presentation === 'preview' || presentation === 'thumbnail';
-            const expanded = presentation === 'expanded';
-            const eager = priority || presentation === 'expandable';
+            const eager = priority || expands;
             return model.failed
                 ? MediaStatus.failure(h, { asset: placement.asset, message: placement.kind === 'video' ? 'Video failed to play' : 'Image failed to load', onRetry: MediaElementMessage.ClickedRetry() })
                 : Match.value(placement).pipe(
@@ -77,14 +82,14 @@ const MediaElement = Object.assign(
                                   fallback: (result) => (result._tag === 'Failure' ? MediaStatus.failure(h, { asset, message: 'PDF viewer failed to load' }) : MediaStatus.loading(h)),
                               }),
                           video: ({ poster, asset: { width, height } }) =>
-                              thumbnail && poster !== undefined
+                              still && poster !== undefined
                                   ? h.img.attrs({
                                         alt: label,
                                         decoding: 'async',
                                         height: `${height}`,
                                         loading: 'lazy',
                                         sizes: 'auto, 100vw',
-                                        src: assetUrl(poster.id),
+                                        src: Api.assetUrl(poster.id),
                                         srcset: Rendition.srcset(candidates(poster), Struct.get('src')),
                                         width: `${width}`,
                                     })
@@ -92,11 +97,11 @@ const MediaElement = Object.assign(
                                         .key(`video-${model.attempt}`)
                                         .attrs({
                                             ...(decorative ? { 'aria-hidden': 'true' } : { 'aria-label': label }),
-                                            controls: thumbnail ? undefined : '',
+                                            controls: still ? undefined : '',
                                             height: `${height}`,
                                             playsinline: '',
-                                            poster: poster === undefined ? undefined : assetUrl(poster.id),
-                                            preload: active || thumbnail || eager ? 'metadata' : 'none',
+                                            poster: poster === undefined ? undefined : Api.assetUrl(poster.id),
+                                            preload: active || still || eager ? 'metadata' : 'none',
                                             src: url,
                                             width: `${width}`,
                                         })
@@ -125,7 +130,7 @@ const MediaElement = Object.assign(
                   );
         },
     }),
-    { Presentation },
+    { Presentation, presentations },
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

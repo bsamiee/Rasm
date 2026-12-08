@@ -9,8 +9,9 @@ import { AtomRegistry } from 'effect/reactivity';
 import { Command } from 'effect/ui';
 import { EditorState } from '#/editor/state';
 import { Api } from '#/model/api';
-import { Asset, PdfAsset, VideoAsset } from '#/model/asset';
-import { Composition, Placement } from '#/model/placement';
+import { Asset } from '#/model/asset';
+import { Placement } from '#/model/placement';
+import { Composition } from '#/model/portfolio';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -19,8 +20,8 @@ const Event = Schema.Union([EditorState.UploadStatus.cases.Uploading, EditorStat
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const unreadableMessage = Match.type<string>().pipe(
-    Match.when(Match.is(...PdfAsset.fields.mime.literals), () => 'Browser cannot read PDF. Remove it and add new export'),
-    Match.when(Match.is(...VideoAsset.fields.mime.literals), () => 'Browser cannot play video. Remove it and add H.264 MP4 or VP9 WebM export'),
+    Match.when(Match.is(...Asset.cases.pdf.fields.mime.literals), () => 'Browser cannot read PDF. Remove it and add new export'),
+    Match.when(Match.is(...Asset.cases.video.fields.mime.literals), () => 'Browser cannot play video. Remove it and add H.264 MP4 or VP9 WebM export'),
     Match.orElse(() => 'Browser cannot read or resize image. Remove it and add new export'),
 );
 

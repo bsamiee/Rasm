@@ -2,15 +2,14 @@ import { Presigned } from '@rasm/object-storage/presigned';
 import { Session } from '@rasm/web-hosting/auth/session';
 import { Array, Option, Result, Schema, SchemaTransformation } from 'effect';
 import { HttpApi, HttpApiClient, HttpApiEndpoint, HttpApiError, HttpApiGroup, HttpApiSchema } from 'effect/http-api';
-import { Asset, AssetId, type Assets } from '#/model/asset';
+import { Asset } from '#/model/asset';
 import { PortfolioData, StoredPortfolio } from '#/model/portfolio';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Recovery extends Schema.Opaque<Recovery, { readonly brand: unique symbol }>()(Schema.Struct({ id: AssetId, name: Schema.NonEmptyString, status: Schema.Literals(['incomplete', 'cleanup', 'removing']) })) {}
+class Recovery extends Schema.Opaque<Recovery, { readonly brand: unique symbol }>()(Schema.Struct({ id: Asset.Id, name: Schema.NonEmptyString, status: Schema.Literals(['incomplete', 'cleanup', 'removing']) })) {}
 const Revision = Schema.TemplateLiteralParser(['"', Schema.Natural, '"']).pipe(Schema.decodeTo(Schema.Natural, SchemaTransformation.transform({ decode: ([, revision]) => revision, encode: (revision) => ['"', revision, '"'] as const })));
 const draftEtag = { 'draft-etag': Revision.annotate({ description: 'Draft revision as a strong entity tag, sent in place of ETag because Cloudflare rewrites a strong ETag on a response it recompresses as weak, and If-Match compares strongly, so a weak tag never matches' }) };
-class Bootstrap extends Schema.Opaque<Bootstrap>()(Schema.Struct({ published: PortfolioData, session: Session })) {}
 const Upload = Schema.Struct({ attempt: Schema.String, objects: Schema.Array(Schema.Struct({ key: Schema.String, width: Schema.optionalKey(Schema.Int) })) });
 const Refusal = Schema.TaggedUnion({ Unknown: { key: Schema.String }, Size: { key: Schema.String }, Missing: { keys: Schema.NonEmptyArray(Schema.String) } });
 
@@ -21,7 +20,7 @@ class PreconditionFailed extends Schema.TaggedError<PreconditionFailed, { readon
         return `Stored draft is at revision ${this.revision}`;
     }
 }
-class PlacementConflict extends Schema.TaggedError<PlacementConflict, { readonly brand: unique symbol }>()('PlacementConflict', { placements: Schema.NonEmptyArray(Schema.Struct({ path: Schema.Array(Schema.Union([Schema.String, Schema.Int])), assetId: AssetId })) }, { httpApiStatus: 409 }) {
+class PlacementConflict extends Schema.TaggedError<PlacementConflict, { readonly brand: unique symbol }>()('PlacementConflict', { placements: Schema.NonEmptyArray(Schema.Struct({ path: Schema.Array(Schema.Union([Schema.String, Schema.Int])), assetId: Asset.Id })) }, { httpApiStatus: 409 }) {
     override get message() {
         return `Draft places unavailable files ${this.placements.map(({ assetId }) => assetId).join(', ')}`;
     }
@@ -39,7 +38,7 @@ class UploadRefused extends Schema.TaggedError<UploadRefused, { readonly brand: 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const write = { headers: { 'if-match': Revision }, success: HttpApiSchema.WithHeaders(HttpApiSchema.NoContent, draftEtag), error: [PreconditionFailed, PlacementConflict] };
-const Api = HttpApi.make('portfolio')
+const contract = HttpApi.make('portfolio')
     .add(
         HttpApiGroup.make('documents')
             .add(
@@ -54,24 +53,30 @@ const Api = HttpApi.make('portfolio')
         HttpApiGroup.make('assets')
             .add(
                 HttpApiEndpoint.get('recovery', '/assets/recovery', { success: Schema.Array(Recovery) }),
-                HttpApiEndpoint.post('discard', '/assets/:id/discard', { params: { id: AssetId }, error: [HttpApiError.NotFoundNoContent] }),
+                HttpApiEndpoint.post('discard', '/assets/:id/discard', { params: { id: Asset.Id }, error: [HttpApiError.NotFoundNoContent] }),
                 HttpApiEndpoint.post('begin', '/assets', { payload: Asset, success: Upload, error: [HttpApiError.ConflictNoContent] }),
                 HttpApiEndpoint.post('sign', '/assets/signatures', { payload: Presigned.UploadRequest, success: Presigned, error: [UploadRefused] }),
-                HttpApiEndpoint.post('complete', '/assets/:id/uploads/:attempt', { params: { id: AssetId, attempt: Schema.String }, error: [UploadRefused, HttpApiError.ConflictNoContent] }),
-                HttpApiEndpoint.delete('delete', '/assets/:id', { params: { id: AssetId }, error: [HttpApiError.ConflictNoContent] }),
+                HttpApiEndpoint.post('complete', '/assets/:id/uploads/:attempt', { params: { id: Asset.Id, attempt: Schema.String }, error: [UploadRefused, HttpApiError.ConflictNoContent] }),
+                HttpApiEndpoint.delete('delete', '/assets/:id', { params: { id: Asset.Id }, error: [HttpApiError.ConflictNoContent] }),
             )
             .middleware(Session.RequireAllowed)
             .add(
                 HttpApiEndpoint.get('read', '/assets/:id/:width?', {
-                    params: { id: AssetId, width: Schema.OptionFromOptionalKey(Schema.FiniteFromString.check(Schema.isInt())) },
+                    params: { id: Asset.Id, width: Schema.OptionFromOptionalKey(Schema.FiniteFromString.check(Schema.isInt())) },
                     error: [HttpApiError.NotFoundNoContent, HttpApiError.ServiceUnavailableNoContent],
                 }),
             ),
     )
     .prefix('/api');
-const urls = HttpApiClient.urlBuilder(Api);
-const assetUrl = (id: keyof Assets['Service'], width?: number) => urls.assets.read({ params: { id, width: Option.fromUndefinedOr(width) } });
+const urls = HttpApiClient.urlBuilder(contract);
+const Api = Object.assign(contract, {
+    PlacementConflict,
+    PreconditionFailed,
+    Recovery,
+    UploadRefused,
+    assetUrl: (id: typeof Asset.Id.Type, width?: number) => urls.assets.read({ params: { id, width: Option.fromUndefinedOr(width) } }),
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Api, assetUrl, Bootstrap, PlacementConflict, PreconditionFailed, Recovery, UploadRefused };
+export { Api };

@@ -8,26 +8,27 @@ import { Button, Checkbox, CheckboxGroup } from 'effect/ui/kit';
 import { Check } from 'lucide';
 import { Labels } from '#/media/labels';
 import { MediaFigure } from '#/media/media-figure';
-import { AssetId, Assets } from '#/model/asset';
-import { Composition, Placement } from '#/model/placement';
+import { Asset } from '#/model/asset';
+import { Placement } from '#/model/placement';
+import { Composition } from '#/model/portfolio';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class PlaceFileProps extends Schema.Opaque<PlaceFileProps>()(Schema.Struct({ assets: Schema.toType(Assets.schema), assetId: Schema.NullOr(AssetId) })) {}
+class PlaceFileProps extends Schema.Opaque<PlaceFileProps>()(Schema.Struct({ assets: Schema.toType(Asset.Library.schema), assetId: Schema.NullOr(Asset.Id) })) {}
 
 const PlaceFileModel = Schema.Struct({
     order: Schema.Array(Schema.String),
 });
 
 const PlaceFileMessage = UiSchema.TaggedEnum({
-    SelectedAsset: { assetId: AssetId },
+    SelectedAsset: { assetId: Asset.Id },
     UpdatedOrder: { order: Schema.Array(Schema.String) },
     ResetOrder: {},
     ClickedAdd: {},
 });
 
 const PlaceFileEvents = UiSchema.TaggedEnum({
-    SelectedAsset: { assetId: Schema.NullOr(AssetId) },
+    SelectedAsset: { assetId: Schema.NullOr(Asset.Id) },
     AddedCompositions: { compositions: Composition.pipe(Schema.toType, Schema.Array) },
 });
 

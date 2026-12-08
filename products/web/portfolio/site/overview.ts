@@ -1,22 +1,15 @@
 import { Icon } from '@rasm/web-ui/icon';
+import { SpatialNavigation } from '@rasm/web-ui/interaction/spatial-navigation';
 import { Option, Schema } from 'effect';
-import { UiSchema } from 'effect/ui';
-import { Html, HtmlCommand } from 'effect/ui/html';
-import { Dialog, ListNavigation, VirtualGrid } from 'effect/ui/kit';
+import { Mount, UiSchema } from 'effect/ui';
+import { Html } from 'effect/ui/html';
+import { Dialog } from 'effect/ui/kit';
 import { X } from 'lucide';
 import { CompositionGrid } from '#/media/composition-grid';
 import { Labels } from '#/media/labels';
-import { Composition } from '#/model/placement';
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const MAX_COLUMNS = 4;
-const COLUMN_WIDTH = 224;
-const ROW_HEIGHT = 240;
+import { Composition } from '#/model/portfolio';
 
 // --- [MODELS] --------------------------------------------------------------------------
-
-const TileRef = Html.ref('OverviewTile', 'div');
 
 const OverviewProps = Schema.Struct({
     open: Schema.Boolean,
@@ -35,39 +28,12 @@ const OverviewMessage = UiSchema.TaggedEnum({
     MovedFocus: { index: Schema.Int },
     PickedSlide: { slide: Schema.Int },
     SyncedOpen: { selected: Schema.Int },
-    CompletedFocus: {},
 });
 
 const OverviewEvents = UiSchema.TaggedEnum({
     RequestedClose: {},
     Selected: { slide: Schema.Int },
 });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const nextGridIndex = (key: string, current: number, total: number, cols: number): number | undefined => {
-    if (total <= 0) {
-        return undefined;
-    }
-    const last = total - 1;
-    switch (key) {
-        case 'ArrowRight':
-        case 'ArrowLeft':
-        case 'Home':
-        case 'End': {
-            return ListNavigation.target(key, { at: current, last, orientation: 'horizontal', loop: 'none' });
-        }
-        case 'ArrowDown': {
-            return Math.min(last, current + cols);
-        }
-        case 'ArrowUp': {
-            return Math.max(0, current - cols);
-        }
-        default: {
-            return undefined;
-        }
-    }
-};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -82,16 +48,12 @@ const Overview = Html.component({
     onPropsChange: (props, prev) => (props.open && !prev.open ? OverviewMessage.SyncedOpen({ selected: props.selected }) : undefined),
     update: {
         RequestedClose: ($) => $.set($.model).emit(OverviewEvents.RequestedClose()),
-        MovedFocus: ($, { index }) => $.set({ focused: index }).run(HtmlCommand.focus(TileRef.at(`${index}`), () => OverviewMessage.CompletedFocus())),
+        MovedFocus: ($, { index }) => $.set({ focused: index }),
         PickedSlide: ($, { slide }) => $.set({ focused: slide }).emit(OverviewEvents.Selected({ slide })),
         SyncedOpen: ($, { selected }) => $.set({ focused: selected }),
-        CompletedFocus: ($) => $.model,
     },
     view: (h, model) => {
         const { props } = h;
-        const count = props.compositions.length;
-        const cols = Math.min(MAX_COLUMNS, Math.max(1, count));
-        const rows = Math.ceil(count / cols);
         return h.div.class('overview-host').children(
             Dialog(h, {
                 key: 'overview-dialog',
@@ -108,71 +70,38 @@ const Overview = Html.component({
                             dialog.viewport(h.div.class('modal-viewport')).children(
                                 dialog.popup(h.div.class('overview')).children(
                                     h.header(h.div(dialog.title(h.h2.class('eyebrow')).children('Contact sheet'), h.p(props.title)), dialog.close(h.button.class('icon-button').attr('aria-label', 'Close overview')).children(Icon(h, X, { size: 20, strokeWidth: 1.5 }))),
-                                    VirtualGrid(h, {
-                                        key: 'overview-grid',
-                                        props: {
-                                            rows: { count: rows, size: ROW_HEIGHT, overscan: 3, initialCount: Math.min(rows, 4) },
-                                            columns: { count: cols, size: COLUMN_WIDTH, initialCount: cols },
-                                        },
-                                        view: (grid) =>
-                                            grid.viewport(h.div.class('overview-grid-viewport').attrs({ role: 'grid', 'aria-label': `Compositions in ${props.title}` })).children(
-                                                grid.grid(h.div.attr('role', 'presentation')).children(
-                                                    grid.body(h.div.attr('role', 'rowgroup')).children(
-                                                        grid.rows.map((rowIndex) =>
-                                                            grid.row({ element: h.div.class('overview-row').attr('role', 'presentation').key(`${rowIndex}`), index: rowIndex }).children(
-                                                                grid.columns.map((colIndex) => {
-                                                                    const slide = rowIndex * cols + colIndex;
-                                                                    const composition = props.compositions[slide];
-                                                                    if (composition === undefined) {
-                                                                        return grid.cell({ element: h.div.class('overview-cell-empty').attr('role', 'presentation').key(`empty-${rowIndex}-${colIndex}`), index: colIndex });
-                                                                    }
-                                                                    const ordinal = `Composition ${Labels.format.numeral(slide + 1, count)}`;
-                                                                    const caption = Labels.compositionCaption(composition);
-                                                                    const isSelected = slide === props.selected;
-                                                                    const isFocused = slide === model.focused;
-                                                                    const tileBase = h.div
-                                                                        .ref(TileRef.at(`${slide}`))
-                                                                        .class('overview-tile')
-                                                                        .attrs({
-                                                                            role: 'gridcell',
-                                                                            tabindex: isFocused ? '0' : '-1',
-                                                                            'aria-selected': `${isSelected}`,
-                                                                            'aria-label': Option.getOrElse(caption, () => ordinal),
-                                                                            'data-selected': isSelected ? '' : undefined,
-                                                                        })
-                                                                        .on('click', OverviewMessage.PickedSlide({ slide }))
-                                                                        .on(
-                                                                            'keydown',
-                                                                            ({ key, alt, ctrl, meta, shift, composing }) => {
-                                                                                if (alt || ctrl || meta || shift || composing) {
-                                                                                    return;
-                                                                                }
-                                                                                if (key === 'Enter' || key === ' ') {
-                                                                                    return OverviewMessage.PickedSlide({ slide });
-                                                                                }
-                                                                                const next = nextGridIndex(key, slide, count, cols);
-                                                                                return next === undefined || next === slide ? undefined : OverviewMessage.MovedFocus({ index: next });
-                                                                            },
-                                                                            { preventDefault: true },
-                                                                        );
-                                                                    const tile = (isSelected ? dialog.initialFocus(tileBase) : tileBase).children(
-                                                                        CompositionGrid(h, { active: false, composition, presentation: 'thumbnail', renderMedia: true }),
-                                                                        h.div.class('overview-label').children(
-                                                                            h.span.class('eyebrow').children(ordinal),
-                                                                            Option.match(caption, {
-                                                                                onNone: () => undefined,
-                                                                                onSome: (text) => h.span(text),
-                                                                            }),
-                                                                        ),
-                                                                    );
-                                                                    return grid.cell({ element: h.div.class('overview-cell').attr('role', 'row').key(composition.id), index: colIndex }).children(tile);
-                                                                }),
-                                                            ),
-                                                        ),
+                                    h.div
+                                        .class('overview-list')
+                                        .attrs({ role: 'listbox', 'aria-label': `Compositions in ${props.title}` })
+                                        .onMount(SpatialNavigation().pipe(Mount.map((index) => OverviewMessage.MovedFocus({ index }))))
+                                        .children(
+                                            props.compositions.map((composition, slide) => {
+                                                const ordinal = `Composition ${Labels.format.numeral(slide + 1, props.compositions.length)}`;
+                                                const caption = Labels.compositionCaption(composition);
+                                                const tile = h.div
+                                                    .key(composition.id)
+                                                    .class('overview-tile')
+                                                    .attrs({
+                                                        role: 'option',
+                                                        tabindex: slide === model.focused ? '0' : '-1',
+                                                        'aria-selected': `${slide === props.selected}`,
+                                                        'aria-label': Option.getOrElse(caption, () => ordinal),
+                                                        'data-selected': slide === props.selected ? '' : undefined,
+                                                    })
+                                                    .on('click', OverviewMessage.PickedSlide({ slide }))
+                                                    .on('keydown', ({ key, alt, ctrl, meta, shift, composing }) => (!(alt || ctrl || meta || shift || composing) && (key === 'Enter' || key === ' ') ? OverviewMessage.PickedSlide({ slide }) : undefined), { preventDefault: true });
+                                                return (slide === props.selected ? dialog.initialFocus(tile) : tile).children(
+                                                    CompositionGrid(h, { active: false, composition, presentation: 'thumbnail', renderMedia: true }),
+                                                    h.div.class('overview-label').children(
+                                                        h.span.class('eyebrow').children(ordinal),
+                                                        Option.match(caption, {
+                                                            onNone: () => undefined,
+                                                            onSome: (text) => h.span(text),
+                                                        }),
                                                     ),
-                                                ),
-                                            ),
-                                    }),
+                                                );
+                                            }),
+                                        ),
                                 ),
                             ),
                         ),

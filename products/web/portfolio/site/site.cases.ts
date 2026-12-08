@@ -1,15 +1,14 @@
 import { Option, Schema } from 'effect';
 import { AtomRegistry } from 'effect/reactivity';
 import { Case } from 'effect/ui/testing';
-import { Bootstrap } from '#/model/api';
-import { AssetId, ImageAsset } from '#/model/asset';
-import { Composition } from '#/model/placement';
-import { Entry, Portfolio } from '#/model/portfolio';
+import { Asset } from '#/model/asset';
+import { Composition, Entry, Portfolio } from '#/model/portfolio';
 import { Site } from '#/site/site';
+import { SiteState } from '#/site/state';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const missing = ImageAsset.make({ id: AssetId.make('5e0d6c1b-2a3f-4b8e-9c7d-6f5a4b3c2d1e'), name: 'missing-cover.png', size: 1000, mime: 'image/png', width: 1200, height: 900 });
+const missing = Asset.cases.image.make({ id: Asset.Id.make('5e0d6c1b-2a3f-4b8e-9c7d-6f5a4b3c2d1e'), name: 'missing-cover.png', size: 1000, mime: 'image/png', width: 1200, height: 900 });
 const library = Entry.fields.id.make('7f1c2a4e-3b5d-4c6e-8f90-1a2b3c4d5e6f');
 const joints = Entry.fields.id.make('0a9b8c7d-6e5f-4a3b-9c2d-1e0f9a8b7c6d');
 const sheets = [Composition.fields.id.make('3c1f0e52-8a47-4d19-b6c3-2e5d7a9f1b04'), Composition.fields.id.make('9d2e4b61-5f38-4c07-a1d4-6b8c0e2f3a15')] as const;
@@ -64,7 +63,7 @@ const storedEncoded = {
     },
 } as const;
 
-const baseProps = Bootstrap.make({
+const baseProps = SiteState.Bootstrap.make({
     session: 'signedOut',
     published: {
         assets: {},
@@ -86,12 +85,12 @@ const { layer } = AtomRegistry;
 
 const SiteCases = Case.make(Site, {
     visitor: { props: baseProps, layer },
-    signedIn: { props: Bootstrap.make({ ...baseProps, session: 'signedIn' }), layer },
-    empty: { props: Bootstrap.make({ session: 'signedOut', published: { assets: {}, portfolio: Portfolio.make({}) } }), layer },
-    storedBlanks: { props: Option.getOrThrow(Schema.decodeOption(Bootstrap)(storedEncoded)), layer },
-    storedPlacements: { props: Option.getOrThrow(Schema.decodeUnknownOption(Bootstrap)(placedEncoded)), layer },
+    signedIn: { props: SiteState.Bootstrap.make({ ...baseProps, session: 'signedIn' }), layer },
+    empty: { props: SiteState.Bootstrap.make({ session: 'signedOut', published: { assets: {}, portfolio: Portfolio.make({}) } }), layer },
+    storedBlanks: { props: Option.getOrThrow(Schema.decodeOption(SiteState.Bootstrap)(storedEncoded)), layer },
+    storedPlacements: { props: Option.getOrThrow(Schema.decodeUnknownOption(SiteState.Bootstrap)(placedEncoded)), layer },
     carouselControls: {
-        props: Bootstrap.make({
+        props: SiteState.Bootstrap.make({
             session: 'signedOut',
             published: {
                 assets: { [missing.id]: missing },
@@ -111,7 +110,7 @@ const SiteCases = Case.make(Site, {
         layer,
     },
     unavailableCover: {
-        props: Bootstrap.make({
+        props: SiteState.Bootstrap.make({
             session: 'signedOut',
             published: {
                 assets: { [missing.id]: missing },

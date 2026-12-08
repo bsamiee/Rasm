@@ -19,10 +19,10 @@ import { UploadRecovery } from '#/editor/upload-recovery';
 import { Uploader } from '#/editor/uploader';
 import { Uploads } from '#/editor/uploads';
 import { Labels } from '#/media/labels';
-import { Recovery } from '#/model/api';
-import { AssetId, uploadLimit } from '#/model/asset';
-import { Composition, Placement } from '#/model/placement';
-import { Entry, Portfolio } from '#/model/portfolio';
+import { Api } from '#/model/api';
+import { Asset } from '#/model/asset';
+import { Placement } from '#/model/placement';
+import { Composition, Entry, Portfolio } from '#/model/portfolio';
 import { SiteState } from '#/site/state';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -53,7 +53,7 @@ class EditorModel extends Schema.Opaque<EditorModel>()(
         workspace: EditorState.Workspace,
         tab: EditorState.Tab,
         entryDetailsOpen: Schema.Boolean,
-        chosenAsset: Schema.NullOr(AssetId),
+        chosenAsset: Schema.NullOr(Asset.Id),
         busy: Schema.NullOr(Schema.Literals(['saving', 'reloading', 'deleting'])),
         pendingPublish: Schema.Boolean,
         saveResult: Schema.NullOr(Schema.Struct({ publish: Schema.Boolean })),
@@ -88,8 +88,8 @@ const EditorMessage = UiSchema.TaggedEnum({
     SelectedTab: { tab: EditorState.Tab },
     OpenedEntry: { entry: Entry.fields.id, composition: Schema.NullOr(Composition.fields.id) },
     ReturnedToEntries: { last: Schema.NullOr(Entry.fields.id) },
-    OpenedPlace: { entry: Entry.fields.id, asset: Schema.NullOr(AssetId) },
-    ChangedPlaceAsset: { asset: Schema.NullOr(AssetId) },
+    OpenedPlace: { entry: Entry.fields.id, asset: Schema.NullOr(Asset.Id) },
+    ChangedPlaceAsset: { asset: Schema.NullOr(Asset.Id) },
     AddedPlacedCompositions: { entry: Entry.fields.id, compositions: Composition.pipe(Schema.toType, Schema.Array) },
     CreatedEntry: { kind: Entry.fields.kind },
     ToggledEntrySelection: { id: Schema.String, checked: Schema.Boolean },
@@ -111,12 +111,12 @@ const EditorMessage = UiSchema.TaggedEnum({
     UpdatedProfileField: { name: EditorState.ProfileField, value: Schema.String },
     RequestedChooseHero: {},
     RequestedUploadForEntry: { entry: Entry.fields.id },
-    ChoseLibraryAsset: { id: Schema.NullOr(AssetId) },
-    ConfirmedDeleteAsset: { id: AssetId },
+    ChoseLibraryAsset: { id: Schema.NullOr(Asset.Id) },
+    ConfirmedDeleteAsset: { id: Asset.Id },
     CompletedDeleteAsset: { outcome: EditorState.DeleteAssetOutcome },
     RefreshedRecovery: {},
     CompletedLoadRecovery: { outcome: EditorState.RecoveryLoad },
-    ConfirmedDiscardUpload: { upload: Recovery },
+    ConfirmedDiscardUpload: { upload: Api.Recovery },
     CompletedDiscardUpload: { outcome: EditorState.DiscardUploadOutcome },
     SetUploadDestination: { destination: EditorState.UploadDestination },
     SelectedUploadItem: { id: Schema.NullOr(Schema.String) },
@@ -337,7 +337,7 @@ const Editor = Html.component({
             });
         },
         RejectedUploadFiles: ($, { reason, names }) =>
-            $.evolve({ uploadNotices: [`${Labels.format.list(names)}: ${({ 'file-too-large': `Exceeds ${Labels.format.bytes(uploadLimit)} limit`, 'invalid-type': 'Unsupported file type', 'too-many-files': 'Too many files selected' } satisfies Record<FileDropRejectReason, string>)[reason]}`] }),
+            $.evolve({ uploadNotices: [`${Labels.format.list(names)}: ${({ 'file-too-large': `Exceeds ${Labels.format.bytes(Asset.limit)} limit`, 'invalid-type': 'Unsupported file type', 'too-many-files': 'Too many files selected' } satisfies Record<FileDropRejectReason, string>)[reason]}`] }),
         StartedAllUploads: ($) => {
             const queued = $.model.uploads.filter(({ status }) => EditorState.UploadStatus.guards.Queued(status));
             return Array.isReadonlyArrayEmpty(queued) ? $.model : $.evolve({ uploadNotices: [], uploads: Array.map((item) => (EditorState.UploadStatus.guards.Queued(item.status) ? { ...item, status: EditorState.UploadStatus.cases.Reading.make({}) } : item)) }).run(...queued.map(uploadFileCommand));

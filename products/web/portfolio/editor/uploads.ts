@@ -6,7 +6,7 @@ import { Button, FileDrop, type FileDropRejectReason, Progress } from 'effect/ui
 import { Choice } from '#/editor/choice';
 import { EditorState } from '#/editor/state';
 import { Labels } from '#/media/labels';
-import { Asset, type Assets, uploadLimit } from '#/model/asset';
+import { Asset } from '#/model/asset';
 import type { Entry } from '#/model/portfolio';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -28,7 +28,7 @@ const uploadProgress = EditorState.UploadStatus.match({
 const Uploads = <Msg>(
     h: Html.H<Msg>,
     options: {
-        readonly assets: Assets['Service'];
+        readonly assets: typeof Asset.Library.Service;
         readonly entries: readonly Entry[];
         readonly destination: typeof EditorState.UploadDestination.Type;
         readonly files: readonly (typeof EditorState.UploadItem.Type)[];
@@ -43,7 +43,7 @@ const Uploads = <Msg>(
         readonly onRetry: (id: string) => Msg;
         readonly onRemove: (id: string) => Msg;
         readonly onClearDone: Msg;
-        readonly onPlace: (entryId: Entry['id'], assetId: keyof Assets['Service']) => Msg;
+        readonly onPlace: (entryId: Entry['id'], assetId: typeof Asset.Id.Type) => Msg;
     },
 ) => {
     const { assets, entries, destination, files, notices, selectedId, onDestination, onSelectFile, onFileDestination, onPicked, onRejected, onStartAll, onRetry, onRemove, onClearDone, onPlace } = options;
@@ -72,7 +72,13 @@ const Uploads = <Msg>(
                 value: EditorState.destinationKey(destination),
                 options: targets.map(({ id, label }) => ({ id, label })),
             },
-            onEmit: { Picked: ({ id }) => Record.get(byId, id).pipe(Option.map(({ target }) => onDestination(target)), Option.getOrUndefined) },
+            onEmit: {
+                Picked: ({ id }) =>
+                    Record.get(byId, id).pipe(
+                        Option.map(({ target }) => onDestination(target)),
+                        Option.getOrUndefined,
+                    ),
+            },
         }),
         files.length > 0
             ? ActionMenu(h, {
@@ -100,15 +106,21 @@ const Uploads = <Msg>(
                                     disabled: target._tag === 'Hero' && selectedFile.destination._tag !== 'Hero' && EditorState.isPendingHero(files, selectedFile.id),
                                 })),
                             },
-                            onEmit: { Picked: ({ id }) => Record.get(byId, id).pipe(Option.map(({ target }) => onFileDestination(selectedFile.id, target)), Option.getOrUndefined) },
+                            onEmit: {
+                                Picked: ({ id }) =>
+                                    Record.get(byId, id).pipe(
+                                        Option.map(({ target }) => onFileDestination(selectedFile.id, target)),
+                                        Option.getOrUndefined,
+                                    ),
+                            },
                         })
                       : h.p.class('hint').children(Labels.joinDetails(['Destination', labelOf(selectedFile.destination), EditorState.UploadStatus.guards.Done(selectedFile.status) ? 'Uploaded' : 'Locked after processing starts'])),
               ),
         h.div.class('uploads').children(
-            h.p.class('hint').children(Labels.joinDetails([Labels.format.list(Array.getSomes(Asset.mediaTypes.map(Mime.getExtension)).map(String.toUpperCase), 'disjunction'), `Up to ${Labels.format.bytes(uploadLimit)} per file`])),
+            h.p.class('hint').children(Labels.joinDetails([Labels.format.list(Array.getSomes(Asset.mediaTypes.map(Mime.getExtension)).map(String.toUpperCase), 'disjunction'), `Up to ${Labels.format.bytes(Asset.limit)} per file`])),
             FileDrop(h, {
                 key: 'portfolio-file-drop',
-                props: { accept: [...Asset.mediaTypes], multiple: true, maxSize: uploadLimit },
+                props: { accept: [...Asset.mediaTypes], multiple: true, maxSize: Asset.limit },
                 onEmit: {
                     Picked: ({ files: picked }) => onPicked(picked),
                     Rejected: ({ reason, files: rejected }) => onRejected(reason, rejected),

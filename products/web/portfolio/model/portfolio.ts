@@ -1,10 +1,25 @@
 import { Array, Effect, Function, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, SchemaParser, Struct } from 'effect';
 import isEmail from 'validator/lib/isEmail.js';
-import { Assets } from '#/model/asset';
-import { Composition, defaulted, Placement, Prose } from '#/model/placement';
+import { Asset } from '#/model/asset';
+import { Placement } from '#/model/placement';
+import { Prose } from '#/model/prose';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+const defaulted = <S extends Schema.Top & Schema.WithoutConstructorDefault>(schema: S, value: S['Type'] & S['Encoded']) => schema.pipe(Schema.withDecodingDefaultKey(Effect.succeed(value)), Schema.withConstructorDefault(Effect.succeed(value)));
+const Scale = Schema.Literals(['full', 'medium', 'small']);
+const Alignment = Schema.Literals(['left', 'center', 'right']);
+class Composition extends Schema.Opaque<Composition>()(
+    Schema.Struct({
+        id: Schema.String.check(Schema.isUUID()).pipe(Schema.brand('CompositionId')),
+        items: Schema.Union([Schema.Tuple([Placement]), Schema.Tuple([Placement, Placement])]),
+        scale: defaulted(Scale, 'full'),
+        align: defaulted(Alignment, 'center'),
+    }),
+) {
+    static readonly Scale = Scale;
+    static readonly Alignment = Alignment;
+}
 class Entry extends Schema.Opaque<Entry>()(
     Schema.Struct({
         id: Schema.String.check(Schema.isUUID()).pipe(Schema.brand('EntryId')),
@@ -42,15 +57,17 @@ class Portfolio extends Schema.Opaque<Portfolio>()(
         );
 }
 class StoredPortfolio extends Schema.Opaque<StoredPortfolio>()(Schema.toEncoded(Portfolio).check(uniqueIds)) {}
-const PortfolioData = Schema.Struct({ portfolio: Schema.Unknown, assets: Assets.schema }).pipe(
-    Schema.decodeTo(Schema.Struct({ portfolio: Schema.toType(Portfolio), assets: Schema.toType(Assets.schema) }), {
-        decode: SchemaGetter.transformEffect(({ portfolio, assets }, options) =>
-            SchemaParser.decodeUnknownEffect(Portfolio)(portfolio, options).pipe(Effect.provideService(Assets, assets), Effect.mapBoth({ onFailure: (issue) => new SchemaIssue.Pointer(['portfolio'], issue), onSuccess: (resolved) => ({ portfolio: resolved, assets }) })),
-        ),
-        encode: SchemaGetter.transformEffect(({ portfolio, assets }, options) => Effect.map(SchemaParser.encodeEffect(Portfolio)(portfolio, options), (stored) => ({ portfolio: stored, assets }))),
-    }),
-);
+class PortfolioData extends Schema.Opaque<PortfolioData>()(
+    Schema.Struct({ portfolio: Schema.Unknown, assets: Asset.Library.schema }).pipe(
+        Schema.decodeTo(Schema.Struct({ portfolio: Schema.toType(Portfolio), assets: Schema.toType(Asset.Library.schema) }), {
+            decode: SchemaGetter.transformEffect(({ portfolio, assets }, options) =>
+                SchemaParser.decodeUnknownEffect(Portfolio)(portfolio, options).pipe(Effect.provideService(Asset.Library, assets), Effect.mapBoth({ onFailure: (issue) => new SchemaIssue.Pointer(['portfolio'], issue), onSuccess: (resolved) => ({ portfolio: resolved, assets }) })),
+            ),
+            encode: SchemaGetter.transformEffect(({ portfolio, assets }, options) => Effect.map(SchemaParser.encodeEffect(Portfolio)(portfolio, options), (stored) => ({ portfolio: stored, assets }))),
+        }),
+    ),
+) {}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Entry, Portfolio, PortfolioData, StoredPortfolio };
+export { Composition, Entry, Portfolio, PortfolioData, StoredPortfolio };

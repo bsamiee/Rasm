@@ -6,7 +6,7 @@ import { Button, Field, Input } from 'effect/ui/kit';
 import { PlacementFields } from '#/editor/placement-fields';
 import type { EditorState } from '#/editor/state';
 import { MediaFigure } from '#/media/media-figure';
-import type { Assets } from '#/model/asset';
+import type { Asset } from '#/model/asset';
 import type { Placement } from '#/model/placement';
 import type { Portfolio } from '#/model/portfolio';
 
@@ -16,7 +16,7 @@ const Profile = <Msg>(
     h: Html.H<Msg>,
     options: {
         readonly portfolio: Portfolio;
-        readonly assets: Assets['Service'];
+        readonly assets: typeof Asset.Library.Service;
         readonly fieldErrors: Readonly<Record<string, readonly string[]>>;
         readonly heroHeadingRef: Renderer.Ref<HTMLHeadingElement>;
         readonly onField: (name: typeof EditorState.ProfileField.Type, value: string) => Msg;

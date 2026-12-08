@@ -2,7 +2,8 @@ import { Array, Number } from 'effect';
 import type { Component } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
 import { MediaFigure } from '#/media/media-figure';
-import { type Composition, Placement } from '#/model/placement';
+import { Placement } from '#/model/placement';
+import type { Composition } from '#/model/portfolio';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

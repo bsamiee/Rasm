@@ -1,5 +1,5 @@
 import { Icon } from '@rasm/web-ui/icon';
-import { type Cause, Effect, Option, Predicate, Queue, Record, Schema, Stream, String } from 'effect';
+import { Array, Effect, Option, Predicate, Queue, Record, Ref, Schema, Stream, String } from 'effect';
 import { Component, Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlMount } from 'effect/ui/html';
 import { Button, DialogTrigger, Toolbar } from 'effect/ui/kit';
@@ -8,34 +8,10 @@ import { ArrowLeft, ArrowRight, Grid2x2 } from 'lucide';
 import { CompositionGrid } from '#/media/composition-grid';
 import { Labels } from '#/media/labels';
 import { MediaFigure } from '#/media/media-figure';
-import { Composition } from '#/model/placement';
-import { Entry } from '#/model/portfolio';
+import { Composition, Entry } from '#/model/portfolio';
 import { SiteState } from '#/site/state';
 
 // --- [MODELS] --------------------------------------------------------------------------
-
-const CarouselAction = Schema.TaggedUnion({
-    Prev: {},
-    Next: {},
-    GoTo: { slide: Schema.Int, instant: Schema.Boolean },
-});
-
-const carouselMountArgs = {
-    reducedMotion: Schema.Boolean,
-    slideCount: Schema.Int,
-    targetSlide: Schema.Int,
-    actionSeq: Schema.Int,
-    action: Schema.NullOr(CarouselAction),
-};
-
-class CarouselSnapshot extends Schema.Opaque<CarouselSnapshot>()(
-    Schema.Struct({
-        selectedSnap: Schema.Int,
-        canGoToPrev: Schema.Boolean,
-        canGoToNext: Schema.Boolean,
-        fromUser: Schema.Boolean,
-    }),
-) {}
 
 const ChapterProps = Schema.Struct({
     entry: Schema.toType(Entry),
@@ -45,21 +21,16 @@ const ChapterProps = Schema.Struct({
 
 const ChapterModel = Schema.Struct({
     selectedSnap: Schema.Int,
-    canGoToPrev: Schema.Boolean,
-    canGoToNext: Schema.Boolean,
     near: Schema.Boolean,
     visible: Schema.Boolean,
     overview: SiteState.DialogPhase,
-    actionSeq: Schema.Int,
-    action: Schema.NullOr(CarouselAction),
 });
 
 const ChapterMessage = UiSchema.TaggedEnum({
     ChangedNear: { near: Schema.Boolean },
     ChangedVisible: { visible: Schema.Boolean },
-    SyncedCarousel: { snapshot: CarouselSnapshot },
     SyncedSelection: { target: Schema.Int },
-    IssuedCarousel: { action: CarouselAction },
+    MovedSlide: { slide: Schema.Int },
     OpenedOverview: {},
     ClosedOverview: {},
     PickedOverviewSlide: { slide: Schema.Int },
@@ -75,97 +46,66 @@ const LazyOverview = Component.lazy('Overview', () => import('#/site/overview').
 
 const allowDrag = (_api: unknown, { detail }: { readonly detail: Event }): boolean => !detail.composedPath().some((node) => node instanceof HTMLAnchorElement || node instanceof HTMLButtonElement || node instanceof HTMLVideoElement);
 
-const emblaOptions = (reduced: boolean) => ({ align: 'start' as const, duration: reduced ? 0 : 28 });
+const carousel = { reducedMotion: Schema.Boolean, slideCount: Schema.Int, target: Schema.Int };
 
-const destroyEmbla = (instance: ReturnType<typeof EmblaCarousel>) =>
-    Effect.sync(() => {
-        instance.destroy();
-    });
+const options = ({ reducedMotion, target }: { readonly reducedMotion: boolean; readonly target: number }) => ({ align: 'start' as const, startSnap: target, ...(reducedMotion ? { duration: 0 } : {}) });
 
-const runCarouselAction = (api: ReturnType<typeof EmblaCarousel>, action: typeof CarouselAction.Type) => {
-    CarouselAction.match(action, {
-        Prev: () => api.goToPrev(),
-        Next: () => api.goToNext(),
-        GoTo: ({ slide, instant }) => api.goTo(slide, instant),
-    });
-};
-
-const MountEmbla = Mount.makeStream('EmblaCarousel', { args: carouselMountArgs }, (viewport: HTMLDivElement, initialArgs, changes) =>
+const MountEmbla = Mount.makeStream('EmblaCarousel', { args: carousel }, (viewport: HTMLDivElement, initial, changes) =>
     Stream.unwrap(
         Effect.gen(function* () {
-            const updates = yield* Effect.acquireRelease(Queue.make<CarouselSnapshot, Cause.Done>(), Queue.shutdown);
-            const runtime = {
-                reducedMotion: initialArgs.reducedMotion,
-                slideCount: initialArgs.slideCount,
-                lastActionSeq: initialArgs.actionSeq,
-                syncingExternal: false,
-            };
+            const latest = yield* Ref.make(initial);
             const api = yield* Effect.acquireRelease(
-                Effect.sync(() => EmblaCarousel(viewport, emblaOptions(initialArgs.reducedMotion))),
-                destroyEmbla,
+                Effect.sync(() => EmblaCarousel(viewport, options(initial))),
+                (instance) => Effect.sync(() => instance.destroy()),
             );
-            const emitSnapshot = (fromUser: boolean) => {
-                Queue.offerUnsafe(updates, {
-                    selectedSnap: api.selectedSnap(),
-                    canGoToPrev: api.canGoToPrev(),
-                    canGoToNext: api.canGoToNext(),
-                    fromUser,
-                });
-            };
-            const onSelect = () => emitSnapshot(!runtime.syncingExternal);
-            const onReinit = () => emitSnapshot(false);
-            const onPointerUp = () => {
-                if (runtime.reducedMotion) {
-                    api.goTo(api.selectedSnap(), true);
-                }
-            };
-            const releaseListeners = () =>
-                Effect.sync(() => {
-                    api.off('select', onSelect).off('reinit', onReinit).off('pointerdown', allowDrag).off('pointerup', onPointerUp);
-                });
-            const applyChange = (next: typeof initialArgs) =>
-                Effect.sync(() => {
-                    const needsReinit = next.reducedMotion !== runtime.reducedMotion || next.slideCount !== runtime.slideCount;
-                    runtime.reducedMotion = next.reducedMotion;
-                    runtime.slideCount = next.slideCount;
-                    if (needsReinit) {
-                        api.reInit(emblaOptions(next.reducedMotion));
-                    }
-                    if (next.targetSlide >= 0 && next.targetSlide < next.slideCount && next.targetSlide !== api.selectedSnap()) {
-                        runtime.syncingExternal = true;
-                        api.goTo(next.targetSlide, true);
-                        runtime.syncingExternal = false;
-                    }
-                    if (next.actionSeq > runtime.lastActionSeq && next.action !== null) {
-                        runtime.lastActionSeq = next.actionSeq;
-                        runCarouselAction(api, next.action);
-                    }
-                });
-            yield* Effect.acquireRelease(
-                Effect.sync(() => {
-                    api.on('select', onSelect).on('reinit', onReinit).on('pointerdown', allowDrag).on('pointerup', onPointerUp);
-                    if (initialArgs.targetSlide > 0 && initialArgs.targetSlide < initialArgs.slideCount) {
-                        runtime.syncingExternal = true;
-                        api.goTo(initialArgs.targetSlide, true);
-                        runtime.syncingExternal = false;
-                    }
-                    emitSnapshot(false);
-                }),
-                releaseListeners,
+            yield* changes.pipe(
+                Stream.mapAccum(
+                    () => initial,
+                    (previous, next) => [next, [{ previous, next }]],
+                ),
+                Stream.runForEach(({ previous, next }) =>
+                    Ref.set(latest, next).pipe(
+                        Effect.andThen(
+                            Effect.sync(() => {
+                                if (previous.reducedMotion !== next.reducedMotion || previous.slideCount !== next.slideCount) {
+                                    api.reInit(options(next));
+                                }
+                                if (next.target !== api.selectedSnap()) {
+                                    api.goTo(next.target);
+                                }
+                            }),
+                        ),
+                    ),
+                ),
+                Effect.forkScoped,
             );
-            yield* changes.pipe(Stream.runForEach(applyChange), Effect.forkScoped);
-            return Stream.fromQueue(updates);
+            return Stream.callback<number>((queue) =>
+                Effect.acquireRelease(
+                    Effect.sync(() => {
+                        const selected = () => {
+                            Queue.offerUnsafe(queue, api.selectedSnap());
+                        };
+                        const released = () => {
+                            if (Ref.getUnsafe(latest).reducedMotion) {
+                                api.goTo(api.selectedSnap(), true);
+                            }
+                        };
+                        api.on('select', selected).on('pointerdown', allowDrag).on('pointerup', released);
+                        return { selected, released };
+                    }),
+                    ({ selected, released }) =>
+                        Effect.sync(() => {
+                            api.off('select', selected).off('pointerdown', allowDrag).off('pointerup', released);
+                        }),
+                ),
+            );
         }),
     ),
 );
 
-const initialTargetSlide = (entry: Entry, selected: Composition['id'] | undefined): number => {
-    if (selected === undefined) {
-        return 0;
-    }
-    const index = entry.compositions.findIndex(({ id }) => id === selected);
-    return index === -1 ? 0 : index;
-};
+const slideOf = (entry: Entry, selected: Composition['id'] | undefined) => Array.findFirstIndex(entry.compositions, ({ id }) => id === selected).pipe(Option.getOrElse(() => 0));
+
+const selection = ({ entry }: typeof ChapterProps.Type, from: number, to: number) => (from === to ? [] : [ChapterEvents.SelectedComposition({ project: entry.id, composition: entry.compositions[to]?.id })]);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -176,56 +116,24 @@ const Chapter = Html.component({
     message: ChapterMessage,
     events: ChapterEvents,
 }).make({
-    init: ($) => {
-        const snap = initialTargetSlide($.props.entry, $.props.selected);
-        return {
-            selectedSnap: snap,
-            canGoToPrev: snap > 0,
-            canGoToNext: snap < $.props.entry.compositions.length - 1,
-            near: false,
-            visible: false,
-            overview: 'idle' as const,
-            actionSeq: 0,
-            action: null,
-        };
-    },
-    onPropsChange: (props, prev) => (props.selected === prev.selected && props.entry.compositions.length === prev.entry.compositions.length ? undefined : ChapterMessage.SyncedSelection({ target: initialTargetSlide(props.entry, props.selected) })),
+    init: ($) => ({ selectedSnap: slideOf($.props.entry, $.props.selected), near: false, visible: false, overview: 'idle' as const }),
+    onPropsChange: (props, prev) => (props.selected === prev.selected && props.entry.compositions.length === prev.entry.compositions.length ? undefined : ChapterMessage.SyncedSelection({ target: slideOf(props.entry, props.selected) })),
     update: {
         ChangedNear: ($, { near }) => $.evolve({ near }),
         ChangedVisible: ($, { visible }) => $.evolve({ visible }),
-        SyncedSelection: ($, { target }) =>
-            $.evolve({
-                selectedSnap: target,
-                canGoToPrev: target > 0,
-                canGoToNext: target < $.props.entry.compositions.length - 1,
-            }),
-        SyncedCarousel: ($, { snapshot }) => {
-            const next = $.evolve({
-                selectedSnap: snapshot.selectedSnap,
-                canGoToPrev: snapshot.canGoToPrev,
-                canGoToNext: snapshot.canGoToNext,
-            });
-            const composition = $.props.entry.compositions[snapshot.selectedSnap]?.id;
-            return snapshot.fromUser && composition !== $.props.selected ? next.emit(ChapterEvents.SelectedComposition({ project: $.props.entry.id, ...(composition === undefined ? {} : { composition }) })) : next;
-        },
-        IssuedCarousel: ($, { action }) => $.evolve({ actionSeq: $.model.actionSeq + 1, action }),
+        SyncedSelection: ($, { target }) => $.evolve({ selectedSnap: target }),
+        MovedSlide: ($, { slide }) => $.evolve({ selectedSnap: slide }).emit(...selection($.props, $.model.selectedSnap, slide)),
         OpenedOverview: ($) => $.evolve({ overview: 'open' as const }),
         ClosedOverview: ($) => $.evolve({ overview: 'closed' as const }),
-        PickedOverviewSlide: ($, { slide }) =>
-            $.evolve({
-                overview: 'closed' as const,
-                actionSeq: $.model.actionSeq + 1,
-                action: { _tag: 'GoTo' as const, slide, instant: $.props.reducedMotion },
-            }),
+        PickedOverviewSlide: ($, { slide }) => $.evolve({ overview: 'closed' as const, selectedSnap: slide }).emit(...selection($.props, $.model.selectedSnap, slide)),
     },
     view: (h, model) => {
-        const { entry, selected, reducedMotion } = h.props;
+        const { entry, reducedMotion } = h.props;
         const headingId = `chapter-${entry.id}`;
         const overviewId = `overview-${entry.id}`;
         const title = Labels.entryTitle(entry);
         const details = Record.getSomes({ Role: Option.fromUndefinedOr(entry.role), Credits: Option.fromUndefinedOr(entry.credits) });
-        const targetSlide = initialTargetSlide(entry, selected);
-        const toolbarItems = [{ value: 'overview' }, { value: 'prev', disabled: !model.canGoToPrev }, { value: 'next', disabled: !model.canGoToNext }];
+        const bounds = { first: model.selectedSnap === 0, last: model.selectedSnap === entry.compositions.length - 1 };
         return h.section
             .class('chapter')
             .attrs({ 'aria-labelledby': headingId, 'data-chapter-id': entry.id })
@@ -254,7 +162,7 @@ const Chapter = Html.component({
                                   ? [
                                         Toolbar(h, {
                                             key: 'carousel-toolbar',
-                                            props: { items: toolbarItems },
+                                            props: { items: [{ value: 'overview' }, { value: 'prev', disabled: bounds.first }, { value: 'next', disabled: bounds.last }] },
                                             view: (toolbar) =>
                                                 toolbar
                                                     .root(h.div.class('carousel-toolbar'))
@@ -267,15 +175,15 @@ const Chapter = Html.component({
                                                         }).children(Icon(h, Grid2x2, { size: 16, strokeWidth: 1.5 }), 'Overview'),
                                                         Button(h, {
                                                             element: toolbar.button({ element: h.button.class('button', 'button-ghost').key('prev'), value: 'prev' }),
-                                                            props: { disabled: !model.canGoToPrev, focusableWhenDisabled: true },
-                                                            onPress: ChapterMessage.IssuedCarousel({ action: { _tag: 'Prev' } }),
+                                                            props: { disabled: bounds.first, focusableWhenDisabled: true },
+                                                            onPress: ChapterMessage.MovedSlide({ slide: model.selectedSnap - 1 }),
                                                         })
                                                             .attr('aria-label', 'Previous composition')
                                                             .children(Icon(h, ArrowLeft, { size: 20, strokeWidth: 1.5 })),
                                                         Button(h, {
                                                             element: toolbar.button({ element: h.button.class('button', 'button-ghost').key('next'), value: 'next' }),
-                                                            props: { disabled: !model.canGoToNext, focusableWhenDisabled: true },
-                                                            onPress: ChapterMessage.IssuedCarousel({ action: { _tag: 'Next' } }),
+                                                            props: { disabled: bounds.last, focusableWhenDisabled: true },
+                                                            onPress: ChapterMessage.MovedSlide({ slide: model.selectedSnap + 1 }),
                                                         })
                                                             .attr('aria-label', 'Next composition')
                                                             .children(Icon(h, ArrowRight, { size: 20, strokeWidth: 1.5 })),
@@ -300,15 +208,7 @@ const Chapter = Html.component({
                                   : undefined,
                               h.div
                                   .class('carousel-viewport')
-                                  .onMount(
-                                      MountEmbla({
-                                          reducedMotion,
-                                          slideCount: entry.compositions.length,
-                                          targetSlide,
-                                          actionSeq: model.actionSeq,
-                                          action: model.action,
-                                      }).pipe(Mount.map((snapshot) => ChapterMessage.SyncedCarousel({ snapshot }))),
-                                  )
+                                  .onMount(MountEmbla({ reducedMotion, slideCount: entry.compositions.length, target: model.selectedSnap }).pipe(Mount.map((slide) => ChapterMessage.MovedSlide({ slide }))))
                                   .children(
                                       h.div.class('carousel-track').children(
                                           entry.compositions.map((composition, slide) =>

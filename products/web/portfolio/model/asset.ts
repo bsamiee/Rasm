@@ -1,17 +1,14 @@
 import { Array, ByteSize, Context, type Record, Schema } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const uploadLimit = ByteSize.fromInputUnsafe('100 MB');
-
 // --- [MODELS] --------------------------------------------------------------------------
 
-const AssetId = Schema.String.check(Schema.isUUID()).pipe(Schema.brand('AssetId'));
+const limit = ByteSize.fromInputUnsafe('100 MB');
+const Id = Schema.String.check(Schema.isUUID()).pipe(Schema.brand('AssetId'));
 const extent = Schema.Finite.check(Schema.isGreaterThan(0));
 const dimensions = { width: extent, height: extent };
 const page = { ...dimensions, label: Schema.optionalKey(Schema.String) };
 class Sheet extends Schema.Opaque<Sheet>()(Schema.Struct({ ...page, number: Schema.Int.check(Schema.isGreaterThan(0)) })) {}
-const file = { id: AssetId, name: Schema.NonEmptyString, size: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: ByteSize.toNumberUnsafe(uploadLimit) })) };
+const file = { id: Id, name: Schema.NonEmptyString, size: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: ByteSize.toNumberUnsafe(limit) })) };
 class ImageAsset extends Schema.Class<ImageAsset, { readonly brand: unique symbol }>('ImageAsset')({
     ...file,
     kind: Schema.tag('image'),
@@ -28,14 +25,17 @@ class PdfAsset extends Schema.Class<PdfAsset, { readonly brand: unique symbol }>
     }
 }
 const kinds = Schema.Union([ImageAsset, VideoAsset, PdfAsset]).pipe(Schema.toTaggedUnion('kind'));
-const Asset = Object.assign(kinds, { json: Schema.fromJsonString(kinds), mediaTypes: kinds.members.flatMap((member) => member.fields.mime.literals) });
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Assets extends Context.Service<Assets, Record.ReadonlyRecord<ImageAsset['id'], ImageAsset | VideoAsset | PdfAsset>>()('@rasm/portfolio/model/asset/Assets') {
-    static readonly schema = Schema.Record(AssetId, Asset);
+class Library extends Context.Service<Library, Record.ReadonlyRecord<typeof Id.Type, typeof kinds.Type>>()('@rasm/portfolio/model/asset/Library') {
+    static readonly schema = Schema.Record(Id, kinds);
 }
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const Asset = Object.assign(kinds, { Id, Library, Sheet, limit, json: Schema.fromJsonString(kinds), mediaTypes: kinds.members.flatMap((member) => member.fields.mime.literals) });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Asset, AssetId, Assets, ImageAsset, PdfAsset, Sheet, uploadLimit, VideoAsset };
+export { Asset };

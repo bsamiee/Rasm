@@ -1,15 +1,13 @@
 import { Session } from '@rasm/web-hosting/auth/session';
 import { Icon } from '@rasm/web-ui/icon';
-import { Array, Option, Schema } from 'effect';
-import { Component, Head, Mount, UiSchema } from 'effect/ui';
+import { Match, Option, Schema } from 'effect';
+import { Command, Component, Head, Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand, HtmlHead, HtmlSubscription } from 'effect/ui/html';
 import { Button, Dialog, DialogTrigger } from 'effect/ui/kit';
 import { ArrowDown, ArrowUp, Plus } from 'lucide';
 import { Labels } from '#/media/labels';
 import { MediaFigure } from '#/media/media-figure';
-import { Bootstrap } from '#/model/api';
-import { Composition } from '#/model/placement';
-import { Entry, PortfolioData } from '#/model/portfolio';
+import { Composition, Entry, PortfolioData } from '#/model/portfolio';
 import { Chapter } from '#/site/chapter';
 import { SiteNavigation } from '#/site/navigation';
 import { SiteState } from '#/site/state';
@@ -22,6 +20,7 @@ const EDITOR_POPUP_ID = 'portfolio-editor';
 // --- [MODELS] --------------------------------------------------------------------------
 
 const OpenerRef = Html.ref('EditorOpener', 'button');
+const focusOpener = HtmlCommand.Focus.make({ ref: OpenerRef, options: { preventScroll: true } }).pipe(Command.asNoop);
 
 class SiteModel extends Schema.Opaque<SiteModel>()(
     Schema.Struct({
@@ -31,9 +30,6 @@ class SiteModel extends Schema.Opaque<SiteModel>()(
         activeEntry: Schema.NullOr(Entry.fields.id),
         selections: Schema.Record(Entry.fields.id, Composition.fields.id),
         reducedMotion: Schema.Boolean,
-        narrow: Schema.Boolean,
-        navSeq: Schema.Int,
-        navAction: Schema.NullOr(SiteNavigation.Action),
     }),
 ) {}
 
@@ -42,76 +38,25 @@ const SiteMessage = UiSchema.TaggedEnum({
     SetPreview: { preview: Schema.NullOr(PortfolioData) },
     ClosedEditor: {},
     OpenedEditor: {},
-    RequestedEdit: {},
     ChangedReducedMotion: { reduced: Schema.Boolean },
-    ChangedNarrow: { narrow: Schema.Boolean },
     ReceivedNavigation: { event: SiteNavigation.Event },
-    JumpedToEntry: { project: Entry.fields.id },
+    JumpedToEntry: { project: Entry.fields.id, composition: Schema.optional(Composition.fields.id) },
     SelectedComposition: { project: Entry.fields.id, composition: Schema.optional(Composition.fields.id) },
     ReturnedToPublished: {},
     ContinuedEditing: {},
-    CompletedFocus: {},
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const activeDocument = (model: SiteModel, props: Bootstrap) => model.preview ?? model.revised ?? props.published;
+const activeDocument = (model: SiteModel, props: typeof SiteState.Bootstrap.Type) => model.preview ?? model.revised ?? props.published;
 
 const LazyEditor = Component.lazy('Editor', () => import('#/editor/editor').then((module) => module.Editor));
-
-const renderSessionControls = (h: Html.H<typeof SiteMessage.Type>, session: Bootstrap['session'], model: SiteModel) => {
-    if (session === 'allowed') {
-        return [
-            DialogTrigger(h, {
-                element: h.button.ref(OpenerRef).class('quiet-link'),
-                props: { open: model.editor === 'open', popupId: EDITOR_POPUP_ID },
-                onPress: model.editor === 'open' ? SiteMessage.ClosedEditor() : SiteMessage.OpenedEditor(),
-            }).children('Edit portfolio'),
-            model.editor === 'idle'
-                ? undefined
-                : LazyEditor(h, {
-                      key: 'portfolio-editor',
-                      props: { open: model.editor === 'open', popupId: EDITOR_POPUP_ID },
-                      fallback: (result) =>
-                          result._tag === 'Failure'
-                              ? Dialog(h, {
-                                    key: 'editor-error-dialog',
-                                    props: { open: model.editor === 'open' },
-                                    onEmit: {
-                                        RequestedOpen: () => SiteMessage.OpenedEditor(),
-                                        RequestedClose: () => SiteMessage.ClosedEditor(),
-                                        Settled: () => undefined,
-                                    },
-                                    view: (dialog) =>
-                                        h.div.children(
-                                            dialog
-                                                .portal(h.div)
-                                                ?.children(
-                                                    dialog.backdrop(h.div.class('modal-backdrop')),
-                                                    dialog
-                                                        .viewport(h.div.class('modal-viewport'))
-                                                        .children(dialog.popup(h.div.class('notice')).children(dialog.title(h.h2).children('Editor failed to open'), h.p.class('hint').children('Published portfolio is unaffected'), dialog.close(h.button.class('button')).children('Close'))),
-                                                ),
-                                        ),
-                                })
-                              : h.output.class('notice').children('Opening editor…'),
-                  }),
-        ];
-    }
-    if (session === 'signedIn') {
-        return h.a.class('quiet-link').attrs({ href: Session.paths.signOut, target: '_top' }).children('Sign out');
-    }
-    return h.a
-        .class('quiet-link')
-        .attrs({ href: Session.signIn(`/?${new URLSearchParams({ [SiteState.edit.name]: SiteState.edit.value }).toString()}`), target: '_top' })
-        .children('Owner sign-in');
-};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Site = Html.component({
     name: 'Site',
-    props: Bootstrap,
+    props: SiteState.Bootstrap,
     model: SiteModel,
     message: SiteMessage,
 }).make({
@@ -122,59 +67,40 @@ const Site = Html.component({
         activeEntry: null,
         selections: {},
         reducedMotion: false,
-        narrow: false,
-        navSeq: 0,
-        navAction: null,
     }),
     head: ({ model, props }) => {
         const { portfolio } = activeDocument(model, props);
         return [Head.title(Labels.joinDetails([portfolio.name ?? 'Portfolio', 'Architecture'])), HtmlHead.meta({ name: 'description', content: portfolio.introduction ?? 'Selected architectural projects and studies' })];
     },
-    subscriptions: () => [HtmlSubscription.onMediaQuery('(prefers-reduced-motion: reduce)', (reduced) => SiteMessage.ChangedReducedMotion({ reduced })), HtmlSubscription.onMediaQuery('(width < 850px)', (narrow) => SiteMessage.ChangedNarrow({ narrow }))],
+    subscriptions: () => [HtmlSubscription.onMediaQuery('(prefers-reduced-motion: reduce)', (reduced) => SiteMessage.ChangedReducedMotion({ reduced }))],
     update: {
         PublishedRevised: ($, { published }) => $.evolve({ revised: published, preview: null }),
         SetPreview: ($, { preview }) => $.evolve({ preview }),
         ClosedEditor: ($) => $.evolve({ editor: 'closed' as const }),
         OpenedEditor: ($) => $.evolve({ editor: 'open' as const }),
-        RequestedEdit: ($) => ($.props.session === 'allowed' ? $.evolve({ editor: 'open' as const }).run(HtmlCommand.focus(OpenerRef, () => SiteMessage.CompletedFocus(), { preventScroll: true })) : $.model),
         ChangedReducedMotion: ($, { reduced }) => $.evolve({ reducedMotion: reduced }),
-        ChangedNarrow: ($, { narrow }) => $.evolve({ narrow }),
         ReceivedNavigation: ($, { event }) =>
             SiteNavigation.Event.match(event, {
-                EditRequested: () => ($.props.session === 'allowed' ? $.evolve({ editor: 'open' as const }).run(HtmlCommand.focus(OpenerRef, () => SiteMessage.CompletedFocus(), { preventScroll: true })) : $.model),
+                EditRequested: () => ($.props.session === 'allowed' ? $.evolve({ editor: 'open' as const }).run(focusOpener) : $.model),
                 HashChanged: ({ project, composition }) =>
                     $.evolve({
                         activeEntry: project,
                         ...(project !== null && composition !== undefined ? { selections: { ...$.model.selections, [project]: composition } } : {}),
                     }),
             }),
-        JumpedToEntry: ($, { project }) => {
-            const { portfolio } = activeDocument($.model, $.props);
-            const entry = Array.findFirst(portfolio.entries, ({ id }) => id === project).pipe(Option.getOrUndefined);
-            const composition = Option.getOrUndefined(SiteNavigation.shownComposition(entry, $.model.selections[project]));
-            return $.evolve({
-                activeEntry: project,
-                ...(composition === undefined ? {} : { selections: { ...$.model.selections, [project]: composition } }),
-                navSeq: $.model.navSeq + 1,
-                navAction: { _tag: 'JumpToEntry' as const, project, ...(composition === undefined ? {} : { composition }) },
-            });
-        },
+        JumpedToEntry: ($, { project, composition }) => $.run(SiteNavigation.Visit.make({ action: { _tag: 'Jump', project, composition } })),
         SelectedComposition: ($, { project, composition }) =>
             $.evolve({
                 activeEntry: project,
                 ...(composition === undefined ? {} : { selections: { ...$.model.selections, [project]: composition } }),
-                navSeq: $.model.navSeq + 1,
-                navAction: { _tag: 'SelectComposition' as const, project, ...(composition === undefined ? {} : { composition }) },
-            }),
+            }).run(SiteNavigation.Visit.make({ action: { _tag: 'Select', project, composition } })),
         ReturnedToPublished: ($) => $.evolve({ preview: null }),
-        ContinuedEditing: ($) => $.evolve({ editor: 'open' as const }).run(HtmlCommand.focus(OpenerRef, () => SiteMessage.CompletedFocus(), { preventScroll: true })),
-        CompletedFocus: ($) => $.model,
+        ContinuedEditing: ($) => $.evolve({ editor: 'open' as const }).run(focusOpener),
     },
     view: (h, model) => {
         const { session } = h.props;
         const { portfolio } = activeDocument(model, h.props);
         const populated = portfolio.entries.length > 0;
-        const entryIds = portfolio.entries.map(({ id }) => id);
         return SiteState.Provider(h, {
             key: 'site-provider',
             props: {
@@ -192,11 +118,9 @@ const Site = Html.component({
                     .class('site-root')
                     .onMount(
                         SiteNavigation({
-                            entryIds,
+                            entryIds: portfolio.entries.map(({ id }) => id),
                             editorOpen: model.editor === 'open',
                             selections: model.selections,
-                            navSeq: model.navSeq,
-                            navAction: model.navAction,
                         }).pipe(Mount.map((event) => SiteMessage.ReceivedNavigation({ event }))),
                     )
                     .children(
@@ -206,20 +130,58 @@ const Site = Html.component({
                                 .class('site-name')
                                 .attr('href', SiteNavigation.topHref)
                                 .children(portfolio.name ?? 'Portfolio', Icon(h, Plus, { size: 36, strokeWidth: 2, attrs: { 'vector-effect': 'non-scaling-stroke' } })),
-                            renderSessionControls(h, session, model),
+                            Match.value(session).pipe(
+                                Match.when('allowed', () => [
+                                    DialogTrigger(h, {
+                                        element: h.button.ref(OpenerRef).class('quiet-link'),
+                                        props: { open: model.editor === 'open', popupId: EDITOR_POPUP_ID },
+                                        onPress: model.editor === 'open' ? SiteMessage.ClosedEditor() : SiteMessage.OpenedEditor(),
+                                    }).children('Edit portfolio'),
+                                    model.editor === 'idle'
+                                        ? undefined
+                                        : LazyEditor(h, {
+                                              key: 'portfolio-editor',
+                                              props: { open: model.editor === 'open', popupId: EDITOR_POPUP_ID },
+                                              fallback: (result) =>
+                                                  result._tag === 'Failure'
+                                                      ? Dialog(h, {
+                                                            key: 'editor-error-dialog',
+                                                            props: { open: model.editor === 'open' },
+                                                            onEmit: {
+                                                                RequestedOpen: () => SiteMessage.OpenedEditor(),
+                                                                RequestedClose: () => SiteMessage.ClosedEditor(),
+                                                                Settled: () => undefined,
+                                                            },
+                                                            view: (dialog) =>
+                                                                h.div.children(
+                                                                    dialog
+                                                                        .portal(h.div)
+                                                                        ?.children(
+                                                                            dialog.backdrop(h.div.class('modal-backdrop')),
+                                                                            dialog
+                                                                                .viewport(h.div.class('modal-viewport'))
+                                                                                .children(dialog.popup(h.div.class('notice')).children(dialog.title(h.h2).children('Editor failed to open'), h.p.class('hint').children('Published portfolio is unaffected'), dialog.close(h.button.class('button')).children('Close'))),
+                                                                        ),
+                                                                ),
+                                                        })
+                                                      : h.output.class('notice').children('Opening editor…'),
+                                          }),
+                                ]),
+                                Match.when('signedIn', () => h.a.class('quiet-link').attrs({ href: Session.paths.signOut, target: '_top' }).children('Sign out')),
+                                Match.when('signedOut', () =>
+                                    h.a
+                                        .class('quiet-link')
+                                        .attrs({ href: Session.signIn(`/?${new URLSearchParams({ edit: 'true' } satisfies typeof SiteState.Editing.Type)}`), target: '_top' })
+                                        .children('Owner sign-in'),
+                                ),
+                                Match.exhaustive,
+                            ),
                         ),
-                        model.narrow
-                            ? undefined
-                            : WorkIndex(h, {
-                                  entries: portfolio.entries,
-                                  active: model.activeEntry,
-                                  onJump: ({ id }) => SiteMessage.JumpedToEntry({ project: id }),
-                              }),
+                        WorkIndex(h, { entries: portfolio.entries, active: model.activeEntry, selections: model.selections }),
                         WorkIndex.StickyBar(h, {
                             entries: portfolio.entries,
                             active: model.activeEntry,
-                            compact: model.narrow,
-                            onJump: ({ id }) => SiteMessage.JumpedToEntry({ project: id }),
+                            onJump: (entry) => SiteMessage.JumpedToEntry({ project: entry.id, composition: SiteNavigation.shownComposition(entry, model.selections).pipe(Option.getOrUndefined) }),
                             children:
                                 model.preview === null
                                     ? undefined
@@ -269,7 +231,7 @@ const Site = Html.component({
                                                     reducedMotion: model.reducedMotion,
                                                 },
                                                 onEmit: {
-                                                    SelectedComposition: ({ project, composition }) => SiteMessage.SelectedComposition({ project, ...(composition === undefined ? {} : { composition }) }),
+                                                    SelectedComposition: ({ project, composition }) => SiteMessage.SelectedComposition({ project, composition }),
                                                 },
                                             }),
                                         ),

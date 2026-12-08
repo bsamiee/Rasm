@@ -4,19 +4,15 @@ import { Component, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { PortfolioData } from '#/model/portfolio';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const edit = { name: 'edit', value: 'true' } as const;
-
 // --- [MODELS] --------------------------------------------------------------------------
+
+const Editing = Schema.Struct({ edit: Schema.Literal('true') }).pipe(Schema.fromURLSearchParams);
 
 const DialogPhase = Schema.Literals(['idle', 'open', 'closed']);
 
-const Shared = Schema.Struct({
-    published: PortfolioData,
-    session: Session,
-    reducedMotion: Schema.Boolean,
-});
+class Bootstrap extends Schema.Opaque<Bootstrap>()(Schema.Struct({ published: PortfolioData, session: Session })) {}
+
+const Shared = Schema.Struct({ ...Bootstrap.fields, reducedMotion: Schema.Boolean });
 
 const SharedMessage = UiSchema.TaggedEnum({
     PublishedRevised: { published: PortfolioData },
@@ -54,7 +50,7 @@ const Provider = Html.component({
     },
 });
 
-const SiteState = { edit, DialogPhase, Shared, SharedMessage, key, Provider } as const;
+const SiteState = { Bootstrap, DialogPhase, Editing, Shared, SharedMessage, key, Provider } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

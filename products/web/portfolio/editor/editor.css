@@ -1,10 +1,6 @@
 /* --- [FIELDS] ----------------------------------------------------------------------- */
 
 @layer editor {
-    .popup-positioner {
-        z-index: 60;
-    }
-
     .popup-surface {
         max-inline-size: min(30rem, 100vi - 2rem);
         max-block-size: min(24rem, 60dvb);

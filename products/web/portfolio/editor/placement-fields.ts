@@ -5,8 +5,9 @@ import type { Html } from 'effect/ui/html';
 import { Button, Field, Input, Slider } from 'effect/ui/kit';
 import { Choice } from '#/editor/choice';
 import { Labels } from '#/media/labels';
-import { Asset, type Assets } from '#/model/asset';
-import { type Composition, Placement } from '#/model/placement';
+import { Asset } from '#/model/asset';
+import { Placement } from '#/model/placement';
+import type { Composition } from '#/model/portfolio';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -28,7 +29,7 @@ const PlacementFields = <Msg, R = never>(
     options: {
         readonly prefix: string;
         readonly value: Composition['items'][number];
-        readonly assets: Assets['Service'];
+        readonly assets: typeof Asset.Library.Service;
         readonly onChange: (value: Composition['items'][number]) => Msg;
         readonly children?: View.Content<Msg, R>;
     },

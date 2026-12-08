@@ -26,46 +26,24 @@ const mountCase = Effect.fnUntraced(function* <C extends (typeof SiteCases)[keyo
 
 const setDesktopViewport = () => Effect.promise(() => page.viewport(1280, 900));
 
-const readMetaDescriptions = () => Array.from(document.head.querySelectorAll('meta[name="description"]'), (node) => node.getAttribute('content'));
-
-const pollTitle = (expected: string) => Effect.promise(() => expect.poll(() => document.title).toBe(expected));
-
-const pollActiveLink = (expected: string) => Effect.promise(() => expect.poll(() => document.querySelector('a[aria-current="location"]')?.textContent).toBe(expected));
-
 const clickLocator = (target: ReturnType<typeof page.getByRole>) => Effect.promise(() => userEvent.click(target));
-
-const pressKey = (keys: string) => Effect.promise(() => userEvent.keyboard(keys));
-
-const expectVisible = (target: ReturnType<typeof page.getByRole>) => Effect.promise(() => expect.element(target).toBeVisible());
-
-const pollDisabled = (target: ReturnType<typeof page.getByRole>) => Effect.promise(() => expect.poll(() => target.element().hasAttribute('disabled') || target.element().getAttribute('aria-disabled') === 'true').toBe(true));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('Site browser accessibility and interactions', () => {
-    it.effect('passes axe-core WCAG 2.2 AA on visitor, signed-in, empty, and stored blanks cases', () =>
-        Effect.scoped(
-            Effect.gen(function* () {
-                for (const item of [SiteCases.visitor, SiteCases.signedIn, SiteCases.empty, SiteCases.storedBlanks]) {
-                    const container = yield* mountCase(item);
-                    yield* Accessibility.assert(container);
-                    container.remove();
-                }
-            }),
-        ),
-    );
+    it.effect('passes axe-core WCAG 2.2 AA on visitor, signed-in, empty, and stored blanks cases', () => Effect.forEach([SiteCases.visitor, SiteCases.signedIn, SiteCases.empty, SiteCases.storedBlanks], (item) => mountCase(item).pipe(Effect.flatMap(Accessibility.assert), Effect.scoped), { discard: true }));
 
     it.effect('sets visitor head metadata and updates active index link on navigation', () =>
         Effect.scoped(
             Effect.gen(function* () {
                 yield* setDesktopViewport();
                 yield* mountCase(SiteCases.visitor);
-                yield* pollTitle('Studio Rasm · Architecture');
+                yield* Effect.promise(() => expect.poll(() => document.title).toBe('Studio Rasm · Architecture'));
 
-                expect(readMetaDescriptions()).toContain('Housing, civic buildings, and studies of timber construction.');
+                expect(Array.from(document.head.querySelectorAll('meta[name="description"]'), (node) => node.getAttribute('content'))).toContain('Housing, civic buildings, and studies of timber construction.');
 
                 yield* clickLocator(page.getByRole('link', { name: 'Timber Joints' }));
-                yield* pollActiveLink('Timber Joints');
+                yield* Effect.promise(() => expect.poll(() => document.querySelector('a[aria-current="location"]')?.textContent).toBe('Timber Joints'));
             }),
         ),
     );
@@ -75,13 +53,12 @@ describe('Site browser accessibility and interactions', () => {
             Effect.gen(function* () {
                 yield* setDesktopViewport();
                 yield* mountCase(SiteCases.carouselControls);
-                const overview = page.getByRole('button', { name: 'Overview' });
-                yield* clickLocator(overview);
-                yield* pressKey('{Escape}');
+                yield* clickLocator(page.getByRole('button', { name: 'Overview' }));
+                yield* Effect.promise(() => userEvent.keyboard('{Escape}'));
                 const next = page.getByRole('button', { name: 'Next composition' });
-                yield* expectVisible(next);
+                yield* Effect.promise(() => expect.element(next).toBeVisible());
                 yield* clickLocator(next);
-                yield* pollDisabled(next);
+                yield* Effect.promise(() => expect.poll(() => next.element().hasAttribute('disabled') || next.element().getAttribute('aria-disabled') === 'true').toBe(true));
             }),
         ),
     );

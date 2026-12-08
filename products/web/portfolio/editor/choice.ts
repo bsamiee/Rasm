@@ -82,9 +82,7 @@ const Choice = Html.component({
                           .children(
                               select.label(h.div.class('field-label')).children(label),
                               select.trigger(h.button.class('select-trigger')).children(select.value(h.span.class('select-value')), select.icon(h.span.class('select-icon')).children(Icon(h, ChevronDown, { size: 16 }))),
-                              select.mounted
-                                  ? select.positioner(h.div.class('popup-positioner')).children(select.popup(h.div.class('popup-surface')).children(options.map((option) => select.item({ element: h.div.class('popup-item').key(option.id), value: option.id }).children(select.itemText(h.div).children(option.label)))))
-                                  : undefined,
+                              select.mounted ? select.positioner(h.div).children(select.popup(h.div.class('popup-surface')).children(options.map((option) => select.item({ element: h.div.class('popup-item').key(option.id), value: option.id }).children(select.itemText(h.div).children(option.label))))) : undefined,
                           ),
               });
     },

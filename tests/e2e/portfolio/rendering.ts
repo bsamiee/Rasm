@@ -173,9 +173,9 @@ const expanded = () => {
 const listed = () => {
     const modal = document.querySelector('.overview');
     (modal === null ? [...document.querySelectorAll<HTMLElement>('[aria-label="Harbour Library composition controls"] button')].find(({ textContent }) => textContent === 'Overview') : undefined)?.click();
-    const list = modal?.querySelector('[role="grid"]');
+    const list = modal?.querySelector('[role="listbox"]');
     list?.scrollTo({ top: list.scrollHeight, behavior: 'instant' });
-    const last = [...(list?.querySelectorAll('[role="row"]') ?? [])].at(-1);
+    const last = [...(list?.querySelectorAll('[role="option"]') ?? [])].at(-1);
     const close = modal?.querySelector('[aria-label="Close overview"]')?.getBoundingClientRect();
     const reached = close === undefined ? null : document.elementFromPoint(close.left + close.width / 2, close.top + close.height / 2);
     return list === null || list === undefined || close === undefined

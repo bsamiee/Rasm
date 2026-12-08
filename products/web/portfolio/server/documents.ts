@@ -8,8 +8,8 @@ import { HttpEffect, HttpRouter } from 'effect/http';
 import { HttpApiBuilder, HttpApiSchema } from 'effect/http-api';
 import { AtomRegistry } from 'effect/reactivity';
 import { SqlClient, SqlSchema } from 'effect/sql';
-import { Api, PlacementConflict, PreconditionFailed } from '#/model/api';
-import type { ImageAsset } from '#/model/asset';
+import { Api } from '#/model/api';
+import type { Asset } from '#/model/asset';
 import { PortfolioData } from '#/model/portfolio';
 import { PortfolioCatalog } from '#/server/catalog';
 import { Site } from '#/site/site';
@@ -35,7 +35,7 @@ const SITE_CSP = {
 // --- [MODELS] --------------------------------------------------------------------------
 
 const TreePath = Schema.String.pipe(
-    Schema.decodeTo(PlacementConflict.fields.placements.value.fields.path, {
+    Schema.decodeTo(Api.PlacementConflict.fields.placements.value.fields.path, {
         decode: SchemaGetter.transform((fullkey) =>
             fullkey
                 .matchAll(TREE_SEGMENT)
@@ -66,13 +66,13 @@ const storeDraft = SqlSchema.findOne({
     Result: Schema.Struct({
         revision: documents.schema.fields.revision,
         stored: Schema.BooleanFromBit,
-        unplaced: Schema.Struct({ path: TreePath, assetId: PlacementConflict.fields.placements.value.fields.assetId }).pipe(Schema.Array, Schema.fromJsonString),
+        unplaced: Schema.Struct({ path: TreePath, assetId: Api.PlacementConflict.fields.placements.value.fields.assetId }).pipe(Schema.Array, Schema.fromJsonString),
     }),
     execute: ({ body, publish, revision }) =>
         SqlClient.SqlClient.use((sql) => {
             const draft = sql`(SELECT 'draft' AS state, ${body} AS body)`;
             const unplaced = sql`SELECT r.fullkey, r.asset_id FROM (${references(sql, draft)}) r
-        LEFT JOIN assets a ON a.id = r.asset_id AND a.available AND a.body ->> '$.kind' = coalesce(r.placement ->> '$.kind', ${'image' satisfies ImageAsset['kind']})
+        LEFT JOIN assets a ON a.id = r.asset_id AND a.available AND a.body ->> '$.kind' = coalesce(r.placement ->> '$.kind', ${'image' satisfies (typeof Asset.cases.image.Type)['kind']})
             AND (r.placement ->> '$.page' IS NULL OR r.placement ->> '$.page' <= json_array_length(a.body, '$.pages'))
         WHERE a.id IS NULL`;
             const save = sql`INSERT INTO documents (state, body, revision) SELECT 'draft', ${body}, ${revision + 1} FROM (SELECT 1) n LEFT JOIN documents d ON d.state = 'draft'
@@ -95,8 +95,8 @@ const writeDocument = Effect.fn('writeDocument')(
         const stored = yield* storeDraft(request);
         return yield* Match.value(stored).pipe(
             Match.when({ stored: true }, ({ revision }) => Effect.succeed(HttpApiSchema.withHeaders({ body: undefined, headers: { 'draft-etag': revision } }))),
-            Match.when({ revision: request.revision }, ({ revision, unplaced }) => (Array.isReadonlyArrayNonEmpty(unplaced) ? PlacementConflict.make({ placements: unplaced }) : PreconditionFailed.make({ revision }))),
-            Match.orElse(({ revision }) => PreconditionFailed.make({ revision })),
+            Match.when({ revision: request.revision }, ({ revision, unplaced }) => (Array.isReadonlyArrayNonEmpty(unplaced) ? Api.PlacementConflict.make({ placements: unplaced }) : Api.PreconditionFailed.make({ revision }))),
+            Match.orElse(({ revision }) => Api.PreconditionFailed.make({ revision })),
         );
     },
     Effect.catchTag('NoSuchElementError', Effect.die),

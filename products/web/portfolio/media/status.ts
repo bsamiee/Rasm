@@ -1,6 +1,6 @@
 import type { Html } from 'effect/ui/html';
 import { Button } from 'effect/ui/kit';
-import { assetUrl } from '#/model/api';
+import { Api } from '#/model/api';
 import { Asset } from '#/model/asset';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -13,7 +13,7 @@ const failure = <Msg>(h: Html.H<Msg>, { asset, message, onRetry }: { readonly as
         onRetry === undefined ? undefined : Button(h, { onPress: onRetry }).class('button', 'button-outline').children('Try again'),
         h.a
             .class('text-link')
-            .attrs({ href: assetUrl(asset.id), rel: 'noreferrer', target: '_blank' })
+            .attrs({ href: Api.assetUrl(asset.id), rel: 'noreferrer', target: '_blank' })
             .children(
                 Asset.match(asset, {
                     image: () => 'Open original image',

@@ -4,13 +4,13 @@ import { Metadata } from '@rasm/web-media/metadata';
 import { probe } from '@rasm/web-media/probe';
 import { Rendition } from '@rasm/web-media/rendition';
 import { Array, Effect, Function, Schema, Struct } from 'effect';
-import { Asset, ImageAsset, PdfAsset } from '#/model/asset';
+import { Asset } from '#/model/asset';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const inspectFile = Effect.fn('inspectFile')(function* (file: File, id: string) {
-    const { mime } = ImageAsset.fields.renditions.schema.value.fields;
-    const { asset, encoded, original } = yield* Schema.is(PdfAsset.fields.mime)(file.type)
+    const { mime } = Asset.cases.image.fields.renditions.schema.value.fields;
+    const { asset, encoded, original } = yield* Schema.is(Asset.cases.pdf.fields.mime)(file.type)
         ? Effect.tryPromise({ try: () => import('@rasm/pdf/pdfjs/viewer'), catch: MediaError.of({ _tag: 'Unavailable' }, file.name) }).pipe(
               Effect.flatMap(({ Pdf }) => Pdf.pages(file, { concurrency: 8 })),
               Effect.map((pages) => ({ asset: { kind: 'pdf', mime: file.type, pages }, encoded: [], original: file })),

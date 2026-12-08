@@ -8,7 +8,7 @@ import { Button } from 'effect/ui/kit';
 import { FileText, Film } from 'lucide';
 import { Labels } from '#/media/labels';
 import { MediaFigure } from '#/media/media-figure';
-import { Asset, type Assets } from '#/model/asset';
+import { Asset } from '#/model/asset';
 import { Placement } from '#/model/placement';
 import { type Entry, Portfolio } from '#/model/portfolio';
 
@@ -21,16 +21,16 @@ const summary = Asset.matchOrElse({ pdf: ({ size, pages }) => [Labels.format.byt
 const Library = <Msg>(
     h: Html.H<Msg>,
     options: {
-        readonly assets: Assets['Service'];
+        readonly assets: typeof Asset.Library.Service;
         readonly portfolio: Portfolio;
         readonly published: Portfolio;
-        readonly chosenId: keyof Assets['Service'] | null;
+        readonly chosenId: typeof Asset.Id.Type | null;
         readonly filesRef: Renderer.Ref<HTMLDivElement>;
         readonly detailRef: Renderer.Ref<HTMLHeadingElement>;
-        readonly onChoose: (id: keyof Assets['Service'] | null) => Msg;
-        readonly onPlace: (entryId: Entry['id'], assetId: keyof Assets['Service']) => Msg;
+        readonly onChoose: (id: typeof Asset.Id.Type | null) => Msg;
+        readonly onPlace: (entryId: Entry['id'], assetId: typeof Asset.Id.Type) => Msg;
         readonly onUseHero: (placement: typeof Placement.Type) => Msg;
-        readonly onDelete: (id: keyof Assets['Service']) => Msg;
+        readonly onDelete: (id: typeof Asset.Id.Type) => Msg;
     },
 ) => {
     const { assets, portfolio, published, chosenId, filesRef, detailRef, onChoose, onPlace, onUseHero, onDelete } = options;

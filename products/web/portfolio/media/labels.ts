@@ -1,8 +1,8 @@
 import { Format } from '@rasm/format/format';
 import { Array, Function, Option, Predicate, Result, String } from 'effect';
-import type { Sheet } from '#/model/asset';
-import type { Composition, Placement } from '#/model/placement';
-import type { Entry } from '#/model/portfolio';
+import type { Asset } from '#/model/asset';
+import type { Placement } from '#/model/placement';
+import type { Composition, Entry } from '#/model/portfolio';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -16,7 +16,7 @@ const confirmation = {
 
 const literalOptions = <const T extends string>(literals: readonly T[]) => literals.map((id) => ({ id, label: String.capitalize(id) }));
 const joinDetails = (parts: readonly (string | undefined)[]) => parts.filter(Predicate.isNotUndefined).join(' · ');
-const sheetLabel = ({ number, label }: Pick<Sheet, 'number' | 'label'>, total: number) => joinDetails([`Sheet ${number} of ${total}`, label]);
+const sheetLabel = ({ number, label }: Pick<typeof Asset.Sheet.Type, 'number' | 'label'>, total: number) => joinDetails([`Sheet ${number} of ${total}`, label]);
 const entryTitle = ({ title }: Entry) => title ?? 'Untitled entry';
 const placementTitle = (placement: typeof Placement.Type) => joinDetails([placement.caption ?? placement.asset.name, placement.kind === 'pdf' ? sheetLabel(placement.page, placement.asset.pages.length) : undefined]);
 const placementAlt = (placement: typeof Placement.Type) => placement.alt ?? placementTitle(placement);

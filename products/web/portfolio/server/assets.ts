@@ -5,8 +5,8 @@ import { Array, ByteSize, Cause, Duration, Effect, Function, Option, Record, Sch
 import { SecureRandom } from 'effect/crypto';
 import { HttpApiBuilder, HttpApiError } from 'effect/http-api';
 import { SqlClient, type SqlError, SqlSchema, type Statement } from 'effect/sql';
-import { Api, Recovery, UploadRefused } from '#/model/api';
-import { Asset, type Assets } from '#/model/asset';
+import { Api } from '#/model/api';
+import { Asset } from '#/model/asset';
 import { PortfolioCatalog } from '#/server/catalog';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -45,7 +45,7 @@ const readAsset = Effect.fn('readAsset')(
 );
 const readRecovery = SqlSchema.findAll({
     Request: Schema.Void,
-    Result: Recovery,
+    Result: Api.Recovery,
     execute: () =>
         SqlClient.SqlClient.use(
             (sql) => sql`SELECT id, body ->> '$.name' AS name,
@@ -92,7 +92,7 @@ const claimed = <A, R>(statement: Effect.Effect<readonly A[], SqlError.SqlError,
         Effect.catchTag('SqlError', unavailable),
     );
 const attachUpload = Effect.fn('attachUpload')(
-    (assetId: keyof Assets['Service'], key: string, uploadId: string) =>
+    (assetId: typeof Asset.Id.Type, key: string, uploadId: string) =>
         SqlClient.SqlClient.use(
             (sql) => sql`UPDATE assets SET body = json_set(body, (
                 SELECT o.fullkey || '.uploadId' FROM json_each(body, '$.uploads') u, json_each(body, u.fullkey || '.objects') o WHERE o.value ->> '$.key' = ${key}
@@ -103,7 +103,7 @@ const attachUpload = Effect.fn('attachUpload')(
     claimed,
 );
 const completeUpload = Effect.fn('completeUpload')(
-    (assetId: keyof Assets['Service'], attempt: string) =>
+    (assetId: typeof Asset.Id.Type, attempt: string) =>
         SqlClient.SqlClient.use(
             (sql) => sql`UPDATE assets SET body = json_insert(body, '$.objectKey', ${attempt}) WHERE id = ${assetId} AND removing IS NOT TRUE AND EXISTS (
                 SELECT 1 FROM json_each(uploads) u WHERE u.value ->> '$.id' = ${attempt} AND (u.value ->> '$.discard' = 0 OR ${sql('objectKey')} IS NOT NULL)
@@ -140,7 +140,7 @@ const releaseUploads = Effect.fn('releaseUploads')(
     ),
 );
 const finishRelease = Effect.fn('finishRelease')(
-    (assetId: keyof Assets['Service'], keys: Array.NonEmptyReadonlyArray<string>) =>
+    (assetId: typeof Asset.Id.Type, keys: Array.NonEmptyReadonlyArray<string>) =>
         Effect.all([SqlClient.SqlClient, Effect.orDie(Schema.encodeEffect(ReleasedKeys)(keys))]).pipe(
             Effect.flatMap(([sql, released]) =>
                 Engine.atomic([
@@ -198,7 +198,7 @@ const sign = HttpApiBuilder.handler(
     'sign',
     Effect.fn('sign')(
         function* ({ payload }) {
-            const unknown = () => UploadRefused.make({ reason: { _tag: 'Unknown', key: payload.key } });
+            const unknown = () => Api.UploadRefused.make({ reason: { _tag: 'Unknown', key: payload.key } });
             const object = yield* Effect.flatMap(declared({ key: payload.key, attempt: null }), (found) => Effect.fromOption(Array.head(found), unknown));
             yield* Option.some(payload).pipe(
                 Option.filter((held): held is Extract<typeof held, { readonly uploadId: unknown }> => 'uploadId' in held && Option.isNone(object.uploadId)),
@@ -224,12 +224,12 @@ const complete = HttpApiBuilder.handler(
             );
             const missing = held.filter(({ stat }) => Option.isNone(stat)).map(({ object }) => object.key);
             yield* Option.liftPredicate(missing, Array.isArrayNonEmpty).pipe(
-                Option.map((keys) => UploadRefused.make({ reason: { _tag: 'Missing', keys } })),
+                Option.map((keys) => Api.UploadRefused.make({ reason: { _tag: 'Missing', keys } })),
                 Effect.transposeOption,
             );
             const differing = held.find(({ object, stat }) => Option.exists(stat, ({ size, contentType }) => ByteSize.toNumberUnsafe(size) !== object.size || contentType !== object.mime));
             yield* Option.fromUndefinedOr(differing).pipe(
-                Option.map(({ object }) => UploadRefused.make({ reason: { _tag: 'Size', key: object.key } })),
+                Option.map(({ object }) => Api.UploadRefused.make({ reason: { _tag: 'Size', key: object.key } })),
                 Effect.transposeOption,
             );
             yield* completeUpload(id, attempt);

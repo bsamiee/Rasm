@@ -12,16 +12,16 @@ import { Choice } from '#/editor/choice';
 import { PlacementFields } from '#/editor/placement-fields';
 import { CompositionGrid } from '#/media/composition-grid';
 import { Labels } from '#/media/labels';
-import type { Assets } from '#/model/asset';
-import { Alignment, Composition, type Placement, Scale } from '#/model/placement';
-import type { Entry } from '#/model/portfolio';
+import type { Asset } from '#/model/asset';
+import type { Placement } from '#/model/placement';
+import { Composition, type Entry } from '#/model/portfolio';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Compositions = <Msg>(
     h: Html.H<Msg>,
     options: {
-        readonly assets: Assets['Service'];
+        readonly assets: typeof Asset.Library.Service;
         readonly entry: Entry;
         readonly selected: Composition['id'] | null;
         readonly selectedIds: readonly string[];
@@ -149,16 +149,16 @@ const Compositions = <Msg>(
                             h.div.class('field-pair').children(
                                 Choice(h, {
                                     key: `scale-${current.id}`,
-                                    props: { label: 'Scale', value: current.scale, options: Labels.literalOptions(Scale.literals) },
+                                    props: { label: 'Scale', value: current.scale, options: Labels.literalOptions(Composition.Scale.literals) },
                                     onEmit: {
-                                        Picked: ({ id }) => (Schema.is(Scale)(id) ? replaceItem(current.id, { ...current, scale: id }) : undefined),
+                                        Picked: ({ id }) => (Schema.is(Composition.Scale)(id) ? replaceItem(current.id, { ...current, scale: id }) : undefined),
                                     },
                                 }),
                                 Choice(h, {
                                     key: `align-${current.id}`,
-                                    props: { label: 'Alignment', value: current.align, options: Labels.literalOptions(Alignment.literals) },
+                                    props: { label: 'Alignment', value: current.align, options: Labels.literalOptions(Composition.Alignment.literals) },
                                     onEmit: {
-                                        Picked: ({ id }) => (Schema.is(Alignment)(id) ? replaceItem(current.id, { ...current, align: id }) : undefined),
+                                        Picked: ({ id }) => (Schema.is(Composition.Alignment)(id) ? replaceItem(current.id, { ...current, align: id }) : undefined),
                                     },
                                 }),
                             ),

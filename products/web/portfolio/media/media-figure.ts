@@ -7,7 +7,7 @@ import { ArrowUpRight, Expand, Minus, Plus, X } from 'lucide';
 import { Labels } from '#/media/labels';
 import { MediaElement } from '#/media/media-element';
 import { MediaStatus } from '#/media/status';
-import { assetUrl } from '#/model/api';
+import { Api } from '#/model/api';
 import { Placement } from '#/model/placement';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -105,9 +105,10 @@ const MediaFigure = Html.component({
     },
     view: (h, model) => {
         const { placement, active, presentation, priority, renderMedia } = h.props;
-        const viewer = presentation === 'expandable' && placement.kind !== 'video' ? placement : undefined;
+        const { decorative, expands } = MediaElement.presentations[presentation];
+        const viewer = expands && placement.kind !== 'video' ? placement : undefined;
         const ratio = Placement.ratio(placement);
-        const eager = priority || presentation === 'expandable';
+        const eager = priority || expands;
         const showMedia = renderMedia && (eager || model.nearby);
         const isOpen = model.phase === 'open';
         const thumbnailOwnsTransition = viewer !== undefined && (model.phase === 'arming-open' || model.phase === 'closing');
@@ -137,7 +138,7 @@ const MediaFigure = Html.component({
                               })
                             : undefined,
                     ),
-                presentation === 'thumbnail'
+                decorative
                     ? undefined
                     : [
                           h.figcaption(
@@ -189,7 +190,7 @@ const MediaFigure = Html.component({
                                                                       .children(expanded(`expanded-${viewer.asset.id}-${viewer.page.number}`, 'expanded'))
                                                                 : LazyPanzoom(h, {
                                                                       key: `panzoom-${viewer.asset.id}`,
-                                                                      props: { href: assetUrl(viewer.asset.id) },
+                                                                      props: { href: Api.assetUrl(viewer.asset.id) },
                                                                       slots: {
                                                                           content: h.div
                                                                               .class('viewer-media-frame')

@@ -3,7 +3,7 @@ import { Table } from '@rasm/database/table';
 import { Cause, Effect, Schema } from 'effect';
 import { HttpApiError } from 'effect/http-api';
 import { type SqlClient, Statement } from 'effect/sql';
-import { AssetId } from '#/model/asset';
+import { Asset } from '#/model/asset';
 import { StoredPortfolio } from '#/model/portfolio';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -12,7 +12,7 @@ const documents = Table.make('documents', { state: Schema.Literals(['draft', 'pu
 const UploadAttempt = Schema.Struct({ id: Schema.String, discard: Schema.Boolean, objects: Schema.Array(Schema.Struct({ key: Schema.String, width: Schema.optionalKey(Schema.Int), uploadId: Schema.OptionFromOptionalKey(Schema.String) })) });
 const assets = Table.make(
     'assets',
-    { id: AssetId, body: Schema.fromJsonString(Schema.Unknown), objectKey: Schema.OptionFromNullOr(Schema.String), removing: Schema.NullOr(Schema.BooleanFromBit), uploads: UploadAttempt.pipe(Schema.Array, Schema.fromJsonString, Schema.OptionFromNullOr), available: Schema.BooleanFromBit },
+    { id: Asset.Id, body: Schema.fromJsonString(Schema.Unknown), objectKey: Schema.OptionFromNullOr(Schema.String), removing: Schema.NullOr(Schema.BooleanFromBit), uploads: UploadAttempt.pipe(Schema.Array, Schema.fromJsonString, Schema.OptionFromNullOr), available: Schema.BooleanFromBit },
     {
         generated: {
             objectKey: { from: 'body', path: ['objectKey'] },
