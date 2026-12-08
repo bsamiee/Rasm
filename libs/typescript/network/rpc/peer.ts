@@ -133,7 +133,7 @@ const dial = <Rpcs extends Rpc.Any, E = never, R = never>(
         },
 ) => {
     const socketOptions = { openTimeout, protocols, headers, highWaterMark };
-    const advertised = globalThis.Array.from(group.requests.keys(), (tag): readonly [string, string] => [REQUESTS, tag]);
+    const advertised = Array.map(Array.fromIterable(group.requests.keys()), (tag): readonly [string, string] => [REQUESTS, tag]);
     const target =
         peer === undefined
             ? Effect.succeed(Url.modifyUrlParams(url, (existing) => existing.pipe(UrlParams.remove(REQUESTS), UrlParams.appendAll(advertised))).href)

@@ -1,5 +1,5 @@
 import { Decoder, type DecoderOptions, Encoder, type EncoderOptions } from '@msgpack/msgpack';
-import { Array, Bytes, Cause, Function, Layer, MutableRef, Option, Predicate, Record, Result, Schema, SchemaTransformation } from 'effect';
+import { Array, Bytes, Cause, Effect, Function, Layer, MutableRef, Option, Predicate, Record, Result, Schema, SchemaTransformation } from 'effect';
 import { RpcSerialization } from 'effect/rpc';
 import { MIMEType } from 'whatwg-mimetype';
 
@@ -141,11 +141,10 @@ const Serialization = {
     forContentType: (header: string): Option.Option<Layer.Layer<RpcSerialization.RpcSerialization>> => Option.fromNullOr(MIMEType.parse(header)).pipe(Option.flatMap(({ essence }) => Record.get(BY_CONTENT_TYPE, essence))),
 };
 
-const BY_CONTENT_TYPE = Record.set(
-    Record.fromIterableWith([RpcSerialization.json, RpcSerialization.ndjson, RpcSerialization.ndJsonRpc(), Serialization.msgpack(), Serialization.contentLength()], (service) => [service.contentType, Layer.succeed(RpcSerialization.RpcSerialization, service)]),
-    'application/vnd.effect.rpc+schema-binary',
-    RpcSerialization.layerSchemaBinary(),
-);
+const BY_CONTENT_TYPE = Record.fromIterableWith([...[RpcSerialization.json, RpcSerialization.ndjson, RpcSerialization.ndJsonRpc(), Serialization.msgpack(), Serialization.contentLength()].map(Layer.succeed(RpcSerialization.RpcSerialization)), RpcSerialization.layerSchemaBinary()], (layer) => [
+    RpcSerialization.RpcSerialization.pipe(Effect.provide(layer), Effect.runSync).contentType,
+    layer,
+]);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
