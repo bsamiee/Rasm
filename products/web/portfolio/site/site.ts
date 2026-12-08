@@ -2,6 +2,7 @@ import { Session } from '@rasm/web-hosting/auth/session';
 import { Appearance } from '@rasm/web-ui/appearance';
 import { Icon } from '@rasm/web-ui/display/icon';
 import { Choice } from '@rasm/web-ui/form/choice';
+import { SkipLink } from '@rasm/web-ui/navigation/skip-link';
 import { Array, Match, Option, Schema } from 'effect';
 import { Command, Component, Head, Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand, HtmlHead, HtmlSubscription } from 'effect/ui/html';
@@ -45,6 +46,7 @@ const SiteMessage = UiSchema.TaggedEnum({
     ReceivedNavigation: { event: SiteNavigation.Event },
     JumpedToEntry: { project: Entry.fields.id, composition: Schema.optional(Composition.fields.id) },
     SelectedComposition: { project: Entry.fields.id, composition: Schema.optional(Composition.fields.id) },
+    SettledEntry: { project: Schema.Option(Entry.fields.id) },
     ReturnedToPublished: {},
     ContinuedEditing: {},
     ChangedAppearance: { preference: Appearance.Preference },
@@ -101,6 +103,21 @@ const Site = Html.component({
                 activeEntry: project,
                 ...(composition === undefined ? {} : { selections: { ...$.model.selections, [project]: composition } }),
             }).run(SiteNavigation.Visit.make({ action: { _tag: 'Select', project, composition } })),
+        SettledEntry: ($, { project }) =>
+            $.model.editor === 'open'
+                ? $.model
+                : $.run(
+                      SiteNavigation.Visit.make({
+                          action: {
+                              _tag: 'Settle',
+                              project,
+                              composition: project.pipe(
+                                  Option.flatMapNullishOr((id) => $.model.selections[id]),
+                                  Option.getOrUndefined,
+                              ),
+                          },
+                      }),
+                  ),
         ReturnedToPublished: ($) => $.evolve({ preview: null }),
         ContinuedEditing: ($) => $.evolve({ editor: 'open' as const }).run(focusOpener),
         ChangedAppearance: ($, { preference }) => $.run(Appearance.shared.set(preference)),
@@ -126,15 +143,9 @@ const Site = Html.component({
                     view: () =>
                         h.div
                             .class('site-root')
-                            .onMount(
-                                SiteNavigation({
-                                    entryIds: portfolio.entries.map(({ id }) => id),
-                                    editorOpen: model.editor === 'open',
-                                    selections: model.selections,
-                                }).pipe(Mount.map((event) => SiteMessage.ReceivedNavigation({ event }))),
-                            )
+                            .onMount(SiteNavigation({ entryIds: portfolio.entries.map(({ id }) => id) }).pipe(Mount.map((event) => SiteMessage.ReceivedNavigation({ event }))))
                             .children(
-                                h.a.class('skip-link').attr('href', SiteNavigation.workAnchor.href).children('Skip to work'),
+                                SkipLink(h, { key: 'skip', props: { target: SiteNavigation.workAnchor.id } }),
                                 h.header.class('site-header').children(
                                     h.a
                                         .class('site-name')
@@ -202,8 +213,8 @@ const Site = Html.component({
                                     WorkIndex(h, {
                                         entries: portfolio.entries,
                                         active: model.activeEntry,
-                                        selections: model.selections,
                                         onJump: (entry) => SiteMessage.JumpedToEntry({ project: entry.id, composition: SiteNavigation.shownComposition(entry, model.selections).pipe(Option.getOrUndefined) }),
+                                        onSettled: (project) => SiteMessage.SettledEntry({ project }),
                                     }),
                                 ),
                                 h.div.class('site-content').children(

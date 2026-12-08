@@ -4,6 +4,7 @@
 @import '@rasm/web-ui/styles/collection.css';
 @import '@rasm/web-ui/styles/interaction.css';
 @import '@rasm/web-ui/styles/display.css';
+@import '@rasm/web-ui/styles/navigation.css';
 
 @layer tokens, base, vendor, components, editor;
 
@@ -163,7 +164,8 @@
         }
     }
 
-    .ordinal {
+    .ordinal,
+    .work-index [data-section-nav-link] {
         counter-increment: ordinal;
 
         &::before {
@@ -347,19 +349,6 @@
 /* --- [SITE] ------------------------------------------------------------------------- */
 
 @layer components {
-    .skip-link {
-        position: fixed;
-        inset-block-start: 0.625rem;
-        inset-inline-start: 1.25rem;
-        z-index: 100;
-        padding: 0.9375rem;
-        background: var(--color-canvas);
-
-        &:not(:focus) {
-            translate: 0 -200%;
-        }
-    }
-
     .site-header {
         display: flex;
         gap: 1.75rem;
@@ -482,7 +471,8 @@
         }
     }
 
-    .index-list {
+    .index-list,
+    .work-index [data-section-nav-list] {
         display: grid;
         grid-template-columns: max-content minmax(0, 1fr);
         padding-block-end: 0.25rem;
@@ -494,7 +484,14 @@
         scrollbar-width: thin;
     }
 
-    .index-link {
+    .work-index [data-section-nav-list] > li {
+        display: grid;
+        grid-template-columns: subgrid;
+        grid-column: 1 / -1;
+    }
+
+    .index-link,
+    .work-index [data-section-nav-link] {
         display: grid;
         grid-template-columns: subgrid;
         grid-column: 1 / -1;
@@ -504,6 +501,9 @@
         padding-block: 0.8125rem;
         font-size: 0.875rem;
         line-height: 1.45;
+        color: inherit;
+        overflow-wrap: anywhere;
+        text-underline-offset: 4px;
         border-block-start: 1px solid var(--color-border);
 
         &::before {
@@ -516,22 +516,17 @@
             outline-offset: -2px;
         }
 
-        span {
-            overflow-wrap: anywhere;
-            text-underline-offset: 4px;
-        }
-
         &:not(.ordinal) span {
             grid-column: 1 / -1;
         }
 
-        &[aria-current] span {
-            text-decoration: underline;
+        &[aria-current] {
+            text-decoration-line: underline;
         }
 
         @media (hover: hover) {
-            &:hover span {
-                text-decoration: underline;
+            &:hover {
+                text-decoration-line: underline;
             }
         }
     }

@@ -77,7 +77,7 @@ const Chapter = Html.component({
         const details = Record.getSomes({ Role: Option.fromUndefinedOr(entry.role), Credits: Option.fromUndefinedOr(entry.credits) });
         return h.section
             .class('chapter')
-            .attrs({ 'aria-labelledby': headingId, 'data-chapter-id': entry.id })
+            .attrs({ id: entry.id, 'aria-labelledby': headingId })
             .onMount(HtmlMount.OnScreen({ rootMargin: '700px 0px' }).pipe(Mount.map((near) => ChapterMessage.ChangedNear({ near }))))
             .children(
                 h.div.class('chapter-heading').children(
