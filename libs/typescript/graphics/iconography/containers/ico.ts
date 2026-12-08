@@ -1,32 +1,31 @@
-import { getArrayCodec, getConstantCodec, getHiddenPrefixCodec, getI32Codec, getStructCodec, getU8Codec, getU16Codec, getU32Codec, transformCodec } from '@solana/codecs';
-import { Array, Bytes, Effect, Option, Order, Schema, Struct } from 'effect';
+import { getArrayCodec, getBitArrayDecoder, getConstantCodec, getHiddenPrefixCodec, getI32Codec, getStructCodec, getU8Codec, getU16Codec, getU32Codec, transformCodec } from '@solana/codecs';
+import { Array, Bytes, Effect, Match, Number, Option, Order, Schema, Struct } from 'effect';
 import { encode, hasPngSignature } from 'fast-png';
 import { readPng } from '#/containers/png';
 import { IconographyError } from '#/errors';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const MAX_DIMENSION = 256;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
-const isDimension = Schema.is(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: MAX_DIMENSION })));
+const Byte = getU8Codec();
+const span = 2 ** (8 * Byte.fixedSize);
+const isDimension = Schema.is(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: span })));
 const DimensionByte = transformCodec(
-    getU8Codec(),
-    (dimension: number) => dimension % MAX_DIMENSION,
-    (byte: number) => (byte === 0 ? MAX_DIMENSION : byte),
+    Byte,
+    (dimension: number) => dimension % span,
+    (byte: number) => (byte === 0 ? span : byte),
 );
 const IcoEntry = getStructCodec([
     ['width', DimensionByte],
     ['height', DimensionByte],
-    ['colorCount', getU8Codec()],
-    ['reserved', getU8Codec()],
+    ['colorCount', Byte],
+    ['reserved', Byte],
     ['planes', getU16Codec()],
     ['bitCount', getU16Codec()],
     ['size', getU32Codec()],
     ['offset', getU32Codec()],
 ]);
 const IcoDirectory = getHiddenPrefixCodec(getArrayCodec(IcoEntry, { size: getU16Codec(), requireSizePrefix: true }), [getConstantCodec(Uint8Array.fromHex('00000100'))]);
+const Dword = getU32Codec();
 const DibHeader = getStructCodec([
     ['headerSize', getU32Codec()],
     ['width', getI32Codec()],
@@ -40,6 +39,11 @@ const DibHeader = getStructCodec([
     ['colorsUsed', getU32Codec()],
     ['colorsImportant', getU32Codec()],
 ]);
+const channelWidth = Match.type<number>().pipe(
+    Match.when(16, () => 5),
+    Match.whenOr(1, 2, 4, 8, 24, 32, () => 8),
+    Match.option,
+);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -59,7 +63,7 @@ const Ico = {
                 readPng(png, subject).pipe(
                     Effect.filterOrFail(
                         ({ width, height }) => isDimension(width) && isDimension(height),
-                        ({ width, height }) => IconographyError.of({ _tag: 'Bounds', ...(isDimension(width) ? { quantity: 'height', received: height } : { quantity: 'width', received: width }), minimum: 1, maximum: MAX_DIMENSION }, subject)(),
+                        ({ width, height }) => IconographyError.of({ _tag: 'Bounds', ...(isDimension(width) ? { quantity: 'height', received: height } : { quantity: 'width', received: width }), minimum: 1, maximum: span }, subject)(),
                     ),
                 ),
             { concurrency: 'unbounded' },
@@ -72,44 +76,71 @@ const Ico = {
         return Bytes.concat([new Uint8Array(directory), ...images]);
     }),
     decode: Effect.fn('Ico.decode')(function* (bytes: Uint8Array, subject: string = 'ico') {
-        const [entries, end] = yield* Effect.try({ try: () => IcoDirectory.read(bytes, 0), catch: IconographyError.of({ _tag: 'Malformed', format: 'ico' }, subject) });
+        const malformed = IconographyError.of({ _tag: 'Malformed', format: 'ico' }, subject);
+        const [entries, end] = yield* Effect.try({ try: () => IcoDirectory.read(bytes, 0), catch: malformed });
         yield* Effect.when(
-            IconographyError.of({ _tag: 'Malformed', format: 'ico' }, subject)(),
+            malformed(),
             Effect.succeed(Array.isReadonlyArrayEmpty(entries) || entries.some(({ size, offset }) => size === 0 || offset < end || offset + size > bytes.byteLength) || Array.window(Array.sortWith(entries, Struct.get('offset'), Order.Number), 2).some(([left, right]) => right.offset < left.offset + left.size)),
         );
         return yield* Effect.forEach(
-            entries.map(({ width, height, size, offset }) => ({ width, height, data: bytes.subarray(offset, offset + size) })),
-            ({ width, height, data }) =>
-                hasPngSignature(data)
+            entries,
+            ({ width, height, size, offset }) => {
+                const data = bytes.subarray(offset, offset + size);
+                return hasPngSignature(data)
                     ? readPng(data, subject).pipe(
                           Effect.filterOrFail(
                               (png) => png.width === width && png.height === height,
-                              () => IconographyError.of({ _tag: 'Malformed', format: 'ico' }, subject)(),
+                              () => malformed(),
                           ),
                           Effect.as({ width, height, png: data.slice() }),
                       )
                     : Effect.gen(function* () {
-                          const { headerSize, rawHeight, bpp, colorsUsed } = yield* Effect.try({ try: () => DibHeader.decode(data), catch: IconographyError.of({ _tag: 'Malformed', format: 'bmp' }, subject) }).pipe(
+                          const malformedBmp = IconographyError.of({ _tag: 'Malformed', format: 'bmp' }, subject);
+                          const { headerSize, rawHeight, bpp, compression, colorsUsed } = yield* Effect.try({ try: () => DibHeader.decode(data), catch: malformedBmp }).pipe(
                               Effect.filterOrFail(
-                                  (header) => header.headerSize >= DibHeader.fixedSize && header.planes === 1 && header.compression === 0 && (header.bpp === 24 || header.bpp === 32),
-                                  (header) => IconographyError.of({ _tag: 'Unsupported', format: 'bmp', variant: `${header.bpp}` }, subject)(),
-                              ),
-                              Effect.filterOrFail(
-                                  (header) => header.width === width && Math.abs(header.rawHeight) === 2 * height,
-                                  () => IconographyError.of({ _tag: 'Malformed', format: 'bmp' }, subject)(),
+                                  (header) => header.headerSize >= DibHeader.fixedSize && header.planes === 1 && header.width === width && Math.abs(header.rawHeight) === 2 * height,
+                                  () => malformedBmp(),
                               ),
                           );
-                          const channels = bpp >>> 3;
-                          const xorStride = Math.ceil((width * channels) / 4) * 4;
-                          const andStride = Math.ceil(width / 32) * 4;
-                          const xorBase = headerSize + colorsUsed * 4;
+                          const bits = yield* channelWidth(bpp).pipe(
+                              Option.filter(() => compression === 0),
+                              Option.match({
+                                  onNone: IconographyError.of({ _tag: 'Unsupported', format: 'bmp', variant: compression === 0 ? `${bpp} bpp` : `compression ${compression}` }, subject),
+                                  onSome: Effect.succeed,
+                              }),
+                          );
+                          const indexed = bpp <= 8;
+                          const palette = colorsUsed > 0 || !indexed ? colorsUsed : 2 ** bpp;
+                          const xorBase = headerSize + palette * Dword.fixedSize;
+                          const xorStride = Math.ceil((width * bpp) / (8 * Dword.fixedSize)) * Dword.fixedSize;
+                          const andStride = Math.ceil(width / (8 * Dword.fixedSize)) * Dword.fixedSize;
                           const andBase = xorBase + xorStride * height;
-                          yield* Effect.when(IconographyError.of({ _tag: 'Malformed', format: 'bmp' }, subject)(), Effect.succeed(andBase > data.byteLength));
-                          const andMask = andBase + andStride * height <= data.byteLength ? data.subarray(andBase) : new Uint8Array();
-                          const pixels = Array.makeBy(height, (y) => (rawHeight < 0 ? y : height - 1 - y)).flatMap((row) => Array.makeBy(width, (x) => ({ at: xorBase + row * xorStride + x * channels, mask: 255 - 255 * (((andMask[row * andStride + (x >>> 3)] ?? 0) >>> (7 - (x & 7))) & 1) })));
-                          const fromMask = channels === 3 || (andMask.byteLength > 0 && pixels.every(({ at }) => data[at + 3] === 0));
-                          return { width, height, png: encode({ width, height, data: Uint8Array.from(pixels.flatMap(({ at, mask }) => [data[at + 2] ?? 0, data[at + 1] ?? 0, data[at] ?? 0, fromMask ? mask : (data[at + 3] ?? 0)])), depth: 8, channels: 4 }) };
-                      }),
+                          yield* Effect.when(malformedBmp(), Effect.succeed(andBase > data.byteLength));
+                          const rows = Array.makeBy(height, (y) => (rawHeight < 0 ? y : height - 1 - y));
+                          const samples = rows.flatMap((row) =>
+                              Array.makeBy(width, (x) => {
+                                  const bit = (row * xorStride + xorBase) * 8 + x * bpp;
+                                  return indexed ? ((data[bit >>> 3] ?? 0) >>> (8 - bpp - (bit & 7))) & (2 ** bpp - 1) : Number.sumAll(Array.makeBy(bpp / 8, (index) => (data[(bit >>> 3) + index] ?? 0) * 2 ** (8 * index)));
+                              }),
+                          );
+                          yield* Effect.when(malformedBmp(), Effect.succeed(indexed && samples.some((index) => index >= palette)));
+                          const colors = indexed ? samples.map((index) => Dword.decode(data, headerSize + index * Dword.fixedSize)) : samples;
+                          const channel = (color: number, place: number) => Math.round((((color >>> (place * bits)) & (2 ** bits - 1)) * 255) / (2 ** bits - 1));
+                          const straight = colors.map((color) => channel(color, 3));
+                          const alphas =
+                              bpp === 4 * bits && straight.some((value) => value > 0)
+                                  ? straight
+                                  : rows.flatMap((row) =>
+                                        andBase + (row + 1) * andStride <= data.byteLength
+                                            ? getBitArrayDecoder(andStride)
+                                                  .decode(data, andBase + row * andStride)
+                                                  .slice(0, width)
+                                                  .map((transparent) => (transparent ? 0 : 255))
+                                            : Array.makeBy(width, () => 255),
+                                    );
+                          return { width, height, png: encode({ width, height, depth: 8, channels: 4, data: Uint8Array.from(Array.zip(colors, alphas).flatMap(([color, alpha]) => [channel(color, 2), channel(color, 1), channel(color, 0), alpha])) }) };
+                      });
+            },
             { concurrency: 'unbounded' },
         ).pipe(Effect.tap(uniqueSizes(subject)));
     }),

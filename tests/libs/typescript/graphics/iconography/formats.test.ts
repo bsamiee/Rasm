@@ -68,10 +68,10 @@ layer(Layer.merge(Renderer.layer.pipe(Layer.provideMerge(Path.layer)), Digest.la
             assert.strictEqual(new TextDecoder().decode(icns.subarray(8, 12)), 'TOC ');
             const decodedIcns = yield* Icns.decode(icns);
             assert.deepStrictEqual(
-                decodedIcns.entries.map(({ type }) => type),
-                ['icp4', 'icp5', 'ic11', 'ic08'],
+                decodedIcns.entries.map(({ _tag }) => _tag),
+                ['Image', 'Image', 'Image', 'Image'],
             );
-            assert.deepStrictEqual(decodedIcns.entries[1]?.png, decodedIcns.entries[2]?.png);
+            assert.deepStrictEqual(yield* decodedIcns.encode(), icns);
             const badToc = new Uint8Array(icns);
             badToc[16] = 0x58;
             const flippedIdat = new Uint8Array(icns);
