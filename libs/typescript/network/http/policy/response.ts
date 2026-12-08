@@ -79,7 +79,7 @@ class ResponsePolicy extends Schema.Class<ResponsePolicy, { readonly brand: uniq
 }) {
     // --- [RESPONSES]
 
-    static readonly noStore = HttpServerResponse.setHeader('Cache-Control', Effect.runSync(Schema.encodeEffect(CacheControl)(CacheControl.noStore)));
+    static readonly noStore = HttpServerResponse.setHeader('Cache-Control', Schema.encodeSync(CacheControl)(CacheControl.noStore));
 
     static readonly clearSiteData = HttpServerResponse.setHeader('Clear-Site-Data', '"cookies", "storage", "cache"');
 

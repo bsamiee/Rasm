@@ -135,7 +135,7 @@ const versionActions = Object.assign(
                     );
 
                 override get validManifestFilenames(): string[] | null {
-                    const list = Predicate.isFunction(manifests) ? manifests(this, Result.getOrThrow(Schema.decodeUnknownResult(options)(this.finalConfigForProject.versionActionsOptions ?? {}))) : manifests;
+                    const list = Predicate.isFunction(manifests) ? manifests(this, Schema.decodeUnknownSync(options)(this.finalConfigForProject.versionActionsOptions ?? {})) : manifests;
                     return list === null ? null : [...list];
                 }
 

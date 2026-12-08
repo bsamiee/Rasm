@@ -126,7 +126,7 @@ const HttpBinding = {
                 Stream.mapEffect((event) => Effect.fromResult(EventFormat.json.decode(event.data))),
             ),
         response: <E = never>(events: Stream.Stream<CloudEvent, E | Sse.Retry>): HttpServerResponse.HttpServerResponse =>
-            HttpServerResponse.stream(Stream.encodeText(HttpBinding.sse.encode(events)), { contentType: 'text/event-stream; charset=utf-8', headers: { 'cache-control': Effect.runSync(Schema.encodeEffect(CacheControl)({ 'no-cache': true, 'no-transform': true })) } }),
+            HttpServerResponse.stream(Stream.encodeText(HttpBinding.sse.encode(events)), { contentType: 'text/event-stream; charset=utf-8', headers: { 'cache-control': Schema.encodeSync(CacheControl)({ 'no-cache': true, 'no-transform': true }) } }),
         client: (request: HttpClientRequest.HttpClientRequest, schedule: Schedule.Schedule<unknown, HttpClientError.HttpClientError | Sse.SseError>, options?: Sse.DecodeOptions) => EventSource.stream(request, schedule, options).pipe(Stream.mapEffect((event) => Effect.fromResult(EventFormat.json.decode(event.data)))),
     },
 } as const;

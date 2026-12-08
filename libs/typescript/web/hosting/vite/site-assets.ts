@@ -110,7 +110,7 @@ const siteAssets = ({
         configureServer: ({ middlewares, watcher }) => {
             state.watcher = watcher;
             watcher.add([...state.watched]);
-            const cacheControl = Effect.runSync(Schema.encodeEffect(CacheControl)({ 'no-cache': true }));
+            const cacheControl = Schema.encodeSync(CacheControl)({ 'no-cache': true });
             middlewares.use((request, response, next) => {
                 if (request.method !== 'GET' && request.method !== 'HEAD') {
                     next();

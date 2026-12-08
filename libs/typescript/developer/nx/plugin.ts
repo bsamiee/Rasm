@@ -301,7 +301,10 @@ const createPlugin = <Options, Encoded>(
         readonly nodes: (missed: Array.NonEmptyReadonlyArray<string>, context: PluginContext<Options>) => MaybeAsync<(file: string) => MaybeAsync<NodeResult | undefined>>;
     },
 ): NxPlugin<Encoded & TargetNames> => {
-    const decodeOptions = (raw: unknown) => Result.getOrThrow(Schema.decodeUnknownResult(TargetOverrides)(Record.filter(Predicate.isObject(raw) ? raw : {}, (_, key) => key.endsWith('TargetName'))).pipe(Result.flatMap(() => Schema.decodeUnknownResult(spec.options)(raw ?? {}))));
+    const decodeOptions = (raw: unknown) => {
+        Schema.decodeUnknownSync(TargetOverrides)(Record.filter(Predicate.isObject(raw) ? raw : {}, (_, key) => key.endsWith('TargetName')));
+        return Schema.decodeUnknownSync(spec.options)(raw ?? {});
+    };
     const pluginName = spec.name ?? (spec.module === undefined ? '' : paths.readPackageManifest(spec.module).name);
     const versionActions = spec.versionActions === true ? `${pluginName}/version-actions` : spec.versionActions;
     const links = new Map<string, Map<string, readonly RawProjectGraphDependency[]>>();

@@ -31,6 +31,7 @@
         "effecttsgo/node-builtin-import": "off", // `import/no-nodejs-modules` refuses every `node:` built-in on the isomorphic library override below; Node boundary modules import them directly
         "effecttsgo/prefer-effect-array": "off", // Native `Array` methods stay idiomatic for plain synchronous transforms
         "effecttsgo/prefer-effect-string": "off", // Native `String` methods stay idiomatic for plain string operations
+        "effecttsgo/schema-sync": "off", // Sync schema calls are the correct form at synchronous boundaries (module constants, getters, Vite hooks, header values), and `schema-sync-in-effect` flags them inside Effect code
         "effecttsgo/strict-effect-provide": "off", // Flags per-call layers (`LayerMap.get`, layers built from call arguments), which Effect provides where the call builds them
         "effecttsgo/yield-in-call-argument": "off", // Inline `yield*` arguments stay idiomatic in expression-oriented Effect generators
 
@@ -344,8 +345,7 @@
         {
             "files": ["**/*.test.ts", "**/*.spec.ts", "**/tests/**/*.ts"],
             "rules": {
-                "effecttsgo/async-function": "off", // Test runners take async callbacks
-                "effecttsgo/schema-sync": "off" // Synchronous test bodies decode fixtures synchronously, and the throw fails the test
+                "effecttsgo/async-function": "off" // Test runners take async callbacks
             }
         },
         {
