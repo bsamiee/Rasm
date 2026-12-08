@@ -211,7 +211,7 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
         return this.map((point) => applyToPoint(matrix, point));
     }
     reversed(): Path {
-        return fromPathArray(reversePath(toPathArray(this)));
+        return fromPathArray(reversePath(toPathArray({ contours: this.contours.toReversed() })));
     }
     closed(): Path {
         return Path.make({ contours: this.contours.map((contour) => ({ ...contour, closed: true })) });
