@@ -8,6 +8,9 @@
     "references": [
         {
             "path": "../../developer/vite"
+        },
+        {
+            "path": "../../graphics/color"
         }
     ]
 }

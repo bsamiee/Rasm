@@ -49,7 +49,9 @@
         "@6over3/zeroperl-ts": "catalog:",
         "@jsquash/avif": "catalog:",
         "@jsquash/webp": "catalog:",
-        "@uswriting/exiftool": "catalog:"
+        "@rasm/color": "workspace:*",
+        "@uswriting/exiftool": "catalog:",
+        "thumbhash": "catalog:"
     },
     "devDependencies": {
         "@rasm/vite": "workspace:*",

@@ -645,6 +645,9 @@ catalogs:
     testcontainers:
       specifier: 12.2.2
       version: 12.2.2
+    thumbhash:
+      specifier: 0.1.1
+      version: 0.1.1
     transformation-matrix:
       specifier: 3.1.0
       version: 3.1.0
@@ -2232,9 +2235,15 @@ importers:
       '@jsquash/webp':
         specifier: 'catalog:'
         version: 1.5.0
+      '@rasm/color':
+        specifier: workspace:*
+        version: link:../../graphics/color
       '@uswriting/exiftool':
         specifier: 'catalog:'
         version: 1.0.9
+      thumbhash:
+        specifier: 'catalog:'
+        version: 0.1.1
     devDependencies:
       '@rasm/vite':
         specifier: workspace:*
@@ -11534,6 +11543,9 @@ packages:
   text-decoder@1.2.7:
     resolution: {integrity: sha512-vlLytXkeP4xvEq2otHeJfSQIRyWxo/oZGEbXrtEEF9Hnmrdly59sUbzZ/QgyWuLYHctCHxFF4tRQZNQ9k60ExQ==}
 
+  thumbhash@0.1.1:
+    resolution: {integrity: sha512-kH5pKeIIBPQXAOni2AiY/Cu/NKdkFREdpH+TLdM0g6WA7RriCv0kPLgP731ady67MhTAqrVG/4mnEeibVuCJcg==}
+
   tinybench@6.2.5:
     resolution: {integrity: sha512-b/8GRMdnY4cqkfCLyaFpTGIv1qwfi3oT0mWaepwT++6Z/ZrYehNfZZ2JDKVLKGhNoEkS3IIB1ELtCT0XS5DtOA==}
     engines: {node: '>=20.0.0'}
@@ -18980,6 +18992,8 @@ snapshots:
       b4a: 1.9.0
     transitivePeerDependencies:
       - react-native-b4a
+
+  thumbhash@0.1.1: {}
 
   tinybench@6.2.5: {}
 

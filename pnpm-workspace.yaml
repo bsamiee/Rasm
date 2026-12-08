@@ -380,6 +380,7 @@ catalog:
     fast-png: 8.0.0 # Strict PNG signature, CRC, deflate, and IEND validation and decoding
     image-size: 2.3.0 # Image width and height read from encoded bytes
     sharp: 0.35.6
+    thumbhash: 0.1.1 # Image placeholders holding alpha and aspect ratio in about 25 bytes, decoded to a PNG data URL in plain JavaScript
 
     # --- [TYPOGRAPHY]
 
