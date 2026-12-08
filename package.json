@@ -27,6 +27,7 @@
         "@oxlint/plugins": "catalog:",
         "@playwright/test": "catalog:",
         "@projectwallace/stylelint-plugin": "catalog:",
+        "@rasm/claude-harness": "workspace:*",
         "@rasm/extendscript": "workspace:*",
         "@rasm/nx": "workspace:*",
         "@rasm/nx-blender": "workspace:*",

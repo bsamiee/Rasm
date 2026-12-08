@@ -23,110 +23,118 @@ const PackageManifest = Schema.fromJsonString(Schema.Struct({ files: Schema.Stri
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const stem = (module: string) => posix.join(posix.dirname(module), posix.parse(module).name);
+const modules = (root: string) =>
+    Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFileString(join(root, Mod.hooks))).pipe(
+        Effect.flatMap(Schema.decodeEffect(HooksManifest)),
+        Effect.map((manifest) => Record.fromIterableWith(manifest.modules, (module) => [stem(module), join(root, posix.dirname(Mod.hooks), module)])),
+    );
+const files = (root: string) =>
+    Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFileString(join(root, 'package.json'))).pipe(
+        Effect.flatMap(Schema.decodeEffect(PackageManifest)),
+        Effect.map((manifest) => manifest.files ?? Array.empty<string>()),
+        Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>())),
+    );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const claudeCodePlugin = (): Plugin => ({
-    name: NAME,
-    sharedDuringBuild: true,
-    config({ root = '.' }) {
-        const hooks = join(resolve(root), Mod.hooks);
-        return Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFileString(hooks)).pipe(
-            Effect.flatMap(Schema.decodeEffect(HooksManifest)),
-            Effect.map(
-                ({ modules }) =>
-                    ({
-                        build: {
-                            lib: { entry: Record.fromIterableWith(modules, (module) => [stem(module), join(dirname(hooks), module)]), formats: ['es'] },
-                            target: 'esnext',
-                            rolldownOptions: {
-                                external: [Mod.module],
-                                output: {
-                                    entryFileNames: ({ isEntry, name }) => posix.join(posix.dirname(Mod.hooks), isEntry ? '[name].js' : `${posix.basename(name)}-[hash].js`),
-                                    minify: { compress: false, mangle: false, codegen: { removeWhitespace: true } },
-                                    preserveModules: true,
-                                    topLevelVar: false,
+const claudeCodePlugin = Object.assign(
+    (): Plugin => ({
+        name: NAME,
+        sharedDuringBuild: true,
+        config: ({ root = '.' }) =>
+            modules(resolve(root)).pipe(
+                Effect.map(
+                    (entry) =>
+                        ({
+                            build: {
+                                lib: { entry, formats: ['es'] },
+                                target: 'esnext',
+                                rolldownOptions: {
+                                    external: [Mod.module],
+                                    output: {
+                                        entryFileNames: ({ isEntry, name }) => posix.join(posix.dirname(Mod.hooks), isEntry ? '[name].js' : `${posix.basename(name)}-[hash].js`),
+                                        minify: { compress: false, mangle: false, codegen: { removeWhitespace: true } },
+                                        preserveModules: true,
+                                        topLevelVar: false,
+                                    },
                                 },
                             },
-                        },
-                    }) satisfies UserConfig,
+                        }) satisfies UserConfig,
+                ),
+                Effect.provide(layer),
+                Effect.runPromise,
             ),
-            Effect.provide(layer),
-            Effect.runPromise,
-        );
-    },
-    configResolved({ root, configFileDependencies }) {
-        configFileDependencies.push(normalizePath(join(root, Mod.hooks)));
-    },
-    buildStart() {
-        const { root } = this.environment.config;
-        const read = (file: string) => Effect.sync(() => this.addWatchFile(file)).pipe(Effect.andThen(Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFileString(file))));
-        return Effect.gen({ self: this }, function* () {
-            const path = yield* Path.Path;
-            const [hooks, manifest] = yield* Effect.all([read(join(root, Mod.hooks)).pipe(Effect.flatMap(Schema.decodeEffect(HooksManifest))), read(join(root, Mod.manifest))], { concurrency: 'unbounded' });
-            const { types } = yield* Schema.decodeEffect(PluginManifest)(manifest);
-            const contract = yield* Effect.forEach(Option.fromUndefinedOr(types).pipe(Option.toArray), (declared) =>
-                path.resolveWithin(root, declared).pipe(
-                    Option.getOrElse(() => this.error(`types ${declared} resolves outside the plugin root ${root}`)),
-                    read,
-                    Effect.map((source) => [posix.normalize(declared), source] as const),
-                ),
-            );
-            const assets = {
-                [Mod.hooks]: yield* Schema.encodeEffect(HooksManifest)({ ...hooks, modules: Array.map(hooks.modules, (module) => `./${stem(module)}.js`) }),
-                [Mod.manifest]: manifest,
-                ...Record.fromEntries(contract),
-            };
-            Record.toEntries(assets).forEach(([fileName, source]) => {
-                this.emitFile({ type: 'asset', fileName, source });
-            });
-            yield* read(join(root, 'package.json')).pipe(
-                Effect.flatMap(Schema.decodeEffect(PackageManifest)),
-                Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed({ files: [] })),
-                Effect.flatMap(({ files = [] }) => emitFiles(this, { root, include: files })),
-            );
-        }).pipe(Effect.provide(layer), Effect.runPromise);
-    },
-    resolveId: {
-        order: 'pre',
-        filter: { id: new RegExp(`^(?:${Record.keys(SHELL).map(RegExp.escape).join('|')})$`, 'u') },
-        handler(source, importer) {
-            return Option.match(Record.get(SHELL, source), {
-                onNone: () => null,
-                onSome: ({ file, parser }) => this.resolve('sh-syntax/main.wasm', importer).then((wasm) => wasm && { id: join(dirname(wasm.id), file), meta: parser ? { [NAME]: wasm.id } : {} }),
-            });
+        configResolved({ root, configFileDependencies }) {
+            configFileDependencies.push(normalizePath(join(root, Mod.hooks)));
         },
-    },
-    generateBundle(_, bundle) {
-        const parsers = new Set(
-            Record.values(bundle)
-                .flatMap((file) => (file.type === 'chunk' ? file.moduleIds : []))
-                .map((id): unknown => this.getModuleInfo(id)?.meta[NAME])
-                .filter(Predicate.isString),
-        );
-        return Effect.forEach(
-            parsers,
-            (file) =>
-                Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFile(file)).pipe(
-                    Effect.map((source) => ({ source, size: ByteSize.bytes(source.byteLength) })),
-                    Effect.filterOrElse(
-                        ({ size }) => ByteSize.isLessThanOrEqualTo(size, Mod.limits.compile),
-                        ({ size }) => Effect.sync(() => this.error(`${Mod.parser} is ${ByteSize.format(size)}, over the ${ByteSize.format(Mod.limits.compile)} limit`)),
+        buildStart() {
+            const { root } = this.environment.config;
+            const read = (file: string) => Effect.sync(() => this.addWatchFile(file)).pipe(Effect.andThen(Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFileString(file))));
+            return Effect.gen({ self: this }, function* () {
+                const path = yield* Path.Path;
+                const [hooks, manifest] = yield* Effect.all([read(join(root, Mod.hooks)).pipe(Effect.flatMap(Schema.decodeEffect(HooksManifest))), read(join(root, Mod.manifest))], { concurrency: 'unbounded' });
+                const { types } = yield* Schema.decodeEffect(PluginManifest)(manifest);
+                const contract = yield* Effect.forEach(Option.fromUndefinedOr(types).pipe(Option.toArray), (declared) =>
+                    path.resolveWithin(root, declared).pipe(
+                        Option.getOrElse(() => this.error(`types ${declared} resolves outside the plugin root ${root}`)),
+                        read,
+                        Effect.map((source) => [posix.normalize(declared), source] as const),
                     ),
-                    Effect.map(({ source }) => this.emitFile({ type: 'asset', fileName: Mod.parser, source })),
-                ),
-            { concurrency: 'unbounded', discard: true },
-        ).pipe(Effect.provide(layer), Effect.runPromise);
-    },
-    writeBundle({ dir }) {
-        return Effect.fromNullishOr(dir).pipe(
-            Effect.flatMap((outDir) => run(['claude', 'plugin', 'validate', outDir])),
-            Effect.asVoid,
-            Effect.provide(layer),
-            Effect.runPromise,
-        );
-    },
-});
+                );
+                const assets = {
+                    [Mod.hooks]: yield* Schema.encodeEffect(HooksManifest)({ ...hooks, modules: Array.map(hooks.modules, (module) => `./${stem(module)}.js`) }),
+                    [Mod.manifest]: manifest,
+                    ...Record.fromEntries(contract),
+                };
+                Record.toEntries(assets).forEach(([fileName, source]) => {
+                    this.emitFile({ type: 'asset', fileName, source });
+                });
+                yield* Effect.sync(() => this.addWatchFile(join(root, 'package.json')));
+                yield* emitFiles(this, { root, include: yield* files(root) });
+            }).pipe(Effect.provide(layer), Effect.runPromise);
+        },
+        resolveId: {
+            order: 'pre',
+            filter: { id: new RegExp(`^(?:${Record.keys(SHELL).map(RegExp.escape).join('|')})$`, 'u') },
+            handler(source, importer) {
+                return Option.match(Record.get(SHELL, source), {
+                    onNone: () => null,
+                    onSome: ({ file, parser }) => this.resolve('sh-syntax/main.wasm', importer).then((wasm) => wasm && { id: join(dirname(wasm.id), file), meta: parser ? { [NAME]: wasm.id } : {} }),
+                });
+            },
+        },
+        generateBundle(_, bundle) {
+            const parsers = new Set(
+                Record.values(bundle)
+                    .flatMap((file) => (file.type === 'chunk' ? file.moduleIds : []))
+                    .map((id): unknown => this.getModuleInfo(id)?.meta[NAME])
+                    .filter(Predicate.isString),
+            );
+            return Effect.forEach(
+                parsers,
+                (file) =>
+                    Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFile(file)).pipe(
+                        Effect.map((source) => ({ source, size: ByteSize.bytes(source.byteLength) })),
+                        Effect.filterOrElse(
+                            ({ size }) => ByteSize.isLessThanOrEqualTo(size, Mod.limits.compile),
+                            ({ size }) => Effect.sync(() => this.error(`${Mod.parser} is ${ByteSize.format(size)}, over the ${ByteSize.format(Mod.limits.compile)} limit`)),
+                        ),
+                        Effect.map(({ source }) => this.emitFile({ type: 'asset', fileName: Mod.parser, source })),
+                    ),
+                { concurrency: 'unbounded', discard: true },
+            ).pipe(Effect.provide(layer), Effect.runPromise);
+        },
+        writeBundle({ dir }) {
+            return Effect.fromNullishOr(dir).pipe(
+                Effect.flatMap((outDir) => run(['claude', 'plugin', 'validate', outDir])),
+                Effect.asVoid,
+                Effect.provide(layer),
+                Effect.runPromise,
+            );
+        },
+    }),
+    { modules, files },
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

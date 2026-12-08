@@ -765,6 +765,9 @@ importers:
       '@projectwallace/stylelint-plugin':
         specifier: 'catalog:'
         version: 1.1.1(stylelint@18.2.0)
+      '@rasm/claude-harness':
+        specifier: workspace:*
+        version: link:libs/typescript/ai/claude-harness
       '@rasm/extendscript':
         specifier: workspace:*
         version: link:libs/typescript/adobe/platform/extendscript

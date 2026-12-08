@@ -91,7 +91,7 @@
         "clippy.toml": "deny.toml, nextest.toml, rustfmt.toml",
         "CMakeLists.txt": ".clang-format, .clang-tidy, .clangd, *.cmake, CMakePresets.json, vcpkg.json",
         "Directory.Build.props": "Directory.Build.targets, Directory.Packages.props, global.json, NuGet.config, Workspace.slnx",
-        "hk.pkl": ".globalconfig, jscpd.json, knip.json, oxlintrc.json, pmd.xml, ryl.toml, stylelint.config.ts",
+        "hk.pkl": ".globalconfig, jscpd.json, knip.config.ts, oxlintrc.json, pmd.xml, ryl.toml, stylelint.config.ts",
         "Info.plist": "*.entitlements",
         "mise.toml": "mise.*.toml, mise.lock, mise.*.lock, miserc.toml",
         "nx.json": ".editorconfig, sgconfig.yml",

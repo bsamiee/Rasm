@@ -14,6 +14,7 @@
         "./element": "./element.ts",
         "./ledger": "./session/ledger.ts",
         "./bash": "./session/bash.ts",
+        "./mod": "./mod.shared.ts",
         "./vite": "./vite.node.ts",
         "./package.json": "./package.json"
     },
