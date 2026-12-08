@@ -2,7 +2,7 @@ import { Array, Data, Effect, Match, Number, Option, Predicate, Result, Schema, 
 import { area, evalDeCasteljau, getBoundingBox, splitByDeviationFromStraightLine } from 'flo-bezier3';
 import { grahamScan } from 'flo-graham-scan';
 import type { EqualizeOptions, NormalSegment, PathArray, PathSegment } from 'svg-path-commander';
-import { arcToCubic, equalize, normalizePath, parsePathString, pathToString, resamplePath, reversePath, shapeToPathArray, simplifyPath } from 'svg-path-commander/util';
+import { arcTools, equalize, normalizePath, parsePathString, pathToString, resamplePath, reversePath, shapeToPathArray, simplifyPath } from 'svg-path-commander/util';
 import { applyToPoint, applyToPoints } from 'transformation-matrix';
 import { Box } from '#/box';
 import { VectorError } from '#/errors';
@@ -12,6 +12,12 @@ import type { Transform } from '#/transform';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Command = Contour['segments'][number] | Data.TaggedEnum<{ Move: { readonly to: Point }; Arc: { readonly rx: number; readonly ry: number; readonly rotation: number; readonly largeArc: boolean; readonly sweep: boolean; readonly to: Point }; Close: object }>;
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const BINARY32_UNIT_ROUNDOFF = 2 ** -24;
+
+const DEGREE = Math.PI / 180;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -85,7 +91,25 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
                         segments: Match.value({ degenerate: Point.distance(state.cursor, to) === 0, flat: rx === 0 || ry === 0 }).pipe(
                             Match.when({ degenerate: true }, () => []),
                             Match.when({ flat: true }, () => [Command.Line({ to })]),
-                            Match.orElse(() => Array.chunksOf(Array.chunksOf(arcToCubic(state.cursor.x, state.cursor.y, rx, ry, rotation, Number.Number(largeArc), Number.Number(sweep), to.x, to.y), 2).map(Point.fromTuple), 3).map(curveToSegment)),
+                            Match.orElse(() => {
+                                const { center, rx: a, ry: b, startAngle, endAngle } = arcTools.getArcProps(state.cursor.x, state.cursor.y, rx, ry, rotation / DEGREE, Number.Number(largeArc), Number.Number(sweep), to.x, to.y);
+                                const radius = Math.max(a, b);
+                                const tolerance = (Math.max(Math.abs(center.x), Math.abs(center.y)) + radius) * BINARY32_UNIT_ROUNDOFF;
+                                const span = Math.abs(endAngle - startAngle);
+                                const least = (count: number): number => {
+                                    const quarter = span / count / 4;
+                                    return ((2 / 27) * radius * Math.sin(quarter) ** 6) / Math.cos(quarter) ** 2 > tolerance ? least(count + 1) : count;
+                                };
+                                const count = least(Math.max(1, Math.ceil(span / (4 * ((27 * tolerance) / (2 * radius)) ** (1 / 6)))));
+                                const step = (endAngle - startAngle) / count;
+                                const arm = (4 / 3) * Math.tan(step / 4);
+                                const at = (angle: number) => Point.fromTuple(arcTools.arcPoint(center.x, center.y, a, b, rotation, angle));
+                                const along = (angle: number) => Point.scale(Point.fromTuple(arcTools.arcPoint(0, 0, a, b, rotation, angle + Math.PI / 2)), arm);
+                                return Array.makeBy(count, (index) => {
+                                    const [start, end] = [startAngle + index * step, startAngle + (index + 1) * step];
+                                    return Command.Cubic({ control1: Point.add(at(start), along(start)), control2: Point.subtract(at(end), along(end)), to: index === count - 1 ? to : at(end) });
+                                });
+                            }),
                         ),
                         cursor: to,
                         closed: false,
@@ -200,7 +224,7 @@ const fromPathArray = (pathArray: PathArray): Path =>
                     L: ([, x, y]) => Command.Line({ to: Point.of(x, y) }),
                     Q: ([, cx, cy, x, y]) => Command.Quad({ control: Point.of(cx, cy), to: Point.of(x, y) }),
                     C: ([, c1x, c1y, c2x, c2y, x, y]) => Command.Cubic({ control1: Point.of(c1x, c1y), control2: Point.of(c2x, c2y), to: Point.of(x, y) }),
-                    A: ([, rx, ry, rotation, largeArc, sweep, x, y]) => Command.Arc({ rx, ry, rotation, largeArc: largeArc !== 0, sweep: sweep !== 0, to: Point.of(x, y) }),
+                    A: ([, rx, ry, rotation, largeArc, sweep, x, y]) => Command.Arc({ rx, ry, rotation: rotation * DEGREE, largeArc: largeArc !== 0, sweep: sweep !== 0, to: Point.of(x, y) }),
                     Z: () => Command.Close(),
                 }),
             ),
