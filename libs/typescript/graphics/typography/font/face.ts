@@ -94,7 +94,7 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
             onSome: (decode) => Effect.tryPromise({ try: () => decode(data), catch: TypographyError.unreadable(subject) }),
         });
         const members = yield* Effect.forEach(yield* Tables.members(sfnt, subject), (handle, index) =>
-            Effect.map(Tables.instances(handle), (instances) => {
+            Effect.gen(function* () {
                 const names = Names.of(handle);
                 const axisInfos = Array.sortWith(Record.values(handle.getAxisInfos()), Struct.get('axisIndex'), Order.Number);
                 const postscriptName = names.find('postscriptName');
@@ -104,7 +104,7 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
                     names,
                     axisInfos,
                     base: { names: { postscriptName, fullName: names.find('fullName'), style: names.find('style') }, keys: Option.toArray(postscriptName), variations: Record.fromIterableWith(axisInfos, ({ tag, default: fallback }) => [tag, fallback]) },
-                    namedInstances: instances.map((record) => ({ ...names.namedInstance(record), variations: Record.fromEntries(Array.zip(axisInfos.map(Struct.get('tag')), record.coordinates)) })),
+                    namedInstances: yield* Effect.forEach(yield* Tables.instances(handle), (record) => Effect.map(names.namedInstance(record), (named) => ({ ...named, variations: Record.fromEntries(Array.zip(axisInfos.map(Struct.get('tag')), record.coordinates)) }))),
                 };
             }),
         );

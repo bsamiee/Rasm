@@ -1,4 +1,4 @@
-import { Array, BigDecimal, Data, Effect, Option, Order, pipe, Record, Schema, SchemaGetter, String } from 'effect';
+import { Array, BigDecimal, Data, Effect, Option, Order, Predicate, pipe, Record, Schema, SchemaGetter, String } from 'effect';
 import { Digest } from 'effect/crypto';
 import type { Face } from 'harfbuzzjs';
 import type { Tables } from '#/font/tables';
@@ -83,16 +83,19 @@ class Names extends Data.Class<{ readonly strings: ReadonlyMap<number, ReadonlyM
         );
     }
     namedInstance({ subfamilyNameId, postscriptNameId }: typeof Tables.NamedInstance.Type) {
-        const style = this.findById(subfamilyNameId);
-        const postscriptName = Option.firstSomeOf([Option.flatMap(postscriptNameId, (id) => this.findById(id)), Option.map(Option.all([this.prefix(), Option.map(style, (given) => given.replaceAll(NON_ALPHANUMERIC, ''))]), Array.join('-'))]);
-        return {
-            names: { postscriptName, fullName: Option.map(Option.all([this.find('family'), style]), Array.join(' ')), style },
-            keys: Array.getSomes([postscriptName, Option.map(Option.all([this.find('postscriptName'), Option.map(style, (given) => given.replaceAll(' ', '-'))]), Array.join('_'))]),
-        };
+        return Effect.gen({ self: this }, function* () {
+            const style = this.findById(subfamilyNameId);
+            const stated = Option.flatMap(postscriptNameId, (id) => this.findById(id));
+            const postscriptName = yield* Option.match(stated, { onSome: () => Effect.succeed(stated), onNone: () => Option.match(style, { onNone: () => Effect.succeedNone, onSome: (given) => this.generated(given) }) });
+            return {
+                names: { postscriptName, fullName: Option.map(Option.all([this.find('family'), style]), Array.join(' ')), style },
+                keys: Array.getSomes([postscriptName, Option.map(Option.all([this.find('postscriptName'), Option.map(style, (given) => given.replaceAll(' ', '-'))]), Array.join('_'))]),
+            };
+        });
     }
-    generated(variations: Record.ReadonlyRecord<string, number>) {
+    generated(style: string | Record.ReadonlyRecord<string, number>) {
         return Digest.Digest.use((digest) =>
-            Option.flatMap(this.prefix(), (prefix) => Option.map(Schema.encodeOption(Names.Generated)({ prefix, variations }), (name) => ({ prefix, name }))).pipe(
+            Option.flatMap(this.prefix(), (prefix) => Option.map(Predicate.isString(style) ? Option.some(`${prefix}-${style.replaceAll(NON_ALPHANUMERIC, '')}`) : Schema.encodeOption(Names.Generated)({ prefix, variations: style }), (name) => ({ prefix, name }))).pipe(
                 Option.map(({ prefix, name }) =>
                     name.length > POSTSCRIPT_LIMIT
                         ? digest.digestHex(Digest.sha1, UTF8_ENCODER.encode(name)).pipe(
