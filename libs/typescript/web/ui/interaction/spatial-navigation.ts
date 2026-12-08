@@ -1,4 +1,4 @@
-import { Array, Effect, Match, Option, Order, Predicate, Result, Schema, Struct } from 'effect';
+import { Array, Effect, Match, Option, Order, Result, Schema, Struct } from 'effect';
 import { Command, Component, Renderer, UiSchema } from 'effect/ui';
 import { Html, HtmlKeyboard } from 'effect/ui/html';
 
@@ -22,6 +22,7 @@ const modes = {
     cell: { holder: 'item', moves: true, crossings: ['enter'] },
     widget: { holder: 'widget', moves: true, crossings: [] },
     entered: { holder: 'widget', moves: false, crossings: ['exit'] },
+    within: { holder: 'widget', moves: false, crossings: [] },
 } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -65,10 +66,15 @@ const crossings = {
 
 const marked = (node: Element, mark: string) => Array.filter(Array.fromIterable(node.querySelectorAll<HTMLElement>(`[${mark}]`)), (element) => element.checkVisibility() && !element.matches(':disabled'));
 
-const landing = (item: HTMLElement) => {
-    const widgets = marked(item, marks.widget);
-    return Predicate.isTupleOf(widgets, 1) ? widgets[0] : item;
-};
+const direct = (widgets: readonly HTMLElement[]) =>
+    Option.filter(
+        Array.head(widgets),
+        (widget) =>
+            widgets.length === 1 &&
+            !widget.matches(
+                ':read-write, textarea, select, input:not([type=button], [type=checkbox], [type=color], [type=file], [type=image], [type=reset], [type=submit]), [role=combobox], [role=grid], [role=listbox], [role=menu], [role=menubar], [role=radiogroup], [role=separator], [role=slider], [role=spinbutton], [role=tablist], [role=textbox], [role=toolbar], [role=tree], [role=treegrid]',
+            ),
+    );
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -128,7 +134,7 @@ const Step = Command.make('SpatialNavigationStep', { args: Pressed }, ({ move: k
                 ),
             ),
         );
-        yield* Effect.transposeOption(target.pipe(Option.map((element) => reach(landing(element)))));
+        yield* Effect.transposeOption(target.pipe(Option.map((element) => reach(direct(marked(element, marks.widget)).pipe(Option.getOrElse(() => element))))));
         return Component.noop;
     }),
 );
@@ -155,12 +161,19 @@ const Settle = Command.make('SpatialNavigationSettle', { args: Focused }, ({ ind
             onSome: (item) => {
                 const widgets = marked(item, marks.widget);
                 const settled = (focus: typeof Focus.Type) => Effect.succeed(Message.Settled({ index, focus }));
-                return Match.value({ item: item.matches(':focus'), widget: Array.some(widgets, (element) => element.matches(':focus')), count: widgets.length }).pipe(
-                    Match.when({ item: true, count: 1 }, () => reach(landing(item)).pipe(Effect.as(Component.noop))),
+                return Match.value({
+                    item: item.matches(':focus'),
+                    widget: Array.some(widgets, (element) => element.matches(':focus')),
+                    within: Array.some(widgets, (element) => element.matches(':has(:focus)')),
+                    count: widgets.length,
+                    lone: Option.getOrUndefined(direct(widgets)),
+                }).pipe(
+                    Match.when({ item: true, lone: Match.defined }, ({ lone }) => reach(lone).pipe(Effect.as(Component.noop))),
                     Match.when({ item: true, count: 0 }, () => settled('item')),
                     Match.when({ item: true }, () => settled('cell')),
-                    Match.when({ widget: true, count: 1 }, () => settled('widget')),
+                    Match.when({ widget: true, lone: Match.defined }, () => settled('widget')),
                     Match.when({ widget: true }, () => settled('entered')),
+                    Match.when({ within: true }, () => settled('within')),
                     Match.orElse(() => Effect.succeed(Component.noop)),
                 );
             },
@@ -195,12 +208,12 @@ const SpatialNavigation = Object.assign(
                             'keydown',
                             HtmlKeyboard.shortcuts([
                                 ...(moving ? Array.map(Struct.keys(moves), (key) => ({ key: moves[key].key, ctrl: moves[key].ctrl, repeat: true, message: Message.Pressed({ move: key, at: index }) })) : []),
-                                ...Array.flatMap(crossed, (crossing: keyof typeof crossings) => Array.map(crossings[crossing].keys, (key) => ({ key, message: Message.Crossed({ crossing, at: index }) }))),
+                                ...Array.flatMap(crossed, (crossing: keyof typeof crossings) => Array.map(crossings[crossing].keys, (key) => ({ key, whileTyping: true, message: Message.Crossed({ crossing, at: index }) }))),
                             ]),
                             { preventDefault: true },
                         );
                 }),
-                widget: p.part((b, index: number) => b.attrs({ [marks.widget]: '', tabindex: holds(index, 'widget') }).on('focus', Message.Focused({ index }))),
+                widget: p.part((b, index: number) => b.attrs({ [marks.widget]: '', tabindex: holds(index, 'widget') }).on('focusin', Message.Focused({ index }))),
             };
         },
     }),
