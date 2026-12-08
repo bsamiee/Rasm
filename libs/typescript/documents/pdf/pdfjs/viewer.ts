@@ -50,6 +50,8 @@ const worker = Atom.make(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const pageLabel = (labels: readonly string[] | null, index: number) => Array.get(labels ?? [], index).pipe(Option.filter(String.isNonEmpty));
+
 const open = Effect.fn('Pdf.open')(function* (source: DocumentInitParameters, subject: string) {
     const shared = yield* Atom.getResult(worker);
     const task = yield* Effect.acquireRelease(
@@ -82,8 +84,7 @@ const pages = Effect.fn('Pdf.pages')(function* (file: File, { concurrency }: { r
     );
     return Array.map(proxies, (page, index) => ({
         ...Struct.pick(page.getViewport({ scale: 1 }), ['width', 'height']),
-        ...Array.get(labels ?? [], index).pipe(
-            Option.filter(String.isNonEmpty),
+        ...pageLabel(labels, index).pipe(
             Option.map((label) => ({ label })),
             Option.getOrUndefined,
         ),
@@ -107,12 +108,7 @@ const mount = Effect.fn('Pdf.mount')(function* (
     const updates = yield* Effect.acquireRelease(Queue.make<typeof Event.Type, Cause.Done>(), Queue.shutdown);
     const document = yield* open({ url, disableStream, disableAutoFetch }, url);
     const labels = yield* Effect.tryPromise({ try: () => document.getPageLabels(), catch: PdfError.of({ _tag: 'Malformed' }, 'PDF page labels') }).pipe(Effect.orElseSucceed(() => null));
-    const pageLabels = Array.makeBy(document.numPages, (index) =>
-        Array.get(labels ?? [], index).pipe(
-            Option.filter(String.isNonEmpty),
-            Option.getOrElse(() => `${index + 1}`),
-        ),
-    );
+    const pageLabels = Array.makeBy(document.numPages, (index) => pageLabel(labels, index).pipe(Option.getOrElse(() => `${index + 1}`)));
     const panRef = yield* Ref.make(pan);
     const eventBus = new EventBus();
     const linkService = new PDFLinkService({ eventBus });
