@@ -2,9 +2,10 @@ import { EventSource } from '@rasm/http/event-source';
 import { Array, ByteSize, Effect, Option, Predicate, type Record, Result, type Schedule, Schema, SchemaTransformation, Stream } from 'effect';
 import { Sse } from 'effect/encoding';
 import { Headers, HttpBody, HttpClient, type HttpClientError, HttpClientRequest, type HttpClientResponse, HttpIncomingMessage, HttpRouter, HttpServerError, type HttpServerRequest, HttpServerResponse } from 'effect/http';
+import { MIMEType } from 'whatwg-mimetype';
 import { ProtocolBinding } from '#/binding';
 import { CloudEventError } from '#/errors';
-import { CloudEvent } from '#/event';
+import type { CloudEvent } from '#/event';
 import { EventFormat } from '#/format';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -61,8 +62,8 @@ const readBody = <E>(message: HttpIncomingMessage.HttpIncomingMessage<E>, maxBod
 const structured = <A, E>(message: HttpIncomingMessage.HttpIncomingMessage<E>, formats: readonly EventFormat<A>[], maxBodySize: ByteSize.ByteSize | undefined): Effect.Effect<A, E | CloudEventError> => {
     const received = Headers.get(message.headers, 'content-type');
     return received.pipe(
-        Option.flatMap(CloudEvent.parseMediaType),
-        Option.flatMap(({ essence }) => Array.findFirst(formats, (format) => format.mediaType === essence)),
+        Option.flatMapNullishOr((type) => MIMEType.parse(type)?.essence),
+        Option.flatMap((essence) => Array.findFirst(formats, (format) => format.mediaType === essence)),
         Option.match({
             onNone: () => Effect.fail(CloudEventError.of({ _tag: 'UnsupportedMediaType', received, expected: formats.map((format) => format.mediaType) }, 'content-type')()),
             onSome: (format) => Effect.flatMap(readBody(message, maxBodySize), (bytes) => Effect.fromResult(format.decode(bytes))),

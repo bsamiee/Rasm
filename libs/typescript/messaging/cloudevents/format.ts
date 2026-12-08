@@ -7,7 +7,6 @@ import { CloudEvent } from '#/event';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const PROTOBUF_MEDIA_TYPE = /^application\/protobuf$|\+protobuf$/u;
 const { LABEL_OPTIONAL, LABEL_REPEATED } = ProtobufDescriptor.FieldDescriptorProto_Label;
 const { TYPE_BOOL, TYPE_BYTES, TYPE_INT32, TYPE_INT64, TYPE_MESSAGE, TYPE_STRING } = ProtobufDescriptor.FieldDescriptorProto_Type;
 const numbered = (...fields: readonly Omit<ProtobufDescriptorProto.FieldDescriptorProto, 'number'>[]): readonly ProtobufDescriptorProto.FieldDescriptorProto[] => fields.map((field, index) => ({ label: LABEL_OPTIONAL, ...field, number: index + 1 }));
@@ -62,9 +61,9 @@ const JsonEvent = Schema.Record(Schema.String, Schema.Unknown).pipe(
                 Result.all([
                     CloudEvent.encodeAttributes(event.attributes),
                     Result.transposeMapOption(event.data, (value) =>
-                        Match.value({ data: value, json: CloudEvent.isJsonMediaType(event.datacontenttype) }).pipe(
+                        Match.value({ data: value, mediaType: event.mediaType }).pipe(
                             Match.when({ data: Predicate.isUint8Array }, ({ data }) => Result.succeed({ data_base64: Base64.encode(data) })),
-                            Match.when({ json: true }, ({ data }) => Result.succeed({ data })),
+                            Match.when({ mediaType: CloudEvent.MediaType.isAnyOf(['Json', 'Unspecified']) }, ({ data }) => Result.succeed({ data })),
                             Match.orElse(({ data }) => Result.map(Schema.decodeUnknownResult(Schema.String)(data), (text) => ({ data: text }))),
                         ),
                     ),
@@ -91,15 +90,15 @@ const ProtoEvent = Schema.Struct({
 const parseJson = (input: string | Uint8Array): Result.Result<unknown, unknown> =>
     Match.value(input).pipe(
         Match.when(Predicate.isString, Schema.decodeResult(JsonText)),
-        Match.orElse((bytes) => CloudEvent.decodeData(bytes, 'application/json')),
+        Match.orElse((bytes) => CloudEvent.decodeData(bytes, CloudEvent.MediaType.cases.Json.make({}))),
     );
 
 const toProtoEvent = (event: CloudEvent): Result.Result<object, Schema.SchemaError> =>
     Result.transposeMapOption(event.data, (value) =>
-        Match.value({ data: value, json: CloudEvent.isJsonMediaType(event.datacontenttype), protobuf: Option.exists(CloudEvent.parseMediaType(event.datacontenttype ?? 'application/protobuf'), ({ essence }) => PROTOBUF_MEDIA_TYPE.test(essence)) }).pipe(
+        Match.value({ data: value, mediaType: event.mediaType }).pipe(
             Match.when({ data: Predicate.isUint8Array }, ({ data }) => Result.succeed(ProtoData.cases.binary_data.make({ value: data }))),
-            Match.when({ data: Schema.is(ProtoAny), protobuf: true }, ({ data }) => Result.succeed(ProtoData.cases.proto_data.make({ value: data }))),
-            Match.when({ json: true }, ({ data }) => Result.map(Schema.encodeUnknownResult(JsonText)(data), (text) => ProtoData.cases.text_data.make({ value: text }))),
+            Match.when({ data: Schema.is(ProtoAny), mediaType: CloudEvent.MediaType.isAnyOf(['Protobuf', 'Unspecified']) }, ({ data }) => Result.succeed(ProtoData.cases.proto_data.make({ value: data }))),
+            Match.when({ mediaType: CloudEvent.MediaType.isAnyOf(['Json', 'Unspecified']) }, ({ data }) => Result.map(Schema.encodeUnknownResult(JsonText)(data), (text) => ProtoData.cases.text_data.make({ value: text }))),
             Match.orElse(({ data }) => Result.map(Schema.decodeUnknownResult(Schema.String)(data), (text) => ProtoData.cases.text_data.make({ value: text }))),
         ),
     ).pipe(
@@ -130,7 +129,7 @@ const fromProtoEvent = (message: unknown): Result.Result<CloudEvent, unknown> =>
     Result.gen(function* () {
         const { attributes, data, spec_version, ...context } = yield* Schema.decodeUnknownResult(ProtoEvent)(message);
         const values = Record.map(attributes, ({ attr }) => attr.value);
-        const json = CloudEvent.isJsonMediaType(Record.get(values, 'datacontenttype').pipe(Option.filter(Predicate.isString), Option.getOrUndefined));
+        const json = CloudEvent.MediaType.isAnyOf(['Json', 'Unspecified'])(CloudEvent.MediaType.of(Record.get(values, 'datacontenttype').pipe(Option.filter(Predicate.isString), Option.getOrUndefined)));
         const payload = yield* Result.transposeMapOption(
             Option.fromUndefinedOr(data),
             ProtoData.match({

@@ -1,4 +1,5 @@
 import { Array, Data, Function, Match, Option, Predicate, Record, Result, Schema, String, Struct } from 'effect';
+import { MIMEType } from 'whatwg-mimetype';
 import { CloudEventError } from '#/errors';
 import { CloudEvent } from '#/event';
 
@@ -7,8 +8,7 @@ import { CloudEvent } from '#/event';
 const HEADER_VALUE = /^[ \t]*(?:"(?<quoted>(?:[\t !#-[\]-~\u{80}-\u{10FFFF}]|\\[\t -~\u{80}-\u{10FFFF}])*)"|(?!")(?<plain>.*?))[ \t]*$/su;
 const QUOTED_PAIR = /\\(?<char>.)/gsu;
 const PERCENT_UNSAFE = /[^!#$&-~]+/gu;
-const STRUCTURED = /^application\/cloudevents\+./u;
-const BATCHED = /^application\/cloudevents-batch\+./u;
+const STRUCTURED = /^application\/cloudevents(?<batched>-batch)?\+./u;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -54,10 +54,14 @@ class ProtocolBinding extends Data.Class<{
     }
 
     mode(headers: Record.ReadonlyRecord<string, unknown>) {
-        const essence = this.#header(headers, 'content-type').pipe(Option.flatMap(CloudEvent.parseMediaType), Option.map(Struct.get('essence')));
-        return Match.value({ batched: Option.exists(essence, (type) => BATCHED.test(type)), structured: Option.exists(essence, (type) => STRUCTURED.test(type)), binary: Record.has(this.#attributes(headers), 'specversion') }).pipe(
-            Match.when({ batched: true }, () => ProtocolBinding.Mode.cases.Batched.make({})),
-            Match.when({ structured: true }, () => ProtocolBinding.Mode.cases.Structured.make({})),
+        const structured = this.#header(headers, 'content-type').pipe(
+            Option.flatMapNullishOr((type) => MIMEType.parse(type)?.essence),
+            Option.flatMapNullishOr((essence) => STRUCTURED.exec(essence)?.groups),
+            Option.getOrUndefined,
+        );
+        return Match.value({ structured, binary: Record.has(this.#attributes(headers), 'specversion') }).pipe(
+            Match.when({ structured: { batched: Match.defined } }, () => ProtocolBinding.Mode.cases.Batched.make({})),
+            Match.when({ structured: Match.defined }, () => ProtocolBinding.Mode.cases.Structured.make({})),
             Match.when({ binary: true }, () => ProtocolBinding.Mode.cases.Binary.make({})),
             Match.orElse(() => ProtocolBinding.Mode.cases.Unknown.make({})),
         );
@@ -112,7 +116,7 @@ class ProtocolBinding extends Data.Class<{
                 );
                 return Option.fromUndefinedOr(body).pipe(
                     Option.filter((bytes) => bytes.byteLength > 0),
-                    Result.transposeMapOption((bytes) => CloudEvent.decodeData(bytes, datacontenttype)),
+                    Result.transposeMapOption((bytes) => CloudEvent.decodeData(bytes, CloudEvent.MediaType.of(datacontenttype))),
                     Result.flatMap((data) => Result.mapError(CloudEvent.fromAttributes({ ...attributes, datacontenttype }, data), CloudEventError.of({ _tag: 'Malformed' }, CloudEvent.identifier))),
                 );
             }),

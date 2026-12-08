@@ -90,7 +90,8 @@ const AvroFormat = Object.assign(
                             Match.when(Predicate.isUint8Array, (bytes) =>
                                 Record.get(attribute, 'datacontenttype').pipe(
                                     Option.filter(Predicate.isString),
-                                    Option.filter(CloudEvent.isJsonMediaType),
+                                    Option.map(CloudEvent.MediaType.of),
+                                    Option.filter(CloudEvent.MediaType.guards.Json),
                                     Option.flatMap((json) => Result.getSuccess(CloudEvent.decodeData(bytes, json))),
                                     Option.orElseSome(() => bytes),
                                 ),
