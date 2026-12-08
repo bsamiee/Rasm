@@ -1,7 +1,8 @@
+import { Path } from '@rasm/vector/path';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Array, Effect, Function, Number, Option, Order, Record, Result, Schema, SchemaGetter, SchemaIssue, Struct } from 'effect';
-import { Buffer, BufferFlag, ClusterLevel, Direction, Feature, GlyphClass, GlyphFlag, type GlyphPosition, shape } from 'harfbuzzjs';
+import { Buffer, BufferFlag, ClusterLevel, Direction, Feature, type Font, GlyphClass, GlyphFlag, type GlyphPosition, shape } from 'harfbuzzjs';
 import type { Face } from '#/font/face';
 import { CharacterStyle } from '#/style/character';
 import { BidiInfo } from '#/text/bidi';
@@ -19,6 +20,12 @@ const UNKERNED = Record.collect(CharacterStyle.make({ kerning: 'none' }).resolve
 const GLYPH_FLAG_NAMES = Struct.keys(Struct.omit(GlyphFlag, ['DEFINED']));
 const GLYPH_CLASS_BY_VALUE = new Map(Record.toEntries(GlyphClass).map(([name, value]) => [value, name] as const));
 const GLYPH_FLAGS_BY_MASK = Array.makeBy(GlyphFlag.DEFINED + 1, (mask) => GLYPH_FLAG_NAMES.filter((flag) => (mask & GlyphFlag[flag]) !== 0));
+const PRECISE = Function.memoize((font: Font) => {
+    const units = font.face.upem * 2 ** Math.ceil(-Math.log2(Path.Tolerance.binary32(font.face.upem)));
+    const scaled = font.subFont();
+    scaled.setScale(units, units);
+    return { font: scaled, em: (value: number) => value / units };
+});
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -77,15 +84,15 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
                 };
             },
         });
-    static readonly of = (face: Pick<Face, 'font' | 'em'>, run: Run, style = UNSTYLED) => {
-        const { text, span, kerns, direction, vertical, scripts, characters, infos, positions } = position(face, run, style);
-        const scaled = (units: number) => face.em(units) * style.size;
+    static readonly of = (face: Pick<Face, 'font'>, run: Run, style = UNSTYLED) => {
+        const { text, span, kerns, direction, vertical, scripts, characters, infos, positions, precise } = position(face, run, style);
+        const scaled = (units: number) => precise.em(units) * style.size;
         const unmapped = new Set(infos.filter(({ codepoint }) => codepoint === 0).map(Struct.get('cluster')));
         const shaped = Array.zipWith(infos, positions, (info, placed) => ({
             glyph: info.codepoint,
             cluster: info.cluster,
             ...Record.map(placed, scaled),
-            extents: Option.map(Option.fromUndefinedOr(face.font.glyphExtents(info.codepoint)), Record.map(scaled)),
+            extents: Option.map(Option.fromUndefinedOr(precise.font.glyphExtents(info.codepoint)), Record.map(scaled)),
             scale: 1,
             class: GLYPH_CLASS_BY_VALUE.get(face.font.face.getGlyphClass(info.codepoint)) ?? 'UNCLASSIFIED',
             flags: Array.getUnsafe(GLYPH_FLAGS_BY_MASK, info.flags & GlyphFlag.DEFINED),
@@ -139,7 +146,7 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
             missing: Array.dedupe(characters.filter(({ cluster }) => unmapped.has(cluster)).map(({ codepoint }) => String.fromCodePoint(codepoint))),
         });
     };
-    static readonly measureKerning = (face: Pick<Face, 'font' | 'em'>, run: Run, style = UNSTYLED) => {
+    static readonly measureKerning = (face: Pick<Face, 'font'>, run: Run, style = UNSTYLED) => {
         const kerned = position(face, run, style);
         const unkerned = position(face, { ...run, features: [...run.features, ...UNKERNED] }, style);
         const owners = Map.groupBy(kerned.infos.keys(), (at) => Array.getUnsafe(kerned.infos, at).cluster);
@@ -157,7 +164,7 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
             edges(preceding).pipe(
                 Option.zipWith(edges(following), (own, next) => {
                     const [left, right] = own.first < next.first ? [own.last, next.first] : [next.last, own.first];
-                    return face.em(positionShift(kerned.positions, left, right) - positionShift(unkerned.positions, left, right)) * style.size;
+                    return kerned.precise.em(positionShift(kerned.positions, left, right) - positionShift(unkerned.positions, left, right)) * style.size;
                 }),
                 Option.getOrElse(() => 0),
             );
@@ -227,12 +234,13 @@ const position = ({ font }: Pick<Face, 'font'>, run: Run, style: CharacterStyle)
     Option.match(vertical ? Option.some('TTB' as const) : direction, { onNone: Function.constVoid, onSome: (key) => BUFFER.setDirection(Direction[key]) });
     BUFFER.guessSegmentProperties();
     const characters = BUFFER.getGlyphInfos();
-    shape(font, BUFFER, [
+    const precise = PRECISE(font);
+    shape(precise.font, BUFFER, [
         ...Record.collect(style.resolveFeatures(false), (tag, value) => new Feature(tag, value)),
         ...scripts.filter(({ spacing }) => spacing !== 'cursive').flatMap(({ span: { start, end } }) => Record.collect(style.resolveFeatures(true), (tag, value) => new Feature(tag, value, start, end))),
         ...features,
     ]);
-    return { ...formatted, span, direction, scripts, characters, infos: BUFFER.getGlyphInfos(), positions: BUFFER.getGlyphPositions() };
+    return { ...formatted, span, direction, scripts, characters, precise, infos: BUFFER.getGlyphInfos(), positions: BUFFER.getGlyphPositions() };
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
