@@ -1,5 +1,5 @@
 import type { Keymap, KeymapEvent, ReactiveMatcher } from '@opentui/keymap';
-import { registerEmacsBindings, registerEscapeClearsPendingSequence, registerMetadataFields, registerModBindings } from '@opentui/keymap/addons';
+import { registerEmacsBindings, registerEnabledFields, registerEscapeClearsPendingSequence, registerMetadataFields, registerModBindings } from '@opentui/keymap/addons';
 import { Array, Context, Effect, Equal, Function, Layer, Option, Predicate, Schema } from 'effect';
 import { Atom, AtomRegistry } from 'effect/reactivity';
 import { Subscription, UiAtom } from 'effect/ui';
@@ -12,7 +12,9 @@ type Step = { readonly [K in Action]: (typeof ACTIONS)[K]['step'] extends 0 ? ne
 
 type On = Action | { readonly chord: string };
 
-type Row = { readonly on: On; readonly message: unknown; readonly desc?: string | undefined; readonly id?: undefined; readonly category?: undefined } | { readonly on?: On | undefined; readonly message: unknown; readonly desc: string; readonly id: string; readonly category?: string | undefined };
+type Row =
+    | { readonly on: On; readonly message: unknown; readonly desc?: string | undefined; readonly id?: undefined; readonly category?: undefined; readonly enabled?: undefined }
+    | { readonly on?: On | undefined; readonly message: unknown; readonly desc: string; readonly id: string; readonly category?: string | undefined; readonly enabled?: boolean | undefined };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -41,7 +43,7 @@ const Hints = Schema.Struct({
     pending: Schema.Array(Schema.String),
 });
 
-class Command extends Schema.Opaque<Command>()(Schema.Struct({ id: Schema.String, title: Schema.String, category: Schema.optionalKey(Schema.String), keys: Schema.optionalKey(Schema.String) })) {}
+class Command extends Schema.Opaque<Command>()(Schema.Struct({ id: Schema.String, title: Schema.String, category: Schema.optionalKey(Schema.String), keys: Schema.optionalKey(Schema.String), enabled: Schema.Boolean })) {}
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -51,7 +53,12 @@ class KeyMap extends Context.Service<
         readonly register: (layer: {
             readonly scope: Option.Option<number>;
             readonly priority: (typeof PRIORITY)[number];
-            readonly rows: readonly { readonly keys: readonly string[]; readonly desc?: string | undefined; readonly command: Option.Option<{ readonly id: Command['id']; readonly title: Command['title']; readonly category?: Command['category'] | undefined }>; readonly run: () => boolean }[];
+            readonly rows: readonly {
+                readonly keys: readonly string[];
+                readonly desc?: string | undefined;
+                readonly command: Option.Option<{ readonly id: Command['id']; readonly title: Command['title']; readonly category?: Command['category'] | undefined; readonly enabled?: Command['enabled'] | undefined }>;
+                readonly run: () => boolean;
+            }[];
         }) => () => void;
         readonly keys: (action: Action) => Array.NonEmptyReadonlyArray<string>;
         readonly display: (key: string) => string;
@@ -110,6 +117,7 @@ class KeyMap extends Context.Service<
                         registerModBindings(keymap),
                         registerEscapeClearsPendingSequence(keymap),
                         registerMetadataFields(keymap),
+                        registerEnabledFields(keymap),
                         keymap.registerLayerFields({ scope: (value, context) => context.activeWhen({ get: () => holds(value), subscribe: (onChange) => registry.subscribe(stack, onChange) }) }),
                         keymap.registerBindingFields({ typing: (value, context) => Option.liftPredicate(value, (held) => held !== true).pipe(Option.match({ onNone: Function.constVoid, onSome: () => context.activeWhen({ get: () => !typing.get(), subscribe: typing.subscribe }) })) }),
                         keymap.intercept('key:after', ({ handled, focused, consume }) => {
@@ -130,7 +138,7 @@ class KeyMap extends Context.Service<
                             priority: PRIORITY.indexOf(priority) - PRIORITY.indexOf('default'),
                             commands: rows.flatMap(({ command, run }) =>
                                 command.pipe(
-                                    Option.map(({ id, title, category }) => ({ name: id, run, title, ...(category === undefined ? {} : { category }) })),
+                                    Option.map(({ id, title, category, enabled }) => ({ name: id, run, title, enabled, scope, ...(category === undefined ? {} : { category }) })),
                                     Option.toArray,
                                 ),
                             ),
@@ -152,17 +160,22 @@ class KeyMap extends Context.Service<
                         registry.set(stack, layers);
                     },
                     live: holds,
-                    commands: () =>
-                        keymap.getCommandEntries({ visibility: 'reachable' }).flatMap(({ command, bindings }) =>
-                            Option.toArray(
-                                Schema.decodeUnknownOption(Command)({
-                                    id: command.name,
-                                    title: command['title'],
-                                    category: command['category'],
-                                    ...Option.match(Array.head(bindings), { onNone: () => ({}), onSome: ({ sequence }) => ({ keys: sequence.map(({ display }) => display).join(' ') }) }),
-                                }),
+                    commands: () => {
+                        const runnable = new Set(keymap.getCommands({ visibility: 'reachable' }).map(({ name }) => name));
+                        return Array.dedupeWith(
+                            keymap.getCommandEntries({ visibility: 'registered', filter: { scope: holds } }).flatMap(({ command, bindings }) =>
+                                Option.toArray(
+                                    Schema.decodeUnknownOption(Command)({
+                                        ...command,
+                                        id: command.name,
+                                        enabled: runnable.has(command.name),
+                                        ...Option.match(Array.head(bindings), { onNone: () => ({}), onSome: ({ sequence }) => ({ keys: sequence.map(({ display }) => display).join(' ') }) }),
+                                    }),
+                                ),
                             ),
-                        ),
+                            (held, other) => held.id === other.id,
+                        );
+                    },
                     run: (id) => keymap.dispatchCommand(id).ok,
                 });
             }),
@@ -173,7 +186,7 @@ class KeyMap extends Context.Service<
     static readonly subscribe = <const Rows extends readonly Row[]>(rows: Rows, priority: (typeof PRIORITY)[number] = 'default'): Subscription.Subscription<Rows[number]['message'], KeyMap> =>
         Subscription.direct(
             '@rasm/tui/KeyMap',
-            [priority, ...rows.flatMap(({ on, desc, id, category }) => [Option.match(Option.fromUndefinedOr(on), { onNone: () => null, onSome: (held) => (Predicate.isString(held) ? held : held.chord) }), desc ?? null, id ?? null, category ?? null])],
+            [priority, ...rows.flatMap(({ on, desc, id, category, enabled }) => [Option.match(Option.fromUndefinedOr(on), { onNone: () => null, onSome: (held) => (Predicate.isString(held) ? held : held.chord) }), desc ?? null, id ?? null, category ?? null, enabled ?? null])],
             rows,
             (context, { drawn, emit, enter }) => {
                 const keymap = Context.get(context, KeyMap);
@@ -185,7 +198,7 @@ class KeyMap extends Context.Service<
                         desc: row.desc,
                         command: Option.map(
                             Option.liftPredicate(row, (held): held is Extract<Row, { readonly id: string }> => held.id !== undefined),
-                            ({ id, desc, category }) => ({ id, title: desc, category }),
+                            ({ id, desc, category, enabled }) => ({ id, title: desc, category, enabled }),
                         ),
                         run: () => {
                             const live = drawn();

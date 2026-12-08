@@ -20,9 +20,10 @@ class Open extends Command.Service<Open>()('@rasm/tui/CommandPalette/Open', { ar
 
 const open = Effect.fnUntraced(function* (palette: Palette) {
     const keymap = yield* KeyMap;
-    const items = keymap.commands().map(({ id, title, category, keys }) => ({
+    const items = keymap.commands().map(({ id, title, category, keys, enabled }) => ({
         id,
         label: pipe(category, Option.fromUndefinedOr, Option.match({ onNone: () => title, onSome: (group) => `${group}: ${title}` })),
+        disabled: !enabled,
         ...pipe(
             keys,
             Option.fromUndefinedOr,

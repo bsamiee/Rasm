@@ -102,7 +102,7 @@ class Choose extends Command.Service<Choose>()('@rasm/tui/Dialog/Choose', { args
         subscriptions: () => [KeyMap.subscribe([{ on: 'dismiss', message: Choose.#Message.Answered({ value: Option.none() }) }])],
         view: (h) =>
             h.box.style({ flexDirection: 'row' }).children(
-                h.box.style({ flexGrow: 1, flexShrink: 1, flexBasis: Theme.measure }).children(
+                h.box.style({ flexShrink: 1, flexBasis: Theme.measure }).children(
                     List(h, {
                         props: { ...h.props, items: AsyncResult.success(h.props.items), focused: true },
                         onEmit: List.Event.match({ Activated: ({ item }) => Choose.#Message.Answered({ value: Option.some(item) }), Highlighted: () => undefined, Marked: () => undefined }),

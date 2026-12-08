@@ -214,7 +214,7 @@ const component = OpenTui.component({
                       Option.toArray,
                   )
                 : [
-                      h.box.style({ flexDirection: 'row', flexGrow: 1, flexBasis: shown.length }).children(
+                      h.box.style({ flexDirection: 'row', flexBasis: shown.length }).children(
                           h.box
                               .onMount(Overlay.measure().pipe(Mount.map(({ height: rowsHeight }) => Message.Resized({ height: rowsHeight }))))
                               .style({ flexDirection: 'column', flexGrow: 1 })
@@ -235,11 +235,7 @@ const component = OpenTui.component({
         ];
         return Option.fromUndefinedOr(ground).pipe(
             Option.match({
-                onNone: () =>
-                    h.box
-                        .style({ ...theme.frame({ focused }), flexDirection: 'column', flexGrow: 1, bottomTitle: Option.getOrUndefined(position) })
-                        .title(h.props.title)
-                        .children(...content),
+                onNone: () => h.box.style({ ...theme.frame({ focused, title: h.props.title, bottomTitle: Option.getOrUndefined(position) }), flexDirection: 'column', flexGrow: 1 }).children(...content),
                 onSome: (layer) => {
                     const caption = h.text.style({ fg: theme.frame({ ground: layer, focused }).titleColor, flexShrink: 0 });
                     return h.box.style({ flexDirection: 'column', flexGrow: 1 }).children(
