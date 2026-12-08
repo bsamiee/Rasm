@@ -21,7 +21,10 @@
         "./errors": "./errors.ts",
         "./text/style": "./text/style.ts",
         "./text/span": "./text/span.ts",
+        "./text/scale": "./text/scale.ts",
         "./font/face": "./font/face.ts",
+        "./font/metrics": "./font/metrics.ts",
+        "./font/fallback": "./font/fallback.ts",
         "./font/character-sets": "./font/character-sets.ts",
         "./shaping/shaped-text": "./shaping/shaped-text.ts",
         "./composition/line": "./composition/line.ts",
@@ -40,7 +43,10 @@
             "./errors": "./dist/errors.js",
             "./text/style": "./dist/text/style.js",
             "./text/span": "./dist/text/span.js",
+            "./text/scale": "./dist/text/scale.js",
             "./font/face": "./dist/font/face.js",
+            "./font/metrics": "./dist/font/metrics.js",
+            "./font/fallback": "./dist/font/fallback.js",
             "./font/character-sets": "./dist/font/character-sets.js",
             "./shaping/shaped-text": "./dist/shaping/shaped-text.js",
             "./composition/line": "./dist/composition/line.js",
@@ -59,7 +65,8 @@
         "flo-bezier3": "catalog:",
         "fontkit": "catalog:",
         "harfbuzzjs": "catalog:",
-        "icu": "catalog:"
+        "icu": "catalog:",
+        "utopia-core": "catalog:"
     },
     "devDependencies": {
         "@quran.ws/text": "catalog:",

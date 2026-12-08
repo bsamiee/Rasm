@@ -42,6 +42,9 @@ class Metrics extends Schema.Class<Metrics, { readonly brand: unique symbol }>('
         });
     };
 
+    get edges() {
+        return { over: Option.getOrElse(Option.firstSomeOf([Option.as(this.capHeight, 'cap' as const), Option.as(this.xHeight, 'ex' as const)]), () => 'text' as const), under: 'alphabetic' as const };
+    }
     underlined({ extents }: Pick<ShapedText, 'extents'>) {
         return Option.map(this.underline, (stroke) => Option.match(extents, { onNone: () => stroke, onSome: ({ minY }) => ({ ...stroke, position: Math.min(stroke.position, minY - stroke.thickness - stroke.thickness / 2) }) }));
     }

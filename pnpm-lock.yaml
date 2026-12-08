@@ -639,6 +639,9 @@ catalogs:
     unplugin-macros:
       specifier: 0.23.4
       version: 0.23.4
+    utopia-core:
+      specifier: 1.6.0
+      version: 1.6.0
     uxp-after-effects:
       specifier: github:AdobeDocs/uxp-after-effects#7d1cd01b4c69a9e02b77d48b3f919a6145a90841
       version: https://codeload.github.com/AdobeDocs/uxp-after-effects/tar.gz/7d1cd01b4c69a9e02b77d48b3f919a6145a90841
@@ -1653,6 +1656,9 @@ importers:
       icu:
         specifier: 'catalog:'
         version: 2.4.0
+      utopia-core:
+        specifier: 'catalog:'
+        version: 1.6.0
     devDependencies:
       '@quran.ws/text':
         specifier: 'catalog:'
@@ -11606,6 +11612,9 @@ packages:
   util@0.12.5:
     resolution: {integrity: sha512-kZf/K6hEIrWHI6XqOFUiiMa+79wE/D8Q+NCNAWclkyg3b4d2k7s0QGepNjiABc+aR3N1PAyHL7p6UcLY6LmrnA==}
 
+  utopia-core@1.6.0:
+    resolution: {integrity: sha512-1t74XWRugoMxwbPufCBlBRBfp4ebwXh9dLRoEEywAroO3prOQUyGykX4G4o5kHyX5PbfB3Zly1AjP2epeq6ycA==}
+
   uuid@11.1.1:
     resolution: {integrity: sha512-vIYxrBCC/N/K+Js3qSN88go7kIfNPssr/hHCesKCQNAjmgvYS2oqr69kIufEG+O4+PfezOH4EbIeHCfFov8ZgQ==}
     hasBin: true
@@ -18943,6 +18952,8 @@ snapshots:
       is-generator-function: 1.1.2
       is-typed-array: 1.1.15
       which-typed-array: 1.1.24
+
+  utopia-core@1.6.0: {}
 
   uuid@11.1.1: {}
 

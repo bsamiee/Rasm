@@ -373,8 +373,6 @@ catalog:
 
     # --- [TYPOGRAPHY]
 
-    '@capsizecss/core': 4.1.3 # Leading trim and fallback metric overrides
-    '@capsizecss/unpack': 4.0.1 # Font metrics and weighted width from font bytes
     '@fontsource-variable/google-sans-flex': 5.3.5
     '@fontsource-variable/inter': 5.3.1 # Inter variable font files for renders identical on every host
     '@fontsource-variable/jetbrains-mono': 5.3.1

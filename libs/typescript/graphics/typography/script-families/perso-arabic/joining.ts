@@ -55,7 +55,7 @@ class Joining extends Schema.Class<Joining, { readonly brand: unique symbol }>('
                     .filter((letter) => Option.contains(ScriptFamily.of(letter), 'perso-arabic')),
             ).some((letter) => face.draws(letter) && !new Set(ShapedText.of(face, ShapedText.Run.make({ text: letter.repeat(3) })).glyphs.map(Struct.get('glyph'))).isSubsetOf(new Set(ShapedText.of(face, ShapedText.Run.make({ text: letter })).glyphs.map(Struct.get('glyph')))))
                 ? Effect.succeed({ fit: Option.none(), kern: (pair, { joins }) => joins.kern(pair) })
-                : TypographyError.unsupported(`Perso-Arabic joins of ${Option.getOrElse(Option.firstSomeOf([face.postscriptName, face.fullName, face.family]), () => 'unnamed face')}`),
+                : TypographyError.unsupported(`Perso-Arabic joins of ${face.name}`),
     };
 
     kern({ text, preceding, following, left, right, side, stated, scale }: Parameters<Effect.Success<ReturnType<ScriptKerning['calibrate']>>['kern']>[0]) {

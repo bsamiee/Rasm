@@ -157,6 +157,9 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
     get em() {
         return (units: number) => units / this.unitsPerEm;
     }
+    get name() {
+        return Option.getOrElse(Option.firstSomeOf([this.postscriptName, this.fullName, this.family]), () => 'unnamed face');
+    }
     instance(variations: Record.ReadonlyRecord<string, number>) {
         const font = new Font(this.font.face);
         font.setVariations(this.axes.map(({ tag, value }) => new Variation(tag, Option.getOrElse(Record.get(variations, tag), Function.constant(value)))));
