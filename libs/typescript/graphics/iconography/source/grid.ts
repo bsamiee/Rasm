@@ -7,13 +7,11 @@ import { Ink } from '#/source/ink';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const BINARY32_UNIT_ROUNDOFF = 2 ** -24;
 const USVG_ARC_TOLERANCE = 0.1;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
-const NonNegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 const Opacity = Ink.Layer.cases.Fill.fields.opacity;
 const Ends = Schema.Struct({ cap: Path.Cap, join: Path.Join });
 
@@ -24,7 +22,7 @@ const Paint = Schema.TaggedUnion({
 
 const Keyline = Schema.TaggedUnion({
     Circle: { center: Point, radius: Positive },
-    Rect: { box: Box, radius: NonNegative },
+    Rect: { box: Box, radius: Box.Extent },
 });
 
 const Finding = Schema.TaggedUnion({
@@ -36,12 +34,12 @@ const Finding = Schema.TaggedUnion({
     Fill: {},
     Opacity: { received: Opacity },
     Text: {},
-    Keyline: { overflow: NonNegative },
+    Keyline: { overflow: Box.Extent },
 });
 
 class Grid extends Schema.Class<Grid, { readonly brand: unique symbol }>('Grid')({
     canvas: Box.Size,
-    padding: NonNegative,
+    padding: Box.Extent,
     stroke: Schema.OptionFromOptionalKey(Schema.Struct({ width: Positive, ...Ends.fields })),
     subdivision: Schema.OptionFromOptionalKey(Positive),
     paint: Paint,
@@ -56,7 +54,7 @@ class Grid extends Schema.Class<Grid, { readonly brand: unique symbol }>('Grid')
     // --- [OPERATIONS]
 
     audit(ink: Ink): readonly (typeof Finding.Type)[] {
-        const roundoff = ink.canvas.reach * BINARY32_UNIT_ROUNDOFF;
+        const roundoff = Path.Tolerance.binary32(ink.canvas.reach);
         const near = (received: number, stated: number, slack = roundoff) => Math.abs(received - stated) <= slack;
         const strokes = ink.layers.filter(Ink.Layer.guards.Stroke);
         const outline = ink.outline();
@@ -86,7 +84,7 @@ class Grid extends Schema.Class<Grid, { readonly brand: unique symbol }>('Grid')
                 ),
                 ...Paint.match(this.paint, {
                     Outline: () => ink.layers.filter(Ink.Layer.guards.Fill).map(() => Finding.cases.Fill.make({})),
-                    Silhouette: ({ secondaryOpacity }) => ink.layers.filter(({ opacity }) => ![1, ...Option.toArray(secondaryOpacity)].some((stated) => near(opacity, stated, BINARY32_UNIT_ROUNDOFF))).map(({ opacity }) => Finding.cases.Opacity.make({ received: opacity })),
+                    Silhouette: ({ secondaryOpacity }) => ink.layers.filter(({ opacity }) => ![1, ...Option.toArray(secondaryOpacity)].some((stated) => near(opacity, stated, Path.Tolerance.binary32(1)))).map(({ opacity }) => Finding.cases.Opacity.make({ received: opacity })),
                 }),
                 ...ink.layers.filter(Ink.Layer.guards.Text).map(() => Finding.cases.Text.make({})),
                 ...Array.match(this.keylines, {
