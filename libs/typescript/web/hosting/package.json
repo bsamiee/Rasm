@@ -75,7 +75,6 @@
         "@effect/platform-cloudflare": "catalog:",
         "@effect/platform-node": "catalog:",
         "@pulumi/cloudflare": "catalog:",
-        "@pulumi/command": "catalog:",
         "@pulumi/pulumi": "catalog:",
         "@rasm/color": "workspace:*",
         "@rasm/database": "workspace:*",
@@ -96,7 +95,6 @@
         "@effect/platform-cloudflare": "catalog:peers",
         "@effect/platform-node": "catalog:peers",
         "@pulumi/cloudflare": "catalog:peers",
-        "@pulumi/command": "catalog:peers",
         "@pulumi/pulumi": "catalog:peers",
         "@rasm/color": "workspace:^",
         "@rasm/database": "workspace:^",
@@ -122,9 +120,6 @@
             "optional": true
         },
         "@pulumi/cloudflare": {
-            "optional": true
-        },
-        "@pulumi/command": {
             "optional": true
         },
         "@pulumi/pulumi": {

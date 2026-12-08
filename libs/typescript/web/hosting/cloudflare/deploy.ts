@@ -24,9 +24,8 @@ import {
     ZeroTrustAccessApplication,
     ZeroTrustAccessPolicy,
 } from '@pulumi/cloudflare';
-import { local } from '@pulumi/command';
-import { type CustomResourceOptions, invokeOutputOptionsFromResourceOptions, mergeOptions, type Output, output, secret } from '@pulumi/pulumi';
-import { Array, Config, type Context, Duration, Effect, Equal, flow, Match, Option, Path, Predicate, Record, Redacted, Result, Schema, String, Struct, UndefinedOr } from 'effect';
+import { type CustomResourceOptions, invokeOutputOptionsFromResourceOptions, jsonStringify, mergeOptions, output, secret } from '@pulumi/pulumi';
+import { Array, Config, Duration, Effect, Equal, flow, identity, Match, Number, Option, Path, pipe, Predicate, Record, Redacted, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 import { WebApp } from '#/app';
 import { Identity } from '#/auth/identity';
 import { Session } from '#/auth/session';
@@ -35,276 +34,11 @@ import { stageAssetTree } from '#/staging';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface Stores {
-    readonly d1: Record.ReadonlyRecord<string, D1Database>;
-    readonly r2: Record.ReadonlyRecord<string, R2Bucket>;
-    readonly kv: Record.ReadonlyRecord<string, WorkersKvNamespace>;
-    readonly queue: Record.ReadonlyRecord<string, Queue>;
-}
-interface DeployContext {
-    readonly accountId: string;
-    readonly app: WebApp;
-    readonly context: Context.Context<never>;
-    readonly environment: keyof typeof WebApp.environments;
-    readonly isProduction: boolean;
-    readonly protect: boolean;
-    readonly root: string;
-    readonly qualifyName: (configured: string) => string;
-    readonly options: CustomResourceOptions;
-    readonly commandOptions: CustomResourceOptions;
-    readonly token: Redacted.Redacted<string> | undefined;
-}
-type ConfiguredBinding = NonNullable<BuildOutputWorker['config']['env']>[string];
 type BindingSpec = Omit<types.input.WorkerVersionBinding, 'name'>;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-const PositivePort = Schema.Port.check(Schema.isGreaterThan(0));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [BINDINGS]
-
-interface BindingScope {
-    readonly workerName: string;
-    readonly configuredWorkerName: string;
-    readonly qualifyName: (configured: string) => string;
-    readonly workersByName: Record.ReadonlyRecord<string, Worker>;
-    readonly stores: Stores;
-}
-
-const resolveStaticBinding = ({ workerName, configuredWorkerName, qualifyName, workersByName, stores }: BindingScope, variable: string, binding: Exclude<ConfiguredBinding, { readonly type: 'secret' }>): Result.Result<BindingSpec, HostingError> => {
-    const ok = (spec: BindingSpec): Result.Result<BindingSpec, HostingError> => Result.succeed(spec);
-    const passthrough = ({ type }: { readonly type: string }) => ok({ type: String.kebabToSnake(type) });
-    const unsupported = (): Result.Result<BindingSpec, HostingError> => Result.fail(HostingError.of({ _tag: 'Unsupported', fields: [binding.type] }, `${workerName}.${variable}`)());
-    const invalid = (): Result.Result<BindingSpec, HostingError> => Result.fail(HostingError.of({ _tag: 'Invalid' }, `${workerName}.${variable}`)());
-    const workerRef = (target: string): string | Output<string> => workersByName[target]?.name ?? target;
-    return Match.value(binding).pipe(
-        Match.discriminators('type')({
-            text: ({ value }) => ok({ type: 'plain_text', text: value }),
-            json: ({ value }) => ok({ type: 'json', json: JSON.stringify(value) }),
-            d1: ({ id, name }) => {
-                if (id !== undefined) {
-                    return ok({ type: 'd1', id });
-                }
-                if (name === undefined) {
-                    return unsupported();
-                }
-                const provisioned = stores.d1[name];
-                return provisioned === undefined ? invalid() : ok({ type: 'd1', id: provisioned.id });
-            },
-            r2: ({ name, jurisdiction }) => (name === undefined ? unsupported() : ok({ type: 'r2_bucket', bucketName: qualifyName(name), ...(jurisdiction !== undefined && jurisdiction !== 'default' ? { jurisdiction } : {}) })),
-            kv: ({ id }) => {
-                const namespaceId = id ?? stores.kv[variable]?.id;
-                return namespaceId === undefined ? invalid() : ok({ type: 'kv_namespace', namespaceId });
-            },
-            queue: ({ name }) => (name === undefined ? unsupported() : ok({ type: 'queue', queueName: qualifyName(name) })),
-            'durable-object': ({ exportName, worker }) => ok({ type: 'durable_object_namespace', className: exportName, scriptName: workerRef(worker) }),
-            workflow: ({ name, exportName, worker }) => ok({ type: 'workflow', workflowName: Record.has(workersByName, worker) ? qualifyName(name) : name, ...(worker === configuredWorkerName ? { className: exportName } : {}), scriptName: workerRef(worker) }),
-            worker: ({ props, worker, exportName }) => (props === undefined ? ok({ type: 'service', service: workerRef(worker), ...(exportName === undefined ? {} : { entrypoint: exportName }) }) : Result.fail(HostingError.of({ _tag: 'Unsupported', fields: [`env.${variable}.props`] }, workerName)())),
-            hyperdrive: ({ id }) => ok({ type: 'hyperdrive', id }),
-            vectorize: ({ name }) => ok({ type: 'vectorize', indexName: name }),
-            'analytics-engine-dataset': ({ name }) => ok({ type: 'analytics_engine', dataset: name }),
-            'mtls-certificate': ({ id }) => ok({ type: 'mtls_certificate', certificateId: id }),
-            'dispatch-namespace': ({ namespace, outbound }) =>
-                ok({
-                    type: 'dispatch_namespace',
-                    namespace,
-                    ...(outbound === undefined ? {} : { outbound: { worker: { service: workerRef(outbound.worker) }, ...(outbound.parameters === undefined ? {} : { params: outbound.parameters.map((param) => ({ name: param })) }) } }),
-                }),
-            pipeline: ({ streamId }) => ok({ type: 'pipelines', pipeline: streamId }),
-            k2: ({ id }) => ok({ type: 'k2', stream: id }),
-            'vpc-service': ({ id }) => ok({ type: 'vpc_service', serviceId: id }),
-            'vpc-network': (entry) => ok('tunnelId' in entry ? { type: 'vpc_network', tunnelId: entry.tunnelId } : { type: 'vpc_network', networkId: entry.networkId }),
-            flagship: ({ id }) => (id === undefined ? unsupported() : ok({ type: 'flagship', appId: id })),
-            'ai-search': ({ name }) => ok({ type: 'ai_search', instanceName: name }),
-            'ai-search-namespace': ({ namespace }) => ok({ type: 'ai_search_namespace', namespace }),
-            artifacts: ({ namespace }) => ok({ type: 'artifacts', namespace }),
-            'secrets-store-secret': ({ storeId, secretName }) => ok({ type: 'secrets_store_secret', storeId, secretName }),
-            'rate-limit': ({ namespace, simple }) => ok({ type: 'ratelimit', namespaceId: namespace, simple }),
-            'send-email': ({ destinationAddress, allowedDestinationAddresses, allowedSenderAddresses }) =>
-                ok({
-                    type: 'send_email',
-                    ...(destinationAddress === undefined ? {} : { destinationAddress }),
-                    ...(allowedDestinationAddresses === undefined ? {} : { allowedDestinationAddresses: [...allowedDestinationAddresses] }),
-                    ...(allowedSenderAddresses === undefined ? {} : { allowedSenderAddresses: [...allowedSenderAddresses] }),
-                }),
-            assets: passthrough,
-            ai: passthrough,
-            browser: passthrough,
-            images: passthrough,
-            media: passthrough,
-            'version-metadata': passthrough,
-            'worker-loader': passthrough,
-        }),
-        Match.orElse(unsupported),
-    );
-};
-const resolveWorkerBinding = Effect.fnUntraced(function* (scope: BindingScope, variable: string, binding: ConfiguredBinding): Effect.fn.Return<types.input.WorkerVersionBinding, Config.ConfigError | HostingError> {
-    if (binding.type === 'secret') {
-        const value = yield* Config.Redacted(variable);
-        return { name: variable, type: 'secret_text', text: secret(Redacted.value(value)) };
-    }
-    const resolved = yield* Effect.fromResult(resolveStaticBinding(scope, variable, binding));
-    return { ...resolved, name: variable };
-});
-
-// --- [RESOURCES]
+// --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PERMISSION_GROUP_R2_WRITE = 'Workers R2 Storage Bucket Item Write';
-const R2_EMPTY_SCRIPT = `
-const { CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: token, BUCKET: bucket, JURISDICTION: jurisdiction } = process.env;
-if (!account || !token || !bucket) throw new Error('Missing CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN, or BUCKET');
-const base = 'https://api.cloudflare.com/client/v4/accounts/' + encodeURIComponent(account) + '/r2/buckets/' + encodeURIComponent(bucket);
-const headers = { authorization: 'Bearer ' + token, ...(jurisdiction ? { 'cf-r2-jurisdiction': jurisdiction } : {}) };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const retryAfterMs = (res, attempt) => {
-  const raw = res.headers.get('retry-after');
-  const parsed = raw ? Number(raw) * 1000 : NaN;
-  const delay = Number.isFinite(parsed) && parsed > 0 ? parsed : Math.min(30_000, 1000 * 2 ** attempt);
-  return Math.min(30_000, delay);
-};
-const call = async (path, init = {}) => {
-  for (let attempt = 0; attempt < 6; attempt++) {
-    const res = await fetch(base + path, { ...init, headers: { ...headers, ...(init.headers ?? {}) }, signal: AbortSignal.timeout(30_000) });
-    if (res.status === 404) return null;
-    if (res.ok) return await res.json();
-    if ((res.status === 429 || res.status >= 500) && attempt < 5) { await sleep(retryAfterMs(res, attempt)); continue; }
-    throw new Error('R2 jobs API returned HTTP ' + res.status + ': ' + (await res.text().catch(() => '')));
-  }
-  throw new Error('R2 jobs API exhausted retries');
-};
-const created = await call('/jobs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jobType: 'prefixDelete', prefix: '' }) });
-if (!created) process.exit(0);
-if (created.success !== true || !created.result?.id) throw new Error('R2 jobs API returned invalid create response');
-let job = created.result;
-const deadline = Date.now() + 600_000;
-while (job.status === 'ENQUEUED' || job.status === 'RUNNING') {
-  if (Date.now() > deadline) throw new Error('R2 job ' + job.id + ' timed out');
-  await sleep(2_000);
-  const next = await call('/jobs/' + encodeURIComponent(job.id));
-  if (!next) process.exit(0);
-  if (next.success !== true || !next.result?.id) throw new Error('R2 jobs API returned invalid status response');
-  job = next.result;
-}
-if (job.status !== 'COMPLETED') throw new Error('R2 job ' + job.id + ' ended ' + job.status);
-`.trim();
-const indexNamedUnique = <B extends { readonly name?: string | undefined }, K>(kind: string, entries: readonly B[], normalize: (entry: B) => K): Result.Result<Record.ReadonlyRecord<string, B>, HostingError> => {
-    const indexed: Record<string, B> = {};
-    for (const entry of entries) {
-        if (entry.name === undefined) {
-            return Result.fail(HostingError.of({ _tag: 'Invalid' }, `${kind}.name`)());
-        }
-        const existing = indexed[entry.name];
-        if (existing !== undefined && !Equal.equals(normalize(existing), normalize(entry))) {
-            return Result.fail(HostingError.of({ _tag: 'Invalid' }, `${kind}.${entry.name}`)());
-        }
-        indexed[entry.name] = entry;
-    }
-    return Result.succeed(indexed);
-};
-const decodeUrlPart = (value: string, label: string) => Result.try({ try: () => decodeURIComponent(value), catch: () => HostingError.of({ _tag: 'Invalid' }, label)() });
-const createHyperdriveBinding = Effect.fnUntraced(function* ({ app, environment, accountId, options }: DeployContext, variable: string) {
-    const raw = yield* Config.Redacted(variable);
-    const { protocol, hostname, port, pathname, username, password, searchParams } = yield* raw.pipe(Redacted.value, Schema.decodeEffect(Schema.URLFromString), Effect.mapError(HostingError.of({ _tag: 'Invalid' }, variable)));
-    if (protocol !== 'postgres:' && protocol !== 'postgresql:') {
-        return yield* HostingError.of({ _tag: 'Invalid' }, `${variable}.protocol`)();
-    }
-    const host = hostname.startsWith('[') && hostname.endsWith(']') ? hostname.slice(1, -1) : hostname;
-    const databaseSegment = pathname.slice(1);
-    if (databaseSegment.includes('/')) {
-        return yield* HostingError.of({ _tag: 'Invalid' }, `${variable}.database`)();
-    }
-    const parsedPort = port === '' ? undefined : yield* Schema.decodeEffect(PositivePort)(Number(port)).pipe(Effect.mapError(HostingError.of({ _tag: 'Invalid' }, `${variable}.port`)));
-    const unsupportedParams = searchParams
-        .entries()
-        .filter(([key, value]) => !(key === 'sslmode' && value === 'require'))
-        .map(([key]) => `${variable}?${key}`)
-        .toArray();
-    if (Array.isArrayNonEmpty(unsupportedParams)) {
-        return yield* HostingError.of({ _tag: 'Unsupported', fields: unsupportedParams }, 'Hyperdrive')();
-    }
-    const mtls = searchParams.get('sslmode') === 'require' ? { sslmode: 'require' as const } : undefined;
-    const [database, user, decodedPassword] = yield* Effect.fromResult(Result.all([decodeUrlPart(databaseSegment, `${variable}.database`), decodeUrlPart(username, `${variable}.user`), decodeUrlPart(password, `${variable}.password`)]));
-    if (host === '' || database === '' || user === '' || decodedPassword === '') {
-        return yield* HostingError.of({ _tag: 'Invalid' }, variable)();
-    }
-    const store = app.resourceName(environment, variable);
-    return [variable, { type: 'hyperdrive', id: new HyperdriveConfig(store, { accountId, name: store, origin: { scheme: 'postgres', host, port: parsedPort, database, user, password: secret(decodedPassword) }, mtls }, options).id }] as const;
-});
-const buildAccessBindings = ({ accountId, context, options }: DeployContext, name: string, allowedEmails: readonly [string, ...string[]], hosts: Output<readonly string[]>, previewWorkerId: Output<string> | undefined): Record.ReadonlyRecord<string, BindingSpec> => {
-    const policy = new ZeroTrustAccessPolicy(name, { accountId, name, decision: 'allow', includes: allowedEmails.map((email) => ({ email: { email } })) }, options);
-    const publicDestinations = hosts.apply((resolvedHosts) => {
-        if (previewWorkerId === undefined && resolvedHosts.length === 0) {
-            throw HostingError.of({ _tag: 'Invalid' }, `${name}.access`)();
-        }
-        return resolvedHosts.map((host) => ({ type: 'public' as const, uri: `${host}${Session.paths.signIn}` }));
-    });
-    const destinations = previewWorkerId === undefined ? publicDestinations : output({ publicDestinations, workerId: previewWorkerId }).apply(({ publicDestinations: entries, workerId }) => [...entries, { type: 'preview_worker' as const, workerId }]);
-    const accessApplication = new ZeroTrustAccessApplication(name, { accountId, name, type: 'self_hosted', destinations, policies: [{ id: policy.id, precedence: 1 }], httpOnlyCookieAttribute: true, sameSiteCookieAttribute: 'lax' }, options);
-    const access = output({
-        _tag: 'CloudflareAccess' as const,
-        teamDomain: getZeroTrustOrganizationOutput({ accountId }, invokeOutputOptionsFromResourceOptions(options)).authDomain,
-        audience: accessApplication.aud,
-    }).apply((config) => Effect.runPromiseWith(context)(Identity.encodeEnv(config)));
-    return { [Identity.variables.provider]: { type: 'plain_text', text: access[Identity.variables.provider] } };
-};
-const buildSigningBindings = ({ accountId, qualifyName, options }: DeployContext, name: string, jurisdiction: string, r2Stores: Record.ReadonlyRecord<string, R2Bucket>): Record.ReadonlyRecord<string, BindingSpec> => {
-    const r2PermissionGroups = getAccountApiTokenPermissionGroupsListOutput({ accountId, name: encodeURIComponent(PERMISSION_GROUP_R2_WRITE), scope: 'com.cloudflare.edge.r2.bucket' }, invokeOutputOptionsFromResourceOptions(options)).results;
-    const permissionGroups = r2PermissionGroups.apply((groups) => {
-        const matched = groups.filter((group) => group.name === PERMISSION_GROUP_R2_WRITE);
-        if (matched.length === 0) {
-            throw HostingError.of({ _tag: 'Invalid' }, PERMISSION_GROUP_R2_WRITE)();
-        }
-        return matched.map(({ id }) => ({ id }));
-    });
-    const resources = JSON.stringify(Record.fromIterableWith(Record.keys(r2Stores), (bucket) => [`com.cloudflare.edge.r2.bucket.${accountId}_${jurisdiction}_${qualifyName(bucket)}`, '*']));
-    const signingToken = new AccountToken(name, { accountId, name, policies: [{ effect: 'allow', permissionGroups, resources }] }, mergeOptions(options, { dependsOn: Record.values(r2Stores) }));
-    return {
-        AWS_ENDPOINT_URL_S3: { type: 'plain_text', text: `https://${accountId}${jurisdiction === 'default' ? '' : `.${jurisdiction}`}.r2.cloudflarestorage.com` },
-        AWS_REGION: { type: 'plain_text', text: 'auto' },
-        AWS_ACCESS_KEY_ID: { type: 'secret_text', text: secret(signingToken.id) },
-        AWS_SECRET_ACCESS_KEY: { type: 'secret_text', text: secret(signingToken.value.apply((value) => hash('sha256', value))) },
-    };
-};
-const ageCondition = (age: Duration.Duration) => ({ condition: { type: 'Age', maxAge: Math.ceil(Duration.toSeconds(age)) } });
-const configureBucket = ({ accountId, token, app, environment, protect, options, commandOptions }: DeployContext, variable: string, { abortMultipartUpload, expire = {}, infrequentAccess = {}, cors = [] }: Extract<WebApp['env'][string], { readonly _tag: 'Bucket' }>, bucket: R2Bucket) => {
-    const store = app.resourceName(environment, variable);
-    const rules = [
-        { id: 'abort', enabled: true, conditions: { prefix: '' }, abortMultipartUploadsTransition: ageCondition(abortMultipartUpload) },
-        ...Record.collect(expire[environment] ?? {}, (prefix, age) => ({ id: `expire ${prefix}*`, enabled: true, conditions: { prefix }, deleteObjectsTransition: ageCondition(age) })),
-        ...Record.collect(infrequentAccess, (prefix, age) => ({ id: `infrequent access ${prefix}*`, enabled: true, conditions: { prefix }, storageClassTransitions: [{ storageClass: 'InfrequentAccess', ...ageCondition(age) }] })),
-    ];
-    const corsRules = cors.map(({ origins, methods, headers, exposeHeaders, maxAge }) => ({
-        allowed: { origins: [...origins], methods: [...methods], headers: [...headers] },
-        exposeHeaders: [...exposeHeaders],
-        maxAgeSeconds: Math.ceil(Duration.toSeconds(maxAge)),
-    }));
-    return {
-        lifecycle: new R2BucketLifecycle(store, { accountId, bucketName: bucket.name, jurisdiction: bucket.jurisdiction, rules }, options),
-        cors: Array.isArrayNonEmpty(corsRules) ? new R2BucketCors(store, { accountId, bucketName: bucket.name, jurisdiction: bucket.jurisdiction, rules: corsRules }, options) : undefined,
-        cleaner:
-            !protect && token !== undefined
-                ? new local.Command(
-                      `${store}-objects`,
-                      {
-                          delete: R2_EMPTY_SCRIPT,
-                          interpreter: ['node', '--input-type=module', '--eval'],
-                          environment: {
-                              CLOUDFLARE_ACCOUNT_ID: accountId,
-                              CLOUDFLARE_API_TOKEN: secret(Redacted.value(token)),
-                              BUCKET: bucket.name,
-                              JURISDICTION: bucket.jurisdiction.apply((value) => (value === 'default' ? '' : value)),
-                          },
-                      },
-                      commandOptions,
-                  )
-                : undefined,
-    };
-};
-
-// --- [WORKERS]
-
 const MODULE_CONTENT_TYPES = {
     esm: 'application/javascript+module',
     cjs: 'application/javascript',
@@ -316,284 +50,445 @@ const MODULE_CONTENT_TYPES = {
     python: 'text/x-python',
     'python-requirement': 'text/x-python-requirement',
 } as const satisfies Record<NonNullable<BuildOutputWorker['config']['manifest']>['modules'][string]['type'], string>;
-const toCronSchedule = (cron: string) => ({ cron });
-const unsupportedWorkerFields = (config: BuildOutputWorker['config'], triggers: readonly NonNullable<BuildOutputWorker['config']['triggers']>[number][], exported: NonNullable<BuildOutputWorker['config']['exports']>) => [
-    ...Array.dedupe(triggers.filter((trigger) => trigger.type !== 'queue' && trigger.type !== 'scheduled' && trigger.type !== 'fetch').map(({ type }) => `triggers.${type}`)),
-    ...(Predicate.hasProperty(config.placement, 'hint') && config.placement.hint !== undefined ? ['placement.hint'] : []),
-    ...(config.observability?.redactQueryString === undefined ? [] : ['observability.redactQueryString']),
-    ...(Record.values(exported).some((entry) => entry.type === 'workflow' && entry.events !== undefined) ? ['exports.workflow.events'] : []),
-    ...(config.images === undefined ? [] : ['images']),
-    ...(config.experimental === undefined ? [] : ['experimental']),
-    ...(config.unsafe === undefined ? [] : ['unsafe']),
-];
-const attachWorkerTriggers = (
-    { accountId, qualifyName, isProduction, options }: DeployContext,
-    {
-        name,
-        worker,
-        stores,
-        triggers,
-        exported,
-        triggerOptions,
-    }: {
-        readonly name: string;
-        readonly worker: Worker;
-        readonly stores: Stores;
-        readonly triggers: readonly NonNullable<BuildOutputWorker['config']['triggers']>[number][];
-        readonly exported: NonNullable<BuildOutputWorker['config']['exports']>;
-        readonly triggerOptions: CustomResourceOptions;
-    },
-): Result.Result<readonly Output<string>[], HostingError> =>
-    Result.gen(function* () {
-        const schedules = triggers.filter((trigger) => trigger.type === 'scheduled');
-        const cron = Array.isArrayNonEmpty(schedules) ? [new WorkersCronTrigger(name, { accountId, scriptName: worker.name, schedules: schedules.map(({ schedule }) => toCronSchedule(schedule)) }, triggerOptions)] : [];
-        const invokeOpts = invokeOutputOptionsFromResourceOptions(options);
-        const routes = yield* Result.all(
-            (isProduction ? triggers.filter((trigger) => trigger.type === 'fetch') : []).map((trigger) => {
-                if (trigger.zone === undefined) {
-                    return Result.fail(HostingError.of({ _tag: 'Unsupported', fields: [`triggers.fetch(${trigger.pattern}).zone`] }, name)());
-                }
-                const { zoneId } = getZoneOutput({ filter: { name: trigger.zone, account: { id: accountId } } }, invokeOpts);
-                return Result.succeed(new WorkersRoute(`${name}-${trigger.pattern}`, { pattern: trigger.pattern, script: worker.name, zoneId }, triggerOptions));
-            }),
-        );
-        const consumed = Array.filterMap(triggers, (trigger) => {
-            if (trigger.type !== 'queue') {
-                return Result.failVoid;
-            }
-            const { name: queue, deadLetterQueue, maxBatchSize, maxBatchTimeout, maxConcurrency, ...settings } = trigger;
-            const target = stores.queue[queue];
-            if (target === undefined) {
-                return Result.failVoid;
-            }
-            return Result.succeed(
-                new QueueConsumer(
-                    `${name}-${queue}`,
-                    {
-                        accountId,
-                        queueId: target.queueId,
-                        scriptName: worker.name,
-                        type: 'worker',
-                        deadLetterQueue: UndefinedOr.map(deadLetterQueue, qualifyName),
-                        settings: {
-                            ...Struct.pick(settings, ['maxRetries', 'retryDelay', 'visibilityTimeoutMs']),
-                            maxConcurrency,
-                            batchSize: maxBatchSize,
-                            maxWaitTimeMs: UndefinedOr.map(maxBatchTimeout, flow(Duration.seconds, Duration.toMillis)),
-                        },
-                    },
-                    triggerOptions,
-                ),
-            );
-        });
-        const workflows = Array.filterMap(Record.toEntries(exported), ([className, entry]) => {
-            if (entry.type !== 'workflow') {
-                return Result.failVoid;
-            }
-            const workflowName = qualifyName(entry.name);
-            return Result.succeed(
-                new Workflow(
-                    workflowName,
-                    {
-                        accountId,
-                        className,
-                        scriptName: worker.name,
-                        workflowName,
-                        schedules: UndefinedOr.map(entry.schedules, flow(Array.ensure, Array.map(toCronSchedule))),
-                        ...Struct.pick(entry, ['limits', 'concurrency', 'defaultRetention', 'jurisdiction']),
-                    },
-                    triggerOptions,
-                ),
-            );
-        });
-        return [...cron, ...routes, ...consumed, ...workflows].map(({ urn }) => urn);
-    });
-const deployWorker = Effect.fnUntraced(function* (
-    ctx: DeployContext,
-    workersByName: Record.ReadonlyRecord<string, Worker>,
-    stores: Stores,
-    bindings: (hosts: Output<readonly string[]>, previewWorkerId: Output<string> | undefined) => Record.ReadonlyRecord<string, BindingSpec>,
-    directory: string,
-    { worker: { config, bundleDir, assetsDir }, resource: worker, effectiveWorkersDev }: { readonly worker: BuildOutputWorker; readonly resource: Worker; readonly effectiveWorkersDev: boolean | undefined },
-) {
-    const path = yield* Path.Path;
-    const { accountId, app, environment, isProduction, options, qualifyName, root } = ctx;
-    const name = qualifyName(config.name);
-    const stagedAssetsDir = assetsDir === undefined ? undefined : yield* stageAssetTree(assetsDir, path.join(root, '.cloudflare', 'staged', environment, directory));
-    const triggers = config.triggers ?? [];
-    const exported = config.exports ?? {};
-    const unsupportedFields = unsupportedWorkerFields(config, triggers, exported);
-    if (Array.isReadonlyArrayNonEmpty(unsupportedFields)) {
-        return yield* HostingError.of({ _tag: 'Unsupported', fields: unsupportedFields }, name)();
-    }
-    const configuredDomains = (isProduction ? (config.domains ?? []) : [])
-        .map((domain) => (Predicate.isString(domain) ? { hostname: domain, production: true, previews: undefined } : { hostname: domain.hostname, production: domain.production, previews: domain.previews }))
-        .filter((domain) => domain.production || domain.previews === true);
-    const staticAccessHosts = configuredDomains.flatMap(({ hostname, production, previews }) => [...(production ? [hostname] : []), ...(previews === true ? [`*.${hostname}`] : [])]);
-    if (directory === DEFAULT_WORKER_DIRECTORY_NAME && app.access.allowedEmails.length > 0 && effectiveWorkersDev === false && config.previewUrls !== true && staticAccessHosts.length === 0) {
-        return yield* HostingError.of({ _tag: 'Invalid' }, `${name}.access`)();
-    }
-    const address = worker.subdomain.apply(({ enabled, url }) => (enabled && String.isNonEmpty(url) ? url : undefined));
-    const accessHosts = worker.subdomain.apply(({ enabled, url }) => {
-        const parsed = enabled && String.isNonEmpty(url) ? URL.parse(url) : null;
-        return Array.dedupe([...staticAccessHosts, ...(parsed === null ? [] : [parsed.host])]);
-    });
-    const managedBindings = directory === DEFAULT_WORKER_DIRECTORY_NAME ? bindings(accessHosts, config.previewUrls === true ? worker.id : undefined) : {};
-    const configuredBindings = Record.toEntries(config.env ?? {});
-    const replacedAsset = configuredBindings.find(([variable, binding]) => binding.type === 'assets' && Record.has(managedBindings, variable));
-    if (replacedAsset !== undefined) {
-        return yield* HostingError.of({ _tag: 'Invalid' }, `${name}.env.${replacedAsset[0]}`)();
-    }
-    const bindingScope: BindingScope = { workerName: name, configuredWorkerName: config.name, qualifyName, workersByName, stores };
-    const resolvedBindings = yield* Effect.forEach(
-        configuredBindings.filter(([variable]) => !Record.has(managedBindings, variable)),
-        ([variable, binding]) => resolveWorkerBinding(bindingScope, variable, binding),
+const API_BINDING_TYPES: Partial<Record<NonNullable<BuildOutputWorker['config']['env']>[string]['type'], string>> = {
+    secret: 'secret_text',
+    text: 'plain_text',
+    r2: 'r2_bucket',
+    kv: 'kv_namespace',
+    'durable-object': 'durable_object_namespace',
+    worker: 'service',
+    'analytics-engine-dataset': 'analytics_engine',
+    pipeline: 'pipelines',
+    'rate-limit': 'ratelimit',
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const ageCondition = (age: Duration.Duration) => ({ condition: { type: 'Age', maxAge: Math.ceil(Duration.toSeconds(age)) } });
+const indexNamedUnique = <B extends { readonly name?: string | undefined }>(kind: string, entries: readonly B[], setting?: (entry: B) => unknown) =>
+    Effect.reduce(entries, Record.empty<string, B>, (indexed, entry) =>
+        Effect.fromOption(Option.fromUndefinedOr(entry.name), () => HostingError.of({ _tag: 'Invalid' }, `${kind}.name`)()).pipe(
+            Effect.filterOrFail(
+                (name) => Equal.equals(setting?.(indexed[name] ?? entry), setting?.(entry)),
+                (name) => HostingError.of({ _tag: 'Invalid' }, `${kind}.${name}`)(),
+            ),
+            Effect.map((name) => Record.set(indexed, name, entry)),
+        ),
     );
-    const modules = bundleDir === undefined ? undefined : Record.collect(config.manifest?.modules ?? {}, (module, { type }) => ({ name: module, contentType: MODULE_CONTENT_TYPES[type], contentFile: path.join(bundleDir, module) }));
-    const qualifyInternal = (target: string) => (Record.has(workersByName, target) ? qualifyName(target) : target);
-    const nonWorkflowExports = Record.map(
-        Record.filter(exported, (entry) => entry.type !== 'workflow'),
-        (entry) => {
-            if (entry.type === 'durable-object' && entry.state === 'transferred') {
-                return { ...entry, transferredTo: qualifyInternal(entry.transferredTo) };
-            }
-            if (entry.type === 'durable-object' && entry.state === 'expecting-transfer') {
-                return { ...entry, transferFrom: qualifyInternal(entry.transferFrom) };
-            }
-            return entry;
-        },
-    );
-    const version = new WorkerVersion(
-        name,
-        {
-            accountId,
-            workerId: worker.id,
-            deploy: true,
-            compatibilityDate: config.compatibilityDate,
-            compatibilityFlags: config.compatibilityFlags,
-            limits: config.limits,
-            placement: config.placement,
-            cacheOptions: config.cache,
-            mainModule: config.manifest?.mainModule,
-            modules,
-            assets: UndefinedOr.map(stagedAssetsDir, (assets) => ({ directory: assets, config: config.assets })),
-            bindings: [...resolvedBindings, ...Record.collect(managedBindings, (variable, binding) => ({ ...binding, name: variable }))],
-            exports: Record.isEmptyRecord(nonWorkflowExports) ? undefined : nonWorkflowExports,
-        },
-        mergeOptions(options, { dependsOn: [...Record.values(stores.d1), ...Record.values(stores.r2), ...Record.values(stores.kv), ...Record.values(stores.queue)] }),
-    );
-    const triggerOptions = mergeOptions(options, { dependsOn: [version] });
-    const domains = configuredDomains.map(({ hostname, production: prodEnabled, previews }) => new WorkersCustomDomain(hostname, { accountId, hostname, service: worker.name, enabled: prodEnabled, previewsEnabled: previews }, triggerOptions));
-    const invoked = yield* Effect.fromResult(attachWorkerTriggers(ctx, { name, worker, stores, triggers, exported, triggerOptions }));
-    return { url: address, domains: domains.map(({ hostname }) => hostname), version: version.id, invoked };
-});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environment, root, provider, options: extraOptions }: { readonly app: WebApp; readonly environment: keyof typeof WebApp.environments; readonly root: string; readonly provider?: Provider; readonly options?: CustomResourceOptions }) {
+const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environment, root, options }: { readonly app: WebApp; readonly environment: keyof typeof WebApp.environments; readonly root: string; readonly options?: CustomResourceOptions }) {
+    const path = yield* Path.Path;
     const context = yield* Effect.context<never>();
     const accountId = yield* Config.NonEmptyString('CLOUDFLARE_ACCOUNT_ID');
-    const name = app.resourceName(environment);
+    const resourceName = app.resourceName(environment);
     const { protect, suffix } = WebApp.environments[environment];
-    const declaredBuckets = Record.toEntries(Record.filter(app.env, WebApp.Binding.$is('Bucket')));
-    const explicitProvider = provider ?? extraOptions?.provider;
-    const needsToken = explicitProvider === undefined || (!protect && declaredBuckets.length > 0);
-    const token = needsToken ? yield* Config.Redacted('CLOUDFLARE_API_TOKEN') : undefined;
-    const qualifyName = (configured: string) => `${configured}${suffix}`;
-    const resolvedProvider = explicitProvider ?? new Provider(name, token === undefined ? {} : { apiToken: Redacted.value(token) });
-    const options = mergeOptions(extraOptions, { provider: resolvedProvider });
-    const commandOptions: CustomResourceOptions = extraOptions === undefined ? {} : Struct.omit(extraOptions, ['provider']);
+    const opts = mergeOptions(options, { provider: options?.provider ?? new Provider(resourceName, { apiToken: Redacted.value(yield* Config.Redacted('CLOUDFLARE_API_TOKEN')) }) });
+    const invokeOpts = invokeOutputOptionsFromResourceOptions(opts);
+    const qualify = (configured: string) => `${configured}${suffix}`;
     const isProduction = environment === 'production';
-    const ctx: DeployContext = { accountId, app, context, environment, isProduction, protect, root, qualifyName, options, commandOptions, token };
-    const hyperdriveBindings = yield* Effect.forEach(Record.keys(Record.filter(app.env, WebApp.Binding.$is('Postgres'))), (variable) => createHyperdriveBinding(ctx, variable));
-    const buildOutput = yield* Effect.tryPromise({ try: () => readBuildOutput(root), catch: HostingError.of({ _tag: 'Invalid' }, root) });
-    if (buildOutput.rootConfig.settings?.complianceRegion === 'fedramp-high') {
-        return yield* HostingError.of({ _tag: 'Unsupported', fields: ['settings.complianceRegion=fedramp-high'] }, app.name)();
-    }
-    if (Array.isArrayNonEmpty(buildOutput.containers)) {
-        return yield* HostingError.of({ _tag: 'Unsupported', fields: ['containers'] }, app.name)();
-    }
-    const configs = Record.values(buildOutput.workers).map(({ config }) => config);
-    const allEnvEntries = configs.flatMap(({ env = {} }) => Record.toEntries(env));
-    const allBindings = allEnvEntries.map(([, binding]) => binding);
-    const r2Bindings = allBindings.filter((binding) => binding.type === 'r2');
-    const [jurisdiction, ...jurisdictions] = Array.dedupe(r2Bindings.map((binding) => binding.jurisdiction ?? 'default'));
-    if (Array.isArrayNonEmpty(jurisdictions)) {
-        return yield* HostingError.of({ _tag: 'Invalid' }, `${app.name}.r2.jurisdiction`)();
-    }
-    const r2ByName = yield* Effect.fromResult(indexNamedUnique('r2', r2Bindings, ({ jurisdiction: j }) => j ?? 'default'));
-    const consumedQueues = configs.flatMap(({ triggers = [] }) => triggers).flatMap((trigger) => (trigger.type === 'queue' ? [trigger.name, ...Array.fromNullishOr(trigger.deadLetterQueue)] : []));
-    const producedQueues = yield* Effect.fromResult(
-        indexNamedUnique(
-            'queue',
-            allBindings.filter((binding) => binding.type === 'queue'),
-            ({ deliveryDelay }) => deliveryDelay,
+    const hyperdrive = yield* Effect.forEach(
+        Record.keys(Record.filter(app.env, WebApp.Binding.$is('Postgres'))),
+        Effect.fnUntraced(function* (variable) {
+            const url = yield* Config.Redacted(variable).pipe(
+                Effect.flatMap(flow(Redacted.value, Schema.decodeEffect(Schema.URLFromString), Effect.mapError(HostingError.of({ _tag: 'Invalid' }, variable)))),
+                Effect.filterOrFail(
+                    ({ protocol }) => protocol === 'postgres:' || protocol === 'postgresql:',
+                    () => HostingError.of({ _tag: 'Invalid' }, `${variable}.protocol`)(),
+                ),
+                Effect.filterOrFail(
+                    ({ pathname }) => !pathname.slice(1).includes('/'),
+                    () => HostingError.of({ _tag: 'Invalid' }, `${variable}.database`)(),
+                ),
+                Effect.filterOrFail(
+                    ({ port }) => port !== '0',
+                    () => HostingError.of({ _tag: 'Invalid' }, `${variable}.port`)(),
+                ),
+                Effect.filterMapOrFail(
+                    (parsed) =>
+                        Array.match(
+                            parsed.searchParams
+                                .entries()
+                                .filter(([key, value]) => !(key === 'sslmode' && value === 'require'))
+                                .map(([key]) => `${variable}?${key}`)
+                                .toArray(),
+                            { onEmpty: () => Result.succeed(parsed), onNonEmpty: Result.fail },
+                        ),
+                    (fields) => HostingError.of({ _tag: 'Unsupported', fields }, 'Hyperdrive')(),
+                ),
+            );
+            const host = url.hostname.replace(/^\[(?<address>.*)\]$/u, '$<address>');
+            const { database, user, password } = yield* Effect.all(
+                Record.map({ database: url.pathname.slice(1), user: url.username, password: url.password }, (part, field) => Schema.decodeEffect(Schema.StringFromUriComponent)(part).pipe(Effect.mapError(() => HostingError.of({ _tag: 'Invalid' }, `${variable}.${field}`)()))),
+            ).pipe(
+                Effect.filterOrFail(
+                    (decoded) => [host, ...Record.values(decoded)].every(String.isNonEmpty),
+                    () => HostingError.of({ _tag: 'Invalid' }, variable)(),
+                ),
+            );
+            const store = app.resourceName(environment, variable);
+            return [
+                variable,
+                {
+                    type: 'hyperdrive',
+                    id: new HyperdriveConfig(store, { accountId, name: store, origin: { scheme: 'postgres', host, port: Option.getOrUndefined(Number.parse(url.port)), database, user, password: secret(password) }, mtls: url.searchParams.has('sslmode') ? { sslmode: 'require' } : undefined }, opts).id,
+                },
+            ] as const;
+        }),
+    );
+    const buildOutput = yield* Effect.tryPromise({ try: () => readBuildOutput(root), catch: HostingError.of({ _tag: 'Invalid' }, root) }).pipe(
+        Effect.filterOrFail(
+            ({ rootConfig }) => rootConfig.settings?.complianceRegion !== 'fedramp-high',
+            () => HostingError.of({ _tag: 'Unsupported', fields: ['settings.complianceRegion=fedramp-high'] }, app.name)(),
+        ),
+        Effect.filterOrFail(
+            ({ containers }) => !Array.isArrayNonEmpty(containers),
+            () => HostingError.of({ _tag: 'Unsupported', fields: ['containers'] }, app.name)(),
         ),
     );
-    const databases = yield* Effect.fromResult(
-        indexNamedUnique(
-            'd1',
-            allBindings.filter((binding) => binding.type === 'd1').filter((binding) => binding.id === undefined),
-            ({ jurisdiction: j }) => j,
-        ),
+    const configs = Record.values(buildOutput.workers).map(Struct.get('config'));
+    const configured = configs.flatMap(({ env = {} }) => Record.values(env));
+    const r2Bindings = configured.filter((binding) => binding.type === 'r2');
+    const jurisdictions = Array.dedupe(r2Bindings.map((binding) => binding.jurisdiction ?? 'default'));
+    yield* Effect.when(HostingError.of({ _tag: 'Invalid' }, `${app.name}.r2.jurisdiction`)(), Effect.succeed(jurisdictions.length > 1));
+    const buckets = yield* indexNamedUnique('r2', r2Bindings);
+    const produced = yield* indexNamedUnique(
+        'queue',
+        configured.filter((binding) => binding.type === 'queue'),
+        Struct.get('deliveryDelay'),
     );
-    const kvVariables = Array.dedupe(Array.filterMap(allEnvEntries, ([variable, binding]) => (binding.type === 'kv' && binding.id === undefined ? Result.succeed(variable) : Result.failVoid)));
-    const protectOptions = mergeOptions(options, { protect });
-    const stores: Stores = {
-        d1: Record.map(databases, ({ jurisdiction: j }, database) => new D1Database(qualifyName(database), { accountId, name: qualifyName(database), jurisdiction: j }, protectOptions)),
-        r2: Record.map(r2ByName, ({ jurisdiction: j }, bucket) => new R2Bucket(qualifyName(bucket), { accountId, name: qualifyName(bucket), jurisdiction: j }, protectOptions)),
-        kv: Record.fromIterableWith(kvVariables, (variable) => {
-            const title = app.resourceName(environment, variable);
-            return [variable, new WorkersKvNamespace(title, { accountId, title }, protectOptions)];
-        }),
-        queue: Record.fromIterableWith(Array.dedupe([...consumedQueues, ...Record.keys(producedQueues)]), (queue) => {
-            const deliveryDelay = producedQueues[queue]?.deliveryDelay;
-            return [queue, new Queue(qualifyName(queue), { accountId, queueName: qualifyName(queue), settings: deliveryDelay === undefined ? undefined : { deliveryDelay } }, options)];
-        }),
-    };
-    const [resolvedBuckets, missingBuckets] = Array.partition(declaredBuckets, ([variable, binding]) => {
-        const configuredBucketName = app.resourceName('production', variable);
-        return Option.match(Record.get(stores.r2, configuredBucketName), {
-            onNone: () => Result.fail(`${configuredBucketName} (${variable})`),
-            onSome: (bucket) => Result.succeed([variable, binding, bucket] as const),
+    const databases = yield* indexNamedUnique(
+        'd1',
+        configured.filter((binding) => binding.type === 'd1').filter((binding) => binding.id === undefined),
+        Struct.get('jurisdiction'),
+    );
+    const protectOptions = mergeOptions(opts, { protect });
+    const d1 = Record.map(databases, (binding, database) => new D1Database(qualify(database), { accountId, name: qualify(database), jurisdiction: binding.jurisdiction }, protectOptions));
+    const r2 = Record.map(buckets, (binding, bucket) => new R2Bucket(qualify(bucket), { accountId, name: qualify(bucket), jurisdiction: binding.jurisdiction, forceDestroy: !protect }, protectOptions));
+    const kv = Record.fromIterableWith(Array.dedupe(configs.flatMap(({ env = {} }) => Record.keys(Record.filter(env, (binding) => binding.type === 'kv' && binding.id === undefined)))), (variable) => [
+        variable,
+        new WorkersKvNamespace(app.resourceName(environment, variable), { accountId, title: app.resourceName(environment, variable) }, protectOptions),
+    ]);
+    const queues = Record.fromIterableWith(Array.dedupe([...configs.flatMap(({ triggers = [] }) => triggers.flatMap((trigger) => (trigger.type === 'queue' ? [trigger.name, ...Array.fromNullishOr(trigger.deadLetterQueue)] : []))), ...Record.keys(produced)]), (queue) => [
+        queue,
+        new Queue(qualify(queue), { accountId, queueName: qualify(queue), settings: UndefinedOr.map(produced[queue]?.deliveryDelay, (deliveryDelay) => ({ deliveryDelay })) }, opts),
+    ]);
+    const [declared, missing] = Array.partition(Record.toEntries(Record.filter(app.env, WebApp.Binding.$is('Bucket'))), ([variable, binding]) => {
+        const configuredName = app.resourceName('production', variable);
+        return Option.match(Record.get(r2, configuredName), {
+            onNone: () => Result.fail(`${configuredName} (${variable})`),
+            onSome: (bucket) => Result.succeed({ variable, binding, bucket }),
         });
     });
-    if (Array.isArrayNonEmpty(missingBuckets)) {
-        return yield* HostingError.of({ _tag: 'Invalid' }, `${app.name} (${missingBuckets.join(', ')})`)();
-    }
-    const signing = jurisdiction === undefined ? {} : buildSigningBindings(ctx, name, jurisdiction, stores.r2);
-    const internalWorkers = new Set(configs.map(({ name: workerName }) => workerName));
-    const workerEntries = Record.map(buildOutput.workers, (worker) => {
-        const workerName = qualifyName(worker.config.name);
-        const effectiveWorkersDev = !isProduction && (worker.config.domains?.length ?? 0) > 0 && worker.config.workersDev === false ? true : worker.config.workersDev;
-        return {
-            worker,
-            effectiveWorkersDev,
-            resource: new Worker(
-                workerName,
+    yield* Effect.when(HostingError.of({ _tag: 'Invalid' }, `${app.name} (${missing.join(', ')})`)(), Effect.succeed(Array.isArrayNonEmpty(missing)));
+    const signing = Array.match(jurisdictions, {
+        onEmpty: () => ({}),
+        onNonEmpty: ([jurisdiction]) => {
+            const token = new AccountToken(
+                resourceName,
                 {
                     accountId,
-                    name: workerName,
-                    subdomain: { enabled: effectiveWorkersDev, previewsEnabled: worker.config.previewUrls },
-                    observability: UndefinedOr.map(worker.config.observability, Struct.pick(['enabled', 'headSamplingRate', 'issues', 'logs', 'traces'])),
-                    logpush: worker.config.logpush,
-                    tailConsumers: worker.config.tailConsumers?.map(({ worker: consumer }) => ({ name: internalWorkers.has(consumer) ? qualifyName(consumer) : consumer })),
+                    name: resourceName,
+                    policies: [
+                        {
+                            effect: 'allow',
+                            permissionGroups: getAccountApiTokenPermissionGroupsListOutput({ accountId, name: encodeURIComponent(PERMISSION_GROUP_R2_WRITE), scope: 'com.cloudflare.edge.r2.bucket' }, invokeOpts).results.apply((groups) =>
+                                Result.getOrThrow(
+                                    Result.liftPredicate(
+                                        groups.filter((group) => group.name === PERMISSION_GROUP_R2_WRITE).map(({ id }) => ({ id })),
+                                        Array.isArrayNonEmpty,
+                                        () => HostingError.of({ _tag: 'Invalid' }, PERMISSION_GROUP_R2_WRITE)(),
+                                    ),
+                                ),
+                            ),
+                            resources: jsonStringify(Record.fromIterableWith(Record.keys(r2), (bucket) => [`com.cloudflare.edge.r2.bucket.${accountId}_${jurisdiction}_${qualify(bucket)}`, '*'])),
+                        },
+                    ],
                 },
-                options,
+                mergeOptions(opts, { dependsOn: Record.values(r2) }),
+            );
+            return {
+                AWS_ENDPOINT_URL_S3: { type: 'plain_text', text: `https://${accountId}${jurisdiction === 'default' ? '' : `.${jurisdiction}`}.r2.cloudflarestorage.com` },
+                AWS_REGION: { type: 'plain_text', text: 'auto' },
+                AWS_ACCESS_KEY_ID: { type: 'secret_text', text: secret(token.id) },
+                AWS_SECRET_ACCESS_KEY: { type: 'secret_text', text: secret(token.value.apply((value) => hash('sha256', value))) },
+            };
+        },
+    });
+    const internal = new Set(configs.map(Struct.get('name')));
+    const qualifyInternal = (target: string) => (internal.has(target) ? qualify(target) : target);
+    const entries = Record.map(buildOutput.workers, (entry) => {
+        const workersDev = (!isProduction && (entry.config.domains?.length ?? 0) > 0 && entry.config.workersDev === false) || entry.config.workersDev;
+        return {
+            ...entry,
+            workersDev,
+            script: new Worker(
+                qualify(entry.config.name),
+                {
+                    accountId,
+                    name: qualify(entry.config.name),
+                    subdomain: { enabled: workersDev, previewsEnabled: entry.config.previewUrls },
+                    observability: UndefinedOr.map(entry.config.observability, Struct.pick(['enabled', 'headSamplingRate', 'issues', 'logs', 'traces'])),
+                    logpush: entry.config.logpush,
+                    tailConsumers: entry.config.tailConsumers?.map(({ worker }) => ({ name: qualifyInternal(worker) })),
+                },
+                opts,
             ),
         };
     });
-    const workersByName = Record.fromIterableWith(Record.values(workerEntries), ({ worker, resource }) => [worker.config.name, resource]);
-    const bindings = (hosts: Output<readonly string[]>, previewWorkerId: Output<string> | undefined): Record.ReadonlyRecord<string, BindingSpec> => ({
-        [WebApp.environmentVariable]: { type: 'plain_text', text: environment },
-        ...Record.fromEntries(hyperdriveBindings),
-        ...signing,
-        ...(Array.isReadonlyArrayNonEmpty(app.access.allowedEmails) ? buildAccessBindings(ctx, name, app.access.allowedEmails, hosts, previewWorkerId) : {}),
-    });
-    const workers = yield* Effect.all(Record.map(workerEntries, (entry, directory) => deployWorker(ctx, workersByName, stores, bindings, directory, entry)));
-    for (const [variable, binding, bucket] of resolvedBuckets) {
-        configureBucket(ctx, variable, binding, bucket);
-    }
+    const workersByName = Record.fromIterableWith(Record.values(entries), ({ config, script }) => [config.name, script]);
+    const workerRef = (target: string) => workersByName[target]?.name ?? target;
+    const storeOptions = mergeOptions(opts, { dependsOn: [...Record.values(d1), ...Record.values(r2), ...Record.values(kv), ...Record.values(queues)] });
+    const workers = yield* Effect.all(
+        Record.map(
+            entries,
+            Effect.fnUntraced(function* ({ config, bundleDir, assetsDir, workersDev, script }, directory) {
+                const workerName = qualify(config.name);
+                const stagedAssets = assetsDir === undefined ? undefined : yield* stageAssetTree(assetsDir, path.join(root, '.cloudflare', 'staged', environment, directory));
+                const triggers = config.triggers ?? [];
+                const exported = config.exports ?? {};
+                const env = config.env ?? {};
+                yield* Option.liftPredicate(
+                    [
+                        ...Array.dedupe(triggers.filter((trigger) => trigger.type !== 'queue' && trigger.type !== 'scheduled' && trigger.type !== 'fetch').map(({ type }) => `triggers.${type}`)),
+                        ...Record.keys(
+                            Record.filter(
+                                {
+                                    'placement.hint': Predicate.hasProperty(config.placement, 'hint') && config.placement.hint !== undefined,
+                                    'observability.redactQueryString': config.observability?.redactQueryString !== undefined,
+                                    'exports.workflow.events': Record.values(exported).some((entry) => entry.type === 'workflow' && entry.events !== undefined),
+                                    images: config.images !== undefined,
+                                    experimental: config.experimental !== undefined,
+                                    unsafe: config.unsafe !== undefined,
+                                },
+                                identity,
+                            ),
+                        ),
+                    ],
+                    Array.isArrayNonEmpty,
+                ).pipe(
+                    Option.map((fields) => HostingError.of({ _tag: 'Unsupported', fields }, workerName)()),
+                    Effect.transposeOption,
+                );
+                const domains = (isProduction ? (config.domains ?? []) : []).map((domain) => (Predicate.isString(domain) ? { hostname: domain, production: true, previews: undefined } : domain)).filter((domain) => domain.production || domain.previews === true);
+                const staticHosts = domains.flatMap(({ hostname, production, previews }) => [...(production ? [hostname] : []), ...(previews === true ? [`*.${hostname}`] : [])]);
+                yield* Effect.when(HostingError.of({ _tag: 'Invalid' }, `${workerName}.access`)(), Effect.succeed(directory === DEFAULT_WORKER_DIRECTORY_NAME && app.access.allowedEmails.length > 0 && workersDev === false && config.previewUrls !== true && staticHosts.length === 0));
+                const address = script.subdomain.apply(({ enabled, url }) => (enabled && String.isNonEmpty(url) ? url : undefined));
+                const managed: Record.ReadonlyRecord<string, BindingSpec> =
+                    directory === DEFAULT_WORKER_DIRECTORY_NAME
+                        ? {
+                              [WebApp.environmentVariable]: { type: 'plain_text', text: environment },
+                              ...Record.fromEntries(hyperdrive),
+                              ...signing,
+                              ...Array.match(app.access.allowedEmails, {
+                                  onEmpty: () => ({}),
+                                  onNonEmpty: (allowedEmails) => {
+                                      const policy = new ZeroTrustAccessPolicy(resourceName, { accountId, name: resourceName, decision: 'allow', includes: allowedEmails.map((email) => ({ email: { email } })) }, opts);
+                                      const application = new ZeroTrustAccessApplication(
+                                          resourceName,
+                                          {
+                                              accountId,
+                                              name: resourceName,
+                                              type: 'self_hosted',
+                                              destinations: output({
+                                                  hosts: address.apply((url) => Array.dedupe([...staticHosts, ...Array.fromNullishOr(UndefinedOr.map(url, (href) => URL.parse(href)?.host))])),
+                                                  workerId: config.previewUrls === true ? script.id : undefined,
+                                              }).apply(({ hosts, workerId }) =>
+                                                  Result.getOrThrow(
+                                                      Result.liftPredicate([...hosts.map((host) => ({ type: 'public', uri: `${host}${Session.paths.signIn}` })), ...Array.fromNullishOr(workerId).map((id) => ({ type: 'preview_worker', workerId: id }))], Array.isArrayNonEmpty, () =>
+                                                          HostingError.of({ _tag: 'Invalid' }, `${resourceName}.access`)(),
+                                                      ),
+                                                  ),
+                                              ),
+                                              policies: [{ id: policy.id, precedence: 1 }],
+                                              httpOnlyCookieAttribute: true,
+                                              sameSiteCookieAttribute: 'lax',
+                                          },
+                                          opts,
+                                      );
+                                      const access = output({ _tag: 'CloudflareAccess' as const, teamDomain: getZeroTrustOrganizationOutput({ accountId }, invokeOpts).authDomain, audience: application.aud }).apply((provider) => Effect.runPromiseWith(context)(Identity.encodeEnv(provider)));
+                                      return { [Identity.variables.provider]: { type: 'plain_text', text: access[Identity.variables.provider] } };
+                                  },
+                              }),
+                          }
+                        : {};
+                yield* Effect.forEach(Record.keys(Record.filter(env, (binding, variable) => binding.type === 'assets' && Record.has(managed, variable))), (variable) => HostingError.of({ _tag: 'Invalid' }, `${workerName}.env.${variable}`)(), { discard: true });
+                const resolved = yield* Effect.forEach(Record.toEntries(Record.filter(env, (_, variable) => !Record.has(managed, variable))), ([variable, binding]) => {
+                    const unsupportedBinding = () => HostingError.of({ _tag: 'Unsupported', fields: [binding.type] }, `${workerName}.${variable}`)();
+                    return Match.value(binding).pipe(
+                        Match.withReturnType<Effect.Effect<Omit<BindingSpec, 'type'>, HostingError | Config.ConfigError>>(),
+                        Match.discriminators('type')({
+                            secret: () => Config.Redacted(variable).pipe(Effect.map((value) => ({ text: secret(Redacted.value(value)) }))),
+                            text: ({ value }) => Effect.succeed({ text: value }),
+                            json: ({ value }) => Effect.succeed({ json: jsonStringify(value) }),
+                            d1: ({ id, name }) => Effect.succeed({ id: id ?? UndefinedOr.map(name, (database) => d1[database]?.id) }),
+                            r2: ({ name, jurisdiction }) => Effect.succeed({ bucketName: UndefinedOr.map(name, qualify), jurisdiction: jurisdiction === 'default' ? undefined : jurisdiction }),
+                            kv: ({ id }) => Effect.succeed({ namespaceId: id ?? kv[variable]?.id }),
+                            queue: ({ name }) => Effect.succeed({ queueName: UndefinedOr.map(name, qualify) }),
+                            'durable-object': ({ exportName, worker }) => Effect.succeed({ className: exportName, scriptName: workerRef(worker) }),
+                            workflow: ({ name, exportName, worker }) => Effect.succeed({ workflowName: internal.has(worker) ? qualify(name) : name, className: worker === config.name ? exportName : undefined, scriptName: workerRef(worker) }),
+                            worker: ({ props, worker, exportName }) => (props === undefined ? Effect.succeed({ service: workerRef(worker), entrypoint: exportName }) : HostingError.of({ _tag: 'Unsupported', fields: [`env.${variable}.props`] }, workerName)()),
+                            hyperdrive: ({ id }) => Effect.succeed({ id }),
+                            vectorize: ({ name }) => Effect.succeed({ indexName: name }),
+                            'analytics-engine-dataset': ({ name }) => Effect.succeed({ dataset: name }),
+                            'mtls-certificate': ({ id }) => Effect.succeed({ certificateId: id }),
+                            'dispatch-namespace': ({ namespace, outbound }) => Effect.succeed({ namespace, outbound: outbound === undefined ? undefined : { worker: { service: workerRef(outbound.worker) }, params: outbound.parameters?.map((param) => ({ name: param })) } }),
+                            pipeline: ({ streamId }) => Effect.succeed({ pipeline: streamId }),
+                            k2: ({ id }) => Effect.succeed({ stream: id }),
+                            'vpc-service': ({ id }) => Effect.succeed({ serviceId: id }),
+                            'vpc-network': (network) => Effect.succeed(Struct.pick(network, ['tunnelId', 'networkId'])),
+                            flagship: ({ id }) => Effect.fromNullishOr(id).pipe(Effect.mapBoth({ onFailure: unsupportedBinding, onSuccess: (appId) => ({ appId }) })),
+                            'ai-search': ({ name }) => Effect.succeed({ instanceName: name }),
+                            'ai-search-namespace': ({ namespace }) => Effect.succeed({ namespace }),
+                            artifacts: ({ namespace }) => Effect.succeed({ namespace }),
+                            'secrets-store-secret': (stored) => Effect.succeed(Struct.pick(stored, ['storeId', 'secretName'])),
+                            'rate-limit': ({ namespace, simple }) => Effect.succeed({ namespaceId: namespace, simple }),
+                            'send-email': (email) => Effect.succeed(Struct.pick(email, ['destinationAddress', 'allowedDestinationAddresses', 'allowedSenderAddresses'])),
+                        }),
+                        Match.when({ type: Match.is('assets', 'ai', 'browser', 'images', 'media', 'version-metadata', 'worker-loader') }, () => Effect.succeed({})),
+                        Match.orElse(unsupportedBinding),
+                        Effect.map((fields: Omit<BindingSpec, 'type'>) => ({ ...fields, type: API_BINDING_TYPES[binding.type] ?? String.kebabToSnake(binding.type), name: variable })),
+                    );
+                });
+                const version = new WorkerVersion(
+                    workerName,
+                    {
+                        accountId,
+                        workerId: script.id,
+                        deploy: true,
+                        compatibilityDate: config.compatibilityDate,
+                        compatibilityFlags: config.compatibilityFlags,
+                        limits: config.limits,
+                        placement: config.placement,
+                        cacheOptions: config.cache,
+                        mainModule: config.manifest?.mainModule,
+                        modules: UndefinedOr.map(bundleDir, (bundle) => Record.collect(config.manifest?.modules ?? {}, (module, { type }) => ({ name: module, contentType: MODULE_CONTENT_TYPES[type], contentFile: path.join(bundle, module) }))),
+                        assets: UndefinedOr.map(stagedAssets, (assets) => ({ directory: assets, config: config.assets })),
+                        bindings: [...resolved, ...Record.collect(managed, (variable, binding) => ({ ...binding, name: variable }))],
+                        exports: pipe(
+                            Record.filter(exported, (entry) => entry.type !== 'workflow'),
+                            Record.map((entry) =>
+                                Match.value(entry).pipe(
+                                    Match.when({ type: 'durable-object', state: 'transferred' }, (transferred) => ({ ...transferred, transferredTo: qualifyInternal(transferred.transferredTo) })),
+                                    Match.when({ type: 'durable-object', state: 'expecting-transfer' }, (expecting) => ({ ...expecting, transferFrom: qualifyInternal(expecting.transferFrom) })),
+                                    Match.orElse((other) => other),
+                                ),
+                            ),
+                            Option.liftPredicate(Predicate.not(Record.isEmptyRecord)),
+                            Option.getOrUndefined,
+                        ),
+                    },
+                    storeOptions,
+                );
+                const triggerOptions = mergeOptions(opts, { dependsOn: [version] });
+                const customDomains = domains.map(({ hostname, production, previews }) => new WorkersCustomDomain(hostname, { accountId, hostname, service: script.name, enabled: production, previewsEnabled: previews }, triggerOptions));
+                const schedules = triggers.filter((trigger) => trigger.type === 'scheduled');
+                const cron = Array.isArrayNonEmpty(schedules) ? [new WorkersCronTrigger(workerName, { accountId, scriptName: script.name, schedules: schedules.map(({ schedule }) => ({ cron: schedule })) }, triggerOptions)] : [];
+                const routes = yield* Effect.forEach(isProduction ? triggers.filter((trigger) => trigger.type === 'fetch') : [], (trigger) =>
+                    Effect.fromNullishOr(trigger.zone).pipe(
+                        Effect.mapBoth({
+                            onFailure: () => HostingError.of({ _tag: 'Unsupported', fields: [`triggers.fetch(${trigger.pattern}).zone`] }, workerName)(),
+                            onSuccess: (zone) => new WorkersRoute(`${workerName}-${trigger.pattern}`, { pattern: trigger.pattern, script: script.name, zoneId: getZoneOutput({ filter: { name: zone, account: { id: accountId } } }, invokeOpts).zoneId }, triggerOptions),
+                        }),
+                    ),
+                );
+                const consumers = triggers
+                    .filter((trigger) => trigger.type === 'queue')
+                    .flatMap((trigger) =>
+                        Record.get(queues, trigger.name).pipe(
+                            Option.map(
+                                (queue) =>
+                                    new QueueConsumer(
+                                        `${workerName}-${trigger.name}`,
+                                        {
+                                            accountId,
+                                            queueId: queue.queueId,
+                                            scriptName: script.name,
+                                            type: 'worker',
+                                            deadLetterQueue: UndefinedOr.map(trigger.deadLetterQueue, qualify),
+                                            settings: {
+                                                ...Struct.pick(trigger, ['maxRetries', 'retryDelay', 'visibilityTimeoutMs']),
+                                                maxConcurrency: trigger.maxConcurrency,
+                                                batchSize: trigger.maxBatchSize,
+                                                maxWaitTimeMs: UndefinedOr.map(trigger.maxBatchTimeout, flow(Duration.seconds, Duration.toMillis)),
+                                            },
+                                        },
+                                        triggerOptions,
+                                    ),
+                            ),
+                            Option.toArray,
+                        ),
+                    );
+                const workflows = Record.collect(
+                    Record.filter(exported, (entry) => entry.type === 'workflow'),
+                    (className, entry) =>
+                        new Workflow(
+                            qualify(entry.name),
+                            {
+                                accountId,
+                                className,
+                                scriptName: script.name,
+                                workflowName: qualify(entry.name),
+                                schedules: UndefinedOr.map(
+                                    entry.schedules,
+                                    flow(
+                                        Array.ensure,
+                                        Array.map((schedule) => ({ cron: schedule })),
+                                    ),
+                                ),
+                                ...Struct.pick(entry, ['limits', 'concurrency', 'defaultRetention', 'jurisdiction']),
+                            },
+                            triggerOptions,
+                        ),
+                );
+                return { url: address, domains: customDomains.map(({ hostname }) => hostname), version: version.id, invoked: [...cron, ...routes, ...consumers, ...workflows].map(({ urn }) => urn) };
+            }),
+        ),
+    );
+    yield* Effect.forEach(
+        declared,
+        ({ variable, binding: { abortMultipartUpload, expire = {}, infrequentAccess = {}, cors = [] }, bucket }) =>
+            Effect.sync(() => {
+                const store = app.resourceName(environment, variable);
+                return [
+                    new R2BucketLifecycle(
+                        store,
+                        {
+                            accountId,
+                            bucketName: bucket.name,
+                            jurisdiction: bucket.jurisdiction,
+                            rules: [
+                                { id: 'abort', enabled: true, conditions: { prefix: '' }, abortMultipartUploadsTransition: ageCondition(abortMultipartUpload) },
+                                ...Record.collect(expire[environment] ?? {}, (prefix, age) => ({ id: `expire ${prefix}*`, enabled: true, conditions: { prefix }, deleteObjectsTransition: ageCondition(age) })),
+                                ...Record.collect(infrequentAccess, (prefix, age) => ({ id: `infrequent access ${prefix}*`, enabled: true, conditions: { prefix }, storageClassTransitions: [{ storageClass: 'InfrequentAccess', ...ageCondition(age) }] })),
+                            ],
+                        },
+                        opts,
+                    ),
+                    ...Array.match(cors, {
+                        onEmpty: () => [],
+                        onNonEmpty: (rules) => [
+                            new R2BucketCors(
+                                store,
+                                {
+                                    accountId,
+                                    bucketName: bucket.name,
+                                    jurisdiction: bucket.jurisdiction,
+                                    rules: rules.map(({ origins, methods, headers, exposeHeaders, maxAge }) => ({
+                                        allowed: { origins: [...origins], methods: [...methods], headers: [...headers] },
+                                        exposeHeaders: [...exposeHeaders],
+                                        maxAgeSeconds: Math.ceil(Duration.toSeconds(maxAge)),
+                                    })),
+                                },
+                                opts,
+                            ),
+                        ],
+                    }),
+                ];
+            }),
+        { discard: true },
+    );
     return workers;
 });
 

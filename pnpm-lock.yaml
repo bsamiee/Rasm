@@ -2005,9 +2005,6 @@ importers:
       '@pulumi/cloudflare':
         specifier: 'catalog:'
         version: 6.25.0-alpha.1796531433(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
-      '@pulumi/command':
-        specifier: 'catalog:'
-        version: 1.4.0-alpha.1796449357(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
       '@pulumi/pulumi':
         specifier: 3.280.0-alpha.x23bdb43
         version: 3.280.0-alpha.x23bdb43(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
