@@ -65,8 +65,7 @@
     },
     "dependencies": {
         "@opentelemetry/semantic-conventions": "catalog:",
-        "@rasm/http": "workspace:*",
-        "structured-headers": "catalog:"
+        "@rasm/http": "workspace:*"
     },
     "devDependencies": {
         "@cloudflare/build-output-utils": "catalog:",

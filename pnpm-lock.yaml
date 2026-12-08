@@ -2088,9 +2088,6 @@ importers:
       '@rasm/http':
         specifier: workspace:*
         version: link:../../network/http
-      structured-headers:
-        specifier: 'catalog:'
-        version: 2.1.1
     devDependencies:
       '@cloudflare/build-output-utils':
         specifier: 'catalog:'
