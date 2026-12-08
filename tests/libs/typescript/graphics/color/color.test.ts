@@ -272,12 +272,12 @@ describe('@rasm/color', () => {
 
             const yellow = yield* Effect.fromResult(Color.parse('#ffff00'));
             const blue = yield* Effect.fromResult(Color.parse('#0000ff'));
-            const mixed = (yield* Effect.fromResult(
-                Pigment.mix([
+            const mixed = Pigment.mix(
+                Pigment.Mixture.make([
                     [Pigment.fromColor(yellow), 1],
                     [Pigment.fromColor(blue), 1],
                 ]),
-            )).color();
+            ).color();
             const mixedOklch = mixed.to(spaces.OKLCH);
             assert.isAtLeast(mixedOklch.coords[2] ?? 0, 120);
             assert.isAtMost(mixedOklch.coords[2] ?? 360, 160);

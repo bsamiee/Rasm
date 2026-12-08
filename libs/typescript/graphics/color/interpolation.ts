@@ -2,7 +2,7 @@ import { type RangeOptions, range, spaces } from 'colorjs.io/fn';
 import { constrain } from 'colorjs.io/src/angles.js';
 import { interpolate } from 'colorjs.io/src/util.js';
 import { fixupHueDecreasing, fixupHueIncreasing, fixupHueLonger, fixupHueShorter, interpolatorSplineBasis, interpolatorSplineBasisClosed, interpolatorSplineMonotone, interpolatorSplineMonotone2, interpolatorSplineMonotoneClosed, interpolatorSplineNatural, interpolatorSplineNaturalClosed } from 'culori/fn';
-import { Array, Function, Number, Option, Record, Schema, Struct } from 'effect';
+import { Array, Function, Number, Option, Schema, Struct } from 'effect';
 import { Color } from '#/color';
 import { Pigment } from '#/spectral/pigment';
 import { Spectrum } from '#/spectral/spectrum';
@@ -67,16 +67,15 @@ const Interpolation = Object.assign(Method, {
                 return piecewise(
                     segments(
                         Array.map(stops, (stop) => ({ paint: Pigment.fromColor(stop), alpha: stop.alpha })),
-                        (from, into) => {
-                            const sides = Record.map(Pigment.fields, (_schema, side) => {
-                                const grid = from.paint[side];
-                                return { grid, bands: Array.zip(grid.values, into.paint[side].resample({ start: grid.start, step: grid.step, count: grid.values.length }).values) };
-                            });
-                            return (share: number) =>
-                                Pigment.make(Record.map(sides, ({ grid, bands }) => Spectrum.make({ ...grid, values: Array.map(bands, ([held, added]) => (1 - share) ** 2 * held + share ** 2 * added) })))
-                                    .color(viewing)
-                                    .withAlpha(interpolate(from.alpha, into.alpha, share));
-                        },
+                        (from, into) => (share: number) =>
+                            Pigment.mix(
+                                Pigment.Mixture.make([
+                                    [from.paint, (1 - share) ** 2],
+                                    [into.paint, share ** 2],
+                                ]),
+                            )
+                                .color(viewing)
+                                .withAlpha(interpolate(from.alpha, into.alpha, share)),
                     ),
                 );
             },
