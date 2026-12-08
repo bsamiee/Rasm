@@ -40,9 +40,10 @@
         "./conformance/preflight": "./conformance/preflight.ts",
         "./conformance/standards": "./conformance/standards.ts",
         "./node/document": "./node/document.ts",
-        "./node/separation": "./node/separation.ts",
         "./prepress/imposition": "./prepress/imposition.ts",
         "./prepress/marks": "./prepress/marks.ts",
+        "./prepress/separations": "./prepress/separations.ts",
+        "./prepress/distiller": "./prepress/distiller.ts",
         "./pdfjs/viewer": "./pdfjs/viewer.ts",
         "./pdfjs/vite": "./pdfjs/vite.ts",
         "./package.json": "./package.json"
@@ -74,9 +75,10 @@
             "./conformance/preflight": "./dist/conformance/preflight.js",
             "./conformance/standards": "./dist/conformance/standards.js",
             "./node/document": "./dist/node/document.js",
-            "./node/separation": "./dist/node/separation.js",
             "./prepress/imposition": "./dist/prepress/imposition.js",
             "./prepress/marks": "./dist/prepress/marks.js",
+            "./prepress/separations": "./dist/prepress/separations.js",
+            "./prepress/distiller": "./dist/prepress/distiller.js",
             "./pdfjs/viewer": "./dist/pdfjs/viewer.js",
             "./pdfjs/vite": "./dist/pdfjs/vite.js",
             "./package.json": "./package.json"
