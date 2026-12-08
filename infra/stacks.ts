@@ -36,6 +36,14 @@ const Deployed = Rows([
     'TAILSCALE_ENROLMENT_OAUTH_SECRET',
 ]);
 
+// --- [TABLES] --------------------------------------------------------------------------
+
+const operations = {
+    up: { reversed: false, open: automation.Stack.createOrSelect, run: (stack: automation.Stack, options: automation.UpOptions) => stack.up({ ...options, refresh: true, runProgram: true }) },
+    preview: { reversed: false, open: automation.Stack.select, run: (stack: automation.Stack, options: automation.PreviewOptions) => stack.preview({ ...options, refresh: true, runProgram: true, diff: true }) },
+    destroy: { reversed: true, open: automation.Stack.select, run: (stack: automation.Stack, options: automation.DestroyOptions) => stack.destroy({ ...options, remove: true }) },
+} as const;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const read = (config: (typeof Repository.configs)[number]) => Effect.map(run(['doppler', 'secrets', 'download', '--no-file', '--format', 'json', '--config', config]), Struct.get('stdout'));
@@ -46,7 +54,7 @@ const stacks = Command.make(
     'stacks',
     {
         action: Argument.Literals('action', ['install', 'deploy']),
-        operation: Flag.Literals('operation', ['up', 'preview', 'destroy']).pipe(Flag.withDefault('up')),
+        operation: Flag.Literals('operation', Struct.keys(operations)).pipe(Flag.withDefault('up')),
         stack: Flag.optional(Flag.String('stack')),
         production: Flag.Boolean('production').pipe(Flag.withDefault(false)),
         expectNoChanges: Flag.Boolean('expect-no-changes').pipe(Flag.withDefault(false)),
@@ -70,7 +78,7 @@ const stacks = Command.make(
         yield* Effect.when(new Cause.NoSuchElementError(`${manifest.name} runs ${Option.match(stack, { onNone: () => 'no stack', onSome: (name) => `no stack named ${name}` })} for ${process.cwd()}, its stacks are ${groups.flat().map(Struct.get('stackName')).join(', ')}`), Effect.succeed(selected.flat().length === 0));
         yield* Effect.when(fs.makeDirectory(localBackend, { recursive: true }), Effect.succeed(Option.isNone(deploy)));
         yield* Effect.forEach(
-            operation === 'destroy' ? selected.toReversed() : selected,
+            operations[operation].reversed ? selected.toReversed() : selected,
             flow(
                 Effect.forEach(
                     Effect.fnUntraced(
@@ -78,7 +86,6 @@ const stacks = Command.make(
                             const workDir = yield* fs.makeTempDirectoryScoped();
                             const failed = (cause: unknown) => new Cause.UnknownError(cause, `${stackName} ${operation} failed`);
                             const handlers = { color: 'never', ...Struct.Record(['onOutput', 'onError'], (text: string) => process.stderr.write(text.replaceAll(/^(?=.)/gmu, `${stackName} | `))) } as const;
-                            const converged = { ...handlers, refresh: true, runProgram: true, expectNoChanges };
                             const settings = {
                                 program: () => Effect.runPromiseWith(services)<Readonly<Record<string, unknown>>, Effect.Error<typeof program>>(program),
                                 workDir,
@@ -86,8 +93,8 @@ const stacks = Command.make(
                                 projectSettings: { name: manifest.name.replace('@', '').replace('/', '-'), runtime: 'nodejs', main: import.meta.dirname },
                             } satisfies automation.LocalWorkspaceOptions;
                             const workspace = yield* Effect.tryPromise({ try: () => automation.LocalWorkspace.create(settings), catch: failed });
-                            const running = yield* Effect.tryPromise({ try: () => (operation === 'up' ? automation.Stack.createOrSelect : automation.Stack.select)(stackName, workspace), catch: failed });
-                            yield* Effect.tryPromise({ try: (signal): Promise<unknown> => ({ up: () => running.up({ ...converged, signal }), preview: () => running.preview({ ...converged, signal, diff: true }), destroy: () => running.destroy({ ...handlers, signal, remove: true }) })[operation](), catch: failed });
+                            const running = yield* Effect.tryPromise({ try: () => operations[operation].open(stackName, workspace), catch: failed });
+                            yield* Effect.tryPromise({ try: (signal): Promise<unknown> => operations[operation].run(running, { ...handlers, expectNoChanges, signal }), catch: failed });
                         },
                         Effect.scoped,
                         Effect.exit,
