@@ -161,7 +161,7 @@ const component = OpenTui.component({
         const shown = visible(items, model.query);
         const { offset, height } = model.viewport;
         const line = { ...theme.stack('row', 'item'), paddingX: theme.space('inset').x, flexShrink: 0 };
-        const position = Array.isReadonlyArrayNonEmpty(shown) ? `${format.number(model.cursor + 1)}/${format.number(shown.length)}` : undefined;
+        const position = Option.liftPredicate(shown.length, (count) => count > 0).pipe(Option.map((count) => `${format.number(model.cursor + 1)}/${format.number(count)}`));
         const label = ({ item, ranges }: (typeof shown)[number], style: OpenTui.TagStyleMap['text']) => {
             const [last, parts] = Array.mapAccum(ranges, 0, (from, [start, end]) => [end, [item.label.slice(from, start), h.span.style(theme.text('accent', { ground, emphasis: { bold: true, underline: true } })).children(item.label.slice(start, end))]] as const);
             return h.text.style({ ...style, wrapMode: 'none', truncate: true }).children(...parts.flat(), item.label.slice(last));
@@ -189,53 +189,79 @@ const component = OpenTui.component({
                 );
         });
         const content = [
-            filter !== undefined &&
-                h.input
-                    .style(theme.field(ground))
-                    .value(model.query)
-                    .placeholder(filter.placeholder ?? null)
-                    .focused(focused)
-                    .on('input', ({ value }) => Message.Queried({ query: value })),
-            columns !== undefined &&
-                h.box.style(line).children(
-                    columns.map(({ title, grow = 1 }) =>
-                        h.box
-                            .key(title)
-                            .style({ flexGrow: grow, flexBasis: 0 })
-                            .children(h.text.style(theme.text('secondary', { ground, emphasis: { bold: true } })).children(title)),
+            ...Option.fromUndefinedOr(filter).pipe(
+                Option.map(({ placeholder }) =>
+                    h.input
+                        .style(theme.field(ground))
+                        .value(model.query)
+                        .placeholder(placeholder ?? null)
+                        .focused(focused)
+                        .on('input', ({ value }) => Message.Queried({ query: value })),
+                ),
+                Option.toArray,
+            ),
+            ...Option.fromUndefinedOr(columns).pipe(
+                Option.map((headings) =>
+                    h.box.style(line).children(
+                        headings.map(({ title, grow = 1 }) =>
+                            h.box
+                                .key(title)
+                                .style({ flexGrow: grow, flexBasis: 0 })
+                                .children(h.text.style(theme.text('secondary', { ground, emphasis: { bold: true } })).children(title)),
+                        ),
                     ),
                 ),
-            AsyncResult.cause(items).pipe(Option.match({ onNone: () => false, onSome: (cause) => h.text.style({ ...theme.text('danger', { ground, emphasis: { bold: true } }), flexShrink: 0 }).children(Cause.pretty(cause)) })),
-            Array.isReadonlyArrayEmpty(shown)
-                ? empty !== undefined && h.text.style({ ...theme.text('muted', { ground }), flexShrink: 0 }).children(empty)
-                : h.box.style({ flexDirection: 'row', flexGrow: 1, flexBasis: shown.length }).children(
-                      h.box
-                          .onMount(Viewport().pipe(Mount.map((rowsHeight) => Message.Resized({ height: rowsHeight }))))
-                          .style({ flexDirection: 'column', flexGrow: 1 })
-                          .on('mousescroll', ({ scroll }) =>
-                              Option.fromUndefinedOr(scroll).pipe(
-                                  Option.map(({ direction, delta }) => Message.Scrolled({ start: offset + { up: -delta, down: delta, left: 0, right: 0 }[direction] })),
-                                  Option.getOrUndefined,
-                              ),
-                          )
-                          .children(rows),
-                      shown.length > height &&
-                          h.slider
-                              .style({ ...theme.scroll(ground).scrollbarOptions?.trackOptions, orientation: 'vertical', width: 1, min: 0, max: shown.length - height, viewPortSize: height })
-                              .value(offset)
-                              .on('change', ({ value }) => Message.Scrolled({ start: Math.round(value) })),
-                  ),
-        ] as const;
+                Option.toArray,
+            ),
+            ...AsyncResult.cause(items).pipe(
+                Option.map((cause) => h.text.style({ ...theme.text('danger', { ground, emphasis: { bold: true } }), flexShrink: 0 }).children(Cause.pretty(cause))),
+                Option.toArray,
+            ),
+            ...(Array.isReadonlyArrayEmpty(shown)
+                ? Option.fromUndefinedOr(empty).pipe(
+                      Option.map((text) => h.text.style({ ...theme.text('muted', { ground }), flexShrink: 0 }).children(text)),
+                      Option.toArray,
+                  )
+                : [
+                      h.box.style({ flexDirection: 'row', flexGrow: 1, flexBasis: shown.length }).children(
+                          h.box
+                              .onMount(Viewport().pipe(Mount.map((rowsHeight) => Message.Resized({ height: rowsHeight }))))
+                              .style({ flexDirection: 'column', flexGrow: 1 })
+                              .on('mousescroll', ({ scroll }) =>
+                                  Option.fromUndefinedOr(scroll).pipe(
+                                      Option.map(({ direction, delta }) => Message.Scrolled({ start: offset + { up: -delta, down: delta, left: 0, right: 0 }[direction] })),
+                                      Option.getOrUndefined,
+                                  ),
+                              )
+                              .children(rows),
+                          shown.length > height &&
+                              h.slider
+                                  .style({ ...theme.scroll(ground).scrollbarOptions?.trackOptions, orientation: 'vertical', width: 1, min: 0, max: shown.length - height, viewPortSize: height })
+                                  .value(offset)
+                                  .on('change', ({ value }) => Message.Scrolled({ start: Math.round(value) })),
+                      ),
+                  ]),
+        ];
         return Option.fromUndefinedOr(ground).pipe(
             Option.match({
                 onNone: () =>
                     h.box
-                        .style({ ...theme.frame({ focused }), flexDirection: 'column', flexGrow: 1, bottomTitle: position })
+                        .style({ ...theme.frame({ focused }), flexDirection: 'column', flexGrow: 1, bottomTitle: Option.getOrUndefined(position) })
                         .title(h.props.title)
                         .children(...content),
                 onSome: (layer) => {
                     const caption = h.text.style({ fg: theme.frame({ ground: layer, focused }).titleColor, flexShrink: 0 });
-                    return h.box.style({ flexDirection: 'column', flexGrow: 1 }).children(h.props.title !== undefined && caption.children(h.props.title), ...content, position !== undefined && caption.children(position));
+                    return h.box.style({ flexDirection: 'column', flexGrow: 1 }).children(
+                        ...Option.fromUndefinedOr(h.props.title).pipe(
+                            Option.map((text) => caption.children(text)),
+                            Option.toArray,
+                        ),
+                        ...content,
+                        ...position.pipe(
+                            Option.map((text) => caption.children(text)),
+                            Option.toArray,
+                        ),
+                    );
                 },
             }),
         );
