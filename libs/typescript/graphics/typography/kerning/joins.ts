@@ -1,11 +1,10 @@
-import { Array, Effect, Function, Option, Order, Result, Schema, Struct } from 'effect';
-import { CodePointMapData8, JoiningType } from 'icu';
+import { Array, Effect, Option, Order, Result, Schema, Struct } from 'effect';
+import { JoiningType } from 'icu';
 import { TypographyError } from '#/errors';
 import { Profile } from '#/kerning/profile';
 import type { ScriptKerning } from '#/kerning/rules';
 import { ShapedText } from '#/shaping/shaped-text';
 import { Joining } from '#/text/joining';
-import { ScriptFamily } from '#/text/script-family';
 import { Span } from '#/text/span';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -39,14 +38,14 @@ class JoinKerning extends Schema.Class<JoinKerning, { readonly brand: unique sym
 ) {
     static readonly kerning: ScriptKerning = {
         units: (text, word) =>
-            Array.window([word.start, ...Joining.find(text, word).flatMap((join) => [join.start, join.end]), word.end], 2)
+            Array.window([word.start, ...Joining.joins(text, word).flatMap((join) => [join.start, join.end]), word.end], 2)
                 .map(([start, end]) => Span.make({ start, end }))
                 .filter((span, at) => at % 2 === 1 || LONE_PUNCTUATION.test(span.slice(text))),
         separators: /^[\p{Zs}\u{200C}]?$/u,
         calibrate: (face) =>
-            joiningLetters(JoiningType.DualJoining).some((letter) => face.draws(letter) && !new Set(ShapedText.of(face, ShapedText.Run.make({ text: letter.repeat(3) })).glyphs.map(Struct.get('glyph'))).isSubsetOf(new Set(ShapedText.of(face, ShapedText.Run.make({ text: letter })).glyphs.map(Struct.get('glyph')))))
+            Joining.letters(JoiningType.DualJoining).some((letter) => face.draws(letter) && !new Set(ShapedText.of(face, ShapedText.Run.make({ text: letter.repeat(3) })).glyphs.map(Struct.get('glyph'))).isSubsetOf(new Set(ShapedText.of(face, ShapedText.Run.make({ text: letter })).glyphs.map(Struct.get('glyph')))))
                 ? Effect.succeed({ fit: Option.none(), kern: (pair, { joins }) => joins.kern(pair) })
-                : TypographyError.unsupported(`Perso-Arabic joins of ${face.name()}`),
+                : TypographyError.unsupported(`cursive joins of ${face.name()}`),
     };
 
     kern({ text, preceding, following, left, right, side, stated, scale }: Parameters<Effect.Success<ReturnType<ScriptKerning['calibrate']>>['kern']>[0]) {
@@ -70,18 +69,6 @@ class JoinKerning extends Schema.Class<JoinKerning, { readonly brand: unique sym
         );
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const joiningLetters = Function.memoize((type: JoiningType) =>
-    Array.unfold(CodePointMapData8.createJoiningType().iterRangesForValue(type.toIntegerValue()), (ranges) => {
-        const next = ranges.next();
-        return next.done ? Option.none() : Option.some([next, ranges] as const);
-    })
-        .flatMap(({ start, end }) => (start <= end ? Array.range(start, end) : []))
-        .map((point) => String.fromCodePoint(point))
-        .filter((letter) => Option.contains(ScriptFamily.of(letter), 'perso-arabic')),
-);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

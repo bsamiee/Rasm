@@ -60,7 +60,7 @@ const eligible = (justification: Justification, { places }: Pick<Elongation, 'pl
     const rows = places.filter((row) => row.stage === (Option.isNone(rank) ? 'text' : 'line'));
     return Words.of(shaped.text, [])
         .words.map(Struct.get('span'))
-        .flatMap((word) => Joining.find(shaped.text, word).map((join) => ({ word, join, letters: Joining.groups(join.slice(shaped.text)) })))
+        .flatMap((word) => Joining.joins(shaped.text, word).map((join) => ({ word, join, letters: Joining.groups(join.slice(shaped.text)) })))
         .flatMap(({ word, join, letters }) =>
             Array.window(letters, 2).flatMap(([before, after], at) => {
                 const next = Option.map(Array.get(letters, at + 2), Struct.get('group'));
@@ -152,7 +152,7 @@ const elongate = (justification: Justification, elongation: Elongation, { cluste
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Kashida = {
-    joins: ({ text, words }: Words) => words.flatMap(({ span }) => Joining.find(text, span)),
+    joins: ({ text, words }: Words) => words.flatMap(({ span }) => Joining.joins(text, span)),
     isSupported: (face: Face, text: string) => {
         const families = Words.of(text, []).words.map(({ span }) => ScriptFamily.of(span.slice(text)));
         return Option.isSome(tatweelAdvance(face)) || face.layout.substitutions.has(Layout.justificationAlternates) || (Array.isReadonlyArrayNonEmpty(families) && families.every((family) => Option.contains(family, 'latin')));
