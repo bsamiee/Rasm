@@ -1,7 +1,7 @@
 {
     "name": "@rasm/schema-registry",
     "version": "0.1.0",
-    "description": "Confluent and Apicurio Schema Registry client, wire framing, rule executors, and JSON, Protobuf, and Avro data contract codecs over Effect Schema",
+    "description": "Confluent and Apicurio Schema Registry client, wire format, rule executors, and JSON, Protobuf, and Avro data contract codecs over Effect Schema",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -19,7 +19,7 @@
     },
     "exports": {
         "./errors": "./errors.ts",
-        "./wire": "./wire.ts",
+        "./wire-format": "./wire-format.ts",
         "./client": "./client.ts",
         "./formats/json": "./formats/json.ts",
         "./formats/protobuf": "./formats/protobuf.ts",
@@ -33,7 +33,7 @@
         },
         "exports": {
             "./errors": "./dist/errors.js",
-            "./wire": "./dist/wire.js",
+            "./wire-format": "./dist/wire-format.js",
             "./client": "./dist/client.js",
             "./formats/json": "./dist/formats/json.js",
             "./formats/protobuf": "./dist/formats/protobuf.js",
