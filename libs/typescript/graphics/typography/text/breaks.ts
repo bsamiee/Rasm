@@ -97,6 +97,7 @@ class Breaks extends Data.Class<{ readonly text: string; readonly breaks: readon
                     mandatory: offset === text.length || MANDATORY.has(LineBreak.forChar(text.charCodeAt(offset - 1))),
                     soft: text[offset - 1] === SOFT_HYPHEN && runs.some(({ span }) => span.contains(offset - 1)),
                 }).pipe(
+                    Match.withReturnType<readonly Break[]>(),
                     Match.when({ mandatory: true }, () => [Break.Mandatory({ offset })]),
                     Match.when({ soft: true }, () => (HYPHENS[style.hyphens].soft ? [Break.Hyphenation({ offset, explicit: true })] : [])),
                     Match.orElse(() => [Break.Opportunity({ offset })]),
@@ -134,7 +135,13 @@ class Breaks extends Data.Class<{ readonly text: string; readonly breaks: readon
                     return starts.flatMap((at) => Option.toArray(Option.fromUndefinedOr(source.get(at)))).map((end) => Break.Hyphenation({ offset: start + end, explicit: false }));
                 }),
         );
-        return new Breaks({ text, breaks: Array.sortWith([...opportunities, ...points], Struct.get('offset'), Order.Number) });
+        return new Breaks({
+            text,
+            breaks: Array.sort(
+                [...opportunities, ...points],
+                Order.mapInput(Order.Number, ({ offset }: Break) => offset),
+            ),
+        });
     });
 
     within(span: Span) {
