@@ -59,7 +59,7 @@ class Ruby extends Data.Class<{ readonly bases: Array.NonEmptyReadonlyArray<Para
             .filter((level) => level.position !== 'inter-character')
             .map((level) => {
                 const pieces = Array.map(level.annotations, laid);
-                return { ...level, pieces, cap: 2 * Array.max(Array.map(level.annotations, sized), Order.Number), merged: (pieces.length === 1 && count > 1) || level.merge === 'merge' || (level.merge === 'auto' && pieces.some(({ line }, column) => line.advance() > advance(Array.getUnsafe(based, column)))) };
+                return { ...level, pieces, size: Array.max(Array.map(level.annotations, sized), Order.Number), merged: (pieces.length === 1 && count > 1) || level.merge === 'merge' || (level.merge === 'auto' && pieces.some(({ line }, column) => line.advance() > advance(Array.getUnsafe(based, column)))) };
             });
         const uprights = levels
             .filter((level) => level.position === 'inter-character')
@@ -109,13 +109,13 @@ class Ruby extends Data.Class<{ readonly bases: Array.NonEmptyReadonlyArray<Para
             const metrics = content(level.pieces.map(Struct.get('line')));
             const { sign, near, far } = SIDES[level.position];
             const boxes = level.merged
-                ? [{ x: 0, box: distribute(level.pieces, { width: spanned(widths), align: level.align, cap: level.cap }) }]
-                : level.pieces.map((piece, column) => ({ x: Array.getUnsafe(lefts, column), box: distribute([piece], { width: Array.getUnsafe(widths, column), align: level.align, cap: level.cap }) }));
+                ? [{ x: 0, box: distribute(level.pieces, { width: spanned(widths), align: level.align, cap: 2 * level.size }) }]
+                : level.pieces.map((piece, column) => ({ x: Array.getUnsafe(lefts, column), box: distribute([piece], { width: Array.getUnsafe(widths, column), align: level.align, cap: 2 * level.size }) }));
             return [{ ...held, [level.position]: held[level.position] + metrics[near] + metrics[far] }, boxes.flatMap(({ x, box }) => box.placed.map((piece) => ({ ...piece, x: x + piece.x, y: sign * (held[level.position] + metrics[near]) })))] as const;
         });
         const inset = (column: number, side: 'left' | 'right') => Option.match(Array.getUnsafe(settled, column), { onNone: () => Array.getUnsafe(widths, column), onSome: (box) => box[side] });
         const [start, end] = Direction.toVisual(direction, inset(Array.headNonEmpty(visual), 'left'), Array.getUnsafe(gutters, Array.lastNonEmpty(visual)) > 0 ? 0 : inset(Array.lastNonEmpty(visual), 'right'));
-        const half = Math.max(0, ...interlinear.flatMap(({ annotations }) => annotations.map(sized))) / 2;
+        const half = Math.max(0, ...interlinear.map(Struct.get('size'))) / 2;
         const hung = (offset: number, hang: number, allowed: boolean) => (allowed && Option.exists(Option.fromUndefinedOr(source.codePointAt(offset)), (point) => !UNHUNG.test(String.fromCodePoint(point))) ? Math.min(hang, half) : 0);
         const [left, right] = Direction.toVisual(direction, hung(at - 1, start, ALIGNS[align].hangs.start), hung(at + 1, end, ALIGNS[align].hangs.end));
         return Object.assign(
