@@ -9,8 +9,7 @@ import { HttpClient, HttpClientResponse } from 'effect/http';
 
 const START_TAG = /^<(?:[^>"']|"[^"]*"|'[^']*')*>/u;
 const VERSION_BODY = /^(?:<!--[\s\S]*?-->|[^<])*?(?=<\/Version\s*>)/u;
-const YAK_QUOTED_VERSION = /^\uFEFF?version:[ \t]*(?<quote>['"])(?<value>[^\r\n]*?)\k<quote>[ \t]*(?:#[^\r\n]*)?(?=\r?$)/dmu;
-const YAK_PLAIN_VERSION = /^\uFEFF?version:[ \t]*(?<value>[^#\r\n]+?)[ \t]*(?:#[^\r\n]*)?(?=\r?$)/dmu;
+const YAK_VERSION = /^\uFEFF?version:[ \t]*(?:(?<quote>['"])(?<quoted>[^\r\n]*?)\k<quote>|(?<plain>[^#\r\n]+?))[ \t]*(?:#[^\r\n]*)?(?=\r?$)/dmu;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -57,7 +56,8 @@ const DotnetVersionActions = versionActions({
                   Effect.flatMap(Schema.decodeUnknownEffect(YakManifest)),
                   Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} states no version`)),
                   Effect.flatMap(({ version }) =>
-                      Option.fromNullishOr((YAK_QUOTED_VERSION.exec(text) ?? YAK_PLAIN_VERSION.exec(text))?.indices?.groups?.['value']).pipe(
+                      Option.fromNullishOr(YAK_VERSION.exec(text)?.indices?.groups).pipe(
+                          Option.flatMapNullishOr((found) => found['quoted'] ?? found['plain']),
                           Option.map(([start, end]) => [text.slice(0, start), version, text.slice(end)] as const),
                           Effect.fromOption,
                           Effect.mapError(() => new Cause.NoSuchElementError(`${file} states no version`)),
@@ -147,9 +147,7 @@ const DotnetVersionActions = versionActions({
         const written = yield* Effect.forEach(
             manifestsToUpdate,
             Effect.fnUntraced(function* (file) {
-                const {
-                    manifest: [before, , after],
-                } = yield* read(file);
+                const [before, , after] = (yield* read(file)).manifest;
                 const updated = `${before}${newVersion}${after}`;
                 return yield* decode({ text: updated, file }).pipe(
                     Effect.filterOrFail(

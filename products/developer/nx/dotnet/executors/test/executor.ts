@@ -2,7 +2,7 @@ import { dirname, join, normalize, parse, resolve, sep } from 'node:path';
 import { executor } from '@rasm/nx/executor';
 import { paths } from '@rasm/nx/paths';
 import { run } from '@rasm/process/run';
-import { Array, Cause, Config, Console, Effect, Exit, FileSystem, flow, Formatter, Function, Option, PathFilter, Predicate, Result, Schema, SchemaTransformation, Stream, String, Struct } from 'effect';
+import { Array, Boolean, Cause, Config, Console, Effect, Exit, FileSystem, flow, Formatter, Option, PathFilter, Predicate, Result, Schema, SchemaTransformation, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -17,6 +17,8 @@ const Runner = Schema.Literals(['microsoft.testing.platform', 'vstest']);
 
 const Counters = Schema.Struct(Struct.Record(['total', 'executed', 'passed'], Schema.String.check(Schema.isPattern(/^[0-9]+$/u)).pipe(Schema.decodeTo(Schema.Int, SchemaTransformation.numberFromString))));
 
+const Identified = Schema.Struct(Struct.Record(['executionId', 'testId'], Schema.NonEmptyString));
+
 const GlobalJson = Schema.fromJsonString(
     Schema.Struct({
         test: Schema.optionalKey(Schema.Struct({ runner: Schema.optionalKey(Schema.String) })),
@@ -29,8 +31,8 @@ const children = (parent: Xml.Element, name?: string) => parent.children.filter(
 
 const descendants = (parent: Xml.Element, name: string): readonly Xml.Element[] => [...children(parent, name), ...children(parent).flatMap((child) => descendants(child, name))];
 
-const rows = (parent: Xml.Element, dataDriven: boolean): readonly (readonly [Xml.Element, boolean])[] =>
-    children(parent).flatMap((result) => [[result, dataDriven && result.attributes['resultType'] === 'DataDrivenDataRow'] as const, ...children(result, 'InnerResults').flatMap((inner) => rows(inner, result.attributes['resultType'] === 'DataDrivenTest'))]);
+const rows = (parent: Xml.Element, dataDriven: boolean): readonly (Xml.Element & { readonly dataRow: boolean })[] =>
+    children(parent).flatMap((result) => [{ ...result, dataRow: dataDriven && result.attributes['resultType'] === 'DataDrivenDataRow' }, ...children(result, 'InnerResults').flatMap((inner) => rows(inner, result.attributes['resultType'] === 'DataDrivenTest'))]);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -48,31 +50,24 @@ const testDotnet = executor(
         const fs = yield* FileSystem.FileSystem;
         const projectFile = resolve(root, project);
         const directory = resolve(root, resultsDirectory, configuration);
-        yield* Effect.when(
-            run(['dotnet', 'restore', projectFile, '--no-dependencies', `-p:Configuration=${configuration}`, '-warnAsError'], { cwd: dirname(projectFile) }),
-            Effect.findFirst(Array.fromNullishOr(assetsFile), (assets) => Effect.map(fs.exists(resolve(root, assets)), (present) => !present)).pipe(Effect.map(Option.isSome)),
-        );
-        const override = yield* Config.String('DOTNET_TEST_RUNNER').pipe(Config.map(flow(String.trim, String.toLowerCase)), Config.option);
-        const runner = yield* override.pipe(
-            Option.filter(Schema.is(Runner)),
-            Option.match({
-                onSome: Effect.succeed,
-                onNone: () =>
-                    Effect.findFirst(
-                        paths.ancestors(projectFile).map((at) => join(at, 'global.json')),
-                        (at) =>
-                            fs.stat(at).pipe(
-                                Effect.map(({ type }) => type === 'File'),
-                                Effect.orElseSucceed(Function.constFalse),
+        yield* Effect.forEach(Array.fromNullishOr(assetsFile), (assets) => Effect.when(run(['dotnet', 'restore', projectFile, '--no-dependencies', `-p:Configuration=${configuration}`, '-warnAsError'], { cwd: dirname(projectFile) }), Effect.map(fs.exists(resolve(root, assets)), Boolean.not)), { discard: true });
+        const runner = yield* Config.String('DOTNET_TEST_RUNNER').pipe(
+            Config.map(flow(String.trim, String.toLowerCase)),
+            Config.option,
+            Effect.map(Option.filter(Schema.is(Runner))),
+            Effect.flatMap(
+                Option.match({
+                    onSome: Effect.succeed,
+                    onNone: () =>
+                        Effect.findFirstFilter(paths.ancestors(projectFile), (at) =>
+                            fs.readFileString(join(at, 'global.json')).pipe(
+                                Effect.flatMap(Schema.decodeEffect(GlobalJson)),
+                                Effect.map(({ test }) => Result.succeed(test?.runner?.trim().toLowerCase())),
+                                Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Result.failVoid)),
                             ),
-                    ).pipe(
-                        Effect.flatMap(Effect.fromOption),
-                        Effect.flatMap(fs.readFileString),
-                        Effect.flatMap(Schema.decodeEffect(GlobalJson)),
-                        Effect.map(({ test }) => test?.runner?.trim().toLowerCase()),
-                        Effect.catchTag('NoSuchElementError', () => Effect.undefined),
-                    ),
-            }),
+                        ).pipe(Effect.map(Option.getOrUndefined)),
+                }),
+            ),
         );
         yield* fs.makeDirectory(directory, { recursive: true });
         const reports = yield* Effect.acquireRelease(fs.makeTempDirectory({ directory, prefix: 'run-' }), (folder, exit) =>
@@ -141,6 +136,12 @@ const testDotnet = executor(
                     );
                     const tests = rows(listing, false);
                     const { outcome } = summary.attributes;
+                    const { total, executed, passed } = yield* Schema.decodeUnknownEffect(Counters)(counts.attributes).pipe(Effect.mapError((cause) => refuse('invalid total, executed or passed counter', cause)));
+                    const extra = Array.findFirst(['failed', 'error', 'timeout', 'aborted', 'inconclusive', 'passedButRunAborted', 'notRunnable', 'notExecuted', 'disconnected', 'warning', 'completed', 'inProgress', 'pending'], (name) => counts.attributes[name] !== '0');
+                    const dataDriven = tests.filter(({ attributes }) => attributes['resultType'] === 'DataDrivenTest');
+                    const [definitions, entries] = [children(document, 'TestDefinitions'), children(document, 'TestEntries')];
+                    const defined = new Set(definitions.flatMap((definition) => children(definition).filter(({ namespace }) => namespace === TRX)).map(({ attributes }) => attributes['id']));
+                    const listed = new Map(entries.flatMap((entry) => descendants(entry, 'TestEntry')).map(({ attributes }) => [attributes['executionId'], attributes['testId']]));
                     yield* Option.firstSomeOf([
                         Array.findFirst(
                             children(summary, 'RunInfos').flatMap((infos) => children(infos, 'RunInfo')),
@@ -155,35 +156,19 @@ const testDotnet = executor(
                             ),
                         ),
                         Option.liftPredicate(`run outcome is ${outcome ?? 'missing'}`, () => outcome !== 'Completed' && outcome !== 'Passed'),
-                        Option.liftPredicate('unexpected element in test results', () => tests.some(([{ namespace, localName = '' }]) => namespace !== TRX || (localName !== 'UnitTestResult' && localName !== 'TestResultAggregation'))),
-                        Array.findFirst(tests, ([{ attributes }]) => attributes['outcome'] !== 'Passed').pipe(Option.map(([{ attributes }]) => `${attributes['testName'] ?? 'test'} outcome is ${attributes['outcome'] ?? 'missing'}`)),
-                    ]).pipe(Option.map(refuse), Effect.transposeOption);
-                    const { total, executed, passed } = yield* Schema.decodeUnknownEffect(Counters)(counts.attributes).pipe(Effect.mapError((cause) => refuse('invalid total, executed or passed counter', cause)));
-                    const extra = Array.findFirst(['failed', 'error', 'timeout', 'aborted', 'inconclusive', 'passedButRunAborted', 'notRunnable', 'notExecuted', 'disconnected', 'warning', 'completed', 'inProgress', 'pending'], (name) => counts.attributes[name] !== '0');
-                    const dataDriven = tests.filter(([{ attributes }]) => attributes['resultType'] === 'DataDrivenTest');
-                    const rowless = dataDriven.some(([element]) => !children(element, 'InnerResults').some((inner) => children(inner).length > 0));
-                    const [definitions, entries] = [children(document, 'TestDefinitions'), children(document, 'TestEntries')];
-                    const defined = new Set(definitions.flatMap((definition) => children(definition).filter(({ namespace }) => namespace === TRX)).map(({ attributes }) => attributes['id']));
-                    const listed = new Map(entries.flatMap((entry) => descendants(entry, 'TestEntry')).map(({ attributes }) => [attributes['executionId'], attributes['testId']]));
-                    yield* Option.firstSomeOf([
+                        Option.liftPredicate('unexpected element in test results', () => tests.some(({ namespace, localName = '' }) => namespace !== TRX || (localName !== 'UnitTestResult' && localName !== 'TestResultAggregation'))),
+                        Array.findFirst(tests, ({ attributes }) => attributes['outcome'] !== 'Passed').pipe(Option.map(({ attributes }) => `${attributes['testName'] ?? 'test'} outcome is ${attributes['outcome'] ?? 'missing'}`)),
                         Option.liftPredicate('no tests executed', () => executed === 0),
                         Option.liftPredicate(`not all tests passed (${total} total, ${executed} executed, ${passed} passed${Option.match(extra, { onNone: () => '', onSome: (name) => `, ${name}=${counts.attributes[name] ?? 'missing'}` })})`, () => total !== passed || executed !== passed || Option.isSome(extra)),
-                        Option.liftPredicate('data-driven result has no rows', () => rowless),
+                        Option.liftPredicate('data-driven result has no rows', () => dataDriven.some((element) => !children(element, 'InnerResults').some((inner) => children(inner).length > 0))),
                         Option.liftPredicate(`counters report ${passed} passed but the report contains ${tests.length} results`, () => passed !== tests.length && passed !== tests.length - dataDriven.length),
                         Option.liftPredicate(
                             'test results do not match the TRX definitions and entries',
                             () =>
                                 definitions.length !== 1 ||
                                 entries.length !== 1 ||
-                                new Set(tests.map(([{ attributes }]) => attributes['executionId'])).size !== tests.length ||
-                                tests.some(
-                                    ([
-                                        {
-                                            attributes: { executionId = '', testId = '' },
-                                        },
-                                        dataRow,
-                                    ]) => !String.isNonEmpty(executionId) || !String.isNonEmpty(testId) || !defined.has(testId) || (!dataRow && listed.get(executionId) !== testId),
-                                ),
+                                new Set(tests.map(({ attributes }) => attributes['executionId'])).size !== tests.length ||
+                                tests.some(({ attributes, dataRow }) => !Schema.is(Identified)(attributes) || !defined.has(attributes.testId) || (!dataRow && listed.get(attributes.executionId) !== attributes.testId)),
                         ),
                     ]).pipe(Option.map(refuse), Effect.transposeOption);
                 }),

@@ -34,15 +34,11 @@ const buildDotnet = executor.batch(
             nodes: tasks.map((data, index) => ({ index, data })),
             edges: tasks.flatMap(({ id }, target) => (taskGraph?.dependencies[id] ?? []).flatMap((dependency) => Array.fromNullishOr(positions.get(dependency.id))).map((source) => ({ source, target, data: undefined }))).map((edge, index) => ({ ...edge, index })),
         }).pipe(Graph.topo(), Graph.values);
-        const batches = Array.matchLeft(Array.fromIterable(ordered), {
-            onEmpty: () => [],
-            onNonEmpty: (head, tail) =>
-                Array.reduce(tail, [Array.of(head)], (grouped, task) => {
-                    const required = Array.map(taskGraph?.dependencies[task.id] ?? [], Struct.get('id'));
-                    const after = grouped.findLastIndex((group) => Array.intersection(required, Array.map(group, Struct.get('id'))).length > 0);
-                    const at = grouped.findIndex(([{ options }], index) => index >= after && Equal.equals(Struct.omit(options, ['project', 'outputs']), Struct.omit(task.options, ['project', 'outputs'])));
-                    return Option.getOrElse(Array.modify(grouped, at, Array.append(task)), () => [...grouped, Array.of(task)]);
-                }),
+        const batches = Array.reduce(ordered, Array.empty<Array.NonEmptyArray<(typeof tasks)[number]>>(), (grouped, task) => {
+            const required = Array.map(taskGraph?.dependencies[task.id] ?? [], Struct.get('id'));
+            const after = grouped.findLastIndex((group) => Array.intersection(required, Array.map(group, Struct.get('id'))).length > 0);
+            const at = grouped.findIndex((group, index) => index >= after && Equal.equals(Struct.omit(Array.headNonEmpty(group).options, ['project', 'outputs']), Struct.omit(task.options, ['project', 'outputs'])));
+            return Option.getOrElse(Array.modify(grouped, at, Array.append(task)), () => [...grouped, Array.of(task)]);
         });
         return Stream.fromIterable(batches).pipe(
             Stream.mapEffect(
