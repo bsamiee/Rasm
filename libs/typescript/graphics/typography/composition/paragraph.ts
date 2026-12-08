@@ -320,7 +320,7 @@ class Paragraph extends Data.Class<{
             const justified = Array.match(pieces.filter(Item.$is('Text')), {
                 onEmpty: () => ({ runs: Array.empty<ReturnType<typeof Justification.justify>['runs'][number]>(), addedWidths: Struct.Record(Justification.Mechanism.literals, 0) }),
                 onNonEmpty: (texts) =>
-                    Justification.justify(Array.map(texts, Struct.get('shaping')), style, {
+                    Justification.justify(Array.map(texts, Struct.get('shaping')), style.used(), {
                         width: line.width + line.leftHang + line.rightHang - Math.sumPrecise(pieces.map(Item.$match({ Text: () => 0, Tab: () => 0, Inline: Struct.get('width'), Initial: ({ shaping }) => ShapedText.of(shaping.font, shaping.run, shaping.style).advance() }))),
                         justified: alignment.justified,
                     }),
@@ -436,6 +436,7 @@ const tabStop = ({ tabs, shaping, pen }: { readonly tabs: ParagraphStyle['tabs']
 };
 const list = ({ text, style, items, bidi }: Paragraph, breaks: readonly Break[]): List => {
     const tex = parameters(style);
+    const used = style.used();
     const tables = ParagraphStyle.fields.margins.schema.match(style.margins, { Flush: () => Option.none(), Optical: ({ hanging }) => Option.some(composeProtrusion(latinProtrusion, null, hanging)) });
     const credits = (shaping: Shaping, shaped: () => ShapedText) =>
         tables.pipe(
@@ -458,9 +459,9 @@ const list = ({ text, style, items, bidi }: Paragraph, breaks: readonly Break[])
             }),
         );
     const fill = ({ span, shaping }: Extract<Item, { readonly shaping: Shaping }>) => {
-        const capacity = Justification.capacity(shaping, style);
+        const capacity = Justification.capacity(shaping, used);
         const flex = (side: 'stretch' | 'shrink') => Math.sumPrecise(Record.values(Struct.omit(capacity, ['glyph'])).map(Struct.get(side)));
-        return { ...RIGID, width: Justification.measureWidth([shaping], style), text: span.slice(text), ...credits(shaping, () => ShapedText.of(shaping.font, shaping.run, shaping.style)), expStretch: capacity.glyph.stretch, expShrink: capacity.glyph.shrink, trackStretch: flex('stretch'), trackShrink: flex('shrink') };
+        return { ...RIGID, width: Justification.measureWidth([shaping], used), text: span.slice(text), ...credits(shaping, () => ShapedText.of(shaping.font, shaping.run, shaping.style)), expStretch: capacity.glyph.stretch, expShrink: capacity.glyph.shrink, trackStretch: flex('stretch'), trackShrink: flex('shrink') };
     };
     const ordered = Array.dedupeWith(
         Array.sortWith(
@@ -479,8 +480,8 @@ const list = ({ text, style, items, bidi }: Paragraph, breaks: readonly Break[])
             { ...FLAT, item: { type: ItemType.Penalty, run: 0, ...fields }, span: at },
             ...(trailing && content.end < span.end
                 ? clip(items, Span.make({ start: content.end, end: span.end })).map((piece): Atom => {
-                      const word = Item.$is('Text')(piece) ? Justification.capacity(piece.shaping, style).word : { stretch: 0, shrink: 0 };
-                      return { ...FLAT, item: { ...GLUE, width: Item.$is('Text')(piece) ? Justification.measureWidth([piece.shaping], style) : 0, stretch: word.stretch, shrink: word.shrink }, span: piece.span, tab: Item.$is('Tab')(piece) ? Option.some(piece.shaping) : Option.none() };
+                      const word = Item.$is('Text')(piece) ? Justification.capacity(piece.shaping, used).word : { stretch: 0, shrink: 0 };
+                      return { ...FLAT, item: { ...GLUE, width: Item.$is('Text')(piece) ? Justification.measureWidth([piece.shaping], used) : 0, stretch: word.stretch, shrink: word.shrink }, span: piece.span, tab: Item.$is('Tab')(piece) ? Option.some(piece.shaping) : Option.none() };
                   })
                 : []),
         ];

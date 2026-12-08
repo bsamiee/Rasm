@@ -27,14 +27,14 @@ const Alignment = Schema.TaggedUnion({
     },
 });
 const Spacing = Schema.Struct(
-    Record.map({ word: 1, letter: 0, glyph: 1 }, (value) =>
-        Schema.Struct(Struct.Record(['min', 'desired', 'max'], Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(value)))))
+    Record.map({ word: { min: 0.8, desired: 1, max: 1.33 }, letter: { min: 0, desired: 0, max: 0 }, glyph: { min: 1, desired: 1, max: 1 } }, (range) =>
+        Schema.Struct(Record.map(range, (value) => Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(value)))))
             .check(Schema.makeFilter(({ min, desired, max }) => Number.between(desired, { minimum: min, maximum: max }), { expected: 'min <= desired <= max' }))
-            .pipe(Schema.withConstructorDefault(Effect.succeed(Struct.Record(['min', 'desired', 'max'], value)))),
+            .pipe(Schema.withConstructorDefault(Effect.succeed(range))),
     ),
 )
     .check(Schema.makeFilter(({ glyph }) => glyph.min > 0, { expected: 'glyph.min > 0' }))
-    .annotate({ description: 'Word and letter ratios of the space advance, letter added between letters, glyph ratio of glyph width' });
+    .annotate({ description: 'InDesign justification: word and letter ratios of the space advance, letter added between letters, glyph ratio of glyph width, min and max bounding justified paragraphs alone' });
 const Priority = Schema.Struct(Record.map({ word: 0, alternates: 1, ligatures: 2, letter: 9, glyph: 10 }, (rank) => Rank.pipe(Schema.withConstructorDefault(Effect.succeed(rank)))));
 const Groups = Schema.Struct({
     groups: Schema.Array(Schema.String.annotate({ description: 'ICU joining group (Beh, FarsiYeh)' })),
@@ -243,6 +243,12 @@ class ParagraphStyle extends Schema.Class<ParagraphStyle, { readonly brand: uniq
             }),
         }).pipe(Effect.mapError((issue) => new Schema.SchemaError(issue)));
 
+    used() {
+        return Alignment.match(this.alignment, {
+            Aligned: () => ParagraphStyle.make({ ...this, spacing: Record.map(this.spacing, ({ desired }) => ({ min: desired, desired, max: desired })), ligatures: [] }),
+            Justified: () => this,
+        });
+    }
     lineAlignment(line: { readonly last: boolean; readonly single: boolean; readonly direction: Direction }) {
         const [left, right] = Direction.toVisual(line.direction, 'start' as const, 'end' as const);
         const sides = { start: 'start', center: 'center', end: 'end', left, right, justified: 'justified' } as const;
