@@ -412,17 +412,15 @@ Store.layer(Postgres.layer, Postgres.database)('postgres', (it) => {
     );
 
     it.effect(
-        'adopts a hand-made table under a renamed column whose name its check also uses as a function and a literal, and refuses a changed check',
+        'adopts a hand-made table under a renamed column whose name its check also uses as a function and a literal, and swaps a changed check',
         Effect.fnUntraced(function* () {
             const sql = yield* SqlClient.SqlClient;
             yield* sql`CREATE TABLE legacy (id text NOT NULL PRIMARY KEY, lower text NOT NULL CHECK (lower(lower) = lower), state text NOT NULL CHECK (state IN ('lower', 'upper')))`;
             yield* sql`INSERT INTO legacy (id, lower, state) VALUES ('a', 'kept', 'lower')`;
-            const changed = yield* Store.refusal([restated]);
+            yield* Catalog.reconcile(Store.declared([restated]));
+            const swapped = yield* Effect.flip(sql`INSERT INTO legacy (id, lower, state) VALUES ('b', 'next', 'upper')`);
             yield* Catalog.reconcile(Store.declared([slugged]));
-            assert.deepStrictEqual(
-                { changed, adopted: yield* Store.stored('legacy'), pending: yield* Store.pending(Store.declared([slugged])) },
-                { changed: [{ table: 'legacy', columns: ['state'], reason: { _tag: 'Retype' } }], adopted: [{ id: 'a', slug: 'kept', state: 'lower' }], pending: { statements: [], concurrent: [] } },
-            );
+            assert.deepStrictEqual({ swapped: store.fault(swapped), adopted: yield* Store.stored('legacy'), pending: yield* Store.pending(Store.declared([slugged])) }, { swapped: store.check, adopted: [{ id: 'a', slug: 'kept', state: 'lower' }], pending: { statements: [], concurrent: [] } });
         }),
     );
 
