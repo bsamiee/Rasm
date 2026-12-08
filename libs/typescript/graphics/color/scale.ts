@@ -1,26 +1,56 @@
-import { spaces } from 'colorjs.io/fn';
-import { Array, Number, Option, Schema } from 'effect';
+import { defaults, spaces } from 'colorjs.io/fn';
+import { constrain } from 'colorjs.io/src/angles.js';
+import { Array, Function, Number, Option, Order, Record, Schema, pipe } from 'effect';
 import { Color } from '#/color';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 class Scale extends Schema.Class<Scale, { readonly brand: unique symbol }>('Scale')({
-    stops: Schema.NonEmptyArray(Schema.Struct({ step: Schema.Finite, color: Color })),
+    surface: Color,
+    stops: Schema.NonEmptyArray(Color),
 }) {
     // --- [CONSTRUCTORS]
 
-    static readonly tonal = (
-        seed: Color,
-        {
-            steps = [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950],
-            gamut = spaces.sRGB,
-            space = gamut,
-            lightness = { minimum: 0.14, maximum: 0.98 },
-        }: { readonly steps?: Array.NonEmptyReadonlyArray<number>; readonly gamut?: Color['space']; readonly space?: Color['space']; readonly lightness?: { readonly minimum: number; readonly maximum: number } } = {},
-    ): Scale => {
-        const [lowest, highest] = [Array.min(steps, Number.Order), Array.max(steps, Number.Order)];
+    static readonly solve = (seed: Color, { surface, targets, gamut = Color.gamuts.sRGB, shift = 0 }: { readonly surface: Color; readonly targets: Array.NonEmptyReadonlyArray<Parameters<Color['margin']>[1]>; readonly gamut?: (typeof Color.gamuts)[keyof typeof Color.gamuts]; readonly shift?: number }): Scale => {
+        const [anchor, share, hue] = pipe(
+            seed.gamut(),
+            Option.flatMap((space) => Array.findFirst(Record.values(Color.gamuts), (row) => row.space === space)),
+            Option.getOrElse(() => gamut),
+            (source) => seed.to(source.oklch).coords,
+        );
+        const tone = (lightness: number) => Color.of(gamut.oklch, [lightness, Color.clampUnit(share ?? 0), hue === null ? null : constrain(hue + shift * (lightness - (anchor ?? lightness)))], seed.alpha).to(spaces.OKLCH);
+        const luminance = surface.luminance();
+        const side = (color: Color) => Math.sign(color.compositeOver(surface).luminance() - luminance);
+        const extreme = Array.max(
+            [0, 1],
+            Order.mapInput(Number.Order, (end: number) => {
+                const color = tone(end);
+                return Array.min(
+                    Array.map(targets, (level) => color.margin([surface], level)),
+                    Number.Order,
+                );
+            }),
+        );
+        const toward = side(tone(extreme));
         return Scale.make({
-            stops: Array.map(steps, (step) => ({ step, color: seed.withLightness(lightness.maximum - Option.getOrElse(Number.divide(step - lowest, highest - lowest), () => 0.5) * (lightness.maximum - lightness.minimum), gamut).to(space) })),
+            surface,
+            stops: pipe(
+                targets,
+                Array.map(
+                    (level) =>
+                        Array.range(1, Math.ceil(defaults.precision * Math.log2(10))).reduce(
+                            (bound) => {
+                                const middle = (bound.pass + bound.fail) / 2;
+                                const color = tone(middle);
+                                return side(color) === toward && color.margin([surface], level) >= 1 ? { pass: middle, fail: bound.fail } : { pass: bound.pass, fail: middle };
+                            },
+                            { pass: extreme, fail: 1 - extreme },
+                        ).pass,
+                ),
+                Array.sort(Order.flip(Order.mapInput(Number.Order, (lightness: number) => Math.abs(lightness - extreme)))),
+                Array.dedupe,
+                Array.map(tone),
+            ),
         });
     };
 
@@ -28,11 +58,13 @@ class Scale extends Schema.Class<Scale, { readonly brand: unique symbol }>('Scal
 
     static readonly gradient = (stops: Array.NonEmptyReadonlyArray<Color>, count: number, { gamut = spaces.sRGB, ...options }: NonNullable<Parameters<typeof Color.interpolate>[1]> & { readonly gamut?: Color['space'] } = {}): Array.NonEmptyReadonlyArray<Color> => {
         const at = Color.interpolate(stops, options);
-        return Array.makeBy(Math.floor(count), (index) => {
-            const color = at(Number.divide(index, Math.floor(count) - 1).pipe(Option.getOrElse(() => 0.5)));
-            return color.withLightness(color.to(spaces.OKLCH).coords[0] ?? 0, gamut);
-        });
+        const positions = Array.makeBy(count, Function.identity);
+        return Array.map(positions, (index) => at(Number.divide(index, positions.length - 1).pipe(Option.getOrElse(() => 0.5))).toGamut({ space: gamut }));
     };
+
+    at(level: Parameters<Color['margin']>[1]): Option.Option<Color> {
+        return Array.findFirst(this.stops, (color) => color.margin([this.surface], level) >= 1);
+    }
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------
