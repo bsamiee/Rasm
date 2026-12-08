@@ -1,8 +1,9 @@
 import { ChildProcess } from 'node:child_process';
-import { layer, type NodeServices } from '@effect/platform-node/NodeServices';
+import { layer } from '@effect/platform-node/NodeServices';
 import { emitPluginWorkerLog, killChildOnHostExit } from '@nx/devkit/internal';
 import { spawn } from '@rasm/process/spawn';
 import { Array, Cause, ConfigProvider, Effect, Formatter, Inspectable, Layer, Logger, ManagedRuntime, Match, Scope } from 'effect';
+import { FetchHttpClient } from 'effect/http';
 import { ChildProcessSpawner } from 'effect/process';
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -34,7 +35,7 @@ const logger = Logger.layer([
     }),
 ]);
 
-const services = spawn.layer.pipe(Layer.provideMerge(trackedSpawner), Layer.provideMerge(Layer.merge(layer, logger)));
+const services = spawn.layer.pipe(Layer.provideMerge(trackedSpawner), Layer.provideMerge(Layer.mergeAll(layer, logger, FetchHttpClient.layer)));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -52,7 +53,9 @@ const normalizeError = (error: unknown): Error =>
 
 const managed = ManagedRuntime.make(services);
 
-const runtime = Object.assign(<A, E>(effect: Effect.Effect<A, E, NodeServices | Scope.Scope>) => managed.runPromise(effect.pipe(Effect.mapError(normalizeError), Effect.scoped, Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv()))), {
+type runtime = { readonly Services: Layer.Success<typeof services> | Scope.Scope };
+
+const runtime = Object.assign(<A, E>(effect: Effect.Effect<A, E, runtime['Services']>) => managed.runPromise(effect.pipe(Effect.mapError(normalizeError), Effect.scoped, Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv()))), {
     layer: services,
     managed,
     normalizeError,

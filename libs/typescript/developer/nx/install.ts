@@ -1,9 +1,7 @@
 import { constants, cp } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import process from 'node:process';
-import { parentPort, workerData } from 'node:worker_threads';
-import { Array, Cause, Effect, Exit, FileSystem, Function, Option, Record, Schema, Struct } from 'effect';
-import { evaluate } from '#/worker';
+import { platform } from 'node:process';
+import { Array, Effect, FileSystem, Option, Record, Result } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -11,11 +9,6 @@ const PLATFORM_SWAPS: Record.ReadonlyRecord<string, { readonly library: string; 
     darwin: { library: 'libSystem.B.dylib', symbol: 'renameatx_np', atCwd: -2, flag: 2 },
     linux: { library: 'libc.so.6', symbol: 'renameat2', atCwd: -100, flag: 2 },
 };
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const SwapPairs = Schema.Array(Schema.Tuple([Schema.String, Schema.String]));
-const SwapReply = Schema.Array(Schema.Boolean);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -32,51 +25,22 @@ const install = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
         }),
         { concurrency: 'unbounded' },
     );
-    const existing = staged.filter(Struct.get('replaced'));
-    const swapped =
-        Record.has(PLATFORM_SWAPS, process.platform) && Array.isReadonlyArrayNonEmpty(existing)
-            ? yield* evaluate
-                  .once(
-                      new URL(import.meta.url),
-                      existing.map(({ from, to }) => [from, to] as const),
-                      'Atomic install swap worker failed',
-                  )
-                  .pipe(Effect.flatMap(Schema.decodeUnknownEffect(SwapReply)))
-            : existing.map(Function.constFalse);
-    const refused = Array.zip(existing, swapped)
-        .filter(([, ok]) => !ok)
-        .map(([pair]) => pair);
-    yield* Effect.forEach(refused, ({ from, to }) => fs.rename(to, `${from}.replaced`), { discard: true });
-    yield* Effect.forEach([...refused, ...staged.filter(({ replaced }) => !replaced)], ({ from, to }) => fs.rename(from, to), { discard: true });
-}, Effect.scoped);
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-Option.match(Option.fromNullishOr(parentPort), {
-    onNone: Function.constVoid,
-    onSome: (port) => {
-        Effect.runCallback(
-            Effect.gen(function* () {
-                const pairs = yield* Schema.decodeUnknownEffect(SwapPairs)(workerData);
-                const platformSwap = yield* Effect.fromOption(Record.get(PLATFORM_SWAPS, process.platform));
+    const [existing, fresh] = Array.partition(staged, (item) => (item.replaced ? Result.succeed(item) : Result.fail(item)));
+    const refused = yield* Record.get(PLATFORM_SWAPS, platform).pipe(
+        Option.filter(() => Array.isReadonlyArrayNonEmpty(existing)),
+        Option.match({
+            onNone: () => Effect.succeed(existing),
+            onSome: Effect.fnUntraced(function* ({ library, symbol, atCwd, flag }) {
                 const { DynamicLibrary } = yield* Effect.promise(() => import('node:ffi'));
-                const library = yield* Effect.acquireDisposable(Effect.sync(() => new DynamicLibrary(platformSwap.library)));
-                const swap = library.getFunction(platformSwap.symbol, { arguments: ['int32', 'string', 'int32', 'string', 'uint32'], return: 'int32' });
-                return pairs.map(([from, to]) => swap(platformSwap.atCwd, from, platformSwap.atCwd, to, platformSwap.flag) === 0);
-            }).pipe(Effect.scoped),
-            {
-                onExit: Exit.match({
-                    onSuccess: (results) => {
-                        port.postMessage(results);
-                    },
-                    onFailure: (cause) => {
-                        throw Cause.prettyErrors(cause)[0] ?? new Error(Cause.pretty(cause));
-                    },
-                }),
-            },
-        );
-    },
-});
+                const opened = yield* Effect.acquireDisposable(Effect.sync(() => new DynamicLibrary(library)));
+                const exchange = opened.getFunction(symbol, { arguments: ['int32', 'string', 'int32', 'string', 'uint32'], return: 'int32' });
+                return yield* Effect.filter(existing, ({ from, to }) => Effect.sync(() => exchange(atCwd, from, atCwd, to, flag) !== 0));
+            }),
+        }),
+    );
+    yield* Effect.forEach(refused, ({ from, to }) => fs.rename(to, `${from}.replaced`), { discard: true });
+    yield* Effect.forEach([...refused, ...fresh], ({ from, to }) => fs.rename(from, to), { discard: true });
+}, Effect.scoped);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

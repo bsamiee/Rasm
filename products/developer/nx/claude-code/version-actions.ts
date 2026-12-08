@@ -35,7 +35,7 @@ const ClaudeCodeVersionActions = versionActions({
             Effect.fnUntraced(function* (file) {
                 const text = yield* versionActions.readText(tree, file);
                 const { name } = yield* decodeManifest(text, file);
-                const updated = applyEdits(text, modify(text, ['version'], version, { formattingOptions: versionActions.detectJsonFormatting(text) }));
+                const updated = applyEdits(text, modify(text, ['version'], version, {}));
                 yield* decodeManifest(updated, file).pipe(
                     Effect.filterOrFail(
                         (written) => written.version === version,
@@ -61,7 +61,6 @@ const ClaudeCodeVersionActions = versionActions({
             const remote = (yield* run(['git', 'remote', 'get-url', 'origin'], { cwd: tree.root })).stdout.trim();
             const slug = yield* Effect.fromNullishOr(extractGitHubRepoSlug(remote, hostname)).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `Failed to extract GitHub owner/repo slug from ${remote}`)));
             const { gitTag } = new ReleaseVersion({ version, releaseTagPattern: releaseGroup.releaseTag.pattern, projectName: projectGraphNode.name, releaseGroupName: releaseGroup.name });
-            const formattingOptions = versionActions.detectJsonFormatting(text);
             return {
                 file: marketplace,
                 updated: (
@@ -70,7 +69,7 @@ const ClaudeCodeVersionActions = versionActions({
                         [['source', 'sha256'], undefined],
                         [['version'], undefined],
                     ] as const
-                ).reduce<string>((current, [path, value]) => applyEdits(current, modify(current, ['plugins', index, ...path], value, { formattingOptions })), text),
+                ).reduce<string>((edited, [path, value]) => applyEdits(edited, modify(edited, ['plugins', index, ...path], value, {})), text),
             };
         }).pipe(Effect.catchNoSuchElement);
         return [...edits, ...Option.toArray(listed)].map(({ file, updated }) => {

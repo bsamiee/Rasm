@@ -28,9 +28,9 @@ const plugin = createPlugin({
     module: import.meta.url,
     glob: '**/{package,project}.json',
     options: Options,
-    prepare: (missed, { configFiles, multiGlob }) => {
+    prepare: (missed, { configFiles, glob }) => {
         const rootFile = pickPrimary(configFiles, ['package.json', 'project.json']);
-        return Effect.when(Effect.tryPromise({ try: () => multiGlob(ROOT_GLOBS), catch: (cause) => new Cause.UnknownError(cause, 'Failed to scan workspace root maintenance files') }), Effect.succeed(rootFile !== undefined && missed.includes(rootFile))).pipe(
+        return Effect.when(glob(ROOT_GLOBS), Effect.succeed(rootFile !== undefined && missed.includes(rootFile))).pipe(
             Effect.map(Option.getOrElse(() => [])),
             Effect.map(([miseFiles = [], lockFiles = [], hkFiles = [], workflows = [], actions = []]) => ({
                 rootFile,

@@ -1,5 +1,6 @@
 import { join, posix } from 'node:path';
 import { DependencyType, escapeGlob, normalizePath, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
+import { paths } from '@rasm/nx/paths';
 import { createPlugin } from '@rasm/nx/plugin';
 import { Array, Data, Effect, FileSystem, Graph, Option, Order, Record, Schema, String, Struct } from 'effect';
 import { Engine } from '#/engine';
@@ -37,7 +38,7 @@ const plugin = createPlugin({
     technology: 'unreal',
     versionActions: true,
     dependencies: true,
-    prepare: (_, { workspaceRoot, configFiles, isContained }) =>
+    prepare: (_, { workspaceRoot, configFiles }) =>
         Effect.forEach(
             Array.sort(configFiles, Order.String),
             Effect.fnUntraced(function* (file) {
@@ -60,7 +61,7 @@ const plugin = createPlugin({
                         target: user.index,
                         contained:
                             Descriptor.$is('Project')(user.descriptor) &&
-                            folders(user.descriptor.manifest).some((folder) => isContained(posix.relative(posix.join(user.descriptor.root, folder), used.descriptor.root))) &&
+                            folders(user.descriptor.manifest).some((folder) => paths.isContained(posix.relative(posix.join(user.descriptor.root, folder), used.descriptor.root))) &&
                             !user.descriptor.manifest.Plugins.some(({ name, enabled }) => !enabled && name === used.descriptor.name),
                         referenced: used.index !== user.index && user.descriptor.manifest.Plugins.some(({ name, enabled }) => enabled && name === used.descriptor.name),
                     }),
@@ -68,7 +69,7 @@ const plugin = createPlugin({
                 return { uses, graph: Graph.fromSnapshot({ type: 'directed', nodes: descriptors.map((data, index) => ({ index, data })), edges: uses.map(({ source, target }, index) => ({ index, source, target, data: undefined })) }) };
             }),
         ),
-    nodes: (file, { options, executor, targetName, input, isContained, resolveOutput }, prepared) =>
+    nodes: (file, { options, executor, targetName, input, resolveOutput, platformInput }, prepared) =>
         Option.match(
             prepared.graph.pipe(
                 Graph.findNode((descriptor) => descriptor.file === file),
@@ -101,7 +102,7 @@ const plugin = createPlugin({
                     const output = resolved === '.' ? posix.join(root, 'Saved') : resolved;
                     const sourceInput = input(root);
                     const released = String.isNonEmpty(manifest.VersionName ?? '');
-                    const inputs = [sourceInput, `^${sourceInput}`, { runtime: 'node -p process.platform+process.arch' }, ...Descriptor.$match(descriptor, { Project: () => [], Plugin: () => [posix.join('{workspaceRoot}', escapeGlob(root), '**/*')] })];
+                    const inputs = [sourceInput, `^${sourceInput}`, platformInput, ...Descriptor.$match(descriptor, { Project: () => [], Plugin: () => [posix.join('{workspaceRoot}', escapeGlob(root), '**/*')] })];
                     const cached = { cache: true, inputs, ...(installs.length > 0 && { dependsOn: [{ projects: installs, target: install }] }) };
                     const editor = { descriptor: file, hosts: loaders.map(Struct.get('file')), ...(digests.length > 0 && { engineIdentity: digests.join(':') }) };
                     const packaging = { ...editor, dependencies: Array.dedupe(dependencies.filter(({ referenced }) => referenced).map(({ used }) => used.file)).toSorted() };
@@ -118,7 +119,7 @@ const plugin = createPlugin({
                                         posix.join(root, 'Binaries'),
                                         ...folders(manifest)
                                             .map((folder) => posix.join(root, folder))
-                                            .filter(isContained)
+                                            .filter(paths.isContained)
                                             .map((folder) => posix.join(escapeGlob(folder), '**', 'Binaries')),
                                     ].map((folder) => posix.join('{workspaceRoot}', folder)),
                                     options: { ...editor, arguments: ['Development'] },

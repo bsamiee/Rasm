@@ -1,17 +1,27 @@
-import { ZipFile } from 'node:zlib';
-import { Cause, Effect, Option } from 'effect';
+import { constants } from 'node:fs';
+import { Array, Cause, Effect, FileSystem, Order, Stream } from 'effect';
+import { Zip } from 'effect/encoding';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
-const normalizeMember = (entry: string): string => entry.replaceAll('\\', '/').replace(/^(?:\.\/|\/)+/u, '');
-
-const readZipEntry = Effect.fnUntraced(function* (archivePath: string, member: string) {
-    const pattern = new RegExp(`^(?:[^/]+/)?${RegExp.escape(normalizeMember(member))}$`, 'u');
-    const archive = yield* Effect.acquireDisposable(Effect.promise(() => ZipFile.open(archivePath)));
-    const matched = yield* Effect.fromOption(Option.fromUndefinedOr(archive.keys().find((entryPath) => pattern.test(normalizeMember(entryPath)))), () => new Cause.NoSuchElementError(`${member} in ${archivePath}`));
-    return yield* Effect.promise(() => archive.getSync(matched).content());
-}, Effect.scoped);
+const zip = {
+    read: Effect.fnUntraced(function* (archive: string, member: string) {
+        const fs = yield* FileSystem.FileSystem;
+        const found = yield* fs.stream(archive).pipe(
+            Stream.pipeThroughChannel(Zip.decode()),
+            Stream.filter(({ header }) => header.path === member),
+            Stream.mapEffect(({ body }) => Stream.mkUint8Array(body)),
+            Stream.runHead,
+        );
+        return yield* Effect.fromOption(found, () => new Cause.NoSuchElementError(`${member} in ${archive}`));
+    }),
+    write: Effect.fnUntraced(function* (destination: string, entries: Iterable<readonly [name: string, source: string]>) {
+        const fs = yield* FileSystem.FileSystem;
+        const files = yield* Effect.forEach(entries, ([name, source]) => Effect.map(fs.stat(source), ({ type, mode }) => (type === 'File' ? [Zip.fileStream(name, fs.stream(source), { mode: mode & ~constants.S_IFMT })] : [])), { concurrency: 'unbounded' });
+        yield* Stream.fromIterable(Array.sortWith(files.flat(), ({ header }) => header.path, Order.String)).pipe(Stream.pipeThroughChannel(Zip.encode()), Stream.run(fs.sink(destination)));
+    }),
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { readZipEntry };
+export { zip };

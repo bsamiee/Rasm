@@ -1,9 +1,8 @@
 import { dirname, join } from 'node:path';
-import type { NodeServices } from '@effect/platform-node/NodeServices';
 import { joinPathFragments, type ProjectGraph, type ProjectGraphDependency, type Tree } from '@nx/devkit';
 import { globWithWorkspaceContext } from '@nx/devkit/internal';
 import { run } from '@rasm/process/run';
-import { Array, Cause, Effect, FileSystem, Match, Option, Predicate, type Record, Result, Schema, type Scope, SemVer, Struct } from 'effect';
+import { Array, Cause, Effect, FileSystem, Match, Option, Predicate, type Record, Result, Schema, SemVer, Struct } from 'effect';
 import { type AfterAllProjectsVersioned, type ResolveVersionForDependency, VersionActions } from 'nx/release';
 import type { BUMP_TYPE_REASON_TEXT } from 'nx/src/command-line/release/version/release-group-processor';
 import { runtime } from '#/runtime';
@@ -14,7 +13,7 @@ type DependencyCollection = Extract<VersionActions['finalConfigForProject']['pre
 
 type VersionActionsConstructor = new (...args: ConstructorParameters<typeof VersionActions>) => VersionActions;
 
-type ActionEffect<A> = Effect.Effect<A, Error | readonly Error[], NodeServices | Scope.Scope>;
+type ActionEffect<A> = Effect.Effect<A, Error | readonly Error[], runtime['Services']>;
 
 interface ActionsContext<Options> {
     readonly actions: VersionActions;
@@ -47,16 +46,6 @@ const DEPENDENCY_REASONS: ReadonlySet<string> = new Set<keyof typeof BUMP_TYPE_R
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const readText = (tree: Tree, file: string) => Effect.fromOption(Option.fromNullishOr(tree.read(file, 'utf-8')), () => new Cause.NoSuchElementError(`${file} does not exist`));
-
-const detectJsonFormatting = (text: string) => {
-    const eol = text.includes('\r\n') ? '\r\n' : '\n';
-    return Option.fromUndefinedOr(/^(?<indent>[ \t]+)"/mu.exec(text)?.groups?.['indent'] ?? /^[ \t]+(?=\S)/mu.exec(text)?.[0]).pipe(
-        Option.match({
-            onNone: () => ({ insertSpaces: true, tabSize: 4, eol }),
-            onSome: (indent) => (indent.startsWith('\t') ? { insertSpaces: false, tabSize: 1, eol } : { insertSpaces: true, tabSize: indent.length, eol }),
-        }),
-    );
-};
 
 const preservedDependencyCollections = (setting: boolean | readonly DependencyCollection[] | undefined): ReadonlySet<DependencyCollection> =>
     new Set(
@@ -219,7 +208,6 @@ type versionActions = {
 
 const versionActions = Object.assign(createVersionActions, {
     readText,
-    detectJsonFormatting,
     preservedDependencyCollections,
     requireStableSemver,
     updateLocks,

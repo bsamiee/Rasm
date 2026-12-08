@@ -2,7 +2,6 @@ import { join, posix } from 'node:path';
 import { executor } from '@rasm/nx/executor';
 import { releaseTag } from '@rasm/nx/release-tag';
 import { Cause, Console, Effect, FileSystem, Option, Pull, Schema } from 'effect';
-import { FetchHttpClient } from 'effect/http';
 import { Listing } from '#/listing';
 import { Manifest } from '#/manifest';
 import { WebStore } from '#/web-store';
@@ -20,7 +19,7 @@ const publishExtension = executor(
     }),
     function* ({ dryRun, credential, publisher, deployTarget }, context) {
         const fs = yield* FileSystem.FileSystem;
-        const [released, store] = yield* Effect.all([releaseTag(context), WebStore.connect({ credential, publisher }).pipe(Effect.provide(FetchHttpClient.layer))], { concurrency: 'unbounded' });
+        const [released, store] = yield* Effect.all([releaseTag(context), WebStore.connect({ credential, publisher })], { concurrency: 'unbounded' });
         const stop = (reason: string) => (dryRun ? Console.log(`dry-run ${context.project.name}: ${reason}`) : Cause.done(`skipped ${context.project.name}: ${reason}`));
         yield* Effect.when(stop('no tag at HEAD'), Effect.succeed(Option.isNone(released)));
         yield* Effect.when(stop(`${credential} or ${publisher} not set`), Effect.succeed(Option.isNone(store)));

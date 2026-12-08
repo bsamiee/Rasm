@@ -96,7 +96,7 @@ class Engine extends Data.Class<{
             () => UnrealError.of({ _tag: 'UnsupportedHost', platform }, project)(),
         );
         const epic = yield* settings;
-        const [ini, launcher, chain] = [join(epic, 'UnrealEngine', 'Install.ini'), join(epic, 'UnrealEngineLauncher', 'LauncherInstalled.dat'), paths.dirChain(dirname(project))];
+        const [ini, launcher, chain] = [join(epic, 'UnrealEngine', 'Install.ini'), join(epic, 'UnrealEngineLauncher', 'LauncherInstalled.dat'), paths.ancestors(project)];
         const registry = Effect.all(
             [
                 fs.readFileString(launcher).pipe(

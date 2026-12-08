@@ -1,4 +1,4 @@
-import { readZipEntry } from '@rasm/nx/zip';
+import { zip } from '@rasm/nx/zip';
 import { Array, Effect, Order, Schema } from 'effect';
 import { ChromeError } from '#/errors';
 
@@ -17,7 +17,7 @@ class Manifest extends Schema.Class<Manifest, { readonly brand: unique symbol }>
     static readonly order = Order.mapInput(Array.makeOrder(Order.Number), (version: string) => Array.pad(version.split('.').map(Number), 4, 0));
     static readonly #decode = Schema.decodeEffect(Schema.fromJsonString(Manifest));
     static readonly decode = (text: string, file: string) => Manifest.#decode(text).pipe(Effect.mapError(ChromeError.of({ _tag: 'Undecodable' }, file)));
-    static readonly read = (archive: string) => Effect.flatMap(readZipEntry(archive, Manifest.file), (bytes) => Manifest.decode(new TextDecoder().decode(bytes), `${archive}/${Manifest.file}`));
+    static readonly read = (archive: string) => Effect.flatMap(zip.read(archive, Manifest.file), (bytes) => Manifest.decode(new TextDecoder().decode(bytes), `${archive}/${Manifest.file}`));
     get display() {
         return this.version_name ?? this.version;
     }

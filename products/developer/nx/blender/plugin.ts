@@ -40,7 +40,7 @@ const plugin = createPlugin({
     prepare: (missed, context) =>
         Effect.gen(function* () {
             const fs = yield* FileSystem.FileSystem;
-            const { workspaceRoot, multiGlob, relativize, ancestors, options } = context;
+            const { workspaceRoot, glob, relativize, options } = context;
             const suites = new Map(
                 missed.map((file) => {
                     const root = paths.normalizeRoot(posix.dirname(file));
@@ -49,8 +49,8 @@ const plugin = createPlugin({
                 }),
             );
             const dirs = Array.dedupe([...missed.map((file) => paths.normalizeRoot(posix.dirname(file))), ...[...suites.values()].flat()]);
-            const [locks = [], ...globbed] = yield* Effect.tryPromise(() => multiGlob(['**/uv.lock', ...dirs.map((dir) => posix.join(escapeGlob(dir), Pyproject.file)), ...dirs.map((dir) => posix.join(escapeGlob(dir), CASES))]));
-            const roots = locks.map((lock) => paths.normalizeRoot(posix.dirname(lock))).toSorted((left, right) => ancestors(left).length - ancestors(right).length);
+            const [locks = [], ...globbed] = yield* glob(['**/uv.lock', ...dirs.map((dir) => posix.join(escapeGlob(dir), Pyproject.file)), ...dirs.map((dir) => posix.join(escapeGlob(dir), CASES))]);
+            const roots = locks.map((lock) => paths.normalizeRoot(posix.dirname(lock))).toSorted((left, right) => paths.ancestors(left).length - paths.ancestors(right).length);
             const pyprojects = globbed.slice(0, dirs.length).flat();
             const [installed, listed, names] = yield* Effect.all(
                 [
@@ -97,12 +97,12 @@ const plugin = createPlugin({
     nodes: (file, context, prepared) =>
         Effect.gen(function* () {
             const fs = yield* FileSystem.FileSystem;
-            const { workspaceRoot, exec, input, executor, nxExecutor, targetName, resolveOutput, ancestors, options } = context;
+            const { workspaceRoot, exec, input, executor, nxExecutor, targetName, resolveOutput, options } = context;
             const root = paths.normalizeRoot(posix.dirname(file));
             const declared = yield* Manifest.parse(yield* fs.readFileString(join(workspaceRoot, file)), file);
             const isProbe = Array.isReadonlyArrayNonEmpty(prepared.cases.get(root) ?? []);
             const projectName = prepared.names.get(root) ?? declared.id;
-            const ownerOf = (dir: string) => prepared.members.get(dir) ?? [dir, ...ancestors(dir)].find((each) => prepared.roots.includes(each));
+            const ownerOf = (dir: string) => prepared.members.get(dir) ?? [dir, ...paths.ancestors(dir)].find((each) => prepared.roots.includes(each));
             const locked = (workspace: string) => ['uv.lock', Pyproject.file].map((name) => `{workspaceRoot}/${escapeGlob(posix.join(workspace, name))}`);
             const owner = ownerOf(root);
             const ownerRef = `directory:${escapeGlob(root)}`;

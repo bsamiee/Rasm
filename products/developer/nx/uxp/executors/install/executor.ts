@@ -1,6 +1,5 @@
 import { executor } from '@rasm/nx/executor';
 import { install } from '@rasm/nx/install';
-import { versionActions } from '@rasm/nx/version-actions';
 import { Array, Console, Effect, FileSystem, Option, Path, Schema, SemVer, Struct } from 'effect';
 import { applyEdits, modify } from 'jsonc-parser';
 import { adobeFolder } from '#/adobe';
@@ -55,7 +54,7 @@ const installUxp = executor(
                             const [previous, index] = Option.getOrElse(existing, () => [undefined, plugins.length] as const);
                             const row = Registered.make({ pluginId: manifest.id, name: manifest.name, path: `${LOCAL_PLUGINS}/External/${installed}`, versionString: SemVer.format(manifest.version), hostMinVersion: SemVer.format(minVersion) });
                             const staging = yield* fs.makeTempFileScoped();
-                            yield* fs.writeFileString(staging, applyEdits(text, modify(text, ['plugins', index], { ...previous, ...row }, { formattingOptions: versionActions.detectJsonFormatting(text) })));
+                            yield* fs.writeFileString(staging, applyEdits(text, modify(text, ['plugins', index], { ...previous, ...row }, {})));
                             return { staged: [staging, file] as const, prior: Option.flatMapNullishOr(existing, ([entry]) => entry.path?.split(LOCAL_PLUGINS).join(path.dirname(external))) };
                         }),
                         { concurrency: 'unbounded' },

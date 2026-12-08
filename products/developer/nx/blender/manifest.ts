@@ -1,6 +1,6 @@
 import { arch, platform } from 'node:process';
 import { quoteShellArg } from '@nx/devkit/internal';
-import { readZipEntry } from '@rasm/nx/zip';
+import { zip } from '@rasm/nx/zip';
 import { Array, Effect, Option, Path, Record, Schema } from 'effect';
 import { Toml } from 'effect/encoding';
 import { BlenderError } from '#/errors';
@@ -30,7 +30,7 @@ class Manifest extends Schema.Class<Manifest>('Manifest')({
             Effect.flatMap((document) => Schema.decodeUnknownEffect(Manifest)({ ...document, document })),
             Effect.mapError(BlenderError.of({ _tag: 'Undecodable' }, file)),
         );
-    static readonly extract = (archive: string) => readZipEntry(archive, Manifest.file).pipe(Effect.flatMap((bytes) => Manifest.parse(new TextDecoder().decode(bytes), `${archive}/${Manifest.file}`)));
+    static readonly extract = (archive: string) => zip.read(archive, Manifest.file).pipe(Effect.flatMap((bytes) => Manifest.parse(new TextDecoder().decode(bytes), `${archive}/${Manifest.file}`)));
 
     // --- [PLATFORMS]
 

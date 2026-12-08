@@ -189,11 +189,6 @@ const configInputs = Effect.fnUntraced(function* ({
     };
 });
 
-const once = Effect.fnUntraced(function* (url: URL, workerData: unknown, label: string) {
-    const worker = yield* Effect.acquireDisposable(Effect.sync(() => new Worker(url, { execArgv: ['--disable-warning=ExperimentalWarning'], workerData })));
-    return yield* answer(worker, label);
-}, Effect.scoped);
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const evaluate = Object.assign(
@@ -266,7 +261,9 @@ const evaluate = Object.assign(
                     }),
             ),
         findPackages,
-        once,
+        once: Effect.fnUntraced(function* (url: URL, workerData: unknown, label: string) {
+            return yield* answer(yield* Effect.acquireDisposable(Effect.sync(() => new Worker(url, { workerData }))), label);
+        }, Effect.scoped),
     },
 );
 

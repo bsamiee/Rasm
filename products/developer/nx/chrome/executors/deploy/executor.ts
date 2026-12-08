@@ -1,10 +1,9 @@
 import { join, parse, posix } from 'node:path';
 import { executor } from '@rasm/nx/executor';
-import { versionActions } from '@rasm/nx/version-actions';
-import { readZipEntry } from '@rasm/nx/zip';
+import { zip } from '@rasm/nx/zip';
 import { run } from '@rasm/process/run';
 import { Array, Cause, Console, Effect, Equal, FileSystem, Formatter, Function, Match, Option, Pull, Record, Schema, String } from 'effect';
-import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
+import { HttpClient, HttpClientResponse } from 'effect/http';
 import { applyEdits, modify } from 'jsonc-parser';
 import { DevTools } from '#/devtools';
 import { Listing } from '#/listing';
@@ -71,7 +70,7 @@ const deployExtension = executor(
                         { concurrency: 'unbounded' },
                     );
                     const icon = join(stage, 'store-icon.png');
-                    yield* Effect.all([Effect.flatMap(HttpClient.get(privacy), HttpClientResponse.filterStatusOk), Effect.flatMap(readZipEntry(archive, mark), (bytes) => fs.writeFile(icon, bytes))], { concurrency: 'unbounded' });
+                    yield* Effect.all([Effect.flatMap(HttpClient.get(privacy), HttpClientResponse.filterStatusOk), Effect.flatMap(zip.read(archive, mark), (bytes) => fs.writeFile(icon, bytes))], { concurrency: 'unbounded' });
                     const page = yield* DevTools.open(WebStore.dashboard);
                     const publisher = yield* Effect.fromOption(Option.fromNullishOr(DevTools.pattern.exec(page.url)?.pathname.groups['publisher']), () => new Cause.NoSuchElementError(`${WebStore.dashboard} lands on ${page.url}, which names no publisher`));
                     yield* Effect.when(Cause.done(`would create an item from ${archive} at ${page.url}, write its ID to ${storeFile}, then set its listing and submit it for review`), Effect.succeed(listing.item === undefined && dryRun));
@@ -81,7 +80,7 @@ const deployExtension = executor(
                             Effect.andThen(page.named('button', 'Select file')),
                             Effect.flatMap(({ id }) => Effect.exit(page.act({ _tag: 'Item', value: DevTools.pattern.pathname }, DevTools.invoke('upload_file', `${page.id}`, id, archive)))),
                             Effect.flatMap((uploaded) => Effect.catch(page.item, (error) => Effect.andThen(uploaded, Effect.fail(error)))),
-                            Effect.tap((created) => fs.writeFileString(storeFile, applyEdits(declared, modify(declared, ['item'], created, { getInsertionIndex: () => 0, formattingOptions: versionActions.detectJsonFormatting(declared) })))),
+                            Effect.tap((created) => fs.writeFileString(storeFile, applyEdits(declared, modify(declared, ['item'], created, { getInsertionIndex: () => 0 })))),
                             Effect.tap((created) => Console.log(`created item ${created} from ${archive}, its ID written to ${storeFile}`)),
                         ));
                     const fields: Record.ReadonlyRecord<string, string> = {
@@ -164,7 +163,7 @@ const deployExtension = executor(
                 Pull.catchDone(Console.log),
             ),
             { discard: true },
-        ).pipe(Effect.provide(FetchHttpClient.layer));
+        );
     },
 );
 

@@ -1,7 +1,6 @@
-import type { NodeServices } from '@effect/platform-node/NodeServices';
 import type { ExecutorContext, ProjectGraphProjectNode, TaskGraph } from '@nx/devkit';
 import { type BatchExecutorTaskResult, createTaskId } from '@nx/devkit/internal';
-import { Array, Cause, Config, ConfigProvider, Console, Effect, Pull, Record, Schema, type Scope, Stream, String } from 'effect';
+import { Array, Cause, Config, ConfigProvider, Console, Effect, type Layer, Pull, Record, Schema, Stream, String } from 'effect';
 import { runtime } from '#/runtime';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -25,7 +24,7 @@ const decodeOptions = <S extends ExecutorOptions>(options: S) =>
         return { ...stated, dryRun: run.dryRun, __unparsed__: run.__unparsed__.filter((word) => !('dryRun' in options.fields && /^--(?:no-)?dry-?run(?:=|$)/iu.test(word))) };
     });
 
-const batch = <S extends ExecutorOptions>(options: S, body: (tasks: readonly { readonly id: string; readonly options: S['Type'] & Run; readonly project: ProjectGraphProjectNode }[], context: ExecutorContext) => Stream.Stream<BatchExecutorTaskResult, Error | readonly Error[], NodeServices>) => {
+const batch = <S extends ExecutorOptions>(options: S, body: (tasks: readonly { readonly id: string; readonly options: S['Type'] & Run; readonly project: ProjectGraphProjectNode }[], context: ExecutorContext) => Stream.Stream<BatchExecutorTaskResult, Error | readonly Error[], Layer.Success<typeof runtime.layer>>) => {
     const decode = decodeOptions(options);
     return Object.assign(
         (...call: readonly [raw: unknown, context: ExecutorContext] | readonly [graph: TaskGraph, raw: Record.ReadonlyRecord<string, unknown>, overrides: unknown, context: ExecutorContext]) => {
@@ -62,7 +61,7 @@ const executor = Object.assign(
                 readonly files: Effect.Effect<readonly string[], Cause.NoSuchElementError>;
                 readonly outputs: (target: string) => Effect.Effect<readonly string[], Cause.NoSuchElementError>;
             },
-        ) => Effect.fn.Return<unknown, Error | readonly Error[] | Cause.Done<string>, NodeServices | Scope.Scope>,
+        ) => Effect.fn.Return<unknown, Error | readonly Error[] | Cause.Done<string>, runtime['Services']>,
     ) => {
         const [decode, operate] = [decodeOptions(options), Effect.fnUntraced(body)];
         return Object.assign(

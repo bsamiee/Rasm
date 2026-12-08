@@ -2,7 +2,7 @@ import { resolve } from 'node:path';
 import { patch } from '@decimalturn/toml-patch';
 import { versionActions } from '@rasm/nx/version-actions';
 import { Array, Effect, Option, Order, Predicate, Result, Schema, SemVer, Struct } from 'effect';
-import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
+import { HttpClient, HttpClientResponse } from 'effect/http';
 import { BlenderError } from '#/errors';
 import { Manifest } from '#/manifest';
 
@@ -42,7 +42,7 @@ const BlenderVersionActions: versionActions['Class'] = versionActions({
             onSome: (archive) => Manifest.extract(resolve(tree.root, archive)),
         });
         const base = options.storeUrl.replace(/\/+$/u, '');
-        const { data } = yield* HttpClient.get(`${base}/api/v1/extensions/`).pipe(Effect.flatMap(HttpClientResponse.filterStatusOk), Effect.flatMap(HttpClientResponse.schemaBodyJson(Listing)), Effect.provide(FetchHttpClient.layer));
+        const { data } = yield* HttpClient.get(`${base}/api/v1/extensions/`).pipe(Effect.flatMap(HttpClientResponse.filterStatusOk), Effect.flatMap(HttpClientResponse.schemaBodyJson(Listing)));
         return Array.match(
             data.filter((entry) => entry.id === declared.id),
             {

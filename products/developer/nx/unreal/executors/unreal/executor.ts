@@ -1,26 +1,19 @@
 import { hash } from 'node:crypto';
-import { constants, createReadStream, createWriteStream } from 'node:fs';
 import { dirname, extname, join, parse, posix, resolve } from 'node:path';
 import { env } from 'node:process';
-import { pipeline } from 'node:stream/promises';
-import { createZipArchive, ZipEntry } from 'node:zlib';
 import { escapeGlob, normalizePath } from '@nx/devkit';
 import { globWithWorkspaceContext } from '@nx/devkit/internal';
 import { executor } from '@rasm/nx/executor';
 import { install } from '@rasm/nx/install';
 import { paths } from '@rasm/nx/paths';
-import { versionActions } from '@rasm/nx/version-actions';
+import { zip } from '@rasm/nx/zip';
 import { run } from '@rasm/process/run';
-import { Array, Console, Effect, FileSystem, Option, Order, PathFilter, Predicate, Record, Result, Schema } from 'effect';
+import { Array, Console, Effect, FileSystem, Option, PathFilter, Predicate, Record, Result, Schema } from 'effect';
 import { Ini } from 'effect/encoding';
 import { applyEdits, modify } from 'jsonc-parser';
 import { Engine } from '#/engine';
 import { UnrealError } from '#/errors';
 import { Manifest } from '#/manifest';
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const PERMISSION_MASK = constants.S_IRWXU | constants.S_IRWXG | constants.S_IRWXO;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -158,7 +151,6 @@ const unreal = executor(
                     { concurrency: 'unbounded' },
                 );
                 const { FilterPlugin } = yield* Schema.decodeEffect(Filter)(sources.includes('Config/FilterPlugin.ini') ? Ini.parse(yield* fs.readFileString(join(dir, 'Config', 'FilterPlugin.ini'))) : {});
-                const formatting = { formattingOptions: versionActions.detectJsonFormatting(text) };
                 const folders = Record.keys(manifest.nx.packages).map(normalizePath);
                 const place = (from: string, within = '') => Array.map((file: string) => [posix.join(name, normalizePath(within), normalizePath(file)), join(from, within, file)] as const);
                 const stated = [
@@ -173,7 +165,7 @@ const unreal = executor(
                     engines,
                     Effect.fnUntraced(function* ({ version, host }) {
                         const [written, packaging] = [join(yield* fs.makeTempDirectoryScoped(), base), resolve(root, builds, version, name)];
-                        yield* fs.writeFileString(written, applyEdits(text, modify(text, ['EngineVersion'], `${version}.0`, formatting)));
+                        yield* fs.writeFileString(written, applyEdits(text, modify(text, ['EngineVersion'], `${version}.0`, {})));
                         const libraries = yield* Effect.forEach(folders, (within) => Effect.map(fs.glob(PathFilter.select(['**', PathFilter.exclude('**', { directoryOnly: true, subtree: 'self' })], { dot: true }), { root: join(packaging, within) }), place(packaging, within)), {
                             concurrency: 'unbounded',
                         });
@@ -209,15 +201,11 @@ const unreal = executor(
                     yield* fs.makeDirectory(folder, { recursive: true });
                     yield* Effect.forEach(
                         archives,
-                        Effect.fnUntraced(function* ({ version, entries }) {
-                            const zip = join(folder, `${name}-${version}.zip`);
-                            const listed = Array.sortWith(entries, ([file]) => file, Order.String).filter(([file]) => extname(file) !== '.map');
-                            const members = Array.zipWith(listed, yield* Effect.forEach(listed, ([, at]) => fs.stat(at), { concurrency: 'unbounded' }), ([file, at], { type, mode }) => ({ file, at, type, mode: mode & PERMISSION_MASK })).filter(({ type }) => type === 'File');
-                            yield* Effect.tryPromise({
-                                try: () => pipeline(createZipArchive(members.values().map(({ file, at, mode }) => ZipEntry.createStream(file, createReadStream(at), { mode }))), createWriteStream(zip)),
-                                catch: UnrealError.of({ _tag: 'Unavailable' }, zip),
-                            });
-                        }),
+                        ({ version, entries }) =>
+                            zip.write(
+                                join(folder, `${name}-${version}.zip`),
+                                entries.filter(([file]) => extname(file) !== '.map'),
+                            ),
                         { concurrency: 'unbounded', discard: true },
                     );
                 }),

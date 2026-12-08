@@ -1,7 +1,7 @@
 import { basename, join, posix } from 'node:path';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { createPlugin } from '@rasm/nx/plugin';
-import { Array, Cause, Effect, FileSystem, Option, Record, Result, Schema, Struct } from 'effect';
+import { Array, Effect, FileSystem, Option, Record, Result, Schema, Struct } from 'effect';
 import { ChromeError } from '#/errors';
 import { Listing } from '#/listing';
 import { Manifest } from '#/manifest';
@@ -20,7 +20,7 @@ const plugin = createPlugin({
     options: Schema.Struct(Struct.Record(['outputPath', 'credential', 'publisher', 'packTargetName', 'installTargetName', 'deployTargetName', 'dryRunTargetName', 'attachTargetName', 'cleanTargetName'], Schema.optionalKey(Schema.NonEmptyString))),
     technology: 'chrome',
     versionActions: true,
-    prepare: (missed, { workspaceRoot, isProject, multiGlob, readJson, readProjectName }) =>
+    prepare: (missed, { workspaceRoot, isProject, glob, readJson, readProjectName }) =>
         Effect.forEach(
             missed,
             Effect.fnUntraced(
@@ -48,7 +48,7 @@ const plugin = createPlugin({
         ).pipe(
             Effect.map((inspected) => new Map(inspected)),
             Effect.flatMap((entries) =>
-                Effect.when(Effect.tryPromise({ try: () => multiGlob(['**/package.json']), catch: (cause) => new Cause.UnknownError(cause, 'Failed to glob workspace package.json files') }), Effect.succeed(entries.values().some((outcome) => Result.isSuccess(outcome) && Option.isSome(outcome.success)))).pipe(
+                Effect.when(glob(['**/package.json']), Effect.succeed(entries.values().some((outcome) => Result.isSuccess(outcome) && Option.isSome(outcome.success)))).pipe(
                     Effect.map((packageFiles) => ({
                         entries,
                         requirements: packageFiles

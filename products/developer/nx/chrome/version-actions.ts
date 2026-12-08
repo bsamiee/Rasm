@@ -2,7 +2,6 @@ import { resolve } from 'node:path';
 import { joinPathFragments } from '@nx/devkit';
 import { versionActions } from '@rasm/nx/version-actions';
 import { Cause, Effect, Option, Predicate, Pull, Record, Schema, SemVer, String } from 'effect';
-import { FetchHttpClient } from 'effect/http';
 import { applyEdits, modify } from 'jsonc-parser';
 import { ChromeError } from '#/errors';
 import { Listing } from '#/listing';
@@ -27,8 +26,7 @@ const ChromeVersionActions = versionActions({
         const stable = `${semver.major}.${semver.minor}.${semver.patch}`;
         const [major = 0, minor = 0, patch = 0, build = 0] = current.version.split('.').map(Number);
         const version = SemVer.isPrerelease(semver) || (build > 0 && Manifest.order(stable, current.version) <= 0) ? `${major}.${minor}.${patch}.${build + 1}` : stable;
-        const formattingOptions = versionActions.detectJsonFormatting(text);
-        const written = Record.toEntries({ version, version_name: version === next ? undefined : next }).reduce((held, [key, value]) => applyEdits(held, modify(held, [key], value, { formattingOptions })), text);
+        const written = Record.reduce({ version, version_name: next }, text, (edited, value, key) => applyEdits(edited, modify(edited, [key], value, {})));
         return yield* Manifest.decode(written, `${file} writing ${next}`).pipe(
             Effect.filterOrFail(
                 ({ display }) => display === next,
@@ -64,7 +62,6 @@ const ChromeVersionActions = versionActions({
                 logText: `${WebStore.dashboard}: ${status.summary}`,
             };
         },
-        Effect.provide(FetchHttpClient.layer),
         Pull.catchDone((logText: string) => Effect.succeed({ currentVersion: null, logText })),
     ),
 });

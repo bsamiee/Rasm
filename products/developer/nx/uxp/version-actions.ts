@@ -12,7 +12,7 @@ const UxpVersionActions: versionActions['Class'] = versionActions({
     readRegistry: () => Effect.succeed({ currentVersion: null, logText: 'Adobe Developer Distribution has no read API' }),
     writeVersion: Effect.fnUntraced(function* ({ text, file }, next) {
         const normalized = yield* versionActions.requireStableSemver(next, file);
-        const written = applyEdits(text, modify(text, ['version'], normalized, { formattingOptions: versionActions.detectJsonFormatting(text) }));
+        const written = applyEdits(text, modify(text, ['version'], normalized, {}));
         return yield* Manifest.decode(file)(written).pipe(
             Effect.map(({ version }) => SemVer.format(version)),
             Effect.filterOrFail(

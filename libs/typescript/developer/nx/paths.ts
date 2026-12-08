@@ -27,25 +27,10 @@ const isWorkspacePath = (relativePath: string): boolean => isContained(relativeP
 const normalizeRoot = (root: string): string => posix.normalize(normalizePath(root)).replace(/\/+$/u, '') || '.';
 
 const ancestors = (at: string): readonly string[] =>
-    Array.unfold(normalizeRoot(at), (path) => {
-        const parent = posix.dirname(path);
+    Array.unfold(isAbsolute(at) ? at : normalizeRoot(at), (path) => {
+        const parent = (isAbsolute(path) ? dirname : posix.dirname)(path);
         return parent === path ? Option.none() : Option.some([parent, parent] as const);
     });
-
-const dirChain = (at: string, includeSelf = true): readonly string[] => {
-    const start = includeSelf ? at : dirname(at);
-    return includeSelf
-        ? Array.unfold(Option.some(start), (current) =>
-              Option.map(current, (dir) => {
-                  const parent = dirname(dir);
-                  return [dir, parent === dir ? Option.none() : Option.some(parent)] as const;
-              }),
-          )
-        : Array.unfold(start, (dir) => {
-              const parent = dirname(dir);
-              return parent === dir ? Option.none() : Option.some([dir, parent] as const);
-          });
-};
 
 const relativize = (workspaceRoot: string, absolutePath: string): string => normalizePath(relative(workspaceRoot, absolutePath)) || '.';
 
@@ -68,7 +53,6 @@ const paths = {
     isWorkspacePath,
     normalizeRoot,
     ancestors,
-    dirChain,
     relativize,
     readPackageManifest,
 } as const;

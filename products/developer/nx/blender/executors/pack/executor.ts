@@ -147,7 +147,7 @@ const packBlender = executor(
                         yield* fs.rename(part, path.join(store, `${sha256}.whl`));
                     }, Effect.scoped),
                     { concurrency: 16, discard: true },
-                ).pipe(Effect.provide(FetchHttpClient.layer));
+                );
                 return yield* Effect.forEach(
                     Option.match(split, {
                         onNone: () => [{ fields: declared.document, bundle: selections }],

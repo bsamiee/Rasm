@@ -1,10 +1,9 @@
-import { constants } from 'node:fs';
 import { basename, dirname, extname, join, matchesGlob, posix, resolve } from 'node:path';
 import { createProjectFileMapUsingProjectGraph, normalizePath } from '@nx/devkit';
-import { Array, Cause, Effect, FileSystem, Option, Order, PathFilter, Schema, Struct } from 'effect';
+import { Array, Cause, Effect, FileSystem, Option, PathFilter, Schema, Struct } from 'effect';
 import { executor } from '#/executor';
 import { paths } from '#/paths';
-import { evaluate } from '#/worker';
+import { zip } from '#/zip';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -32,7 +31,7 @@ const packageArchive = executor(
         const listed = yield* Option.match(Option.fromUndefinedOr(source), {
             onSome: Effect.fnUntraced(function* (relative) {
                 const at = resolve(root, relative);
-                return (yield* fs.stat(at)).type === 'File' ? [{ name: basename(at), source: at }] : (yield* fs.glob(PathFilter.select('**/*', { dot: true }), { root: at })).map((entry) => ({ name: normalizePath(entry), source: join(at, entry) }));
+                return (yield* fs.stat(at)).type === 'File' ? [[basename(at), at] as const] : (yield* fs.glob(PathFilter.select('**/*', { dot: true }), { root: at })).map((entry) => [normalizePath(entry), join(at, entry)] as const);
             }),
             onNone: Effect.fnUntraced(function* () {
                 const built = yield* files;
@@ -43,12 +42,13 @@ const packageArchive = executor(
                     Array.findFirst(ancestry[0] ?? [], (dir) => shared.has(dir)),
                     () => '.',
                 );
-                return chosen.map((file) => ({ name: normalizePath(posix.relative(common, file)), source: resolve(root, file) }));
+                return chosen.map((file) => [normalizePath(posix.relative(common, file)), resolve(root, file)] as const);
             }),
         });
-        const stated = yield* Effect.forEach(listed, (item) => Effect.map(fs.stat(item.source), ({ type, mode }) => ({ ...item, type, mode: mode & (constants.S_IRWXU | constants.S_IRWXG | constants.S_IRWXO) })), { concurrency: 'unbounded' });
-        const entries = stated.filter((item) => item.type === 'File' && !earlier.includes(item.source) && !item.name.endsWith(archiveExt) && !exclude.some((pattern) => (pattern.startsWith('.') && !/[*?[\]/]/u.test(pattern) ? item.name.endsWith(pattern) : matchesGlob(item.name, pattern))));
-        yield* evaluate.once(new URL(import.meta.resolve('#/executors/package/zip')), { destination, entries: Array.sortWith(entries, Struct.get('name'), Order.String) }, `Failed to write zip archive ${destination}`);
+        yield* zip.write(
+            destination,
+            listed.filter(([entry, at]) => !earlier.includes(at) && !entry.endsWith(archiveExt) && !exclude.some((pattern) => (pattern.startsWith('.') && !/[*?[\]/]/u.test(pattern) ? entry.endsWith(pattern) : matchesGlob(entry, pattern)))),
+        );
     },
 );
 

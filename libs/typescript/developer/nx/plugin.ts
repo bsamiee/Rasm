@@ -3,7 +3,6 @@ import { createRequire, isBuiltin } from 'node:module';
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import { env } from 'node:process';
 import { fileURLToPath } from 'node:url';
-import type { NodeServices } from '@effect/platform-node/NodeServices';
 import {
     AggregateCreateNodesError,
     type CreateDependencies,
@@ -45,16 +44,17 @@ import {
     quoteShellArg,
     readModulePackageJson,
 } from '@nx/devkit/internal';
-import { Array, Clock, Effect, Function, Option, Predicate, Record, Result, Schema, type Scope, String, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Clock, Effect, Function, Option, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 import type { ExecutorsJson } from 'nx/src/config/misc-interfaces';
 import { findImports } from 'nx/src/native';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { hashMultiGlobWithWorkspaceContext, multiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
 import { paths } from '#/paths';
+import type { runtime } from '#/runtime';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type MaybeAsync<A> = A | Promise<A> | Effect.Effect<A, Error | readonly Error[], NodeServices | Scope.Scope>;
+type MaybeAsync<A> = A | Promise<A> | Effect.Effect<A, Error | readonly Error[], runtime['Services']>;
 
 type CleanCommand = Array.NonEmptyReadonlyArray<string> | { readonly command: Array.NonEmptyReadonlyArray<string>; readonly cwd?: string; readonly env?: Record.ReadonlyRecord<string, string> };
 
@@ -118,6 +118,8 @@ interface PluginContext<Options> extends CreateNodesContext {
     readonly resolveOutput: (template: string, root: string, projectName?: string) => string;
     readonly unregistered: (root: string, extraSources?: readonly string[]) => NodeResult;
     readonly multiGlob: (globs: readonly string[], exclude?: readonly string[]) => Promise<readonly (readonly string[])[]>;
+    readonly glob: (globs: readonly string[], exclude?: readonly string[]) => Effect.Effect<readonly (readonly string[])[], Cause.UnknownError>;
+    readonly platformInput: typeof PLATFORM_INPUT;
 }
 
 type PluginSpec<Options, Prepared = undefined> = ({ readonly name: string; readonly module?: string } | { readonly name?: string; readonly module: string }) & {
@@ -152,6 +154,7 @@ interface CacheEntry extends StampTrackers {
 
 const SELECTIVE_VERBS = new Set(['test', 'bench']);
 const SPREAD_OPTION_KEYS = new Set(['commands', 'directories', 'folders', 'patterns', 'cacheCommands', 'cacheFolders', 'cachePatterns']);
+const PLATFORM_INPUT = { runtime: 'node -p process.platform+process.arch' } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -412,6 +415,8 @@ const buildPlugin = <Options, Prepared>(spec: PluginSpec<Options, Prepared>, dec
                                                 return { sources: Array.dedupe([escapeGlob(posix.join(dir, 'project.json')), escapeGlob(posix.join(dir, 'package.json')), ...paths.WORKSPACE_MANIFESTS, ...extraSources]) };
                                             },
                                             multiGlob: (globs, exclude) => multiGlobWithWorkspaceContext(workspaceRoot, [...globs], exclude === undefined ? undefined : [...exclude]),
+                                            glob: (globs, exclude) => Effect.tryPromise({ try: () => multiGlobWithWorkspaceContext(workspaceRoot, [...globs], exclude === undefined ? undefined : [...exclude]), catch: (cause) => new Cause.UnknownError(cause, `workspace glob ${globs.join(' ')}`) }),
+                                            platformInput: PLATFORM_INPUT,
                                         };
                                         const services = yield* Effect.context<never>();
                                         const evaluateFile = Effect.fnUntraced(
