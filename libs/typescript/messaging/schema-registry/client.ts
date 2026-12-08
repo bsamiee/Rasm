@@ -56,7 +56,7 @@ class SchemaRegistry extends Context.Service<SchemaRegistry>()('@rasm/schema-reg
                                     return Effect.runPromiseWith(context)(
                                         Effect.promise(() => request.bytes()).pipe(
                                             Effect.flatMap((body) => http.execute(HttpClientRequest.setBody(HttpClientRequest.fromWeb(request), body.byteLength === 0 ? HttpBody.empty : HttpBody.uint8Array(body, request.headers.get('content-type') ?? undefined)))),
-                                            Effect.map((response) => HttpServerResponse.toWeb(HttpServerResponse.stream(response.stream, { status: response.status, headers: response.headers }), { withoutBody: request.method === 'HEAD', context, signal: request.signal })),
+                                            Effect.map((response) => HttpServerResponse.toWeb(HttpServerResponse.fromClientResponse(response), { context, signal: request.signal })),
                                             Effect.catch((error) => Effect.die(new TypeError('fetch failed', { cause: error }))),
                                         ),
                                         { signal: request.signal },

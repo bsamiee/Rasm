@@ -55,7 +55,7 @@ const codec = Effect.fnUntraced(function* <A, RD, RE, O extends ConfluentSerde>(
         ),
     };
     const { serializer, deserializer } = yield* Effect.try({ try: () => ({ serializer: new Serializer(client, serdeType, { ...config }, registry), deserializer: new Deserializer(client, serdeType, { ...config }, registry) }), catch: configuration });
-    const serializers = yield* Cache.makeWith((useSchemaId: number) => Effect.try({ try: () => new Serializer(client, serdeType, { ...config, autoRegisterSchemas: false, useSchemaId }, registry), catch: configuration }), { capacity: options.cacheCapacity ?? 1000 });
+    const serializers = yield* Cache.makeWith((useSchemaId: number) => Effect.try({ try: () => new Serializer(client, serdeType, { ...config, autoRegisterSchemas: false, useSchemaId }, registry), catch: configuration }), { capacity: options.cacheCapacity ?? Number.POSITIVE_INFINITY });
     return {
         encode: Effect.fnUntraced(function* (topic: string, value: A, headers: Record<string, unknown> = {}) {
             const encoded = yield* Effect.mapError(Schema.encodeEffect(message)(value, options.parseOptions), SchemaRegistryError.fromForeign(topic));
