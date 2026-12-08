@@ -3,7 +3,7 @@
         "codegen": {
             "implementation": "./dist/executors/codegen/executor#codegenSwift",
             "schema": "./executors/codegen/schema.json",
-            "description": "Replaces each Icon Composer document with the one IconComposer builds from its mark master"
+            "description": "Replaces each Icon Composer document with the one IconComposer builds from the mark master of the project"
         },
         "install": {
             "implementation": "./dist/executors/install/executor#installSwift",

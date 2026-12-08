@@ -187,7 +187,7 @@ let applications: [Target] = [
         name: "Atelier",
         dependencies: ["Applications", "AutomationServer"],
         path: "products/apps/adobe/atelier",
-        exclude: ["AppIcon.icon", "Atelier.xcodeproj", "Info.plist", "icons", "server"],
+        exclude: ["Atelier.xcodeproj", "Info.plist", "icons", "server"],
     ),
     .target(
         name: "Relay",
@@ -198,7 +198,7 @@ let applications: [Target] = [
             .product(name: "Subprocess", package: "swift-subprocess"), .product(name: "Tracing", package: "swift-distributed-tracing"),
         ],
         path: "products/macos/relay",
-        exclude: ["AGENTS.md", "AppIcon.icon", "CLAUDE.md", "Helpers", "Relay.xcodeproj", "icons"],
+        exclude: ["AGENTS.md", "CLAUDE.md", "Helpers", "Relay.xcodeproj", "icons"],
         resources: [.process("Assets.xcassets")],
         swiftSettings: [.defaultIsolation(MainActor.self)],
     ),
@@ -206,7 +206,7 @@ let applications: [Target] = [
         name: "Rasad",
         dependencies: ["AutomationServer"],
         path: "products/macos/rasad",
-        exclude: ["AppIcon.icon", "Rasad.xcodeproj", "icons", "server"],
+        exclude: ["Rasad.xcodeproj", "icons", "server"],
     ),
 ]
 let tests: [Target] = [

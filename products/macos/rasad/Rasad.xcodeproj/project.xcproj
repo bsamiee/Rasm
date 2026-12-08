@@ -17,9 +17,9 @@
     },
   ],
   "files": [
+    { "path": "../../../.artifacts/swift/Rasad/AppIcon.icon", "target-membership": [ "Rasad/resources" ] },
     { "path": "../../../.artifacts/vite/@rasm/rasad/server", "target-membership": [ "Rasad/copy/Embed Server" ] },
     { "path": "<PROJECT>/../../../.config/app.xcconfig" },
-    { "path": "AppIcon.icon", "target-membership": [ "Rasad/resources" ] },
     {
       "kind": "group",
       "name": "Products",

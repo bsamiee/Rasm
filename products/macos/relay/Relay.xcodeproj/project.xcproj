@@ -17,8 +17,8 @@
     },
   ],
   "files": [
+    { "path": "../../../.artifacts/swift/Relay/AppIcon.icon", "target-membership": [ "Relay/resources" ] },
     { "path": "<PROJECT>/../../../.config/app.xcconfig" },
-    { "path": "AppIcon.icon", "target-membership": [ "Relay/resources" ] },
     { "path": "Helpers/AntigravityCapture.swift", "target-membership": [ "relay-antigravity-capture/compile-sources" ] },
     {
       "kind": "group",

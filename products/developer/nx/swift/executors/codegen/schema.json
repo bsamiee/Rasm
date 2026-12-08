@@ -6,7 +6,7 @@
         "documents": {
             "type": "array",
             "minItems": 1,
-            "description": "Icon Composer documents, each written from the mark master in the icons folder beside it",
+            "description": "Icon Composer documents, each written from the mark master in the icons folder of the project",
             "items": [
                 {
                     "type": "string"
@@ -42,5 +42,5 @@
     },
     "required": ["documents"],
     "additionalProperties": true,
-    "description": "Replaces each Icon Composer document with the one IconComposer builds from its mark master"
+    "description": "Replaces each Icon Composer document with the one IconComposer builds from the mark master of the project"
 }
