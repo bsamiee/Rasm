@@ -2,6 +2,7 @@ import { Array, Equal, Option, Predicate, Schema, SchemaIssue, Struct } from 'ef
 import { Component, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand } from 'effect/ui/html';
 import { Button } from 'effect/ui/kit';
+import { Field } from '#/form/field';
 import { Messages } from '#/messages';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -14,11 +15,9 @@ const Root = Html.ref('ErrorSummary', 'div');
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Path = Schema.Array(Schema.PropertyKey);
+const ErrorSummaryMessage = UiSchema.TaggedEnum({ Shown: {}, Selected: { path: Field.Path } });
 
-const ErrorSummaryMessage = UiSchema.TaggedEnum({ Shown: {}, Selected: { path: Path } });
-
-const ErrorSummaryEvents = UiSchema.TaggedEnum({ Selected: { path: Path } });
+const ErrorSummaryEvents = UiSchema.TaggedEnum({ Selected: { path: Field.Path } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -34,7 +33,7 @@ const at = (issue: SchemaIssue.Issue, path: readonly PropertyKey[]): readonly st
 const ErrorSummary = Object.assign(
     Html.component({
         name: 'ErrorSummary',
-        props: Schema.Struct({ issue: Schema.Option(Schema.declare(SchemaIssue.isIssue, { expected: 'SchemaIssue' })) }),
+        props: Schema.Struct({ issue: Schema.Option(Schema.declare(SchemaIssue.isIssue, { expected: 'SchemaIssue' })), heading: Schema.optional(Schema.String) }),
         model: Schema.Null,
         message: ErrorSummaryMessage,
         events: ErrorSummaryEvents,
@@ -53,7 +52,7 @@ const ErrorSummary = Object.assign(
                 .attrs({ 'data-error-summary': '', role: 'alert', tabindex: '-1', hidden: Option.isNone(h.props.issue) ? '' : undefined })
                 .children(
                     Option.map(h.props.issue, (issue) => [
-                        h.h2.attr('data-error-summary-heading', '').children(messages.problem),
+                        h.h2.attr('data-error-summary-heading', '').children(h.props.heading ?? messages.problem),
                         h.ul.attr('data-error-summary-list', '').children(
                             lines(issue).map(({ path, message }) => {
                                 const text = Array.isReadonlyArrayNonEmpty(path) ? messages.issue({ path: path.map((segment) => globalThis.String(segment)).join(messages.pathSeparator), message }) : message;

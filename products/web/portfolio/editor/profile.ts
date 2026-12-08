@@ -36,13 +36,14 @@ const Profile = <Msg>(
 ) => {
     const { portfolio, assets, issue, heroHeadingRef, onField, onHero, onChooseHero } = options;
     return [
-        ...Record.collect(profileFields, (name, row) =>
-            Field(h, {
+        ...Record.collect(profileFields, (name, row) => {
+            const path = [name];
+            return Field(h, {
                 key: `profile-${name}`,
-                props: { ...row, name, value: portfolio[name] ?? '', errors: Option.match(issue, { onNone: () => [], onSome: (current) => ErrorSummary.at(current, [name]) }) },
+                props: { ...row, name, path, value: portfolio[name] ?? '', errors: Option.match(issue, { onNone: () => [], onSome: (current) => ErrorSummary.at(current, path) }) },
                 onEmit: { Edited: ({ value }) => onField(name, value), Left: () => undefined },
-            }),
-        ),
+            });
+        }),
         h.h3.ref(heroHeadingRef).attr('tabindex', '-1').children('Hero'),
         portfolio.hero === undefined
             ? h.div.class('actions').children(h.p.class('hint').children('Choose library file or upload new one'), Button(h, { onPress: onChooseHero }).class('button', 'button-outline').children('Choose hero file'))

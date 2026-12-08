@@ -1,12 +1,12 @@
 import '#/editor/editor.css';
 import { Icon } from '@rasm/web-ui/display/icon';
-import { ErrorSummary } from '@rasm/web-ui/form/error-summary';
+import { Field } from '@rasm/web-ui/form/field';
 import { Overlay } from '@rasm/web-ui/overlay/host';
 import { Array, Effect, Match, Optic, Option, Predicate, Record, Schema, Stream, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { Command, Component, Mount, type Renderer, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand } from 'effect/ui/html';
-import { Button, Dialog, FileDropRejectReason, Form, FormFocusInvalid, Tabs, Toolbar } from 'effect/ui/kit';
+import { Button, Dialog, FileDropRejectReason, Form, Tabs, Toolbar } from 'effect/ui/kit';
 import { ArrowLeft, X } from 'lucide';
 import { Compositions } from '#/editor/compositions';
 import { Entries } from '#/editor/entries';
@@ -129,7 +129,7 @@ const EditorMessage = UiSchema.TaggedEnum({
     RemovedUpload: { id: Schema.String },
     ClearedCompletedUploads: {},
     ReceivedUploadEvent: { id: Schema.String, event: Uploader.Event },
-    LocatedField: { path: Schema.Array(Schema.PropertyKey), snapshot: Schema.toType(Portfolio) },
+    LocatedField: { path: Field.Path, snapshot: Schema.toType(Portfolio) },
     CompletedFocus: {},
 });
 
@@ -227,10 +227,7 @@ const Panel = Html.component({
                     const updated = $.set(editDraft($.model, Struct.assign({ saved: portfolio, revision }))).evolve({ busy: null, saveError: null, saveResult: { publish } });
                     return publish ? updated.send(SiteState.key, SiteState.SharedMessage.PublishedRevised({ published: { portfolio, assets } })) : updated;
                 },
-                Failed: (failed) => {
-                    const next = $.evolve({ busy: null, saveError: failed });
-                    return EditorState.RequestError.guards.SchemaError(failed.error) && ErrorSummary.lines(failed.error.issue).some(({ path }) => Schema.is(EditorState.ProfileField)(path[0])) ? next.run(FormFocusInvalid.make({ ref: FormRef })) : next;
-                },
+                Failed: (failed) => $.evolve({ busy: null, saveError: failed }),
             }),
         ClickedPreview: ($) => (EditorState.DraftLoad.guards.Loaded($.model.document) && $.model.busy === null ? $.send(SiteState.key, SiteState.SharedMessage.SetPreview({ preview: Struct.pick($.model.document.draft, ['portfolio', 'assets']) })).send(SiteState.key, SiteState.SharedMessage.ClosedEditor()) : $.model),
         SelectedTab: ($, { tab }) => $.evolve({ tab }),
@@ -394,7 +391,7 @@ const Panel = Html.component({
                     Match.value(first).pipe(
                         Match.when('entries', () => $.evolve({ tab: 'entries' as const, workspace: EditorState.Workspace.cases.Entries.make({ last: null }) }).run(focusControl(CreateRef))),
                         Match.when('hero', () => $.evolve({ tab: 'profile' as const }).run(focusControl(HeroHeadingRef))),
-                        Match.orElse(() => $.evolve({ tab: 'profile' as const }).run(FormFocusInvalid.make({ ref: FormRef }))),
+                        Match.orElse(() => $.evolve({ tab: 'profile' as const }).run(Field.Focus.make({ ref: FormRef, path }))),
                     ),
             });
         },
