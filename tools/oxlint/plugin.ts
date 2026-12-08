@@ -143,7 +143,7 @@ export default definePlugin({
             create: (context) => ({
                 ImportDeclaration: ({ specifiers }) =>
                     specifiers
-                        .filter((node): node is ESTree.ImportSpecifier => node.type === 'ImportSpecifier' && bindable(nameOf(node.imported)) && nameOf(node.imported) !== node.local.name)
+                        .filter((node): node is ESTree.ImportSpecifier => node.type === 'ImportSpecifier' && bindable(nameOf(node.imported)) && nameOf(node.imported) !== node.local.name && !context.sourceCode.getScope(node).set.has(nameOf(node.imported)))
                         .forEach((node) => context.report({ node, messageId: 'aliasedImport', data: { imported: nameOf(node.imported), local: node.local.name } })),
                 ExportNamedDeclaration: ({ specifiers }) => specifiers.filter(({ local, exported }) => bindable(nameOf(exported)) && nameOf(local) !== nameOf(exported)).forEach((node) => context.report({ node, messageId: 'aliasedExport', data: { local: nameOf(node.local), exported: nameOf(node.exported) } })),
                 'ObjectPattern > Property[computed=false][shorthand=false]': (node: (ESTree.BindingProperty | ESTree.AssignmentTargetPropertyProperty) & { readonly parent: ESTree.ObjectPattern }) =>
