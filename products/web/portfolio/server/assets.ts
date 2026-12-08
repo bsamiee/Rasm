@@ -1,4 +1,5 @@
 import { Engine } from '@rasm/database/dialects/engine';
+import { CacheControl } from '@rasm/http/message/cache-control';
 import { ObjectStorage } from '@rasm/object-storage/storage';
 import { Identity } from '@rasm/web-hosting/auth/identity';
 import { Array, ByteSize, Cause, Duration, Effect, Function, Option, Record, Schema, Struct } from 'effect';
@@ -247,7 +248,7 @@ const read = HttpApiBuilder.handler(
             Effect.catchTag(Identity.requireAllowed, ['Unauthorized', 'Forbidden'], () => HttpApiError.NotFound.make()),
             Effect.succeed(!published),
         );
-        return yield* storage.serve({ key: objectKey, mime, ...Record.getSomes({ filename: name }), ...(published && { cacheControl: `private, max-age=${Duration.toSeconds(Duration.days(1))}` }) }, { disposition: 'inline' });
+        return yield* storage.serve({ key: objectKey, mime, ...Record.getSomes({ filename: name }), ...(published && { cacheControl: yield* Schema.encodeEffect(CacheControl)({ private: true, 'max-age': Duration.days(1) }).pipe(Effect.orDie) }) }, { disposition: 'inline' });
     }),
 );
 const assetGroup = HttpApiBuilder.group(Api, 'assets', (handlers) =>
