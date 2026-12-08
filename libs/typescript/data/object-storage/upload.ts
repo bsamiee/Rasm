@@ -2,11 +2,11 @@ import { Array, ByteSize, Chunk, Effect, Exit, Number, Option, Predicate, Record
 import { Xml } from 'effect/encoding';
 import { Headers, HttpBody, HttpClient, type HttpClientError, HttpClientRequest, type HttpClientResponse } from 'effect/http';
 import { StorageError } from '#/errors';
-import { ObjectStorage } from '#/storage';
+import { Presigned } from '#/presigned';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const PartNumber = Schema.FiniteFromString.pipe(Schema.decodeTo(ObjectStorage.UploadRequest.cases.UploadPart.fields.partNumber));
+const PartNumber = Schema.FiniteFromString.pipe(Schema.decodeTo(Presigned.UploadRequest.cases.UploadPart.fields.partNumber));
 class Part extends Schema.Opaque<Part>()(Schema.Struct({ partNumber: PartNumber, etag: Schema.String, size: Schema.FiniteFromString }).pipe(Schema.encodeKeys({ partNumber: 'PartNumber', etag: 'ETag', size: 'Size' }))) {}
 const Listing = Schema.Struct({
     truncated: Schema.Literals(['true', 'false']).pipe(Schema.decodeTo(Schema.Boolean, SchemaTransformation.transform({ decode: (flag) => flag === 'true', encode: (truncated) => (truncated ? 'true' : 'false') }))),
@@ -24,29 +24,29 @@ const uploadObject = Effect.fnUntraced(function* <E = never, R = never>({
     file,
     sign,
     concurrency,
-    partSize = ObjectStorage.multipart.partSize,
+    partSize = Presigned.multipart.partSize,
     retry = Schedule.exponential('250 millis').pipe(Schedule.jittered, Schedule.upTo({ times: 3 })),
     resume,
     abortOnError = resume === undefined,
 }: {
     readonly key: string;
     readonly file: Blob;
-    readonly sign: (request: typeof ObjectStorage.UploadRequest.Type) => Effect.Effect<typeof ObjectStorage.Signed.Type, E, R>;
+    readonly sign: (request: typeof Presigned.UploadRequest.Type) => Effect.Effect<Presigned, E, R>;
     readonly concurrency?: Types.Concurrency | undefined;
     readonly partSize?: ByteSize.ByteSize | undefined;
     readonly retry?: Schedule.Schedule<unknown, HttpClientError.HttpClientError | HttpClientResponse.HttpClientResponse> | undefined;
     readonly resume?: string | undefined;
     readonly abortOnError?: boolean | undefined;
 }) {
-    const { UploadPart, PutObject, CompleteMultipartUpload, CreateMultipartUpload, ListParts, AbortMultipartUpload } = ObjectStorage.UploadRequest.cases;
+    const { UploadPart, PutObject, CompleteMultipartUpload, CreateMultipartUpload, ListParts, AbortMultipartUpload } = Presigned.UploadRequest.cases;
     const client = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk, HttpClient.retryTransient({ schedule: retry }), HttpClient.transformResponse(Effect.provideService(HttpClient.TracerPropagationEnabled, false)));
-    const send = (request: typeof ObjectStorage.UploadRequest.Type, body: HttpBody.HttpBody = HttpBody.empty) => sign(request).pipe(Effect.flatMap(({ url, headers }) => client.execute(HttpClientRequest.make(request.method)(url).pipe(HttpClientRequest.setBody(body), HttpClientRequest.setHeaders(headers)))));
+    const send = (request: typeof Presigned.UploadRequest.Type, body: HttpBody.HttpBody = HttpBody.empty) => sign(request).pipe(Effect.flatMap(({ url, headers }) => client.execute(HttpClientRequest.make(request.method)(url).pipe(HttpClientRequest.setBody(body), HttpClientRequest.setHeaders(headers)))));
     const unavailable = StorageError.of({ _tag: 'Unavailable' }, 'put', key);
     const answer =
         <A>(root: string, decode: (element: Xml.Element) => Effect.Effect<A, Schema.SchemaError>) =>
         ({ stream }: HttpClientResponse.HttpClientResponse) =>
             stream.pipe(Stream.pipeThroughChannel(Xml.decode()), Stream.pipeThroughChannel(Xml.elements([root])), Stream.runHead, Effect.flatMap(Effect.fromOption(unavailable)), Effect.flatMap(decode), Effect.mapError(unavailable));
-    const chunk = Math.max(ByteSize.toNumberUnsafe(partSize), ByteSize.toNumberUnsafe(ObjectStorage.multipart.partSize), Math.ceil(file.size / ObjectStorage.multipart.parts));
+    const chunk = Math.max(ByteSize.toNumberUnsafe(partSize), ByteSize.toNumberUnsafe(Presigned.multipart.partSize), Math.ceil(file.size / Presigned.multipart.parts));
     const count = Math.ceil(file.size / chunk);
     const slice = (partNumber: number) => file.slice((partNumber - 1) * chunk, partNumber * chunk);
     if (file.size === 0 || (resume === undefined && file.size <= chunk)) {

@@ -3,6 +3,7 @@ import { type FileMetadata, GaxiosError, Storage, type StorageOptions } from '@g
 import { ByteSize, DateTime, Effect, Option, Predicate, Record, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import { gcsStore } from 'partial-content/gcs';
 import { StorageError } from '#/errors';
+import { Presigned } from '#/presigned';
 import { ObjectStorage } from '#/storage';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -117,7 +118,7 @@ const Gcs = ObjectStorage.layers(
                 ),
             sign: Effect.fnUntraced(function* (target, options) {
                 const contentType = { ...UndefinedOr.map(options.contentType, (value) => ({ contentType: value })) };
-                const request = yield* ObjectStorage.Request.matchOrElse(
+                const request = yield* Presigned.Request.matchOrElse(
                     target,
                     {
                         GetObject: () => Effect.succeed({ action: 'read' as const, headers: {}, config: {} }),
@@ -135,7 +136,7 @@ const Gcs = ObjectStorage.layers(
                     try: () => bucket.file(target.key).getSignedUrl({ version: 'v4', action: request.action, accessibleAt: DateTime.toDateUtc(now), expires: now.pipe(DateTime.addDuration(duration), DateTime.toDateUtc), ...request.config }),
                     catch: fail('sign', target.key),
                 });
-                return ObjectStorage.Signed.make({ url, headers: request.headers });
+                return Presigned.make({ url, headers: request.headers });
             }),
         });
     }),

@@ -1,6 +1,7 @@
 import { Array, Bytes, ByteSize, type Config, DateTime, Effect, Exit, Option, Predicate, Record, Stream, UndefinedOr } from 'effect';
 import { r2Store } from 'partial-content/r2';
 import { StorageError } from '#/errors';
+import { Presigned } from '#/presigned';
 import { ObjectStorage } from '#/storage';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -43,7 +44,7 @@ const R2 = ObjectStorage.layers(({ bucket, name, signing }: { readonly bucket: R
         }),
         put: Effect.fnUntraced(function* (key, stream, options) {
             const headers = toHeaders({ 'content-type': options.contentType, 'content-encoding': options.contentEncoding, 'cache-control': options.cacheControl, 'if-match': options.ifMatch, 'if-none-match': options.ifNoneMatch });
-            const partSize = ByteSize.toNumberUnsafe(ObjectStorage.multipart.partSize);
+            const partSize = ByteSize.toNumberUnsafe(Presigned.multipart.partSize);
             const context = yield* Effect.context<never>();
             return yield* Option.match(Option.fromUndefinedOr(options.size), {
                 onSome: (size) =>

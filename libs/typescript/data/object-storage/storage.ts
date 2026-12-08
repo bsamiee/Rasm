@@ -4,6 +4,7 @@ import { Headers, HttpServerRequest, HttpServerResponse, Url } from 'effect/http
 import type { ObjectStore } from 'partial-content';
 import { type ServeContext, type ServeObjectOptions, serveObject } from 'partial-content/web';
 import { StorageError } from '#/errors';
+import { Presigned } from '#/presigned';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -35,28 +36,12 @@ interface Backend {
     readonly copy?: (sourceKey: string, destinationKey: string, options: { readonly contentType?: string | undefined; readonly ifNoneMatch?: '*' | undefined; readonly metadata?: Record.ReadonlyRecord<string, string> | undefined }) => Effect.Effect<void, StorageError>;
     readonly list: (options: { readonly prefix?: string | undefined; readonly delimiter?: string | undefined; readonly limit: number }) => Stream.Stream<ObjectInfo | string, StorageError>;
     readonly abortUpload?: (key: string, uploadId: string) => Effect.Effect<void, StorageError>;
-    readonly sign?: (request: Request, options: { readonly expiresIn?: Duration.Input | undefined; readonly size?: ByteSize.ByteSize | undefined; readonly contentType?: string | undefined }) => Effect.Effect<Signed, StorageError>;
+    readonly sign?: (request: typeof Presigned.Request.Type, options: { readonly expiresIn?: Duration.Input | undefined; readonly size?: ByteSize.ByteSize | undefined; readonly contentType?: string | undefined }) => Effect.Effect<Presigned, StorageError>;
 }
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const multipart = { partSize: ByteSize.mebibytes(5), parts: 10_000 } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const PartNumber = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: multipart.parts }));
-const UploadRequest = Schema.Union([
-    Schema.Struct({ _tag: Schema.tagDefaultOmit('UploadPart'), method: Schema.tag('PUT'), key: Schema.String, uploadId: Schema.String, partNumber: PartNumber }),
-    Schema.Struct({ _tag: Schema.tagDefaultOmit('PutObject'), method: Schema.tag('PUT'), key: Schema.String }),
-    Schema.Struct({ _tag: Schema.tagDefaultOmit('CompleteMultipartUpload'), method: Schema.tag('POST'), key: Schema.String, uploadId: Schema.String }),
-    Schema.Struct({ _tag: Schema.tagDefaultOmit('CreateMultipartUpload'), method: Schema.tag('POST'), key: Schema.String }),
-    Schema.Struct({ _tag: Schema.tagDefaultOmit('ListParts'), method: Schema.tag('GET'), key: Schema.String, uploadId: Schema.String, partNumberMarker: Schema.optional(PartNumber) }),
-    Schema.Struct({ _tag: Schema.tagDefaultOmit('AbortMultipartUpload'), method: Schema.tag('DELETE'), key: Schema.String, uploadId: Schema.String }),
-]).pipe(Schema.toTaggedUnion('_tag'));
-const Request = Schema.Union([...UploadRequest.members, Schema.Struct({ _tag: Schema.tagDefaultOmit('GetObject'), method: Schema.tag('GET'), key: Schema.String })]).pipe(Schema.toTaggedUnion('_tag'));
-type Request = typeof Request.Type;
 class ByteRange extends Schema.Opaque<ByteRange>()(Schema.Struct({ start: Schema.Natural, end: Schema.optional(Schema.Natural) }).check(Schema.makeFilter(({ start, end = start }) => end >= start))) {}
-class Signed extends Schema.Opaque<Signed>()(Schema.Struct({ url: Schema.String, headers: Schema.Record(Schema.String, Schema.String) })) {}
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -85,7 +70,7 @@ class ObjectStorage extends Context.Service<ObjectStorage>()('@rasm/object-stora
                     Effect.flatMap(Effect.fromOption(StorageError.of({ _tag: 'Unavailable' }, 'copy', destinationKey))),
                     Effect.mapError(({ reason, key, cause }) => StorageError.of(reason, 'copy', Option.getOrUndefined(key))(cause)),
                 ),
-            sign: (target: Request, options: Parameters<typeof sign>[1] = {}) => sign(target, options),
+            sign: (target: typeof Presigned.Request.Type, options: Parameters<typeof sign>[1] = {}) => sign(target, options),
             serve: Effect.fn('ObjectStorage.serve')(function* (object: ServeContext, options: Omit<ServeObjectOptions, 'onError'> = {}) {
                 const [request, context] = yield* Effect.all([HttpServerRequest.HttpServerRequest, Effect.context<never>()]);
                 const served = serveObject(objects, {
@@ -101,10 +86,6 @@ class ObjectStorage extends Context.Service<ObjectStorage>()('@rasm/object-stora
 }) {
     // --- [MODELS]
 
-    static readonly multipart = multipart;
-    static readonly UploadRequest = UploadRequest;
-    static readonly Request = Request;
-    static readonly Signed = Signed;
     static readonly awsEnvConfig = Config.all({
         endpoint: Config.NonEmptyString('AWS_ENDPOINT_URL_S3'),
         publicEndpoint: Config.option(Config.NonEmptyString('S3_PUBLIC_ENDPOINT_URL')),
@@ -178,14 +159,14 @@ class ObjectStorage extends Context.Service<ObjectStorage>()('@rasm/object-stora
         );
         return {
             endpoint,
-            sign: Effect.fnUntraced(function* (target: Request, options: Parameters<NonNullable<Backend['sign']>>[1]) {
+            sign: Effect.fnUntraced(function* (target: typeof Presigned.Request.Type, options: Parameters<NonNullable<Backend['sign']>>[1]) {
                 const [duration, at] = yield* Effect.all([ObjectStorage.signExpiry(target.key, options.expiresIn), endpoint]);
                 const contentType = Record.getSomes({ 'Content-Type': Option.fromUndefinedOr(options.contentType) });
                 const {
                     query = {},
                     headers = {},
                     signed = {},
-                }: Partial<Record<'query' | 'headers' | 'signed', Record.ReadonlyRecord<string, string>>> = Request.match(target, {
+                }: Partial<Record<'query' | 'headers' | 'signed', Record.ReadonlyRecord<string, string>>> = Presigned.Request.match(target, {
                     GetObject: () => ({}),
                     UploadPart: ({ uploadId, partNumber }) => ({ query: { partNumber: `${partNumber}`, uploadId } }),
                     PutObject: () => ({ headers: { ...contentType, 'If-None-Match': '*' }, signed: Record.getSomes({ 'Content-Length': Option.map(Option.fromUndefinedOr(options.size), (size) => `${ByteSize.toBigInt(size)}`) }) }),
@@ -203,7 +184,7 @@ class ObjectStorage extends Context.Service<ObjectStorage>()('@rasm/object-stora
                     try: () => signer.sign(location, { method: target.method, headers: { ...headers, ...signed }, aws: { signQuery: true, allHeaders: true } }),
                     catch: StorageError.of({ _tag: 'Unavailable' }, 'sign', target.key),
                 });
-                return Signed.make({ url, headers });
+                return Presigned.make({ url, headers });
             }),
         };
     };

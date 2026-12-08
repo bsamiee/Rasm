@@ -19,6 +19,7 @@
     },
     "exports": {
         "./errors": "./errors.ts",
+        "./presigned": "./presigned.ts",
         "./storage": "./storage.ts",
         "./s3": "./providers/s3.ts",
         "./r2": "./providers/r2.ts",
@@ -35,6 +36,7 @@
         },
         "exports": {
             "./errors": "./dist/errors.js",
+            "./presigned": "./dist/presigned.js",
             "./storage": "./dist/storage.js",
             "./s3": "./dist/providers/s3.js",
             "./r2": "./dist/providers/r2.js",

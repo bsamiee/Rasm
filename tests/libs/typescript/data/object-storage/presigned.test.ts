@@ -1,5 +1,6 @@
 import { CreateBucketCommand, S3Client } from '@aws-sdk/client-s3';
 import { assert, layer } from '@effect/vitest';
+import { Presigned } from '@rasm/object-storage/presigned';
 import { S3 } from '@rasm/object-storage/s3';
 import { ObjectStorage } from '@rasm/object-storage/storage';
 import { containers } from '@rasm/testing/containers';
@@ -19,8 +20,8 @@ const failure = /<Code>(?<code>[^<]+)<\/Code>/u;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const body = (size: number) => Uint8Array.from({ length: size }, (_, index) => (index * 31) % 253);
-const sent = Effect.fnUntraced(function* (request: typeof ObjectStorage.UploadRequest.Encoded, size: number, bytes?: Uint8Array) {
-    const decoded = yield* Schema.decodeEffect(ObjectStorage.UploadRequest)(request);
+const sent = Effect.fnUntraced(function* (request: typeof Presigned.UploadRequest.Encoded, size: number, bytes?: Uint8Array) {
+    const decoded = yield* Schema.decodeEffect(Presigned.UploadRequest)(request);
     const { url, headers } = yield* ObjectStorage.use(({ sign }) => sign(decoded, { size: ByteSize.bytes(size), contentType: mime }));
     const made = HttpClientRequest.make(request.method)(url, { headers });
     const response = yield* HttpClient.execute(bytes === undefined ? made : HttpClientRequest.bodyUint8Array(made, bytes, Option.getOrUndefined(Headers.get(Headers.fromInput(headers), 'content-type'))));

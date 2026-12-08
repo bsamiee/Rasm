@@ -5,6 +5,7 @@ import { toReadable } from '@effect/platform-node/NodeStream';
 import { ByteSize, DateTime, Duration, Effect, Option, Predicate, Redacted, Stream, Struct, UndefinedOr } from 'effect';
 import { type AzureBlobDownloadResponse, azureStore } from 'partial-content/azure';
 import { StorageError } from '#/errors';
+import { Presigned } from '#/presigned';
 import { ObjectStorage } from '#/storage';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -147,7 +148,7 @@ const Azure = ObjectStorage.layers(
                     Stream.map((item) => (Predicate.isString(item) ? item : blobInfo(item.name, { ...item, ...item.properties }))),
                 ),
             sign: Effect.fnUntraced(function* (target, options) {
-                const request = yield* ObjectStorage.Request.matchOrElse(
+                const request = yield* Presigned.Request.matchOrElse(
                     target,
                     {
                         GetObject: () => Effect.succeed({ permissions: 'r', headers: {}, sasOptions: { ...UndefinedOr.map(options.contentType, (contentType) => ({ contentType })) } }),
@@ -160,7 +161,7 @@ const Azure = ObjectStorage.layers(
                     try: () => containerClient.getBlobClient(target.key).generateSasUrl({ permissions: BlobSASPermissions.parse(request.permissions), expiresOn: now.pipe(DateTime.addDuration(duration), DateTime.toDateUtc), ...request.sasOptions }),
                     catch: (cause) => (cause instanceof RangeError ? StorageError.of({ _tag: 'Unsupported' }, 'sign', target.key)(cause) : fail('sign', target.key)(cause)),
                 });
-                return ObjectStorage.Signed.make({ url, headers: request.headers });
+                return Presigned.make({ url, headers: request.headers });
             }),
         });
     }),
