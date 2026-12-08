@@ -84,12 +84,12 @@ class Breaks extends Data.Class<{ readonly text: string; readonly breaks: readon
         const options = { strictness: LineBreakStrictness[style.lineBreak.strictness], wordOption: LineBreakWordOption[style.lineBreak.words] };
         const opportunities = Array.dedupeWith([Option.none<string>(), ...languages.map(Struct.get('language'))], Equal.equals)
             .flatMap((language) =>
-                Array.unfold(LineSegmenter.autoWithOptions(Option.getOrNull(Option.map(language, (tag) => Locale.fromString(tag))), options).segment(text), (iterator) =>
+                Array.unfold(LineSegmenter.autoWithOptions(language.pipe(Option.map(Locale.fromString), Option.getOrNull), options).segment(text), (iterator) =>
                     Option.map(
                         Option.liftPredicate(iterator.next(), (offset) => offset >= 0),
                         (offset) => [offset, iterator] as const,
                     ),
-                ).filter((offset) => offset > 0 && Equal.equals(Option.flatMap(spanAt(offset - 1), Struct.get('language')), language)),
+                ).filter((offset) => offset > 0 && Equal.equals(spanAt(offset - 1).pipe(Option.flatMap(Struct.get('language'))), language)),
             )
             .toSorted(Order.Number)
             .flatMap((offset): readonly Break[] =>

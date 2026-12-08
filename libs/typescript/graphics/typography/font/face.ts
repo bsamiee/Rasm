@@ -30,7 +30,7 @@ class Instance extends Schema.Opaque<Instance>()(
 ) {}
 class Identity extends Data.Class<{ readonly digest: string; readonly selection: Source['postscriptName']; readonly instance: Instance; readonly data: Uint8Array }> {
     [Equal.symbol](that: Equal.Equal) {
-        return that instanceof Identity && Equal.equals(Struct.pick(this, IDENTITY), Struct.pick(that, IDENTITY));
+        return that instanceof Identity && this.pipe(Struct.pick(IDENTITY), Equal.equals(Struct.pick(that, IDENTITY)));
     }
     [Hash.symbol]() {
         return Hash.structureKeys(this, IDENTITY);
@@ -82,8 +82,11 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
         );
         const rows = members.flatMap((member) => [member.base, ...member.namedInstances].map((row) => ({ ...row, member })));
         const named = Option.flatMap(selection, (wanted) => Array.findFirst(rows, (row) => Array.containsWith(Query.default.equivalence)(row.keys, wanted)));
-        const generated = Option.flatMap(Option.flatMap(selection, Schema.decodeUnknownOption(Names.Generated)), ({ prefix, variations }) =>
-            Array.findFirst(members, (member) => Option.contains(member.names.prefix(), prefix) && new Set(Record.keys(variations)).isSubsetOf(new Set(Record.keys(member.base.variations)))).pipe(Option.map((member) => ({ member, variations: { ...member.base.variations, ...variations } }))),
+        const generated = selection.pipe(
+            Option.flatMap(Schema.decodeUnknownOption(Names.Generated)),
+            Option.flatMap(({ prefix, variations }) =>
+                Array.findFirst(members, (member) => Option.contains(member.names.prefix(), prefix) && new Set(Record.keys(variations)).isSubsetOf(new Set(Record.keys(member.base.variations)))).pipe(Option.map((member) => ({ member, variations: { ...member.base.variations, ...variations } }))),
+            ),
         );
         const { member, variations } = yield* Option.match(selection, {
             onNone: () => Effect.map(Unmatched.single(members, { subject: 'face in collection', names: ({ base, index }) => [Option.getOrElse(base.names.postscriptName, () => `face ${index}`)] }), (single) => ({ member: single, variations: single.base.variations })),
