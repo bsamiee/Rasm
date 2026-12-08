@@ -19,6 +19,7 @@ const READ_ONLY: PropertyDescriptor = {
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Scalar = Schema.Union([Schema.Finite, Schema.String, Schema.Boolean, Schema.Null]);
+const Json = Schema.fromJsonString(Schema.Unknown);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -32,9 +33,8 @@ const raising = (error: unknown) => (): never => {
 describe(ExtendScriptHost.reply, () => {
     it.prop('answers every JSON value as printable ASCII that JSON.parse reads back as JSON.stringify writes it', { value: Schema.Json.pipe(Arbitrary.schema, Arbitrary.map(structuredClone)) }, ({ value }) => {
         const text = ExtendScriptHost.reply(() => value);
-        const written = JSON.stringify({ _tag: 'Value', value });
         assert.match(text, /^[ -~]*$/u);
-        assert.deepStrictEqual(JSON.parse(text), JSON.parse(written));
+        assert.deepStrictEqual(Schema.decodeSync(Json)(text), Schema.decodeSync(Json)(Schema.encodeSync(Json)({ _tag: 'Value', value })));
     });
 
     it('answers a record holding a constructor key as that record', () => {
@@ -48,7 +48,7 @@ describe(ExtendScriptHost.reply, () => {
         const value = [Number.NaN, Number.POSITIVE_INFINITY, undefined, { at: Number.NEGATIVE_INFINITY }];
         assert.strictEqual(
             ExtendScriptHost.reply(() => value),
-            JSON.stringify({ _tag: 'Value', value }),
+            Schema.encodeSync(Json)({ _tag: 'Value', value }),
         );
     });
 

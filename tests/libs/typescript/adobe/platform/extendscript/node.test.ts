@@ -41,17 +41,6 @@ const MODERN = [
 ] as const;
 const PAYLOAD = 'payloads/AdobeExtendScriptToolkit_4_LS22/AdobeExtendScriptToolkit_4_LS22.zip';
 const DECLARATIONS = ['Assets2/xplat/CommonOMV/javascript.xml', 'Assets2/xplat/CommonOMV/scriptui.xml'] as const;
-const CORE = `<dictionary><package>
-<classdef name="File" dynamic="true">
-    <elements type="constructor"><method name="File"><parameters><parameter name="path" optional="true"><datatype><type>String</type></datatype></parameter></parameters></method></elements>
-    <elements type="instance">
-        <property name="length" rwaccess="readonly"><datatype><type>Number</type></datatype></property>
-        <method name="write"><parameters><parameter name="text"><datatype><type>String</type></datatype><datatype><type>Number</type><array size="4"/></datatype></parameter></parameters><datatype><type>Boolean</type></datatype></method>
-    </elements>
-</classdef>
-<classdef name="Math" dynamic="true"><elements type="class"><property name="PI" rwaccess="readonly"><datatype><type>Number</type></datatype></property></elements></classdef>
-<classdef name="Point" dynamic="true"><elements type="instance"><property name="left"><datatype><type>Number</type></datatype></property></elements></classdef>
-</package></dictionary>`;
 const HOST = `<dictionary><package>
 <classdef name="Point" dynamic="true"><elements type="class"><property name="anchor"><datatype><type>Number</type><array/></datatype></property></elements></classdef>
 <classdef name="Layer" dynamic="true"><elements type="instance"><property name="name"><datatype><type>String</type></datatype></property></elements></classdef>
@@ -97,26 +86,6 @@ const exited = ChildProcessSpawner.makeHandle({
     getOutputFd: () => Stream.empty,
     unref: Effect.succeed(Effect.void),
 });
-const mounting = (requested: Ref.Ref<readonly string[]>, mount: (at: string) => Effect.Effect<void, PlatformError.PlatformError>) =>
-    ChildProcessSpawner.make((command) =>
-        Effect.gen(function* () {
-            const given = commandLine(command);
-            yield* Ref.update(requested, Array.append(given.join(' ')));
-            yield* Option.filter(Array.get(given, given.indexOf('--mountPoint') + 1), () => given.includes('attach')).pipe(Option.map(mount), Effect.transposeOption);
-            return exited;
-        }),
-    );
-const unspawned = (requested: Ref.Ref<readonly string[]>, refused: PlatformError.PlatformError) => ChildProcessSpawner.make((command) => requested.pipe(Ref.update(Array.append(commandLine(command).join(' '))), Effect.andThen(refused)));
-const readDefinition = Effect.fnUntraced(function* (name: string) {
-    const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-    const folder = yield* fs.makeTempDirectoryScoped();
-    yield* Effect.forEach(['javascript.xml', 'scriptui.xml'], (file) => fs.writeFileString(path.join(folder, file), CORE), { discard: true });
-    const { definition } = yield* readDeclarations(HOST, folder);
-    const found = yield* definition(name);
-    return found._tag === 'Class'
-        ? { constructible: found.constructible, fields: Array.map(found.fields, Struct.get('name')), methods: Array.map(found.methods, ({ name: method, parameters }) => [method, ...Array.map(parameters, ({ type }) => Option.getOrUndefined(type))]) }
-        : { members: Array.map(found.members, ({ name: member, value }) => [member, Option.getOrUndefined(value)]) };
-}, Effect.scoped);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -173,66 +142,99 @@ describe(bundleScript, () => {
 
     it.effect(
         'bundles an unnamed side-effecting entry through the filtered virtual wrapper into strict ES3',
-        Effect.fnUntraced(
-            function* () {
-                const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-                const folder = yield* fs.makeTempDirectoryScoped();
-                const entry = path.join(folder, 'effect.ts');
-                yield* fs.writeFileString(entry, 'const label = "ready";\n(globalThis as Record<string, unknown>)["seen"] = label;\n');
-                const script = yield* Effect.tryPromise({ try: () => bundleScript.call({ id: path.join(folder, 'caller.ts') }, './effect.ts'), catch: (cause) => new Cause.UnknownError(cause, Formatter.format(cause)) });
-                yield* Effect.try({ try: () => parse(script, ES3), catch: (cause) => new Cause.UnknownError(cause, script) });
-                const sandbox: { seen?: string; globalThis?: unknown } = {};
-                sandbox.globalThis = sandbox;
-                runInNewContext(script, sandbox);
-                assert.strictEqual(sandbox.seen, 'ready');
-            },
-            Effect.scoped,
-            Effect.provide(layer),
-        ),
-    );
-});
-
-it.layer(layer)('ExtendScript object model', (methods) => {
-    methods.effect.each([
-        { behavior: 'reads a class with a constructor group as constructible, keeps its constructor out of its methods, and joins the datatypes a parameter states', name: 'File', definition: { constructible: true, fields: ['length'], methods: [['write', 'String | Number[]']] } },
-        { behavior: 'reads a class without a constructor group as not constructible in a file stating constructors', name: 'Math', definition: { constructible: false, fields: ['PI'], methods: [] } },
-        { behavior: 'reads a class with an instance group as not constructible in a file stating no constructor', name: 'Layer', definition: { constructible: false, fields: ['name'], methods: [] } },
-        { behavior: 'takes a class the core and the installed dictionary both declare from the installed one, constructible there for lacking an instance group', name: 'Point', definition: { constructible: true, fields: ['anchor'], methods: [] } },
-        { behavior: 'reads an enumeration with each member and its value', name: 'BlendMode', definition: { members: [['MULTIPLY', '2']] } },
-    ] as const)('$behavior', ({ name, definition }) => Effect.map(readDefinition(name), (found) => assert.deepStrictEqual<unknown>(found, definition)));
-
-    methods.effect(
-        'attaches the image when the cache lacks a declaration file, and fails with the error the attach raised',
         Effect.fnUntraced(function* () {
-            const [fs, requested] = yield* Effect.all([FileSystem.FileSystem, Ref.make<readonly string[]>([])]);
-            const [folder, refused] = [yield* fs.makeTempDirectoryScoped(), PlatformError.systemError({ _tag: 'NotFound', module: 'ChildProcess', method: 'spawn' })];
-            const failed = yield* readDeclarations(HOST, folder).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, unspawned(requested, refused)), Effect.flip);
-            assert.deepStrictEqual([failed, Array.map(yield* Ref.get(requested), (argv) => argv.endsWith('.dmg'))], [refused, [true]]);
-        }, Effect.scoped),
-    );
-
-    methods.effect(
-        'reads each declaration file out of the payload archive of the image it attached, refuses one whose hash differs from the pinned one, and ejects the image',
-        Effect.fnUntraced(function* () {
-            const [fs, path, requested] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Ref.make<readonly string[]>([])]);
+            const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
             const folder = yield* fs.makeTempDirectoryScoped();
-            const entries = DECLARATIONS.map((member) => ZipEntry.createSync(member, Buffer.from('<dictionary/>')));
-            const archive = yield* Effect.tryPromise({
-                try: () => buffer(createZipArchive(entries)),
-                catch: (cause) => new Cause.UnknownError(cause, `${PAYLOAD} does not encode`),
-            }).pipe(Effect.orDie);
-            const mount = Effect.fnUntraced(function* (at: string) {
-                const target = path.join(at, PAYLOAD);
-                yield* fs.makeDirectory(path.dirname(target), { recursive: true });
-                yield* fs.writeFile(target, archive);
-            });
-            const failed = yield* readDeclarations(HOST, folder).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, mounting(requested, mount)), Effect.flip);
-            const [attach, eject] = yield* Ref.get(requested);
-            assert.instanceOf(failed, Cause.UnknownError);
-            assert.deepStrictEqual(
-                [failed.message, attach?.startsWith('diskutil image attach --nobrowse --mountPoint '), eject === `diskutil eject ${attach?.split(' ')[5]}`],
-                ['Assets2/xplat/CommonOMV/javascript.xml hashes to sha256 e601f35a78e2601ef14a428f8185660da1890f5e7cdb5dccb08e0aa2c85f281f in place of fe1dbf4641b8caafe332915cdebf454e165c030d7529692629138a807596cab7', true, true],
-            );
-        }, Effect.scoped),
+            const entry = path.join(folder, 'effect.ts');
+            yield* fs.writeFileString(entry, 'const label = "ready";\n(globalThis as Record<string, unknown>)["seen"] = label;\n');
+            const script = yield* Effect.tryPromise({ try: () => bundleScript.call({ id: path.join(folder, 'caller.ts') }, './effect.ts'), catch: (cause) => new Cause.UnknownError(cause, Formatter.format(cause)) });
+            yield* Effect.try({ try: () => parse(script, ES3), catch: (cause) => new Cause.UnknownError(cause, script) });
+            const sandbox: { seen?: string; globalThis?: unknown } = {};
+            sandbox.globalThis = sandbox;
+            runInNewContext(script, sandbox);
+            assert.strictEqual(sandbox.seen, 'ready');
+        }, Effect.provide(layer)),
     );
 });
+
+it.effect.each([
+    { behavior: 'reads a class with a constructor group as constructible, keeps its constructor out of its methods, and joins the datatypes a parameter states', name: 'File', expected: { constructible: true, fields: ['length'], methods: [['write', 'String | Number[]']] } },
+    { behavior: 'reads a class without a constructor group as not constructible in a file stating constructors', name: 'Math', expected: { constructible: false, fields: ['PI'], methods: [] } },
+    { behavior: 'reads a class with an instance group as not constructible in a file stating no constructor', name: 'Layer', expected: { constructible: false, fields: ['name'], methods: [] } },
+    { behavior: 'takes a class the core and the installed dictionary both declare from the installed one, constructible there for lacking an instance group', name: 'Point', expected: { constructible: true, fields: ['anchor'], methods: [] } },
+    { behavior: 'reads an enumeration with each member and its value', name: 'BlendMode', expected: { members: [['MULTIPLY', '2']] } },
+] as const)(
+    '$behavior',
+    Effect.fnUntraced(function* ({ name, expected }) {
+        const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+        const folder = yield* fs.makeTempDirectoryScoped();
+        const core = `<dictionary><package>
+<classdef name="File" dynamic="true">
+    <elements type="constructor"><method name="File"><parameters><parameter name="path" optional="true"><datatype><type>String</type></datatype></parameter></parameters></method></elements>
+    <elements type="instance">
+        <property name="length" rwaccess="readonly"><datatype><type>Number</type></datatype></property>
+        <method name="write"><parameters><parameter name="text"><datatype><type>String</type></datatype><datatype><type>Number</type><array size="4"/></datatype></parameter></parameters><datatype><type>Boolean</type></datatype></method>
+    </elements>
+</classdef>
+<classdef name="Math" dynamic="true"><elements type="class"><property name="PI" rwaccess="readonly"><datatype><type>Number</type></datatype></property></elements></classdef>
+<classdef name="Point" dynamic="true"><elements type="instance"><property name="left"><datatype><type>Number</type></datatype></property></elements></classdef>
+</package></dictionary>`;
+        yield* Effect.forEach(['javascript.xml', 'scriptui.xml'], (file) => fs.writeFileString(path.join(folder, file), core), { discard: true });
+        const { definition } = yield* readDeclarations(HOST, folder);
+        assert.deepStrictEqual<unknown>(
+            Match.valueTags(yield* definition(name), {
+                Class: ({ constructible, fields, methods }) => ({ constructible, fields: Array.map(fields, Struct.get('name')), methods: Array.map(methods, ({ name: method, parameters }) => [method, ...Array.map(parameters, ({ type }) => Option.getOrUndefined(type))]) }),
+                Enumeration: ({ members }) => ({ members: Array.map(members, ({ name: member, value }) => [member, Option.getOrUndefined(value)]) }),
+            }),
+            expected,
+        );
+    }, Effect.provide(layer)),
+);
+
+it.effect(
+    'attaches the image when the cache lacks a declaration file, and fails with the error the attach raised',
+    Effect.fnUntraced(function* () {
+        const [fs, requested] = yield* Effect.all([FileSystem.FileSystem, Ref.make<readonly string[]>([])]);
+        const [folder, refused] = [yield* fs.makeTempDirectoryScoped(), PlatformError.systemError({ _tag: 'NotFound', module: 'ChildProcess', method: 'spawn' })];
+        const spawner = ChildProcessSpawner.make((command) => requested.pipe(Ref.update(Array.append(commandLine(command).join(' '))), Effect.andThen(refused)));
+        const failed = yield* readDeclarations(HOST, folder).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner), Effect.flip);
+        assert.deepStrictEqual([failed, Array.map(yield* Ref.get(requested), (argv) => argv.endsWith('.dmg'))], [refused, [true]]);
+    }, Effect.provide(layer)),
+);
+
+it.effect(
+    'reads each declaration file out of the payload archive of the image it attached, refuses one whose hash differs from the pinned one, and ejects the image',
+    Effect.fnUntraced(function* () {
+        const [fs, path, requested] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Ref.make<readonly string[]>([])]);
+        const folder = yield* fs.makeTempDirectoryScoped();
+        const entries = DECLARATIONS.map((member) => ZipEntry.createSync(member, Buffer.from('<dictionary/>')));
+        const archive = yield* Effect.tryPromise({
+            try: () => buffer(createZipArchive(entries)),
+            catch: (cause) => new Cause.UnknownError(cause, `${PAYLOAD} does not encode`),
+        }).pipe(Effect.orDie);
+        const spawner = ChildProcessSpawner.make((command) =>
+            Effect.gen(function* () {
+                const given = commandLine(command);
+                yield* Ref.update(requested, Array.append(given.join(' ')));
+                yield* Option.filter(Array.get(given, given.indexOf('--mountPoint') + 1), () => given.includes('attach')).pipe(
+                    Option.map(
+                        Effect.fnUntraced(function* (at) {
+                            const target = path.join(at, PAYLOAD);
+                            yield* fs.makeDirectory(path.dirname(target), { recursive: true });
+                            yield* fs.writeFile(target, archive);
+                        }),
+                    ),
+                    Effect.transposeOption,
+                );
+                return exited;
+            }),
+        );
+        const failed = yield* readDeclarations(HOST, folder).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner), Effect.flip);
+        const [attach, eject] = yield* Ref.get(requested);
+        assert.instanceOf(failed, Cause.UnknownError);
+        assert.deepStrictEqual(
+            [failed.message, attach?.startsWith('diskutil image attach --nobrowse --mountPoint '), eject === `diskutil eject ${attach?.split(' ')[5]}`],
+            ['Assets2/xplat/CommonOMV/javascript.xml hashes to sha256 e601f35a78e2601ef14a428f8185660da1890f5e7cdb5dccb08e0aa2c85f281f in place of fe1dbf4641b8caafe332915cdebf454e165c030d7529692629138a807596cab7', true, true],
+        );
+    }, Effect.provide(layer)),
+);
