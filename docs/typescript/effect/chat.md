@@ -71,7 +71,8 @@ Five `@effect/chat-*@4.2.1` packages implement `ChatAdapter` (`@effect/chat-disc
 |  [05]   | `@effect/chat-whatsapp` | Webhook (Meta Graph)   | 7 (`replyTo`, `files`, `download`, `getThread`, `opener`, `buttons`, `selects`) |
 
 Adapter specifics and operational traps:
-- Node `FetchHttpClient` follows HTTP redirects by default, leaking tokens on Teams and Telegram downloads; wrap the client in an `@rasm/http` `Egress` policy
+- `@effect/chat-teams` and `@effect/chat-telegram` send with `redirect: "manual"` and refuse an answer from another URL
+- `@effect/chat-teams` admits an activity's `serviceUrl` only on a host `Cloud.connectorHosts` lists
 - `@effect/chat-discord` exports `DiscordChat.layer`, `layerGateway`, `layerDispatchHook`, `layerGatewayInteractions`, and `commandRequests`
 - `@effect/chat-slack` exports `SlackAttachFailed` on partial upload failures, `withPostOptions({ metadata })`, and `SlackWebApi`
 - `@effect/chat-teams` validates Bot Framework RS256 JWTs (`serviceurl`, `msteams`, tenant) and gates opt-in capabilities on `unverified`
@@ -91,6 +92,10 @@ Adapter specifics and operational traps:
 |  [05]   | `./bridge`             | `Bridge` (`hydratePrompt`, `streamReply`, `degradeContent`, `Bridge.Approval`)             |
 |  [06]   | `./platforms/discord`  | `Discord` (Workers Ed25519 Interactions via `Scheme.discord`, shard watchdog, state store) |
 |  [07]   | `./platforms/slack`    | `Slack` (idempotent posting, attach-failure orphan cleanup, webhook endpoints)             |
-|  [08]   | `./platforms/teams`    | `Teams` (`Egress` redirect refusal, `Config.Redacted`, safe webhook layer)                 |
-|  [09]   | `./platforms/telegram` | `Telegram` (`Egress` redirect refusal, redacted `secretHeader`, migration store, bot sync) |
+|  [08]   | `./platforms/teams`    | `Teams` (`Egress` pinned to the `TeamsChat.Cloud` hosts, public addresses alone)           |
+|  [09]   | `./platforms/telegram` | `Telegram` (`Egress` pinned to the Bot API host, redacted `secretHeader`, migration store) |
 |  [10]   | `./platforms/whatsapp` | `WhatsApp` (24-hour customer window + `sendTemplate`, phone/BSUID alias directory)         |
+
+Platform layers read settings and pin egress:
+- `loadConfig` reads `<platform>.<key>` paths (`slack.botToken`), which a root `ConfigProvider.constantCase` reads as `SLACK_BOT_TOKEN`
+- Telegram's configured `apiUrl` pins its own host with private addresses allowed, as `TelegramChat` documents it as privileged configuration

@@ -1,8 +1,8 @@
 import { TelegramBotApi, TelegramChat } from '@effect/chat-telegram';
-import { Egress } from '@rasm/http/egress';
+import { Egress } from '@rasm/http/policy/egress';
 import { Array, Config, Effect, Layer, Option, Schema } from 'effect';
 import { type ChatError, ChatThread } from 'effect/chat';
-import { Headers, HttpClient } from 'effect/http';
+import { Headers } from 'effect/http';
 import type { ChatRuntimeError } from '#/errors';
 import { BackingStore } from '#/store';
 
@@ -17,13 +17,13 @@ const layerRedactedSecretHeader: Layer.Layer<never> = Headers.CurrentRedactedNam
     Layer.effect(Headers.CurrentRedactedNames),
 );
 
-const loadConfig = (prefix = 'TELEGRAM') =>
+const loadConfig = (prefix = 'telegram') =>
     Config.all({
-        token: Config.Redacted(`${prefix}_BOT_TOKEN`),
-        secretToken: Config.Redacted(`${prefix}_WEBHOOK_SECRET`),
-        environment: Config.Literals(['production', 'test'], `${prefix}_ENVIRONMENT`).pipe(Config.withDefault('production')),
-        apiUrl: Config.option(Config.String(`${prefix}_API_URL`)),
-    });
+        token: Config.Redacted('botToken'),
+        secretToken: Config.Redacted('webhookSecret'),
+        environment: Config.option(Config.Literals(['production', 'test'], 'environment')),
+        apiUrl: Config.option(Config.schema(Schema.URLFromString, 'apiUrl')),
+    }).pipe(Config.nested(prefix));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -43,9 +43,7 @@ const Telegram = {
                 );
             const withRemap = Effect.fnUntraced(function* <A, RE>(thread: ChatThread.ChatThread, run: (resolved: ChatThread.ChatThread) => Effect.Effect<A, ChatError.ChatError, RE>): Effect.fn.Return<A, ChatError.ChatError | ChatRuntimeError, RE | RM> {
                 const target = yield* resolve(thread);
-                return yield* run(target).pipe(
-                    Effect.catch((error) => (error.reason._tag === 'NotFound' && error.reason.detail === 'chat_migrated' && Schema.is(TelegramBotApi.TelegramChatMigrated)(error.reason.cause) ? record(target, error.reason.cause.thread).pipe(Effect.andThen(run(error.reason.cause.thread))) : error)),
-                );
+                return yield* run(target).pipe(Effect.catchReason('ChatError', 'NotFound', (reason, error) => (Schema.is(TelegramBotApi.TelegramChatMigrated)(reason.cause) ? record(target, reason.cause.thread).pipe(Effect.andThen(run(reason.cause.thread))) : error)));
             });
             return { resolve, record, withRemap };
         }),
@@ -54,16 +52,19 @@ const Telegram = {
     loadConfig,
     layerFromConfig: ({ prefix, ...rest }: Omit<Parameters<typeof TelegramChat.layer>[0], 'token' | 'environment' | 'apiUrl'> & { readonly prefix?: string | undefined } = {}) =>
         loadConfig(prefix).pipe(
-            Effect.map(({ token, environment, apiUrl }) => TelegramChat.layer({ token, environment, apiUrl: Option.getOrUndefined(apiUrl), ...rest })),
-            Layer.unwrap,
-            Layer.provide(
-                HttpClient.HttpClient.pipe(
-                    Effect.map((client) => Egress.permissive.client(client)),
-                    Layer.effect(HttpClient.HttpClient),
+            Effect.map(({ token, environment, apiUrl }) =>
+                TelegramChat.layer({ token, environment: Option.getOrUndefined(environment), apiUrl: Option.getOrUndefined(apiUrl)?.href, ...rest }).pipe(
+                    Layer.provide(
+                        Option.match(apiUrl, {
+                            onNone: () => Egress.make({ hosts: [new URL(TelegramBotApi.defaultApiUrl).hostname] }),
+                            onSome: ({ hostname }) => Egress.make({ hosts: [hostname], protocols: ['https:', 'http:'], allowPrivate: true }),
+                        }).layer(),
+                    ),
                 ),
             ),
+            Layer.unwrap,
         ),
-    layerWebhookSafe: (options: Parameters<typeof TelegramChat.layerWebhook>[0]) => Layer.merge(TelegramChat.layerWebhook(options), layerRedactedSecretHeader),
+    layerWebhook: (options: Parameters<typeof TelegramChat.layerWebhook>[0]) => Layer.merge(TelegramChat.layerWebhook(options), layerRedactedSecretHeader),
     syncBot: Effect.fn('Telegram.syncBot')(function* (options: { readonly webhook: Parameters<typeof TelegramChat.setWebhook>[0]; readonly commands?: ({ readonly group: Parameters<typeof TelegramChat.setCommands>[0] } & NonNullable<Parameters<typeof TelegramChat.setCommands>[1]>) | undefined }) {
         yield* TelegramChat.setWebhook(options.webhook);
         yield* Option.fromUndefinedOr(options.commands).pipe(

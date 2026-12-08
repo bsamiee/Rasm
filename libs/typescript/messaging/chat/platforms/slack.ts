@@ -23,13 +23,13 @@ const cleanupAttachFailure = Effect.fn('Slack.cleanupAttachFailure')(function* (
     return { thread: failure.thread, messageId: failure.messageId, messageDeleted, deletedFileIds, failedFileIds };
 });
 
-const loadConfig = (prefix = 'SLACK') =>
+const loadConfig = (prefix = 'slack') =>
     Config.all({
-        botToken: Config.Redacted(`${prefix}_BOT_TOKEN`),
-        teamId: Config.String(`${prefix}_TEAM_ID`),
-        signingSecret: Config.Redacted(`${prefix}_SIGNING_SECRET`),
-        appId: Config.String(`${prefix}_APP_ID`),
-    });
+        botToken: Config.Redacted('botToken'),
+        teamId: Config.String('teamId'),
+        signingSecret: Config.Redacted('signingSecret'),
+        appId: Config.String('appId'),
+    }).pipe(Config.nested(prefix));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

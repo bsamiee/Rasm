@@ -1,21 +1,20 @@
 import { TeamsChat } from '@effect/chat-teams';
-import { Egress } from '@rasm/http/egress';
+import { Egress } from '@rasm/http/policy/egress';
 import { Config, Effect, Layer } from 'effect';
-import { HttpClient } from 'effect/http';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const layerHttpClient = HttpClient.HttpClient.pipe(
-    Effect.map((client) => Egress.permissive.client(client)),
-    Layer.effect(HttpClient.HttpClient),
-);
-
-const loadConfig = (prefix = 'TEAMS') =>
-    Config.all({
-        appId: Config.String(`${prefix}_APP_ID`),
-        tenantId: Config.String(`${prefix}_TENANT_ID`),
-        clientSecret: Config.Redacted(`${prefix}_CLIENT_SECRET`),
+const egressOf = ({ connectorUrl, openIdMetadataUrl, loginUrl, connectorHosts, redirectHosts, fileHostSuffixes }: TeamsChat.Cloud) =>
+    Egress.make({
+        hosts: [...[connectorUrl, openIdMetadataUrl, loginUrl].map((url) => new URL(url).hostname), ...connectorHosts, ...redirectHosts, ...fileHostSuffixes.map((suffix) => suffix.replace(/^\./u, '')).flatMap((domain) => [domain, `.${domain}`])],
     });
+
+const loadConfig = (prefix = 'teams') =>
+    Config.all({
+        appId: Config.String('appId'),
+        tenantId: Config.String('tenantId'),
+        clientSecret: Config.Redacted('clientSecret'),
+    }).pipe(Config.nested(prefix));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -25,9 +24,13 @@ const Teams = {
         loadConfig(prefix).pipe(
             Effect.map(({ appId, tenantId, clientSecret }) => TeamsChat.layer({ appId, tenantId, credentials: clientSecret, ...rest })),
             Layer.unwrap,
-            Layer.provide(layerHttpClient),
+            Layer.provide(egressOf(rest.cloud ?? TeamsChat.publicCloud).layer()),
         ),
-    layerWebhookSafe: (options: Parameters<typeof TeamsChat.layerWebhook>[0]) => TeamsChat.layerWebhook(options).pipe(Layer.provide(layerHttpClient)),
+    layerWebhook: (options: Parameters<typeof TeamsChat.layerWebhook>[0]) =>
+        TeamsChat.TeamsChat.pipe(
+            Effect.map(({ cloud }) => TeamsChat.layerWebhook(options).pipe(Layer.provide(egressOf(cloud).layer()))),
+            Layer.unwrap,
+        ),
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
