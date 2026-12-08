@@ -39,7 +39,7 @@ class RuleExecutors extends Context.Service<RuleExecutors>()('@rasm/schema-regis
                 catch: configuration,
             }),
             (rules) =>
-                Effect.forEach([...rules.getExecutors(), ...rules.getActions()], (rule) => Effect.ignore(Effect.try({ try: () => rule.close(), catch: configuration })), { discard: true }).pipe(
+                Effect.forEach([...rules.getExecutors(), ...rules.getActions()], (rule) => Effect.ignore(Effect.tryPromise({ try: () => Promise.try(() => rule.close()), catch: configuration }), { log: 'Warn' }), { concurrency: 'unbounded', discard: true }).pipe(
                     Effect.andThen(Effect.sync(() => rules.clear())),
                     Effect.andThen(Effect.when(Effect.sync(clearKmsClients), Effect.succeed(Array.isReadonlyArrayNonEmpty(kms)))),
                 ),
