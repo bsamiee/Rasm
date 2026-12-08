@@ -6,7 +6,7 @@ import { Point } from '@rasm/vector/primitives/point';
 import { Quad } from '@rasm/vector/primitives/quad';
 import { Array, type Cause, Effect, Equal, Equivalence, Filter, Function, Number, Option, Order, Predicate, pipe, Record, Schema, SchemaGetter, SchemaTransformation, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
-import type { PDFDocument } from 'mupdf';
+import type { DisplayList, PDFDocument } from 'mupdf';
 import { Document } from '#/document';
 import { PdfError } from '#/errors';
 import { Role } from '#/interchange/role';
@@ -14,6 +14,8 @@ import { Role } from '#/interchange/role';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Format = 'html' | 'xhtml' | 'text' | 'csv';
+
+type Source = { readonly document: PDFDocument; readonly index: number } | DisplayList;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -319,7 +321,7 @@ class Options extends Schema.Opaque<Options>()(
         ...StextOptions.fields,
         direction: Schema.optionalKey(Direction),
         order: Schema.optionalKey(ReadingOrder),
-        locale: Schema.optionalKey(Schema.instanceOf(Intl.Locale)),
+        locale: Schema.optionalKey(Schema.String.pipe(Schema.decodeTo(Schema.instanceOf(Intl.Locale), SchemaTransformation.transform({ decode: (tag) => new Intl.Locale(tag), encode: (locale) => locale.toString() })))),
     }),
 ) {}
 
@@ -459,7 +461,9 @@ const READING = {
     },
 } as const satisfies Record<typeof ReadingOrder.Type, { readonly structured: boolean; readonly arrange: (blocks: readonly (typeof Block.Type)[], base: Option.Option<Direction>) => readonly (typeof Block.Type)[] }>;
 
-const written = Effect.fnUntraced(function* (document: PDFDocument, format: Format | 'stext', { pages, clipRect, ...flags }: StextOptions & { readonly structured?: boolean; readonly pages: readonly number[] }) {
+const named = (source: Source): string => ('document' in source ? `page ${source.index + 1}` : 'display list');
+
+const written = Effect.fnUntraced(function* (format: Format | 'stext', sources: readonly Source[], { clipRect, ...flags }: StextOptions & { readonly structured?: boolean }) {
     const subject = `${format} writer`;
     const mupdf = yield* Document.mupdf;
     const buffer = yield* Document.acquire(() => new mupdf.Buffer(), subject);
@@ -471,17 +475,17 @@ const written = Effect.fnUntraced(function* (document: PDFDocument, format: Form
         (opened) => Effect.sync(() => opened.destroy()),
     );
     yield* Effect.forEach(
-        pages,
-        (index) =>
+        sources,
+        (source) =>
             Effect.gen(function* () {
-                const page = yield* Document.page(document, index);
-                const device = yield* Document.acquire(() => writer.beginPage(page.getBounds()), `page ${index + 1} ${format}`);
+                const drawn = 'document' in source ? yield* Document.page(source.document, source.index) : source;
+                const device = yield* Document.acquire(() => writer.beginPage(drawn.getBounds()), `${named(source)} ${format}`);
                 yield* Effect.try({
                     try: () => {
-                        page.run(device, mupdf.Matrix.identity);
+                        drawn.run(device, mupdf.Matrix.identity);
                         writer.endPage();
                     },
-                    catch: PdfError.of({ _tag: 'Engine', engine: 'mupdf' }, `page ${index + 1} ${format}`),
+                    catch: PdfError.of({ _tag: 'Engine', engine: 'mupdf' }, `${named(source)} ${format}`),
                 });
             }).pipe(Effect.scoped),
         { discard: true },
@@ -495,10 +499,10 @@ const written = Effect.fnUntraced(function* (document: PDFDocument, format: Form
     });
 }, Effect.scoped);
 
-const extract = Effect.fn('Text.extract')(function* (document: PDFDocument, index: number, { direction, order = 'Content', locale, ...flags }: Options = {}) {
-    const subject = `page ${index + 1} stext`;
+const extract = Effect.fn('Text.extract')(function* (source: Source, { direction, order = 'Content', locale, ...flags }: Options = {}) {
+    const subject = `${named(source)} stext`;
     const reading = READING[order];
-    const xml = yield* written(document, 'stext', { ...flags, structured: reading.structured, pages: [index] });
+    const xml = yield* written('stext', [source], { ...flags, structured: reading.structured });
     const tree = yield* Stream.make(xml).pipe(Stream.pipeThroughChannel(Xml.decodeString()), Stream.pipeThroughChannel(Xml.elements(['document', 'page'], { maxElementSize: Infinity })), Stream.map(encoded), Stream.runCollect, Effect.mapError(PdfError.of({ _tag: 'Malformed' }, subject)));
     const base = Option.fromUndefinedOr(direction);
     const segmenter = new Intl.Segmenter(locale, { granularity: 'word' });
@@ -506,7 +510,7 @@ const extract = Effect.fn('Text.extract')(function* (document: PDFDocument, inde
 });
 
 const pages = (document: PDFDocument, { pages: selected, ...options }: Options & { readonly pages?: readonly number[] } = {}): Stream.Stream<{ readonly page: number; readonly layout: Layout }, PdfError | Cause.NoSuchElementError> =>
-    Stream.fromIterable(selected ?? Document.indices(document)).pipe(Stream.mapEffect((page) => Effect.map(extract(document, page, options), (layout) => ({ page, layout }))));
+    Stream.fromIterable(selected ?? Document.indices(document)).pipe(Stream.mapEffect((page) => Effect.map(extract({ document, index: page }, options), (layout) => ({ page, layout }))));
 
 const search = (document: PDFDocument, query: string | RegExp, options: Options & Matching & { readonly pages?: readonly number[] } = {}) =>
     pages(document, Struct.omit(options, Struct.keys(Matching.fields))).pipe(
@@ -515,7 +519,11 @@ const search = (document: PDFDocument, query: string | RegExp, options: Options 
     );
 
 const write = Effect.fn('Text.write')(function* (document: PDFDocument, format: Format, { pages: selected = Document.indices(document), ...flags }: StextOptions & { readonly pages?: readonly number[] } = {}) {
-    return yield* written(document, format, { ...flags, pages: selected });
+    return yield* written(
+        format,
+        selected.map((index) => ({ document, index })),
+        flags,
+    );
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

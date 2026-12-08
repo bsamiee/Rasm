@@ -80,7 +80,7 @@ const pixels = (before: PDFDocument, after: PDFDocument, options: PixelOptions):
         const { default: pixelmatch } = yield* Effect.tryPromise({ try: () => import('pixelmatch'), catch: PdfError.of({ _tag: 'Unavailable' }, 'pixelmatch') });
         const points = Length.to({ _tag: 'Absolute', value: 1 / resolution, unit: 'in' }, 'pt');
         const sample = (document: PDFDocument, index: number): Effect.Effect<Sample, PdfError | Cause.NoSuchElementError | Schema.SchemaError, Scope.Scope> =>
-            Raster.render(document, index, { resolution, colorSpace: 'RGB', alpha: true }).pipe(Effect.flatMap((pixmap) => Effect.map(Raster.bitmap(pixmap), (bitmap) => ({ bitmap, x: pixmap.getX(), y: pixmap.getY() }))));
+            Raster.render({ document, index }, { resolution, colorSpace: 'RGB', alpha: true }).pipe(Effect.flatMap((pixmap) => Effect.map(Raster.bitmap(pixmap), (bitmap) => ({ bitmap, x: pixmap.getX(), y: pixmap.getY() }))));
         const place =
             ({ x, y }: Sample) =>
             (extent: Box): Box =>

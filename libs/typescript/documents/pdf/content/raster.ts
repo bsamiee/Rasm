@@ -1,7 +1,12 @@
 import { Effect, Number, Option, Schema, Struct } from 'effect';
-import type { ColorSpace, ColorSpaceType, PDFDocument, Pixmap } from 'mupdf';
+import { Transferable } from 'effect/workers';
+import type { ColorSpace, ColorSpaceType, DisplayList, PageBox, PDFDocument, Pixmap } from 'mupdf';
 import { Document } from '#/document';
 import { PdfError } from '#/errors';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Page = { readonly document: PDFDocument; readonly index: number; readonly box?: PageBox; readonly usage?: 'View' | 'Print' | 'Export'; readonly annotations?: boolean };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -21,20 +26,11 @@ const Resolution = Schema.Finite.check(Schema.isGreaterThan(0));
 
 const Pixels = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
-class Options extends Schema.Opaque<Options>()(
-    Schema.Struct({
-        resolution: Resolution,
-        colorSpace: Schema.Literals(Struct.keys(SPACES)),
-        box: Schema.optionalKey(Document.Boundary),
-        alpha: Schema.optionalKey(Schema.Boolean),
-        usage: Schema.optionalKey(Schema.Literals(['View', 'Print', 'Export'])),
-        annotations: Schema.optionalKey(Schema.Boolean),
-    }),
-) {}
+class Options extends Schema.Opaque<Options>()(Schema.Struct({ resolution: Resolution, colorSpace: Schema.Literals(Struct.keys(SPACES)), alpha: Schema.optionalKey(Schema.Boolean) })) {}
 
 class Bitmap extends Schema.Opaque<Bitmap>()(
     Schema.Struct({
-        data: Schema.instanceOf<abstract new () => Uint8ClampedArray>(Uint8ClampedArray),
+        data: Schema.instanceOf<abstract new () => Uint8ClampedArray<ArrayBuffer>>(Uint8ClampedArray).pipe(Transferable.schema((data) => [data.buffer])),
         width: Pixels,
         height: Pixels,
         resolution: Schema.Struct({ x: Resolution, y: Resolution }),
@@ -45,12 +41,18 @@ const Format = Schema.TaggedUnion({ Png: {}, Jpeg: { quality: Schema.Finite }, P
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const render = Effect.fn('Raster.render')(function* (document: PDFDocument, index: number, options: Options) {
-    const { resolution, colorSpace, box, alpha, usage, annotations } = yield* Schema.decodeEffect(Options)(options);
+const list = (document: PDFDocument, index: number, { annotations }: Pick<Page, 'annotations'> = {}) => Effect.flatMap(Document.page(document, index), (page) => Document.acquire(() => page.toDisplayList(annotations), `page ${index + 1} display list`));
+
+const render = Effect.fn('Raster.render')(function* (source: Page | DisplayList, options: Options) {
+    const { resolution, colorSpace, alpha } = yield* Schema.decodeEffect(Options)(options);
     const mupdf = yield* Document.mupdf;
-    const page = yield* Document.page(document, index);
-    const scale = resolution / 72;
-    return yield* Document.acquire(() => page.toPixmap(mupdf.Matrix.scale(scale, scale), SPACES[colorSpace](mupdf.ColorSpace), alpha, annotations, usage, box), `page ${index + 1} raster`).pipe(Effect.tap((pixmap) => Effect.sync(() => pixmap.setResolution(resolution, resolution))));
+    const scale = mupdf.Matrix.scale(resolution / 72, resolution / 72);
+    const space = SPACES[colorSpace](mupdf.ColorSpace);
+    return yield* (
+        'document' in source
+            ? Effect.flatMap(Document.page(source.document, source.index), (page) => Document.acquire(() => page.toPixmap(scale, space, alpha, source.annotations, source.usage, source.box), `page ${source.index + 1} raster`))
+            : Document.acquire(() => source.toPixmap(scale, space, alpha), 'display list raster')
+    ).pipe(Effect.tap((pixmap) => Effect.sync(() => pixmap.setResolution(resolution, resolution))));
 });
 
 const bitmap = Effect.fn('Raster.bitmap')(function* (pixmap: Pixmap) {
@@ -89,7 +91,7 @@ const encode = (pixmap: Pixmap, format: typeof Format.Type): Effect.Effect<Uint8
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Raster = { Options, Bitmap, Format, render, bitmap, encode } as const;
+const Raster = { Options, Bitmap, Format, list, render, bitmap, encode } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

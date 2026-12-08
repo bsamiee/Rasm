@@ -137,7 +137,7 @@ const write = Effect.fn('TextLayer.write')(function* (document: PDFDocument, ind
     const subject = `page ${index + 1} text layer`;
     const mupdf = yield* Document.mupdf;
     const page = yield* Document.page(document, index);
-    const found = (yield* Text.extract(document, index)).words().flatMap(({ characters }) => characters.map(({ quad }) => quad.bounds()));
+    const found = (yield* Text.extract({ document, index })).words().flatMap(({ characters }) => characters.map(({ quad }) => quad.bounds()));
     const tree = tag ? yield* Structure.read(document) : Option.none();
     const held = Option.match(tree, { onNone: () => [], onSome: marks }).filter((mark) => mark.page === index && Option.isNone(mark.stream));
     const { minX, minY } = Document.box(page.getBounds(box));
@@ -409,12 +409,12 @@ const write = Effect.fn('TextLayer.write')(function* (document: PDFDocument, ind
 
 const recognize = (document: PDFDocument, { resolution, languages, tag, pages }: { readonly resolution: number; readonly languages: readonly Intl.Locale[]; readonly tag: boolean; readonly pages?: readonly number[] }) =>
     Option.match(Option.fromUndefinedOr(pages), {
-        onNone: () => Stream.fromIterable(Document.indices(document)).pipe(Stream.filterEffect((index) => Effect.map(Text.extract(document, index), (layout) => !String.isNonEmpty(layout.text().trim())))),
+        onNone: () => Stream.fromIterable(Document.indices(document)).pipe(Stream.filterEffect((index) => Effect.map(Text.extract({ document, index }), (layout) => !String.isNonEmpty(layout.text().trim())))),
         onSome: Stream.fromIterable,
     }).pipe(
         Stream.mapEffect((page) =>
             Effect.gen(function* () {
-                const pixmap = yield* Raster.render(document, page, { resolution, colorSpace: 'RGB' });
+                const pixmap = yield* Raster.render({ document, index: page }, { resolution, colorSpace: 'RGB' });
                 const recognition = yield* Recognizer.use((recognizer) => Effect.flatMap(Raster.bitmap(pixmap), (bitmap) => recognizer.recognize(bitmap, { languages })));
                 const { words } = yield* write(document, page, { recognition, resolution, tag });
                 return { page, words };
