@@ -75,122 +75,103 @@ class Stat extends Schema.Opaque<Stat>()(Schema.Struct({ values: Schema.Array(Ax
 class Languages extends Schema.Opaque<Languages>()(Schema.Struct(Struct.Record(Record.keys(LANGUAGES), Schema.Array(Schema.String)))) {}
 class NamedInstance extends Schema.Opaque<NamedInstance>()(Schema.Struct({ subfamilyNameId: Schema.Int, postscriptNameId: Schema.OptionFromOptionalKey(Schema.Int), coordinates: Schema.Array(Schema.Finite) })) {}
 class Bytes extends Schema.Opaque<Bytes>()(Schema.Struct({ data: Schema.Uint8Array })) {}
-const decodeTable = <I extends Bytes, A>(expected: string, parse: (view: DataView, input: I) => A) =>
-    SchemaGetter.transformEffect((input: I) => Effect.try({ try: () => parse(new DataView(input.data.buffer, input.data.byteOffset, input.data.byteLength), input), catch: () => new SchemaIssue.InvalidValue({ expected }) }));
+const decodeTable = <To extends Schema.Constraint, From extends Schema.Constraint & { readonly Type: Bytes }>(to: To, expected: string, parse: (view: DataView, input: NoInfer<From['Type']>) => To['Encoded']) =>
+    Schema.decodeTo<To, From>(to, {
+        decode: SchemaGetter.transformEffect((input) => Effect.try({ try: () => parse(new DataView(input.data.buffer, input.data.byteOffset, input.data.byteLength), input), catch: () => new SchemaIssue.InvalidValue({ expected }) })),
+        encode: SchemaGetter.forbiddenEncoding,
+    });
 const Os2Table = Bytes.pipe(
-    Schema.decodeTo(Embedding, {
-        decode: decodeTable('OS/2 fsType inside the table', (view) => {
-            const { fsType } = read(RECORDS.os2, view, 0);
-            return {
-                permission: Option.match(
-                    Record.findFirst(USAGE, (bit) => (fsType & bit) !== 0),
-                    { onNone: () => 'installable' as const, onSome: ([permission]) => permission },
-                ),
-                subsetting: (fsType & NO_SUBSETTING) === 0,
-                outlines: (fsType & BITMAP_ONLY) === 0,
-            };
-        }),
-        encode: SchemaGetter.forbiddenEncoding,
-    }),
-);
-const PostTable = Bytes.pipe(Schema.decodeTo(Schema.Boolean, { decode: decodeTable('post isFixedPitch inside the table', (view) => read(RECORDS.post, view, 0).isFixedPitch !== 0), encode: SchemaGetter.forbiddenEncoding }));
-const HeadTable = Bytes.pipe(
-    Schema.decodeTo(Bounds, {
-        decode: decodeTable('head bounds inside the table', (view) => Struct.renameKeys(Struct.pick(read(RECORDS.head, view, 0), ['xMin', 'yMin', 'xMax', 'yMax']), { xMin: 'minX', yMin: 'minY', xMax: 'maxX', yMax: 'maxY' })),
-        encode: SchemaGetter.forbiddenEncoding,
-    }),
-);
-const JstfTable = Bytes.pipe(
-    Schema.decodeTo(Schema.Record(Schema.String, Schema.Array(Schema.Int)), {
-        decode: decodeTable('JSTF extender offsets inside the table', (view) =>
-            Record.fromEntries(
-                positions(read(RECORDS.jstf, view, 0).jstfScriptCount, size(RECORDS.jstf), size(RECORDS.jstfScriptRecord)).map((at) => {
-                    const { jstfScriptTag, jstfScriptOffset } = read(RECORDS.jstfScriptRecord, view, at);
-                    const extender = jstfScriptOffset + read(RECORDS.jstfScript, view, jstfScriptOffset).extenderGlyphOffset;
-                    return [tagName(jstfScriptTag), extender === jstfScriptOffset ? [] : values(view, { start: extender + size(RECORDS.extenderGlyph), first: 0, count: read(RECORDS.extenderGlyph, view, extender).glyphCount, stride: TYPES.uint16.size }).map(([, glyph]) => glyph)] as const;
-                }),
+    decodeTable(Embedding, 'OS/2 fsType inside the table', (view) => {
+        const { fsType } = read(RECORDS.os2, view, 0);
+        return {
+            permission: Option.match(
+                Record.findFirst(USAGE, (bit) => (fsType & bit) !== 0),
+                { onNone: () => 'installable' as const, onSome: ([permission]) => permission },
             ),
-        ),
-        encode: SchemaGetter.forbiddenEncoding,
+            subsetting: (fsType & NO_SUBSETTING) === 0,
+            outlines: (fsType & BITMAP_ONLY) === 0,
+        };
     }),
+);
+const PostTable = Bytes.pipe(decodeTable(Schema.Boolean, 'post isFixedPitch inside the table', (view) => read(RECORDS.post, view, 0).isFixedPitch !== 0));
+const HeadTable = Bytes.pipe(decodeTable(Bounds, 'head bounds inside the table', (view) => Struct.renameKeys(Struct.pick(read(RECORDS.head, view, 0), ['xMin', 'yMin', 'xMax', 'yMax']), { xMin: 'minX', yMin: 'minY', xMax: 'maxX', yMax: 'maxY' })));
+const JstfTable = Bytes.pipe(
+    decodeTable(Schema.Record(Schema.String, Schema.Array(Schema.Int)), 'JSTF extender offsets inside the table', (view) =>
+        Record.fromEntries(
+            positions(read(RECORDS.jstf, view, 0).jstfScriptCount, size(RECORDS.jstf), size(RECORDS.jstfScriptRecord)).map((at) => {
+                const { jstfScriptTag, jstfScriptOffset } = read(RECORDS.jstfScriptRecord, view, at);
+                const extender = jstfScriptOffset + read(RECORDS.jstfScript, view, jstfScriptOffset).extenderGlyphOffset;
+                return [tagName(jstfScriptTag), extender === jstfScriptOffset ? [] : values(view, { start: extender + size(RECORDS.extenderGlyph), first: 0, count: read(RECORDS.extenderGlyph, view, extender).glyphCount, stride: TYPES.uint16.size }).map(([, glyph]) => glyph)] as const;
+            }),
+        ),
+    ),
 );
 const FvarTable = Bytes.pipe(
-    Schema.decodeTo(Schema.Array(NamedInstance), {
-        decode: decodeTable('fvar instance records inside the table', (view) => {
-            const { axesArrayOffset, axisCount, axisSize, instanceCount, instanceSize } = read(RECORDS.fvar, view, 0);
-            const named = size(RECORDS.instanceRecord) + axisCount * size(RECORDS.coordinate) + size(RECORDS.postScriptName) <= instanceSize;
-            return positions(instanceCount, axesArrayOffset + axisCount * axisSize, instanceSize).map((at) => {
-                const coordinates = at + size(RECORDS.instanceRecord);
-                const postscriptNameId = Option.liftPredicate(coordinates + axisCount * size(RECORDS.coordinate), () => named).pipe(
-                    Option.map((postscript) => read(RECORDS.postScriptName, view, postscript).postScriptNameID),
-                    Option.filter((id) => id !== NO_NAME),
-                );
-                return {
-                    subfamilyNameId: read(RECORDS.instanceRecord, view, at).subfamilyNameID,
-                    ...postscriptNameId.pipe(
-                        Option.map((id) => ({ postscriptNameId: id })),
-                        Option.getOrUndefined,
-                    ),
-                    coordinates: positions(axisCount, coordinates, size(RECORDS.coordinate)).map((coordinate) => read(RECORDS.coordinate, view, coordinate).coordinate),
-                };
-            });
-        }),
-        encode: SchemaGetter.forbiddenEncoding,
+    decodeTable(Schema.Array(NamedInstance), 'fvar instance records inside the table', (view) => {
+        const { axesArrayOffset, axisCount, axisSize, instanceCount, instanceSize } = read(RECORDS.fvar, view, 0);
+        const named = size(RECORDS.instanceRecord) + axisCount * size(RECORDS.coordinate) + size(RECORDS.postScriptName) <= instanceSize;
+        return positions(instanceCount, axesArrayOffset + axisCount * axisSize, instanceSize).map((at) => {
+            const coordinates = at + size(RECORDS.instanceRecord);
+            const postscriptNameId = Option.liftPredicate(coordinates + axisCount * size(RECORDS.coordinate), () => named).pipe(
+                Option.map((postscript) => read(RECORDS.postScriptName, view, postscript).postScriptNameID),
+                Option.filter((id) => id !== NO_NAME),
+            );
+            return {
+                subfamilyNameId: read(RECORDS.instanceRecord, view, at).subfamilyNameID,
+                ...postscriptNameId.pipe(
+                    Option.map((id) => ({ postscriptNameId: id })),
+                    Option.getOrUndefined,
+                ),
+                coordinates: positions(axisCount, coordinates, size(RECORDS.coordinate)).map((coordinate) => read(RECORDS.coordinate, view, coordinate).coordinate),
+            };
+        });
     }),
 );
 const Distances = Bytes.mapFields(Struct.assign({ glyphs: Schema.Int }));
 const OpbdTable = Distances.pipe(
-    Schema.decodeTo(Schema.Struct(Struct.Record(Record.keys(INWARD), Schema.ReadonlyMap(Schema.Int, Schema.Int))), {
-        decode: decodeTable('opbd offsets inside the table', (view, { glyphs }: typeof Distances.Type) => {
-            const bounds = distances(view, glyphs).map(([glyph, offset]) => [glyph, read(RECORDS.opticalBounds, view, offset)] as const);
-            return Record.map(INWARD, (inward, side) => new Map(bounds.map(([glyph, sides]) => [glyph, inward * sides[side]] as const).filter(([, adjustment]) => adjustment !== 0)));
-        }),
-        encode: SchemaGetter.forbiddenEncoding,
+    decodeTable(Schema.Struct(Struct.Record(Record.keys(INWARD), Schema.ReadonlyMap(Schema.Int, Schema.Int))), 'opbd offsets inside the table', (view, { glyphs }) => {
+        const bounds = distances(view, glyphs).map(([glyph, offset]) => [glyph, read(RECORDS.opticalBounds, view, offset)] as const);
+        return Record.map(INWARD, (inward, side) => new Map(bounds.map(([glyph, sides]) => [glyph, inward * sides[side]] as const).filter(([, adjustment]) => adjustment !== 0)));
     }),
 );
 const LcarTable = Distances.pipe(
-    Schema.decodeTo(Schema.ReadonlyMap(Schema.Int, Schema.Array(Schema.Int)), {
-        decode: decodeTable(
-            'lcar offsets inside the table',
-            (view, { glyphs }: typeof Distances.Type) => new Map(distances(view, glyphs).map(([glyph, offset]) => [glyph, positions(read(RECORDS.ligatureCarets, view, offset).count, offset + size(RECORDS.ligatureCarets), TYPES.int16.size).map((at) => TYPES.int16.read(view, at))] as const)),
-        ),
-        encode: SchemaGetter.forbiddenEncoding,
-    }),
+    decodeTable(
+        Schema.ReadonlyMap(Schema.Int, Schema.Array(Schema.Int)),
+        'lcar offsets inside the table',
+        (view, { glyphs }) => new Map(distances(view, glyphs).map(([glyph, offset]) => [glyph, positions(read(RECORDS.ligatureCarets, view, offset).count, offset + size(RECORDS.ligatureCarets), TYPES.int16.size).map((at) => TYPES.int16.read(view, at))] as const)),
+    ),
 );
 const StatTable = Bytes.pipe(
-    Schema.decodeTo(Stat, {
-        decode: decodeTable('STAT axis value offsets inside the table', (view) => {
-            const header = read(RECORDS.stat, view, 0);
-            const axes = positions(header.designAxisCount, header.designAxesOffset, header.designAxisSize).map((at) => read(RECORDS.axisRecord, view, at));
-            return {
-                values: positions(header.axisValueCount, header.offsetToAxisValueOffsets, TYPES.uint16.size).flatMap((at) => {
-                    const value = header.offsetToAxisValueOffsets + TYPES.uint16.read(view, at);
-                    const { format, flags, valueNameID } = read(RECORDS.axisValue, view, value);
-                    return Option.fromUndefinedOr(AXIS_VALUES.get(format)).pipe(
-                        Option.map((located) => located(view, value).map(([axis, location]) => [Array.getUnsafe(axes, axis), location] as const)),
-                        Option.filter(Array.isArrayNonEmpty),
-                        Option.map((located) => ({
-                            values: Record.fromEntries(located.map(([{ axisTag }, location]) => [tagName(axisTag), location] as const)),
-                            nameId: valueNameID,
-                            ordering: Array.min(
-                                Array.map(located, ([{ axisOrdering }]) => axisOrdering),
-                                Order.Number,
-                            ),
-                            elidable: (flags & ELIDABLE_AXIS_VALUE_NAME) !== 0,
-                            olderSibling: (flags & OLDER_SIBLING_FONT_ATTRIBUTE) !== 0,
-                        })),
-                        Option.toArray,
-                    );
-                }),
-                ...Record.getSomes({
-                    fallbackNameId: Option.map(
-                        Option.liftPredicate(header.minorVersion, (minor) => minor >= 1),
-                        () => read(RECORDS.elidedFallback, view, size(RECORDS.stat)).elidedFallbackNameID,
-                    ),
-                }),
-            };
-        }),
-        encode: SchemaGetter.forbiddenEncoding,
+    decodeTable(Stat, 'STAT axis value offsets inside the table', (view) => {
+        const header = read(RECORDS.stat, view, 0);
+        const axes = positions(header.designAxisCount, header.designAxesOffset, header.designAxisSize).map((at) => read(RECORDS.axisRecord, view, at));
+        return {
+            values: positions(header.axisValueCount, header.offsetToAxisValueOffsets, TYPES.uint16.size).flatMap((at) => {
+                const value = header.offsetToAxisValueOffsets + TYPES.uint16.read(view, at);
+                const { format, flags, valueNameID } = read(RECORDS.axisValue, view, value);
+                return Option.fromUndefinedOr(AXIS_VALUES.get(format)).pipe(
+                    Option.map((located) => located(view, value).map(([axis, location]) => [Array.getUnsafe(axes, axis), location] as const)),
+                    Option.filter(Array.isArrayNonEmpty),
+                    Option.map((located) => ({
+                        values: Record.fromEntries(located.map(([{ axisTag }, location]) => [tagName(axisTag), location] as const)),
+                        nameId: valueNameID,
+                        ordering: Array.min(
+                            Array.map(located, ([{ axisOrdering }]) => axisOrdering),
+                            Order.Number,
+                        ),
+                        elidable: (flags & ELIDABLE_AXIS_VALUE_NAME) !== 0,
+                        olderSibling: (flags & OLDER_SIBLING_FONT_ATTRIBUTE) !== 0,
+                    })),
+                    Option.toArray,
+                );
+            }),
+            ...Record.getSomes({
+                fallbackNameId: Option.map(
+                    Option.liftPredicate(header.minorVersion, (minor) => minor >= 1),
+                    () => read(RECORDS.elidedFallback, view, size(RECORDS.stat)).elidedFallbackNameID,
+                ),
+            }),
+        };
     }),
 );
 class Tables extends Data.Class<{
@@ -276,36 +257,15 @@ const positions = (count: number, start: number, stride: number) =>
         .toArray();
 const tagName = (tag: number) => UTF8.decode(Uint8Array.from([24, 16, 8, 0], (shift) => (tag >>> shift) & 0xff));
 const values = (view: DataView, { start, first, count, stride }: { readonly start: number; readonly first: number; readonly count: number; readonly stride: number }) => positions(count, start, stride).map((position, index) => [first + index, TYPES.uint16.read(view, position)] as const);
-const units = (view: DataView, at: number) => {
+const units = <K extends string>(view: DataView, at: number, unit: Record.ReadonlyRecord<K, keyof typeof TYPES>) => {
     const { unitSize, nUnits } = read(RECORDS.binarySearch, view, at);
-    return positions(nUnits, at + size(RECORDS.binarySearch), unitSize);
+    return positions(nUnits, at + size(RECORDS.binarySearch), unitSize).map((position) => read(unit, view, position));
 };
 const LOOKUPS = new Map<number, (view: DataView, at: number, glyphs: number) => readonly (readonly [glyph: number, value: number])[]>([
     [0, (view, at, glyphs) => values(view, { start: at + size(RECORDS.lookup), first: 0, count: glyphs, stride: TYPES.uint16.size })],
-    [
-        2,
-        (view, at) =>
-            units(view, at).flatMap((unit) => {
-                const { lastGlyph, firstGlyph, value } = read(RECORDS.segment, view, unit);
-                return positions(lastGlyph - firstGlyph + 1, firstGlyph, 1).map((glyph) => [glyph, value] as const);
-            }),
-    ],
-    [
-        4,
-        (view, at) =>
-            units(view, at).flatMap((unit) => {
-                const { lastGlyph, firstGlyph, value } = read(RECORDS.segment, view, unit);
-                return values(view, { start: at + value, first: firstGlyph, count: lastGlyph - firstGlyph + 1, stride: TYPES.uint16.size });
-            }),
-    ],
-    [
-        6,
-        (view, at) =>
-            units(view, at).map((unit) => {
-                const { glyph, value } = read(RECORDS.single, view, unit);
-                return [glyph, value] as const;
-            }),
-    ],
+    [2, (view, at) => units(view, at, RECORDS.segment).flatMap(({ lastGlyph, firstGlyph, value }) => positions(lastGlyph - firstGlyph + 1, firstGlyph, 1).map((glyph) => [glyph, value] as const))],
+    [4, (view, at) => units(view, at, RECORDS.segment).flatMap(({ lastGlyph, firstGlyph, value }) => values(view, { start: at + value, first: firstGlyph, count: lastGlyph - firstGlyph + 1, stride: TYPES.uint16.size }))],
+    [6, (view, at) => units(view, at, RECORDS.single).map(({ glyph, value }) => [glyph, value] as const)],
     [
         8,
         (view, at) => {
