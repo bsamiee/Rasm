@@ -26,6 +26,7 @@ enable_tools = [
     "jq",
     "jscpd",
     "node",
+    "npm:@modelcontextprotocol/conformance",
     "pnpm",
     "pulumi",
     "ripgrep",
