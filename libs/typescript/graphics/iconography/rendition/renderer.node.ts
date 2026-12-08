@@ -2,9 +2,9 @@ import { Color } from '@rasm/color/color';
 import { Raster } from '@rasm/color/raster';
 import { Box } from '@rasm/vector/box';
 import { Transform } from '@rasm/vector/transform';
-import { Array, Context, Effect, Layer, Match, Option, Path, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
+import { Array, Context, Effect, Layer, Match, Option, Path, Record, Result, Schema, Stream, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
-import { fontdb, tiny_skia, type usvg } from 'resvg-napi';
+import { fontdb, type usvg } from 'resvg-napi';
 import { nodeExtent, type Parsed, type ParseOptions, parse, parseAsync, renderPngAsync, renderRawAsync, systemFontsAsync } from 'resvg-napi/helpers';
 import { optimize } from 'svgo/browser';
 import { Icns } from '#/containers/icns';
@@ -21,13 +21,6 @@ import { Master } from '#/source/master';
 type Fonts = typeof Fonts.Type;
 type Inputs = { readonly theme: Theme | undefined; readonly fonts: NonNullable<ParseOptions['fonts']>; readonly dpi: number | undefined };
 type RenderOptions = { readonly theme?: Theme; readonly frame?: Frame; readonly dpi?: number; readonly fonts?: Fonts };
-type Checks<F> = {
-    readonly canvas: Box['size'];
-    readonly checkCanvas: (viewBox: Box) => readonly F[];
-    readonly checkInk: (ink: Box) => readonly F[];
-    readonly checkStroke: (stroke: { readonly width: number; readonly caps: usvg.LineCap; readonly joins: usvg.LineJoin; readonly centerline: readonly number[] }) => readonly F[];
-    readonly checkPaint: (node: { readonly filled: boolean; readonly text: boolean }) => readonly F[];
-};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -183,17 +176,6 @@ const make = Effect.fnUntraced(function* (config: { readonly fonts?: Fonts } = {
         ink: Effect.fn('Renderer.ink')(function* (icon: Icon, { targetWidth, fonts }: { readonly targetWidth?: number; readonly fonts?: Fonts } = {}) {
             return yield* inked(icon.select(targetWidth), yield* fontsOf(fonts));
         }, Effect.scoped),
-        audit: Effect.fn('Renderer.audit')(function* <F>(icon: Icon, grid: Checks<F>) {
-            const master = icon.select(grid.canvas.width);
-            const tree = yield* parseTree(master.source, optionsOf(master, { theme: undefined, fonts: fallback, dpi: undefined }, path), Master.subject(master));
-            const toDesign = yield* Transform.viewport(master.viewBox, sizeOf(tree), Option.getOrUndefined(master.preserveAspectRatio)).pipe(
-                Option.flatMap((viewport) => viewport.inverse()),
-                Effect.fromOption,
-                Effect.orDie,
-            );
-            using design = tiny_skia.Transform.fromRow(toDesign.a, toDesign.b, toDesign.c, toDesign.d, toDesign.e, toDesign.f);
-            return [...grid.checkCanvas(master.viewBox), ...Option.match(inkOf(tree), { onNone: () => [], onSome: (ink) => grid.checkInk(toDesign.applyBox(ink)) }), ...auditGroup(tree.root(), design, grid)];
-        }, Effect.scoped),
     } as const;
 });
 
@@ -231,16 +213,6 @@ const accept = ({ tree, pendingImages, pendingFonts }: Parsed, subject: string):
 const parseTree = (source: string, options: ParseOptions, subject: string) =>
     Effect.acquireRelease(Effect.tryPromise({ try: (signal) => parseAsync(source, { ...options, signal }), catch: IconographyError.of({ _tag: 'Render' }, subject) }), ({ tree }) => Effect.sync(() => tree.dispose())).pipe(Effect.flatMap((document) => Effect.fromResult(accept(document, subject))));
 
-const sizeOf = (tree: usvg.Tree): Box['size'] => {
-    using size = tree.size();
-    return { width: size.width(), height: size.height() };
-};
-
-const inkOf = (tree: usvg.Tree): Option.Option<Box> => {
-    using root = tree.root();
-    return Option.fromNullOr(nodeExtent({ kind: 'group', value: root })).pipe(Option.map((extent) => Box.make(extent)));
-};
-
 const keyOf = ({ red, green, blue }: usvg.Color): number => (((red << BYTE) | green) << BYTE) | blue;
 
 const colorOf = (key: number): Color => Color.of(Color.gamuts.sRGB.space, [(key >>> (2 * BYTE)) / U8_MAX, ((key >>> BYTE) & U8_MAX) / U8_MAX, (key & U8_MAX) / U8_MAX]);
@@ -273,7 +245,8 @@ const measure = (master: Master, options: ParseOptions) => {
         Result.flatMap((document) => {
             using tree = document.tree;
             using root = tree.root();
-            const size = sizeOf(tree);
+            using measured = tree.size();
+            const size = { width: measured.width(), height: measured.height() };
             return accept(document, subject).pipe(
                 Result.flatMap(() =>
                     Transform.viewport(master.viewBox, size, Option.getOrUndefined(master.preserveAspectRatio)).pipe(
@@ -281,7 +254,7 @@ const measure = (master: Master, options: ParseOptions) => {
                         Result.fromOption(() => IconographyError.of({ _tag: 'Render' }, subject)()),
                     ),
                 ),
-                Result.map((design) => ({ canvas: { viewBox: design.applyBox(Box.make({ x: 0, y: 0, ...size })), size }, ink: inkOf(tree), colors: new Set(solids(root)) })),
+                Result.map((design) => ({ canvas: { viewBox: design.applyBox(Box.make({ x: 0, y: 0, ...size })), size }, ink: Option.map(Option.fromNullOr(nodeExtent({ kind: 'group', value: root })), (extent) => Box.make(extent)), colors: new Set(solids(root)) })),
             );
         }),
     );
@@ -290,38 +263,6 @@ const measure = (master: Master, options: ParseOptions) => {
 const attributesOf = (box: Box) => Record.map(Struct.pick(box, Struct.keys(Box.fields)), String);
 
 const bytesOf = (view: Uint8Array) => new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
-
-const endpointsOf = Match.type<tiny_skia.PathSegment>().pipe(
-    Match.discriminatorsExhaustive('type')({
-        close: () => [],
-        moveTo: ({ value }) => [value],
-        lineTo: ({ value }) => [value],
-        quadTo: ({ value }) => [Array.lastNonEmpty(value)],
-        cubicTo: ({ value }) => [Array.lastNonEmpty(value)],
-    }),
-);
-
-const auditGroup = <F>(group: usvg.Group, design: tiny_skia.Transform, grid: Checks<F>): readonly F[] =>
-    group.children().flatMap((node) =>
-        Match.value(node).pipe(
-            Match.discriminatorsExhaustive('kind')({
-                group: ({ value }) => auditGroup(value, design, grid),
-                image: () => [],
-                path: ({ value }) => {
-                    const placed = value.absTransform().postConcat(design);
-                    const [scaleX, scaleY] = placed.getScale();
-                    return [
-                        ...Option.match(Option.fromNullOr(value.stroke()), {
-                            onNone: () => [],
-                            onSome: (stroke) => grid.checkStroke({ width: stroke.width * Math.sqrt(scaleX * scaleY), caps: stroke.linecap, joins: stroke.linejoin, centerline: placed.mapPoints(value.data().flatMap(endpointsOf)).flatMap(({ x, y }) => [x, y]) }),
-                        }),
-                        ...grid.checkPaint({ filled: Predicate.isNotNull(value.fill()), text: false }),
-                    ];
-                },
-                text: ({ value }) => grid.checkPaint({ filled: value.chunks().some(({ spans }) => spans.some(({ fill }) => Predicate.isNotNull(fill))), text: true }),
-            }),
-        ),
-    );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
