@@ -92,12 +92,11 @@ class Breaks extends Data.Class<{ readonly text: string; readonly breaks: readon
                 ).filter((offset) => offset > 0 && Equal.equals(Option.flatMap(spanAt(offset - 1), Struct.get('language')), language)),
             )
             .toSorted(Order.Number)
-            .flatMap((offset) =>
+            .flatMap((offset): readonly Break[] =>
                 Match.value({
                     mandatory: offset === text.length || MANDATORY.has(LineBreak.forChar(text.charCodeAt(offset - 1))),
                     soft: text[offset - 1] === SOFT_HYPHEN && runs.some(({ span }) => span.contains(offset - 1)),
                 }).pipe(
-                    Match.withReturnType<readonly Break[]>(),
                     Match.when({ mandatory: true }, () => [Break.Mandatory({ offset })]),
                     Match.when({ soft: true }, () => (HYPHENS[style.hyphens].soft ? [Break.Hyphenation({ offset, explicit: true })] : [])),
                     Match.orElse(() => [Break.Opportunity({ offset })]),
