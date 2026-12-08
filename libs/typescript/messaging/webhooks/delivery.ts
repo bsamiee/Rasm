@@ -1,8 +1,9 @@
 import { ATTR_MESSAGING_OPERATION_NAME, ATTR_MESSAGING_SYSTEM_NAME } from '@opentelemetry/semantic-conventions/incubating';
+import { HttpSecurityError } from '@rasm/http/errors';
 import { OperationMetrics } from '@rasm/telemetry/operation-metrics';
-import { Cause, Data, DateTime, Duration, Effect, Function, type Metric, Option, Schema, SchemaTransformation } from 'effect';
+import { Cause, Data, DateTime, Duration, Effect, Function, Match, type Metric, Option, Schema, SchemaTransformation } from 'effect';
+import type { HttpClientRequest } from 'effect/http';
 import { Host } from 'effect/net';
-import { WebhookError } from '#/errors';
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -12,8 +13,6 @@ class Delivery extends Data.Class<{
     readonly metrics: OperationMetrics<Metric.Counter<number>>;
 }> {
     // --- [VALIDATION]
-
-    static readonly defaultUrl = 'https://webhook.local/';
 
     static readonly Origin = Schema.Trim.pipe(
         Schema.decodeTo(Schema.DomainNameFromString),
@@ -33,8 +32,15 @@ class Delivery extends Data.Class<{
             Option.map(DateTime.distance(now)),
             Option.map(Duration.abs),
             Option.filter(Duration.isGreaterThan(tolerance)),
-            Option.map((skew) => WebhookError.of({ _tag: 'Stale', skew }, subject)()),
+            Option.map((skew) => HttpSecurityError.of({ _tag: 'Stale', skew }, subject)),
             Effect.transposeOption,
+        );
+
+    static readonly bodyOf = (request: HttpClientRequest.HttpClientRequest) =>
+        Match.value(request.body).pipe(
+            Match.tag('Uint8Array', ({ body }) => Effect.succeed(body)),
+            Match.tag('Empty', () => Effect.succeed(new Uint8Array())),
+            Match.orElse(({ _tag }) => Effect.fail(new Cause.IllegalArgumentError(`body: ${_tag} body holds no bytes to sign`))),
         );
 
     // --- [CONSTRUCTORS]

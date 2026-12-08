@@ -3,12 +3,11 @@ import { assert, it } from '@effect/vitest';
 import { Endpoint } from '@rasm/webhooks/endpoint';
 import { Tailscale } from '@rasm/webhooks/providers/tailscale';
 import { Receiver } from '@rasm/webhooks/receiver';
-import { HttpSignature } from '@rasm/webhooks/signing/http-signature';
 import { Scheme } from '@rasm/webhooks/signing/scheme';
 import { Duration, Effect, Equal, Function, Layer, Option, Record, Redacted, Result, Schema, Struct } from 'effect';
 import { Digest, Mac, SecureRandom } from 'effect/crypto';
 import { Base64 } from 'effect/encoding';
-import { Headers } from 'effect/http';
+import { Headers, HttpClientRequest, HttpServerRequest } from 'effect/http';
 import { TestClock } from 'effect/testing';
 import { Fixture } from '#/fixtures';
 
@@ -31,8 +30,8 @@ it.effect.each(['standard', 'binary', 'tailscale', 'github'] as const)(
         const { scheme, secret, id, at, bytes, accepted, late } = Fixture.vectors[row];
         const { sender, receiver } = yield* Fixture.makePair(scheme, secret);
         const signedAt = Duration.toMillis(Duration.seconds(at));
-        const headers = yield* Effect.andThen(TestClock.setTime(signedAt), sender.sign(id, bytes));
-        const results = yield* Effect.all(Record.map(clocks, (offset) => Effect.andThen(TestClock.setTime(signedAt + offset), Fixture.outcome(receiver.verify(headers, bytes)))));
+        const signed = yield* Effect.andThen(TestClock.setTime(signedAt), sender.sign(Fixture.post(bytes), id));
+        const results = yield* Effect.all(Record.map(clocks, (offset) => Effect.andThen(TestClock.setTime(signedAt + offset), Fixture.verdict(receiver, signed))));
         assert.deepStrictEqual(results, { early: late, soon: accepted, edge: accepted, late });
     }, Effect.provide(layer)),
 );
@@ -50,8 +49,8 @@ it.effect.each([Scheme.standard, Scheme.stripe])(
             Fixture.makeReceiver(scheme, Fixture.vectors.svix.secret, foreign),
             Fixture.makeReceiver(scheme, Fixture.vectors.svix.secret),
         ]);
-        const [doubled, single] = yield* Effect.all([bothSender.sign(id, bytes), singleSender.sign(id, bytes)]);
-        const results = yield* Effect.forEach([former.verify(doubled, bytes), latter.verify(doubled, bytes), mixed.verify(doubled, bytes), bothReceiver.verify(single, bytes), stranger.verify(doubled, bytes), latter.verify(single, bytes)], Fixture.outcome);
+        const [doubled, single] = yield* Effect.all([bothSender.sign(Fixture.post(bytes), id), singleSender.sign(Fixture.post(bytes), id)]);
+        const results = yield* Effect.all([Fixture.verdict(former, doubled), Fixture.verdict(latter, doubled), Fixture.verdict(mixed, doubled), Fixture.verdict(bothReceiver, single), Fixture.verdict(stranger, doubled), Fixture.verdict(latter, single)]);
         assert.deepStrictEqual(results, ['verified', 'verified', 'verified', 'verified', 'Mismatch', 'Mismatch']);
     }, Effect.provide(layer)),
 );
@@ -66,41 +65,40 @@ it.effect(
             Fixture.makeReceiver(Scheme.standard, secret),
             Effect.match(Fixture.makeSender(Scheme.standard, Fixture.vectors.ed25519.public), { onSuccess: Function.constant('built'), onFailure: ({ _tag }) => _tag }),
         ]);
-        const signed = yield* signer.sign(id, bytes);
-        const [verified, mismatched] = yield* Effect.all([Fixture.outcome(verifier.verify(signed, bytes)), Fixture.outcome(shared.verify(signed, bytes))]);
+        const signed = yield* signer.sign(Fixture.post(bytes), id);
+        const [verified, mismatched] = yield* Effect.all([Fixture.verdict(verifier, signed), Fixture.verdict(shared, signed)]);
         assert.deepStrictEqual([verified, refusedSender, mismatched], ['verified', 'IllegalArgumentError', 'Mismatch']);
     }, Effect.provide(layer)),
 );
 
 it.effect.each([
-    { label: 'standard', scheme: Scheme.standard, change: Headers.set('webhook-id', 'replayed'), expected: [Fixture.vectors.standard.id, Fixture.vectors.standard.id, 'Mismatch'] },
-    { label: 'github', scheme: Scheme.github, change: Headers.set('x-github-delivery', 'replayed'), expected: [bodyDigest, bodyDigest, bodyDigest] },
+    { label: 'standard', scheme: Scheme.standard, change: HttpClientRequest.setHeader('webhook-id', 'replayed'), expected: [Fixture.vectors.standard.id, Fixture.vectors.standard.id, 'Mismatch'] },
+    { label: 'github', scheme: Scheme.github, change: HttpClientRequest.setHeader('x-github-delivery', 'replayed'), expected: [bodyDigest, bodyDigest, bodyDigest] },
     { label: 'tailscale', scheme: Scheme.tailscale, change: Function.identity, expected: [bodyDigest, bodyDigest, bodyDigest] },
 ])(
     'keys a $label delivery by its signed id or body SHA-256',
     Effect.fnUntraced(function* ({ scheme, change, expected }) {
         const { id, bytes, secret } = Fixture.vectors.standard;
         const { sender, receiver } = yield* Fixture.makePair(scheme, secret);
-        const [initial, repeated] = yield* Effect.all([sender.sign(id, bytes), Effect.andThen(TestClock.adjust('1 minute'), sender.sign(id, bytes))]);
-        const keys = yield* Effect.forEach([initial, repeated, change(initial)], (headers) => receiver.verify(headers, bytes).pipe(Effect.unwrapReason('WebhookError'), Effect.match({ onSuccess: Struct.get('id'), onFailure: Struct.get('_tag') })));
+        const [initial, repeated] = yield* Effect.all([sender.sign(Fixture.post(bytes), id), Effect.andThen(TestClock.adjust('1 minute'), sender.sign(Fixture.post(bytes), id))]);
+        const keys = yield* Effect.forEach([initial, repeated, change(initial)], (signed) => receiver.verify(HttpServerRequest.fromClientRequest(signed)).pipe(Effect.unwrapReason('HttpSecurityError'), Effect.match({ onSuccess: Struct.get('id'), onFailure: Struct.get('_tag') })));
         assert.deepStrictEqual(keys, expected);
     }, Effect.provide(layer)),
 );
 
 it.effect(
-    'preserves structural Equal.equals across Scheme, HttpSignature, and Endpoint and handles padded Base64 in equals-separated schemes',
+    'preserves structural Equal.equals across Scheme and Endpoint and handles padded Base64 in equals-separated schemes',
     Effect.fnUntraced(function* () {
         const padded = new Scheme({ ...Scheme.tailscale, encoding: Base64 });
         const { id, bytes, secret } = Fixture.vectors.tailscale;
         const { sender, receiver } = yield* Fixture.makePair(padded, secret);
-        const headers = yield* sender.sign(id, bytes);
+        const signed = yield* sender.sign(Fixture.post(bytes), id);
         const parsed = Result.getOrThrow(Scheme.tailscale.parse(Headers.fromInput({ [Scheme.tailscale.signatureHeader]: Fixture.vectors.tailscale.signed }), bytes));
         assert.strictEqual(Equal.equals(Scheme.keyed('x-sig', 'v1', { timestamp: 't' }), Scheme.keyed('x-sig', 'v1', { timestamp: 't' })), true);
-        assert.strictEqual(Equal.equals(HttpSignature.make({ algorithm: 'ed25519' }), HttpSignature.ed25519), true);
         assert.strictEqual(Equal.equals(Endpoint.make({ protocol: Scheme.standard, payload: Schema.Json }), Endpoint.make({ protocol: Scheme.standard, payload: Schema.Json })), true);
         assert.deepStrictEqual(parsed.signatures.map(Struct.get('label')), ['v1']);
-        assert.strictEqual(Option.getOrUndefined(Headers.get(headers, padded.signatureHeader))?.endsWith('='), true);
-        assert.strictEqual(yield* Fixture.outcome(receiver.verify(headers, bytes)), 'verified');
+        assert.strictEqual(Option.getOrUndefined(Headers.get(signed.headers, padded.signatureHeader))?.endsWith('='), true);
+        assert.strictEqual(yield* Fixture.verdict(receiver, signed), 'verified');
     }, Effect.provide(layer)),
 );
 
@@ -111,7 +109,7 @@ it.effect(
             const { secret, at, bytes, signed } = Fixture.vectors.tailscale;
             const receiver = yield* Receiver.make({ endpoint: Tailscale, secrets: [Redacted.make(secret)] });
             yield* Duration.seconds(at).pipe(Duration.toMillis, TestClock.setTime);
-            const delivery = yield* receiver.verify(Headers.fromInput({ [Scheme.tailscale.signatureHeader]: signed }), bytes);
+            const delivery = yield* receiver.verify(Fixture.post(bytes).pipe(HttpClientRequest.setHeader(Scheme.tailscale.signatureHeader, signed), HttpServerRequest.fromClientRequest));
             assert.strictEqual(delivery.event.length, 1);
             assert.strictEqual(delivery.event[0]?._tag, 'Webhook');
         },

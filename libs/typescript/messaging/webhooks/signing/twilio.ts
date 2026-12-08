@@ -1,11 +1,10 @@
+import { HttpSecurityError } from '@rasm/http/errors';
 import { Array, Cause, Data, Effect, Equivalence, Option, Order, Predicate, type Redacted, Result, String } from 'effect';
 import { Digest, Mac } from 'effect/crypto';
 import { Base64, Hex } from 'effect/encoding';
-import { Headers } from 'effect/http';
+import { Headers, HttpClientRequest, HttpServerRequest } from 'effect/http';
 import { MIMEType } from 'whatwg-mimetype';
 import { Delivery } from '#/delivery';
-import type { Endpoint } from '#/endpoint';
-import { WebhookError } from '#/errors';
 import { Scheme } from '#/signing/scheme';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -39,35 +38,44 @@ class TwilioSignature extends Data.Class<{
 
     // --- [PROTOCOL]
 
-    signMessage(keys: Array.NonEmptyReadonlyArray<LoadedKey>, input: Parameters<Endpoint['protocol']['signMessage']>[1]) {
+    sign(keys: Array.NonEmptyReadonlyArray<LoadedKey>, request: HttpClientRequest.HttpClientRequest) {
         return Effect.gen({ self: this }, function* () {
-            const { data, digest } = yield* Effect.fromResult(prepareMessage(input));
-            yield* verifyBodyDigest(keys[0], input.body, digest);
-            return Headers.fromInput({ [this.signatureHeader]: Base64.encode(yield* keys[0].sign(data)) });
-        }).pipe(Effect.catchTag('WebhookError', ({ message }) => new Cause.IllegalArgumentError(message)));
+            const [url, body] = yield* Effect.all([
+                request.pipe(
+                    HttpClientRequest.removeHash,
+                    HttpClientRequest.toUrl,
+                    Effect.fromOption(() => new Cause.IllegalArgumentError(`url: ${request.url} is no absolute URL to sign`)),
+                ),
+                Delivery.bodyOf(request),
+            ]);
+            const { data, digest } = yield* Effect.fromResult(prepareMessage({ method: request.method, url, headers: request.headers, body }));
+            yield* verifyBodyDigest(keys[0], body, digest);
+            return HttpClientRequest.setHeader(request, this.signatureHeader, Base64.encode(yield* keys[0].sign(data)));
+        }).pipe(Effect.catchTag('HttpSecurityError', ({ message }) => new Cause.IllegalArgumentError(message)));
     }
 
-    verifyMessage(keys: Array.NonEmptyReadonlyArray<LoadedKey>, input: Parameters<Endpoint['protocol']['verifyMessage']>[1]): ReturnType<Endpoint['protocol']['verifyMessage']> {
+    verify(keys: Array.NonEmptyReadonlyArray<LoadedKey>, request: HttpServerRequest.HttpServerRequest) {
         return Effect.gen({ self: this }, function* () {
-            const signature = yield* Headers.get(input.headers, this.signatureHeader).pipe(
-                Result.fromOption(WebhookError.of({ _tag: 'Unsigned' }, this.signatureHeader)),
-                Result.flatMap((header) => Result.mapError(Base64.decode(header), WebhookError.of({ _tag: 'Mismatch' }, this.signatureHeader))),
+            const signature = yield* Headers.get(request.headers, this.signatureHeader).pipe(
+                Result.fromOption(() => HttpSecurityError.of({ _tag: 'Unsigned' }, this.signatureHeader)),
+                Result.flatMap((header) => Result.mapError(Base64.decode(header), () => HttpSecurityError.of({ _tag: 'Mismatch' }, this.signatureHeader))),
                 Effect.fromResult,
             );
-            const { data, digest } = yield* Effect.fromResult(prepareMessage(input));
+            const [url, body] = yield* Effect.all([Effect.fromOption(HttpServerRequest.toURL(request.modify({ url: request.originalUrl })), () => HttpSecurityError.of({ _tag: 'Unsigned' }, 'url')), request.arrayBuffer]);
+            const { data, digest } = yield* Effect.fromResult(prepareMessage({ method: request.method, url, headers: request.headers, body: new Uint8Array(body) }));
             yield* Effect.flatMap(
                 Effect.findFirst(keys, (key) => key.verify(signature, data)),
-                Effect.fromOption(WebhookError.of({ _tag: 'Mismatch' }, this.signatureHeader)),
+                Effect.fromOption(() => HttpSecurityError.of({ _tag: 'Mismatch' }, this.signatureHeader)),
             );
-            yield* verifyBodyDigest(keys[0], input.body, digest);
-            return { id: Option.none() };
+            yield* verifyBodyDigest(keys[0], new Uint8Array(body), digest);
+            return { parameters: {} };
         });
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const prepareMessage = ({ method, url, headers, body }: Pick<Parameters<Endpoint['protocol']['verifyMessage']>[1], 'method' | 'url' | 'headers' | 'body'>): Result.Result<{ readonly data: Uint8Array; readonly digest: Option.Option<Uint8Array> }, WebhookError> =>
+const prepareMessage = ({ method, url, headers, body }: { readonly method: string; readonly url: URL; readonly headers: Headers.Headers; readonly body: Uint8Array }): Result.Result<{ readonly data: Uint8Array; readonly digest: Option.Option<Uint8Array> }, HttpSecurityError> =>
     Headers.get(headers, 'content-type').pipe(
         Option.flatMapNullishOr((value) => MIMEType.parse(value)?.essence),
         Option.contains('application/x-www-form-urlencoded'),
@@ -76,21 +84,21 @@ const prepareMessage = ({ method, url, headers, body }: Pick<Parameters<Endpoint
               try: () => {
                   const text = decoder.decode(body);
                   const pairs = Array.dedupeAdjacentWith(Array.sort(new URLSearchParams(text.startsWith('?') ? `%3F${text.slice(1)}` : text), Order.Tuple([Order.String, Order.String])), Equivalence.Tuple([Equivalence.String, Equivalence.String]));
-                  return { data: encoder.encode(`${url}${pairs.map(([key, value]) => `${key}${value}`).join('')}`), digest: Option.none<Uint8Array>() };
+                  return { data: encoder.encode(`${url.href}${pairs.map(([key, value]) => `${key}${value}`).join('')}`), digest: Option.none<Uint8Array>() };
               },
-              catch: WebhookError.of({ _tag: 'Mismatch' }, 'body'),
+              catch: () => HttpSecurityError.of({ _tag: 'Mismatch' }, 'body'),
           })
-        : Array.match(URL.parse(url, Delivery.defaultUrl)?.searchParams.getAll('bodySHA256') ?? [], {
+        : Array.match(url.searchParams.getAll('bodySHA256'), {
               onEmpty: () =>
                   Result.liftPredicate(
-                      { data: encoder.encode(url), digest: Option.none<Uint8Array>() },
+                      { data: encoder.encode(url.href), digest: Option.none<Uint8Array>() },
                       () => String.toUpperCase(method) === 'GET' && body.length === 0,
-                      () => WebhookError.of({ _tag: 'Unsigned' }, 'bodySHA256')(),
+                      () => HttpSecurityError.of({ _tag: 'Unsigned' }, 'bodySHA256'),
                   ),
               onNonEmpty: (digests) =>
-                  Result.liftPredicate(digests, Predicate.isTupleOf(1), () => WebhookError.of({ _tag: 'Mismatch' }, 'bodySHA256')()).pipe(
-                      Result.flatMap(([hex]) => Result.liftPredicate(hex, String.isNonEmpty, () => WebhookError.of({ _tag: 'Unsigned' }, 'bodySHA256')())),
-                      Result.flatMap((hex) => Result.mapBoth(Hex.decode(hex), { onSuccess: (digest) => ({ data: encoder.encode(url), digest: Option.some(digest) }), onFailure: WebhookError.of({ _tag: 'Mismatch' }, 'bodySHA256') })),
+                  Result.liftPredicate(digests, Predicate.isTupleOf(1), () => HttpSecurityError.of({ _tag: 'Mismatch' }, 'bodySHA256')).pipe(
+                      Result.flatMap(([hex]) => Result.liftPredicate(hex, String.isNonEmpty, () => HttpSecurityError.of({ _tag: 'Unsigned' }, 'bodySHA256'))),
+                      Result.flatMap((hex) => Result.mapBoth(Hex.decode(hex), { onSuccess: (digest) => ({ data: encoder.encode(url.href), digest: Option.some(digest) }), onFailure: () => HttpSecurityError.of({ _tag: 'Mismatch' }, 'bodySHA256') })),
                   ),
           });
 
@@ -100,7 +108,7 @@ const verifyBodyDigest = (key: LoadedKey, body: Uint8Array, digest: Option.Optio
             Effect.filterOrFail(
                 key.digest(body),
                 (actual) => Mac.timingSafeEqual(actual, expected),
-                () => WebhookError.of({ _tag: 'Mismatch' }, 'bodySHA256')(),
+                () => HttpSecurityError.of({ _tag: 'Mismatch' }, 'bodySHA256'),
             ),
         ),
         Effect.transposeOption,

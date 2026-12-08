@@ -1,15 +1,17 @@
+import type { HttpSecurityError } from '@rasm/http/errors';
 import { Egress } from '@rasm/http/policy/egress';
 import { Endpoint } from '@rasm/webhooks/endpoint';
-import type { WebhookError } from '@rasm/webhooks/errors';
 import { Receiver } from '@rasm/webhooks/receiver';
 import { Sender } from '@rasm/webhooks/sender';
 import { Scheme } from '@rasm/webhooks/signing/scheme';
 import { Array, Duration, Effect, Function, Redacted, Schema } from 'effect';
 import type { CryptoError } from 'effect/crypto';
+import { type HttpServerError, HttpClientRequest, HttpServerRequest } from 'effect/http';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const encoder = new TextEncoder();
+const url = 'https://hooks.example.com/in';
 const tolerance = Duration.minutes(5);
 const crowdKeyed = (signed: string) => `${signed.replace(',', ',v1=00ff,v0=abcd,')},v1=abcd`;
 const invalidUtf8Json = Uint8Array.from([0x7b, 0x22, 0x61, 0x22, 0x3a, 0x22, 0xff, 0x22, 0x7d]);
@@ -96,33 +98,37 @@ const vectors = {
 
 const makeEndpoint = <P extends Endpoint['protocol']>(protocol: P) => Endpoint.make({ protocol, payload: Schema.Json, tolerance });
 
-const makeReceiver = <ESecret, ESign, R>(scheme: Scheme<ESecret, ESign, R, Redacted.Redacted<string>>, ...secrets: Array.NonEmptyReadonlyArray<string>) =>
+const makeReceiver = <ESecret, R, L extends Effect.Success<ReturnType<Scheme['loadKey']>>>(scheme: Scheme<ESecret, R, Redacted.Redacted<string>, L>, ...secrets: Array.NonEmptyReadonlyArray<string>) =>
     Receiver.make({
         endpoint: makeEndpoint(scheme),
         secrets: Array.map(secrets, (secret) => Redacted.make(secret)),
     });
 
-const makeSender = <ESecret, ESign, R>(scheme: Scheme<ESecret, ESign, R, Redacted.Redacted<string>>, ...secrets: Array.NonEmptyReadonlyArray<string>) =>
+const makeSender = <ESecret, R, L extends Effect.Success<ReturnType<Scheme['loadKey']>>>(scheme: Scheme<ESecret, R, Redacted.Redacted<string>, L>, ...secrets: Array.NonEmptyReadonlyArray<string>) =>
     Sender.make({
         endpoint: makeEndpoint(scheme),
         secrets: Array.map(secrets, (secret) => Redacted.make(secret)),
         egress: Egress.permissive,
     });
 
-const makePair = <ESecret, ESign, R>(scheme: Scheme<ESecret, ESign, R, Redacted.Redacted<string>>, ...secrets: Array.NonEmptyReadonlyArray<string>) => Effect.all({ sender: makeSender(scheme, ...secrets), receiver: makeReceiver(scheme, ...secrets) });
+const makePair = <ESecret, R, L extends Effect.Success<ReturnType<Scheme['loadKey']>>>(scheme: Scheme<ESecret, R, Redacted.Redacted<string>, L>, ...secrets: Array.NonEmptyReadonlyArray<string>) => Effect.all({ sender: makeSender(scheme, ...secrets), receiver: makeReceiver(scheme, ...secrets) });
 
-const outcome = <A, R>(effect: Effect.Effect<A, WebhookError | Schema.SchemaError | CryptoError.CryptoError, R>) =>
+const post = (bytes: Uint8Array, target: string = url) => HttpClientRequest.post(target).pipe(HttpClientRequest.bodyUint8Array(bytes, 'application/json'));
+
+const outcome = <A, R>(effect: Effect.Effect<A, HttpSecurityError | Schema.SchemaError | CryptoError.CryptoError | HttpServerError.HttpServerError, R>) =>
     effect.pipe(
-        Effect.unwrapReason('WebhookError'),
+        Effect.unwrapReason('HttpSecurityError'),
         Effect.match({
             onSuccess: Function.constant('verified'),
             onFailure: ({ _tag }) => _tag,
         }),
     );
 
+const verdict = <S extends Schema.Top, E extends HttpSecurityError | Schema.SchemaError | CryptoError.CryptoError | HttpServerError.HttpServerError, R>(receiver: Receiver<S, E, R>, request: HttpClientRequest.HttpClientRequest) => outcome(receiver.verify(HttpServerRequest.fromClientRequest(request)));
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Fixture = { encoder, invalidUtf8Json, makeEndpoint, makePair, makeReceiver, makeSender, outcome, tolerance, vectors };
+const Fixture = { encoder, invalidUtf8Json, makeEndpoint, makePair, makeReceiver, makeSender, outcome, post, tolerance, url, vectors, verdict };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

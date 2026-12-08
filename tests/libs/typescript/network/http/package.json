@@ -1,14 +1,21 @@
 {
     "name": "@rasm/test-http",
     "private": true,
-    "description": "@rasm/http egress policy suites",
+    "description": "@rasm/http egress policy and message signature suites on Node and workerd",
     "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "devDependencies": {
+        "@cloudflare/vitest-plugin": "catalog:",
+        "@cloudflare/workers-types": "catalog:",
         "@effect/platform-node": "catalog:",
         "@effect/vitest": "catalog:",
         "@rasm/http": "workspace:*",
         "@types/node": "catalog:",
+        "cf": "catalog:",
         "effect": "catalog:",
+        "vite": "catalog:",
         "vitest": "catalog:"
     }
 }

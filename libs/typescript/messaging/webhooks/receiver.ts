@@ -1,7 +1,8 @@
 import { METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES, METRIC_MESSAGING_PROCESS_DURATION } from '@opentelemetry/semantic-conventions/incubating';
 import { HttpBinding } from '@rasm/cloudevents/http';
+import type { HttpSecurityError } from '@rasm/http/errors';
 import { Egress } from '@rasm/http/policy/egress';
-import { Array, type Cause, DateTime, Effect, Function, type Layer, Number, Option, Order, Predicate, Result, Schema, type Scope, String, type Types } from 'effect';
+import { Array, type Cause, DateTime, type Duration, Effect, Function, type Layer, Number, Option, Order, Predicate, Result, Schema, type Scope, String, type Types } from 'effect';
 import { type CryptoError, Digest } from 'effect/crypto';
 import { Headers, HttpEffect, type HttpMiddleware, HttpRouter, type HttpServerError, HttpServerRequest, HttpServerResponse, Url } from 'effect/http';
 import { Delivery } from '#/delivery';
@@ -10,10 +11,11 @@ import { WebhookError } from '#/errors';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type MountRoute<Payload extends Schema.Top, EH, RH, EResolve, RResolve> = HttpRouter.Route<EH | EResolve | CryptoError.CryptoError | HttpServerError.HttpServerError | Schema.SchemaError | WebhookError, Exclude<RH | RResolve | Payload['DecodingServices'], HttpRouter.Provided>>;
-type VerifyingProtocol<KeyInput, Key, ELoad, RLoad> = Endpoint['protocol'] & {
+type Verified = Effect.Success<ReturnType<Endpoint['protocol']['verify']>>;
+type MountRoute<Payload extends Schema.Top, EH, RH, E, R> = HttpRouter.Route<EH | E | CryptoError.CryptoError | HttpSecurityError | HttpServerError.HttpServerError | Schema.SchemaError | WebhookError, Exclude<RH | R | Payload['DecodingServices'], HttpRouter.Provided>>;
+type VerifyingProtocol<KeyInput, Key, ELoad, RLoad, EVerify> = Endpoint['protocol'] & {
     loadKey(input: KeyInput): Effect.Effect<Key, ELoad, RLoad>;
-    verifyMessage(keys: Array.NonEmptyReadonlyArray<Types.NoInfer<Key>>, input: Parameters<Endpoint['protocol']['verifyMessage']>[1]): ReturnType<Endpoint['protocol']['verifyMessage']>;
+    verify(keys: Array.NonEmptyReadonlyArray<Types.NoInfer<Key>>, request: HttpServerRequest.HttpServerRequest, tolerance: Duration.Duration): Effect.Effect<Verified, EVerify>;
     readonly challengeResponse?: ((keys: Array.NonEmptyReadonlyArray<Types.NoInfer<Key>>, headers: Headers.Headers) => Effect.Effect<Option.Option<Headers.Headers>, CryptoError.CryptoError>) | undefined;
 };
 type MountOptions<Payload extends Schema.Top, EH, RH, A extends AbuseProtectionOptions | undefined> = ReceiverOptions<A> &
@@ -33,9 +35,9 @@ interface ReceiverOptions<A extends AbuseProtectionOptions | undefined = AbusePr
     readonly requireContentType?: boolean | undefined;
     readonly abuseProtection?: A;
 }
-interface ReceiverConfig<EResolve, RResolve> {
-    readonly verifySignature: (input: Parameters<Endpoint['protocol']['verifyMessage']>[1]) => Effect.Effect<Effect.Success<ReturnType<Endpoint['protocol']['verifyMessage']>>, EResolve | CryptoError.CryptoError | WebhookError, RResolve>;
-    readonly respondChallenge: (headers: Headers.Headers) => Effect.Effect<Option.Option<Headers.Headers>, EResolve | CryptoError.CryptoError, RResolve>;
+interface ReceiverConfig<E, R> {
+    readonly verifySignature: (request: HttpServerRequest.HttpServerRequest) => Effect.Effect<Verified, E, R>;
+    readonly respondChallenge: (headers: Headers.Headers) => Effect.Effect<Option.Option<Headers.Headers>, E | CryptoError.CryptoError, R>;
     readonly digest: Digest.Digest['Service'];
     readonly requireContentType: boolean;
     readonly abuseProtection: (typeof AbuseProtection)['Type'] | undefined;
@@ -52,7 +54,7 @@ const AbuseProtection = Schema.Struct({
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Receiver<S extends Schema.Top = Schema.Top, EResolve = never, RResolve = never> {
+class Receiver<S extends Schema.Top = Schema.Top, E = never, R = never> {
     // --- [METRICS]
 
     static readonly delivery = Delivery.make({
@@ -64,28 +66,28 @@ class Receiver<S extends Schema.Top = Schema.Top, EResolve = never, RResolve = n
 
     // --- [CONSTRUCTORS]
 
-    static make<KeyInput, Key, ELoad, RLoad, Payload extends Schema.Top, ESec = never, RSec = never, A extends AbuseProtectionOptions | undefined = undefined>(
+    static make<KeyInput, Key, ELoad, RLoad, EVerify, Payload extends Schema.Top, ESec = never, RSec = never, A extends AbuseProtectionOptions | undefined = undefined>(
         options: ReceiverOptions<A> & {
-            readonly endpoint: Endpoint<VerifyingProtocol<KeyInput, Key, ELoad, RLoad>, Payload>;
+            readonly endpoint: Endpoint<VerifyingProtocol<KeyInput, Key, ELoad, RLoad, EVerify>, Payload>;
             readonly secrets: Array.NonEmptyReadonlyArray<Types.NoInfer<KeyInput>> | Effect.Effect<Array.NonEmptyReadonlyArray<Types.NoInfer<KeyInput>>, ESec, RSec>;
             readonly resolveSecrets?: undefined;
         },
-    ): Effect.Effect<Receiver<Payload>, Types.NoInfer<ESec> | ELoad | ([A] extends [undefined] ? never : Cause.IllegalArgumentError), Types.NoInfer<RSec> | RLoad | Digest.Digest>;
-    static make<KeyInput, Key, ELoad, RLoad, Payload extends Schema.Top, ESec, RSec, A extends AbuseProtectionOptions | undefined = undefined>(
-        options: ReceiverOptions<A> & { readonly endpoint: Endpoint<VerifyingProtocol<KeyInput, Key, ELoad, RLoad>, Payload>; readonly secrets?: undefined; readonly resolveSecrets: (headers: Headers.Headers) => Effect.Effect<Array.NonEmptyReadonlyArray<Types.NoInfer<KeyInput>>, ESec, RSec> },
-    ): Effect.Effect<Receiver<Payload, ESec | ELoad, RSec | RLoad>, [A] extends [undefined] ? never : Cause.IllegalArgumentError, Digest.Digest>;
-    static make<KeyInput, Key, ELoad, RLoad, Payload extends Schema.Top, ESec, RSec>(
-        options: ReceiverOptions & { readonly endpoint: Endpoint<VerifyingProtocol<KeyInput, Key, ELoad, RLoad>, Payload> } & Secrets<KeyInput, ESec, RSec>,
-    ): Effect.Effect<Receiver<Payload, ESec | ELoad, RSec | RLoad>, ESec | ELoad | Cause.IllegalArgumentError, RSec | RLoad | Digest.Digest>;
-    static make<KeyInput, Key, ELoad, RLoad, Payload extends Schema.Top, ESec, RSec>({ endpoint, abuseProtection, requireContentType = true, ...options }: ReceiverOptions & { readonly endpoint: Endpoint<VerifyingProtocol<KeyInput, Key, ELoad, RLoad>, Payload> } & Secrets<KeyInput, ESec, RSec>) {
+    ): Effect.Effect<Receiver<Payload, EVerify>, Types.NoInfer<ESec> | ELoad | ([A] extends [undefined] ? never : Cause.IllegalArgumentError), Types.NoInfer<RSec> | RLoad | Digest.Digest>;
+    static make<KeyInput, Key, ELoad, RLoad, EVerify, Payload extends Schema.Top, ESec, RSec, A extends AbuseProtectionOptions | undefined = undefined>(
+        options: ReceiverOptions<A> & { readonly endpoint: Endpoint<VerifyingProtocol<KeyInput, Key, ELoad, RLoad, EVerify>, Payload>; readonly secrets?: undefined; readonly resolveSecrets: (headers: Headers.Headers) => Effect.Effect<Array.NonEmptyReadonlyArray<Types.NoInfer<KeyInput>>, ESec, RSec> },
+    ): Effect.Effect<Receiver<Payload, ESec | ELoad | EVerify, RSec | RLoad>, [A] extends [undefined] ? never : Cause.IllegalArgumentError, Digest.Digest>;
+    static make<KeyInput, Key, ELoad, RLoad, EVerify, Payload extends Schema.Top, ESec, RSec>(
+        options: ReceiverOptions & { readonly endpoint: Endpoint<VerifyingProtocol<KeyInput, Key, ELoad, RLoad, EVerify>, Payload> } & Secrets<KeyInput, ESec, RSec>,
+    ): Effect.Effect<Receiver<Payload, ESec | ELoad | EVerify, RSec | RLoad>, ESec | ELoad | Cause.IllegalArgumentError, RSec | RLoad | Digest.Digest>;
+    static make<KeyInput, Key, ELoad, RLoad, EVerify, Payload extends Schema.Top, ESec, RSec>({ endpoint, abuseProtection, requireContentType = true, ...options }: ReceiverOptions & { readonly endpoint: Endpoint<VerifyingProtocol<KeyInput, Key, ELoad, RLoad, EVerify>, Payload> } & Secrets<KeyInput, ESec, RSec>) {
         return Effect.gen(function* () {
             const checkedAbuseProtection = yield* Option.fromUndefinedOr(abuseProtection).pipe(Option.map(Delivery.decodeOptions(AbuseProtection)), Effect.transposeOption);
             const { protocol } = endpoint;
             const load = (secret: KeyInput) => protocol.loadKey(secret);
             const resolveKeys: (headers: Headers.Headers) => Effect.Effect<Array.NonEmptyReadonlyArray<Key>, ESec | ELoad, RSec | RLoad> =
                 options.secrets === undefined ? (headers) => Effect.flatMap(options.resolveSecrets(headers), Effect.forEach(load)) : Function.constant(Effect.succeed(yield* Effect.forEach(Effect.isEffect(options.secrets) ? yield* options.secrets : options.secrets, load)));
-            return new Receiver<Payload, ESec | ELoad, RSec | RLoad>(endpoint, {
-                verifySignature: (input) => Effect.flatMap(resolveKeys(input.headers), (keys) => protocol.verifyMessage(keys, input)),
+            return new Receiver<Payload, ESec | ELoad | EVerify, RSec | RLoad>(endpoint, {
+                verifySignature: (request) => Effect.flatMap(resolveKeys(request.headers), (keys) => protocol.verify(keys, request, endpoint.tolerance)),
                 respondChallenge: (headers) => Option.fromUndefinedOr(protocol.challengeResponse).pipe(Option.match({ onNone: () => Effect.succeedNone, onSome: (challenge) => Effect.flatMap(resolveKeys(headers), (keys) => challenge(keys, headers)) })),
                 digest: yield* Digest.Digest,
                 requireContentType,
@@ -95,28 +97,28 @@ class Receiver<S extends Schema.Top = Schema.Top, EResolve = never, RResolve = n
     }
 
     readonly endpoint: Endpoint<Endpoint['protocol'], S>;
-    readonly #config: ReceiverConfig<EResolve, RResolve>;
+    readonly #config: ReceiverConfig<E, R>;
 
-    private constructor(endpoint: Endpoint<Endpoint['protocol'], S>, config: ReceiverConfig<EResolve, RResolve>) {
+    private constructor(endpoint: Endpoint<Endpoint['protocol'], S>, config: ReceiverConfig<E, R>) {
         this.endpoint = endpoint;
         this.#config = config;
     }
 
     // --- [ROUTING]
 
-    static mount<KeyInput, Key, ELoad, RLoad, Payload extends Schema.Top, EH, RH, ESec = never, RSec = never, A extends AbuseProtectionOptions | undefined = undefined>(
-        endpoint: Endpoint<VerifyingProtocol<KeyInput, Key, ELoad, RLoad>, Payload>,
+    static mount<KeyInput, Key, ELoad, RLoad, EVerify, Payload extends Schema.Top, EH, RH, ESec = never, RSec = never, A extends AbuseProtectionOptions | undefined = undefined>(
+        endpoint: Endpoint<VerifyingProtocol<KeyInput, Key, ELoad, RLoad, EVerify>, Payload>,
         options: MountOptions<Payload, EH, RH, A> & {
             readonly secrets: Array.NonEmptyReadonlyArray<Types.NoInfer<KeyInput>> | Effect.Effect<Array.NonEmptyReadonlyArray<Types.NoInfer<KeyInput>>, ESec, RSec>;
             readonly resolveSecrets?: undefined;
         },
-    ): Effect.Effect<MountRoute<Payload, EH, RH, never, never>, ESec | ELoad | ([A] extends [undefined] ? never : Cause.IllegalArgumentError), RSec | RLoad | Digest.Digest>;
-    static mount<KeyInput, Key, ELoad, RLoad, Payload extends Schema.Top, EH, RH, ESec, RSec, A extends AbuseProtectionOptions | undefined = undefined>(
-        endpoint: Endpoint<VerifyingProtocol<KeyInput, Key, ELoad, RLoad>, Payload>,
+    ): Effect.Effect<MountRoute<Payload, EH, RH, EVerify, never>, ESec | ELoad | ([A] extends [undefined] ? never : Cause.IllegalArgumentError), RSec | RLoad | Digest.Digest>;
+    static mount<KeyInput, Key, ELoad, RLoad, EVerify, Payload extends Schema.Top, EH, RH, ESec, RSec, A extends AbuseProtectionOptions | undefined = undefined>(
+        endpoint: Endpoint<VerifyingProtocol<KeyInput, Key, ELoad, RLoad, EVerify>, Payload>,
         options: MountOptions<Payload, EH, RH, A> & { readonly secrets?: undefined; readonly resolveSecrets: (headers: Headers.Headers) => Effect.Effect<Array.NonEmptyReadonlyArray<Types.NoInfer<KeyInput>>, ESec, RSec> },
-    ): Effect.Effect<MountRoute<Payload, EH, RH, ESec | ELoad, RSec | RLoad>, [A] extends [undefined] ? never : Cause.IllegalArgumentError, Digest.Digest>;
-    static mount<KeyInput, Key, ELoad, RLoad, Payload extends Schema.Top, EH, RH, ESec = never, RSec = never>(
-        endpoint: Endpoint<VerifyingProtocol<KeyInput, Key, ELoad, RLoad>, Payload>,
+    ): Effect.Effect<MountRoute<Payload, EH, RH, ESec | ELoad | EVerify, RSec | RLoad>, [A] extends [undefined] ? never : Cause.IllegalArgumentError, Digest.Digest>;
+    static mount<KeyInput, Key, ELoad, RLoad, EVerify, Payload extends Schema.Top, EH, RH, ESec = never, RSec = never>(
+        endpoint: Endpoint<VerifyingProtocol<KeyInput, Key, ELoad, RLoad, EVerify>, Payload>,
         { path, handle, uninterruptible, redactedParams, ...options }: MountOptions<Payload, EH, RH, AbuseProtectionOptions | undefined> & Secrets<KeyInput, ESec, RSec>,
     ) {
         return Effect.map(Receiver.make({ ...options, endpoint }), (receiver) => receiver.route(path, handle, { uninterruptible, redactedParams }));
@@ -136,22 +138,26 @@ class Receiver<S extends Schema.Top = Schema.Top, EResolve = never, RResolve = n
 
     // --- [OPERATIONS]
 
-    verify(headers: Headers.Headers, body: Uint8Array, request?: { readonly method?: string | undefined; readonly url?: string | undefined }) {
+    verify(request: HttpServerRequest.HttpServerRequest) {
         return Receiver.delivery.measure(
             Effect.gen({ self: this }, function* () {
-                const now = yield* DateTime.now;
-                const verified = yield* this.#config.verifySignature({ method: request?.method ?? 'POST', url: request?.url ?? Delivery.defaultUrl, headers, body, now, tolerance: this.endpoint.tolerance });
+                const body = new Uint8Array(yield* Effect.provideService(request.arrayBuffer, HttpServerRequest.MaxBodySize, this.endpoint.maxBodySize));
+                const verified = yield* this.#config.verifySignature(request);
                 const event = yield* this.endpoint.decode(body);
-                yield* this.endpoint.timestampOf(event).pipe(Delivery.rejectStale(now, this.endpoint.tolerance, this.endpoint.protocol.signatureHeader));
-                const id = yield* Option.orElse(verified.id, () => this.endpoint.deliveryIdOf(event)).pipe(Option.match({ onNone: () => this.#config.digest.digestHex(Digest.sha256, body), onSome: Effect.succeed }));
+                yield* this.endpoint.timestampOf(event).pipe(Delivery.rejectStale(yield* DateTime.now, this.endpoint.tolerance, 'event'));
+                const id = yield* Option.fromUndefinedOr(verified.parameters.nonce).pipe(
+                    Option.filter(String.isNonEmpty),
+                    Option.orElse(() => this.endpoint.deliveryIdOf(event)),
+                    Option.match({ onNone: () => this.#config.digest.digestHex(Digest.sha256, body), onSome: Effect.succeed }),
+                );
                 return { id, event, queryAuth: verified.queryAuth === true };
             }),
         );
     }
 
-    receive<A, E, R>(
-        accept: (delivery: VerifiedDelivery<S['Type']>) => Effect.Effect<A, E, R>,
-    ): Effect.Effect<HttpServerResponse.HttpServerResponse, E | EResolve | CryptoError.CryptoError | HttpServerError.HttpServerError | Schema.SchemaError | WebhookError, R | RResolve | S['DecodingServices'] | HttpServerRequest.HttpServerRequest> {
+    receive<A, EAccept, RAccept>(
+        accept: (delivery: VerifiedDelivery<S['Type']>) => Effect.Effect<A, EAccept, RAccept>,
+    ): Effect.Effect<HttpServerResponse.HttpServerResponse, EAccept | E | CryptoError.CryptoError | HttpSecurityError | HttpServerError.HttpServerError | Schema.SchemaError | WebhookError, RAccept | R | S['DecodingServices'] | HttpServerRequest.HttpServerRequest> {
         return Effect.gen({ self: this }, function* () {
             const incoming = yield* HttpServerRequest.HttpServerRequest;
             const { abuseProtection, respondChallenge, requireContentType } = this.#config;
@@ -204,10 +210,7 @@ class Receiver<S extends Schema.Top = Schema.Top, EResolve = never, RResolve = n
                 Effect.when(Headers.get(incoming.headers, 'webhook-challenge').pipe(Option.exists(String.isNonEmpty), Effect.succeed)),
             );
             yield* Effect.when(WebhookError.of({ _tag: 'UnsupportedMediaType', received: contentType, expected: this.endpoint.contentType }, 'content-type')(), Effect.succeed(requireContentType && !Option.exists(contentType, (value) => this.endpoint.matchesContentType(value))));
-            const delivery = yield* this.verify(incoming.headers, new Uint8Array(yield* Effect.provideService(incoming.arrayBuffer, HttpServerRequest.MaxBodySize, this.endpoint.maxBodySize)), {
-                method: incoming.method,
-                url: Option.getOrUndefined(HttpServerRequest.toURL(incoming.modify({ url: incoming.originalUrl })))?.href ?? incoming.originalUrl,
-            });
+            const delivery = yield* this.verify(incoming);
             const response = yield* Option.match(this.endpoint.handshakeOf(delivery.event), {
                 onSome: Effect.succeed,
                 onNone: () => Effect.map(accept({ id: delivery.id, event: delivery.event }), (accepted) => (HttpServerResponse.isHttpServerResponse(accepted) ? accepted : HttpServerResponse.empty())),
@@ -216,13 +219,13 @@ class Receiver<S extends Schema.Top = Schema.Top, EResolve = never, RResolve = n
         }).pipe(Effect.catchIf(HttpServerResponse.isHttpServerResponse, Effect.succeed));
     }
 
-    route<A, E, R>(path: HttpRouter.PathInput, accept: (delivery: VerifiedDelivery<S['Type']>) => Effect.Effect<A, E, R>, options?: Parameters<typeof HttpRouter.route>[3]) {
+    route<A, EAccept, RAccept>(path: HttpRouter.PathInput, accept: (delivery: VerifiedDelivery<S['Type']>) => Effect.Effect<A, EAccept, RAccept>, options?: Parameters<typeof HttpRouter.route>[3]) {
         return HttpRouter.route(this.#config.abuseProtection === undefined ? 'POST' : '*', path, this.receive(accept), options);
     }
 
-    toWebHandler<A, E, R>(accept: (delivery: VerifiedDelivery<S['Type']>) => Effect.Effect<A, E, R>, options?: { readonly middleware?: HttpMiddleware.HttpMiddleware | undefined }) {
-        type Provided = Exclude<R | RResolve | S['DecodingServices'], HttpServerRequest.HttpServerRequest | Scope.Scope>;
-        return Effect.map(Effect.context<Provided>(), (context) => HttpEffect.toWebHandlerWith<Provided, R | RResolve | S['DecodingServices'] | HttpServerRequest.HttpServerRequest, never>(context)(this.receive(accept), options?.middleware));
+    toWebHandler<A, EAccept, RAccept>(accept: (delivery: VerifiedDelivery<S['Type']>) => Effect.Effect<A, EAccept, RAccept>, options?: { readonly middleware?: HttpMiddleware.HttpMiddleware | undefined }) {
+        type Provided = Exclude<RAccept | R | S['DecodingServices'], HttpServerRequest.HttpServerRequest | Scope.Scope>;
+        return Effect.map(Effect.context<Provided>(), (context) => HttpEffect.toWebHandlerWith<Provided, RAccept | R | S['DecodingServices'] | HttpServerRequest.HttpServerRequest, never>(context)(this.receive(accept), options?.middleware));
     }
 }
 

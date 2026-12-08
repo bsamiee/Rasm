@@ -1,27 +1,18 @@
+import type { HttpSecurityError } from '@rasm/http/errors';
 import { type Array, ByteSize, Cause, Data, type DateTime, Duration, Effect, Option, Result, Schema, type SchemaAST, SchemaGetter, SchemaIssue, String } from 'effect';
 import { type CryptoError, SecureRandom } from 'effect/crypto';
-import type { Headers, HttpServerResponse } from 'effect/http';
+import type { Headers, HttpClientRequest, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { MIMEType } from 'whatwg-mimetype';
 import { Delivery } from '#/delivery';
-import type { WebhookError } from '#/errors';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface MessageInput {
-    readonly method: string;
-    readonly url: string;
-    readonly headers: Headers.Headers;
-    readonly body: Uint8Array;
-    readonly now: DateTime.Utc;
-}
-
 interface Protocol {
-    readonly signatureHeader: string;
-    loadKey(input: never): Effect.Effect<{ readonly canSign: boolean }, unknown, unknown>;
-    signMessage(keys: Array.NonEmptyReadonlyArray<never>, input: MessageInput & { readonly id: string }): Effect.Effect<Headers.Headers, unknown>;
-    verifyMessage(keys: Array.NonEmptyReadonlyArray<never>, input: MessageInput & { readonly tolerance: Duration.Duration }): Effect.Effect<{ readonly id: Option.Option<string>; readonly queryAuth?: boolean | undefined }, CryptoError.CryptoError | WebhookError>;
+    loadKey(input: never): Effect.Effect<{ readonly _tag: 'Signing' | 'Verifying' }, unknown, unknown>;
+    sign(keys: Array.NonEmptyReadonlyArray<never>, request: HttpClientRequest.HttpClientRequest, options: { readonly nonce: string }): Effect.Effect<HttpClientRequest.HttpClientRequest, unknown>;
+    verify(keys: Array.NonEmptyReadonlyArray<never>, request: HttpServerRequest.HttpServerRequest, tolerance: Duration.Duration): Effect.Effect<{ readonly parameters: { readonly nonce?: string | undefined }; readonly queryAuth?: boolean | undefined }, unknown>;
     readonly challengeResponse?: ((keys: Array.NonEmptyReadonlyArray<never>, headers: Headers.Headers) => Effect.Effect<Option.Option<Headers.Headers>, CryptoError.CryptoError>) | undefined;
-    readonly verifyChallengeKeys?: ((keys: Array.NonEmptyReadonlyArray<never>, challenge: string, header: string) => Effect.Effect<void, CryptoError.CryptoError | Cause.IllegalArgumentError | WebhookError>) | undefined;
+    readonly verifyChallengeKeys?: ((keys: Array.NonEmptyReadonlyArray<never>, challenge: string, header: string) => Effect.Effect<void, CryptoError.CryptoError | Cause.IllegalArgumentError | HttpSecurityError>) | undefined;
 }
 
 interface EndpointFields<P extends Protocol, S extends Schema.Top> {

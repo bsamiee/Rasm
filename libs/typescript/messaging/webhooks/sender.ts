@@ -1,7 +1,8 @@
 import { METRIC_MESSAGING_CLIENT_OPERATION_DURATION, METRIC_MESSAGING_CLIENT_SENT_MESSAGES } from '@opentelemetry/semantic-conventions/incubating';
 import { HttpBinding } from '@rasm/cloudevents/http';
+import type { HttpSecurityError } from '@rasm/http/errors';
 import { Egress } from '@rasm/http/policy/egress';
-import { type Array, Cause, Context, DateTime, Duration, Effect, Function, Option, Predicate, type Record, type Result, Schedule, Schema, Struct, type Types } from 'effect';
+import { type Array, Cause, Context, Duration, Effect, Function, Option, Predicate, type Record, type Result, Schedule, Schema, type Types } from 'effect';
 import { type CryptoError, SecureRandom } from 'effect/crypto';
 import { Base64 } from 'effect/encoding';
 import { Headers, HttpBody, HttpClient, HttpClientError, HttpClientRequest, type HttpClientResponse } from 'effect/http';
@@ -12,8 +13,7 @@ import { WebhookError } from '#/errors';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type SignInput = Parameters<Endpoint['protocol']['signMessage']>[1];
-type Signer<ESign> = (input: SignInput) => Effect.Effect<Headers.Headers, ESign>;
+type Signer<ESign> = (request: HttpClientRequest.HttpClientRequest, id: string) => Effect.Effect<HttpClientRequest.HttpClientRequest, ESign>;
 type DeliverError<ESign, ERetry, ES, EBreaker> = ESign | ERetry | ES | EBreaker | HttpClientError.HttpClientError | Schema.SchemaError;
 type HasSecrets<Sub> = Sub extends unknown ? ('secrets' extends keyof Sub ? ([Sub['secrets']] extends [undefined] ? never : true) : never) : never;
 interface DeliveryInput<A> {
@@ -31,12 +31,23 @@ interface Subscriber<KeyInput> {
     readonly eventTypes?: readonly string[] | undefined;
     readonly secrets?: Array.NonEmptyReadonlyArray<KeyInput> | undefined;
 }
-interface SenderOptions<KeyInput, Key extends { readonly canSign: boolean }, ELoad, RLoad, ESign, Payload extends Schema.Top, B = never, ERetry = never, RRetry = never, Breaker extends CircuitBreaker.CircuitBreaker | undefined = CircuitBreaker.CircuitBreaker | undefined> extends DeliverOverrides<B, ERetry, RRetry> {
+interface SenderOptions<
+    KeyInput,
+    Key extends Effect.Success<ReturnType<Endpoint['protocol']['loadKey']>>,
+    ELoad,
+    RLoad,
+    ESign,
+    Payload extends Schema.Top,
+    B = never,
+    ERetry = never,
+    RRetry = never,
+    Breaker extends CircuitBreaker.CircuitBreaker | undefined = CircuitBreaker.CircuitBreaker | undefined,
+> extends DeliverOverrides<B, ERetry, RRetry> {
     readonly endpoint: Endpoint<
         Endpoint['protocol'] & {
             loadKey(input: KeyInput): Effect.Effect<Key, ELoad, RLoad>;
-            signMessage(keys: Array.NonEmptyReadonlyArray<Types.NoInfer<Key>>, input: SignInput): Effect.Effect<Headers.Headers, ESign>;
-            readonly verifyChallengeKeys?: ((keys: Array.NonEmptyReadonlyArray<Types.NoInfer<Key>>, challenge: string, header: string) => Effect.Effect<void, CryptoError.CryptoError | Cause.IllegalArgumentError | WebhookError>) | undefined;
+            sign(keys: Array.NonEmptyReadonlyArray<Types.NoInfer<Extract<Key, { readonly _tag: 'Signing' }>>>, request: HttpClientRequest.HttpClientRequest, options: { readonly nonce: string }): Effect.Effect<HttpClientRequest.HttpClientRequest, ESign>;
+            readonly verifyChallengeKeys?: ((keys: Array.NonEmptyReadonlyArray<Types.NoInfer<Key>>, challenge: string, header: string) => Effect.Effect<void, CryptoError.CryptoError | Cause.IllegalArgumentError | HttpSecurityError>) | undefined;
         },
         Payload
     >;
@@ -48,7 +59,7 @@ interface SenderOptions<KeyInput, Key extends { readonly canSign: boolean }, ELo
 interface SenderConfig<KeyInput, ELoad, RLoad, ESign, ERetry, RRetry, EBreaker> {
     readonly sign: Signer<ESign>;
     readonly loadSigner: (secrets: Array.NonEmptyReadonlyArray<KeyInput>) => Effect.Effect<Signer<ESign>, ELoad | Cause.IllegalArgumentError, RLoad>;
-    readonly verifyChallenge: Option.Option<(challenge: string, header: string) => Effect.Effect<void, CryptoError.CryptoError | Cause.IllegalArgumentError | WebhookError>>;
+    readonly verifyChallenge: Option.Option<(challenge: string, header: string) => Effect.Effect<void, CryptoError.CryptoError | Cause.IllegalArgumentError | HttpSecurityError>>;
     readonly retry: Schedule.Schedule<unknown, HttpClientError.HttpClientError, ERetry, RRetry> | undefined;
     readonly guard: <E, R>(http: HttpClient.HttpClient.With<E, R>, request: HttpClientRequest.HttpClientRequest) => Effect.Effect<HttpClientResponse.HttpClientResponse, E | EBreaker, R>;
     readonly limit: (http: HttpClient.HttpClient.With<HttpClientError.HttpClientError | ESign>) => HttpClient.HttpClient.With<HttpClientError.HttpClientError | ESign>;
@@ -78,10 +89,10 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
 
     // --- [CONSTRUCTORS]
 
-    static make<KeyInput, Key extends { readonly canSign: boolean }, ELoad, RLoad, ESign, Payload extends Schema.Top, B = never, ERetry = never, RRetry = never, Breaker extends CircuitBreaker.CircuitBreaker | undefined = undefined>(
+    static make<KeyInput, Key extends Effect.Success<ReturnType<Endpoint['protocol']['loadKey']>>, ELoad, RLoad, ESign, Payload extends Schema.Top, B = never, ERetry = never, RRetry = never, Breaker extends CircuitBreaker.CircuitBreaker | undefined = undefined>(
         options: SenderOptions<KeyInput, Key, ELoad, RLoad, ESign, Payload, B, ERetry, RRetry, Breaker>,
     ): Effect.Effect<Sender<Payload, KeyInput, ELoad, RLoad, ESign, ERetry, RRetry, [Breaker] extends [undefined] ? never : CircuitBreaker.CircuitBreakerError>, ELoad | Cause.IllegalArgumentError, RLoad>;
-    static make<KeyInput, Key extends { readonly canSign: boolean }, ELoad, RLoad, ESign, Payload extends Schema.Top, B = never, ERetry = never, RRetry = never>({
+    static make<KeyInput, Key extends Effect.Success<ReturnType<Endpoint['protocol']['loadKey']>>, ELoad, RLoad, ESign, Payload extends Schema.Top, B = never, ERetry = never, RRetry = never>({
         endpoint,
         secrets,
         egress = Egress.publicOnly,
@@ -96,11 +107,11 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
             const loadKeys = (input: Array.NonEmptyReadonlyArray<KeyInput>) =>
                 Effect.forEach(input, (secret) => protocol.loadKey(secret)).pipe(
                     Effect.filterOrFail(
-                        (loaded) => loaded.every(Struct.get('canSign')),
+                        (loaded): loaded is Array.NonEmptyArray<Extract<Key, { readonly _tag: 'Signing' }>> => loaded.every(Predicate.isTagged('Signing')),
                         () => new Cause.IllegalArgumentError('secrets: signing requires a shared secret or private key, received a verify-only key'),
                     ),
                 );
-            const signer = (loaded: Array.NonEmptyReadonlyArray<Key>) => (input: SignInput) => protocol.signMessage(loaded, input);
+            const signer = (loaded: Array.NonEmptyReadonlyArray<Extract<Key, { readonly _tag: 'Signing' }>>) => (request: HttpClientRequest.HttpClientRequest, id: string) => protocol.sign(loaded, request, { nonce: id });
             const keys = yield* loadKeys(secrets);
             class Attempt extends Context.Service<Attempt, HttpClient.HttpClient.With<HttpClientError.HttpClientError | ESign>>()('@rasm/webhooks/sender/Attempt') {}
             const limiter = Option.map(Option.fromUndefinedOr(rateLimiter), (limits) =>
@@ -139,13 +150,13 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
 
     // --- [OPERATIONS]
 
-    sign(id: string, body: Uint8Array, request?: { readonly method?: string | undefined; readonly url?: string | undefined; readonly headers?: Headers.Headers | undefined }) {
-        return Effect.flatMap(DateTime.now, (now) => this.#config.sign({ id, method: request?.method ?? 'POST', url: request?.url ?? Delivery.defaultUrl, headers: request?.headers ?? Headers.empty, body, now }));
+    sign(request: HttpClientRequest.HttpClientRequest, id: string) {
+        return this.#config.sign(request, id);
     }
 
     request(url: string | URL, delivery: DeliveryInput<S['Type']>) {
         return Effect.gen({ self: this }, function* () {
-            return yield* this.#signRequest(delivery.id ?? (yield* this.endpoint.generateId()), this.#post(url, yield* this.endpoint.encode(delivery.event)));
+            return yield* this.sign(this.#post(url, yield* this.endpoint.encode(delivery.event)), delivery.id ?? (yield* this.endpoint.generateId()));
         });
     }
 
@@ -177,7 +188,7 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
                     const outgoing = this.#post(url, yield* this.endpoint.encode(delivery.event));
                     const attempt = HttpClient.makeWith(
                         Effect.fnUntraced({ self: this }, function* (request: Effect.Effect<HttpClientRequest.HttpClientRequest>) {
-                            return yield* client.execute(yield* this.#signRequest(id, yield* request));
+                            return yield* client.execute(yield* this.sign(yield* request, id));
                         }),
                         Effect.succeed,
                     );
@@ -212,11 +223,11 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
 
     verifyEndpoint(url: string | URL, overrides?: (typeof Overrides)['Encoded'] & { readonly challenge?: string | undefined; readonly egress?: Egress | undefined }) {
         return Effect.gen({ self: this }, function* () {
-            const verifyChallenge = yield* Effect.fromOption(this.#config.verifyChallenge, () => new Cause.IllegalArgumentError(`${this.endpoint.protocol.signatureHeader}: protocol does not define an endpoint verification challenge`));
+            const verifyChallenge = yield* Effect.fromOption(this.#config.verifyChallenge, () => new Cause.IllegalArgumentError('webhook-challenge: protocol defines no endpoint verification challenge'));
             yield* Effect.when(new Cause.IllegalArgumentError('challenge must be non-empty'), Effect.succeed(overrides?.challenge === ''));
             const { timeout = this.#config.timeout } = yield* Delivery.decodeOptions(Overrides)(overrides ?? {});
             const challenge = overrides?.challenge ?? Base64.encode(yield* Effect.serviceOption(SecureRandom.SecureRandom).pipe(Effect.flatMap(Option.match({ onSome: (random) => random.randomBytes(32), onNone: () => Effect.sync(() => SecureRandom.randomBytesUnsafe(32)) }))));
-            const signed = yield* this.#signRequest(yield* this.endpoint.generateId(), this.#post(url, new TextEncoder().encode('{}'), { 'webhook-challenge': challenge }));
+            const signed = yield* this.sign(this.#post(url, new TextEncoder().encode('{}'), { 'webhook-challenge': challenge }), yield* this.endpoint.generateId());
             const response = yield* (yield* this.#client(overrides?.egress)).pipe(HttpClient.timeout(timeout), HttpClient.filterStatusOk).execute(signed);
             yield* verifyChallenge(challenge, Headers.get(response.headers, 'webhook-challenge-response').pipe(Option.getOrElse(Function.constant(''))));
         });
@@ -260,17 +271,6 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
 
     #post(url: string | URL, body: Uint8Array, headers?: Record.ReadonlyRecord<string, string>) {
         return HttpClientRequest.post(url, { body: HttpBody.uint8Array(body, this.endpoint.contentType), headers: { 'webhook-request-origin': this.#config.origin, ...headers } });
-    }
-
-    #signRequest(id: string, request: HttpClientRequest.HttpClientRequest) {
-        return Effect.map(
-            this.sign(id, request.body._tag === 'Uint8Array' ? request.body.body : new Uint8Array(), {
-                method: request.method,
-                url: request.pipe(HttpClientRequest.removeHash, HttpClientRequest.toUrl, Option.getOrUndefined)?.href ?? request.url,
-                headers: request.headers,
-            }),
-            (headers) => HttpClientRequest.setHeaders(request, headers),
-        );
     }
 }
 

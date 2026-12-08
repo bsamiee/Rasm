@@ -1,5 +1,5 @@
 import { Problem } from '@rasm/http/problem';
-import { Array, Duration, Effect, ErrorReporter, type LogLevel, Option, Schema, String } from 'effect';
+import { Effect, ErrorReporter, type LogLevel, Option, Schema, String } from 'effect';
 import { HttpServerRespondable, type HttpStatus } from 'effect/http';
 
 // --- [ERRORS] --------------------------------------------------------------------------
@@ -7,9 +7,6 @@ import { HttpServerRespondable, type HttpStatus } from 'effect/http';
 class WebhookError
     extends Schema.TaggedError<WebhookError, { readonly brand: unique symbol }>()('WebhookError', {
         reason: Schema.TaggedUnion({
-            Unsigned: {},
-            Mismatch: {},
-            Stale: { skew: Schema.Duration },
             UnsupportedMediaType: { received: Schema.OptionFromOptionalKey(Schema.String), expected: Schema.String },
             DisallowedOrigin: { origin: Schema.OptionFromOptionalKey(Schema.String) },
             DisallowedRate: { rate: Schema.OptionFromOptionalKey(Schema.String) },
@@ -25,21 +22,16 @@ class WebhookError
 
     static readonly of = (reason: WebhookError['reason'], subject: string) => (cause?: unknown) => {
         const details = WebhookError.fields.reason
-            .matchOrElse(
-                reason,
-                {
-                    Stale: ({ skew }) => [Duration.format(skew)],
-                    UnsupportedMediaType: ({ received, expected }) => {
-                        const actual = received.pipe(Option.map(String.trim), Option.filter(String.isNonEmpty), Option.getOrUndefined);
-                        const wanted = String.trim(expected);
-                        return [...(actual === undefined ? [] : [`received ${actual}`]), ...(String.isNonEmpty(wanted) ? [`expected ${wanted}`] : [])];
-                    },
-                    DisallowedOrigin: ({ origin }) => origin.pipe(Option.map(String.trim), Option.filter(String.isNonEmpty), Option.toArray),
-                    DisallowedRate: ({ rate }) => rate.pipe(Option.map(String.trim), Option.filter(String.isNonEmpty), Option.toArray),
-                    DisallowedCallback: ({ callback }) => [callback],
+            .match(reason, {
+                UnsupportedMediaType: ({ received, expected }) => {
+                    const actual = received.pipe(Option.map(String.trim), Option.filter(String.isNonEmpty), Option.getOrUndefined);
+                    const wanted = String.trim(expected);
+                    return [...(actual === undefined ? [] : [`received ${actual}`]), ...(String.isNonEmpty(wanted) ? [`expected ${wanted}`] : [])];
                 },
-                Array.empty<string>,
-            )
+                DisallowedOrigin: ({ origin }) => origin.pipe(Option.map(String.trim), Option.filter(String.isNonEmpty), Option.toArray),
+                DisallowedRate: ({ rate }) => rate.pipe(Option.map(String.trim), Option.filter(String.isNonEmpty), Option.toArray),
+                DisallowedCallback: ({ callback }) => [callback],
+            })
             .join(', ');
         const summary = `${subject}: ${String.noCase(reason._tag)}`;
         return WebhookError.make({ reason, subject, ...(cause === undefined ? {} : { cause }), message: String.isNonEmpty(details) ? `${summary} (${details})` : summary });
@@ -48,9 +40,6 @@ class WebhookError
     // --- [SPEC]
 
     static readonly #byReason = {
-        Unsigned: { status: 'Unauthorized', severity: 'Info' },
-        Mismatch: { status: 'Unauthorized', severity: 'Info' },
-        Stale: { status: 'Unauthorized', severity: 'Info' },
         UnsupportedMediaType: { status: 'UnsupportedMediaType', severity: 'Info' },
         DisallowedOrigin: { status: 'Forbidden', severity: 'Warn' },
         DisallowedRate: { status: 'Forbidden', severity: 'Warn' },
