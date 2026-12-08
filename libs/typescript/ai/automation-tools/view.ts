@@ -5,7 +5,7 @@ import { Element } from '@rasm/macos-automation/element';
 import { ApplicationFailure } from '@rasm/macos-automation/failure';
 import { Server } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/tool-call';
-import { Array, Cause, Config, Context, Effect, Equal, Match, Option, Predicate, Record, Result, Schema, Struct, SubscriptionRef, Tuple } from 'effect';
+import { Array, Cause, Config, Context, Effect, HashMap, Match, Option, Predicate, Record, Result, Schema, Struct, SubscriptionRef, Tuple } from 'effect';
 import { McpSchema, type Tool } from 'effect/ai';
 import { Flag, GlobalFlag } from 'effect/cli';
 import { InterfaceIndex } from '#/interface-index';
@@ -29,8 +29,8 @@ const Side = GlobalFlag.Setting('longest-side')({
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-const FrameStore = Context.Reference<Record.ReadonlyRecord<string, Pick<typeof Capture.Frame.Type, 'frame' | 'windows' | 'width' | 'height'> & Pick<Instance, 'instance'> & { readonly bounds: Record.ReadonlyRecord<string, typeof Element.Frame.Type>; readonly moved: boolean }>>('@rasm/automation-tools/view/FrameStore', {
-    defaultValue: Record.empty,
+const FrameStore = Context.Reference<HashMap.HashMap<number, Pick<typeof Capture.Frame.Type, 'frame' | 'windows' | 'width' | 'height'> & Pick<Instance, 'instance'> & { readonly bounds: HashMap.HashMap<number, typeof Element.Frame.Type>; readonly moved: boolean }>>('@rasm/automation-tools/view/FrameStore', {
+    defaultValue: HashMap.empty,
 });
 const Render = Context.Reference<(row: Effect.Success<typeof Target.current>['row'], id: string) => Effect.Effect<{ readonly image: Uint8Array; readonly title: string }, Error>>('@rasm/automation-tools/view/Render', {
     defaultValue: () => (row, id) => new Cause.NoSuchElementError(`object ${id}: no renderer in ${row.name}`),
@@ -39,7 +39,7 @@ const Render = Context.Reference<(row: Effect.Success<typeof Target.current>['ro
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const windows = (state: Instance['state']): (typeof Instance.State.cases.running.Type)['windows'] => Instance.State.matchOrElse(state, { running: Struct.get('windows') }, Array.empty);
-const bounds = (listed: ReturnType<typeof windows>): Record.ReadonlyRecord<string, typeof Element.Frame.Type> => Record.fromIterableWith(listed, ({ number, frame }) => [`${number}`, frame]);
+const bounds = (listed: ReturnType<typeof windows>) => HashMap.fromIterable(listed.map(({ number, frame }) => [number, frame] as const));
 const front = (state: Instance['state']) => {
     const shown = windows(state).filter((window) => window.presented && window.kind !== 'menu');
     return Option.map(Option.firstSomeOf([Array.findFirst(shown, (window) => window.prompting || window.kind === 'window'), Array.head(shown)]), Struct.get('number'));
@@ -48,14 +48,14 @@ const point = (viewed: Context.Service.Shape<typeof FrameStore>, { instance, sta
     const wanted = Option.map(window, (node) => (node.live ? Array.lastNonEmpty(node.containers).window : undefined));
     const listed = windows(state);
     const live = bounds(listed);
-    const held = listed.flatMap(({ number, onScreen }) => (onScreen && !Option.exists(wanted, (at) => at !== number) ? Array.fromNullishOr(viewed[`${number}`]).filter((image) => image.instance === instance) : []));
-    const placed: Result.Result<Context.Service.Shape<typeof FrameStore>[string], Error> = Array.match(held, {
+    const held = listed.flatMap(({ number, onScreen }) => (onScreen && !Option.exists(wanted, (at) => at !== number) ? viewed.pipe(HashMap.get(number), Option.toArray).filter((image) => image.instance === instance) : []));
+    const placed: Result.Result<HashMap.HashMap.Value<Context.Service.Shape<typeof FrameStore>>, Error> = Array.match(held, {
         onEmpty: () => Result.fail(new Cause.NoSuchElementError('no image of a shown window')),
         onNonEmpty: (several) => (Predicate.isTupleOf(several, 1) ? Result.succeed(several[0]) : Result.fail(new Cause.IllegalArgumentError(`in required among images of windows ${NUMBERS.format(several.flatMap(({ windows: shown }) => Array.take(shown, 1).map((number) => `${number}`)))}`))),
     });
     const current = Result.filterOrFail(
         placed,
-        ({ bounds: captured, moved }) => !moved && !Record.some(captured, (frame, number) => !Equal.equals(frame, live[number])),
+        ({ bounds: captured, moved }) => !moved && !HashMap.some(captured, (frame, number) => !live.pipe(HashMap.get(number), Option.contains(frame))),
         ({ windows: shown }) => new Cause.NoSuchElementError(`window ${NUMBERS.format(shown.map((number) => `${number}`))} moved since its image`),
     );
     return ([x, y]: readonly [x: number, y: number], to: 'pixel' | 'corner' = 'pixel') =>
@@ -74,11 +74,11 @@ const emitFrames: (shown: { readonly instance: Instance['instance']; readonly st
     const final = bounds(windows(state));
     const placement = taken.flatMap((frame, index) => {
         const whole = source._tag === 'windows' && (frame.at === undefined || (index === taken.length - 1 && Predicate.isTupleOf(source.numbers, 1)));
-        const captured = Record.getSomes(Record.fromIterableWith(whole ? frame.windows : [], (number) => [`${number}`, Record.get(initial, `${number}`)]));
-        const moved = Record.some(captured, (rectangle, id) => !Equal.equals(rectangle, final[id]));
-        return whole ? Array.take(frame.windows, 1).map((number) => Tuple.make(`${number}`, { instance, bounds: captured, moved: moved || !Record.has(captured, `${number}`), ...Struct.pick(frame, ['frame', 'windows', 'width', 'height']) })) : [];
+        const captured = HashMap.filter(initial, (_, number) => whole && frame.windows.includes(number));
+        const moved = HashMap.some(captured, (rectangle, number) => !final.pipe(HashMap.get(number), Option.contains(rectangle)));
+        return whole ? Array.take(frame.windows, 1).map((number) => Tuple.make(number, { instance, bounds: captured, moved: moved || !HashMap.has(captured, number), ...Struct.pick(frame, ['frame', 'windows', 'width', 'height']) })) : [];
     });
-    yield* handle.update(FrameStore, (held) => ({ ...held, ...Record.fromEntries(placement) }));
+    yield* handle.update(FrameStore, HashMap.setMany(placement));
     yield* Effect.forEach(taken, ({ png }) => add(McpSchema.ImageContent.make({ data: png, mimeType: 'image/png' })), { discard: true });
 });
 const isSparseContainer = (held: typeof Element.cases.container.Type) => held.opaque || (held.kind !== 'menuBar' && held.kind !== 'statusItem' && !held.children.some(Element.isAnyOf(['container'])) && held.children.filter(Element.isAnyOf(['control'])).length <= 2);

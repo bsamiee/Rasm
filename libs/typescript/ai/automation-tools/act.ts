@@ -8,7 +8,7 @@ import type { InterfaceDescription } from '@rasm/macos-automation/interface/desc
 import { InterfaceMap } from '@rasm/macos-automation/interface/map';
 import { Server } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/tool-call';
-import { Array, Cause, Effect, Equal, Function, HashSet, Match, Option, Predicate, Ref, Result, Schema, Stream, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Data, Effect, Equal, Function, HashSet, Match, Option, Predicate, Ref, Result, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import type { Tool } from 'effect/ai';
 import { InterfaceIndex } from '#/interface-index';
 import { Target } from '#/target';
@@ -20,10 +20,12 @@ import { View } from '#/view';
 type Current = Effect.Success<typeof Target.current>;
 type Sample = (typeof Action.Input.Type)['pointer'];
 type Delivered = (typeof Action.Outcome.Type)['outcomes'][number];
+type Contact = Data.TaggedEnum<{ Key: Pick<typeof Action.Step.cases.key.Type, 'key' | 'text'>; Button: { readonly button: NonNullable<(typeof Action.Step.cases.pointer.Type)['button']> }; Wheel: object }>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Step = Tools.act.parametersSchema.fields.steps.value;
+const Contact = Data.taggedEnum<Contact>();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -35,8 +37,8 @@ const targetRef = Action.Step.match({
 });
 const edgeContact = Action.Step.matchOrElse(
     {
-        key: ({ edge, key, text }) => Option.map(Option.fromUndefinedOr(edge), (side) => [side, `key:${key ?? text ?? ''}`] as const),
-        pointer: ({ edge, by, button }) => Option.map(Option.fromUndefinedOr(edge), (side) => [side, by === undefined ? `button:${button ?? 'left'}` : 'wheel'] as const),
+        key: (pressed) => Option.map(Option.fromUndefinedOr(pressed.edge), (side) => [side, Contact.Key(Struct.pick(pressed, ['key', 'text']))] as const),
+        pointer: ({ edge, by, button = 'left' }) => Option.map(Option.fromUndefinedOr(edge), (side) => [side, by === undefined ? Contact.Button({ button }) : Contact.Wheel()] as const),
     },
     Option.none,
 );
@@ -136,15 +138,15 @@ const Act = {
                 Effect.fnUntraced(function* ({ state, rest }: { readonly state: Instance['state']; readonly rest: readonly Parameters<typeof resolve>[2][] }) {
                     const resolved = yield* Stream.fromIterable(rest).pipe(
                         Stream.mapAccumEffect(
-                            () => HashSet.empty<string>(),
+                            () => HashSet.empty<Contact>(),
                             Effect.fnUntraced(function* (held, each) {
                                 const outcome = yield* Effect.result(resolve(target, state, each));
                                 const nextHeld = Result.isFailure(outcome)
-                                    ? HashSet.empty<string>()
+                                    ? HashSet.empty<Contact>()
                                     : Array.reduce(outcome.success, held, (current, { step }) =>
                                           Option.match(edgeContact(step), {
                                               onNone: () => current,
-                                              onSome: ([edge, key]) => (edge === 'down' ? HashSet.add(current, key) : HashSet.remove(current, key)),
+                                              onSome: ([edge, contact]) => (edge === 'down' ? HashSet.add(current, contact) : HashSet.remove(current, contact)),
                                           }),
                                       );
                                 return [nextHeld, [{ outcome, held: nextHeld }]] as const;
