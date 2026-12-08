@@ -1,6 +1,7 @@
 import { isAbsolute, join, posix } from 'node:path';
 import { escapeGlob, normalizePath, readJsonFile } from '@nx/devkit';
 import { buildPackageJsonPatterns, findProjectForPath, type PackageJson } from '@nx/devkit/internal';
+import { paths } from '@rasm/nx/paths';
 import { createPlugin } from '@rasm/nx/plugin';
 import { evaluate } from '@rasm/nx/worker';
 import { Array, Cause, Effect, FileSystem, Option, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
@@ -42,7 +43,7 @@ const plugin = createPlugin({
     glob: '**/{vite,vitest}.config.{js,mjs,ts,cjs,mts,cts}',
     technology: 'vitest',
     options: Options,
-    nodes: (file, { workspaceRoot, configFiles, pluginName, options, exec, executor, isProject, isContained, ancestors, input, relativize, resolveOutput, multiGlob }) => {
+    nodes: (file, { workspaceRoot, configFiles, pluginName, options, exec, executor, isProject, input, relativize, resolveOutput, glob, platformInput }) => {
         const folder = posix.dirname(file);
         const isVitestFile = posix.parse(file).name === 'vitest.config';
         const siblingVitest = posix.join(escapeGlob(folder), 'vitest.config.{js,mjs,ts,cjs,mts,cts}');
@@ -62,18 +63,18 @@ const plugin = createPlugin({
                           const fs = yield* FileSystem.FileSystem;
                           const scope = (home: string, pattern: string) => {
                               const [ups, down] = Array.span(posix.normalize(normalizePath(pattern)).split('/'), (part) => part === '..');
-                              return isAbsolute(pattern) ? Option.liftPredicate(relativize(pattern), isContained) : Option.map(Option.liftPredicate(posix.join(home, ...ups), isContained), (base) => posix.join(escapeGlob(base), ...down));
+                              return isAbsolute(pattern) ? Option.liftPredicate(relativize(pattern), paths.isContained) : Option.map(Option.liftPredicate(posix.join(home, ...ups), paths.isContained), (base) => posix.join(escapeGlob(base), ...down));
                           };
                           const projects = yield* Effect.forEach(suite.listed || isProject(folder) ? suite.projects : [], ({ base, benchBase, ...project }) => {
                               const home = relativize(base);
-                              const folders = suite.listed ? ancestors(posix.join(home, 'package.json')) : [folder];
+                              const folders = suite.listed ? paths.ancestors(posix.join(home, 'package.json')) : [folder];
                               return Effect.fromOption(Array.findFirst(folders, isProject), () => new Cause.UnknownError(base, `${file} declares a project under ${home}, which no project root holds`)).pipe(
                                   Effect.map((root) => ({ ...project, root, home, benchHome: relativize(benchBase), folders, setup: project.setup.map(relativize) })),
                               );
                           });
                           const grouped = Array.groupBy(projects, Struct.get('root'));
-                          const triggers = suite.triggers.map((glob) => (isAbsolute(glob) ? relativize(glob) : normalizePath(glob))).filter(isContained);
-                          const roots = new Map(Array.difference(Record.keys(grouped), ancestors(file)).map((root) => [root, root]));
+                          const triggers = suite.triggers.map((trigger) => (isAbsolute(trigger) ? relativize(trigger) : normalizePath(trigger))).filter(paths.isContained);
+                          const roots = new Map(Array.difference(Record.keys(grouped), paths.ancestors(file)).map((root) => [root, root]));
                           const prepared = Record.collect(grouped, (root, group) => {
                               const setup = Array.dedupe(group.flatMap(Struct.get('setup')));
                               return {
@@ -105,13 +106,10 @@ const plugin = createPlugin({
                                   ),
                                   Effect.fnUntraced(function* ([excludeKey, benches]) {
                                       const positives = Array.dedupe(benches.flatMap(Struct.get('positive')));
-                                      const matches = yield* Effect.tryPromise({
-                                          try: () => multiGlob(positives, Array.headNonEmpty(benches).exclude),
-                                          catch: (cause) => new Cause.UnknownError(cause, `${file} failed to scan benchmark files`),
-                                      });
+                                      const matches = yield* glob(positives, Array.headNonEmpty(benches).exclude);
                                       return Iterator.zip([positives, matches])
                                           .filter(([, found]) => Array.isReadonlyArrayNonEmpty(found))
-                                          .map(([glob]) => `${excludeKey}\0${glob}`)
+                                          .map(([pattern]) => `${excludeKey}\0${pattern}`)
                                           .toArray();
                                   }),
                                   { concurrency: 'unbounded' },
@@ -123,7 +121,7 @@ const plugin = createPlugin({
                               prepared,
                               Effect.fnUntraced(function* ({ root, group, setup, loadedConfigFiles, benches }) {
                                   const attachmentsDir = UndefinedOr.map(options.outputPath, (template) => posix.join(resolveOutput(template, root), 'attachments'));
-                                  const written = Array.dedupe([...Array.fromNullishOr(attachmentsDir), ...[...group.flatMap(Struct.get('written')), ...(Record.size(grouped) === 1 ? [...(attachmentsDir === undefined ? [suite.attachmentsDir] : []), ...suite.reports] : [])].map(relativize)]).filter(isContained);
+                                  const written = Array.dedupe([...Array.fromNullishOr(attachmentsDir), ...[...group.flatMap(Struct.get('written')), ...(Record.size(grouped) === 1 ? [...(attachmentsDir === undefined ? [suite.attachmentsDir] : []), ...suite.reports] : [])].map(relativize)]).filter(paths.isContained);
                                   const existingConfigFiles = loadedConfigFiles.filter((at) => existingFiles.has(at));
                                   const configInput = yield* evaluate.configInputs({
                                       workspaceRoot,
@@ -140,15 +138,15 @@ const plugin = createPlugin({
                                       ...[
                                           ...group
                                               .flatMap(({ home, benchHome }) => [home, benchHome])
-                                              .filter((home) => home !== root && isContained(home))
+                                              .filter((home) => home !== root && paths.isContained(home))
                                               .map((home) => posix.join(escapeGlob(home), '**/*')),
                                           ...triggers,
                                       ].map((at) => posix.join('{workspaceRoot}', at)),
                                       ...configInput.inputs,
-                                      { runtime: 'node -p process.platform+process.arch' },
+                                      platformInput,
                                       { env: 'NODE_ENV' },
                                   ]);
-                                  const benched = benches.filter(({ positive, exclude }) => positive.some((glob) => matched.has(`${exclude.join('\0')}\0${glob}`)));
+                                  const benched = benches.filter(({ positive, exclude }) => positive.some((pattern) => matched.has(`${exclude.join('\0')}\0${pattern}`)));
                                   return {
                                       root,
                                       node: {
@@ -166,7 +164,7 @@ const plugin = createPlugin({
                                                       dependsOn: [...configInput.dependsOn],
                                                       cache: true,
                                                       inputs: sharedInputs,
-                                                      outputs: written.filter((at) => Array.isReadonlyArrayEmpty(Array.intersection(written, ancestors(at)))).map((at) => posix.join('{workspaceRoot}', escapeGlob(at))),
+                                                      outputs: written.filter((at) => Array.isReadonlyArrayEmpty(Array.intersection(written, paths.ancestors(at)))).map((at) => posix.join('{workspaceRoot}', escapeGlob(at))),
                                                       metadata: { help: { command: `${exec} vitest run --help`, example: { args: ['--reporter', 'verbose'] } } },
                                                   },
                                               },
@@ -201,7 +199,7 @@ const plugin = createPlugin({
                           );
                           const nodes = Record.fromIterableWith(evaluatedSuites, ({ root, node }) => [root, node]);
                           return {
-                              projects: Array.findFirst(ancestors(file), isProject).pipe(
+                              projects: Array.findFirst(paths.ancestors(file), isProject).pipe(
                                   Option.filter(() => evaluatedSuites.length > 0),
                                   Option.match({
                                       onNone: () => nodes,
