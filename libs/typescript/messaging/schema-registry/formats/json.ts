@@ -1,5 +1,5 @@
 import { JSON_TYPE, JsonDeserializer, type JsonSerdeConfig, JsonSerializer } from '@confluentinc/schemaregistry';
-import { Effect, identity, JsonSchema, Option, Record, Result, Schema, Struct } from 'effect';
+import { Effect, identity, JsonSchema, Record, Result, Schema, Struct } from 'effect';
 import { SchemaRegistryError } from '#/errors';
 import { ConfluentSerde } from '#/formats/serde';
 
@@ -8,8 +8,6 @@ import { ConfluentSerde } from '#/formats/serde';
 type JsonOptions = ConfluentSerde & JsonSerdeConfig & Schema.ToJsonSchemaOptions & { readonly dialect?: keyof typeof dialects; readonly title?: string };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
-
-const decodeTitle = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ title: Schema.NonEmptyString })));
 
 const dialects = {
     'draft-2020-12': { $schema: JsonSchema.META_SCHEMA_URI_DRAFT_2020_12, definitions: '$defs', convert: identity<JsonSchema.Document<'draft-2020-12'>> },
@@ -33,7 +31,6 @@ const codec = <S extends Schema.Top>(schema: S, options: JsonOptions = {}) =>
             ConfluentSerde.codec({
                 message: Schema.toCodecJson(schema),
                 schemaInfo,
-                recordName: decodeTitle(schemaInfo.schema).pipe(Option.map(Struct.get('title')), Option.getOrUndefined),
                 Serializer: JsonSerializer,
                 Deserializer: JsonDeserializer,
                 options: { keywords: ['confluent:rules'], ...options },

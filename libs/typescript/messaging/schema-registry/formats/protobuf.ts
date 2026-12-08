@@ -100,7 +100,6 @@ const codec = <Desc extends DescMessage>(descMessage: Desc, options: ProtobufOpt
         Effect.flatMap((validated) =>
             ConfluentSerde.codec({
                 message: validated,
-                recordName: descMessage.typeName,
                 Serializer: ProtobufSerializer,
                 Deserializer: ProtobufDeserializer,
                 options: { ...options, registry: registryOf(descMessage, options) },

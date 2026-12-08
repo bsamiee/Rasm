@@ -1,5 +1,5 @@
 import { type Client, type Deserializer, type DeserializerConfig, type RuleRegistry, type SchemaInfo, SerdeType, type Serializer, type SerializerConfig, SubjectNameStrategyType } from '@confluentinc/schemaregistry';
-import { Cache, Effect, Formatter, Match, Option, Result, Schema, type SchemaAST, SchemaGetter, SchemaIssue, Struct } from 'effect';
+import { Cache, Effect, Formatter, Option, Result, Schema, type SchemaAST, SchemaGetter, SchemaIssue, Struct } from 'effect';
 import { SchemaRegistry } from '#/client';
 import { SchemaRegistryError } from '#/errors';
 import { RuleExecutors } from '#/rules';
@@ -29,14 +29,12 @@ const toSchemaInfo =
 const codec = Effect.fnUntraced(function* <A, RD, RE, O extends ConfluentSerde>({
     message,
     schemaInfo,
-    recordName,
     Serializer,
     Deserializer,
     options,
 }: {
     readonly message: Schema.Codec<A, unknown, RD, RE>;
     readonly schemaInfo?: SchemaInfo & { readonly schemaType: string };
-    readonly recordName: string | undefined;
     readonly Serializer: Construct<O, Serializer>;
     readonly Deserializer: Construct<O, Deserializer>;
     readonly options: O;
@@ -45,17 +43,12 @@ const codec = Effect.fnUntraced(function* <A, RD, RE, O extends ConfluentSerde>(
     const { registry, ruleConfig } = Option.getOrElse(yield* Effect.serviceOption(RuleExecutors), () => ({ registry: undefined, ruleConfig: {} }));
     const configuration = SchemaRegistryError.of({ _tag: 'Configuration' }, Serializer.name);
     const serdeType = options.serdeType ?? SerdeType.VALUE;
-    const config = {
-        ...options,
-        ruleConfig: { ...ruleConfig, ...options.ruleConfig },
-        ...Match.value<{ readonly subjectNameStrategyType: SerializerConfig['subjectNameStrategyType']; readonly recordName: string | undefined }>({ subjectNameStrategyType: options.subjectNameStrategyType, recordName }).pipe(
-            Match.when({ subjectNameStrategyType: SubjectNameStrategyType.RECORD, recordName: Match.string }, (named) => ({ subjectNameStrategyType: SubjectNameStrategyType.NONE, subjectNameStrategy: () => named.recordName })),
-            Match.when({ subjectNameStrategyType: SubjectNameStrategyType.TOPIC_RECORD, recordName: Match.string }, (named) => ({ subjectNameStrategyType: SubjectNameStrategyType.NONE, subjectNameStrategy: (topic: string) => `${topic}-${named.recordName}` })),
-            Match.orElse(() => ({})),
-        ),
-    };
+    const config = { ...options, ruleConfig: { ...ruleConfig, ...options.ruleConfig } };
     const { serializer, deserializer } = yield* Effect.try({ try: () => ({ serializer: new Serializer(client, serdeType, { ...config }, registry), deserializer: new Deserializer(client, serdeType, { ...config }, registry) }), catch: configuration });
-    const serializers = yield* Cache.makeWith((useSchemaId: number) => Effect.try({ try: () => new Serializer(client, serdeType, { ...config, autoRegisterSchemas: false, useSchemaId }, registry), catch: configuration }), { capacity: options.cacheCapacity ?? Number.POSITIVE_INFINITY });
+    const serializers = yield* Cache.makeWith(
+        (useSchemaId: number) => Effect.try({ try: () => new Serializer(client, serdeType, { ...config, autoRegisterSchemas: false, useSchemaId, subjectNameStrategyType: SubjectNameStrategyType.NONE, subjectNameStrategy: (topic: string) => serializer.subjectName(topic, schemaInfo) }, registry), catch: configuration }),
+        { capacity: options.cacheCapacity ?? Number.POSITIVE_INFINITY },
+    );
     return {
         encode: Effect.fnUntraced(function* (topic: string, value: A, headers: Record<string, unknown> = {}) {
             const encoded = yield* Effect.mapError(Schema.encodeEffect(message)(value, options.parseOptions), SchemaRegistryError.fromForeign(topic));

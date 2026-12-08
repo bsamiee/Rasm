@@ -1,7 +1,6 @@
 import { AVRO_TYPE, AvroDeserializer, type AvroSerdeConfig, AvroSerializer } from '@confluentinc/schemaregistry';
 import avro, { type ForSchemaOptions } from 'avsc';
-import { Effect, Option, Schema, SchemaGetter, SchemaIssue, Struct } from 'effect';
-import { SchemaRegistryError } from '#/errors';
+import { Effect, Option, Schema, SchemaGetter, SchemaIssue } from 'effect';
 import { toBuffers } from '#/formats/buffers.node';
 import { ConfluentSerde } from '#/formats/serde';
 
@@ -38,15 +37,12 @@ const schema = <S extends Schema.Top = Schema.Unknown>(input: AvroSchemaInput, o
 };
 
 const codec = <S extends Schema.Top = Schema.Unknown>(input: AvroSchemaInput, options: ConfluentSerde & AvroSerdeConfig & { readonly domainSchema?: S } = {}) =>
-    Effect.all({
-        schemaInfo: Effect.fromResult(toSchemaInfo(input, options)),
-        type: Effect.try({ try: () => avro.Type.forSchema(input, Struct.pick(options, ['namespace'])), catch: SchemaRegistryError.of({ _tag: 'Configuration' }, AVRO_TYPE) }),
-    }).pipe(
-        Effect.flatMap(({ schemaInfo, type }) =>
+    toSchemaInfo(input, options).pipe(
+        Effect.fromResult,
+        Effect.flatMap((schemaInfo) =>
             ConfluentSerde.codec({
                 message: Schema.Unknown.pipe(Schema.decodeTo(Schema.Unknown, { decode: SchemaGetter.passthrough(), encode: SchemaGetter.transform(toBuffers) }), Schema.decodeTo(options.domainSchema ?? Schema.Unknown)),
                 schemaInfo,
-                recordName: type instanceof avro.types.RecordType ? type.name : undefined,
                 Serializer: AvroSerializer,
                 Deserializer: AvroDeserializer,
                 options,
