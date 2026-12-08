@@ -1,15 +1,13 @@
 import { OriginPolicy } from '@rasm/http/policy/origin';
 import { HostError } from '@rasm/object-model/errors';
 import { Specifier } from '@rasm/object-model/specifier';
+import { CauseError } from '@rasm/rpc/cause-error';
 import { Unmatched } from '@rasm/search/errors';
-import { Array, Cause, Context, Effect, Layer, Option, Predicate, Schema, SchemaTransformation, type Scope, String } from 'effect';
+import { Array, Cause, Context, Effect, Layer, Option, Predicate, Schema, type Scope, String } from 'effect';
 import { Rpc, RpcGroup, RpcMiddleware } from 'effect/rpc';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const IllegalArgument = Schema.declare(Cause.isIllegalArgumentError, {
-    toCodecJson: () => Schema.link<Cause.IllegalArgumentError>()(Schema.TaggedStruct('IllegalArgumentError', { message: Schema.String }), SchemaTransformation.transform({ decode: ({ message }) => new Cause.IllegalArgumentError(message), encode: ({ message }) => ({ _tag: 'IllegalArgumentError' as const, message }) })),
-});
 const Result = Schema.Struct({ result: Schema.OptionFromOptionalKey(Schema.Json) });
 
 class UxpPeer extends Schema.Class<UxpPeer, { readonly brand: unique symbol }>('UxpPeer')({
@@ -28,7 +26,7 @@ class UxpPeer extends Schema.Class<UxpPeer, { readonly brand: unique symbol }>('
         target: Schema.OptionFromOptionalKey(Schema.String),
         detail: Schema.OptionFromOptionalKey(Schema.Json),
     });
-    static readonly Failure = Schema.Union([Unmatched, HostError, IllegalArgument, Schema.ErrorInstance()]);
+    static readonly Failure = Schema.Union([Unmatched, HostError, CauseError(Cause.IllegalArgumentError), Schema.ErrorInstance()]);
 
     // --- [RPCS]
 

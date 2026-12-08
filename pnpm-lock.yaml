@@ -1675,6 +1675,9 @@ importers:
       '@rasm/process':
         specifier: workspace:*
         version: link:../../system/process
+      '@rasm/rpc':
+        specifier: workspace:*
+        version: link:../../network/rpc
       '@rasm/typography':
         specifier: workspace:*
         version: link:../../graphics/typography

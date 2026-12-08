@@ -133,6 +133,7 @@
         "@neslinesli93/qpdf-wasm": "catalog:",
         "@rasm/format": "workspace:*",
         "@rasm/process": "workspace:*",
+        "@rasm/rpc": "workspace:*",
         "@rasm/typography": "workspace:*",
         "@rasm/vector": "workspace:*",
         "@u1f992/gs-wasm": "catalog:",

@@ -14,6 +14,9 @@
             "path": "../../graphics/typography"
         },
         {
+            "path": "../../network/rpc"
+        },
+        {
             "path": "../../system/process"
         },
         {

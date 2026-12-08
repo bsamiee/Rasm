@@ -1,5 +1,6 @@
+import { CauseError } from '@rasm/rpc/cause-error';
 import { Quad } from '@rasm/vector/primitives/quad';
-import { Array, Cause, Context, Data, Duration, Effect, Equal, Hash, Layer, Match, Number, Option, Pool, Predicate, RcMap, RcRef, Schema, SchemaTransformation, type Scope, Stream, Struct } from 'effect';
+import { Array, Cause, Context, Data, Duration, Effect, Equal, Hash, Layer, Match, Number, Option, Pool, Predicate, RcMap, RcRef, Schema, type Scope, Stream, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { Rpc, RpcClient, type RpcClientError, RpcGroup, RpcServer, RpcWorker } from 'effect/rpc';
 import { Transferable, type WorkerError } from 'effect/workers';
@@ -31,11 +32,7 @@ type Handle = {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const NoSuchElement = Schema.declare(Cause.isNoSuchElementError, {
-    toCodecJson: () => Schema.link<Cause.NoSuchElementError>()(Schema.TaggedStruct('NoSuchElementError', { message: Schema.String }), SchemaTransformation.transform({ decode: ({ message }) => new Cause.NoSuchElementError(message), encode: ({ message }) => ({ _tag: 'NoSuchElementError' as const, message }) })),
-});
-
-const Failure = Schema.Union([PdfError, NoSuchElement]);
+const Failure = Schema.Union([PdfError, CauseError(Cause.NoSuchElementError)]);
 
 const Index = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
