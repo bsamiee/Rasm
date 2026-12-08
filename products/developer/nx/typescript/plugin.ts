@@ -10,7 +10,7 @@ import { paths } from '@rasm/nx/paths';
 import { createPlugin } from '@rasm/nx/plugin';
 import { evaluate } from '@rasm/nx/worker';
 import type { API, ParsedCommandLine } from '@typescript/native/sync';
-import { Array, Cause, Effect, FileSystem, HashSet, Match, Option, Order, Predicate, Record, Result, Schema, Stream, String, Struct } from 'effect';
+import { Array, Cause, Effect, FileSystem, Match, Option, Order, Predicate, Record, Result, Schema, String, Struct } from 'effect';
 import { getRootTsConfigFileName } from 'nx/src/plugins/js/utils/typescript';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -284,59 +284,45 @@ const plugin = createPlugin({
         );
         const unowned = Option.getOrElse(scanned, Array.empty).flat();
         const heads = Option.getOrElse(discovered, Array.empty).flat();
-        const oxlintConfigs = yield* Stream.paginate(
-            { pending: heads.map((config): { readonly owner: string; readonly config: string; readonly inline?: unknown } => ({ owner: config, config })), seen: HashSet.fromIterable(heads.map((config) => [config, config])) },
-            Effect.fnUntraced(function* ({ pending, seen }) {
-                const level = yield* Effect.forEach(
-                    pending,
-                    Effect.fnUntraced(function* ({ owner, config, inline }) {
-                        const at = join(workspaceRoot, config);
-                        const unparsed = (cause: unknown) => new Cause.UnknownError(cause, `${config} does not parse as an oxlint configuration`);
-                        const opened = /\.jsonc?$/u.test(config)
-                            ? Effect.try({ try: (): unknown => readJsonFile(at), catch: unparsed })
-                            : Effect.map(Effect.tryPromise({ try: (): Promise<{ readonly default: unknown }> => import(new URL(`?cache=${hashFile(at)}`, pathToFileURL(at)).href), catch: unparsed }), Struct.get('default'));
-                        const { extends: bases = [], jsPlugins, overrides = [], options } = yield* Schema.decodeUnknownEffect(Oxlintrc)(inline === undefined ? yield* opened : inline);
-                        const folder = posix.dirname(config);
-                        const [local, named] = Array.partition(
-                            [jsPlugins, ...overrides.map(Struct.get('jsPlugins'))].flatMap((plugins) => plugins ?? []),
-                            (jsPlugin) => {
-                                const specifier = Predicate.isString(jsPlugin) ? jsPlugin : jsPlugin.specifier;
-                                return isRelativePath(specifier) ? Result.succeed(posix.join(folder, specifier)) : Result.fail(specifier);
-                            },
-                        );
-                        const { packages, installed } = evaluate.findPackages({ workspaceRoot, file: config, specifiers: named, loaded: [] });
-                        return {
-                            owner,
-                            files: inline === undefined ? [config, ...local] : local,
-                            named: packages,
-                            installed,
-                            denyWarnings: options?.denyWarnings,
-                            maxWarnings: options?.maxWarnings,
-                            bases: bases.toReversed().map((extended) => (Predicate.isString(extended) ? { owner, config: posix.join(folder, extended) } : { owner, config, inline: extended })),
-                        };
-                    }),
+        const chain = (
+            config: string,
+            inline: unknown,
+            seen: ReadonlySet<string>,
+        ): Effect.Effect<readonly { readonly files: readonly string[]; readonly named: readonly string[]; readonly installed: readonly string[]; readonly denyWarnings?: boolean | undefined; readonly maxWarnings?: number | undefined }[], Cause.UnknownError | Schema.SchemaError> =>
+            Effect.gen(function* () {
+                const at = join(workspaceRoot, config);
+                const unparsed = (cause: unknown) => new Cause.UnknownError(cause, `${config} does not parse as an oxlint configuration`);
+                const opened = /\.jsonc?$/u.test(config)
+                    ? Effect.try({ try: (): unknown => readJsonFile(at), catch: unparsed })
+                    : Effect.map(Effect.tryPromise({ try: (): Promise<{ readonly default: unknown }> => import(new URL(`?cache=${hashFile(at)}`, pathToFileURL(at)).href), catch: unparsed }), Struct.get('default'));
+                const { extends: bases = [], jsPlugins, overrides = [], options } = yield* Schema.decodeUnknownEffect(Oxlintrc)(inline === undefined ? yield* opened : inline);
+                const folder = posix.dirname(config);
+                const [local, named] = Array.partition(
+                    [jsPlugins, ...overrides.map(Struct.get('jsPlugins'))].flatMap((plugins) => plugins ?? []),
+                    (jsPlugin) => {
+                        const specifier = Predicate.isString(jsPlugin) ? jsPlugin : jsPlugin.specifier;
+                        return isRelativePath(specifier) ? Result.succeed(posix.join(folder, specifier)) : Result.fail(specifier);
+                    },
                 );
-                const next = Array.dedupe(level.flatMap(Struct.get('bases'))).filter(({ owner, config, inline }) => inline !== undefined || !HashSet.has(seen, [owner, config]));
-                return [
-                    level,
-                    Option.liftPredicate(
-                        {
-                            pending: next,
-                            seen: HashSet.union(seen, HashSet.fromIterable(next.map(({ owner, config }) => [owner, config]))),
-                        },
-                        () => next.length > 0,
-                    ),
-                ] as const;
-            }),
-        ).pipe(Stream.runCollect);
-        const governing = Record.collect(Array.groupBy(oxlintConfigs, Struct.get('owner')), (config, chain) => ({
-            config,
-            files: Array.dedupe(chain.flatMap(Struct.get('files'))),
-            named: Array.dedupe(chain.flatMap(Struct.get('named'))),
-            installed: Array.dedupe(chain.flatMap(Struct.get('installed'))),
-            denyWarnings: chain.find((entry) => entry.denyWarnings !== undefined)?.denyWarnings,
-            maxWarnings: chain.find((entry) => entry.maxWarnings !== undefined)?.maxWarnings,
-        }));
+                const { packages, installed } = evaluate.findPackages({ workspaceRoot, file: config, specifiers: named, loaded: [] });
+                const below = yield* Effect.forEach(
+                    bases.toReversed().filter((extended) => !Predicate.isString(extended) || !seen.has(posix.join(folder, extended))),
+                    (extended) => (Predicate.isString(extended) ? chain(posix.join(folder, extended), undefined, seen.union(new Set([posix.join(folder, extended)]))) : chain(config, extended, seen)),
+                );
+                return [{ files: inline === undefined ? [config, ...local] : local, named: packages, installed, denyWarnings: options?.denyWarnings, maxWarnings: options?.maxWarnings }, ...below.flat()];
+            });
+        const governing = yield* Effect.forEach(heads, (config) =>
+            chain(config, undefined, new Set([config])).pipe(
+                Effect.map((links) => ({
+                    config,
+                    files: Array.dedupe(links.flatMap(Struct.get('files'))),
+                    named: Array.dedupe(links.flatMap(Struct.get('named'))),
+                    installed: Array.dedupe(links.flatMap(Struct.get('installed'))),
+                    denyWarnings: links.find((entry) => entry.denyWarnings !== undefined)?.denyWarnings,
+                    maxWarnings: links.find((entry) => entry.maxWarnings !== undefined)?.maxWarnings,
+                })),
+            ),
+        );
         const catalogInputs = (getCatalogManager(workspaceRoot)?.getCatalogDefinitionFilePaths() ?? []).map((file) => (file === MANIFEST ? { json: paths.fileset(file), fields: ['catalog', 'catalogs', 'workspaces'] } : paths.fileset(file)));
         const compilerDeps = [context.options.compiler, ...context.options.patches];
         const manifestRoots = new Set(manifestFiles.map(posix.dirname));
