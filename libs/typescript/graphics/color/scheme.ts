@@ -3,6 +3,7 @@ import { toPrecision } from 'colorjs.io/src/util.js';
 import { Array, Data, Effect, Function, Number, Option, Order, Record, Schema, String, Struct, pipe } from 'effect';
 import { root } from 'postcss';
 import { Color } from '#/color';
+import { Interpolation } from '#/interpolation';
 import { Palette } from '#/palette';
 import { Scale } from '#/scale';
 
@@ -116,7 +117,7 @@ class Roles extends Schema.Opaque<Roles>()(
         const strong = fill(foreground);
         const primary = fill(accent);
         const destructive = fill(danger);
-        const span = Color.interpolate([
+        const span = Interpolation.curve([
             Array.max(
                 Array.map(GROUNDS, (ground) => layers[ground]),
                 Order.mapInput(Number.Order, (ground: Color) => canvas.deltaE(ground, 'OK')),

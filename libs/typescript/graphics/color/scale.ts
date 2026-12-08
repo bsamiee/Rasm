@@ -2,6 +2,7 @@ import { spaces } from 'colorjs.io/fn';
 import { constrain } from 'colorjs.io/src/angles.js';
 import { Array, Function, Number, Option, Order, Record, Schema, pipe } from 'effect';
 import { Color } from '#/color';
+import { Interpolation } from '#/interpolation';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -59,8 +60,12 @@ class Scale extends Schema.Class<Scale, { readonly brand: unique symbol }>('Scal
 
     // --- [OPERATIONS]
 
-    static readonly gradient = (stops: Array.NonEmptyReadonlyArray<Color>, count: number, { gamut = Color.gamuts.sRGB, ...options }: NonNullable<Parameters<typeof Color.interpolate>[1]> & { readonly gamut?: (typeof Color.gamuts)[keyof typeof Color.gamuts] } = {}): Array.NonEmptyReadonlyArray<Color> => {
-        const at = Color.interpolate(stops, options);
+    static readonly gradient = (
+        stops: Array.NonEmptyReadonlyArray<Color>,
+        count: number,
+        { interpolation, progression, gamut = Color.gamuts.sRGB }: { readonly interpolation?: Interpolation; readonly progression?: (t: number) => number; readonly gamut?: (typeof Color.gamuts)[keyof typeof Color.gamuts] } = {},
+    ): Array.NonEmptyReadonlyArray<Color> => {
+        const at = Interpolation.curve(stops, interpolation, progression);
         const positions = Array.makeBy(count, Function.identity);
         return Array.map(positions, (index) => at(Number.divide(index, positions.length - 1).pipe(Option.getOrElse(() => 0.5))).toGamut({ space: gamut.space }));
     };
