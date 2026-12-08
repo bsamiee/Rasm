@@ -10,11 +10,11 @@ import { Span } from '#/text/span';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Placement = { level: Schema.Int, source: Schema.Int, span: Span };
-const Run = Schema.TaggedUnion({
-    Shaped: { shaped: ShapedText, face: Face, font: Face.fields.font, ratios: Schema.Struct(Struct.Record(Struct.keys(ParagraphStyle.fields.spacing.schema.fields), Schema.Finite)), ...Placement },
-    Inline: { ...Struct.Record(['width', 'ascent', 'descent'], Schema.Finite), ...Placement },
-});
+const Placement = { ...Struct.Record(['level', 'source'], Schema.Natural), span: Span };
+const Run = Schema.Union([
+    Schema.TaggedStruct('Shaped', { shaped: ShapedText, face: Face, font: Face.fields.font, ratios: Schema.Struct(Struct.Record(Struct.keys(ParagraphStyle.fields.spacing.schema.fields), Schema.Finite)), ...Placement }),
+    Schema.TaggedStruct('Inline', { width: Box.Extent, ...Struct.Record(['ascent', 'descent'], Schema.Finite), ...Placement }).check(Schema.makeFilter(({ ascent, descent }) => ascent + descent >= 0, { expected: 'ascent + descent >= 0' })),
+]).pipe(Schema.toTaggedUnion('_tag'));
 class Line extends Schema.Class<Line, { readonly brand: unique symbol }>('Line')({
     runs: Schema.NonEmptyArray(Run),
     direction: Direction,
@@ -25,34 +25,31 @@ class Line extends Schema.Class<Line, { readonly brand: unique symbol }>('Line')
     hang: Schema.Struct(Struct.Record(['start', 'end'], Schema.Finite)),
 }) {
     static readonly Run = Run;
+    static readonly #advance = Run.match({ Shaped: ({ shaped }) => Math.max(0, Math.sumPrecise(shaped.glyphs.map(Struct.get('xAdvance')))), Inline: Struct.get('width') });
 
     advance() {
-        return Math.sumPrecise(this.runs.map(advance));
+        return Math.sumPrecise(this.runs.map(Line.#advance));
     }
     extents() {
         return Box.unionAll(
-            Array.getSomes(
-                this.placed().map(({ run, left }) =>
-                    Run.match(run, {
-                        Shaped: ({ shaped }) => Option.map(shaped.extents(), (box) => Box.make({ ...box, x: box.x + left })),
-                        Inline: ({ width, ascent, descent }) => Option.some(Box.make({ x: left, y: -descent, width, height: ascent + descent })),
-                    }),
-                ),
+            this.placed().flatMap(({ run, left, right }) =>
+                Run.match(run, {
+                    Shaped: ({ shaped }) => Option.toArray(shaped.extents()).map((box) => Box.make({ ...box, x: box.x + left })),
+                    Inline: ({ ascent, descent }) => [Box.fromBounds({ minX: left, maxX: right, minY: -descent, maxY: ascent })],
+                }).filter((box) => !box.isEmpty),
             ),
         );
     }
     placed() {
-        return Array.mapAccum(this.visual(), this.offset, (left, run) => [left + advance(run), { run, left }] as const)[1];
-    }
-    visual() {
         const order = BidiInfo.reorder(this.runs);
-        return Array.map(this.runs, (_, at) => Array.getUnsafe(order, at));
+        const visual = Array.map(this.runs, (_, at) => Array.getUnsafe(order, at));
+        return Array.mapAccum(visual, this.offset, (left, run) => {
+            const right = left + Line.#advance(run);
+            const glyphs = Run.match(run, { Shaped: ({ shaped }) => Array.mapAccum(shaped.glyphs, left, (pen, glyph) => [pen + glyph.xAdvance, { ...glyph, pen }] as const)[1], Inline: () => [] });
+            return [right, { run, left, right, glyphs }] as const;
+        })[1];
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const advance = Run.match({ Shaped: ({ shaped }) => shaped.advance(), Inline: Struct.get('width') });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

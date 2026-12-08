@@ -20,27 +20,24 @@ const TextPath = {
             return Option.flatMap(measure.at(on), ({ point, tangent }) => Option.map(tangent, (unit) => ({ origin: Point.add(point, Point.scale(unit, distance - on)), unit, normal: Point.of(unit.y, -unit.x) })));
         };
         const place = ({ origin, unit, normal }: Option.Option.Value<ReturnType<typeof frame>>, { x, y }: Point) => Point.add(origin, Point.add(Point.scale(unit, x), Point.scale(normal, y)));
-        const [, items] = Array.mapAccum(
-            pipe(
-                line.visual(),
-                Array.flatMap(
-                    Line.Run.match({
-                        Shaped: (run) => {
-                            const graphemes = Span.graphemes(run.shaped.text, run.shaped.span);
-                            return run.shaped.glyphs.map(({ glyph, cluster, xAdvance, xOffset, yOffset, scale }) => ({
-                                placement: { ...run, glyph },
-                                advance: xAdvance,
-                                offset: Point.of(xOffset, yOffset),
-                                scale: Point.of(run.shaped.size * scale, run.shaped.size),
-                                character: graphemes.find((grapheme) => grapheme.contains(cluster)) ?? run.shaped.span,
-                            }));
-                        },
-                        Inline: (run) => [{ placement: run, advance: run.width, offset: Point.zero, scale: Point.of(1, 1), character: run.span }],
-                    }),
-                ),
+        const items = pipe(
+            line.placed(),
+            Array.flatMap((placed) =>
+                Line.Run.match(placed.run, {
+                    Shaped: (run) => {
+                        const graphemes = Span.graphemes(run.shaped.text, run.shaped.span);
+                        return placed.glyphs.map(({ glyph, cluster, pen, xAdvance, xOffset, yOffset, scale }) => ({
+                            placement: { ...run, glyph },
+                            pen: start + pen,
+                            advance: xAdvance,
+                            offset: Point.of(xOffset, yOffset),
+                            scale: Point.of(run.shaped.size * scale, run.shaped.size),
+                            character: graphemes.find((grapheme) => grapheme.contains(cluster)) ?? run.shaped.span,
+                        }));
+                    },
+                    Inline: (run) => [{ placement: run, pen: start + placed.left, advance: run.width, offset: Point.zero, scale: Point.of(1, 1), character: run.span }],
+                }),
             ),
-            start + line.offset,
-            (pen, item) => [pen + item.advance, { ...item, pen }] as const,
         );
         return Array.match(items, { onEmpty: Array.empty, onNonEmpty: Array.groupWith((left, right) => left.character === right.character) }).flatMap((character) => {
             const mid = (Array.headNonEmpty(character).pen + Array.lastNonEmpty(character).pen + Array.lastNonEmpty(character).advance) / 2;

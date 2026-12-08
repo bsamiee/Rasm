@@ -16,14 +16,12 @@ class Caret extends Data.Class<{ readonly positions: Array.NonEmptyReadonlyArray
             positions: Array.dedupeWith(
                 Array.flatMap(
                     Array.sortWith(line.placed(), ({ run }) => line.runs.indexOf(run), Order.Number),
-                    ({ run, left }): Array.NonEmptyReadonlyArray<Position> => {
+                    ({ run, glyphs, ...edges }): Array.NonEmptyReadonlyArray<Position> => {
                         const direction = Direction.ofLevel(run.level);
                         const inner = Span.graphemes(source, run.span).slice(0, -1).map(Struct.get('end'));
-                        const { edges, xs } = Line.Run.match(run, {
+                        const xs = Line.Run.match(run, {
                             Shaped: ({ shaped, face, font, span }) => {
-                                const box = { left, right: left + shaped.advance() };
-                                const [, placed] = Array.mapAccum(shaped.glyphs, left, (pen, glyph) => [pen + glyph.xAdvance, { ...glyph, pen }] as const);
-                                const cells = Array.sortWith(Array.match(placed, { onEmpty: Array.empty, onNonEmpty: Array.groupWith((one, other) => one.cluster === other.cluster) }), (cell) => Array.headNonEmpty(cell).cluster, Order.Number);
+                                const cells = Array.sortWith(Array.match(glyphs, { onEmpty: Array.empty, onNonEmpty: Array.groupWith((one, other) => one.cluster === other.cluster) }), (cell) => Array.headNonEmpty(cell).cluster, Order.Number);
                                 const stops = Array.zipWith(cells, [...cells.slice(1).map((cell) => Array.headNonEmpty(cell).cluster), shaped.span.end], (cell, end) => {
                                     const bounds = { left: Array.headNonEmpty(cell).pen, right: Array.lastNonEmpty(cell).pen + Array.lastNonEmpty(cell).xAdvance };
                                     const [first, last] = [bounds[Direction.toPhysical(direction, 'start')], bounds[Direction.toPhysical(direction, 'end')]];
@@ -54,18 +52,15 @@ class Caret extends Data.Class<{ readonly positions: Array.NonEmptyReadonlyArray
                                     const found = shaped.text.indexOf(unit, scan);
                                     return [found + 1, found] as const;
                                 });
-                                return {
-                                    edges: box,
-                                    xs: inner.map((boundary) =>
-                                        Array.get(aligned, offset(boundary) - from).pipe(
-                                            Option.getOrElse(() => rest),
-                                            (at) => Array.findLast(stops, ({ start }) => start <= at),
-                                            Option.match({ onNone: () => box[Direction.toPhysical(direction, 'start')], onSome: Struct.get('x') }),
-                                        ),
+                                return inner.map((boundary) =>
+                                    Array.get(aligned, offset(boundary) - from).pipe(
+                                        Option.getOrElse(() => rest),
+                                        (at) => Array.findLast(stops, ({ start }) => start <= at),
+                                        Option.match({ onNone: () => edges[Direction.toPhysical(direction, 'start')], onSome: Struct.get('x') }),
                                     ),
-                                };
+                                );
                             },
-                            Inline: ({ width }) => ({ edges: { left, right: left + width }, xs: [] }),
+                            Inline: () => [],
                         });
                         return [{ offset: run.span.start, x: edges[Direction.toPhysical(direction, 'start')], level: run.level }, ...Array.zipWith(inner, xs, (at, x) => ({ offset: at, x, level: run.level })), { offset: run.span.end, x: edges[Direction.toPhysical(direction, 'end')], level: run.level }];
                     },
