@@ -1,5 +1,6 @@
 import { executor } from '@rasm/nx/executor';
 import { install } from '@rasm/nx/install';
+import { UxpManifest } from '@rasm/uxp/manifest';
 import { Array, Console, Effect, FileSystem, Option, Path, Schema, SemVer, Struct } from 'effect';
 import { applyEdits, modify } from 'jsonc-parser';
 import { adobeFolder } from '#/adobe';
@@ -43,7 +44,7 @@ const installUxp = executor(
                     fs.makeTempDirectoryScoped(),
                     Effect.forEach(
                         Array.dedupeWith(
-                            manifest.hosts.filter(({ app }) => app !== 'AI'),
+                            manifest.hosts.filter(({ app }) => UxpManifest.hosts[app].pluginsInfo),
                             (left, right) => left.app === right.app,
                         ),
                         Effect.fnUntraced(function* ({ app, minVersion }) {

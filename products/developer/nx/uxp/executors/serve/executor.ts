@@ -61,7 +61,7 @@ const serveUxp = executor(
             Effect.forEach(
                 yield* Manifest.locate(context),
                 Effect.fnUntraced(function* ({ manifest, folder }) {
-                    const hosts = new Set(manifest.hosts.map(Struct.get('app')));
+                    const hosts: ReadonlySet<string> = new Set(manifest.hosts.map(Struct.get('app')));
                     const socket = yield* Effect.provide(Socket.makeWebSocket(service), Socket.layerWebSocketConstructorGlobal);
                     const [writer, pending, counter, sessions, loaders, ready] = yield* Effect.all([
                         socket.writer,

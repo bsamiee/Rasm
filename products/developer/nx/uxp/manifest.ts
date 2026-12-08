@@ -7,17 +7,14 @@ import { UxpError } from '#/errors';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Host = Schema.Struct({ app: Schema.NonEmptyString, minVersion: UxpManifest.fields.version, maxVersion: Schema.optionalKey(UxpManifest.fields.version) });
+const Host = UxpManifest.fields.host.mapFields(Struct.pick(['app', 'minVersion', 'maxVersion']));
 
 class Manifest extends Schema.Class<Manifest, { readonly brand: unique symbol }>('Manifest')({
-    manifestVersion: Schema.Literals([4, 5, 6]),
-    id: Schema.NonEmptyString,
-    name: Schema.NonEmptyString,
-    version: UxpManifest.fields.version,
-    main: Schema.optionalKey(Schema.String),
+    ...Struct.pick(UxpManifest.fields, ['id', 'name', 'version', 'main']),
+    manifestVersion: Schema.Literals([4, ...UxpManifest.fields.manifestVersion.literals]),
     host: Schema.Union([Host, Schema.NonEmptyArray(Host)]),
 }) {
-    static readonly file = 'manifest.json';
+    static readonly file = UxpManifest.file;
     static readonly #json = Schema.decodeEffect(Schema.fromJsonString(Manifest));
     static readonly decode = (file: string) => flow(Manifest.#json, Effect.mapError(UxpError.of({ _tag: 'Undecodable' }, file)));
     static readonly locate = Effect.fnUntraced(function* ({ root, project, projectGraph, files }: Pick<ExecutorContext, 'root' | 'projectGraph'> & { readonly project: ProjectGraphProjectNode; readonly files: Effect.Effect<readonly string[], Cause.NoSuchElementError> }) {
