@@ -1,7 +1,7 @@
 import { hash } from 'node:crypto';
 import { isIPv4 } from 'node:net';
 import aws from '@pulumi/aws';
-import { AccountToken, DnsRecord, getAccountApiTokenPermissionGroupsListOutput, getZoneOutput, R2Bucket, R2BucketLifecycle } from '@pulumi/cloudflare';
+import { DnsRecord, getZoneOutput, R2Bucket, R2BucketLifecycle } from '@pulumi/cloudflare';
 import { remote } from '@pulumi/command';
 import { Container, type ContainerArgs, getRegistryImageOutput, Network, Provider, RemoteImage, Tag, type types, Volume } from '@pulumi/docker';
 import dockerBuild from '@pulumi/docker-build';
@@ -15,6 +15,7 @@ import { Session } from '@rasm/web-hosting/auth/session';
 import type { planContainer } from '@rasm/web-hosting/node/container';
 import { Array, Data, Duration, Effect, Function, Option, Predicate, Record, Schema, String, Struct, UndefinedOr } from 'effect';
 import manifest from '#/package.json' with { type: 'json' };
+import { r2Credentials } from '#/r2-credentials';
 import type { Repository } from '#/repository-stack';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -39,12 +40,9 @@ type Secrets<K extends keyof typeof Machine.secrets> = Readonly<Record<(typeof M
 const entrypoints = { web: 80, websecure: 443 } as const;
 const { images } = manifest.nx.metadata.docker;
 const { assets } = manifest.nx.metadata.pulumi;
-const r2Scopes = ['Workers R2 Storage Bucket Item Read', 'Workers R2 Storage Bucket Item Write'] as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const BucketScope = Schema.Struct({ id: Schema.NonEmptyString, name: Schema.Literals(r2Scopes) });
-const BucketScopes = Schema.Array(BucketScope).check(Schema.isBetweenLength(r2Scopes.length, r2Scopes.length));
 class Storage extends Schema.Opaque<Storage>()(Schema.Struct(Struct.Record(['server', 'within', 'origin', 'region', 'user', 'key'], Schema.NonEmptyString))) {}
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -378,14 +376,7 @@ ENTRYPOINT ["/nx-cache-aws"]
                                 },
                             ],
                         });
-                        const permissionGroups = getAccountApiTokenPermissionGroupsListOutput({ accountId, scope: 'com.cloudflare.edge.r2.bucket' }).results.apply((groups) =>
-                            Schema.decodePromise(BucketScopes)(Array.dedupeWith(groups.filter(Schema.is(BucketScope)), (left, right) => left.name === right.name)).then(Array.map(({ id }) => ({ id }))),
-                        );
-                        const r2Token = new AccountToken(`${name}-r2`, {
-                            accountId,
-                            name: `${name} R2`,
-                            policies: [{ effect: 'allow', permissionGroups, resources: jsonStringify(bucket.name.apply((bucketName) => ({ [`com.cloudflare.edge.r2.bucket.${accountId}_default_${bucketName}`]: '*' }))) }],
-                        });
+                        const credentials = r2Credentials(bucket, { name: `${name}-r2`, title: `${name} R2` });
                         const database = machine.contained(dbName, {
                             tests: ['CMD-SHELL', `pg_isready -U ${dbUser} -d ${dbUser}`],
                             image: machine.pulled(images.postgres),
@@ -457,8 +448,8 @@ ENTRYPOINT ["/nx-cache-aws"]
                                 ],
                                 uploads: [
                                     { file: '/run/db-url', content: interpolate`postgres://${dbUser}:${secrets.NIX_CACHE_DB_PASSWORD}@${dbName}:5432/${dbUser}?sslmode=disable&pool_max_conns=20&pool_min_conns=2&pool_max_conn_idle_time=5m\n`, permissions: '0600' },
-                                    { file: '/run/s3-access-key', content: interpolate`${r2Token.id}\n`, permissions: '0600' },
-                                    { file: '/run/s3-secret-key', content: secret(r2Token.value.apply((raw) => `${hash('sha256', raw)}\n`)), permissions: '0600' },
+                                    { file: '/run/s3-access-key', content: interpolate`${credentials.accessKeyId}\n`, permissions: '0600' },
+                                    { file: '/run/s3-secret-key', content: interpolate`${credentials.secretAccessKey}\n`, permissions: '0600' },
                                     { file: '/run/api-token', content: interpolate`${secrets.NIX_CACHE_API_TOKEN}\n`, permissions: '0600' },
                                     { file: '/run/signing-key', content: interpolate`${secrets.NIX_CACHE_SIGNING_KEY}\n`, permissions: '0600' },
                                     { file: '/run/oidc.json', content: jsonStringify(oidc), permissions: '0644' },

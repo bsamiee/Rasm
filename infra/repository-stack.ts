@@ -1,6 +1,5 @@
-import { hash } from 'node:crypto';
 import { workspaceRoot } from '@nx/devkit';
-import { AccountToken, getAccountApiTokenPermissionGroupsListOutput, getZeroTrustOrganizationOutput, getZoneOutput, R2Bucket, R2CustomDomain, ZeroTrustAccessIdentityProvider, ZeroTrustOrganization } from '@pulumi/cloudflare';
+import { getZeroTrustOrganizationOutput, getZoneOutput, R2Bucket, R2CustomDomain, ZeroTrustAccessIdentityProvider, ZeroTrustOrganization } from '@pulumi/cloudflare';
 import { iam, projects, serviceaccount } from '@pulumi/gcp';
 import github from '@pulumi/github';
 import { VpsPostInstallScript } from '@pulumi/hostinger';
@@ -11,6 +10,7 @@ import { run } from '@rasm/process/run';
 import { Array, Data, Effect, FileSystem, Option, Path, Predicate, Record, Schema, String, Struct } from 'effect';
 import { Toml } from 'effect/encoding';
 import { Machine } from '#/platform-stack';
+import { r2Credentials } from '#/r2-credentials';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -24,7 +24,6 @@ const settings = {
     squashMergeCommitMessage: 'PR_BODY',
     securityAndAnalysis: { secretScanning: { status: 'disabled' }, secretScanningPushProtection: { status: 'disabled' } },
 } as const;
-const r2Permissions = ['Workers R2 Storage Bucket Item Read', 'Workers R2 Storage Bucket Item Write'] as const;
 const identities = {
     release: { accountId: 'chrome-web-store', displayName: 'Chrome Web Store publishing', roles: [], variables: { CHROME_WEB_STORE_PUBLISHER: 'ead12e33-919c-497e-b162-59d21db1294a' } },
     deploy: { accountId: 'deploy', displayName: 'Stack deploys', roles: ['roles/browser', 'roles/serviceusage.serviceUsageAdmin', 'roles/iam.workloadIdentityPoolAdmin', 'roles/iam.serviceAccountAdmin'], variables: {} },
@@ -37,20 +36,25 @@ const Uproject = Schema.fromJsonString(Schema.Struct({ EngineAssociation: Schema
 const Release = Schema.String.check(Schema.isPattern(/^[0-9.]+$/u));
 const Feed = Schema.TemplateLiteralParser(['SPARKLE_FEED_URL = ', Schema.URLFromString]);
 const Runner = Schema.Struct({ bootstrap: Schema.Struct({ users: Schema.Record(Schema.String, Schema.Unknown) }) });
-const PermissionGroup = Schema.Struct({ id: Schema.NonEmptyString, name: Schema.Literals(r2Permissions) });
-const FeedPermissions = Schema.Array(PermissionGroup).check(Schema.isBetweenLength(r2Permissions.length, r2Permissions.length));
 const Policy = Schema.fromJsonString(Schema.Struct({ bindings: Schema.Struct({ role: Schema.String, members: Schema.Array(Schema.String) }).pipe(Schema.Array, Schema.optionalKey) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const managed = <E extends string>(name: string, { description, project, secrets = description, environments, branches = {} }: { readonly description: string; readonly project: string; readonly secrets?: string; readonly environments: readonly E[]; readonly branches?: Readonly<Record<string, E>> }) => {
+const managed = <E extends string, D extends string>(
+    name: string,
+    { description, project, secrets = description, configs, branches = {}, deployments }: { readonly description: string; readonly project: string; readonly secrets?: string; readonly configs: readonly E[]; readonly branches?: Readonly<Record<string, E>>; readonly deployments: readonly D[] },
+) => {
     const { name: repository, fullName, repoId } = new github.Repository(name, { name, description, ...settings }, { protect: true });
     const alerts = new github.RepositoryVulnerabilityAlerts(`${name}-vulnerability-alerts`, { repository, enabled: false }).enabled;
     const workflowPermissions = new github.WorkflowRepositoryPermissions(`${name}-workflow-permissions`, { repository, defaultWorkflowPermissions: 'read', canApprovePullRequestReviews: true }).defaultWorkflowPermissions;
     const doppler = new Project(project, { name: project, description: secrets }, { protect: true }).name;
-    const held = Record.map(Struct.Record(environments, undefined), (_, slug) => new Environment(`${project}-${slug}`, { project: doppler, slug, name: slug }, { protect: true }).slug);
+    const held = Record.map(Struct.Record(configs, undefined), (_, slug) => new Environment(`${project}-${slug}`, { project: doppler, slug, name: slug }, { protect: true }).slug);
     const branched = Record.map(branches, (environment, branch) => new BranchConfig(`${project}-${branch}`, { project: doppler, environment: held[environment], name: branch }, { protect: true }).name);
-    return { repository, fullName, repoId, alerts, workflowPermissions, doppler, held, branched };
+    const environments = Record.map(Struct.Record(deployments, undefined), (_, environment) => {
+        const created = new github.RepositoryEnvironment(`${name}-${environment}`, { repository, environment, deploymentBranchPolicy: { protectedBranches: false, customBranchPolicies: true } });
+        return { environment: created.environment, branch: new github.RepositoryEnvironmentDeploymentPolicy(`${name}-${environment}-main`, { repository, environment: created.environment, branchPattern: 'main' }).branchPattern };
+    });
+    return { repository, fullName, repoId, alerts, workflowPermissions, doppler, held, branched, environments };
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -87,23 +91,11 @@ class Repository extends Data.Class<{
         const { name, project, description, feed } = this;
         return Path.Path.useSync((path) => {
             const [cloud, organization] = [[project, 'release' satisfies (typeof Repository.configs)[number]].join('-'), getZeroTrustOrganizationOutput({ accountId })];
-            const { repository, fullName, repoId, alerts, workflowPermissions, doppler, held } = managed(name, { description, project, environments: Repository.configs });
-            const environments = Record.map(identities, (_, environment) => {
-                const created = new github.RepositoryEnvironment(`${name}-${environment}`, { repository, environment, deploymentBranchPolicy: { protectedBranches: false, customBranchPolicies: true } });
-                const branch = new github.RepositoryEnvironmentDeploymentPolicy(`${name}-${environment}-main`, { repository, environment: created.environment, branchPattern: 'main' }).branchPattern;
-                return { environment: created.environment, branch };
-            });
+            const { repository, fullName, repoId, alerts, workflowPermissions, doppler, held, environments } = managed(name, { description, project, configs: Repository.configs, deployments: Struct.keys(identities) });
             const synced = { integration: '51df65fc-7097-4d4d-a4ca-308ce2a5918a', project: doppler, syncTarget: 'repo', repoName: repository, deleteBehavior: 'delete_from_target' };
             const bucket = new R2Bucket(`${name}-updates`, { accountId, name: `${name.toLowerCase()}-updates` }, { protect: true });
-            const feedPermissions = getAccountApiTokenPermissionGroupsListOutput({ accountId, scope: 'com.cloudflare.edge.r2.bucket' }).results.apply((groups) =>
-                Schema.decodePromise(FeedPermissions)(Array.dedupeWith(groups.filter(Schema.is(PermissionGroup)), (left, right) => left.name === right.name)).then(Array.map(({ id }) => ({ id }))),
-            );
-            const feedToken = new AccountToken(`${name}-updates-r2`, {
-                accountId,
-                name: `${name} updates R2`,
-                policies: [{ effect: 'allow', permissionGroups: feedPermissions, resources: jsonStringify(bucket.name.apply((bucketName) => ({ [`com.cloudflare.edge.r2.bucket.${accountId}_default_${bucketName}`]: '*' }))) }],
-            });
-            const feedSecrets = Record.map({ RCLONE_S3_ACCESS_KEY_ID: feedToken.id, RCLONE_S3_SECRET_ACCESS_KEY: secret(feedToken.value.apply((raw) => hash('sha256', raw))) }, (value, secretName) => new Secret(`${name}-updates-${secretName}`, { project: doppler, config: held.release, name: secretName, value }).name);
+            const { accessKeyId, secretAccessKey } = r2Credentials(bucket, { name: `${name}-updates-r2`, title: `${name} updates R2` });
+            const feedSecrets = Record.map({ RCLONE_S3_ACCESS_KEY_ID: accessKeyId, RCLONE_S3_SECRET_ACCESS_KEY: secretAccessKey }, (value, secretName) => new Secret(`${name}-updates-${secretName}`, { project: doppler, config: held.release, name: secretName, value }).name);
             const [tags, deployer] = [Array.dedupe(Record.values(Machine.hosts).flatMap((row) => row.tags)), 'tag:deploy'];
             const policy = {
                 tagOwners: Record.fromIterableWith([...tags, deployer], (tag) => [tag, ['autogroup:admin']]),
@@ -137,13 +129,15 @@ class Repository extends Data.Class<{
                     ),
                 };
             });
-            const forge = managed('Parametric_Forge', { description: 'My Nix based repo for nix-darwin configuration, dotfiles, and more', project: 'parametric-forge', secrets: 'macOS machine and Home Manager toolchain secrets', environments: ['dev', 'ci'], branches: { dev_machine: 'dev' } });
-            const pins = new github.RepositoryEnvironment('Parametric_Forge-pins', { repository: forge.repository, environment: 'pins', deploymentBranchPolicy: { protectedBranches: false, customBranchPolicies: true } });
-            const pinsBranch = new github.RepositoryEnvironmentDeploymentPolicy('Parametric_Forge-pins-main', { repository: forge.repository, environment: pins.environment, branchPattern: 'main' }).branchPattern;
+            const forge = managed('Parametric_Forge', { description: 'My Nix based repo for nix-darwin configuration, dotfiles, and more', project: 'parametric-forge', secrets: 'macOS machine and Home Manager toolchain secrets', configs: ['dev', 'ci'], branches: { dev_machine: 'dev' }, deployments: ['pins'] });
             const owners = projects.getIamPolicyOutput({ project: cloud }, { dependsOn: apis }).policyData.apply(Schema.decodeUnknownPromise(Policy));
             return {
                 repository: fullName,
-                adopted: { ...forge, configs: { pins: new secretssync.GithubActions('parametric-forge-ci', { ...synced, project: forge.doppler, repoName: forge.repository, config: forge.held.ci, environmentName: pins.environment }).config }, environments: { pins: pinsBranch } },
+                adopted: {
+                    ...forge,
+                    configs: { pins: new secretssync.GithubActions('parametric-forge-ci', { ...synced, project: forge.doppler, repoName: forge.repository, config: forge.held.ci, environmentName: forge.environments.pins.environment }).config },
+                    environments: Record.map(forge.environments, Struct.get('branch')),
+                },
                 configs: {
                     ci: new secretssync.GithubActions(`${project}-ci`, { ...synced, config: held.ci }).config,
                     release: new secretssync.GithubActions(`${project}-release`, { ...synced, config: held.release, environmentName: environments.release.environment }).config,
