@@ -55,14 +55,14 @@ const UploadFile = Command.make('Editor.UploadFile', { args: Struct.pick(EditorS
                   const { inspectFile } = yield* Effect.tryPromise({ try: () => import('#/editor/inspect-file'), catch: MediaError.of({ _tag: 'Unavailable' }, file.name) });
                   const [random, api] = yield* Effect.all([SecureRandom.SecureRandom, HttpApiClient.make(Api)]);
                   const sign = (payload: Parameters<typeof api.assets.sign>[0]['payload']) => api.assets.sign({ payload });
-                  const { asset, renditions } = yield* inspectFile(file, yield* random.uuidV7());
+                  const { asset, original, renditions } = yield* inspectFile(file, yield* random.uuidV7());
                   const { attempt, objects } = yield* api.assets.begin({ payload: asset });
                   yield* Effect.forEach(Array.zip(objects, renditions), ([{ key }, rendition]) => Stream.runDrain(uploadObject({ key, file: rendition, sign })), { concurrency: 'unbounded', discard: true });
                   const placements = destination._tag === 'Entry' && !Asset.guards.pdf(asset) ? Placement.fromAsset(asset) : [];
                   const ids = yield* Effect.forEach(placements, () => random.uuidV7());
                   const compositions = Array.zipWith(ids, placements, (compositionId, placement) => Composition.make({ id: Composition.fields.id.make(compositionId), items: [placement] }));
                   return Stream.make(Event.cases.Prepared.make({ id, assetId: asset.id, compositionIds: compositions.map(Struct.get('id')) })).pipe(
-                      Stream.concat(uploadObject({ key: attempt, file, sign, concurrency: 3 }).pipe(Stream.map((uploaded) => Event.cases.Progress.make({ id, uploaded, total: file.size })))),
+                      Stream.concat(uploadObject({ key: attempt, file: original, sign, concurrency: 3 }).pipe(Stream.map((uploaded) => Event.cases.Progress.make({ id, uploaded, total: original.size })))),
                       Stream.concat(Stream.make(Event.cases.Saving.make({ id }))),
                       Stream.concat(Stream.fromEffect(api.assets.complete({ params: { id: asset.id, attempt } }).pipe(Effect.andThen(Effect.sync(() => drop(id))), Effect.as(Event.cases.Completed.make({ id, asset, compositions }))))),
                   );

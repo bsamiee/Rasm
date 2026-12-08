@@ -2,6 +2,7 @@ import { cloudflare } from '@cloudflare/vite-plugin';
 import { DevToolsVite } from '@effect/ui-devtools/node';
 import { pdfjs } from '@rasm/media/vite';
 import { checks } from '@rasm/vite/checks';
+import { emitFiles } from '@rasm/vite/emit-files';
 import { readySignal } from '@rasm/vite/ready-signal';
 import { nodeServer } from '@rasm/web-hosting/vite/node';
 import { siteAssets } from '@rasm/web-hosting/vite/site-assets';
@@ -17,5 +18,14 @@ const devTools: PluginOption = DevToolsVite.plugin({
 
 export default defineConfig({
     build: { target: 'esnext', sourcemap: true },
-    plugins: [checks(), devTools, pdfjs(), readySignal(), siteAssets({ stylesheet: 'site/theme.css', fill: '--color-accent', background: '--color-canvas', icon: 'icons/mark.svg' }), cloudflare({ types: { generate: false } }), nodeServer('./server/main.ts')],
+    plugins: [
+        checks(),
+        devTools,
+        pdfjs(),
+        emitFiles.fromPackage({ specifier: '@6over3/zeroperl-ts', include: ['dist/esm/zeroperl.wasm'], dest: 'exiftool' }),
+        readySignal(),
+        siteAssets({ stylesheet: 'site/theme.css', fill: '--color-accent', background: '--color-canvas', icon: 'icons/mark.svg' }),
+        cloudflare({ types: { generate: false } }),
+        nodeServer('./server/main.ts'),
+    ],
 });

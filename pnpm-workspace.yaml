@@ -362,6 +362,8 @@ catalog:
 
     # --- [IMAGING]
 
+    '@6over3/zeroperl-ts': 1.0.10 # Perl interpreter compiled to WebAssembly that ExifTool runs in
+    '@uswriting/exiftool': 1.0.9 # ExifTool on WebAssembly, rewriting image and video metadata without touching pixel data
     fast-png: 8.0.0 # Strict PNG signature, CRC, deflate, and IEND validation and decoding
     image-size: 2.3.0 # Image width and height read from encoded bytes
     sharp: 0.35.6

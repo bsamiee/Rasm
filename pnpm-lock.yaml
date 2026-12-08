@@ -6,6 +6,9 @@ settings:
 
 catalogs:
   default:
+    '@6over3/zeroperl-ts':
+      specifier: 1.0.10
+      version: 1.0.10
     '@adobe-uxp-types/uxp':
       specifier: 0.1.4
       version: 0.1.4
@@ -336,6 +339,9 @@ catalogs:
     '@use-gesture/vanilla':
       specifier: 10.3.1
       version: 10.3.1
+    '@uswriting/exiftool':
+      specifier: 1.0.9
+      version: 1.0.9
     '@vite-pwa/assets-generator':
       specifier: 2.0.0
       version: 2.0.0
@@ -3022,6 +3028,9 @@ importers:
 
   products/web/portfolio:
     dependencies:
+      '@6over3/zeroperl-ts':
+        specifier: 'catalog:'
+        version: 1.0.10
       '@aws-sdk/client-s3':
         specifier: 'catalog:'
         version: 3.1185.0
@@ -3058,6 +3067,9 @@ importers:
       '@rasm/web-ui':
         specifier: workspace:*
         version: link:../../../libs/typescript/web/ui
+      '@uswriting/exiftool':
+        specifier: 'catalog:'
+        version: 1.0.9
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2)
@@ -4623,6 +4635,9 @@ importers:
         version: 26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)
 
 packages:
+
+  '@6over3/zeroperl-ts@1.0.10':
+    resolution: {integrity: sha512-d7fBgN1UaP9BR6kZMyNsjIrxPd0QLqqx29VSprhK66m1csm/7E/anr+rEfp3gJDSne5FfDpM6aKtDGHyXG/vYQ==}
 
   '@adobe-uxp-types/uxp@0.1.4':
     resolution: {integrity: sha512-obI9YmEIkrxKiWgtMm/o1BeqoJzXvesVGZD/MFwAmgDS11C09rDIxZRMyJIFYge91BLKrtALArlCIsfy/1N8QQ==}
@@ -8407,6 +8422,9 @@ packages:
   '@use-gesture/vanilla@10.3.1':
     resolution: {integrity: sha512-lT4scGLu59ovA3zmtUonukAGcA0AdOOh+iwNDS05Bsu7Lq9aZToDHhI6D8Q2qvsVraovtsLLYwPrWdG/noMAKw==}
 
+  '@uswriting/exiftool@1.0.9':
+    resolution: {integrity: sha512-tziE5oH/Wf4gJ/g/ZVGBxCjnoHz27SxXRZ4KoFa4c0qN/6uBfvBFEQ272dq7LxbzhXkvGqHdmDyNJe/WUZCV5A==}
+
   '@vite-pwa/assets-generator@2.0.0':
     resolution: {integrity: sha512-GBjHBLBzOP1GDJTc7MjeDdeJTi+PS9eFjw3HYjNHXnEbkS7vRS/YFwl8VW5/4vWF0Fo35Mji1yXAABvSVzu0Ew==}
     engines: {node: '>=20.19.0'}
@@ -11784,6 +11802,8 @@ packages:
     resolution: {integrity: sha512-4UmzQUF5fxvfcYHlbjBmejU+w+hbDnWFx4aS8kBx7nPBHcO2SqPbpAG8snbdg+Xse4pRefR98hgjFgIMCI/UhA==}
 
 snapshots:
+
+  '@6over3/zeroperl-ts@1.0.10': {}
 
   '@adobe-uxp-types/uxp@0.1.4': {}
 
@@ -15528,6 +15548,10 @@ snapshots:
   '@use-gesture/vanilla@10.3.1':
     dependencies:
       '@use-gesture/core': 10.3.1
+
+  '@uswriting/exiftool@1.0.9':
+    dependencies:
+      '@6over3/zeroperl-ts': 1.0.10
 
   '@vite-pwa/assets-generator@2.0.0(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))':
     dependencies:

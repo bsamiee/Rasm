@@ -9,6 +9,7 @@
         "#/*.css": "./*.css"
     },
     "dependencies": {
+        "@6over3/zeroperl-ts": "catalog:",
         "@aws-sdk/client-s3": "catalog:",
         "@effect/platform-cloudflare": "catalog:",
         "@effect/platform-node": "catalog:",
@@ -21,6 +22,7 @@
         "@rasm/telemetry": "workspace:*",
         "@rasm/web-hosting": "workspace:*",
         "@rasm/web-ui": "workspace:*",
+        "@uswriting/exiftool": "catalog:",
         "effect": "catalog:",
         "embla-carousel": "catalog:",
         "lucide": "catalog:",
