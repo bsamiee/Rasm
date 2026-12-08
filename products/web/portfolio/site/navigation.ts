@@ -37,7 +37,7 @@ const read = (hash: string): Option.Option<Place> => {
 
 const project = (place: Option.Option<Place>) => place.pipe(Option.filter(Place.$is('Project')), Option.map(Struct.get('project')));
 
-const chapterOf = (root: ParentNode, id: Entry['id']) => Option.fromNullOr(root.querySelector<HTMLElement>(`[data-chapter-id="${CSS.escape(id)}"]`));
+const chapterOf = (root: Element, id: Entry['id']) => Option.fromNullOr(root.querySelector<HTMLElement>(`[data-chapter-id="${CSS.escape(id)}"]`));
 
 const visit = (place: Place, mode: NavigationHistoryBehavior) => {
     const destination = href(place);

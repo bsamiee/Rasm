@@ -13,11 +13,13 @@ import { SiteState } from '#/site/state';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const ChapterProps = Schema.Struct({
-    entry: Schema.toType(Entry),
-    selected: Schema.optional(Composition.fields.id),
-    reducedMotion: Schema.Boolean,
-});
+class ChapterProps extends Schema.Opaque<ChapterProps>()(
+    Schema.Struct({
+        entry: Schema.toType(Entry),
+        selected: Schema.optional(Composition.fields.id),
+        reducedMotion: Schema.Boolean,
+    }),
+) {}
 
 const ChapterModel = Schema.Struct({
     selectedSnap: Schema.Int,
@@ -105,7 +107,7 @@ const MountEmbla = Mount.makeStream('EmblaCarousel', { args: carousel }, (viewpo
 
 const slideOf = (entry: Entry, selected: Composition['id'] | undefined) => Array.findFirstIndex(entry.compositions, ({ id }) => id === selected).pipe(Option.getOrElse(() => 0));
 
-const selection = ({ entry }: typeof ChapterProps.Type, from: number, to: number) => (from === to ? [] : [ChapterEvents.SelectedComposition({ project: entry.id, composition: entry.compositions[to]?.id })]);
+const selection = ({ entry }: ChapterProps, from: number, to: number) => (from === to ? [] : [ChapterEvents.SelectedComposition({ project: entry.id, composition: entry.compositions[to]?.id })]);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
