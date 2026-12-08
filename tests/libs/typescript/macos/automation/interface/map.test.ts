@@ -7,7 +7,7 @@ import { Element } from '@rasm/macos-automation/element';
 import { ApplicationFailure } from '@rasm/macos-automation/failure';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map';
-import { Array, DateTime, Effect, FileSystem, HashMap, Layer, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
+import { Array, DateTime, Effect, FileSystem, Layer, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
 import { SqlClient } from 'effect/sql';
 import { TestConsole } from 'effect/testing';
 
@@ -549,35 +549,26 @@ describe(InterfaceMap, () => {
             const [, opened] = first.observe(yield* Effect.fromNullishOr(dialog), OWNER);
             const [, rebuilt] = opened.observe({ ...window, build: Option.some(BUILDS[1]), opened: DateTime.add(window.at, { minutes: 9 }), at: DateTime.add(window.at, { minutes: 9 }) }, OWNER);
             assert.deepStrictEqual(
-                Record.map({ first, opened, rebuilt }, Struct.get('coverage')),
+                Record.map({ first, opened, rebuilt }, ({ coverage, unopened }) => ({ coverage, unopened })),
                 {
                     first: {
-                        build: Option.some(BUILDS[0]),
-                        containers: HashMap.fromIterable<typeof Element.cases.container.fields.kind.Type, number>([['window', 1]]),
-                        earlier: 0,
-                        openers: [
+                        coverage: { containers: { window: 1 }, earlier: 0, unopened: 3 },
+                        unopened: [
                             { container: LAYOUT, control: NEW },
                             { container: LAYOUT, control: RECENT },
                             { container: LAYOUT, control: zoom },
                         ],
                     },
                     opened: {
-                        build: Option.some(BUILDS[0]),
-                        containers: HashMap.fromIterable<typeof Element.cases.container.fields.kind.Type, number>([
-                            ['window', 1],
-                            ['dialog', 1],
-                        ]),
-                        earlier: 0,
-                        openers: [
+                        coverage: { containers: { window: 1, dialog: 1 }, earlier: 0, unopened: 2 },
+                        unopened: [
                             { container: LAYOUT, control: RECENT },
                             { container: LAYOUT, control: zoom },
                         ],
                     },
                     rebuilt: {
-                        build: Option.some(BUILDS[1]),
-                        containers: HashMap.fromIterable<typeof Element.cases.container.fields.kind.Type, number>([['window', 1]]),
-                        earlier: 1,
-                        openers: [
+                        coverage: { containers: { window: 1 }, earlier: 1, unopened: 2 },
+                        unopened: [
                             { container: LAYOUT, control: RECENT },
                             { container: LAYOUT, control: zoom },
                         ],
@@ -585,7 +576,7 @@ describe(InterfaceMap, () => {
                 },
                 'an item ending in an ellipsis stays unopened until the dialog it opens is read, a menu item until its menu is, a choice until its options list, and a container read only in an earlier build counts apart',
             );
-            assert.deepStrictEqual(InterfaceMap.empty.coverage, { build: Option.none(), containers: HashMap.empty(), earlier: 0, openers: [] }, 'an application never read holds no build and no opener');
+            assert.deepStrictEqual({ coverage: InterfaceMap.empty.coverage, unopened: InterfaceMap.empty.unopened }, { coverage: { containers: {}, earlier: 0, unopened: 0 }, unopened: [] }, 'an application never read holds no container and no opener');
         }),
     );
 

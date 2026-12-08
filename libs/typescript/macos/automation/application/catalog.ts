@@ -3,19 +3,13 @@ import { pathToFileURL } from 'node:url';
 import { Unmatched } from '@rasm/search/errors';
 import { Query } from '@rasm/search/query';
 import { Array, Cause, Context, Effect, Equivalence, Function, HashSet, Layer, Option, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, Stream, Struct, SubscriptionRef, Tuple } from 'effect';
-import type { Installation } from '#/application/installation';
+import { Installation } from '#/application/installation';
 import { AutomationClient } from '#/client';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type ApplicationOffer = Installation & {
-    readonly product: string;
-    readonly channel: Option.Option<'release' | 'beta'>;
-};
-type Application = ApplicationOffer & {
-    readonly drivenBy: Installation['claim'];
-};
-type Lister<E extends Error, R> = (offered: readonly Installation[]) => Effect.Effect<readonly ApplicationOffer[], E, R>;
+type Application = typeof Application.Type;
+type Lister<E extends Error, R> = (offered: readonly Installation[]) => Effect.Effect<readonly Omit<Application, 'drivenBy'>[], E, R>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -28,6 +22,7 @@ const Location: Schema.Codec<URL, string> = Schema.String.pipe(
         encode: SchemaGetter.transform((url: URL) => url.href),
     }),
 );
+const Application = Schema.Struct({ ...Installation.fields, product: Schema.String, channel: Schema.OptionFromOptionalKey(Schema.Literals(['release', 'beta'])), drivenBy: Installation.fields.claim });
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -35,7 +30,8 @@ class ApplicationCatalog extends Context.Service<ApplicationCatalog, Effect.Succ
     static readonly layer = <E extends Error, R>(lister: Lister<E, R>) => Layer.effect(ApplicationCatalog, make(lister));
     static readonly fromInstallations: Lister<never, never> = (offered) => Effect.succeed(offered.map((installation) => ({ ...installation, product: installation.identifier, channel: Option.none() })));
     static readonly Location = Location;
-    static readonly lookup = <E>(rows: readonly Application[], query: string, further: Effect.Effect<readonly Application[], E>, prefer?: HashSet.HashSet<string>) => lookup(rows, query, further, prefer);
+    static readonly Application = Application;
+    static readonly lookup = <E>(request: Parameters<typeof lookup<E>>[0]) => lookup(request);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -44,21 +40,10 @@ const hrefOf = (row: Pick<Installation, 'url'>) => row.url.href;
 const indexByBundle = Function.memoize((rows: readonly Application[]) => Record.fromIterableBy(rows, hrefOf));
 const sameBundle = Equivalence.mapInput(Equivalence.String, hrefOf);
 const currentEntries = Function.memoize(({ listed, kept }: { readonly listed: readonly Application[]; readonly kept: readonly Application[] }) => Array.unionWith(listed, kept, sameBundle));
-const bundleAt = (given: string) => Option.filter(Schema.decodeOption(Location)(given), ({ protocol }) => protocol === 'file:');
 const backgroundOnly = ({ activationPolicy }: Installation) => activationPolicy === 'prohibited';
 const matchesForm = (row: Application, query: string) => Array.containsWith(Query.default.equivalence)([row.name, row.identifier, row.url.href], query);
 const matchesAny = (row: Application, query: string) => matchesForm(row, query) || Array.containsWith(Query.default.equivalence)([row.product, ...Option.toArray(row.bundleName)], query);
-const claim = (claiming: readonly Installation[], rows: readonly ApplicationOffer[]): readonly Application[] => {
-    const byPrefix = Array.getSomes(claiming.map(Struct.get('claim'))).flatMap((entry) => entry.prefixes.map((prefix) => [prefix, entry] as const));
-    return rows.map((row) => ({
-        ...row,
-        drivenBy: Option.map(
-            Array.findFirst(byPrefix, ([prefix]) => row.identifier.startsWith(prefix)),
-            Tuple.get(1),
-        ),
-    }));
-};
-const lookup = Effect.fnUntraced(function* <E>(rows: readonly Application[], query: string, further: Effect.Effect<readonly Application[], E>, prefer: HashSet.HashSet<string> = HashSet.empty()) {
+const lookup = Effect.fnUntraced(function* <E>({ rows, query, further, prefer = HashSet.empty() }: { readonly rows: readonly Application[]; readonly query: string; readonly further: Effect.Effect<readonly Application[], E>; readonly prefer?: HashSet.HashSet<string> | undefined }) {
     const isPreferred = (row: Application) => HashSet.has(prefer, row.url.href) && matchesForm(row, query);
     const hasPrefer = HashSet.size(prefer) > 0;
     const preferred = hasPrefer ? rows.filter(isPreferred) : [];
@@ -91,7 +76,16 @@ const make = Effect.fnUntraced(function* <E extends Error, R>(lister: Lister<E, 
     const offer = (base: readonly Installation[]) => (found: readonly Installation[]) =>
         lister(found.filter(Predicate.not(backgroundOnly))).pipe(
             Effect.updateContext((current: Context.Context<never>) => Context.merge(current, services)),
-            Effect.map((rows) => claim([...base, ...found], rows)),
+            Effect.map((rows): readonly Application[] => {
+                const byPrefix = Array.getSomes([...base, ...found].map(Struct.get('claim'))).flatMap((entry) => entry.prefixes.map((prefix) => [prefix, entry] as const));
+                return rows.map((row) => ({
+                    ...row,
+                    drivenBy: Option.map(
+                        Array.findFirst(byPrefix, ([prefix]) => row.identifier.startsWith(prefix)),
+                        Tuple.get(1),
+                    ),
+                }));
+            }),
         );
     const list = Effect.flatMap(installations, offer([]));
     const state = yield* SubscriptionRef.make({ listed: yield* list, kept: Array.empty<Application>() });
@@ -118,13 +112,16 @@ const make = Effect.fnUntraced(function* <E extends Error, R>(lister: Lister<E, 
         const [snapshot, installed, instances] = yield* Effect.all([SubscriptionRef.get(state), installations, SubscriptionRef.get(server.running)]);
         const rows = currentEntries(snapshot);
         const listed = indexByBundle(rows);
-        const bundle = Option.getOrUndefined(bundleAt(given));
+        const bundle = Schema.decodeOption(Location)(given).pipe(
+            Option.filter(({ protocol }) => protocol === 'file:'),
+            Option.getOrUndefined,
+        );
         if (bundle === undefined) {
             const unlisted = Array.dedupeWith(Array.differenceWith<Pick<Installation, 'url'>>(sameBundle)(instances, rows), sameBundle);
             const further = Effect.all([Effect.map(server.installations({ name: given }), Struct.get('installations')), Effect.filterMapEffect(unlisted, Function.flow(Struct.pick(['url']), server.installation, Effect.tapError(Effect.logWarning), Effect.result), { concurrency: 'unbounded' })], {
                 concurrency: 'unbounded',
             }).pipe(Effect.map(Array.flatten), Effect.map(Record.fromIterableBy<Installation, string>(hrefOf)), Effect.map(Record.values), Effect.map(Array.differenceWith<Installation>(sameBundle)(rows)), Effect.flatMap(offer(installed)));
-            const row = yield* lookup(rows, given, further, prefer);
+            const row = yield* lookup({ rows, query: given, further, prefer });
             return yield* remember(listed, row);
         }
         const direct = listed[bundle.href];
@@ -145,16 +142,21 @@ const make = Effect.fnUntraced(function* <E extends Error, R>(lister: Lister<E, 
         }
         return yield* remember(listed, head);
     });
-    const resolve = Effect.fnUntraced(function* (given: string, prefer?: HashSet.HashSet<string>) {
-        const row = yield* find(given, prefer);
-        const owner = Option.getOrUndefined(row.drivenBy);
-        if (owner !== undefined) {
-            return yield* new Cause.IllegalArgumentError(`${row.name}: driven by MCP server ${owner.server} (${owner.scope})`);
-        }
-        return row;
-    });
     const entries = state.pipe(SubscriptionRef.get, Effect.map(currentEntries));
-    return { entries, byBundle: Effect.map(entries, indexByBundle), changes: SubscriptionRef.changes(state).pipe(Stream.map(currentEntries)), find, resolve };
+    return {
+        entries,
+        byBundle: Effect.map(entries, indexByBundle),
+        changes: SubscriptionRef.changes(state).pipe(Stream.map(currentEntries)),
+        find,
+        resolve: Effect.fnUntraced(function* (given: string, prefer?: HashSet.HashSet<string>) {
+            const row = yield* find(given, prefer);
+            const owner = Option.getOrUndefined(row.drivenBy);
+            if (owner !== undefined) {
+                return yield* new Cause.IllegalArgumentError(`${row.name}: driven by MCP server ${owner.server} (${owner.scope})`);
+            }
+            return row;
+        }),
+    };
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -14,7 +14,7 @@ import type { Target } from '#/target';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Container = typeof Element.cases.container.Type;
-type Stored = InterfaceMap['containers'][string];
+type Stored = typeof InterfaceMap.Entry.Type;
 type Remembered = { readonly locator: string } & (({ readonly _tag: 'container' } & Stored['container']) | ({ readonly _tag: 'control' } & Stored['controls'][string]));
 type Node = { readonly token: Option.Option<string>; readonly name: Option.Option<string>; readonly value: Option.Option<typeof Element.AttributeValue.Type | typeof Element.Value.Type>; readonly above: readonly string[]; readonly path: Option.Option<string> } & (
     | { readonly live: true; readonly element: Element; readonly containers: Array.NonEmptyReadonlyArray<Container> }

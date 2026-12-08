@@ -1,4 +1,4 @@
-import { Predicate, Schema, Struct } from 'effect';
+import { Duration, Predicate, Schema, SchemaTransformation, Struct } from 'effect';
 import { Instance } from '#/application/instance';
 import { Capture } from '#/capture';
 import { Element } from '#/element';
@@ -7,21 +7,19 @@ import { ApplicationFailure } from '#/failure';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PLANE = 2_147_483_647;
-const REPLY_DEADLINE_MS = 120_000;
+const DEADLINE = Duration.minutes(2);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Milliseconds = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: REPLY_DEADLINE_MS }));
+const Span = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: Duration.toMillis(DEADLINE) })).pipe(Schema.decodeTo(Schema.Duration, SchemaTransformation.durationFromMillis));
 const Pressure = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 const Tilt = Schema.Finite.check(Schema.isBetween({ minimum: -1, maximum: 1 }));
 const Sample = Schema.Union([Schema.Tuple([Schema.Finite, Schema.Finite]), Schema.Tuple([Schema.Finite, Schema.Finite, Pressure]), Schema.Tuple([Schema.Finite, Schema.Finite, Pressure, Tilt, Tilt])]);
 const isSample = Schema.is(Sample);
 const paced = Schema.makeFilter(
-    ({ hold = 0, count = 1, every, jitter = 0 }: { readonly hold?: number; readonly count?: number; readonly every?: number; readonly jitter?: number }) => {
-        const run = (every ?? 0) * Math.min(Math.max(count - 1, 0), REPLY_DEADLINE_MS) + hold;
-        return run <= REPLY_DEADLINE_MS && (every === undefined ? jitter === 0 : every >= hold + jitter);
-    },
-    { expected: 'run within 120 s, jitter only with every, every at least hold plus jitter' },
+    ({ hold = Duration.zero, count = 1, every, jitter = Duration.zero }: { readonly hold?: Duration.Duration; readonly count?: number; readonly every?: Duration.Duration; readonly jitter?: Duration.Duration }) =>
+        (every ?? Duration.zero).pipe(Duration.times(count - 1), Duration.sum(hold), Duration.isLessThanOrEqualTo(DEADLINE)) && (every === undefined ? Duration.isZero(jitter) : Duration.isGreaterThanOrEqualTo(every, Duration.sum(hold, jitter))),
+    { expected: `run within ${Duration.format(DEADLINE)}, jitter only with every, every at least hold plus jitter` },
 );
 const pointed = Schema.makeFilter(
     ({ pointer, path = [], button, by, count = 1 }: { readonly pointer?: unknown; readonly path?: readonly unknown[]; readonly button?: string; readonly by?: readonly [number, number]; readonly count?: number }) => {
@@ -33,11 +31,11 @@ const pointed = Schema.makeFilter(
     },
     { expected: 'coordinates within 32 bits, by of 1 or more, path without by or count, pen data on every point of a left press without by' },
 );
-const timing = {
-    hold: Schema.optionalKey(Milliseconds),
-    count: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: REPLY_DEADLINE_MS }))),
-    every: Schema.optionalKey(Milliseconds),
-    jitter: Schema.optionalKey(Milliseconds),
+const Timing = {
+    hold: Schema.optionalKey(Span),
+    count: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: Duration.toMillis(DEADLINE) }))),
+    every: Schema.optionalKey(Span),
+    jitter: Schema.optionalKey(Span),
     edge: Schema.optionalKey(Schema.Literals(['down', 'up'])),
 };
 const input = <Position extends Schema.Top>(position: Position) =>
@@ -48,7 +46,7 @@ const input = <Position extends Schema.Top>(position: Position) =>
         by: Schema.optionalKey(Schema.Tuple([Schema.Finite, Schema.Finite])),
         unit: Schema.optionalKey(Schema.Literals(['pixel', 'line'])),
         modifiers: Element.Shortcut.fields.modifiers,
-        ...timing,
+        ...Timing,
     }).check(pointed, paced);
 const Kind = Schema.Literals(['source', 'accessibility', 'process', 'window', 'focused', 'system']);
 const Route = Object.assign(Schema.TaggedUnion({ source: { member: Schema.String, approximated: Schema.Array(Schema.String) }, process: { receiver: Schema.optionalKey(Schema.Int) }, window: { number: Element.WindowNumber }, focused: { number: Element.WindowNumber }, system: {} }), { Kind });
@@ -59,13 +57,13 @@ const Step = Schema.Union([
         text: Schema.optionalKey(Schema.NonEmptyString),
         modifiers: Element.Shortcut.fields.modifiers,
         at: Schema.optionalKey(Element.Ref),
-        ...timing,
+        ...Timing,
         from,
     }).check(
         paced,
         Schema.makeFilter(
-            ({ key, text, modifiers = [], hold, edge }: { readonly key?: unknown; readonly text?: string; readonly modifiers?: readonly (typeof Element.Modifier.Type)[]; readonly hold?: number; readonly edge?: string }) =>
-                (key !== undefined) !== (text !== undefined) && (text === undefined || Element.isSingleGrapheme(text) || ((hold ?? 0) === 0 && edge === undefined && !modifiers.some((modifier) => modifier === 'command' || modifier === 'control'))),
+            ({ key, text, modifiers = [], hold = Duration.zero, edge }: { readonly key?: unknown; readonly text?: string; readonly modifiers?: readonly (typeof Element.Modifier.Type)[]; readonly hold?: Duration.Duration; readonly edge?: string }) =>
+                (key !== undefined) !== (text !== undefined) && (text === undefined || Element.isSingleGrapheme(text) || (Duration.isZero(hold) && edge === undefined && !modifiers.some((modifier) => modifier === 'command' || modifier === 'control'))),
             { expected: 'key or text; multi-character text cannot use hold, edge, command, or control' },
         ),
     ),
@@ -81,7 +79,7 @@ const Step = Schema.Union([
             expected: 'action other than AXRaise, and to as text beside range',
         }),
     ),
-    Schema.TaggedStruct('hold', { modifiers: Schema.NonEmptyArray(Element.Modifier), hold: Milliseconds }),
+    Schema.TaggedStruct('hold', { modifiers: Schema.NonEmptyArray(Element.Modifier), hold: Span }),
 ]).pipe(Schema.toTaggedUnion('_tag'));
 const StepOutcome = Schema.Struct({
     proof: Schema.Literals(['accepted', 'change', 'value', 'scrollLimit', 'delivered', 'posted', 'unanswered', 'exit', 'unchanged']),
@@ -119,7 +117,7 @@ const Written = ApplicationFailure.read(Schema.Array(Schema.URL));
 const Action = {
     Route,
     Step,
-    Timing: timing,
+    Timing,
     Input: input(Sample),
     Pasteboard,
     LogEntry,

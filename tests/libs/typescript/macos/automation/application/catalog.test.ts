@@ -32,7 +32,7 @@ const CATALOG = [
     RELEASE_ILLUSTRATOR,
     form('Adobe Photoshop (Beta)', 'PHSP', 'com.adobe.Photoshop', 'Adobe Photoshop (Beta)'),
 ];
-const LOOKUPS = Record.map(NAMED, (_, query) => ApplicationCatalog.lookup(CATALOG, query, Effect.succeed([])));
+const LOOKUPS = Record.map(NAMED, (_, query) => ApplicationCatalog.lookup({ rows: CATALOG, query, further: Effect.succeed([]) }));
 
 it.effect(
     'takes the first listed form of a product for a bare product name, and a later form only by its exact name or identifier',
@@ -45,7 +45,7 @@ it.effect(
 it.effect(
     'refuses words two products share, naming each, and words no listed name holds',
     Effect.fnUntraced(function* () {
-        const [shared, none] = yield* Effect.all([ApplicationCatalog.lookup(CATALOG, 'Acrobat', Effect.succeed([])).pipe(Effect.flip), ApplicationCatalog.lookup(CATALOG, 'Lightroom', Effect.succeed([])).pipe(Effect.flip)]);
+        const [shared, none] = yield* Effect.all([ApplicationCatalog.lookup({ rows: CATALOG, query: 'Acrobat', further: Effect.succeed([]) }).pipe(Effect.flip), ApplicationCatalog.lookup({ rows: CATALOG, query: 'Lightroom', further: Effect.succeed([]) }).pipe(Effect.flip)]);
         assert.deepStrictEqual({ shared: shared.candidates, none: Option.getOrUndefined(none.query) }, { shared: ['Adobe Acrobat', 'Acrobat Distiller'], none: 'Lightroom' });
     }),
 );
@@ -57,10 +57,10 @@ it.effect(
         const rows = [...CATALOG, archived];
         const attached = HashSet.make(archived.url.href, RELEASE_ILLUSTRATOR.url.href);
         const [byForm, byProduct, byCode, fromFurther] = yield* Effect.all([
-            ApplicationCatalog.lookup(rows, 'Adobe Acrobat', Effect.succeed([]), attached),
-            ApplicationCatalog.lookup(rows, 'Illustrator', Effect.succeed([]), attached),
-            ApplicationCatalog.lookup(rows, 'ILST', Effect.succeed([]), attached),
-            ApplicationCatalog.lookup(CATALOG, 'Adobe Acrobat', Effect.succeed([archived]), attached),
+            ApplicationCatalog.lookup({ rows, query: 'Adobe Acrobat', further: Effect.succeed([]), prefer: attached }),
+            ApplicationCatalog.lookup({ rows, query: 'Illustrator', further: Effect.succeed([]), prefer: attached }),
+            ApplicationCatalog.lookup({ rows, query: 'ILST', further: Effect.succeed([]), prefer: attached }),
+            ApplicationCatalog.lookup({ rows: CATALOG, query: 'Adobe Acrobat', further: Effect.succeed([archived]), prefer: attached }),
         ]);
         assert.deepStrictEqual([byForm.url.href, byProduct.name, byCode.name, fromFurther.url.href], [archived.url.href, 'Adobe Illustrator 2027 (Beta)', 'Adobe Illustrator 2027 (Beta)', archived.url.href]);
     }),

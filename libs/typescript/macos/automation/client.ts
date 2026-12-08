@@ -1,6 +1,6 @@
 import { spawn } from '@rasm/process/spawn';
 import { Subprocess } from '@rasm/rpc/subprocess';
-import { Array, Cause, Context, Deferred, type Duration, Effect, Fiber, Filter, Function, Layer, Number, Option, Path, Predicate, PubSub, Result, Schema, Stream, Struct, SubscriptionRef } from 'effect';
+import { Array, Cause, Context, Deferred, type Duration, Effect, Fiber, Filter, Function, Layer, Number, Option, Path, Predicate, PubSub, Result, Schema, SchemaTransformation, Stream, Struct, SubscriptionRef } from 'effect';
 import { Rpc, RpcClient, type RpcClientError, RpcGroup, RpcSerialization } from 'effect/rpc';
 import { Socket } from 'effect/socket';
 import { Action } from '#/action';
@@ -20,12 +20,22 @@ const Launched = Schema.TaggedUnion({
     opened: { reply: Schema.Json },
     failed: { failure: ApplicationFailure.Stated },
 });
-const Diagnostics = Schema.Struct({
-    application: Schema.optionalKey(Schema.Struct({ url: Schema.URL, instance: Schema.optionalKey(instance) })),
-    folders: Schema.Array(Schema.Struct({ url: Schema.URL, glob: Schema.optionalKey(Schema.String) })).pipe(Schema.withConstructorDefault(Effect.succeed([]))),
-    since: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))),
-    limit: Schema.Int.check(Schema.isGreaterThan(0)),
-    find: Schema.optionalKey(Schema.String),
+const Diagnostics = Rpc.make('diagnostics', {
+    payload: {
+        application: Schema.optionalKey(Schema.Struct({ url: Schema.URL, instance: Schema.optionalKey(instance) })),
+        folders: Schema.Array(Schema.Struct({ url: Schema.URL, glob: Schema.optionalKey(Schema.String) })).pipe(Schema.withConstructorDefault(Effect.succeed([]))),
+        since: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0)).pipe(Schema.decodeTo(Schema.Duration, SchemaTransformation.durationFromMillis))),
+        limit: Schema.Int.check(Schema.isGreaterThan(0)),
+        find: Schema.optionalKey(Schema.String),
+    },
+    success: Schema.Struct({
+        reports: Schema.Array(Instance.Report),
+        samples: Schema.Array(Schema.URLFromString),
+        logs: Schema.Array(Schema.Struct({ file: Schema.String, text: Schema.String })),
+        unified: Action.LogEntry.pipe(Schema.Array, ApplicationFailure.read),
+        unreadable: Schema.Array(ApplicationFailure.Module),
+    }),
+    error: ApplicationFailure.Thrown,
 });
 const Pushed = Schema.toCodecJson(Event);
 const AutomationRpcs = RpcGroup.make(
@@ -70,21 +80,11 @@ const AutomationRpcs = RpcGroup.make(
     }),
     Rpc.make('capture', { payload: { instance, ...Capture.fields }, success: Capture.Result, error: ApplicationFailure.Thrown }),
     Rpc.make('scale', {
-        payload: { image: Schema.Uint8Array, longestSide: Schema.Int.check(Schema.isGreaterThan(0)) },
+        payload: { image: Schema.Uint8Array, longestSide: Capture.LongestSide },
         success: Schema.Struct({ png: Schema.Uint8Array, width: Schema.Int, height: Schema.Int }),
         error: ApplicationFailure.Thrown,
     }),
-    Rpc.make('diagnostics', {
-        payload: Diagnostics.fields,
-        success: Schema.Struct({
-            reports: Schema.Array(Instance.Report),
-            samples: Schema.Array(Schema.URLFromString),
-            logs: Schema.Array(Schema.Struct({ file: Schema.String, text: Schema.String })),
-            unified: Action.LogEntry.pipe(Schema.Array, ApplicationFailure.read),
-            unreadable: Schema.Array(ApplicationFailure.Module),
-        }),
-        error: ApplicationFailure.Thrown,
-    }),
+    Diagnostics,
 );
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -114,17 +114,19 @@ class AutomationClient extends Context.Service<AutomationClient, Effect.Success<
 
 const firstRef = Effect.fnUntraced(function* <A>() {
     const ready = yield* Deferred.make<SubscriptionRef.SubscriptionRef<A>>();
-    const set = Effect.fnUntraced(function* (value: A) {
-        const done = Option.getOrUndefined(yield* Deferred.poll(ready));
-        if (done === undefined) {
-            const created = yield* SubscriptionRef.make(value);
-            yield* Deferred.succeed(ready, created);
-            return;
-        }
-        const ref = yield* done;
-        yield* SubscriptionRef.set(ref, value);
-    });
-    return { set, ready: Deferred.await(ready) };
+    return {
+        set: Effect.fnUntraced(function* (value: A) {
+            const done = Option.getOrUndefined(yield* Deferred.poll(ready));
+            if (done === undefined) {
+                const created = yield* SubscriptionRef.make(value);
+                yield* Deferred.succeed(ready, created);
+                return;
+            }
+            const ref = yield* done;
+            yield* SubscriptionRef.set(ref, value);
+        }),
+        ready: Deferred.await(ready),
+    };
 });
 
 const onResult =

@@ -23,9 +23,8 @@ const NUMBERS = new Intl.ListFormat('en');
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Pixels = Capture.fields.longestSide.from.schema;
 const Side = GlobalFlag.Setting('longest-side')({
-    flag: Flag.Int('longest-side').pipe(Flag.withSchema(Pixels), Flag.withFallbackConfig(Config.schema(Pixels, ['longest', 'side'])), Flag.withDefault(1568), Flag.withDescription('Longest side in pixels of each image a view returns')),
+    flag: Flag.Int('longest-side').pipe(Flag.withSchema(Capture.LongestSide), Flag.withFallbackConfig(Config.schema(Capture.LongestSide, ['longest', 'side'])), Flag.withDefault(1568), Flag.withDescription('Longest side in pixels of each image a view returns')),
 });
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -101,7 +100,7 @@ const capture = Effect.fnUntraced(function* (snapshot: Instance, source: Capture
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const View = {
-    run: Effect.fnUntraced(function* ({ of = 'front', id, in: within, annotations = false, text, seconds, frames, into }: Tool.Parameters<typeof Tools.viewWithObject>) {
+    run: Effect.fnUntraced(function* ({ of = 'front', id, in: within, annotations = false, text, duration, frames, into }: Tool.Parameters<typeof Tools.viewWithObject>) {
         const target = yield* Effect.cached(Target.current);
         const read = yield* target.pipe(Effect.flatMap(InterfaceIndex.read), Effect.cached);
         const annotated = yield* Effect.when(read, Effect.succeed(annotations && of !== 'document' && of !== 'object'));
@@ -110,8 +109,8 @@ const View = {
             .flatMap(({ element }) => (element._tag === 'control' && element.frame !== undefined ? [{ frame: element.frame, label: `${element.ref}` }] : []));
         const named = Effect.fromNullishOr(id);
         const mode = Effect.fnUntraced(function* (snapshot: Instance, source: Capture['source']) {
-            if (seconds !== undefined) {
-                return { _tag: 'recording', keyFrameLimit: frames, duration: seconds, ...(into === undefined ? {} : { movie: into }) } satisfies Capture['mode'];
+            if (duration !== undefined) {
+                return { _tag: 'recording', keyFrameLimit: frames, duration, ...(into === undefined ? {} : { movie: into }) } satisfies Capture['mode'];
             }
             const still = { _tag: 'still', annotations: Option.exists(annotated, (held) => held.instance === snapshot.instance) ? labels : [] } as const;
             if (text !== undefined) {

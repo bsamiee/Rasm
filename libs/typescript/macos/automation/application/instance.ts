@@ -65,7 +65,6 @@ const ended = {
 };
 const Termination = Schema.TaggedUnion({ status: { status: Schema.Int, ...ended }, signal: { signal: Schema.Int, ...ended }, unread: { failure: ApplicationFailure.Stated, ...ended } });
 const Status = Schema.TaggedUnion({ launching: {}, responding: {}, unresponsive: { thread: Schema.Literals(['running', 'runnable', 'throttled', 'uninterruptible', 'sleeping', 'stopped', 'traced']) } });
-const facts = (status: typeof Status.Type): readonly string[] => Status.matchOrElse(status, { unresponsive: ({ thread }) => [`main thread ${thread}`] }, Array.empty);
 const State = Object.assign(
     Schema.TaggedUnion({
         running: {
@@ -92,7 +91,7 @@ const State = Object.assign(
         failed: { failure: ApplicationFailure.Stated },
         exited: { termination: Termination },
     }),
-    { Status: Object.assign(Status, { facts }), Termination },
+    { Status, Termination },
 );
 class Instance extends Schema.Opaque<Instance>()(
     Schema.Struct({

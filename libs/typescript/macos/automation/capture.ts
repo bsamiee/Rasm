@@ -1,4 +1,4 @@
-import { Effect, Schema } from 'effect';
+import { Duration, Effect, Schema, SchemaTransformation } from 'effect';
 import { Instance } from '#/application/instance';
 import { Element } from '#/element';
 import { Event } from '#/event';
@@ -37,19 +37,25 @@ const Frame = Schema.Struct({
     changed: Schema.optionalKey(Element.Frame),
     markers: Schema.Union([Schema.TaggedStruct('step', { index: Schema.Int, at: Schema.DateTimeUtcFromString }), Schema.TaggedStruct('event', Event.InstanceEvent.fields)]).pipe(Schema.Array, Schema.optionalKey),
 });
+const LongestSide = Schema.Int.check(Schema.isGreaterThan(0));
 class Capture extends Schema.Opaque<Capture>()(
     Schema.Struct({
         source: Schema.TaggedUnion({ windows: { numbers: Schema.NonEmptyArray(Element.WindowNumber) }, element: { ref: Element.Ref }, region: { frame: Element.Frame } }),
-        longestSide: Schema.OptionFromOptionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
+        longestSide: Schema.OptionFromOptionalKey(LongestSide),
         mode: Schema.TaggedUnion({
             still: {
                 annotations: Schema.Array(Schema.Struct({ frame: Element.Frame, label: Schema.String })).pipe(Schema.withConstructorDefault(Effect.succeed([]))),
                 text: Schema.optionalKey(Schema.Boolean),
             },
-            recording: { keyFrameLimit: Schema.Int.check(Schema.isGreaterThan(0)), duration: Schema.DurationFromMillis, movie: Schema.optionalKey(Schema.URL) },
+            recording: {
+                keyFrameLimit: Schema.Int.check(Schema.isGreaterThan(0)),
+                duration: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: Duration.toMillis(Duration.minutes(1)), exclusiveMinimum: true })).pipe(Schema.decodeTo(Schema.Duration, SchemaTransformation.durationFromMillis)),
+                movie: Schema.optionalKey(Schema.URL),
+            },
         }),
     }),
 ) {
+    static readonly LongestSide = LongestSide;
     static readonly Frame = Frame;
     static readonly Result = Schema.Struct({
         frames: Schema.Array(ApplicationFailure.read(Frame)),

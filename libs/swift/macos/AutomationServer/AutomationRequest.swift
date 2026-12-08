@@ -257,7 +257,7 @@ extension AutomationRequest {
                     sessions.diagnostics(
                         application: application.map { application in (application.url, application.instance) },
                         folders: folders,
-                        since: since,
+                        since: since.map(Duration.milliseconds),
                         limit: Int(clamping: limit),
                         find: find,
                         matching: matching,

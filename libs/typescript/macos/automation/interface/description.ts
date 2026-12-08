@@ -10,21 +10,6 @@ import { ApplicationFailure } from '#/failure';
 type Tool = Omit<NonNullable<(typeof Control.Type)['options']>[number], 'locator'> & {
     readonly id: string;
 };
-interface Toolbar<E, R, EC, RC> {
-    readonly current: Effect.Effect<Tool, E, R>;
-    readonly listed?: Effect.Effect<readonly Tool[], E, R>;
-    readonly select: (id: string) => Effect.Effect<unknown, E, R>;
-    readonly changes?: Stream.Stream<unknown, EC, RC>;
-    readonly options?: {
-        readonly describe: (at: typeof Locator.Type) => Effect.Effect<readonly (typeof Control.Type)[], E, R>;
-        readonly operate: (tool: string, path: Array.NonEmptyReadonlyArray<string>, to: (typeof Operation.cases.press.Type)['to']) => Effect.Effect<unknown, E, R>;
-    };
-    readonly pointer?: Effect.Effect<Omit<typeof Pointer.Type, 'tool' | 'shortcut' | 'help'>, E, R>;
-    readonly canvas?: {
-        readonly view: Effect.Effect<Option.Option<{ readonly frame: typeof Element.Frame.Type; readonly transform: readonly [a: number, b: number, c: number, d: number, tx: number, ty: number] }>, E, R>;
-        readonly apply: (input: typeof Action.Input.Type) => Effect.Effect<Omit<typeof Action.Route.cases.source.Type, '_tag'>, E | Unmatched, R>;
-    };
-}
 type Source<E = never, R = never, EP = never, RP = never> = {
     readonly [Request in RpcGroup.Rpcs<typeof InterfaceDescription.Rpcs> as Request['_tag']]: (payload: Rpc.Payload<Request>) => Effect.Effect<Rpc.Success<Request>, E, R>;
 } & {
@@ -87,7 +72,29 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
 
     // --- [SOURCES]
 
-    static readonly fromToolbar = <E, R, EC = never, RC = never>({ current, listed, select, changes, options, pointer = Effect.succeed({}), canvas }: Toolbar<E, R, EC, RC>) => {
+    static readonly fromToolbar = <E, R, EC = never, RC = never>({
+        current,
+        listed,
+        select,
+        changes,
+        options,
+        pointer = Effect.succeed({}),
+        canvas,
+    }: {
+        readonly current: Effect.Effect<Tool, E, R>;
+        readonly listed?: Effect.Effect<readonly Tool[], E, R>;
+        readonly select: (id: string) => Effect.Effect<unknown, E, R>;
+        readonly changes?: Stream.Stream<unknown, EC, RC>;
+        readonly options?: {
+            readonly describe: (at: typeof Locator.Type) => Effect.Effect<readonly (typeof Control.Type)[], E, R>;
+            readonly operate: (tool: string, path: Array.NonEmptyReadonlyArray<string>, to: (typeof Operation.cases.press.Type)['to']) => Effect.Effect<unknown, E, R>;
+        };
+        readonly pointer?: Effect.Effect<Omit<typeof Pointer.Type, 'tool' | 'shortcut' | 'help'>, E, R>;
+        readonly canvas?: {
+            readonly view: Effect.Effect<Option.Option<{ readonly frame: typeof Element.Frame.Type; readonly transform: readonly [a: number, b: number, c: number, d: number, tx: number, ty: number] }>, E, R>;
+            readonly apply: (input: typeof Action.Input.Type) => Effect.Effect<Omit<typeof Action.Route.cases.source.Type, '_tag'>, E | Unmatched, R>;
+        };
+    }) => {
         const state = Effect.map(Effect.all([current, pointer], { concurrency: 'unbounded' }), ([tool, held]) => ({ tool, pointer: { ...held, ...Struct.pick(tool, ['shortcut', 'help']), tool: tool.label } satisfies typeof Pointer.Type }));
         const description = Effect.gen(function* () {
             const [now, tools, viewed] = yield* Effect.all([state, Effect.transposeOption(Option.fromUndefinedOr(listed)), Option.fromUndefinedOr(canvas).pipe(Option.map(Struct.get('view')), Effect.transposeOption)], { concurrency: 'unbounded' });
@@ -108,62 +115,67 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
         const take = Effect.fnUntraced(function* (id: string) {
             yield* select(id);
             const taken = yield* current;
-            return yield* taken.id === id ? Effect.void : Unmatched.of({ subject: 'active tool', query: Option.some(id), candidates: [taken.id, taken.label] });
-        });
-        const resolve = (to: string) =>
-            listed === undefined
-                ? Effect.succeed(to)
-                : listed.pipe(
-                      Effect.flatMap((tools) => Unmatched.single(tools, { subject: 'tool', query: Option.some(to), names: ({ id, label }) => [label, id] })),
-                      Effect.map(Struct.get('id')),
-                  );
-        const configure = Effect.fnUntraced(function* (key: string, path: Array.NonEmptyReadonlyArray<string>, to: (typeof Operation.cases.press.Type)['to']) {
-            if (options === undefined) {
-                return yield* Unmatched.of({ subject: 'tool option', query: Option.some(key) });
-            }
-            const { id } = yield* current;
-            if (id !== key) {
-                return yield* Unmatched.of({ subject: 'current tool option', query: Option.some(key), candidates: [id] });
-            }
-            return yield* options.operate(key, path, to);
-        });
-        const draw = Effect.fnUntraced(function* ({ locator, input }: typeof Operation.cases.pointer.Type) {
-            if (canvas === undefined || !Equal.equals(locator, CANVAS)) {
-                return yield* Unmatched.of({ subject: 'canvas', query: Option.some(formatLocator(locator)), candidates: canvas === undefined ? [] : [formatLocator(CANVAS)] });
-            }
-            if ((input.button ?? 'left') !== 'left' || input.by !== undefined || input.edge !== undefined || (input.count ?? 1) !== 1) {
-                return yield* new Cause.IllegalArgumentError(`canvas accepts left press or drag only, received ${Formatter.format(Struct.pick(input, ['button', 'by', 'edge', 'count']))}`);
-            }
-            const held = Option.getOrUndefined(yield* canvas.view);
-            if (held === undefined) {
-                return yield* new Cause.NoSuchElementError('no active document');
-            }
-            const [[left, top]] = held.frame;
-            const [a, b, c, d, tx, ty] = held.transform;
-            const place = ([x, y, ...rest]: (typeof Action.Input.Type)['pointer']): (typeof Action.Input.Type)['pointer'] => [a * (x - left) + c * (y - top) + tx, b * (x - left) + d * (y - top) + ty, ...rest];
-            return Action.Route.cases.source.make(yield* canvas.apply({ ...input, pointer: place(input.pointer), ...(input.path === undefined ? {} : { path: Array.map(input.path, place) }) }));
-        });
-        const press = Effect.fnUntraced(function* ({ locator, to }: typeof Operation.cases.press.Type) {
-            const target = Equal.equals([Array.headNonEmpty(locator)], TOOLBAR) ? Option.getOrUndefined(Array.get(locator, 1)) : undefined;
-            if (target === undefined) {
-                return yield* Unmatched.of({ subject: 'toolbar control', query: Option.some(formatLocator(locator)) });
-            }
-            const [role, key] = target;
-            const below = Array.map(Array.drop(locator, 2), Tuple.get(1));
-            yield* Match.value({ role, path: Array.isReadonlyArrayNonEmpty(below) ? below : undefined, to }).pipe(
-                Match.withReturnType<Effect.Effect<unknown, E | Unmatched | Cause.IllegalArgumentError, R>>(),
-                Match.when({ role: 'choice', path: Match.undefined, to: Match.string }, ({ to: named }) => Effect.flatMap(resolve(named), take)),
-                Match.when({ role: 'tool', path: Match.undefined, to: Match.undefined }, () => take(key)),
-                Match.when({ role: 'tool', path: Match.defined }, ({ path }) => configure(key, path, to)),
-                Match.orElse(() => new Cause.IllegalArgumentError(`${role} ${key}: expected tool name for choice, no value for tool, or option value, received ${typeof to}`)),
-            );
-            return yield* Effect.void;
+            return yield* Effect.when(Unmatched.of({ subject: 'active tool', query: Option.some(id), candidates: [taken.id, taken.label] }), Effect.succeed(taken.id !== id));
         });
         const reading = state.pipe(Effect.map(Struct.get('pointer')), Effect.result);
         return {
             roots: Effect.succeed([TOOLBAR]),
             describe: ({ within }: { readonly within?: typeof Locator.Type }) => (within === undefined || Equal.equals(within, TOOLBAR) ? description : Unmatched.of({ subject: 'toolbar container', query: Option.some(formatLocator(within)), candidates: [formatLocator(TOOLBAR)] })),
-            operate: Operation.match({ pointer: draw, press }),
+            operate: Operation.match({
+                pointer: Effect.fnUntraced(function* ({ locator, input }: typeof Operation.cases.pointer.Type) {
+                    if (canvas === undefined || !Equal.equals(locator, CANVAS)) {
+                        return yield* Unmatched.of({ subject: 'canvas', query: Option.some(formatLocator(locator)), candidates: canvas === undefined ? [] : [formatLocator(CANVAS)] });
+                    }
+                    if ((input.button ?? 'left') !== 'left' || input.by !== undefined || input.edge !== undefined || (input.count ?? 1) !== 1) {
+                        return yield* new Cause.IllegalArgumentError(`canvas accepts left press or drag only, received ${Formatter.format(Struct.pick(input, ['button', 'by', 'edge', 'count']))}`);
+                    }
+                    const held = Option.getOrUndefined(yield* canvas.view);
+                    if (held === undefined) {
+                        return yield* new Cause.NoSuchElementError('no active document');
+                    }
+                    const [[left, top]] = held.frame;
+                    const [a, b, c, d, tx, ty] = held.transform;
+                    const place = ([x, y, ...rest]: (typeof Action.Input.Type)['pointer']): (typeof Action.Input.Type)['pointer'] => [a * (x - left) + c * (y - top) + tx, b * (x - left) + d * (y - top) + ty, ...rest];
+                    return Action.Route.cases.source.make(yield* canvas.apply({ ...input, pointer: place(input.pointer), ...(input.path === undefined ? {} : { path: Array.map(input.path, place) }) }));
+                }),
+                press: Effect.fnUntraced(function* ({ locator, to }: typeof Operation.cases.press.Type) {
+                    const target = Equal.equals([Array.headNonEmpty(locator)], TOOLBAR) ? Option.getOrUndefined(Array.get(locator, 1)) : undefined;
+                    if (target === undefined) {
+                        return yield* Unmatched.of({ subject: 'toolbar control', query: Option.some(formatLocator(locator)) });
+                    }
+                    const [role, key] = target;
+                    const below = Array.map(Array.drop(locator, 2), Tuple.get(1));
+                    yield* Match.value({ role, path: Array.isReadonlyArrayNonEmpty(below) ? below : undefined, to }).pipe(
+                        Match.withReturnType<Effect.Effect<unknown, E | Unmatched | Cause.IllegalArgumentError, R>>(),
+                        Match.when({ role: 'choice', path: Match.undefined, to: Match.string }, ({ to: named }) =>
+                            Effect.flatMap(
+                                listed === undefined
+                                    ? Effect.succeed(named)
+                                    : listed.pipe(
+                                          Effect.flatMap((tools) => Unmatched.single(tools, { subject: 'tool', query: Option.some(named), names: ({ id, label }) => [label, id] })),
+                                          Effect.map(Struct.get('id')),
+                                      ),
+                                take,
+                            ),
+                        ),
+                        Match.when({ role: 'tool', path: Match.undefined, to: Match.undefined }, () => take(key)),
+                        Match.when({ role: 'tool', path: Match.defined }, ({ path }) =>
+                            Effect.gen(function* () {
+                                if (options === undefined) {
+                                    return yield* Unmatched.of({ subject: 'tool option', query: Option.some(key) });
+                                }
+                                const { id } = yield* current;
+                                if (id !== key) {
+                                    return yield* Unmatched.of({ subject: 'current tool option', query: Option.some(key), candidates: [id] });
+                                }
+                                return yield* options.operate(key, path, to);
+                            }),
+                        ),
+                        Match.orElse(() => new Cause.IllegalArgumentError(`${role} ${key}: expected tool name for choice, no value for tool, or option value, received ${typeof to}`)),
+                    );
+                    return yield* Effect.void;
+                }),
+            }),
             ...(changes === undefined
                 ? {}
                 : {
@@ -263,18 +275,9 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
             ),
         );
         const at = (path: typeof Locator.Type) => interned.pipe(HashMap.get(path), Option.getOrThrow);
-        const containers = (elements: (typeof Element.InterfaceTree.Type)['elements']): readonly (typeof Element.cases.container.Type)[] => Array.filter(elements, Element.isAnyOf(['container'])).flatMap((container) => [container, ...containers(container.children)]);
-        const paired = Record.intersection(singles(Array.filter(description.containers, ({ parent }) => parent === undefined)), singles(containers(tree.elements)), ([stated], [held]) => [stated.locator, held] as const);
+        const paired = Record.intersection(singles(Array.filter(description.containers, ({ parent }) => parent === undefined)), singles(containersIn(tree.elements)), ([stated], [held]) => [stated.locator, held] as const);
         const replaced = HashMap.fromIterable(Record.values(paired));
         const levels = HashSet.fromIterable(Array.map(description.containers, Struct.get('locator')));
-        const placeControl = ({ locator, opens, options = [], ...stated }: typeof Control.Type): typeof Element.cases.control.Type => ({
-            ...stated,
-            ...at(locator),
-            _tag: 'control',
-            positional: false,
-            ...(opens === undefined ? {} : { opens: at(opens).ref }),
-            children: Array.map(options, ({ locator: option, ...facts }) => ({ ...facts, ref: at(option).ref, _tag: 'option', children: [] })),
-        });
         const placed = Array.map(description.containers, ({ locator, parent, controls, ...stated }) => {
             const swap = replaced.pipe(HashMap.get(locator), Option.getOrUndefined);
             const nest = parent !== undefined && HashSet.has(levels, parent) ? at(parent).ref : undefined;
@@ -289,7 +292,17 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
                 text: [],
                 truncated: false,
                 opaque: false,
-                children: [...Array.map(controls, placeControl), ...(swap === undefined ? [] : Array.filter(swap.children, Element.isAnyOf(['container'])))],
+                children: [
+                    ...Array.map(controls, ({ locator: control, opens, options = [], ...facts }: typeof Control.Type): typeof Element.cases.control.Type => ({
+                        ...facts,
+                        ...at(control),
+                        _tag: 'control',
+                        positional: false,
+                        ...(opens === undefined ? {} : { opens: at(opens).ref }),
+                        children: Array.map(options, ({ locator: option, ...listed }) => ({ ...listed, ref: at(option).ref, _tag: 'option', children: [] })),
+                    })),
+                    ...(swap === undefined ? [] : Array.filter(swap.children, Element.isAnyOf(['container']))),
+                ],
             };
             return { node, swap, nest };
         });
@@ -325,6 +338,7 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const formatLocator = (locator: typeof Locator.Type) => Formatter.format(locator);
+const containersIn = (elements: (typeof Element.InterfaceTree.Type)['elements']): readonly (typeof Element.cases.container.Type)[] => Array.filter(elements, Element.isAnyOf(['container'])).flatMap((container) => [container, ...containersIn(container.children)]);
 const containerControls = Optic.id<InterfaceDescription>()
     .key('containers')
     .forEach((container) => container.key('controls'));

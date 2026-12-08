@@ -1,4 +1,4 @@
-import { Duration, Schema } from 'effect';
+import { Schema, SchemaTransformation } from 'effect';
 import { HttpApi, HttpApiEndpoint, HttpApiError, HttpApiGroup } from 'effect/http-api';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -15,6 +15,7 @@ class Notice extends Schema.Opaque<Notice>()(
     }),
 ) {}
 class Rows extends Schema.Opaque<Rows>()(Schema.Struct({ revision: Schema.Natural, items: Schema.Array(Row) })) {}
+class PollQuery extends Schema.Opaque<PollQuery>()(Schema.Struct({ after: Notice.fields.sequence, rows: Rows.fields.revision, idle: Schema.Boolean, wait: Schema.Finite.check(Schema.isGreaterThan(0)).pipe(Schema.decodeTo(Schema.Duration, SchemaTransformation.durationFromMillis)) })) {}
 class PollResult extends Schema.Opaque<PollResult>()(Schema.Struct({ notices: Schema.Array(Notice), rows: Rows })) {}
 
 class HandlesApi extends HttpApi.make('handles').add(
@@ -22,7 +23,7 @@ class HandlesApi extends HttpApi.make('handles').add(
         HttpApiEndpoint.post('bind', '/handles', { success: Binding }),
         HttpApiEndpoint.get('poll', '/handles/:handle/notices', {
             params: Binding.fields,
-            query: { after: Notice.fields.sequence, rows: Rows.fields.revision, idle: Schema.Boolean, wait: Schema.DurationFromMillis.check(Schema.makeIsGreaterThan({ order: Duration.Order })(Duration.zero)) },
+            query: PollQuery.fields,
             success: PollResult,
             error: HttpApiError.NotFoundNoContent,
         }),
@@ -34,6 +35,7 @@ class HandlesApi extends HttpApi.make('handles').add(
     static readonly Row = Row;
     static readonly Notice = Notice;
     static readonly Rows = Rows;
+    static readonly PollQuery = PollQuery;
     static readonly PollResult = PollResult;
 }
 

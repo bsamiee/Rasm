@@ -9,11 +9,11 @@ import { Tools } from '#/tools';
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-const Logs = Context.Reference<(row: Effect.Success<typeof Target.current>['row']) => Effect.Effect<(typeof AutomationClient.Diagnostics.Type)['folders'], Error>>('@rasm/automation-tools/diagnostics/Logs', { defaultValue: () => () => Effect.succeed([]) });
+const Logs = Context.Reference<(row: Effect.Success<typeof Target.current>['row']) => Effect.Effect<(typeof AutomationClient.Diagnostics.payloadSchema.Type)['folders'], Error>>('@rasm/automation-tools/diagnostics/Logs', { defaultValue: () => () => Effect.succeed([]) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeRecord = Schema.decodeUnknownEffect(Schema.fromJsonString(Tools.diagnostics.successSchema.fields.logs.value.fields.entry.members[0]));
+const decodeRecord = Schema.decodeUnknownEffect(Schema.fromJsonString(Tools.LogRecord));
 const Diagnostics = {
     Logs,
     run: Effect.fnUntraced(function* ({ application, ...query }: Tool.Parameters<typeof Tools.diagnostics>) {

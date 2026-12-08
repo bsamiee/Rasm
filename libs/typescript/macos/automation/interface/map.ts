@@ -13,8 +13,7 @@ import { InterfaceDescription } from '#/interface/description';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Application = typeof applications.schema.fields.body.Type;
-type Container = typeof containers.schema.fields.body.Type;
+type Container = typeof Entry.Type;
 type Watched = Pick<typeof Instance.Watched.Type, 'instance' | 'identifier' | 'language'>;
 type Change = Data.TaggedEnum<{
     Appeared: { readonly at: string };
@@ -67,6 +66,7 @@ const entry = <Atoms extends Schema.Top>(atoms: Atoms) =>
         ),
     });
 const Entry = Element.Condition.pipe(Schema.Array, entry);
+class Coverage extends Schema.Opaque<Coverage>()(Schema.Struct({ containers: Schema.Record(Schema.String, Schema.Natural), earlier: Schema.Natural, unopened: Schema.Natural })) {}
 const Interned = Schema.Struct({ conditions: Schema.Array(Element.Condition), ...Schema.Natural.pipe(Schema.Array, entry).fields }).pipe(
     Schema.decodeTo(Schema.toType(Entry), {
         decode: SchemaGetter.transformEffect((interned, options) => {
@@ -125,7 +125,7 @@ const containers = Table.make('containers', { ...Struct.pick(applications.schema
 const catalog = Catalog.make({ tables: [applications, containers] });
 const Change = Data.taggedEnum<Change>();
 
-class InterfaceMap extends Data.Class<{ readonly application: Application; readonly containers: Readonly<Record<string, Container>> }> {
+class InterfaceMap extends Data.Class<{ readonly application: typeof applications.schema.fields.body.Type; readonly containers: Readonly<Record<string, Container>> }> {
     // --- [LOOKUPS]
 
     static readonly #known = Function.memoize(({ application, containers: held }: InterfaceMap) => {
@@ -140,10 +140,10 @@ class InterfaceMap extends Data.Class<{ readonly application: Application; reado
             .map(({ text }) => text);
         return Record.isEmptyRecord(held) ? Option.none() : Option.some({ build, containers: Record.keys(current), labels: Array.dedupe(labels) });
     });
-    static readonly #coverage = Function.memoize(({ application, containers: held }: InterfaceMap) => {
+    static readonly #survey = Function.memoize(({ application, containers: held }: InterfaceMap) => {
         const build = Array.head(application.builds);
-        const current = Record.toEntries(held).filter(([, value]) => Equal.equals(build, value.container.stats.verified));
-        const openers = current
+        const current = Record.filter(held, ({ container }) => Equal.equals(build, container.stats.verified));
+        const unopened = Record.toEntries(current)
             .flatMap(([container, { controls }]) => Record.toEntries(controls).map(([control, stored]) => ({ container, control, stored })))
             .filter(({ stored: { retired, opens, label, kind, options } }) => {
                 if (Option.isSome(retired)) {
@@ -160,16 +160,15 @@ class InterfaceMap extends Data.Class<{ readonly application: Application; reado
                 return text !== undefined && (text.endsWith('…') || text.endsWith('...'));
             })
             .map(({ container, control }) => ({ container, control }));
-        return {
-            build,
-            containers: HashMap.fromIterable(
-                Map.groupBy(current, ([, { container }]) => container.kind)
-                    .entries()
-                    .map(([kind, grouped]) => [kind, grouped.length] as const),
+        const coverage: Coverage = {
+            containers: Record.map(
+                Array.groupBy(Record.values(current), ({ container }): string => container.kind),
+                Array.length,
             ),
-            earlier: Record.size(held) - current.length,
-            openers,
+            earlier: Record.size(held) - Record.size(current),
+            unopened: unopened.length,
         };
+        return { coverage, unopened };
     });
     static readonly #byOpener = Function.memoize(({ containers: held }: InterfaceMap) =>
         Record.fromEntries(
@@ -184,7 +183,11 @@ class InterfaceMap extends Data.Class<{ readonly application: Application; reado
     }
 
     get coverage() {
-        return InterfaceMap.#coverage(this);
+        return InterfaceMap.#survey(this).coverage;
+    }
+
+    get unopened() {
+        return InterfaceMap.#survey(this).unopened;
     }
 
     menu(opener: string) {
@@ -216,7 +219,11 @@ class InterfaceMap extends Data.Class<{ readonly application: Application; reado
 
     observe(read: typeof Element.Observation.Type, user: Pick<UserInfo<string>, 'username' | 'homedir'>): readonly [readonly Change[], InterfaceMap] {
         const { build, container, opened } = read;
-        const { hide, hideValue } = buildRedactor(read.documents, user);
+        const { username, homedir } = user;
+        const texts = Array.sort(Array.dedupe([...read.documents.flatMap((path) => [path, basename(path), basename(path, extname(path))]), homedir, username].filter(String.isNonEmpty)), Order.mapInput(Order.flip(Order.Number), String.length));
+        const pattern = Array.isReadonlyArrayNonEmpty(texts) ? new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])(?:${texts.map(RegExp.escape).join('|')})(?![\\p{L}\\p{M}\\p{N}])`, 'gu') : undefined;
+        const hide = pattern === undefined ? Function.identity<string> : (text: string) => text.replaceAll(pattern, (found) => (found === homedir ? '~' : '<private>'));
+        const hideValue = (value: typeof Element.Value.Type) => (Predicate.isString(value) ? hide(value) : value);
         const scope: (typeof Element.Observation.Type)['conditions'] = read.conditions.map(Element.Condition.matchOrElse({ value: (atom) => ({ ...atom, value: hideValue(atom.value) }) }, Function.identity));
         const shapes = Record.map(read.controls, (shape, locator) => ({
             ...Struct.evolve(shape, { label: Option.map(Struct.evolve({ text: hide })), help: Option.map(hide), options: Option.map(Array.map(hide)) }),
@@ -228,10 +235,75 @@ class InterfaceMap extends Data.Class<{ readonly application: Application; reado
         const held = Record.get(this.containers, container);
         const { controls: stored, container: last } = Option.getOrElse(held, (): Pick<Container, 'controls'> & { readonly container: Pick<Container['container'], 'openers' | 'scopes'> } => ({ controls: {}, container: { openers: [], scopes: [] } }));
         const cause: typeof read.opener = Option.exists(held, (prior) => !DateTime.isGreaterThan(opened, prior.container.stats.revision)) ? Option.none() : read.opener;
-        const record = recordStats(read);
-        const paired = matchMovedControls(shapes, stored, build);
-        const seen = reconcileSeen(shapes, stored, paired, scope, build, record);
-        const missed = reconcileAbsent(shapes, { controls: stored, scopes: last.scopes }, new Set(Record.values(paired)), application.builds, { ...read, scope });
+        const record = (stats: Option.Option<Container['container']['stats']>) =>
+            Option.match(stats, {
+                onNone: () => ({ seen: 1, missed: 0, first: read.at, last: read.at, revision: opened, since: build, verified: build, persistent: false, unexplained: [] }),
+                onSome: (prior) => ({ ...prior, seen: prior.seen + (DateTime.isGreaterThan(opened, prior.revision) ? 1 : 0), last: read.at, revision: DateTime.max(prior.revision, opened), verified: build }),
+            });
+        const [, pairs] = Array.mapAccum(
+            Record.toEntries(shapes).filter(([locator, shape]) => shape.positional && !Record.has(stored, locator)),
+            Record.toEntries(stored).filter(([locator, control]) => !Record.has(shapes, locator) && control.positional && Option.isNone(control.retired) && !Equal.equals(control.stats.verified, build)),
+            (left, [locator, shape]) => {
+                const to = Option.getOrUndefined(shape.frame);
+                const matched =
+                    to === undefined
+                        ? undefined
+                        : Option.getOrUndefined(
+                              Array.findFirst(left, ([, control]) => {
+                                  const from = Option.getOrUndefined(control.frame);
+                                  return from !== undefined && Equal.equals(Struct.pick(control, ALIKE), Struct.pick(shape, ALIKE)) && Math.max(Math.abs(from[0][0] - to[0][0]), Math.abs(from[0][1] - to[0][1])) <= 8;
+                              }),
+                          );
+                return matched === undefined ? ([left, Option.none()] as const) : ([left.filter(([at]) => at !== matched[0]), Option.some([locator, matched[0]] as const)] as const);
+            },
+        );
+        const paired = Record.fromEntries(Array.getSomes(pairs));
+        const seen = Record.map(shapes, (shape, locator) => {
+            const before = Option.getOrUndefined(Record.get(stored, paired[locator] ?? locator));
+            const verified = before !== undefined && Equal.equals(before.stats.verified, build);
+            const priorOptions = before === undefined ? undefined : Option.getOrUndefined(before.options);
+            const options = Option.map(shape.options, (listed) => (priorOptions !== undefined && !Equal.equals(priorOptions, listed) && (!Array.isArray(priorOptions) || verified) ? { count: listed.length } : listed));
+            const priorPresence = before === undefined ? undefined : Option.getOrUndefined(before.presence);
+            const fromLabel = before === undefined ? Option.none() : Option.map(before.label, Struct.get('text'));
+            const toLabel = Option.map(shape.label, Struct.get('text'));
+            const changes: readonly Change[] =
+                before === undefined
+                    ? [Change.Appeared({ at: locator })]
+                    : [
+                          ...(Option.isSome(before.retired) ? [Change.Appeared({ at: locator })] : []),
+                          ...(Equal.equals(fromLabel, toLabel) ? [] : [Change.Relabeled({ at: locator, from: fromLabel, to: toLabel })]),
+                          ...(Equal.equals(Struct.pick(before, STATIC), Struct.pick(shape, STATIC)) && (Equal.equals(before.options, options) || !Option.exists(options, Array.isArray)) ? [] : [Change.Changed({ at: locator })]),
+                      ];
+            return {
+                control: {
+                    ...shape,
+                    options,
+                    opens: Option.orElse(shape.opens, () => before?.opens ?? Option.none()),
+                    presence: priorPresence === undefined ? Option.none() : Option.some({ ...priorPresence, with: Array.union(priorPresence.with, scope) }),
+                    stats: { ...record(before === undefined ? Option.none() : Option.some(before.stats)), persistent: before !== undefined && (before.stats.persistent || Option.isSome(before.retired)) },
+                    retired: Option.none(),
+                    route: before?.route ?? Option.none(),
+                },
+                changes,
+            };
+        });
+        const recent = Array.take(application.builds, 2);
+        const moved = new Set(Record.values(paired));
+        const absent = Record.filter(stored, (control, locator) => !Record.has(shapes, locator) && !moved.has(locator) && !Option.exists(control.retired, (under) => !recent.includes(under)));
+        const scopesAt = Array.reduce(last.scopes, HashMap.empty<typeof opened, readonly (typeof Element.Condition.Type)[]>(), (acc, { at, atoms }) => HashMap.set(acc, at, [...acc.pipe(HashMap.get(at), Option.getOrElse(Array.empty)), ...atoms]));
+        const missed = Record.map(absent, (control, locator) => {
+            if (Option.isSome(control.retired) || read.truncated) {
+                return { control, changes: [] };
+            }
+            const seeded = Option.getOrUndefined(control.presence) ?? { with: scopesAt.pipe(HashMap.get(control.stats.last), Option.getOrElse(Array.empty)), against: [] };
+            const explained = Array.isReadonlyArrayNonEmpty(Array.intersection(Array.difference(scope, seeded.with).map(conditionSubject), seeded.with.map(conditionSubject)));
+            const unexplained = explained ? control.stats.unexplained : Array.take(Array.prepend(control.stats.unexplained, opened), RETIREMENT.misses);
+            const retiring = !explained && (!Equal.equals(control.stats.verified, build) || (!control.stats.persistent && unexplained.length >= RETIREMENT.misses && Array.dedupe(unexplained).length >= RETIREMENT.revisions));
+            return {
+                control: { ...control, presence: Option.some(explained ? { ...seeded, against: Array.union(seeded.against, scope) } : seeded), stats: { ...control.stats, missed: control.stats.missed + 1, unexplained }, retired: retiring ? build : Option.none() },
+                changes: retiring ? [Change.Retired({ at: locator })] : [],
+            };
+        });
         const observed = { ...seen, ...missed };
         const controls = Record.filterMap(observed, ({ control, changes }) => (Option.isNone(build) && changes.some(Change.$is('Retired')) ? Result.failVoid : Result.succeed(control)));
         const pending = HashSet.fromIterable(
@@ -267,16 +339,16 @@ class InterfaceMap extends Data.Class<{ readonly application: Application; reado
     }
 
     learn(described: InterfaceDescription): readonly [InterfaceDescription, InterfaceMap] {
-        const { builds, options: stored } = this.application;
+        const { builds } = this.application;
         const build = Array.head(builds);
-        const held = Option.flatMap(build, (at) => Record.get(stored, at)).pipe(Option.getOrElse(Array.empty), HashMap.fromIterable);
+        const held = Option.flatMap(build, (at) => Record.get(this.application.options, at)).pipe(Option.getOrElse(Array.empty), HashMap.fromIterable);
         const seen = described.containers
             .flatMap(Struct.get('controls'))
             .flatMap(({ value, options = [] }) => (value?._tag === 'text' ? options.filter(({ label }) => label === value.value) : []))
             .map(({ locator, ...stated }) => [locator, stated] as const);
         const learned = HashMap.union(held, HashMap.fromIterable(seen));
         const fresh = seen.some(([locator, stated]) => !held.pipe(HashMap.get(locator), Option.contains(stated)));
-        const taught = fresh ? Option.map(build, (at) => new InterfaceMap({ containers: this.containers, application: { ...this.application, options: { ...Record.filter(stored, (_, under) => builds.includes(under)), [at]: Array.fromIterable(learned) } } })) : Option.none();
+        const taught = fresh ? Option.map(build, (at) => new InterfaceMap({ containers: this.containers, application: { ...this.application, options: { ...Record.filter(this.application.options, (_, under) => builds.includes(under)), [at]: Array.fromIterable(learned) } } })) : Option.none();
         const enrich = controlOptions.modifyAll((option) => ({ ...option, ...learned.pipe(HashMap.get(option.locator), Option.getOrUndefined) }));
         return [InterfaceDescription.make(describedControls.modifyAll(Array.map(enrich))(described)), Option.getOrElse(taught, () => this)];
     }
@@ -319,6 +391,8 @@ class InterfaceMap extends Data.Class<{ readonly application: Application; reado
 
     // --- [STORAGE]
 
+    static readonly Entry = Entry;
+    static readonly Coverage = Coverage;
     static readonly catalog = catalog;
     static readonly Store = Context.Service<
         InterfaceMap,
@@ -337,7 +411,7 @@ class InterfaceMap extends Data.Class<{ readonly application: Application; reado
     static readonly open = Effect.fn('InterfaceMap.open')(function* (bundle: string, language: string) {
         const [loaded, user, sql, services] = yield* Effect.all([InterfaceMap.read(bundle, language), Effect.sync(() => userInfo()), SqlClient.SqlClient, Effect.context<Effect.Services<ReturnType<typeof InterfaceMap.read> | ReturnType<typeof Table.upsert>>>()]);
         const state = yield* SynchronizedRef.make(loaded);
-        const session = new Session(bundle, language, user, state, sql, services);
+        const session = new Session({ bundle, language, user, state, sql, services });
         return {
             present: session.present,
             observe: (read: typeof Element.Observation.Type) => session.observe(read),
@@ -360,7 +434,21 @@ class Session {
     readonly #services: Context.Context<Effect.Services<ReturnType<typeof InterfaceMap.read> | ReturnType<typeof Table.upsert>>>;
     readonly present: Effect.Effect<InterfaceMap>;
 
-    constructor(bundle: string, language: string, user: UserInfo<string>, state: SynchronizedRef.SynchronizedRef<InterfaceMap>, sql: SqlClient.SqlClient, services: Context.Context<Effect.Services<ReturnType<typeof InterfaceMap.read> | ReturnType<typeof Table.upsert>>>) {
+    constructor({
+        bundle,
+        language,
+        user,
+        state,
+        sql,
+        services,
+    }: {
+        readonly bundle: string;
+        readonly language: string;
+        readonly user: UserInfo<string>;
+        readonly state: SynchronizedRef.SynchronizedRef<InterfaceMap>;
+        readonly sql: SqlClient.SqlClient;
+        readonly services: Context.Context<Effect.Services<ReturnType<typeof InterfaceMap.read> | ReturnType<typeof Table.upsert>>>;
+    }) {
         this.#bundle = bundle;
         this.#language = language;
         this.#user = user;
@@ -416,101 +504,7 @@ class Session {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const buildRedactor = (documents: readonly string[], { username, homedir }: Pick<UserInfo<string>, 'username' | 'homedir'>) => {
-    const texts = Array.sort(Array.dedupe([...documents.flatMap((path) => [path, basename(path), basename(path, extname(path))]), homedir, username].filter(String.isNonEmpty)), Order.mapInput(Order.flip(Order.Number), String.length));
-    const pattern = Array.isReadonlyArrayNonEmpty(texts) ? new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])(?:${texts.map(RegExp.escape).join('|')})(?![\\p{L}\\p{M}\\p{N}])`, 'gu') : undefined;
-    const hide = pattern === undefined ? Function.identity<string> : (text: string) => text.replaceAll(pattern, (found) => (found === homedir ? '~' : '<private>'));
-    return { hide, hideValue: (value: typeof Element.Value.Type) => (Predicate.isString(value) ? hide(value) : value) };
-};
-const recordStats =
-    ({ at, opened, build }: Pick<typeof Element.Observation.Type, 'at' | 'opened' | 'build'>) =>
-    (stats: Option.Option<Container['container']['stats']>) =>
-        Option.match(stats, {
-            onNone: () => ({ seen: 1, missed: 0, first: at, last: at, revision: opened, since: build, verified: build, persistent: false, unexplained: [] }),
-            onSome: (prior) => ({ ...prior, seen: prior.seen + (DateTime.isGreaterThan(opened, prior.revision) ? 1 : 0), last: at, revision: DateTime.max(prior.revision, opened), verified: build }),
-        });
-const matchMovedControls = (shapes: Record.ReadonlyRecord<string, typeof Element.ControlDescriptor.Type & { readonly frame: Option.Option<typeof Element.Frame.Type>; readonly value: Option.Option<typeof Element.Value.Type> }>, stored: Container['controls'], build: Option.Option<string>) => {
-    const [, pairs] = Array.mapAccum(
-        Record.toEntries(shapes).filter(([locator, shape]) => shape.positional && !Record.has(stored, locator)),
-        Record.toEntries(stored).filter(([locator, control]) => !Record.has(shapes, locator) && control.positional && Option.isNone(control.retired) && !Equal.equals(control.stats.verified, build)),
-        (left, [locator, shape]) => {
-            const to = Option.getOrUndefined(shape.frame);
-            const matched =
-                to === undefined
-                    ? undefined
-                    : Option.getOrUndefined(
-                          Array.findFirst(left, ([, control]) => {
-                              const from = Option.getOrUndefined(control.frame);
-                              return from !== undefined && Equal.equals(Struct.pick(control, ALIKE), Struct.pick(shape, ALIKE)) && Math.max(Math.abs(from[0][0] - to[0][0]), Math.abs(from[0][1] - to[0][1])) <= 8;
-                          }),
-                      );
-            return matched === undefined ? ([left, Option.none()] as const) : ([left.filter(([at]) => at !== matched[0]), Option.some([locator, matched[0]] as const)] as const);
-        },
-    );
-    return Record.fromEntries(Array.getSomes(pairs));
-};
-const reconcileSeen = (
-    shapes: Record.ReadonlyRecord<string, typeof Element.ControlDescriptor.Type & { readonly frame: Option.Option<typeof Element.Frame.Type>; readonly value: Option.Option<typeof Element.Value.Type> }>,
-    stored: Container['controls'],
-    paired: Record.ReadonlyRecord<string, string>,
-    scope: (typeof Element.Observation.Type)['conditions'],
-    build: Option.Option<string>,
-    record: ReturnType<typeof recordStats>,
-) =>
-    Record.map(shapes, (shape, locator) => {
-        const before = Option.getOrUndefined(Record.get(stored, paired[locator] ?? locator));
-        const verified = before !== undefined && Equal.equals(before.stats.verified, build);
-        const priorOptions = before === undefined ? undefined : Option.getOrUndefined(before.options);
-        const options = Option.map(shape.options, (listed) => (priorOptions !== undefined && !Equal.equals(priorOptions, listed) && (!Array.isArray(priorOptions) || verified) ? { count: listed.length } : listed));
-        const priorPresence = before === undefined ? undefined : Option.getOrUndefined(before.presence);
-        const fromLabel = before === undefined ? Option.none() : Option.map(before.label, Struct.get('text'));
-        const toLabel = Option.map(shape.label, Struct.get('text'));
-        const changes: readonly Change[] =
-            before === undefined
-                ? [Change.Appeared({ at: locator })]
-                : [
-                      ...(Option.isSome(before.retired) ? [Change.Appeared({ at: locator })] : []),
-                      ...(Equal.equals(fromLabel, toLabel) ? [] : [Change.Relabeled({ at: locator, from: fromLabel, to: toLabel })]),
-                      ...(Equal.equals(Struct.pick(before, STATIC), Struct.pick(shape, STATIC)) && (Equal.equals(before.options, options) || !Option.exists(options, Array.isArray)) ? [] : [Change.Changed({ at: locator })]),
-                  ];
-        return {
-            control: {
-                ...shape,
-                options,
-                opens: Option.orElse(shape.opens, () => before?.opens ?? Option.none()),
-                presence: priorPresence === undefined ? Option.none() : Option.some({ ...priorPresence, with: Array.union(priorPresence.with, scope) }),
-                stats: { ...record(before === undefined ? Option.none() : Option.some(before.stats)), persistent: before !== undefined && (before.stats.persistent || Option.isSome(before.retired)) },
-                retired: Option.none(),
-                route: before?.route ?? Option.none(),
-            },
-            changes,
-        };
-    });
 const conditionSubject = Element.Condition.matchOrElse({ value: ({ _tag, at }) => ({ _tag, at }) }, ({ _tag }) => ({ _tag }));
-const reconcileAbsent = (
-    shapes: Record.ReadonlyRecord<string, unknown>,
-    { controls: stored, scopes }: { readonly controls: Container['controls']; readonly scopes: Container['container']['scopes'] },
-    moved: ReadonlySet<string>,
-    builds: readonly string[],
-    { build, opened, truncated, scope }: Pick<typeof Element.Observation.Type, 'build' | 'opened' | 'truncated'> & { readonly scope: (typeof Element.Observation.Type)['conditions'] },
-) => {
-    const recent = Array.take(builds, 2);
-    const absent = Record.filter(stored, (control, locator) => !Record.has(shapes, locator) && !moved.has(locator) && !Option.exists(control.retired, (under) => !recent.includes(under)));
-    const scopesAt = Array.reduce(scopes, HashMap.empty<typeof opened, readonly (typeof Element.Condition.Type)[]>(), (acc, { at, atoms }) => HashMap.set(acc, at, [...acc.pipe(HashMap.get(at), Option.getOrElse(Array.empty)), ...atoms]));
-    return Record.map(absent, (control, locator) => {
-        if (Option.isSome(control.retired) || truncated) {
-            return { control, changes: [] };
-        }
-        const seeded = Option.getOrUndefined(control.presence) ?? { with: scopesAt.pipe(HashMap.get(control.stats.last), Option.getOrElse(Array.empty)), against: [] };
-        const explained = Array.isReadonlyArrayNonEmpty(Array.intersection(Array.difference(scope, seeded.with).map(conditionSubject), seeded.with.map(conditionSubject)));
-        const unexplained = explained ? control.stats.unexplained : Array.take(Array.prepend(control.stats.unexplained, opened), RETIREMENT.misses);
-        const retiring = !explained && (!Equal.equals(control.stats.verified, build) || (!control.stats.persistent && unexplained.length >= RETIREMENT.misses && Array.dedupe(unexplained).length >= RETIREMENT.revisions));
-        return {
-            control: { ...control, presence: Option.some(explained ? { ...seeded, against: Array.union(seeded.against, scope) } : seeded), stats: { ...control.stats, missed: control.stats.missed + 1, unexplained }, retired: retiring ? build : Option.none() },
-            changes: retiring ? [Change.Retired({ at: locator })] : [],
-        };
-    });
-};
 const describedControls = Optic.id<InterfaceDescription>()
     .key('containers')
     .forEach((container) => container.key('controls'));
@@ -526,16 +520,17 @@ const makeStore = Effect.gen(function* () {
         idleTimeToLive: Duration.infinity,
     });
     const acquire = ({ instance, identifier, language }: Watched) => RcMap.get(driven, { instance, identifier, language }).pipe(Effect.tapError(Function.constant(RcMap.invalidate(driven, { instance, identifier, language }))));
-    const recordObservation = Effect.fnUntraced(
-        function* ({ watched, observation }: { readonly watched: Watched; readonly observation: typeof Element.Observation.Type }) {
-            const opened = yield* acquire(watched);
-            yield* opened.observe(observation);
-        },
-        (effect, { watched }) => effect.pipe(Effect.scoped, Effect.ignore({ log: 'Warn', message: 'interface map observation failed' }), Effect.annotateLogs(watched)),
-    );
     yield* server.observations.pipe(
         Stream.filterMap(({ instance, identifier, language, observation }) => (identifier === undefined ? Result.failVoid : Result.succeed({ watched: { instance, identifier, language }, observation }))),
-        Stream.mapEffect(recordObservation),
+        Stream.mapEffect(
+            Effect.fnUntraced(
+                function* ({ watched, observation }: { readonly watched: Watched; readonly observation: typeof Element.Observation.Type }) {
+                    const opened = yield* acquire(watched);
+                    yield* opened.observe(observation);
+                },
+                (effect, { watched }) => effect.pipe(Effect.scoped, Effect.ignore({ log: 'Warn', message: 'interface map observation failed' }), Effect.annotateLogs(watched)),
+            ),
+        ),
         Stream.runDrain,
         Effect.tapCause((cause) => Effect.logError('interface map observations ended', cause)),
         Effect.forkScoped,
@@ -545,12 +540,16 @@ const makeStore = Effect.gen(function* () {
         read: Effect.fnUntraced(
             function* (bundle: string) {
                 const rows = yield* Table.select(applications, { bundle: [bundle] });
-                const readLanguage = Effect.fnUntraced(function* ({ language }: { readonly language: string }) {
-                    const opened = yield* RcMap.getOption(maps, { identifier: bundle, language });
-                    const map = yield* Option.match(opened, { onNone: () => InterfaceMap.read(bundle, language), onSome: (held) => held.present });
-                    return [language, map] as const;
-                });
-                return Record.fromEntries(yield* Effect.forEach(rows, readLanguage));
+                return Record.fromEntries(
+                    yield* Effect.forEach(
+                        rows,
+                        Effect.fnUntraced(function* ({ language }: { readonly language: string }) {
+                            const opened = yield* RcMap.getOption(maps, { identifier: bundle, language });
+                            const map = yield* Option.match(opened, { onNone: () => InterfaceMap.read(bundle, language), onSome: (held) => held.present });
+                            return [language, map] as const;
+                        }),
+                    ),
+                );
             },
             Effect.scoped,
             Effect.provideContext(stored),

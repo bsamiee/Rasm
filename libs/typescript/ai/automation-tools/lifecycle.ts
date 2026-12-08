@@ -112,10 +112,7 @@ const Applications = {
                             ...aimed(target),
                             installation: row,
                             ...Option.match(opening, { onNone: () => ({}), onSome: ({ parameters }) => ({ opening: parameters }) }),
-                            maps: mapped.pipe(
-                                Result.getOrElse(Record.empty<string, InterfaceMap>),
-                                Record.map(({ coverage: { containers, earlier, openers } }) => ({ containers: Record.fromEntries(containers), earlier, unopened: openers.length })),
-                            ),
+                            maps: mapped.pipe(Result.getOrElse(Record.empty<string, InterfaceMap>), Record.map(Struct.get('coverage'))),
                             instances: target.matching(instances)(row).matched,
                             unread: [
                                 ...row.unread,
@@ -148,8 +145,8 @@ const Applications = {
                                 name: row.name,
                                 url: row.url,
                                 instances: matched,
+                                drivenBy: row.drivenBy,
                                 ...(Array.isReadonlyArrayEmpty(opens) ? {} : { opens }),
-                                ...Option.match(row.drivenBy, { onNone: () => ({}), onSome: ({ server: owner }) => ({ drivenBy: owner }) }),
                             })),
                             ...(Array.isReadonlyArrayEmpty(documents) ? { installed: installed ? top.filter(({ url }) => !listed.has(url.href)).map(Struct.get('name')) : top.length } : {}),
                         } satisfies Listed;

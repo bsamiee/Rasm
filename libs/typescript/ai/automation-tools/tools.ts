@@ -8,8 +8,10 @@ import { AutomationClient } from '@rasm/macos-automation/client';
 import { Element } from '@rasm/macos-automation/element';
 import { Event } from '@rasm/macos-automation/event';
 import { ApplicationFailure } from '@rasm/macos-automation/failure';
+import { InterfaceMap } from '@rasm/macos-automation/interface/map';
+import { HandlesApi } from '@rasm/mcp/handles';
 import { Server } from '@rasm/mcp/server';
-import { Array, Context, Duration, Effect, Schema, SchemaGetter, SchemaTransformation, Struct } from 'effect';
+import { Array, Context, Effect, Schema, SchemaGetter, Struct } from 'effect';
 import { Tool } from 'effect/ai';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -25,18 +27,15 @@ const At = Schema.Union([Element.Ref, Schema.NonEmptyString]).annotate({ descrip
 const Sample = Schema.Array(Schema.Finite)
     .check(Schema.isMinLength(2), Schema.isMaxLength(5))
     .pipe(Schema.refine(Schema.is(Action.Input.fields.pointer), { expected: '[x, y], [x, y, pressure], or [x, y, pressure, tiltX, tiltY]' }));
-const Key = Schema.Union([Schema.String, Element.Shortcut.fields.key.members[3]])
+const Key = Schema.Union([Schema.String, Element.KeyCode])
     .annotate({ description: 'Character, key name (return, tab, escape, left, f1-f19, ...), or virtual key code' })
     .pipe(Schema.decodeTo(Element.Shortcut.fields.key, { decode: SchemaGetter.passthrough(), encode: SchemaGetter.passthrough() }));
 const HoldModifiers = Schema.Array(Element.Modifier).check(Schema.isMinLength(1)).pipe(Schema.refine(Array.isReadonlyArrayNonEmpty));
 const Position = Schema.Union([At, Sample]);
-const WithinMinute = Schema.makeIsBetween({ order: Duration.Order })({ minimum: Duration.zero, maximum: Duration.minutes(1), exclusiveMinimum: true });
-const seconds = <T>(description: string, millis: Schema.Codec<T, number>) =>
-    Schema.optionalKey(Schema.Finite.annotate({ description }).pipe(Schema.decodeTo(millis, SchemaTransformation.transform({ decode: (given: number) => Duration.toMillis(Duration.seconds(given)), encode: (given: number) => Duration.toSeconds(Duration.millis(given)) }))));
 const timing = {
-    hold: seconds('Seconds from down to up', Action.Step.cases.hold.fields.hold),
-    every: seconds('Seconds between press starts', Action.Step.cases.hold.fields.hold),
-    jitter: seconds('Seconds each start varies by, with every', Action.Step.cases.hold.fields.hold),
+    hold: Schema.optionalKey(Action.Timing.hold.schema.pipe(Schema.annotateEncoded({ description: 'Milliseconds from down to up' }))),
+    every: Schema.optionalKey(Action.Timing.every.schema.pipe(Schema.annotateEncoded({ description: 'Milliseconds between press starts' }))),
+    jitter: Schema.optionalKey(Action.Timing.jitter.schema.pipe(Schema.annotateEncoded({ description: 'Milliseconds each start varies by, with every' }))),
     count: Action.Timing.count.annotate({ description: 'Presses, 2 a double click' }),
     edge: Action.Timing.edge.annotate({ description: 'Posts that edge alone' }),
 };
@@ -83,7 +82,7 @@ const Step = Schema.Union([
 const Shown = Schema.Literals(['front', 'all', 'document', 'object']);
 const Clipboard = Schema.Literal('clipboard');
 const Frame = Capture.Frame.mapFields(Struct.omit(['png']));
-const Remembered = Schema.Struct({ path: Schema.String, kind: Schema.Union([Element.cases.container.fields.kind, Element.cases.control.fields.kind]), value: Schema.optionalKey(Schema.Union([Element.AttributeValue, Element.Value])) });
+const Remembered = Schema.Struct({ path: Schema.String, kind: Schema.Union([InterfaceMap.Entry.fields.container.fields.kind, InterfaceMap.Entry.fields.controls.value.fields.kind]), value: Schema.optionalKey(Schema.Union([Element.AttributeValue, Element.Value])) });
 const LogRecord = Schema.Struct({ timestamp: Schema.DateTimeUtcFromString, severity_text: Schema.String, scope: Schema.optionalKey(Schema.String), body: Schema.String, attributes: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)) });
 const parameters = <Shown extends Schema.Literals<readonly string[]>>(shown: Shown) => {
     const objects = shown.literals.includes('object');
@@ -100,13 +99,13 @@ const parameters = <Shown extends Schema.Literals<readonly string[]>>(shown: Sho
         id: Schema.optionalKey(Schema.String.annotate({ description: objects ? 'Document URL a result prints, or object specifier' : 'Document URL a result prints' })),
         annotations: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Draws the frame and reference of each control' })),
         text: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Reads on-screen text with clickable coordinates; automatic on opaque windows' })),
-        seconds: seconds('Recording length, returned as key frames', Capture.fields.mode.cases.recording.fields.duration.check(WithinMinute)),
+        duration: Schema.optionalKey(Capture.fields.mode.cases.recording.fields.duration.pipe(Schema.annotateEncoded({ description: 'Milliseconds of recording, returned as key frames' }))),
         frames: Capture.fields.mode.cases.recording.fields.keyFrameLimit.annotate({ description: 'Most key frames, 1 the last state', default: frames }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(frames))),
         into: Schema.optionalKey(ApplicationCatalog.Location.check(Schema.makeFilter((url: URL) => url.protocol === 'file:', { expected: 'absolute file path or file URL' })).pipe(Schema.annotateEncoded({ description: 'Path the recording is also written to, .mov or .mp4' }))),
     }).check(
-        Schema.makeFilter(({ of, id, annotations = false, text = false, seconds: span, into }: { readonly of?: unknown; readonly id?: string; readonly annotations?: boolean; readonly text?: boolean; readonly seconds?: Duration.Duration; readonly into?: URL }) => [
-            ...(span !== undefined && (annotations || text || of === 'object') ? [{ path: ['seconds'], issue: `not taken with ${EITHER.format(['annotations', 'text', ...(objects ? ['of:"object"'] : [])])}` }] : []),
-            ...(into !== undefined && span === undefined ? [{ path: ['into'], issue: 'takes seconds' }] : []),
+        Schema.makeFilter(({ of, id, annotations = false, text = false, duration, into }: { readonly of?: unknown; readonly id?: string; readonly annotations?: boolean; readonly text?: boolean; readonly duration?: unknown; readonly into?: URL }) => [
+            ...(duration !== undefined && (annotations || text || of === 'object') ? [{ path: ['duration'], issue: `not taken with ${EITHER.format(['annotations', 'text', ...(objects ? ['of:"object"'] : [])])}` }] : []),
+            ...(into !== undefined && duration === undefined ? [{ path: ['into'], issue: 'takes duration' }] : []),
             ...(id === undefined && (of === 'document' || of === 'object')
                 ? [
                       {
@@ -131,15 +130,15 @@ const applications = Tool.make('applications', {
         activate: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Brings the application in front' })),
         opening: Schema.optionalKey(Schema.Record(Schema.String, Schema.Union([Schema.Boolean, Schema.Finite, Schema.String])).annotate({ description: 'Open command parameters a described application lists' })),
         mode: Schema.optionalKey(Instance.QuitMode.annotate({ description: 'Unsaved documents at close, asking when absent, forcing kills the process' })),
-        wait: seconds('Most seconds close waits', Schema.DurationFromMillis.check(Schema.makeIsGreaterThan({ order: Duration.Order })(Duration.zero))),
+        wait: Schema.optionalKey(HandlesApi.PollQuery.fields.wait.pipe(Schema.annotateEncoded({ description: 'Most milliseconds close waits' }))),
     }),
     success: Schema.Struct({
         target: Schema.optionalKey(Instance.fields.instance),
-        applications: Schema.Struct({ ...Struct.pick(Installation.fields, ['name', 'url']), instances: Instance.pipe(Schema.Array), opens: Schema.URL.pipe(Schema.Array, Schema.optionalKey), drivenBy: Schema.optionalKey(Schema.String) }).pipe(Schema.Array, Schema.optionalKey),
+        applications: Schema.Struct({ ...Struct.pick(ApplicationCatalog.Application.fields, ['name', 'url', 'drivenBy']), instances: Instance.pipe(Schema.Array), opens: Schema.URL.pipe(Schema.Array, Schema.optionalKey) }).pipe(Schema.Array, Schema.optionalKey),
         installed: Schema.optionalKey(Schema.Union([Schema.Natural, Schema.Array(Schema.String)])),
-        installation: Schema.optionalKey(Installation),
+        installation: Schema.optionalKey(ApplicationCatalog.Application),
         opening: Schema.optionalKey(Installation.Dictionary.fields.command.value.fields.parameters),
-        maps: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({ containers: Schema.Record(Schema.String, Schema.Natural), earlier: Schema.Natural, unopened: Schema.Natural }))),
+        maps: Schema.optionalKey(Schema.Record(Schema.String, InterfaceMap.Coverage)),
         instances: Instance.pipe(Schema.Array, Schema.optionalKey),
         launched: Schema.optionalKey(Schema.Struct({ created: Schema.Boolean, replacedOnDisk: Schema.optionalKey(Schema.Boolean), reply: Schema.optionalKey(Schema.Json), failed: Schema.Array(ApplicationFailure.Stated), otherAgents: Schema.Natural })),
         activation: Schema.optionalKey(ApplicationFailure.read(Instance.ActivationState)),
@@ -173,7 +172,7 @@ const inspect = Tool.make('inspect', {
         kind: Schema.optionalKey(Element.cases.control.fields.kind.annotate({ description: 'Works with or without find' })),
         unopened: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Lists openers of menus, dialogs, or options never seen open' })),
         from: Schema.optionalKey(Element.ReadScope.cases.rows.fields.from.annotate({ description: 'First row of a collection read, 0 when absent' })),
-        wait: seconds('Most seconds to wait for a change since the last read', Schema.DurationFromMillis.check(WithinMinute)),
+        wait: Schema.optionalKey(HandlesApi.PollQuery.fields.wait.pipe(Schema.annotateEncoded({ description: 'Most milliseconds to wait for a change since the last read' }))),
     }),
     success: Schema.Struct({
         tree: Schema.optionalKey(Element.InterfaceTree),
@@ -208,17 +207,16 @@ const diagnostics = Tool.make('diagnostics', {
     description: 'Reads newest log lines of this server, or of an application beside its crash and hang reports, samples, and unified log entries',
     parameters: Schema.Struct({
         application: Schema.optionalKey(Schema.String.annotate({ description: 'This server when absent' })),
-        since: AutomationClient.Diagnostics.fields.since.annotate({ description: 'Seconds back, at most to instance launch' }),
-        limit: AutomationClient.Diagnostics.fields.limit.annotate({ description: 'Most entries of each kind', default: LIMIT }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(LIMIT))),
-        find: AutomationClient.Diagnostics.fields.find.annotate({ description: 'Text in log lines and entries, ignoring case' }),
+        since: Schema.optionalKey(AutomationClient.Diagnostics.payloadSchema.fields.since.schema.pipe(Schema.annotateEncoded({ description: 'Milliseconds back, at most to instance launch' }))),
+        limit: AutomationClient.Diagnostics.payloadSchema.fields.limit.annotate({ description: 'Most entries of each kind', default: LIMIT }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(LIMIT))),
+        find: AutomationClient.Diagnostics.payloadSchema.fields.find.annotate({ description: 'Text in log lines and entries, ignoring case' }),
     }),
-    success: Schema.Struct({
-        reports: Schema.Array(Instance.Report),
-        samples: Schema.Array(Schema.URL),
-        logs: Schema.Array(Schema.Struct({ file: Schema.String, entry: Schema.Union([LogRecord, Schema.String]) })),
-        unified: ApplicationFailure.read(Schema.Array(Action.LogEntry)),
-        unreadable: Schema.Array(Schema.String),
-    }),
+    success: AutomationClient.Diagnostics.successSchema.mapFields(
+        Struct.evolve({
+            logs: (logs) => Schema.Array(logs.value.mapFields(({ file }) => ({ file, entry: Schema.Union([LogRecord, Schema.String]) }))),
+            unreadable: Schema.toType,
+        }),
+    ),
     failure: Schema.ErrorInstance(),
     dependencies: [Server.Handle],
 }).annotate(Tool.Readonly, true);
@@ -237,6 +235,7 @@ const Tools = {
     }).annotate(Tool.OpenWorld, false),
     diagnostics,
     Clipboard,
+    LogRecord,
     frames,
     rows,
 } as const;

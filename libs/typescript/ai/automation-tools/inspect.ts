@@ -68,7 +68,7 @@ const Inspect = {
         const merged = Option.getOrElse(yield* handle.get(InterfaceIndex.Last), () => read);
         const remembered = Option.filter(at, (node) => !node.live);
         const under = Option.map(at, (node) => (node.live ? Array.drop(descend(shown, node.element.ref), 1) : InterfaceIndex.recall(merged, node.element.locator)));
-        const among = unopened ? merged.map.coverage.openers.flatMap(({ control }) => InterfaceIndex.locate(merged, control)) : Option.getOrUndefined(under);
+        const among = unopened ? merged.map.unopened.flatMap(({ control }) => InterfaceIndex.locate(merged, control)) : Option.getOrUndefined(under);
         const items = searched ? Option.some(InterfaceIndex.find(merged, { query: find ?? '', kind: Option.fromUndefinedOr(kind), among })) : Option.map(remembered, (node) => [node, ...InterfaceIndex.recall(merged, node.element.locator)]);
         const focus = at.pipe(
             Option.filter((node) => node.live),

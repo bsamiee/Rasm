@@ -155,7 +155,7 @@ package actor SessionRegistry {
     package nonisolated func diagnostics(
         application: (url: URL, instance: ProcessInstance?)?,
         folders: [LogLine.Folder],
-        since: Double?,
+        since: Duration?,
         limit: Int,
         find: String?,
         matching: @escaping @Sendable () -> NSPredicate,
@@ -182,7 +182,7 @@ package actor SessionRegistry {
                 case (.none, .some(let bundle)): { report in report.isWritten(by: bundle) }
                 case (.none, .none): { _ in false }
             }
-        let earliest = [since.map { since in Date.now.addingTimeInterval(-since) }, running?.application.launchDate].compactMap(\.self).max()
+        let earliest = [since.map { since in Date.now.addingTimeInterval(-(since / .seconds(1))) }, running?.application.launchDate].compactMap(\.self).max()
         let reports = DiagnosticReport.reports(since: earliest ?? .distantPast, limit: limit, where: owns)
         let (samples, unsampled): ([URL], [ProcessFailure]) =
             switch Result(catching: { () throws(ProcessFailure) -> [URL] in try running?.process.samples(since: earliest ?? .distantPast) ?? [] }) {
