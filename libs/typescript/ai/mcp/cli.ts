@@ -21,7 +21,6 @@ import { Server } from '#/server';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0));
 const Subscription = Schema.Struct({ method: Schema.Literal('subscriptions/listen') });
 const Called = Schema.Struct({ _tag: Schema.tag('Request'), id: Schema.Union([Schema.String, Schema.Finite]), isNotification: Schema.optionalKey(Schema.Never) });
 const callProtocol = Option.getOrThrow(Array.findFirst(Server.protocols, (adapter): adapter is Extract<typeof adapter, { readonly runtime: McpProtocol.StatelessRuntimeDescriptor }> => adapter.runtime._tag === 'Stateless'));
@@ -44,7 +43,7 @@ const Settings = {
         'Comma-separated Host headers accepted beyond loopback and the bound address',
     ),
     retention: schemaOption('retention', { base: Flag.String, schema: Schema.DurationFromString, fallback: Duration.hours(1) }, 'How long an idle handle stays'),
-    limit: schemaOption('notices', { base: Flag.Int, schema: PositiveInt, fallback: 256 }, 'Notices a handle keeps before the oldest drop'),
+    limit: schemaOption('notices', { base: Flag.Int, schema: Schema.Int.check(Schema.isGreaterThan(0)), fallback: 256 }, 'Notices a handle keeps before the oldest drop'),
     within: schemaOption('answer-within', { base: Flag.String, schema: Schema.DurationFromString, fallback: Duration.seconds(50) }, 'How long a call runs before it returns early, its result leading a later one'),
 };
 const CallArguments = {

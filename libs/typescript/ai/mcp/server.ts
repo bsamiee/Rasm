@@ -231,7 +231,7 @@ class Server extends Context.Service<
                     TxSubscriptionRef.get,
                     Effect.map((slot) => ({ notices: [], rows: slot.rows })),
                 );
-                return yield* taken.pipe(Effect.timeoutOrElse({ duration: Duration.seconds(wait), orElse: () => unanswered }), Effect.raceFirst(state.draining.pipe(Deferred.await, Effect.andThen(unanswered))));
+                return yield* taken.pipe(Effect.timeoutOrElse({ duration: wait, orElse: () => unanswered }), Effect.raceFirst(state.draining.pipe(Deferred.await, Effect.andThen(unanswered))));
             }, Effect.scoped),
             press: Effect.fnUntraced(function* (handle: string, pressed: string) {
                 const { row } = yield* findHandle(state, handle);

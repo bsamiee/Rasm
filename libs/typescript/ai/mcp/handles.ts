@@ -1,4 +1,4 @@
-import { Schema } from 'effect';
+import { Duration, Schema } from 'effect';
 import { HttpApi, HttpApiEndpoint, HttpApiError, HttpApiGroup } from 'effect/http-api';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -22,7 +22,7 @@ class HandlesApi extends HttpApi.make('handles').add(
         HttpApiEndpoint.post('bind', '/handles', { success: Binding }),
         HttpApiEndpoint.get('poll', '/handles/:handle/notices', {
             params: Binding.fields,
-            query: { after: Notice.fields.sequence, rows: Rows.fields.revision, idle: Schema.Boolean, wait: Schema.Finite.check(Schema.isGreaterThan(0)) },
+            query: { after: Notice.fields.sequence, rows: Rows.fields.revision, idle: Schema.Boolean, wait: Schema.DurationFromMillis.check(Schema.makeIsGreaterThan({ order: Duration.Order })(Duration.zero)) },
             success: PollResult,
             error: HttpApiError.NotFoundNoContent,
         }),

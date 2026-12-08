@@ -10,7 +10,7 @@ import { sdk } from '#/sdk';
 const Advisory = Schema.Record(Schema.String, Schema.Int);
 class Pressure extends Schema.Opaque<Pressure>()(
     Schema.Struct({
-        memory: Schema.Struct({ pressure: Schema.Literals(Struct.keys(sdk.enumerations.dispatch_source_memorypressure_flags_t)), freePercentage: Schema.Int }),
+        memory: Schema.Struct({ pressure: Schema.Literals(Struct.keys(sdk.enumerations.dispatch_source_memorypressure_flags_t)), freePercentage: Schema.Natural }),
         thermal: Schema.Literals(Struct.keys(sdk.enumerations.OSThermalPressureLevel)),
         advisory: Schema.Record(Schema.String, Schema.Literals(Struct.keys(sdk.enumerations.IOSystemLoadAdvisoryLevel))),
         lowPowerMode: Schema.Boolean,

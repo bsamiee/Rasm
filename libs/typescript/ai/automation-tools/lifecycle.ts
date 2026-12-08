@@ -84,7 +84,7 @@ const Applications = {
                         }),
                     );
                 }
-                const bound = UndefinedOr.match(wait, { onUndefined: () => Duration.infinity, onDefined: Duration.seconds });
+                const bound = wait ?? Duration.infinity;
                 yield* Target.hold(quit.map(({ instance }) => Target.Hold.Quitting({ instance })));
                 const outcomes = yield* Effect.forEach(quit, ({ instance }) => server.quit({ instance, ...Struct.pick(given, ['mode']) }).pipe(Effect.timeoutOrElse({ duration: bound, orElse: () => Effect.fail(new Cause.TimeoutError(`quit unanswered in ${Duration.format(bound)}`)) }), Effect.result), {
                     concurrency: 'unbounded',

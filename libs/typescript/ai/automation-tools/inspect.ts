@@ -2,7 +2,7 @@ import { AutomationClient } from '@rasm/macos-automation/client';
 import { Element } from '@rasm/macos-automation/element';
 import type { Event } from '@rasm/macos-automation/event';
 import { Server } from '@rasm/mcp/server';
-import { Array, Cause, Duration, Effect, Fiber, Match, Option, Record, Result, Stream, UndefinedOr } from 'effect';
+import { Array, Cause, Effect, Fiber, Match, Option, Record, Result, Stream, UndefinedOr } from 'effect';
 import type { Tool } from 'effect/ai';
 import { InterfaceIndex } from '#/interface-index';
 import { Target } from '#/target';
@@ -23,11 +23,11 @@ const Inspect = {
         const searched = find !== undefined || kind !== undefined || unopened;
         const before = yield* InterfaceIndex.lastOf(live.instance);
         const next = yield* Option.fromUndefinedOr(wait).pipe(
-            Option.map((seconds) =>
+            Option.map((bound) =>
                 server.changes.pipe(
                     Stream.filter(({ instance }) => instance === live.instance),
                     Stream.runHead,
-                    Effect.timeoutOption(Duration.seconds(seconds)),
+                    Effect.timeoutOption(bound),
                     Effect.map(Option.flatten),
                     Effect.forkScoped({ startImmediately: true }),
                 ),

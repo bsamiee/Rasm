@@ -1,11 +1,11 @@
 import { Instance } from '@rasm/macos-automation/application/instance';
-import type { Capture } from '@rasm/macos-automation/capture';
+import { Capture } from '@rasm/macos-automation/capture';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { Element } from '@rasm/macos-automation/element';
 import { ApplicationFailure } from '@rasm/macos-automation/failure';
 import { Server } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/tool-call';
-import { Array, Cause, Config, Context, Duration, Effect, Equal, Match, Option, Predicate, Record, Result, Schema, Struct, SubscriptionRef, Tuple } from 'effect';
+import { Array, Cause, Config, Context, Effect, Equal, Match, Option, Predicate, Record, Result, Schema, Struct, SubscriptionRef, Tuple } from 'effect';
 import { McpSchema, type Tool } from 'effect/ai';
 import { Flag, GlobalFlag } from 'effect/cli';
 import { InterfaceIndex } from '#/interface-index';
@@ -23,7 +23,7 @@ const NUMBERS = new Intl.ListFormat('en');
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Pixels = Schema.Int.check(Schema.isGreaterThan(0));
+const Pixels = Capture.fields.longestSide.from.schema;
 const Side = GlobalFlag.Setting('longest-side')({
     flag: Flag.Int('longest-side').pipe(Flag.withSchema(Pixels), Flag.withFallbackConfig(Config.schema(Pixels, ['longest', 'side'])), Flag.withDefault(1568), Flag.withDescription('Longest side in pixels of each image a view returns')),
 });
@@ -111,7 +111,7 @@ const View = {
         const named = Effect.fromNullishOr(id);
         const mode = Effect.fnUntraced(function* (snapshot: Instance, source: Capture['source']) {
             if (seconds !== undefined) {
-                return { _tag: 'recording', keyFrameLimit: frames, duration: Duration.seconds(seconds), ...(into === undefined ? {} : { movie: into }) } satisfies Capture['mode'];
+                return { _tag: 'recording', keyFrameLimit: frames, duration: seconds, ...(into === undefined ? {} : { movie: into }) } satisfies Capture['mode'];
             }
             const still = { _tag: 'still', annotations: Option.exists(annotated, (held) => held.instance === snapshot.instance) ? labels : [] } as const;
             if (text !== undefined) {
