@@ -66,7 +66,7 @@ const Decoration = {
                 const metrics = run.face.metrics.at(run.font);
                 return { ...run, weight: run.right - run.left, anchor: rule.edge(metrics) * run.shaped.size + rule.offset, stroke: rule.stroke(metrics).thickness * run.shaped.size };
             });
-        const ink = Region.of(Path.concat(...runs.filter(({ shaped }) => rule.skips && INKED[skipInk](shaped)).map(({ shaped, font, left }) => Outline.text(shaped, { font }).map((point) => Point.add(point, Point.of(left, 0)))))).components();
+        const ink = Region.of(Path.concat(...runs.filter(({ shaped }) => rule.skips && INKED[skipInk](shaped)).map(({ shaped, font, left }) => Outline.text(shaped.placed(Point.zero), shaped.size, { font }).map((point) => Point.add(point, Point.of(left, 0)))))).components();
         return runs.flatMap((run) => {
             const pooled = Array.prepend(
                 runs.filter((other) => other !== run && rule.group(other.shaped.size) === rule.group(run.shaped.size)),

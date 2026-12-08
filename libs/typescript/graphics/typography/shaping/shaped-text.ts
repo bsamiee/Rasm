@@ -1,4 +1,5 @@
 import { Box } from '@rasm/vector/primitives/box';
+import { Point } from '@rasm/vector/primitives/point';
 import { Array, Effect, Function, Number, Option, Order, Record, Result, Schema, SchemaGetter, SchemaIssue, Struct } from 'effect';
 import { Buffer, BufferFlag, ClusterLevel, Direction, Feature, GlyphClass, GlyphFlag, type GlyphPosition, shape } from 'harfbuzzjs';
 import type { Face } from '#/font/face';
@@ -163,24 +164,20 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
     advance() {
         return Math.hypot(Math.sumPrecise(this.glyphs.map(Struct.get('xAdvance'))), Math.sumPrecise(this.glyphs.map(Struct.get('yAdvance'))));
     }
+    placed(origin: Point) {
+        return Array.mapAccum(this.glyphs, origin, (pen, glyph) => [Point.add(pen, Point.of(glyph.xAdvance, glyph.yAdvance)), { ...glyph, pen }] as const)[1];
+    }
     extents() {
-        const [, corners] = Array.mapAccum(this.glyphs, { x: 0, y: 0 }, ({ x, y }, { xAdvance, yAdvance, xOffset, yOffset, extents }) => [
-            { x: x + xAdvance, y: y + yAdvance },
-            extents.pipe(
-                Option.filter((box) => box.width !== 0 || box.height !== 0),
-                Option.match({
-                    onNone: Array.empty,
-                    onSome: (box) => {
-                        const [left, top] = [x + xOffset + box.xBearing, y + yOffset + box.yBearing];
-                        return [
-                            { x: left, y: top },
-                            { x: left + box.width, y: top + box.height },
-                        ];
-                    },
-                }),
+        return Box.fromPoints(
+            this.placed(Point.zero).flatMap(({ pen, xOffset, yOffset, extents }) =>
+                Option.toArray(extents)
+                    .filter((box) => box.width !== 0 || box.height !== 0)
+                    .flatMap((box) => {
+                        const corner = Point.of(pen.x + xOffset + box.xBearing, pen.y + yOffset + box.yBearing);
+                        return [corner, Point.of(corner.x + box.width, corner.y + box.height)];
+                    }),
             ),
-        ]);
-        return Box.fromPoints(corners.flat());
+        );
     }
     padExtents({ x, y }: { readonly x: number; readonly y: number }) {
         return Option.map(this.extents(), (box) => box.pad(x, y));

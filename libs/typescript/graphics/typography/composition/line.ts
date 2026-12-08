@@ -1,4 +1,5 @@
 import { Box } from '@rasm/vector/primitives/box';
+import { Point } from '@rasm/vector/primitives/point';
 import { Array, Option, Schema, Struct } from 'effect';
 import { Justification } from '#/composition/justification';
 import { Face } from '#/font/face';
@@ -45,7 +46,7 @@ class Line extends Schema.Class<Line, { readonly brand: unique symbol }>('Line')
         const visual = Array.map(this.runs, (_, at) => Array.getUnsafe(order, at));
         return Array.mapAccum(visual, this.offset, (left, run) => {
             const right = left + Line.#advance(run);
-            const glyphs = Run.match(run, { Shaped: ({ shaped }) => Array.mapAccum(shaped.glyphs, left, (pen, glyph) => [pen + glyph.xAdvance, { ...glyph, pen }] as const)[1], Inline: () => [] });
+            const glyphs = Run.match(run, { Shaped: ({ shaped }) => shaped.placed(Point.of(left, 0)), Inline: () => [] });
             return [right, { run, left, right, glyphs }] as const;
         })[1];
     }

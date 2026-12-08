@@ -1,3 +1,4 @@
+import { Point } from '@rasm/vector/primitives/point';
 import { Transform } from '@rasm/vector/primitives/transform';
 import { Array, Data, Function, Number, Record, Result, Struct } from 'effect';
 import { StyleTag } from 'harfbuzzjs/constants';
@@ -20,7 +21,7 @@ class Profile extends Data.Class<{ readonly left: ReadonlyMap<number, number>; r
     static readonly of = (shaped: ShapedText, face: Pick<Face, 'font' | 'unitsPerEm'>, { bandsPerEm = face.unitsPerEm, scale = 1 }: { readonly bandsPerEm?: number; readonly scale?: number } = {}) => {
         const bandsPerUnit = (scale * bandsPerEm) / shaped.size;
         const inked = Map.groupBy(
-            Outline.text(shaped, face)
+            Outline.text(shaped.placed(Point.zero), shaped.size, face)
                 .transform(Transform.make({ a: bandsPerUnit, b: 0, c: -face.font.style(StyleTag.SLANT_RATIO) * bandsPerUnit, d: bandsPerUnit, e: 0, f: 1 / 2 }))
                 .flatten(1)
                 .toPolygons()

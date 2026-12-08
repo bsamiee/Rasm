@@ -28,7 +28,7 @@ const TextPath = {
                         const graphemes = Span.graphemes(run.shaped.text, run.shaped.span);
                         return placed.glyphs.map(({ glyph, cluster, pen, xAdvance, xOffset, yOffset, scale }) => ({
                             placement: { ...run, glyph },
-                            pen: start + pen,
+                            pen: start + pen.x,
                             advance: xAdvance,
                             offset: Point.of(xOffset, yOffset),
                             scale: Point.of(run.shaped.size * scale, run.shaped.size),

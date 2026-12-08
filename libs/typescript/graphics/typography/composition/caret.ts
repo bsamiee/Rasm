@@ -23,7 +23,7 @@ class Caret extends Data.Class<{ readonly positions: Array.NonEmptyReadonlyArray
                             Shaped: ({ shaped, face, font, span }) => {
                                 const cells = Array.sortWith(Array.match(glyphs, { onEmpty: Array.empty, onNonEmpty: Array.groupWith((one, other) => one.cluster === other.cluster) }), (cell) => Array.headNonEmpty(cell).cluster, Order.Number);
                                 const stops = Array.zipWith(cells, [...cells.slice(1).map((cell) => Array.headNonEmpty(cell).cluster), shaped.span.end], (cell, end) => {
-                                    const bounds = { left: Array.headNonEmpty(cell).pen, right: Array.lastNonEmpty(cell).pen + Array.lastNonEmpty(cell).xAdvance };
+                                    const bounds = { left: Array.headNonEmpty(cell).pen.x, right: Array.lastNonEmpty(cell).pen.x + Array.lastNonEmpty(cell).xAdvance };
                                     const [first, last] = [bounds[Direction.toPhysical(direction, 'start')], bounds[Direction.toPhysical(direction, 'end')]];
                                     const graphemes = Span.graphemes(shaped.text, Span.make({ start: Array.headNonEmpty(cell).cluster, end }));
                                     const carets =
@@ -31,7 +31,7 @@ class Caret extends Data.Class<{ readonly positions: Array.NonEmptyReadonlyArray
                                             ? Array.findFirst(cell, (glyph) =>
                                                   Option.liftPredicate(
                                                       Array.sortWith(
-                                                          face.layout.ligatureCarets(font, glyph.glyph).map((caret) => glyph.pen + glyph.xOffset + caret * shaped.size * glyph.scale),
+                                                          face.layout.ligatureCarets(font, glyph.glyph).map((caret) => glyph.pen.x + glyph.xOffset + caret * shaped.size * glyph.scale),
                                                           (caret) => Math.abs(caret - first),
                                                           Order.Number,
                                                       ),
