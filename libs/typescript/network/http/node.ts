@@ -5,7 +5,7 @@ import { Array, Effect, Function, Layer, Option, Result, Struct } from 'effect';
 import { HttpClient } from 'effect/http';
 import { NetAddress } from 'effect/net';
 import type { Egress } from '#/egress';
-import { EgressError } from '#/errors';
+import { HttpSecurityError } from '#/errors';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -24,7 +24,7 @@ const NodeEgress = {
                                     onNone: () => {
                                         const admitted = addresses.filter(({ address }) => Result.match(NetAddress.ipFromString(address), { onFailure: Function.constFalse, onSuccess: (ip) => egress.admits(ip) }));
                                         Array.match(admitted, {
-                                            onEmpty: () => callback(EgressError.of({ _tag: 'Address', address: addresses.map(Struct.get('address')).join(' ') }, hostname), []),
+                                            onEmpty: () => callback(HttpSecurityError.of({ _tag: 'Address', address: addresses.map(Struct.get('address')).join(' ') }, hostname), []),
                                             onNonEmpty: ([first]) => (options.all === true ? callback(null, admitted) : callback(null, first.address, first.family)),
                                         });
                                     },
