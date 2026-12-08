@@ -1,7 +1,7 @@
 {
     "name": "@rasm/pdf",
     "version": "0.1.0",
-    "description": "Print-ready PDF inspection, paper geometry, preflight validation, and prepress color separation",
+    "description": "Print-ready PDF inspection, paper geometry, preflight validation, prepress color separation, and the PDF.js browser viewer with its Vite asset plugin",
     "license": "MIT",
     "repository": {
         "type": "git",

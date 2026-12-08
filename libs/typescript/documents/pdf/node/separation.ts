@@ -23,44 +23,35 @@ class PdfSeparation extends Context.Service<PdfSeparation>()('@rasm/pdf/node/sep
         const ghostscript = yield* Effect.cached(
             Effect.gen(function* () {
                 const wasm = yield* Effect.try({ try: () => new URL(import.meta.resolve('@wasm-zoo/ghostscript/gs-core.wasm')), catch: ghostscriptError });
-                const { source, compiled } = yield* Effect.all(
-                    {
-                        source: Effect.tryPromise({ try: () => readFile(new URL('gs-core.js', wasm), 'utf-8'), catch: ghostscriptError }),
-                        compiled: Effect.tryPromise({ try: () => readFile(wasm), catch: ghostscriptError }).pipe(Effect.flatMap((binary) => Effect.tryPromise({ try: () => WebAssembly.compile(binary), catch: ghostscriptError }))),
-                    },
-                    { concurrency: 'unbounded' },
-                );
+                const [source, wasmBinary] = yield* Effect.all([Effect.tryPromise({ try: () => readFile(new URL('gs-core.js', wasm), 'utf-8'), catch: ghostscriptError }), Effect.tryPromise({ try: () => readFile(wasm), catch: ghostscriptError })], { concurrency: 'unbounded' });
                 const scriptModule: { exports: unknown } = { exports: {} };
-                return yield* Effect.try({
+                const factory = yield* Effect.try({
                     try: () => {
-                        Reflect.apply(compileFunction(source, ['module', 'exports', 'WebAssembly'], { filename: new URL('gs-core.js', wasm).href }), undefined, [
-                            scriptModule,
-                            scriptModule.exports,
-                            Object.create(WebAssembly, { instantiate: { value: (_binary: unknown, imports: WebAssembly.Imports) => WebAssembly.instantiate(compiled, imports).then((instance) => ({ instance, module: compiled })) } }),
-                        ]);
+                        Reflect.apply(compileFunction(source, ['module', 'exports'], { filename: new URL('gs-core.js', wasm).href }), undefined, [scriptModule, scriptModule.exports]);
                         return scriptModule.exports;
                     },
                     catch: ghostscriptError,
                 }).pipe(
                     Effect.filterOrFail(
                         (
-                            factory,
-                        ): factory is (options: { readonly wasmBinary: Uint8Array; readonly print: (line: string) => void; readonly printErr: (line: string) => void }) => Promise<{
+                            exported,
+                        ): exported is (options: { readonly wasmBinary: Uint8Array; readonly print: (line: string) => void; readonly printErr: (line: string) => void }) => Promise<{
                             readonly FS: { mkdirTree(path: string): void; writeFile(path: string, data: Uint8Array): void; readFile(path: string): Uint8Array; readdir(path: string): string[] };
                             callMain(args: string[]): number;
-                        }> => Predicate.isFunction(factory),
+                        }> => Predicate.isFunction(exported),
                         () => ghostscriptError(),
                     ),
                 );
+                return { factory, wasmBinary };
             }),
         );
         const run = Effect.fnUntraced(function* (args: readonly string[], inputs: Record.ReadonlyRecord<string, Uint8Array>) {
-            const factory = yield* ghostscript;
+            const { factory, wasmBinary } = yield* ghostscript;
             const stderr: string[] = [];
             const core = yield* Effect.tryPromise({
                 try: () =>
                     factory({
-                        wasmBinary: new Uint8Array(0),
+                        wasmBinary,
                         print: Function.constVoid,
                         printErr: (line) => {
                             stderr.push(line);
