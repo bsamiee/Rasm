@@ -1,7 +1,6 @@
-import { access } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Array, Effect, Formatter, Function, Layer, Option, Path, Predicate, Record, Struct } from 'effect';
+import { Array, Effect, FileSystem, Formatter, Layer, Option, Path, Predicate, Record, Struct } from 'effect';
 import { defaultClientConditions, defaultServerConditions, type EnvironmentOptions, type Plugin, type Rolldown, type UserConfig } from 'vite';
 import { WebApp } from '#/app';
 import { HostingError } from '#/errors';
@@ -14,11 +13,6 @@ const VIRTUAL_ENTRY_FILTER = { id: new RegExp(`^${RegExp.escape(VIRTUAL_ENTRY_ID
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const fileExists = (target: string) =>
-    Effect.tryPromise({ try: () => access(target), catch: Function.constVoid }).pipe(
-        Effect.as(true),
-        Effect.orElseSucceed(() => false),
-    );
 const stageClientAssets = Effect.fnUntraced(function* (sourceDir: string, serverOutDir: string) {
     const path = yield* Path.Path;
     yield* stageAssetTree(sourceDir, path.join(serverOutDir, WebApp.bundle.assets));
@@ -26,7 +20,7 @@ const stageClientAssets = Effect.fnUntraced(function* (sourceDir: string, server
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const nodePath = Effect.tryPromise({ try: () => import('@effect/platform-node/NodePath'), catch: HostingError.of({ _tag: 'Invalid' }, '@effect/platform-node/NodePath') }).pipe(Effect.map(Struct.get('layer')), Layer.unwrap);
+const nodeServices = Effect.tryPromise({ try: () => import('@effect/platform-node/NodeServices'), catch: HostingError.of({ _tag: 'Invalid' }, '@effect/platform-node/NodeServices') }).pipe(Effect.map(Struct.get('layer')), Layer.unwrap);
 
 const watchStageCloseBundle: Plugin['closeBundle'] = {
     order: 'post',
@@ -34,7 +28,12 @@ const watchStageCloseBundle: Plugin['closeBundle'] = {
         const { root, environments, build } = this.environment.config;
         return Option.all({ client: Option.fromUndefinedOr(environments['client']), server: Option.fromUndefinedOr(environments[WebApp.bundle.environment]) }).pipe(
             Option.filter(({ client, server }) => error === undefined && this.meta.watchMode && build.write && client.build.write && server.build.write),
-            Option.map(({ client, server }) => Effect.when(stageClientAssets(resolve(root, client.build.outDir), resolve(root, server.build.outDir)), fileExists(resolve(root, client.build.outDir))).pipe(Effect.asVoid, Effect.provide(nodePath), Effect.runPromise)),
+            Option.map(({ client, server }) =>
+                Effect.when(
+                    stageClientAssets(resolve(root, client.build.outDir), resolve(root, server.build.outDir)),
+                    FileSystem.FileSystem.use((fs) => fs.exists(resolve(root, client.build.outDir))),
+                ).pipe(Effect.asVoid, Effect.provide(nodeServices), Effect.runPromise),
+            ),
             Option.getOrUndefined,
         );
     },
@@ -131,7 +130,12 @@ const nodeServer = (input: string | { readonly entry: string; readonly external?
                     yield* Record.get(builder.environments, 'client').pipe(
                         Option.map((client) =>
                             Effect.promise(() => builder.build(client)).pipe(
-                                Effect.when(Effect.map(fileExists(resolve(client.config.root, 'index.html')), (exists) => !client.isBuilt && (client.config.build.rolldownOptions.input !== undefined || exists))),
+                                Effect.when(
+                                    Effect.map(
+                                        FileSystem.FileSystem.use((fs) => fs.exists(resolve(client.config.root, 'index.html'))),
+                                        (exists) => !client.isBuilt && (client.config.build.rolldownOptions.input !== undefined || exists),
+                                    ),
+                                ),
                                 Effect.andThen(
                                     stageClientAssets(resolve(client.config.root, client.config.build.outDir), resolve(serverEnvironment.config.root, serverEnvironment.config.build.outDir)).pipe(Effect.when(Effect.sync(() => client.isBuilt && client.config.build.write && serverEnvironment.config.build.write))),
                                 ),
@@ -139,7 +143,7 @@ const nodeServer = (input: string | { readonly entry: string; readonly external?
                         ),
                         Effect.transposeOption,
                     );
-                }).pipe(Effect.provide(nodePath), Effect.runPromise),
+                }).pipe(Effect.provide(nodeServices), Effect.runPromise),
         },
     };
 };
