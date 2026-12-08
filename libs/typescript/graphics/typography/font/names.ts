@@ -28,15 +28,15 @@ class Names extends Data.Class<{ readonly strings: ReadonlyMap<number, ReadonlyM
     static readonly #Descriptor = Schema.TemplateLiteralParser([
         Schema.String.check(Schema.makeFilter((text) => Number.isFinite(Number(text)) && Names.spelled(Number(text)) === text, { expected: 'a 16.16 coordinate in its shortest decimal spelling' })).pipe(Schema.decodeTo(Schema.Finite, { decode: SchemaGetter.Number(), encode: SchemaGetter.transform(Names.spelled) })),
         Tag,
-    ]).pipe(Schema.decodeTo(Schema.Tuple([Schema.String, Schema.Finite]), { decode: SchemaGetter.transform(([value, tag]) => [tag, value] as const), encode: SchemaGetter.transform(([tag, value]) => [value, tag] as const) }));
+    ]);
     static readonly Generated = Schema.TemplateLiteralParser([
         Schema.String.check(Schema.isPattern(/^[^_]+$/u)),
         '_',
         Schema.String.pipe(Schema.decodeTo(Schema.Array(Names.#Descriptor).check(Schema.isMinLength(1)), { decode: SchemaGetter.split({ separator: '_' }), encode: SchemaGetter.transform(Array.join('_')) })),
     ]).pipe(
         Schema.decodeTo(Schema.Struct({ prefix: Schema.String, variations: Schema.Record(Schema.String, Schema.Finite) }), {
-            decode: SchemaGetter.transform(([prefix, , descriptors]) => ({ prefix, variations: Record.fromEntries(descriptors) })),
-            encode: SchemaGetter.transform(({ prefix, variations }) => [prefix, '_', Record.toEntries(variations)] as const),
+            decode: SchemaGetter.transform(([prefix, , descriptors]) => ({ prefix, variations: Record.fromIterableWith(descriptors, ([value, tag]) => [tag, value]) })),
+            encode: SchemaGetter.transform(({ prefix, variations }) => [prefix, '_', Record.collect(variations, (tag, value) => [value, tag] as const)] as const),
         }),
     );
     static readonly of = (handle: Face) =>
