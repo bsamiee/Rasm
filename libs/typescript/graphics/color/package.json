@@ -50,6 +50,7 @@
         "colorjs.io": "catalog:",
         "culori": "catalog:",
         "jscolorengine": "catalog:",
+        "postcss": "catalog:",
         "spectral.js": "catalog:"
     },
     "devDependencies": {

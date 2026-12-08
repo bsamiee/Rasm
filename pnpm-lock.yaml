@@ -1592,6 +1592,9 @@ importers:
       jscolorengine:
         specifier: 'catalog:'
         version: 1.7.3(patch_hash=7b6c66397e6d20e4906079626a1445c96326b7e54e5a3931adc4838e6764d9fc)
+      postcss:
+        specifier: 'catalog:'
+        version: 8.5.34
       spectral.js:
         specifier: 'catalog:'
         version: 3.0.0(patch_hash=01bfc3fa333f7e3016588bd3847bcffb96725d36597cf3ec72db84da657844ea)
