@@ -2,12 +2,13 @@ import { Icon } from '@rasm/web-ui/icon';
 import { ActionMenu } from '@rasm/web-ui/interaction/action-menu';
 import { ConfirmDialog } from '@rasm/web-ui/interaction/confirm-dialog';
 import { Reorderable } from '@rasm/web-ui/interaction/reorderable';
-import { String } from 'effect';
+import { Schema, String } from 'effect';
 import type { Renderer } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
 import { Button, Checkbox, Field, Input, SortableList } from 'effect/ui/kit';
 import { Check, GripVertical } from 'lucide';
 import { Choice } from '#/editor/choice';
+import type { EditorState } from '#/editor/state';
 import { Labels } from '#/media/labels';
 import { Entry } from '#/model/portfolio';
 
@@ -30,6 +31,7 @@ const List = <Msg>(
     const { entries, selectedIds, last, isLocked, onSelect, onToggle, onReorder, onMove, onRemove } = options;
     const pruned = Reorderable.pruneSelection(selectedIds, entries);
     const selectedSet = new Set(pruned);
+    const removal = `Remove ${Labels.format.count(pruned.length, { one: 'selected entry', other: 'selected entries' })}`;
     return h.div.class('reorderable-region').children(
         pruned.length > 0
             ? h.div.class('actions').children(
@@ -37,9 +39,9 @@ const List = <Msg>(
                       key: 'bulk-remove-entries',
                       props: {
                           ...Labels.confirmation,
-                          triggerLabel: `Remove ${Labels.format.count(pruned.length, { one: 'selected entry', other: 'selected entries' })}`,
-                          title: `Remove ${Labels.format.count(pruned.length, { one: 'selected entry', other: 'selected entries' })}`,
-                          confirmLabel: `Remove ${Labels.format.count(pruned.length, { one: 'selected entry', other: 'selected entries' })}`,
+                          triggerLabel: removal,
+                          title: removal,
+                          confirmLabel: removal,
                           disabled: isLocked(selectedSet),
                       },
                       onEmit: { Confirmed: () => onRemove(pruned) },
@@ -116,13 +118,13 @@ const Fields = <Msg>(
         readonly detailsOpen: boolean;
         readonly titleRef: Renderer.Ref<HTMLInputElement>;
         readonly onToggleDetails: (open: boolean) => Msg;
-        readonly onField: (key: 'title' | 'year' | 'location' | 'description' | 'role' | 'credits', value: string) => Msg;
+        readonly onField: (key: typeof EditorState.EntryField.Type, value: string) => Msg;
         readonly onKind: (kind: Entry['kind']) => Msg;
         readonly onClearCover: Msg;
     },
 ) => {
     const { entry, detailsOpen, titleRef, onToggleDetails, onField, onKind, onClearCover } = options;
-    const textField = (key: 'title' | 'year' | 'location' | 'role' | 'credits', label: string, inputRef?: Renderer.Ref<HTMLInputElement>) =>
+    const textField = (key: Exclude<typeof EditorState.EntryField.Type, 'description'>, label: string, inputRef?: Renderer.Ref<HTMLInputElement>) =>
         Field(h, {
             key: `entry-${entry.id}-${key}`,
             props: { filled: String.isNonEmpty(entry[key] ?? '') },
@@ -148,7 +150,7 @@ const Fields = <Msg>(
                     Choice(h, {
                         key: `entry-${entry.id}-kind`,
                         props: { label: 'Entry type', value: entry.kind, options: Labels.literalOptions(Entry.fields.kind.literals) },
-                        onEmit: { Picked: ({ id }) => (id === 'project' || id === 'study' ? onKind(id) : undefined) },
+                        onEmit: { Picked: ({ id }) => (Schema.is(Entry.fields.kind)(id) ? onKind(id) : undefined) },
                     }),
                 ),
                 h.div.class('entry-fields').children(

@@ -1,5 +1,6 @@
 import { ActionMenu } from '@rasm/web-ui/interaction/action-menu';
-import { Array, ByteSize, Result, String } from 'effect';
+import { Array, ByteSize, Option, Record, Result, String, Struct } from 'effect';
+import { Mime } from 'effect/http';
 import type { Html } from 'effect/ui/html';
 import { Button, FileDrop, type FileDropRejectReason, Progress } from 'effect/ui/kit';
 import { Choice } from '#/editor/choice';
@@ -54,8 +55,8 @@ const Uploads = <Msg>(
             label: Labels.joinDetails([Labels.entryTitle(entry), String.capitalize(entry.kind)]),
         })),
     ].map((option) => ({ ...option, id: EditorState.destinationKey(option.target) }));
-    const findTarget = (id: string) => targets.find((option) => option.id === id)?.target;
-    const pending = files.filter(EditorState.isPendingUpload);
+    const byId = Record.fromIterableWith(targets, (option) => [option.id, option]);
+    const labelOf = (target: typeof EditorState.UploadDestination.Type) => Option.match(Record.get(byId, EditorState.destinationKey(target)), { onNone: () => 'Removed entry', onSome: Struct.get('label') });
     const queuedCount = files.filter(({ status }) => EditorState.UploadStatus.guards.Queued(status)).length;
     const documents = Array.filterMap(files, ({ id, status, destination: target }) => {
         const asset = EditorState.UploadStatus.guards.Done(status) ? assets[status.asset] : undefined;
@@ -71,12 +72,7 @@ const Uploads = <Msg>(
                 value: EditorState.destinationKey(destination),
                 options: targets.map(({ id, label }) => ({ id, label })),
             },
-            onEmit: {
-                Picked: ({ id }) => {
-                    const target = findTarget(id);
-                    return target === undefined ? undefined : onDestination(target);
-                },
-            },
+            onEmit: { Picked: ({ id }) => Record.get(byId, id).pipe(Option.map(({ target }) => onDestination(target)), Option.getOrUndefined) },
         }),
         files.length > 0
             ? ActionMenu(h, {
@@ -104,25 +100,12 @@ const Uploads = <Msg>(
                                     disabled: target._tag === 'Hero' && selectedFile.destination._tag !== 'Hero' && EditorState.isPendingHero(files, selectedFile.id),
                                 })),
                             },
-                            onEmit: {
-                                Picked: ({ id }) => {
-                                    const target = findTarget(id);
-                                    return target === undefined ? undefined : onFileDestination(selectedFile.id, target);
-                                },
-                            },
+                            onEmit: { Picked: ({ id }) => Record.get(byId, id).pipe(Option.map(({ target }) => onFileDestination(selectedFile.id, target)), Option.getOrUndefined) },
                         })
-                      : h.p.class('hint').children(Labels.joinDetails(['Destination', targets.find((option) => option.id === EditorState.destinationKey(selectedFile.destination))?.label ?? 'Removed entry', EditorState.UploadStatus.guards.Done(selectedFile.status) ? 'Uploaded' : 'Locked after processing starts'])),
+                      : h.p.class('hint').children(Labels.joinDetails(['Destination', labelOf(selectedFile.destination), EditorState.UploadStatus.guards.Done(selectedFile.status) ? 'Uploaded' : 'Locked after processing starts'])),
               ),
         h.div.class('uploads').children(
-            h.p.class('hint').children(
-                Labels.joinDetails([
-                    Labels.format.list(
-                        Asset.mediaTypes.map((type) => type.slice(type.indexOf('/') + 1).toUpperCase()),
-                        'disjunction',
-                    ),
-                    `Up to ${Labels.format.bytes(uploadLimit)} per file`,
-                ]),
-            ),
+            h.p.class('hint').children(Labels.joinDetails([Labels.format.list(Array.getSomes(Asset.mediaTypes.map(Mime.getExtension)).map(String.toUpperCase), 'disjunction'), `Up to ${Labels.format.bytes(uploadLimit)} per file`])),
             FileDrop(h, {
                 key: 'portfolio-file-drop',
                 props: { accept: [...Asset.mediaTypes], multiple: true, maxSize: uploadLimit },
@@ -150,12 +133,7 @@ const Uploads = <Msg>(
                                   .class('upload-row')
                                   .attr('data-status', item.status._tag)
                                   .children(
-                                      h.div
-                                          .class('upload-meta')
-                                          .children(
-                                              h.span.class('asset-name').children(item.file.name),
-                                              h.span.class('meta-line').children(Labels.joinDetails([Labels.format.bytes(ByteSize.bytes(item.file.size)), targets.find((option) => option.id === EditorState.destinationKey(item.destination))?.label ?? 'Removed entry'])),
-                                          ),
+                                      h.div.class('upload-meta').children(h.span.class('asset-name').children(item.file.name), h.span.class('meta-line').children(Labels.joinDetails([Labels.format.bytes(ByteSize.bytes(item.file.size)), labelOf(item.destination)]))),
                                       Progress(h, {
                                           key: `progress-${item.id}`,
                                           props: uploadProgress(item.status),
@@ -196,7 +174,7 @@ const Uploads = <Msg>(
                   })
                 : undefined,
             h.p.class('hint').children('Images and videos place directly. Choose PDF sheets after upload'),
-            pending.length > 0 ? h.p.class('hint').children('Keep tab open until uploads finish. Closing editor is safe') : undefined,
+            files.some(EditorState.isPendingUpload) ? h.p.class('hint').children('Keep tab open until uploads finish. Closing editor is safe') : undefined,
             h.p.class('hint').children('Publishing any sheet makes whole PDF public'),
             h.details.class('hint').children(h.summary('Upload guidance'), h.p('File destinations retargets queued files until processing starts'), h.p('Done clears queue. Uploaded files stay in library'), h.p('Export CAD and BIM files as PDF or images')),
         ),

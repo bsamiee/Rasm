@@ -4,6 +4,7 @@ import type { Renderer } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
 import { Button, Field, Input } from 'effect/ui/kit';
 import { PlacementFields } from '#/editor/placement-fields';
+import type { EditorState } from '#/editor/state';
 import { MediaFigure } from '#/media/media-figure';
 import type { Assets } from '#/model/asset';
 import type { Placement } from '#/model/placement';
@@ -18,7 +19,7 @@ const Profile = <Msg>(
         readonly assets: Assets['Service'];
         readonly fieldErrors: Readonly<Record<string, readonly string[]>>;
         readonly heroHeadingRef: Renderer.Ref<HTMLHeadingElement>;
-        readonly onField: (name: 'name' | 'introduction' | 'email', value: string) => Msg;
+        readonly onField: (name: typeof EditorState.ProfileField.Type, value: string) => Msg;
         readonly onHero: (placement: typeof Placement.Type | undefined) => Msg;
         readonly onChooseHero: Msg;
     },

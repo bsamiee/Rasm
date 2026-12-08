@@ -13,10 +13,7 @@ import { Composition, Placement } from '#/model/placement';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const PlaceFileProps = Schema.Struct({
-    assets: Schema.toType(Assets.schema),
-    assetId: Schema.NullOr(AssetId),
-});
+class PlaceFileProps extends Schema.Opaque<PlaceFileProps>()(Schema.Struct({ assets: Schema.toType(Assets.schema), assetId: Schema.NullOr(AssetId) })) {}
 
 const PlaceFileModel = Schema.Struct({
     order: Schema.Array(Schema.String),
@@ -34,6 +31,15 @@ const PlaceFileEvents = UiSchema.TaggedEnum({
     AddedCompositions: { compositions: Composition.pipe(Schema.toType, Schema.Array) },
 });
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const selection = ({ assets, assetId }: PlaceFileProps, order: readonly string[]) => {
+    const file = Option.fromNullOr(assetId).pipe(Option.flatMap((id) => Record.get(assets, id)));
+    const placements = Option.toArray(file).flatMap(Placement.fromAsset);
+    const pages = placements.filter((placement) => placement.kind === 'pdf');
+    return { file, pages, chosen: Array.isReadonlyArrayNonEmpty(pages) ? Array.filterMap(order, (number) => Result.fromOption(Array.get(pages, Number(number) - 1), Function.constVoid)) : placements };
+};
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const PlaceFile = Html.component({
@@ -49,21 +55,11 @@ const PlaceFile = Html.component({
         SelectedAsset: ($, { assetId }) => $.evolve({ order: [] }).emit(PlaceFileEvents.SelectedAsset({ assetId })),
         UpdatedOrder: ($, { order }) => $.evolve({ order }),
         ResetOrder: ($) => $.evolve({ order: [] }),
-        ClickedAdd: ($) => {
-            const file = $.props.assetId === null ? Option.none() : Record.get($.props.assets, $.props.assetId);
-            const placements = Option.toArray(file).flatMap(Placement.fromAsset);
-            const pages = placements.filter((placement) => placement.kind === 'pdf');
-            const chosen = pages.length > 0 ? Array.filterMap($.model.order, (number) => Result.fromOption(Array.get(pages, Number(number) - 1), Function.constVoid)) : placements;
-            const compositions = chosen.map((placement) => Composition.make({ id: Composition.fields.id.make(SecureRandom.uuidV7Unsafe()), items: [placement] }));
-            return $.evolve({ order: [] }).emit(PlaceFileEvents.AddedCompositions({ compositions }));
-        },
+        ClickedAdd: ($) => $.evolve({ order: [] }).emit(PlaceFileEvents.AddedCompositions({ compositions: selection($.props, $.model.order).chosen.map((placement) => Composition.make({ id: Composition.fields.id.make(SecureRandom.uuidV7Unsafe()), items: [placement] })) })),
     },
     view: (h, model) => {
-        const { assets, assetId } = h.props;
-        const file = assetId === null ? Option.none() : Record.get(assets, assetId);
-        const placements = Option.toArray(file).flatMap(Placement.fromAsset);
-        const pages = placements.filter((placement) => placement.kind === 'pdf');
-        const chosen = pages.length > 0 ? Array.filterMap(model.order, (number) => Result.fromOption(Array.get(pages, Number(number) - 1), Function.constVoid)) : placements;
+        const { assets } = h.props;
+        const { file, pages, chosen } = selection(h.props, model.order);
         const allValues = pages.map(({ page }) => `${page.number}`);
         return h.div.class('place-file').children(
             pages.length > 0 ? h.p.class('hint').children('Select sheets in presentation order. Publishing any sheet makes whole PDF public') : undefined,
