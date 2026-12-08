@@ -1,6 +1,6 @@
 import { Option, Record, Schema, Struct } from 'effect';
 import type { Font } from 'harfbuzzjs';
-import { MetricsTag, StyleTag } from 'harfbuzzjs/constants';
+import { BaselineTag, Direction, MetricsTag, StyleTag } from 'harfbuzzjs/constants';
 import type { Tables } from '#/font/tables';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -9,6 +9,7 @@ const SCRIPTS = {
     superscript: { rise: 1, size: { x: MetricsTag.SUPERSCRIPT_EM_X_SIZE, y: MetricsTag.SUPERSCRIPT_EM_Y_SIZE }, offset: { x: MetricsTag.SUPERSCRIPT_EM_X_OFFSET, y: MetricsTag.SUPERSCRIPT_EM_Y_OFFSET } },
     subscript: { rise: -1, size: { x: MetricsTag.SUBSCRIPT_EM_X_SIZE, y: MetricsTag.SUBSCRIPT_EM_Y_SIZE }, offset: { x: MetricsTag.SUBSCRIPT_EM_X_OFFSET, y: MetricsTag.SUBSCRIPT_EM_Y_OFFSET } },
 };
+const IDEOGRAPHIC = { script: 'Hani', edges: { ascender: BaselineTag.IDEO_EMBOX_TOP_OR_RIGHT, descender: BaselineTag.IDEO_EMBOX_BOTTOM_OR_LEFT } } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -16,7 +17,7 @@ const Extents = Schema.Struct(Struct.Record(['ascender', 'descender', 'lineGap']
 const Edges = Extents.mapFields(Struct.omit(['lineGap']));
 class Stroke extends Schema.Opaque<Stroke>()(Schema.Struct(Struct.Record(['position', 'thickness'], Schema.Finite))) {}
 class Metrics extends Schema.Class<Metrics, { readonly brand: unique symbol }>('Metrics')({
-    extents: Schema.Struct({ horizontal: Extents, ...Struct.Record(['clipping', 'typo'], Schema.OptionFromOptionalKey(Edges)), vertical: Schema.OptionFromOptionalKey(Extents) }),
+    extents: Schema.Struct({ horizontal: Extents, ...Struct.Record(['clipping', 'typo', 'ideographic'], Schema.OptionFromOptionalKey(Edges)), vertical: Schema.OptionFromOptionalKey(Extents) }),
     ...Struct.Record(['xHeight', 'capHeight'], Schema.OptionFromOptionalKey(Schema.Finite)),
     ...Struct.Record(['underline', 'strikeout'], Stroke),
     ...Struct.Record(['superscript', 'subscript'], Schema.OptionFromOptionalKey(Schema.Struct(Struct.Record(['size', 'offset'], Schema.Struct(Struct.Record(['x', 'y'], Schema.Finite)))))),
@@ -43,6 +44,7 @@ class Metrics extends Schema.Class<Metrics, { readonly brand: unique symbol }>('
                 clipping: Option.all({ ascender: stated(MetricsTag.HORIZONTAL_CLIPPING_ASCENT), descender: Option.map(stated(MetricsTag.HORIZONTAL_CLIPPING_DESCENT), (depth) => -depth) }),
                 vertical: Option.all({ ascender: stated(MetricsTag.VERTICAL_ASCENDER), descender: stated(MetricsTag.VERTICAL_DESCENDER), lineGap: stated(MetricsTag.VERTICAL_LINE_GAP) }),
                 typo,
+                ideographic: Option.map(Option.firstSomeOf(Record.values(IDEOGRAPHIC.edges).map((tag) => Option.fromUndefinedOr(font.getBaseline(tag, Direction.LTR, IDEOGRAPHIC.script)))), () => Record.map(IDEOGRAPHIC.edges, (tag) => em(font.baseline(tag, Direction.LTR, IDEOGRAPHIC.script)))),
             },
             xHeight: nonzero(MetricsTag.X_HEIGHT),
             capHeight: nonzero(MetricsTag.CAP_HEIGHT),

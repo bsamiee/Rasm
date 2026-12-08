@@ -27,12 +27,22 @@ const STARTS = {
     frame: { column: true, frame: true },
 } as const satisfies Record<ParagraphStyle['keep']['start'], Record<'column' | 'frame', boolean>>;
 const GRID = { none: () => false, all: () => true, first: (index: number) => index === 0 } as const satisfies Record<ParagraphStyle['grid'], (index: number) => boolean>;
+const WRITING = {
+    roman: {
+        ascent: ({ extents }: Metrics) => Option.getOrElse(extents.typo, () => extents.horizontal).ascender,
+        emBox: (metrics: Metrics, face: Face) => (Option.getOrElse(metrics.capHeight, () => face.aspect('cap-height')) + 1) / 2,
+    },
+    ideographic: {
+        ascent: (metrics: Metrics, face: Face): number => Option.getOrElse(face.height(0x64), () => WRITING.roman.ascent(metrics)),
+        emBox: (metrics: Metrics) => metrics.emBox().ascender,
+    },
+} as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 class Position extends Schema.Opaque<Position>()(Schema.Struct({ paragraph: Schema.Natural, line: Schema.Natural })) {}
 const Reason = Schema.TaggedUnion({ Widow: {}, Orphan: {}, Kept: {}, Overfull: {} });
-const FirstBaseline = Schema.TaggedUnion({ Ascent: {}, CapHeight: {}, XHeight: {}, Leading: {}, Fixed: { offset: Schema.Finite } });
+const FirstBaseline = Schema.TaggedUnion({ Ascent: {}, CapHeight: {}, XHeight: {}, EmBox: {}, Leading: {}, Fixed: { offset: Schema.Finite } });
 const Vertical = Schema.TaggedUnion({ Top: {}, Center: {}, Bottom: {}, Justified: { limit: Box.Extent.pipe(Schema.withConstructorDefault(Effect.succeed(0))) } });
 class Setting extends Schema.Opaque<Setting>()(
     Schema.Struct({
@@ -123,9 +133,10 @@ class Frame extends Schema.Class<Frame, { readonly brand: unique symbol }>('Fram
                                             Math.max(
                                                 setting.minimum,
                                                 FirstBaseline.match(setting.firstBaseline, {
-                                                    Ascent: () => highest(slot, ({ extents }) => extents.horizontal.ascender),
+                                                    Ascent: () => highest(slot, (metrics, face) => WRITING[writing(face)].ascent(metrics, face)),
                                                     CapHeight: () => highest(slot, ({ capHeight }, face) => Option.getOrElse(capHeight, () => face.aspect('cap-height'))),
                                                     XHeight: () => highest(slot, ({ xHeight }, face) => Option.getOrElse(xHeight, () => face.aspect('ex-height'))),
+                                                    EmBox: () => highest(slot, (metrics, face) => Option.match(metrics.extents.ideographic, { onSome: Struct.get('ascender'), onNone: () => WRITING[writing(face)].emBox(metrics, face) })),
                                                     Leading: () => slot.line.ascent + slot.line.descent,
                                                     Fixed: Struct.get('offset'),
                                                 }),
@@ -267,6 +278,7 @@ class Frame extends Schema.Class<Frame, { readonly brand: unique symbol }>('Fram
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const writing = (face: Face): keyof typeof WRITING => (Option.isSome(face.glyph(0x6c_34)) ? 'ideographic' : 'roman');
 const penalty = (paragraphs: Array.NonEmptyReadonlyArray<Paragraph>, { paragraph, index, lines }: Slot) => {
     const kept = Option.match(Array.get(paragraphs, paragraph - 1), { onNone: () => 0, onSome: ({ style }) => style.keep.next });
     const within = Match.valueTags(Array.getUnsafe(paragraphs, paragraph).style.keep.lines, {
