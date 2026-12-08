@@ -385,6 +385,9 @@
         },
         {
             "path": "./libs/typescript/network/http"
+        },
+        {
+            "path": "./tests/libs/typescript/network/http"
         }
     ]
 }

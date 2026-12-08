@@ -46,7 +46,8 @@
         "access": "public"
     },
     "dependencies": {
-        "@opentelemetry/semantic-conventions": "catalog:"
+        "@opentelemetry/semantic-conventions": "catalog:",
+        "@rasm/http": "workspace:*"
     },
     "devDependencies": {
         "@types/node": "catalog:",

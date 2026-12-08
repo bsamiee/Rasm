@@ -1,5 +1,5 @@
 import { assert, it } from '@effect/vitest';
-import { Destination } from '@rasm/webhooks/destination';
+import { Egress } from '@rasm/http/egress';
 import { Endpoint } from '@rasm/webhooks/endpoint';
 import { Receiver } from '@rasm/webhooks/receiver';
 import { Sender } from '@rasm/webhooks/sender';
@@ -135,7 +135,7 @@ const signatures = (crypto: Layer.Layer<Mac.Mac | Signature.Signature | Digest.D
             const generated = yield* sigService.generateKeyPair(Signature.ed25519);
             const discordPubHex = Hex.encode(yield* Signature.toBytes(generated.publicKey));
             const discordEndpoint = Fixture.makeEndpoint(Scheme.discord);
-            const [discordSender, discordReceiver] = yield* Effect.all([Sender.make({ endpoint: discordEndpoint, secrets: [generated.privateKey], destination: Destination.permissive }), Receiver.make({ endpoint: discordEndpoint, secrets: [Redacted.make(discordPubHex)] })]);
+            const [discordSender, discordReceiver] = yield* Effect.all([Sender.make({ endpoint: discordEndpoint, secrets: [generated.privateKey], egress: Egress.permissive }), Receiver.make({ endpoint: discordEndpoint, secrets: [Redacted.make(discordPubHex)] })]);
             const discordHeaders = yield* discordSender.sign(Fixture.vectors.standard.id, body);
             const results = yield* Effect.all([
                 Fixture.outcome(slack.receiver.verify(slackHeaders, body)),
@@ -215,9 +215,9 @@ const signatures = (crypto: Layer.Layer<Mac.Mac | Signature.Signature | Digest.D
             const formEndpoint = Endpoint.make({ protocol: TwilioSignature.sha1, payload: Schema.String, contentType: 'application/x-www-form-urlencoded' });
             const jsonEndpoint = Endpoint.make({ protocol: TwilioSignature.sha256, payload: Schema.Json });
             const [formSender, formReceiver, jsonSender, jsonReceiver] = yield* Effect.all([
-                Sender.make({ endpoint: formEndpoint, secrets: [secret], destination: Destination.permissive }),
+                Sender.make({ endpoint: formEndpoint, secrets: [secret], egress: Egress.permissive }),
                 Receiver.make({ endpoint: formEndpoint, secrets: [secret] }),
-                Sender.make({ endpoint: jsonEndpoint, secrets: [secret], destination: Destination.permissive }),
+                Sender.make({ endpoint: jsonEndpoint, secrets: [secret], egress: Egress.permissive }),
                 Receiver.make({ endpoint: jsonEndpoint, secrets: [secret] }),
             ]);
             const formHeaders = yield* formSender.sign(Fixture.vectors.standard.id, formBody, { method: 'POST', url: formUrl, headers: Headers.fromInput({ 'content-type': 'application/x-www-form-urlencoded; charset=utf-8' }) });
@@ -280,7 +280,7 @@ const signatures = (crypto: Layer.Layer<Mac.Mac | Signature.Signature | Digest.D
             const now = yield* DateTime.now;
             const body = Fixture.encoder.encode(Fixture.vectors.standard.body);
             const endpoint = Fixture.makeEndpoint(scheme);
-            const [sender, receiver] = yield* Effect.all([Sender.make({ endpoint, secrets: [privateKey], destination: Destination.permissive }), Receiver.make({ endpoint, secrets: [Redacted.make(publicKey)] })]);
+            const [sender, receiver] = yield* Effect.all([Sender.make({ endpoint, secrets: [privateKey], egress: Egress.permissive }), Receiver.make({ endpoint, secrets: [Redacted.make(publicKey)] })]);
             const ours = yield* sender.sign(Fixture.vectors.standard.id, body);
             const refVerifier = new standardwebhooks.WebhookAsymmetric(endpointId, [publicKey]);
             const refSigner = new standardwebhooks.WebhookAsymmetricSigner(Redacted.value(privateKey));
@@ -319,13 +319,13 @@ const signatures = (crypto: Layer.Layer<Mac.Mac | Signature.Signature | Digest.D
             const rsaEndpoint = Fixture.makeEndpoint(HttpSignature.rsaPkcs1v15Sha256);
             const hmacEndpoint = Fixture.makeEndpoint(HttpSignature.hmacSha256);
             const [edSender, edReceiver, ecSender, ecReceiver, rsaSender, rsaReceiver, hmacSender, hmacReceiver] = yield* Effect.all([
-                Sender.make({ endpoint: edEndpoint, secrets: [{ keyid: 'ed-1', key: edPair.privateKey }], destination: Destination.permissive }),
+                Sender.make({ endpoint: edEndpoint, secrets: [{ keyid: 'ed-1', key: edPair.privateKey }], egress: Egress.permissive }),
                 Receiver.make({ endpoint: edEndpoint, secrets: [{ keyid: 'ed-1', key: edPair.publicKey }] }),
-                Sender.make({ endpoint: ecEndpoint, secrets: [{ keyid: 'ec-1', key: ecPair.privateKey }], destination: Destination.permissive }),
+                Sender.make({ endpoint: ecEndpoint, secrets: [{ keyid: 'ec-1', key: ecPair.privateKey }], egress: Egress.permissive }),
                 Receiver.make({ endpoint: ecEndpoint, secrets: [{ keyid: 'ec-1', key: ecPair.publicKey }] }),
-                Sender.make({ endpoint: rsaEndpoint, secrets: [{ keyid: 'rsa-1', key: rsaPair.privateKey }], destination: Destination.permissive }),
+                Sender.make({ endpoint: rsaEndpoint, secrets: [{ keyid: 'rsa-1', key: rsaPair.privateKey }], egress: Egress.permissive }),
                 Receiver.make({ endpoint: rsaEndpoint, secrets: [{ keyid: 'rsa-1', key: rsaPair.publicKey }] }),
-                Sender.make({ endpoint: hmacEndpoint, secrets: [{ keyid: 'hm-1', key: Redacted.make('rfc9421-shared-secret') }], destination: Destination.permissive }),
+                Sender.make({ endpoint: hmacEndpoint, secrets: [{ keyid: 'hm-1', key: Redacted.make('rfc9421-shared-secret') }], egress: Egress.permissive }),
                 Receiver.make({ endpoint: hmacEndpoint, secrets: [{ keyid: 'hm-1', key: Redacted.make('rfc9421-shared-secret') }] }),
             ]);
             const [edHeaders, ecHeaders, rsaHeaders, hmacHeaders] = yield* Effect.all([

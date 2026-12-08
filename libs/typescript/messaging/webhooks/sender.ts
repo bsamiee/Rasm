@@ -1,12 +1,12 @@
 import { METRIC_MESSAGING_CLIENT_OPERATION_DURATION, METRIC_MESSAGING_CLIENT_SENT_MESSAGES } from '@opentelemetry/semantic-conventions/incubating';
 import { HttpBinding } from '@rasm/cloudevents/http';
+import { Egress } from '@rasm/http/egress';
 import { type Array, Cause, Context, DateTime, Duration, Effect, Function, Option, Predicate, type Record, type Result, Schedule, Schema, Struct, type Types } from 'effect';
 import { type CryptoError, SecureRandom } from 'effect/crypto';
 import { Base64 } from 'effect/encoding';
-import { FetchHttpClient, Headers, HttpBody, HttpClient, HttpClientError, HttpClientRequest, type HttpClientResponse } from 'effect/http';
+import { Headers, HttpBody, HttpClient, HttpClientError, HttpClientRequest, type HttpClientResponse } from 'effect/http';
 import type { CircuitBreaker } from 'effect/persistence';
 import { Delivery } from '#/delivery';
-import { Destination } from '#/destination';
 import type { Endpoint } from '#/endpoint';
 import { WebhookError } from '#/errors';
 
@@ -14,7 +14,7 @@ import { WebhookError } from '#/errors';
 
 type SignInput = Parameters<Endpoint['protocol']['signMessage']>[1];
 type Signer<ESign> = (input: SignInput) => Effect.Effect<Headers.Headers, ESign>;
-type DeliverError<ESign, ERetry, ES, EBreaker> = ESign | ERetry | ES | EBreaker | HttpClientError.HttpClientError | Schema.SchemaError | WebhookError;
+type DeliverError<ESign, ERetry, ES, EBreaker> = ESign | ERetry | ES | EBreaker | HttpClientError.HttpClientError | Schema.SchemaError;
 type HasSecrets<Sub> = Sub extends unknown ? ('secrets' extends keyof Sub ? ([Sub['secrets']] extends [undefined] ? never : true) : never) : never;
 interface DeliveryInput<A> {
     readonly id?: string | undefined;
@@ -23,7 +23,7 @@ interface DeliveryInput<A> {
 interface DeliverOverrides<B = never, ES = never, RS = never, Timeout extends Duration.Duration | undefined = Duration.Duration | undefined> {
     readonly retry?: Schedule.Schedule<B, HttpClientError.HttpClientError, ES, RS> | undefined;
     readonly timeout?: Timeout;
-    readonly destination?: Destination | undefined;
+    readonly egress?: Egress | undefined;
 }
 interface Subscriber<KeyInput> {
     readonly id: string;
@@ -43,7 +43,6 @@ interface SenderOptions<KeyInput, Key extends { readonly canSign: boolean }, ELo
     readonly secrets: Array.NonEmptyReadonlyArray<Types.NoInfer<KeyInput>>;
     readonly circuitBreaker?: Breaker;
     readonly rateLimiter?: (Omit<HttpClient.WithRateLimiter.Options, 'key' | 'failsWith'> & { readonly key?: HttpClient.WithRateLimiter.Options['key'] | undefined }) | undefined;
-    readonly followRedirects?: boolean | undefined;
     readonly origin?: string | undefined;
 }
 interface SenderConfig<KeyInput, ELoad, RLoad, ESign, ERetry, RRetry, EBreaker> {
@@ -52,10 +51,9 @@ interface SenderConfig<KeyInput, ELoad, RLoad, ESign, ERetry, RRetry, EBreaker> 
     readonly verifyChallenge: Option.Option<(challenge: string, header: string) => Effect.Effect<void, CryptoError.CryptoError | Cause.IllegalArgumentError | WebhookError>>;
     readonly retry: Schedule.Schedule<unknown, HttpClientError.HttpClientError, ERetry, RRetry> | undefined;
     readonly guard: <E, R>(http: HttpClient.HttpClient.With<E, R>, request: HttpClientRequest.HttpClientRequest) => Effect.Effect<HttpClientResponse.HttpClientResponse, E | EBreaker, R>;
-    readonly limit: (http: HttpClient.HttpClient.With<HttpClientError.HttpClientError | ESign | WebhookError>) => HttpClient.HttpClient.With<HttpClientError.HttpClientError | ESign | WebhookError>;
-    readonly destination: Destination;
+    readonly limit: (http: HttpClient.HttpClient.With<HttpClientError.HttpClientError | ESign>) => HttpClient.HttpClient.With<HttpClientError.HttpClientError | ESign>;
+    readonly egress: Egress;
     readonly timeout: Duration.Duration;
-    readonly followRedirects: boolean;
     readonly origin: string | undefined;
 }
 
@@ -86,8 +84,7 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
     static make<KeyInput, Key extends { readonly canSign: boolean }, ELoad, RLoad, ESign, Payload extends Schema.Top, B = never, ERetry = never, RRetry = never>({
         endpoint,
         secrets,
-        destination = Destination.publicOnly,
-        followRedirects = false,
+        egress = Egress.publicOnly,
         retry,
         circuitBreaker,
         rateLimiter,
@@ -105,7 +102,7 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
                 );
             const signer = (loaded: Array.NonEmptyReadonlyArray<Key>) => (input: SignInput) => protocol.signMessage(loaded, input);
             const keys = yield* loadKeys(secrets);
-            class Attempt extends Context.Service<Attempt, HttpClient.HttpClient.With<HttpClientError.HttpClientError | ESign | WebhookError>>()('@rasm/webhooks/sender/Attempt') {}
+            class Attempt extends Context.Service<Attempt, HttpClient.HttpClient.With<HttpClientError.HttpClientError | ESign>>()('@rasm/webhooks/sender/Attempt') {}
             const limiter = Option.map(Option.fromUndefinedOr(rateLimiter), (limits) =>
                 HttpClient.withRateLimiter(
                     HttpClient.makeWith(
@@ -125,9 +122,8 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
                 guard: <E, R>(http: HttpClient.HttpClient.With<E, R>, request: HttpClientRequest.HttpClientRequest): Effect.Effect<HttpClientResponse.HttpClientResponse, E | CircuitBreaker.CircuitBreakerError, R> =>
                     (circuitBreaker === undefined ? http : HttpClient.withCircuitBreaker(http, { breaker: circuitBreaker })).execute(request),
                 limit: (http) => Option.match(limiter, { onNone: () => http, onSome: (limited) => HttpClient.transformResponse(limited, Effect.provideService(Attempt, http)) }),
-                destination,
+                egress,
                 timeout,
-                followRedirects,
                 origin,
             });
         });
@@ -174,60 +170,54 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
         return Effect.flatMap(Delivery.decodeOptions(Overrides)(overrides ?? {}), ({ timeout = this.#config.timeout }) =>
             Sender.delivery.measure(
                 Effect.gen({ self: this }, function* () {
-                    const { guard, limit, followRedirects } = this.#config;
-                    const destination = overrides?.destination ?? this.#config.destination;
-                    const target = yield* destination.resolve(url);
-                    const client = yield* manualRedirectClient;
+                    const { guard, limit } = this.#config;
+                    const egress = overrides?.egress ?? this.#config.egress;
+                    const client = yield* this.#client(egress);
                     const id = delivery.id ?? (yield* this.endpoint.generateId());
-                    const outgoing = this.#post(target.href, yield* this.endpoint.encode(delivery.event));
+                    const outgoing = this.#post(url, yield* this.endpoint.encode(delivery.event));
                     const attempt = HttpClient.makeWith(
                         Effect.fnUntraced({ self: this }, function* (request: Effect.Effect<HttpClientRequest.HttpClientRequest>) {
-                            const hop = yield* request;
-                            yield* Effect.when(destination.resolve(hop.url), Effect.succeed(hop.url !== target.href));
-                            return yield* client.execute(yield* this.#signRequest(id, hop));
+                            return yield* client.execute(yield* this.#signRequest(id, yield* request));
                         }),
                         Effect.succeed,
                     );
-                    const limited = limit((followRedirects ? HttpClient.followRedirects(attempt) : attempt).pipe(HttpClient.timeout(timeout), HttpClient.filterStatusOk));
+                    const limited = limit((egress.redirects > 0 ? HttpClient.followRedirects(attempt, egress.redirects) : attempt).pipe(HttpClient.timeout(timeout), HttpClient.filterStatusOk));
                     return yield* Option.match(retry, { onNone: () => guard(limited, outgoing), onSome: (retrying) => guard(HttpClient.retryTransient(limited, { retryOn: 'errors-only', schedule: retrying }), outgoing) });
                 }),
             ),
         );
     }
 
-    preflight(
-        url: string | URL,
-        options?: (typeof Preflight)['Encoded'] & { readonly destination?: Destination | undefined },
-    ): Effect.Effect<{ readonly allowedOrigin: string; readonly allowedRate: Option.Option<number> }, Cause.IllegalArgumentError | HttpClientError.HttpClientError | WebhookError, HttpClient.HttpClient> {
+    preflight(url: string | URL, options?: (typeof Preflight)['Encoded'] & { readonly egress?: Egress | undefined }): Effect.Effect<{ readonly allowedOrigin: string; readonly allowedRate: Option.Option<number> }, Cause.IllegalArgumentError | HttpClientError.HttpClientError | WebhookError, HttpClient.HttpClient> {
         return Effect.gen({ self: this }, function* () {
             const { origin = this.#config.origin, rate, callback, timeout = this.#config.timeout } = yield* Delivery.decodeOptions(Preflight)(options ?? {});
             const requestOrigin = yield* Effect.fromOption(Option.fromUndefinedOr(origin), () => new Cause.IllegalArgumentError('origin: abuse protection preflight requires an origin'));
-            const target = yield* (options?.destination ?? this.#config.destination).resolve(url);
-            const blocked = (detail: string) => WebhookError.of({ _tag: 'BlockedDestination', url: target.href, detail: `abuse protection preflight ${detail}` }, 'destination');
-            const response = yield* (yield* manualRedirectClient).pipe(HttpClient.timeout(timeout), HttpClient.filterStatusOk).execute(HttpClientRequest.options(target.href, { headers: { 'webhook-request-origin': requestOrigin, 'webhook-request-rate': rate?.toString(), 'webhook-request-callback': callback?.href } }));
-            const allowedOrigin = yield* Headers.get(response.headers, 'webhook-allowed-origin').pipe(
+            const response = yield* (yield* this.#client(options?.egress)).pipe(HttpClient.timeout(timeout), HttpClient.filterStatusOk).execute(HttpClientRequest.options(url, { headers: { 'webhook-request-origin': requestOrigin, 'webhook-request-rate': rate?.toString(), 'webhook-request-callback': callback?.href } }));
+            const answeredOrigin = Headers.get(response.headers, 'webhook-allowed-origin');
+            const answeredRate = Headers.get(response.headers, 'webhook-allowed-rate');
+            const disallowedRate = WebhookError.of({ _tag: 'DisallowedRate', rate: answeredRate }, 'webhook-allowed-rate');
+            const allowedOrigin = yield* answeredOrigin.pipe(
                 Option.filter((allowed) => allowed === '*' || Option.contains(Schema.decodeOption(Delivery.Origin)(allowed), requestOrigin)),
                 Option.map((allowed) => (allowed === '*' ? allowed : requestOrigin)),
-                Effect.fromOption(blocked('rejected origin')),
+                Effect.fromOption(WebhookError.of({ _tag: 'DisallowedOrigin', origin: answeredOrigin }, 'webhook-allowed-origin')),
             );
-            const allowedRate = yield* Headers.get(response.headers, 'webhook-allowed-rate').pipe(
-                Option.map((raw) => Effect.fromOption(Schema.decodeOption(HttpBinding.AllowedRate)(raw), blocked('returned invalid rate'))),
+            const allowedRate = yield* answeredRate.pipe(
+                Option.map((raw) => Effect.fromOption(Schema.decodeOption(HttpBinding.AllowedRate)(raw), disallowedRate)),
                 Effect.transposeOption,
             );
-            yield* Effect.when(blocked('omitted allowed rate')(), Effect.succeed(Option.isNone(allowedRate) && rate !== undefined));
+            yield* Effect.when(disallowedRate(), Effect.succeed(Option.isNone(allowedRate) && rate !== undefined));
             return { allowedOrigin, allowedRate: Option.filter(allowedRate, Predicate.isNumber) };
         });
     }
 
-    verifyEndpoint(url: string | URL, overrides?: (typeof Overrides)['Encoded'] & { readonly challenge?: string | undefined; readonly destination?: Destination | undefined }) {
+    verifyEndpoint(url: string | URL, overrides?: (typeof Overrides)['Encoded'] & { readonly challenge?: string | undefined; readonly egress?: Egress | undefined }) {
         return Effect.gen({ self: this }, function* () {
             const verifyChallenge = yield* Effect.fromOption(this.#config.verifyChallenge, () => new Cause.IllegalArgumentError(`${this.endpoint.protocol.signatureHeader}: protocol does not define an endpoint verification challenge`));
             yield* Effect.when(new Cause.IllegalArgumentError('challenge must be non-empty'), Effect.succeed(overrides?.challenge === ''));
             const { timeout = this.#config.timeout } = yield* Delivery.decodeOptions(Overrides)(overrides ?? {});
-            const target = yield* (overrides?.destination ?? this.#config.destination).resolve(url);
             const challenge = overrides?.challenge ?? Base64.encode(yield* Effect.serviceOption(SecureRandom.SecureRandom).pipe(Effect.flatMap(Option.match({ onSome: (random) => random.randomBytes(32), onNone: () => Effect.sync(() => SecureRandom.randomBytesUnsafe(32)) }))));
-            const signed = yield* this.#signRequest(yield* this.endpoint.generateId(), this.#post(target.href, new TextEncoder().encode('{}'), { 'webhook-challenge': challenge }));
-            const response = yield* (yield* manualRedirectClient).pipe(HttpClient.timeout(timeout), HttpClient.filterStatusOk).execute(signed);
+            const signed = yield* this.#signRequest(yield* this.endpoint.generateId(), this.#post(url, new TextEncoder().encode('{}'), { 'webhook-challenge': challenge }));
+            const response = yield* (yield* this.#client(overrides?.egress)).pipe(HttpClient.timeout(timeout), HttpClient.filterStatusOk).execute(signed);
             yield* verifyChallenge(challenge, Headers.get(response.headers, 'webhook-challenge-response').pipe(Option.getOrElse(Function.constant(''))));
         });
     }
@@ -264,6 +254,10 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
         });
     }
 
+    #client(egress = this.#config.egress) {
+        return Effect.map(HttpClient.HttpClient, (http) => new Egress({ ...egress, redirects: 0 }).client(http));
+    }
+
     #post(url: string | URL, body: Uint8Array, headers?: Record.ReadonlyRecord<string, string>) {
         return HttpClientRequest.post(url, { body: HttpBody.uint8Array(body, this.endpoint.contentType), headers: { 'webhook-request-origin': this.#config.origin, ...headers } });
     }
@@ -279,12 +273,6 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
         );
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const manualRedirectClient = Effect.map(HttpClient.HttpClient, (client) =>
-    HttpClient.transformResponse(client, (response) => Effect.serviceOption(FetchHttpClient.RequestInit).pipe(Effect.flatMap((init) => Effect.provideService(response, FetchHttpClient.RequestInit, { ...Option.getOrUndefined(init), redirect: 'manual' })))),
-);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

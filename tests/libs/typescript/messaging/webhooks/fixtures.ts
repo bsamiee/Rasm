@@ -1,4 +1,4 @@
-import { Destination } from '@rasm/webhooks/destination';
+import { Egress } from '@rasm/http/egress';
 import { Endpoint } from '@rasm/webhooks/endpoint';
 import type { WebhookError } from '@rasm/webhooks/errors';
 import { Receiver } from '@rasm/webhooks/receiver';
@@ -106,7 +106,7 @@ const makeSender = <ESecret, ESign, R>(scheme: Scheme<ESecret, ESign, R, Redacte
     Sender.make({
         endpoint: makeEndpoint(scheme),
         secrets: Array.map(secrets, (secret) => Redacted.make(secret)),
-        destination: Destination.permissive,
+        egress: Egress.permissive,
     });
 
 const makePair = <ESecret, ESign, R>(scheme: Scheme<ESecret, ESign, R, Redacted.Redacted<string>>, ...secrets: Array.NonEmptyReadonlyArray<string>) => Effect.all({ sender: makeSender(scheme, ...secrets), receiver: makeReceiver(scheme, ...secrets) });

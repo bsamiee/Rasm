@@ -1,6 +1,7 @@
-import { Array, ByteSize, Effect, Option, Predicate, Record, Result, Schema, SchemaTransformation, Stream } from 'effect';
+import { EventSource } from '@rasm/http/event-source';
+import { Array, ByteSize, Effect, Option, Predicate, type Record, Result, type Schedule, Schema, SchemaTransformation, Stream } from 'effect';
 import { Sse } from 'effect/encoding';
-import { Headers, HttpBody, HttpClient, type HttpClientError, HttpClientRequest, HttpClientResponse, HttpIncomingMessage, HttpRouter, HttpServerError, type HttpServerRequest, HttpServerResponse } from 'effect/http';
+import { Headers, HttpBody, HttpClient, type HttpClientError, HttpClientRequest, type HttpClientResponse, HttpIncomingMessage, HttpRouter, HttpServerError, type HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { ProtocolBinding } from '#/binding';
 import { CloudEventError } from '#/errors';
 import { CloudEvent } from '#/event';
@@ -111,16 +112,7 @@ const HttpBinding = {
                 Stream.mapEffect((event) => Effect.fromResult(EventFormat.json.decode(event.data))),
             ),
         response: <E = never>(events: Stream.Stream<CloudEvent, E | Sse.Retry>): HttpServerResponse.HttpServerResponse => HttpServerResponse.stream(Stream.encodeText(HttpBinding.sse.encode(events)), { contentType: 'text/event-stream; charset=utf-8', headers: { 'cache-control': 'no-cache, no-transform' } }),
-        client: (request: HttpClientRequest.HttpClientRequest, options?: { readonly decodeOptions?: Sse.DecodeOptions | undefined; readonly reconnect?: boolean | undefined }): Stream.Stream<CloudEvent, CloudEventError | HttpClientError.HttpClientError | Sse.SseError | Sse.Retry, HttpClient.HttpClient> =>
-            request.pipe(
-                HttpClientRequest.accept('text/event-stream'),
-                HttpClient.execute,
-                Effect.flatMap(HttpClientResponse.filterStatusOk),
-                HttpClientResponse.stream,
-                Stream.decodeText,
-                (text) => HttpBinding.sse.decode(text, options?.decodeOptions),
-                Stream.catchTag('Retry', (retry) => (options?.reconnect === true ? retry.duration.pipe(Effect.sleep, Effect.as(HttpBinding.sse.client(HttpClientRequest.setHeaders(request, Record.getSomes({ 'last-event-id': Option.fromUndefinedOr(retry.lastEventId) })), options)), Stream.unwrap) : Stream.fail(retry))),
-            ),
+        client: (request: HttpClientRequest.HttpClientRequest, schedule: Schedule.Schedule<unknown, HttpClientError.HttpClientError | Sse.SseError>, options?: Sse.DecodeOptions) => EventSource.stream(request, schedule, options).pipe(Stream.mapEffect((event) => Effect.fromResult(EventFormat.json.decode(event.data)))),
     },
 } as const;
 

@@ -71,7 +71,7 @@ Five `@effect/chat-*@4.2.1` packages implement `ChatAdapter` (`@effect/chat-disc
 |  [05]   | `@effect/chat-whatsapp` | Webhook (Meta Graph)   | 7 (`replyTo`, `files`, `download`, `getThread`, `opener`, `buttons`, `selects`) |
 
 Adapter specifics and operational traps:
-- Node `FetchHttpClient` follows HTTP redirects by default, leaking tokens on Teams and Telegram downloads; enforce `redirect: "manual"`
+- Node `FetchHttpClient` follows HTTP redirects by default, leaking tokens on Teams and Telegram downloads; wrap the client in an `@rasm/http` `Egress` policy
 - `@effect/chat-discord` exports `DiscordChat.layer`, `layerGateway`, `layerDispatchHook`, `layerGatewayInteractions`, and `commandRequests`
 - `@effect/chat-slack` exports `SlackAttachFailed` on partial upload failures, `withPostOptions({ metadata })`, and `SlackWebApi`
 - `@effect/chat-teams` validates Bot Framework RS256 JWTs (`serviceurl`, `msteams`, tenant) and gates opt-in capabilities on `unverified`
@@ -84,13 +84,13 @@ Adapter specifics and operational traps:
 
 | [INDEX] | [SUBPATH]              | [EXPORT]                                                                                   |
 | :-----: | :--------------------- | :----------------------------------------------------------------------------------------- |
-|  [01]   | `./errors`             | `ChatRuntimeError` (6 tagged reasons: store, tenant, expiry, redirect, capability)         |
+|  [01]   | `./errors`             | `ChatRuntimeError` (5 tagged reasons: store, tenant, expiry, window, capability)           |
 |  [02]   | `./ingress`            | `Ingress` (handler metrics, `Chat.ingress` span, refusal as `NotAccepted`)                 |
 |  [03]   | `./threads`            | `ThreadRunner` (per-thread `Semaphore(1)`, `StopRequested`, deferred command guard)        |
 |  [04]   | `./routing`            | `TenantRouter` (`LayerMap` isolated `Chat.layer` per `(platform, tenantId)`)               |
 |  [05]   | `./bridge`             | `Bridge` (`hydratePrompt`, `streamReply`, `degradeContent`, `Bridge.Approval`)             |
 |  [06]   | `./platforms/discord`  | `Discord` (Workers Ed25519 Interactions via `Scheme.discord`, shard watchdog, state store) |
 |  [07]   | `./platforms/slack`    | `Slack` (idempotent posting, attach-failure orphan cleanup, webhook endpoints)             |
-|  [08]   | `./platforms/teams`    | `Teams` (no-redirect `FetchHttpClient` guard, `Config.Redacted`, safe webhook layer)       |
-|  [09]   | `./platforms/telegram` | `Telegram` (no-redirect guard, `secretHeader` redaction, migration store, bot sync)        |
+|  [08]   | `./platforms/teams`    | `Teams` (`Egress` redirect refusal, `Config.Redacted`, safe webhook layer)                 |
+|  [09]   | `./platforms/telegram` | `Telegram` (`Egress` redirect refusal, redacted `secretHeader`, migration store, bot sync) |
 |  [10]   | `./platforms/whatsapp` | `WhatsApp` (24-hour customer window + `sendTemplate`, phone/BSUID alias directory)         |

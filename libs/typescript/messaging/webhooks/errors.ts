@@ -10,8 +10,9 @@ class WebhookError
             Mismatch: {},
             Stale: { skew: Schema.Duration },
             UnsupportedMediaType: { received: Schema.OptionFromOptionalKey(Schema.String), expected: Schema.String },
-            BlockedDestination: { url: Schema.String, detail: Schema.String },
             DisallowedOrigin: { origin: Schema.OptionFromOptionalKey(Schema.String) },
+            DisallowedRate: { rate: Schema.OptionFromOptionalKey(Schema.String) },
+            DisallowedCallback: { callback: Schema.String },
         }),
         subject: Schema.String,
         cause: Schema.optionalKey(Schema.Defect()),
@@ -32,8 +33,9 @@ class WebhookError
                         const wanted = String.trim(expected);
                         return [...(actual === undefined ? [] : [`received ${actual}`]), ...(String.isNonEmpty(wanted) ? [`expected ${wanted}`] : [])];
                     },
-                    BlockedDestination: ({ url, detail }) => [url, detail].map(String.trim).filter(String.isNonEmpty),
                     DisallowedOrigin: ({ origin }) => origin.pipe(Option.map(String.trim), Option.filter(String.isNonEmpty), Option.toArray),
+                    DisallowedRate: ({ rate }) => rate.pipe(Option.map(String.trim), Option.filter(String.isNonEmpty), Option.toArray),
+                    DisallowedCallback: ({ callback }) => [callback],
                 },
                 Array.empty<string>,
             )
@@ -50,8 +52,9 @@ class WebhookError
             Mismatch: { status: 'Unauthorized', severity: 'Info' },
             Stale: { status: 'Unauthorized', severity: 'Info' },
             UnsupportedMediaType: { status: 'UnsupportedMediaType', severity: 'Info' },
-            BlockedDestination: { status: 'Forbidden', severity: 'Warn' },
             DisallowedOrigin: { status: 'Forbidden', severity: 'Warn' },
+            DisallowedRate: { status: 'Forbidden', severity: 'Warn' },
+            DisallowedCallback: { status: 'Forbidden', severity: 'Warn' },
         } as const satisfies Record<WebhookError['reason']['_tag'], { readonly status: HttpStatus.Literal; readonly severity: LogLevel.Severity }>,
         ({ status, severity }) => ({ response: Effect.succeed(ProblemDetails.toResponse({ type: ProblemDetails.blankType, status: HttpStatus.fromLiteral(status), title: String.noCase(status, { transform: String.capitalize }) })), severity }),
     );

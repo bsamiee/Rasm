@@ -51,6 +51,7 @@
     },
     "dependencies": {
         "@opentelemetry/semantic-conventions": "catalog:",
+        "@rasm/http": "workspace:*",
         "@rasm/telemetry": "workspace:*",
         "@rasm/webhooks": "workspace:*"
     },

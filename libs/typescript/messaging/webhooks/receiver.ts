@@ -1,10 +1,10 @@
 import { METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES, METRIC_MESSAGING_PROCESS_DURATION } from '@opentelemetry/semantic-conventions/incubating';
 import { HttpBinding } from '@rasm/cloudevents/http';
+import { Egress } from '@rasm/http/egress';
 import { Array, type Cause, DateTime, Effect, Function, type Layer, Number, Option, Order, Predicate, Result, Schema, type Scope, String, type Types } from 'effect';
 import { type CryptoError, Digest } from 'effect/crypto';
-import { Headers, HttpEffect, type HttpMiddleware, HttpRouter, type HttpServerError, HttpServerRequest, HttpServerResponse } from 'effect/http';
+import { Headers, HttpEffect, type HttpMiddleware, HttpRouter, type HttpServerError, HttpServerRequest, HttpServerResponse, Url } from 'effect/http';
 import { Delivery } from '#/delivery';
-import { Destination } from '#/destination';
 import type { Endpoint } from '#/endpoint';
 import { WebhookError } from '#/errors';
 
@@ -47,7 +47,7 @@ const AbuseProtection = Schema.Struct({
     allowedOrigins: Schema.Union([Schema.Literal('*'), Schema.NonEmptyArray(Delivery.Origin)]),
     allowedRate: HttpBinding.AllowedRate.pipe(Schema.toType, Schema.optional),
     requireOriginHeader: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-    callbacks: Schema.optional(Schema.instanceOf(Destination)),
+    callbacks: Egress.pipe(Schema.toType, Schema.optional),
 });
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -165,8 +165,8 @@ class Receiver<S extends Schema.Top = Schema.Top, EResolve = never, RResolve = n
             yield* HttpServerResponse.empty({ status: 405, headers: { allow: abuseProtection === undefined ? 'POST' : 'POST, OPTIONS' } }).pipe(Effect.fail, Effect.when(Effect.succeed(incoming.method !== 'POST' && !preflight)));
             yield* Effect.when(WebhookError.of({ _tag: 'DisallowedOrigin', origin }, 'webhook-request-origin')(), Effect.succeed(abuseProtection !== undefined && Option.isNone(allowedOrigin) && (preflight || abuseProtection.requireOriginHeader || Option.isSome(origin))));
             yield* Headers.get(incoming.headers, 'webhook-request-callback').pipe(
-                Option.filter(() => preflight),
-                Option.map((callback) => Effect.fromResult(abuseProtection?.callbacks?.checkUrl(callback) ?? Result.fail(WebhookError.of({ _tag: 'BlockedDestination', url: callback, detail: 'abuse protection names no callback policy' }, 'webhook-request-callback')()))),
+                Option.filter((callback) => preflight && !Option.exists(Option.fromUndefinedOr(abuseProtection.callbacks), (policy) => Result.isSuccess(Url.fromString(callback).pipe(Result.flatMap((url) => policy.check(url)))))),
+                Option.map((callback) => WebhookError.of({ _tag: 'DisallowedCallback', callback }, 'webhook-request-callback')()),
                 Effect.transposeOption,
             );
             yield* allowedOrigin.pipe(

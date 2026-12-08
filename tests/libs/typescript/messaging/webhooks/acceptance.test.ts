@@ -1,6 +1,5 @@
 import { layer } from '@effect/platform-node/NodeCrypto';
 import { assert, it } from '@effect/vitest';
-import { Destination } from '@rasm/webhooks/destination';
 import { Endpoint } from '@rasm/webhooks/endpoint';
 import { Tailscale } from '@rasm/webhooks/providers/tailscale';
 import { Receiver } from '@rasm/webhooks/receiver';
@@ -10,7 +9,6 @@ import { Duration, Effect, Equal, Function, Layer, Option, Record, Redacted, Res
 import { Digest, Mac, SecureRandom } from 'effect/crypto';
 import { Base64 } from 'effect/encoding';
 import { Headers } from 'effect/http';
-import { AddressResolver, Dns } from 'effect/net';
 import { TestClock } from 'effect/testing';
 import { Fixture } from '#/fixtures';
 
@@ -90,7 +88,7 @@ it.effect.each([
 );
 
 it.effect(
-    'preserves structural Equal.equals across Scheme, HttpSignature, Destination, and Endpoint and handles padded Base64 in equals-separated schemes',
+    'preserves structural Equal.equals across Scheme, HttpSignature, and Endpoint and handles padded Base64 in equals-separated schemes',
     Effect.fnUntraced(function* () {
         const padded = new Scheme({ ...Scheme.tailscale, encoding: Base64 });
         const { id, bytes, secret } = Fixture.vectors.tailscale;
@@ -99,7 +97,6 @@ it.effect(
         const parsed = Result.getOrThrow(Scheme.tailscale.parse(Headers.fromInput({ [Scheme.tailscale.signatureHeader]: Fixture.vectors.tailscale.signed }), bytes));
         assert.strictEqual(Equal.equals(Scheme.keyed('x-sig', 'v1', { timestamp: 't' }), Scheme.keyed('x-sig', 'v1', { timestamp: 't' })), true);
         assert.strictEqual(Equal.equals(HttpSignature.make({ algorithm: 'ed25519' }), HttpSignature.ed25519), true);
-        assert.strictEqual(Equal.equals(Destination.make(), Destination.publicOnly), true);
         assert.strictEqual(Equal.equals(Endpoint.make({ protocol: Scheme.standard, payload: Schema.Json }), Endpoint.make({ protocol: Scheme.standard, payload: Schema.Json })), true);
         assert.deepStrictEqual(parsed.signatures.map(Struct.get('label')), ['v1']);
         assert.strictEqual(Option.getOrUndefined(Headers.get(headers, padded.signatureHeader))?.endsWith('='), true);
@@ -120,54 +117,6 @@ it.effect(
         },
         Effect.provide(Layer.merge(Mac.layerWebCrypto, Digest.layerWebCrypto).pipe(Layer.provide(SecureRandom.layerWebCrypto))),
     ),
-);
-
-it.effect(
-    'enforces Destination SSRF rules across URL syntax, private/reserved IPv4 & IPv6, CIDR inputs, allowedHosts, DNS resolution, and Schema',
-    Effect.fnUntraced(function* () {
-        const blockedUrls = [
-            'http://hooks.example.com/in',
-            'https://user:pass@hooks.example.com/in',
-            'https://hooks.example.com:0/in',
-            'https://./',
-            'https://localhost/hook',
-            'https://local/',
-            'https://internal/',
-            'https://api.internal/hook',
-            'https://127.0.0.1/hook',
-            'https://10.0.0.5/hook',
-            'https://169.254.169.254/latest/meta-data',
-            'https://100.64.0.1/hook',
-            'https://[::1]/hook',
-            'https://[::ffff:127.0.0.1]/hook',
-            'https://[::127.0.0.1]/hook',
-            'https://[fec0::1]/hook',
-            'https://[2001:db8::1]/hook',
-        ];
-        assert.strictEqual(
-            blockedUrls.every((url) => Result.isFailure(Destination.publicOnly.checkUrl(url))),
-            true,
-        );
-        assert.strictEqual(Result.isSuccess(Destination.publicOnly.checkUrl('https://hooks.example.com/in')), true);
-        assert.strictEqual(Result.isSuccess(Destination.publicOnly.checkUrl('https://93.184.216.34/in')), true);
-        const scoped = Destination.make({ allowedHosts: ['.bücher.example', '93.184.216.34'], blockedNetworks: ['93.184.216.0/24'] });
-        assert.strictEqual(Result.isSuccess(scoped.checkUrl('https://hooks.bücher.example/in')), true);
-        assert.strictEqual(Result.isFailure(scoped.checkUrl('https://93.184.216.34/in')), true);
-        const schema = Destination.publicOnly.asSchema();
-        assert.strictEqual(Result.isSuccess(Schema.decodeResult(schema)('https://hooks.example.com/in')), true);
-        assert.strictEqual(Result.isFailure(Schema.decodeResult(schema)('https://127.0.0.1/in')), true);
-        const dns = Result.getOrThrow(Dns.makeStatic({ hosts: { 'rebind.example': ['10.0.0.5'], 'public.example': ['93.184.216.34'] } }));
-        const dnsLayer = Layer.succeed(Dns.Dns, dns);
-        const resolverLayer = Layer.succeed(AddressResolver.AddressResolver, AddressResolver.make(dns));
-        const [rebound, resolved, viaResolver] = yield* Effect.all([
-            Effect.flip(Destination.publicOnly.resolve('https://rebind.example/hook')).pipe(Effect.provide(dnsLayer)),
-            Destination.publicOnly.resolve('https://public.example/hook').pipe(Effect.provide(dnsLayer)),
-            Effect.flip(Destination.publicOnly.resolve('https://rebind.example/hook')).pipe(Effect.provide(resolverLayer)),
-        ]);
-        assert.strictEqual(rebound.reason._tag, 'BlockedDestination');
-        assert.strictEqual(resolved.href, 'https://public.example/hook');
-        assert.strictEqual(viaResolver.reason._tag, 'BlockedDestination');
-    }),
 );
 
 it.effect(

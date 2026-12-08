@@ -1,0 +1,13 @@
+{
+    "name": "@rasm/test-http",
+    "private": true,
+    "description": "@rasm/http egress policy suites",
+    "type": "module",
+    "devDependencies": {
+        "@effect/vitest": "catalog:",
+        "@rasm/http": "workspace:*",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "vitest": "catalog:"
+    }
+}

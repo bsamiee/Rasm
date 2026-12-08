@@ -11,6 +11,9 @@
         },
         {
             "path": "../cloudevents"
+        },
+        {
+            "path": "../../network/http"
         }
     ]
 }

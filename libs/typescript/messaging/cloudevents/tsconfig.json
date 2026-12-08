@@ -4,5 +4,10 @@
         "lib": ["esnext", "dom"],
         "types": ["node"]
     },
-    "include": ["**/*.ts"]
+    "include": ["**/*.ts"],
+    "references": [
+        {
+            "path": "../../network/http"
+        }
+    ]
 }

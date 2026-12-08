@@ -19,7 +19,6 @@
     },
     "exports": {
         "./errors": "./errors.ts",
-        "./destination": "./destination.ts",
         "./signing/scheme": "./signing/scheme.ts",
         "./signing/http-signature": "./signing/http-signature.ts",
         "./signing/twilio": "./signing/twilio.ts",
@@ -43,7 +42,6 @@
         },
         "exports": {
             "./errors": "./dist/errors.js",
-            "./destination": "./dist/destination.js",
             "./signing/scheme": "./dist/signing/scheme.js",
             "./signing/http-signature": "./dist/signing/http-signature.js",
             "./signing/twilio": "./dist/signing/twilio.js",
@@ -66,6 +64,7 @@
     "dependencies": {
         "@opentelemetry/semantic-conventions": "catalog:",
         "@rasm/cloudevents": "workspace:*",
+        "@rasm/http": "workspace:*",
         "@rasm/telemetry": "workspace:*",
         "http-message-sig": "catalog:",
         "structured-headers": "catalog:"

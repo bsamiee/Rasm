@@ -1,22 +1,16 @@
 import { TelegramBotApi, TelegramChat } from '@effect/chat-telegram';
+import { Egress } from '@rasm/http/egress';
 import { Array, Config, Effect, Layer, Option, Schema } from 'effect';
 import { type ChatError, ChatThread } from 'effect/chat';
-import { Headers, type HttpClient } from 'effect/http';
+import { Headers, HttpClient } from 'effect/http';
 import type { ChatRuntimeError } from '#/errors';
-import { ChatHttp } from '#/http';
 import { BackingStore } from '#/store';
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const SUBJECT = 'telegram';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 class PersistedMigration extends Schema.Opaque<PersistedMigration>()(Schema.Struct({ thread: ChatThread.ChatThread })) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const layerNoRedirectHttpClient = ChatHttp.layerNoRedirect(SUBJECT);
 
 const layerRedactedSecretHeader: Layer.Layer<never> = Headers.CurrentRedactedNames.pipe(
     Effect.map((current) => (Headers.isRedactedName(TelegramChat.secretHeader, current) ? current : Array.append(current, TelegramChat.secretHeader))),
@@ -56,15 +50,18 @@ const Telegram = {
             return { resolve, record, withRemap };
         }),
     },
-    guardHttpClient: (client: HttpClient.HttpClient) => ChatHttp.noRedirect(client, SUBJECT),
-    layerNoRedirectHttpClient,
     layerRedactedSecretHeader,
     loadConfig,
     layerFromConfig: ({ prefix, ...rest }: Omit<Parameters<typeof TelegramChat.layer>[0], 'token' | 'environment' | 'apiUrl'> & { readonly prefix?: string | undefined } = {}) =>
         loadConfig(prefix).pipe(
             Effect.map(({ token, environment, apiUrl }) => TelegramChat.layer({ token, environment, apiUrl: Option.getOrUndefined(apiUrl), ...rest })),
             Layer.unwrap,
-            Layer.provide(layerNoRedirectHttpClient),
+            Layer.provide(
+                HttpClient.HttpClient.pipe(
+                    Effect.map((client) => Egress.permissive.client(client)),
+                    Layer.effect(HttpClient.HttpClient),
+                ),
+            ),
         ),
     layerWebhookSafe: (options: Parameters<typeof TelegramChat.layerWebhook>[0]) => Layer.merge(TelegramChat.layerWebhook(options), layerRedactedSecretHeader),
     syncBot: Effect.fn('Telegram.syncBot')(function* (options: { readonly webhook: Parameters<typeof TelegramChat.setWebhook>[0]; readonly commands?: ({ readonly group: Parameters<typeof TelegramChat.setCommands>[0] } & NonNullable<Parameters<typeof TelegramChat.setCommands>[1]>) | undefined }) {

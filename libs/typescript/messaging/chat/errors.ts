@@ -9,7 +9,6 @@ class ChatRuntimeError extends Schema.TaggedError<ChatRuntimeError, { readonly b
         UnknownTenant: { platform: Schema.String, tenantKey: Schema.String },
         FollowUpExpired: { command: Schema.String, age: Schema.Duration, limit: Schema.Duration },
         WindowExpired: { thread: Schema.String },
-        RedirectPolicyViolation: { url: Schema.String, detail: Schema.String },
         MissingCapability: { platform: Schema.String, capability: ChatError.Capability },
     }),
     subject: Schema.String,
@@ -26,7 +25,6 @@ class ChatRuntimeError extends Schema.TaggedError<ChatRuntimeError, { readonly b
                     UnknownTenant: ({ platform, tenantKey }) => [`${platform}:${tenantKey}`],
                     FollowUpExpired: ({ command, age, limit }) => [command, `${Duration.format(age)} > ${Duration.format(limit)}`],
                     WindowExpired: ({ thread }) => [thread],
-                    RedirectPolicyViolation: ({ url, detail }) => [url, detail].map(String.trim).filter(String.isNonEmpty),
                     MissingCapability: ({ platform, capability }) => [platform, capability],
                 },
                 Array.empty<string>,
@@ -43,7 +41,6 @@ class ChatRuntimeError extends Schema.TaggedError<ChatRuntimeError, { readonly b
         UnknownTenant: 'Warn',
         FollowUpExpired: 'Warn',
         WindowExpired: 'Info',
-        RedirectPolicyViolation: 'Error',
         MissingCapability: 'Warn',
     };
 
