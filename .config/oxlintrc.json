@@ -349,7 +349,6 @@
         },
         {
             "files": [
-                "**/libs/typescript/ai/protocol/report/**/*.ts",
                 "**/libs/typescript/data/format/**/*.ts",
                 "**/libs/typescript/data/search/**/*.ts",
                 "**/libs/typescript/events/cloudevents/**/*.ts",

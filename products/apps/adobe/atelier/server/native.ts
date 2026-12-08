@@ -1,4 +1,3 @@
-import { Report } from '@rasm/agent-report';
 import { Target } from '@rasm/automation-tools/target';
 import { readPreferences } from '@rasm/illustrator/preferences/preferences.node';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog';
@@ -76,7 +75,7 @@ const proxyNative =
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Native = {
-    instruction: `A running application's own MCP server adds its tools under its prefix, one of ${Report.format.list(Record.values(NATIVE).map(({ prefix }) => prefix))}.`,
+    instruction: `A running application's own MCP server adds its tools under its prefix, one of ${new Intl.ListFormat('en', { style: 'narrow' }).format(Record.values(NATIVE).map(({ prefix }) => prefix))}.`,
     upstreams: Stream.unwrap(
         Effect.gen(function* () {
             const [{ changes }, server] = yield* Effect.all([ApplicationCatalog, AutomationClient]);

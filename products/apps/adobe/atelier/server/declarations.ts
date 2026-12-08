@@ -71,13 +71,7 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
             const named = Array.intersection(Array.dedupe(Array.getSomes(Array.map(diagnostics, Struct.get('declared')))), [...index.classes, ...index.enumerations]);
             const linked = [...Array.map(named, (name) => ({ uri: server.uri(`object-model/${host}/${name}`), name: `${host} ${name}` })), { uri: server.uri(`object-model/${host}`), name: `${host} object model` }];
             yield* Effect.forEach(linked, (link) => add(McpSchema.ResourceLink.make({ ...link, mimeType: 'application/json' })), { discard: true });
-            return yield* new Cause.IllegalArgumentError(
-                [
-                    `${row.name} declarations refused the body before it ran:`,
-                    ...Array.map(diagnostics, (diagnostic) => diagnostic.line.pipe(Option.flatMap(line), Option.match({ onNone: () => diagnostic.text, onSome: (at) => `line ${at}: ${diagnostic.text}` }))),
-                    `read: ${Array.map(linked, Struct.get('uri')).join(', ')}`,
-                ].join('\n'),
-            );
+            return yield* new Cause.IllegalArgumentError([`${row.name} declarations refused the body before it ran:`, ...Array.map(diagnostics, (diagnostic) => diagnostic.line.pipe(Option.flatMap(line), Option.match({ onNone: () => diagnostic.text, onSome: (at) => `line ${at}: ${diagnostic.text}` })))].join('\n'));
         });
         return { index: (host: typeof Host.Type) => Effect.map(resolved[host], Struct.get('index')), definition: (host: typeof Host.Type, name: string) => Effect.flatMap(resolved[host], (catalog) => catalog.definition(name)), check } as const;
     }),

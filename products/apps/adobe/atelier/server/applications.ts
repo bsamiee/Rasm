@@ -3,7 +3,6 @@ import { join } from 'node:path';
 import { PreferencesFolder } from '@rasm/adobe-installation/preferences';
 import { ProductRegistry } from '@rasm/adobe-installation/registry';
 import { readToolCatalog } from '@rasm/adobe-installation/tool-catalog';
-import { Report } from '@rasm/agent-report';
 import { Target } from '@rasm/automation-tools/target';
 import { readShortcuts as illustratorShortcuts } from '@rasm/illustrator/workspace/shortcuts.node';
 import { readShortcuts as indesignShortcuts } from '@rasm/indesign/workspace/shortcuts.node';
@@ -63,8 +62,7 @@ class Applications extends Context.Service<Applications>()('@rasm/atelier/applic
                     Option.flatMap((row) => Array.findFirst(peers, UxpPeer.runsIn(row))),
                 );
                 const names = Array.dedupe(peers.map(({ application }) => (Predicate.isString(application) ? application : Option.match(Record.get(known, application.href), { onNone: () => application.href, onSome: ({ name }) => name }))));
-                const rows = names.map((name) => ({ head: [name], call: Target.open(name) }));
-                return yield* Effect.fromOption(target, () => McpSchema.InvalidParams.make({ message: new Report({ rows: [{ head: ['target runs no plugin serving this call'] }, { head: ['serving:'], rows }] }).render() }));
+                return yield* Effect.fromOption(target, () => McpSchema.InvalidParams.make({ message: `target runs no plugin serving this call, served in ${new Intl.ListFormat('en', { type: 'disjunction' }).format(names)}` }));
             }),
         };
     }),

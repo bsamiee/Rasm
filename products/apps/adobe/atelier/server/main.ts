@@ -41,31 +41,29 @@ const tools = Effect.fnUntraced(function* (identifier: string) {
         (peer: Connected) =>
             UxpPeer.runsIn(row)(peer.identity) && peer.serves(group);
     const pick = (holds: Predicate.Predicate<Connected>, subject: string) => links.peers.pipe(Effect.flatMap((peers) => Unmatched.single(peers.filter(holds), { subject, names: ({ key }) => [key] })));
-    return Layer.merge(
-        AutomationTools.layer({
-            descriptions: {
-                applications: 'a product code or name opens the Beta of an Adobe product, and a year release opens by its listed name',
-                view: 'object renders a document, page, spread, page item, artboard, layer, composition, or sequence through the linked plugin of the target, without a window',
-                diagnostics: 'an Adobe application adds its UXP log lines',
-            },
-            script: {
-                description: `code is a TypeScript function body returning its result. It runs in the target's linked plugin, or else via the script command as InDesign UXP, Acrobat JavaScript, or ExtendScript; failures report the body line. Only linked plugins support await and resolve(specifier). UXP scripts load their host module with require('<host>'). ${Declarations.checked.join(', ')} scripts are type-checked before running, linking any broken declarations. Acrobat scripts access host objects through proxies that dismiss or refuse dialogs, while dynamic code strings (Function, indirect eval, setTimeOut, action scripts) still display dialogs`,
-                run: yield* scripts(links, identifier),
-            },
-            render: Effect.fnUntraced(function* (row, id) {
-                const [target, { client }] = yield* Effect.all([Schema.decodeEffect(Specifier.FromString)(id), pick(matching(row, UxpPeer.Render), `linked plugin of ${row.name} rendering objects`)]);
-                return { image: (yield* client.render({ target })).image, title: target.leaf };
-            }),
-            logs: applications.logs,
-            source: (row) =>
-                Effect.map(links.peers, (peers) =>
-                    Option.map(Array.findFirst(peers, matching(row, InterfaceDescription.Rpcs)), ({ client }) => ({
-                        describe: (payload) => Effect.map(Effect.all([client.describe(payload), applications.toolbar(row)], { concurrency: 'unbounded' }), Function.tupled(InterfaceDescription.applyTools)),
-                        operate: client.operate,
-                    })),
-                ),
+    return AutomationTools.layer({
+        descriptions: {
+            applications: 'a product code or name opens the Beta of an Adobe product, and a year release opens by its listed name',
+            view: 'object renders a document, page, spread, page item, artboard, layer, composition, or sequence through the linked plugin of the target, without a window',
+            diagnostics: 'an Adobe application adds its UXP log lines',
+        },
+        script: {
+            description: `code is a TypeScript function body returning its result. It runs in the target's linked plugin, or else via the script command as InDesign UXP, Acrobat JavaScript, or ExtendScript; failures report the body line. Only linked plugins support await and resolve(specifier). UXP scripts load their host module with require('<host>'). ${Declarations.checked.join(', ')} scripts are type-checked before running, linking any broken declarations. Acrobat scripts access host objects through proxies that dismiss or refuse dialogs, while dynamic code strings (Function, indirect eval, setTimeOut, action scripts) still display dialogs`,
+            run: yield* scripts(links, identifier),
+        },
+        render: Effect.fnUntraced(function* (row, id) {
+            const [target, { client }] = yield* Effect.all([Schema.decodeEffect(Specifier.FromString)(id), pick(matching(row, UxpPeer.Render), `linked plugin of ${row.name} rendering objects`)]);
+            return { image: (yield* client.render({ target })).image, title: target.leaf };
         }),
-    );
+        logs: applications.logs,
+        source: (row) =>
+            Effect.map(links.peers, (peers) =>
+                Option.map(Array.findFirst(peers, matching(row, InterfaceDescription.Rpcs)), ({ client }) => ({
+                    describe: (payload) => Effect.map(Effect.all([client.describe(payload), applications.toolbar(row)], { concurrency: 'unbounded' }), Function.tupled(InterfaceDescription.applyTools)),
+                    operate: client.operate,
+                })),
+            ),
+    });
 }, Layer.unwrap);
 Effect.gen(function* () {
     const { identifier, version, executable, address, descriptors, exitTimeout, preferences } = yield* Job;

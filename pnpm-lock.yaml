@@ -1320,19 +1320,6 @@ importers:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2)
 
-  libs/typescript/ai/protocol/report:
-    dependencies:
-      '@rasm/format':
-        specifier: workspace:*
-        version: link:../../../data/format
-    devDependencies:
-      '@types/node':
-        specifier: 'catalog:'
-        version: 26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)
-      effect:
-        specifier: 'catalog:'
-        version: 4.2.1(patch_hash=a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2)
-
   libs/typescript/data/database:
     dependencies:
       '@pgsql/traverse':
@@ -2200,9 +2187,6 @@ importers:
       '@rasm/aftereffects':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/adobe/applications/aftereffects
-      '@rasm/agent-report':
-        specifier: workspace:*
-        version: link:../../../../../libs/typescript/ai/protocol/report
       '@rasm/automation-tools':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/ai/automation-tools

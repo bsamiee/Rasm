@@ -312,9 +312,6 @@
             "path": "./libs/typescript/macos/darwin"
         },
         {
-            "path": "./libs/typescript/ai/protocol/report"
-        },
-        {
             "path": "./plugins/claude/dreamweave"
         },
         {
