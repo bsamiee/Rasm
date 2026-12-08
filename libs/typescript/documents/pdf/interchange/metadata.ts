@@ -1,3 +1,4 @@
+import { Locale } from '@rasm/format/locale';
 import { Array, DateTime, Effect, Optic, Option, pipe, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import type { DocumentPermission, PDFDocument, PDFObject } from 'mupdf';
@@ -99,7 +100,7 @@ class OutputIntent extends Schema.Opaque<OutputIntent>()(
 class Properties extends Schema.Opaque<Properties>()(
     Schema.Struct({
         info: Info,
-        language: Schema.Option(Schema.instanceOf(Intl.Locale)),
+        language: Schema.Option(Locale),
         version: Schema.Finite,
         claims: Schema.Array(Standard),
         displayTitle: Schema.Boolean,
@@ -115,7 +116,7 @@ class Properties extends Schema.Opaque<Properties>()(
 class Changes extends Schema.Opaque<Changes>()(
     Schema.Struct({
         info: Schema.optionalKey(Info),
-        language: Schema.optionalKey(Schema.instanceOf(Intl.Locale)),
+        language: Schema.optionalKey(Locale),
         claims: Standard.pipe(Schema.Array, Schema.optionalKey),
         displayTitle: Schema.optionalKey(Schema.Boolean),
     }),

@@ -8,19 +8,25 @@
     "exclude": ["dist", "worker/runner.ts"],
     "references": [
         {
-            "path": "../../graphics/typography"
-        },
-        {
             "path": "../../graphics/vector"
         },
         {
-            "path": "../../macos/darwin"
+            "path": "../../graphics/typography"
+        },
+        {
+            "path": "../../system/process"
+        },
+        {
+            "path": "../../data/format"
+        },
+        {
+            "path": "../../web/ui"
         },
         {
             "path": "../../developer/vite"
         },
         {
-            "path": "../../web/ui"
+            "path": "../../macos/darwin"
         }
     ]
 }

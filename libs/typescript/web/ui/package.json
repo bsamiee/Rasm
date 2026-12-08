@@ -100,6 +100,7 @@
     },
     "dependencies": {
         "@rasm/color": "workspace:*",
+        "@rasm/format": "workspace:*",
         "@rasm/iconography": "workspace:*",
         "@rasm/typography": "workspace:*",
         "@use-gesture/vanilla": "catalog:",

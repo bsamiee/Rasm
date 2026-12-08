@@ -1,3 +1,4 @@
+import { Locale } from '@rasm/format/locale';
 import { BidiInfo } from '@rasm/typography/text/bidi';
 import { Direction } from '@rasm/typography/text/direction';
 import { Span } from '@rasm/typography/text/span';
@@ -321,7 +322,7 @@ class Options extends Schema.Opaque<Options>()(
         ...StextOptions.fields,
         direction: Schema.optionalKey(Direction),
         order: Schema.optionalKey(ReadingOrder),
-        locale: Schema.optionalKey(Schema.String.pipe(Schema.decodeTo(Schema.instanceOf(Intl.Locale), SchemaTransformation.transform({ decode: (tag) => new Intl.Locale(tag), encode: (locale) => locale.toString() })))),
+        locale: Schema.optionalKey(Locale),
     }),
 ) {}
 

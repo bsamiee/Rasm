@@ -22,7 +22,7 @@
             "path": "../../../libs/typescript/observability/telemetry"
         },
         {
-            "path": "../../../libs/typescript/documents/pdf"
+            "path": "../../../libs/typescript/documents/pdf/tsconfig.lib.json"
         },
         {
             "path": "../../../libs/typescript/data/object-storage/tsconfig.lib.json"

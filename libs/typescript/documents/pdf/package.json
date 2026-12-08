@@ -131,6 +131,7 @@
     "dependencies": {
         "@libpdf/core": "catalog:",
         "@neslinesli93/qpdf-wasm": "catalog:",
+        "@rasm/format": "workspace:*",
         "@rasm/process": "workspace:*",
         "@rasm/typography": "workspace:*",
         "@rasm/vector": "workspace:*",
