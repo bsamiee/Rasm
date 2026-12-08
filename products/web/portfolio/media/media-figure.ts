@@ -116,18 +116,15 @@ const MediaFigure = Html.component({
         const showMedia = renderMedia && (eager || model.nearby);
         const isOpen = model.phase === 'open';
         const thumbnailOwnsTransition = viewer !== undefined && (model.phase === 'arming-open' || model.phase === 'closing');
-        const framedStyle = Match.value(placement).pipe(
-            Match.when({ kind: 'image', role: 'photograph', framing: { mode: 'cover' } }, ({ framing }) => ({
-                framing: framing.mode,
-                style: { '--media-ratio': `${ratio}`, '--focus-x': `${framing.x}`, '--focus-y': `${framing.y}` },
-            })),
-            Match.orElse(() => ({ framing: undefined, style: { '--media-ratio': `${ratio}` } })),
+        const framing = Match.value(placement).pipe(
+            Match.when({ kind: 'image', role: 'photograph', framing: { mode: 'cover' } }, ({ framing: { mode } }) => mode),
+            Match.orElse(() => undefined),
         );
         const description = placement.description === undefined ? undefined : h.details.class('media-description', 'hint').children(h.summary(Labels.descriptionLabel(placement)), h.p(placement.description));
         return h.figure
             .class('media-figure')
-            .attr('data-framing', framedStyle.framing)
-            .style(framedStyle.style)
+            .attr('data-framing', framing)
+            .style({ '--media-ratio': `${ratio}` })
             .onMount(HtmlMount.OnScreen({ rootMargin: '200px 0px' }).pipe(Mount.map((nearby) => MediaFigureMessage.ChangedNearby({ nearby }))))
             .children(
                 h.div

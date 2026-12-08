@@ -5,6 +5,7 @@
 @import '@rasm/web-ui/styles/interaction.css';
 @import '@rasm/web-ui/styles/display.css';
 @import '@rasm/web-ui/styles/navigation.css';
+@import '@rasm/web-media/view/picture.css';
 
 @layer tokens, base, vendor, components, editor;
 
@@ -21,18 +22,6 @@
         @media (width < 850px) {
             --page-gutter: 1.375rem;
         }
-    }
-
-    @property --focus-x {
-        inherits: true;
-        initial-value: 50;
-        syntax: '<number>';
-    }
-
-    @property --focus-y {
-        inherits: true;
-        initial-value: 50;
-        syntax: '<number>';
     }
 
     @property --media-ratio {
@@ -1173,15 +1162,15 @@
             background: var(--color-canvas);
         }
 
-        > :is(img, video) {
+        > video,
+        > picture > img {
             inline-size: 100%;
             block-size: 100%;
             object-fit: contain;
         }
 
-        [data-framing='cover'] > & > img {
+        [data-framing='cover'] > & > picture > img {
             object-fit: cover;
-            object-position: calc(var(--focus-x) * 1%) calc(var(--focus-y) * 1%);
         }
     }
 
