@@ -44,23 +44,18 @@ const UploadDestination = Schema.TaggedUnion({
     Entry: { id: Entry.fields.id },
 });
 
-const UploadStatus = Schema.Literals(['queued', 'reading', 'uploading', 'saving', 'done', 'failed']);
+const PickedFile = Schema.declare((input): input is File => input instanceof File);
 
-class UploadItem extends Schema.Opaque<UploadItem>()(
-    Schema.Struct({
-        id: Schema.String,
-        name: Schema.String,
-        type: Schema.String,
-        size: Schema.Finite,
-        destination: UploadDestination,
-        status: UploadStatus,
-        uploaded: Schema.Finite,
-        total: Schema.Finite,
-        error: Schema.NullOr(Schema.String),
-        assetId: Schema.NullOr(AssetId),
-        compositionIds: Schema.Array(Composition.fields.id),
-    }),
-) {}
+const UploadStatus = Schema.TaggedUnion({
+    Queued: {},
+    Reading: {},
+    Uploading: { asset: AssetId, uploaded: Schema.ByteSize, total: Schema.ByteSize },
+    Saving: { asset: AssetId },
+    Done: { asset: AssetId, compositions: Schema.Array(Composition.fields.id) },
+    Failed: { message: Schema.String, asset: Schema.NullOr(AssetId) },
+});
+
+class UploadItem extends Schema.Opaque<UploadItem>()(Schema.Struct({ id: Schema.String, file: PickedFile, destination: UploadDestination, status: UploadStatus })) {}
 
 class Draft extends Schema.Opaque<Draft>()(
     Schema.Struct({
@@ -150,7 +145,9 @@ const destinationKey = (target: typeof UploadDestination.Type): string =>
         Entry: ({ id }) => id,
     });
 
-const isPendingUpload = ({ status }: UploadItem): boolean => status !== 'done';
+const isPendingUpload = ({ status }: UploadItem): boolean => !UploadStatus.guards.Done(status);
+
+const pendingAsset = (status: typeof UploadStatus.Type) => UploadStatus.matchOrElse(status, { Uploading: ({ asset }) => Option.some(asset), Saving: ({ asset }) => Option.some(asset), Failed: ({ asset }) => Option.fromNullOr(asset) }, Option.none);
 
 const makeClient = HttpApiClient.make(Api);
 
@@ -239,6 +236,7 @@ const EditorState = {
     RequestError,
     Draft,
     UploadDestination,
+    PickedFile,
     UploadStatus,
     UploadItem,
     LoadDraftOutcome,
@@ -258,6 +256,7 @@ const EditorState = {
     placeBefore,
     destinationKey,
     isPendingUpload,
+    pendingAsset,
     isPendingHero,
     hasLockedEntries,
     toPortfolioData,

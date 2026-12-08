@@ -1,9 +1,9 @@
 import { ConfirmDialog } from '@rasm/web-ui/interaction/confirm-dialog';
-import { Array, Result } from 'effect';
+import { Array } from 'effect';
 import type { Html } from 'effect/ui/html';
 import { Button } from 'effect/ui/kit';
 import { RequestAlert } from '#/editor/request-alert';
-import type { EditorState } from '#/editor/state';
+import { EditorState } from '#/editor/state';
 import { Labels } from '#/media/labels';
 import type { Recovery } from '#/model/api';
 
@@ -81,7 +81,7 @@ const UploadRecovery = <Msg>(
     },
 ) => {
     const { status, uploads, error, discarding, discardError, queued, onRefresh, onDiscard } = options;
-    const queuedAssetIds = new Set(Array.filterMap(queued, (item) => (item.assetId !== null && item.status !== 'done' ? Result.succeed(item.assetId) : Result.failVoid)));
+    const queuedAssetIds = new Set(Array.getSomes(queued.map((item) => EditorState.pendingAsset(item.status))));
     return h.section.class('upload-recovery').children(
         h.header(
             h.h3('Upload recovery'),

@@ -1,5 +1,5 @@
 import { ActionMenu } from '@rasm/web-ui/interaction/action-menu';
-import { Array, ByteSize, Match, Result, String } from 'effect';
+import { Array, ByteSize, Result, String } from 'effect';
 import type { Html } from 'effect/ui/html';
 import { Button, FileDrop, type FileDropRejectReason, Progress } from 'effect/ui/kit';
 import { Choice } from '#/editor/choice';
@@ -10,19 +10,17 @@ import type { Entry } from '#/model/portfolio';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const uploadProgress = (item: typeof EditorState.UploadItem.Type) =>
-    Match.value(item.status).pipe(
-        Match.when('queued', () => ({ value: 0, valueText: 'Queued' })),
-        Match.when('reading', () => ({ value: null, valueText: 'Reading file…' })),
-        Match.when('uploading', () => {
-            const percent = item.total > 0 ? (item.uploaded / item.total) * 100 : null;
-            return percent === null ? { value: null, valueText: 'Uploading…' } : { value: Math.min(100, percent), valueText: `Uploading ${Math.round(percent)}%` };
-        }),
-        Match.when('saving', () => ({ value: null, valueText: 'Saving file…' })),
-        Match.when('done', () => ({ value: 100, valueText: 'Uploaded' })),
-        Match.when('failed', () => ({ value: 0, valueText: item.error ?? 'Upload failed' })),
-        Match.exhaustive,
-    );
+const uploadProgress = EditorState.UploadStatus.match({
+    Queued: () => ({ value: 0, valueText: 'Queued' }),
+    Reading: () => ({ value: null, valueText: 'Reading file…' }),
+    Uploading: ({ uploaded, total }) => {
+        const percent = ByteSize.isZero(total) ? null : (ByteSize.toNumberUnsafe(uploaded) / ByteSize.toNumberUnsafe(total)) * 100;
+        return percent === null ? { value: null, valueText: 'Uploading…' } : { value: Math.min(100, percent), valueText: `Uploading ${Math.round(percent)}%` };
+    },
+    Saving: () => ({ value: null, valueText: 'Saving file…' }),
+    Done: () => ({ value: 100, valueText: 'Uploaded' }),
+    Failed: ({ message }) => ({ value: 0, valueText: message }),
+});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -58,11 +56,11 @@ const Uploads = <Msg>(
     ].map((option) => ({ ...option, id: EditorState.destinationKey(option.target) }));
     const findTarget = (id: string) => targets.find((option) => option.id === id)?.target;
     const pending = files.filter(EditorState.isPendingUpload);
-    const queuedCount = files.filter(({ status }) => status === 'queued').length;
-    const documents = Array.filterMap(files, (item) => {
-        const asset = item.assetId === null ? undefined : assets[item.assetId];
-        const entry = entries.find((candidate) => item.destination._tag === 'Entry' && candidate.id === item.destination.id);
-        return item.status === 'done' && Asset.guards.pdf(asset) && entry !== undefined ? Result.succeed({ value: item.id, label: Labels.joinDetails([asset.name, Labels.entryTitle(entry)]), entryId: entry.id, assetId: asset.id }) : Result.failVoid;
+    const queuedCount = files.filter(({ status }) => EditorState.UploadStatus.guards.Queued(status)).length;
+    const documents = Array.filterMap(files, ({ id, status, destination: target }) => {
+        const asset = EditorState.UploadStatus.guards.Done(status) ? assets[status.asset] : undefined;
+        const entry = entries.find((candidate) => target._tag === 'Entry' && candidate.id === target.id);
+        return Asset.guards.pdf(asset) && entry !== undefined ? Result.succeed({ value: id, label: Labels.joinDetails([asset.name, Labels.entryTitle(entry)]), entryId: entry.id, assetId: asset.id }) : Result.failVoid;
     });
     const selectedFile = selectedId === null ? undefined : files.find((item) => item.id === selectedId);
     return [
@@ -85,7 +83,7 @@ const Uploads = <Msg>(
                   key: 'file-destinations-menu',
                   props: {
                       label: 'File destinations',
-                      items: files.map((item) => ({ value: item.id, label: item.name })),
+                      items: files.map((item) => ({ value: item.id, label: item.file.name })),
                   },
                   onEmit: { Picked: ({ value }) => onSelectFile(value) },
               })
@@ -93,8 +91,8 @@ const Uploads = <Msg>(
         selectedFile === undefined
             ? undefined
             : h.div(
-                  h.p.class('file-name', 'hint').children(selectedFile.name),
-                  selectedFile.status === 'queued' && selectedFile.assetId === null
+                  h.p.class('file-name', 'hint').children(selectedFile.file.name),
+                  EditorState.UploadStatus.guards.Queued(selectedFile.status)
                       ? Choice(h, {
                             key: `dest-${selectedFile.id}`,
                             props: {
@@ -113,7 +111,7 @@ const Uploads = <Msg>(
                                 },
                             },
                         })
-                      : h.p.class('hint').children(Labels.joinDetails(['Destination', targets.find((option) => option.id === EditorState.destinationKey(selectedFile.destination))?.label ?? 'Removed entry', selectedFile.status === 'done' ? 'Uploaded' : 'Locked after processing starts'])),
+                      : h.p.class('hint').children(Labels.joinDetails(['Destination', targets.find((option) => option.id === EditorState.destinationKey(selectedFile.destination))?.label ?? 'Removed entry', EditorState.UploadStatus.guards.Done(selectedFile.status) ? 'Uploaded' : 'Locked after processing starts'])),
               ),
         h.div.class('uploads').children(
             h.p.class('hint').children(
@@ -143,31 +141,34 @@ const Uploads = <Msg>(
                                     .class('button')
                                     .children(`Upload ${Labels.format.count(queuedCount, { one: 'file', other: 'files' })}`)
                               : undefined,
-                          files.some(({ status }) => status === 'done') ? Button(h, { onPress: onClearDone }).class('button', 'button-ghost').children('Done') : undefined,
+                          files.some(({ status }) => EditorState.UploadStatus.guards.Done(status)) ? Button(h, { onPress: onClearDone }).class('button', 'button-ghost').children('Done') : undefined,
                       ),
                       h.ul.class('upload-list').children(
                           files.map((item) =>
                               h.li
                                   .key(item.id)
                                   .class('upload-row')
-                                  .attr('data-status', item.status)
+                                  .attr('data-status', item.status._tag)
                                   .children(
                                       h.div
                                           .class('upload-meta')
-                                          .children(h.span.class('asset-name').children(item.name), h.span.class('meta-line').children(Labels.joinDetails([Labels.format.bytes(ByteSize.bytes(item.size)), targets.find((option) => option.id === EditorState.destinationKey(item.destination))?.label ?? 'Removed entry']))),
+                                          .children(
+                                              h.span.class('asset-name').children(item.file.name),
+                                              h.span.class('meta-line').children(Labels.joinDetails([Labels.format.bytes(ByteSize.bytes(item.file.size)), targets.find((option) => option.id === EditorState.destinationKey(item.destination))?.label ?? 'Removed entry'])),
+                                          ),
                                       Progress(h, {
                                           key: `progress-${item.id}`,
-                                          props: uploadProgress(item),
+                                          props: uploadProgress(item.status),
                                           view: (progress) =>
-                                              progress.root(h.div.class('upload-progress').attr('aria-label', `${item.name} upload progress`)).children(progress.value(h.span.class('meta-line')), progress.track(h.div.class('upload-progress-track')).children(progress.indicator(h.div.class('upload-progress-fill')))),
+                                              progress.root(h.div.class('upload-progress').attr('aria-label', `${item.file.name} upload progress`)).children(progress.value(h.span.class('meta-line')), progress.track(h.div.class('upload-progress-track')).children(progress.indicator(h.div.class('upload-progress-fill')))),
                                       }),
                                       h.div.class('actions').children(
-                                          item.status === 'failed'
+                                          EditorState.UploadStatus.guards.Failed(item.status)
                                               ? Button(h, { onPress: onRetry(item.id) })
                                                     .class('button', 'button-outline')
                                                     .children('Retry')
                                               : undefined,
-                                          item.status === 'queued' || item.status === 'failed' || item.status === 'done'
+                                          EditorState.UploadStatus.isAnyOf(['Queued', 'Failed', 'Done'])(item.status)
                                               ? Button(h, { onPress: onRemove(item.id) })
                                                     .class('button', 'button-ghost')
                                                     .children('Remove')

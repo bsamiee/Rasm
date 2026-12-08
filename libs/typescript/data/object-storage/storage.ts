@@ -44,12 +44,13 @@ const multipart = { partSize: ByteSize.mebibytes(5), parts: 10_000 } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+const PartNumber = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: multipart.parts }));
 const UploadRequest = Schema.Union([
-    Schema.Struct({ _tag: Schema.tagDefaultOmit('UploadPart'), method: Schema.tag('PUT'), key: Schema.String, uploadId: Schema.String, partNumber: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: multipart.parts })) }),
+    Schema.Struct({ _tag: Schema.tagDefaultOmit('UploadPart'), method: Schema.tag('PUT'), key: Schema.String, uploadId: Schema.String, partNumber: PartNumber }),
     Schema.Struct({ _tag: Schema.tagDefaultOmit('PutObject'), method: Schema.tag('PUT'), key: Schema.String }),
     Schema.Struct({ _tag: Schema.tagDefaultOmit('CompleteMultipartUpload'), method: Schema.tag('POST'), key: Schema.String, uploadId: Schema.String }),
     Schema.Struct({ _tag: Schema.tagDefaultOmit('CreateMultipartUpload'), method: Schema.tag('POST'), key: Schema.String }),
-    Schema.Struct({ _tag: Schema.tagDefaultOmit('ListParts'), method: Schema.tag('GET'), key: Schema.String, uploadId: Schema.String }),
+    Schema.Struct({ _tag: Schema.tagDefaultOmit('ListParts'), method: Schema.tag('GET'), key: Schema.String, uploadId: Schema.String, partNumberMarker: Schema.optional(PartNumber) }),
     Schema.Struct({ _tag: Schema.tagDefaultOmit('AbortMultipartUpload'), method: Schema.tag('DELETE'), key: Schema.String, uploadId: Schema.String }),
 ]).pipe(Schema.toTaggedUnion('_tag'));
 const Request = Schema.Union([...UploadRequest.members, Schema.Struct({ _tag: Schema.tagDefaultOmit('GetObject'), method: Schema.tag('GET'), key: Schema.String })]).pipe(Schema.toTaggedUnion('_tag'));
@@ -186,7 +187,7 @@ class ObjectStorage extends Context.Service<ObjectStorage>()('@rasm/object-stora
                     PutObject: () => ({ headers: { ...contentType, 'If-None-Match': '*' }, signed: Record.getSomes({ 'Content-Length': Option.map(Option.fromUndefinedOr(options.size), (size) => `${ByteSize.toBigInt(size)}`) }) }),
                     CompleteMultipartUpload: ({ uploadId }) => ({ query: { uploadId }, headers: { 'If-None-Match': '*' } }),
                     CreateMultipartUpload: () => ({ query: { uploads: '' }, headers: contentType }),
-                    ListParts: ({ uploadId }) => ({ query: { uploadId } }),
+                    ListParts: ({ uploadId, partNumberMarker }) => ({ query: { uploadId, ...Record.getSomes({ 'part-number-marker': Option.map(Option.fromUndefinedOr(partNumberMarker), (marker) => `${marker}`) }) } }),
                     AbortMultipartUpload: ({ uploadId }) => ({ query: { uploadId } }),
                 });
                 const path = [bucket, ...target.key.split('/')]

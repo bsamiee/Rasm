@@ -127,13 +127,13 @@ const EditorMessage = UiSchema.TaggedEnum({
     SetUploadDestination: { destination: EditorState.UploadDestination },
     SelectedUploadItem: { id: Schema.NullOr(Schema.String) },
     SetFileDestination: { id: Schema.String, destination: EditorState.UploadDestination },
-    PickedUploadFiles: { files: Schema.Array(Schema.declare((input): input is File => input instanceof File)) },
+    PickedUploadFiles: { files: Schema.Array(EditorState.PickedFile) },
     RejectedUploadFiles: { reason: Schema.Literals(['file-too-large', 'invalid-type', 'too-many-files']), names: Schema.Array(Schema.String) },
     StartedAllUploads: {},
     RetriedUpload: { id: Schema.String },
     RemovedUpload: { id: Schema.String },
     ClearedCompletedUploads: {},
-    ReceivedUploadEvent: { event: Uploader.Event },
+    ReceivedUploadEvent: { id: Schema.String, event: Uploader.Event },
     LocatedField: { path: Schema.Array(Schema.Union([Schema.String, Schema.Int])), snapshot: Schema.toType(Portfolio) },
     CompletedFocus: {},
 });
@@ -210,7 +210,7 @@ const loadRecoveryCommand = () => Command.map(EditorState.LoadRecovery.make({}),
 const saveDraftCommand = (args: { readonly portfolio: Portfolio; readonly assets: (typeof EditorState.Draft.Type)['assets']; readonly revision: number; readonly publish: boolean }) => Command.map(EditorState.SaveDraft.make(args), (outcome) => EditorMessage.CompletedSaveDraft({ outcome }));
 const deleteAssetCommand = (id: typeof AssetId.Type) => Command.map(EditorState.DeleteAsset.make({ id }), (outcome) => EditorMessage.CompletedDeleteAsset({ outcome }));
 const discardUploadCommand = (upload: Recovery) => Command.map(EditorState.DiscardUpload.make({ upload }), (outcome) => EditorMessage.CompletedDiscardUpload({ outcome }));
-const uploadFileCommand = (args: Parameters<typeof Uploader.UploadFile.make>[0]) => Command.map(Uploader.UploadFile.make(args), (event) => EditorMessage.ReceivedUploadEvent({ event }));
+const uploadFileCommand = ({ id, file, destination }: typeof EditorState.UploadItem.Type) => Command.map(Uploader.UploadFile.make({ file, destination }), (event) => EditorMessage.ReceivedUploadEvent({ id, event }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -449,35 +449,13 @@ const Editor = Html.component({
         SelectedUploadItem: ($, { id }) => $.evolve({ selectedUploadId: id }),
         SetFileDestination: ($, { id, destination }) =>
             $.evolve({
-                uploads: $.model.uploads.map((item) => (item.id === id && item.status === 'queued' && item.assetId === null ? { ...item, destination } : item)),
+                uploads: $.model.uploads.map((item) => (item.id === id && EditorState.UploadStatus.guards.Queued(item.status) ? { ...item, destination } : item)),
             }),
         PickedUploadFiles: ($, { files }) => {
-            const added: (typeof EditorState.UploadItem.Type)[] = [];
-            const notices: string[] = [];
-            for (const file of files) {
-                if ($.model.uploadDestination._tag === 'Hero' && (EditorState.isPendingHero($.model.uploads) || EditorState.isPendingHero(added))) {
-                    notices.push('Finish or remove queued hero file first');
-                } else {
-                    const id = SecureRandom.uuidV7Unsafe();
-                    Uploader.stash(id, file);
-                    added.push({
-                        id,
-                        name: file.name,
-                        type: file.type,
-                        size: file.size,
-                        destination: $.model.uploadDestination,
-                        status: 'queued',
-                        uploaded: 0,
-                        total: file.size,
-                        error: null,
-                        assetId: null,
-                        compositionIds: [],
-                    });
-                }
-            }
+            const accepted = $.model.uploadDestination._tag === 'Hero' ? Array.take(files, EditorState.isPendingHero($.model.uploads) ? 0 : 1) : files;
             return $.evolve({
-                uploads: [...$.model.uploads, ...added],
-                uploadNotices: notices,
+                uploads: [...$.model.uploads, ...accepted.map((file) => ({ id: SecureRandom.uuidV7Unsafe(), file, destination: $.model.uploadDestination, status: EditorState.UploadStatus.cases.Queued.make({}) }))],
+                uploadNotices: accepted.length < files.length ? ['Finish or remove queued hero file first'] : [],
             });
         },
         RejectedUploadFiles: ($, { reason, names }) => {
@@ -490,82 +468,59 @@ const Editor = Html.component({
             return $.evolve({ uploadNotices: [`${Labels.format.list(names)}: ${detail}`] });
         },
         StartedAllUploads: ($) => {
-            const toStart = $.model.uploads.filter(({ status }) => status === 'queued');
-            if (toStart.length === 0) {
-                return $.model;
-            }
-            return $.evolve({
-                uploadNotices: [],
-                uploads: $.model.uploads.map((item) => (item.status === 'queued' ? { ...item, status: 'reading' as const, error: null } : item)),
-            }).run(...toStart.map(({ id, destination }) => uploadFileCommand({ id, destination })));
+            const queued = $.model.uploads.filter(({ status }) => EditorState.UploadStatus.guards.Queued(status));
+            return queued.length === 0 ? $.model : $.evolve({ uploadNotices: [], uploads: $.model.uploads.map((item) => (EditorState.UploadStatus.guards.Queued(item.status) ? { ...item, status: EditorState.UploadStatus.cases.Reading.make({}) } : item)) }).run(...queued.map(uploadFileCommand));
         },
         RetriedUpload: ($, { id }) => {
             const item = $.model.uploads.find((candidate) => candidate.id === id);
-            if (item === undefined) {
-                return $.model;
-            }
-            return $.evolve({
-                uploads: $.model.uploads.map((candidate) => (candidate.id === id ? { ...candidate, status: 'reading' as const, error: null, uploaded: 0 } : candidate)),
-            }).run(uploadFileCommand({ id, destination: item.destination }));
+            return item === undefined ? $.model : $.evolve({ uploads: $.model.uploads.map((candidate) => (candidate.id === id ? { ...candidate, status: EditorState.UploadStatus.cases.Reading.make({}) } : candidate)) }).run(uploadFileCommand(item));
         },
         RemovedUpload: ($, { id }) => {
             const removed = $.model.uploads.find((candidate) => candidate.id === id);
-            Uploader.drop(id);
             const next = $.evolve({
                 uploads: $.model.uploads.filter((candidate) => candidate.id !== id),
                 selectedUploadId: $.model.selectedUploadId === id ? null : $.model.selectedUploadId,
             });
-            return removed !== undefined && removed.assetId !== null && removed.status !== 'done' ? next.run(loadRecoveryCommand()) : next;
+            return removed !== undefined && Option.isSome(EditorState.pendingAsset(removed.status)) ? next.run(loadRecoveryCommand()) : next;
         },
         ClearedCompletedUploads: ($) => {
-            const doneIds = $.model.uploads.filter(({ status }) => status === 'done').map(({ id }) => id);
-            Uploader.clear(doneIds);
-            const doneSet = new Set(doneIds);
+            const doneIds = new Set($.model.uploads.filter(({ status }) => EditorState.UploadStatus.guards.Done(status)).map(({ id }) => id));
             return $.evolve({
-                uploads: $.model.uploads.filter(({ id }) => !doneSet.has(id)),
-                selectedUploadId: $.model.selectedUploadId !== null && doneSet.has($.model.selectedUploadId) ? null : $.model.selectedUploadId,
+                uploads: $.model.uploads.filter(({ id }) => !doneIds.has(id)),
+                selectedUploadId: $.model.selectedUploadId !== null && doneIds.has($.model.selectedUploadId) ? null : $.model.selectedUploadId,
             });
         },
-        ReceivedUploadEvent: ($, { event }) =>
-            Uploader.Event.match(event, {
-                Reading: ({ id }) => $.evolve({ uploads: $.model.uploads.map((item) => (item.id === id ? { ...item, status: 'reading' as const } : item)) }),
-                Prepared: ({ id, assetId, compositionIds }) =>
-                    $.evolve({
-                        uploads: $.model.uploads.map((item) => (item.id === id ? { ...item, status: 'uploading' as const, assetId, compositionIds } : item)),
-                    }),
-                Progress: ({ id, uploaded, total }) =>
-                    $.evolve({
-                        uploads: $.model.uploads.map((item) => (item.id === id ? { ...item, status: 'uploading' as const, uploaded, total } : item)),
-                    }),
-                Saving: ({ id }) => $.evolve({ uploads: $.model.uploads.map((item) => (item.id === id ? { ...item, status: 'saving' as const } : item)) }),
-                Completed: ({ id, asset, compositions }) => {
-                    const index = $.model.uploads.findIndex((item) => item.id === id);
-                    const finished = index === -1 ? undefined : $.model.uploads[index];
-                    const following = new Set($.model.uploads.slice(index + 1).flatMap((item) => item.compositionIds));
-                    const nextUploads = $.model.uploads.map((item) => (item.id === id ? { ...item, status: 'done' as const, uploaded: item.total, assetId: asset.id, error: null } : item));
-                    const currentDraft = $.model.draft;
-                    const nextDraft =
-                        currentDraft === null || finished === undefined
-                            ? currentDraft
-                            : EditorState.UploadDestination.match(finished.destination, {
-                                  Library: () => ({ ...currentDraft, assets: Record.set(currentDraft.assets, asset.id, asset) }),
-                                  Hero: () => EditorState.updateHero(Array.headNonEmpty(Placement.fromAsset(asset)))({ ...currentDraft, assets: Record.set(currentDraft.assets, asset.id, asset) }),
-                                  Entry: ({ id: entryId }) =>
-                                      EditorState.updateEntry(
-                                          entryId,
-                                          Struct.evolve({ compositions: EditorState.placeBefore(following, compositions) }),
-                                      )({
-                                          ...currentDraft,
-                                          assets: Record.set(currentDraft.assets, asset.id, asset),
-                                      }),
-                              });
-                    return $.evolve({ uploads: nextUploads, draft: nextDraft }).run(loadRecoveryCommand());
+        ReceivedUploadEvent: ($, { id, event }) =>
+            Uploader.Event.matchOrElse(
+                event,
+                {
+                    Completed: ({ asset, compositions }) => {
+                        const index = $.model.uploads.findIndex((item) => item.id === id);
+                        const finished = index === -1 ? undefined : $.model.uploads[index];
+                        const following = new Set($.model.uploads.slice(index + 1).flatMap(({ status }) => (EditorState.UploadStatus.guards.Done(status) ? status.compositions : [])));
+                        const nextUploads = $.model.uploads.map((item) => (item.id === id ? { ...item, status: EditorState.UploadStatus.cases.Done.make({ asset: asset.id, compositions: compositions.map(Struct.get('id')) }) } : item));
+                        const currentDraft = $.model.draft;
+                        const nextDraft =
+                            currentDraft === null || finished === undefined
+                                ? currentDraft
+                                : EditorState.UploadDestination.match(finished.destination, {
+                                      Library: () => ({ ...currentDraft, assets: Record.set(currentDraft.assets, asset.id, asset) }),
+                                      Hero: () => EditorState.updateHero(Array.headNonEmpty(Placement.fromAsset(asset)))({ ...currentDraft, assets: Record.set(currentDraft.assets, asset.id, asset) }),
+                                      Entry: ({ id: entryId }) =>
+                                          EditorState.updateEntry(
+                                              entryId,
+                                              Struct.evolve({ compositions: EditorState.placeBefore(following, compositions) }),
+                                          )({
+                                              ...currentDraft,
+                                              assets: Record.set(currentDraft.assets, asset.id, asset),
+                                          }),
+                                  });
+                        return $.evolve({ uploads: nextUploads, draft: nextDraft }).run(loadRecoveryCommand());
+                    },
+                    Failed: ({ message }) => $.evolve({ uploads: $.model.uploads.map((item) => (item.id === id ? { ...item, status: EditorState.UploadStatus.cases.Failed.make({ message, asset: Option.getOrNull(EditorState.pendingAsset(item.status)) }) } : item)) }).run(loadRecoveryCommand()),
                 },
-                Failed: ({ id, message }) =>
-                    $.evolve({
-                        uploads: $.model.uploads.map((item) => (item.id === id ? { ...item, status: 'failed' as const, error: message } : item)),
-                    }).run(loadRecoveryCommand()),
-            }),
+                (status) => $.evolve({ uploads: $.model.uploads.map((item) => (item.id === id ? { ...item, status } : item)) }),
+            ),
         LocatedField: ($, { path, snapshot }) => {
             const [first, second, third, fourth] = path;
             if (first === 'entries' && typeof second === 'number') {
