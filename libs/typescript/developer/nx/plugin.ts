@@ -411,7 +411,7 @@ const createPlugin = <Options, Encoded>(
                             Effect.suspend(() => settle(node(file))).pipe(
                                 Effect.map((stated): { readonly file: string; readonly stated: NodeResult } => ({ file, stated: stated ?? {} })),
                                 Effect.sandbox,
-                                Effect.mapError((cause): [string, Error] => [file, cause.pipe(Cause.squash, coerceToError, (error) => (error.cause === undefined ? error : new Cause.UnknownError(error, Formatter.format(error))))]),
+                                Effect.mapError((cause): [string, Error] => [file, cause.pipe(Cause.squash, coerceToError, (error) => (error.cause === undefined ? error : new Cause.UnknownError(error, `${error.message} (cause: ${Formatter.format(error.cause)})`)))]),
                             ),
                         { concurrency: 'unbounded' },
                     );
