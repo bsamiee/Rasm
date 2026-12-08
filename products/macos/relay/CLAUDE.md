@@ -78,6 +78,8 @@ Antigravity supplies the email, plan and quota together through the CLI status l
 - Sign-in checks the account before replacing the shared login, so a canceled or wrong-account sign-in leaves it alone
 - Relay saves the new credential before activating it, so changes from outside Relay cannot discard it
 - Switches save the outgoing credential under its Relay account before updating the native `gemini` / `antigravity` Keychain item
+- Relay remembers the account it selects and restores its saved credential when `agy /logout` clears the shared Keychain item
+- An external sign-in to another account or removal of the selected account ends automatic restoration
 - Relay leaves running sessions alone; `agy --conversation <id>` reopens a saved local conversation after a switch
 - Interactive sessions report their own email and quota through the capture helper and can keep reporting after an account switch
 - Changed quota reaches Relay at once, and repeats of the displayed quota advance its observation time at most once a minute per account

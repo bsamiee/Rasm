@@ -36,6 +36,7 @@ final class AccountStore {
     private struct Records: Codable {
         let records: [AccountModel]
         let directory: URL?
+        let antigravitySelection: UUID?
     }
 
     // --- [STATE]
@@ -48,6 +49,7 @@ final class AccountStore {
     private var isStopping: Bool = false
     private var reservedStores: Set<CredentialStore> = []
     @ObservationIgnored private var lastAntigravityCheck: ContinuousClock.Instant?
+    @ObservationIgnored private var antigravitySelection: UUID?
     @ObservationIgnored private var isMenuBarExtraVisible: Bool = false
     @ObservationIgnored private var lastMenuBarExtraOpen: ContinuousClock.Instant?
     @ObservationIgnored private var failures: [UUID: (operation: AccountOperation, cause: String, repeats: Int)] = [:]
@@ -128,7 +130,9 @@ final class AccountStore {
     }
 
     private func stores(of model: AccountModel) -> Set<CredentialStore> {
-        Set([.privateAccount(model.account.id)] + (model.isActive ? [.active(model.account.provider)] : []))
+        let account = model.account
+        let shared = model.isActive || account.id == antigravitySelection
+        return Set([.privateAccount(account.id)] + (shared ? [.active(account.provider)] : []))
     }
 
     private func perform(_ operation: AccountOperation, on model: AccountModel, _ work: @escaping @MainActor () async -> Void) {
@@ -167,6 +171,7 @@ final class AccountStore {
                 group.addTask(name: "Claude credential writes") { await observeCredentialWrites() }
                 group.addTask(name: "Codex active store") { await observe(file: self.codex.activeAuthFile, provider: .openAI) }
                 group.addTask(name: "Codex configuration") { await observe(file: self.codex.activeHome.appending(path: "config.toml"), provider: .openAI) }
+                group.addTask(name: "Antigravity selection") { await self.observeAntigravitySelection() }
                 group.addTask(name: "Antigravity observations") { await self.observeAntigravity() }
                 group.addTask(name: "Refresh schedule") { await schedule() }
             }
@@ -498,6 +503,7 @@ final class AccountStore {
                     try await client.deletePrivateStore(id: id)
                 } else {
                     try await observations.forget(account.identity)
+                    if antigravitySelection == id { selectAntigravity(nil) }
                 }
                 accounts.removeAll { other in other.account.id == id }
                 removeAccountDirectory(id)
@@ -623,6 +629,8 @@ final class AccountStore {
     }
 
     private func refreshActiveAntigravity() async {
+        await preserveAntigravitySelection()
+        let verifiesSelection = antigravitySelection != nil
         let previous = activeAntigravity
         let startedAt = Date.now
         lastAntigravityCheck = .now
@@ -630,8 +638,15 @@ final class AccountStore {
         do throws(AccountFailure) {
             let reading = try await antigravity.reading()
             guard !Task.isCancelled else { return }
-            let model = await confirmAntigravity(reading.identity)
-            accept(reading, for: model)
+            if verifiesSelection {
+                let active = try await antigravity.activeIdentity()
+                guard !Task.isCancelled else { return }
+                if let active { _ = await confirmAntigravity(active) }
+                if let model = antigravityAccount(reading.identity) { accept(reading, for: model) }
+            } else {
+                let model = await confirmAntigravity(reading.identity)
+                accept(reading, for: model)
+            }
         } catch  where !error.isCancellation && !Task.isCancelled {
             antigravityNotice = error.localizedDescription
             let tracked = accounts.filter { model in model.account.provider == .antigravity }
@@ -656,14 +671,20 @@ final class AccountStore {
     private func activateAntigravity(_ model: AccountModel) {
         perform(.activate, on: model) { [self] in
             antigravityNotice = nil
-            do throws(AccountFailure) {
-                try await antigravity.activate(model.account, outgoing: outgoingAntigravity)
-                _ = await confirmAntigravity(model.account.identity)
-                await refreshActiveAntigravity()
-            } catch  where !error.isCancellation {
-                record(error, of: .activate, for: model)
-                if error.reason.is(\.activeAccountChanged) { await refreshActiveAntigravity() } else { antigravityNotice = error.localizedDescription }
-            } catch {}
+            var refresh = false
+            await withStores([.active(.antigravity)]) { _ in
+                do throws(AccountFailure) {
+                    try await antigravity.activate(model.account, outgoing: outgoingAntigravity)
+                    selectAntigravity(model.account.id)
+                    _ = await confirmAntigravity(model.account.identity)
+                    refresh = true
+                } catch  where !error.isCancellation {
+                    record(error, of: .activate, for: model)
+                    refresh = error.reason.is(\.activeAccountChanged)
+                    if !refresh { antigravityNotice = error.localizedDescription }
+                } catch {}
+            }
+            if refresh { await refreshActiveAntigravity() }
         }
     }
 
@@ -676,21 +697,71 @@ final class AccountStore {
                 authentication?.phase = .refused(.differentAccount(email: expected.email, signedInAs: login.identity.email))
                 return
             }
-            let tracked = antigravityAccount(login.identity)
-            let account = tracked?.account ?? Account(id: id, provider: .antigravity, identity: login.identity)
-            try await antigravity.save(login, for: account.id)
-            mark(tracked ?? registerAntigravity(account), signIn: nil)
-            try await antigravity.activate(login, outgoing: outgoingAntigravity)
-            _ = await confirmAntigravity(login.identity)
-            await trackAntigravity(login.identity)
-            authentication = nil
-            readAntigravityAccount()
-        } catch  where !error.isCancellation && !Task.isCancelled {
-            authentication?.phase = .refused(.failure(error))
-            logger.error("Antigravity sign-in failed", error: error)
-            if error.reason.is(\.activeAccountChanged) { readAntigravityAccount() }
+            await withStores([.active(.antigravity)]) { _ in
+                do throws(AccountFailure) {
+                    let tracked = antigravityAccount(login.identity)
+                    let account = tracked?.account ?? Account(id: id, provider: .antigravity, identity: login.identity)
+                    try await antigravity.save(login, for: account.id)
+                    mark(tracked ?? registerAntigravity(account), signIn: nil)
+                    try await antigravity.activate(login, outgoing: outgoingAntigravity)
+                    selectAntigravity(account.id)
+                    _ = await confirmAntigravity(login.identity)
+                    await trackAntigravity(login.identity)
+                    authentication = nil
+                    readAntigravityAccount()
+                } catch { failAntigravitySignIn(error) }
+            }
+            if Task.isCancelled, authentication?.id == id { authentication = nil }
         } catch {
+            failAntigravitySignIn(error)
+        }
+    }
+
+    private func failAntigravitySignIn(_ error: AccountFailure) {
+        guard !error.isCancellation, !Task.isCancelled else {
             authentication = nil
+            return
+        }
+        authentication?.phase = .refused(.failure(error))
+        logger.error("Antigravity sign-in failed", error: error)
+        if error.reason.is(\.activeAccountChanged) { readAntigravityAccount() }
+    }
+
+    private func selectAntigravity(_ id: UUID?) {
+        guard antigravitySelection != id else { return }
+        antigravitySelection = id
+        saves.continuation.yield()
+    }
+
+    private func preserveAntigravitySelection() async {
+        guard antigravitySelection != nil else { return }
+        await withStores([.active(.antigravity)]) { _ in
+            guard !isStopping, let id = antigravitySelection, let selected = model(id), selected.account.provider == .antigravity else { return }
+            do throws(AccountFailure) {
+                let active = try await antigravity.preserveSelection(selected.account)
+                if active.map(selected.account.identity.isSameAccount(as:)) != true { selectAntigravity(nil) }
+                if let active {
+                    if !selected.isActive || !selected.isConnected || antigravitySelection == nil { _ = await confirmAntigravity(active) }
+                } else {
+                    selected.isActive = false
+                }
+            } catch  where !error.isCancellation && !error.reason.is(\.activeAccountChanged) {
+                logger.error("Antigravity selection could not be restored", error: error, metadata: selected.account.metadata())
+            } catch {}
+        }
+    }
+
+    private func observeAntigravitySelection() async {
+        do {
+            let keychains = try await KeychainItem.userKeychains()
+            for await delivery in FileEvent.events(of: keychains) {
+                switch delivery {
+                    case .success: await preserveAntigravitySelection()
+                    case .failure(let error): logger.error("Antigravity Keychain watch failed", error: error)
+                }
+            }
+        } catch {
+            logger.error("Antigravity Keychain watch failed", error: error)
         }
     }
 
@@ -831,6 +902,7 @@ final class AccountStore {
         do throws(AccountFailure) {
             let stored = try file.contents().map { data throws(AccountFailure) in try coding.decoder.decode(Records.self, from: data, subject: file.lastPathComponent) }
             (accounts, recordedDirectory) = (stored?.records ?? [], stored?.directory)
+            antigravitySelection = stored?.antigravitySelection
             storageState = .available
             let fields: Logging.Logger.Metadata = [
                 "file": "\(file.lastPathComponent, privacy: .public)", "count": .stringConvertible(accounts.count),
@@ -851,7 +923,8 @@ final class AccountStore {
             await previous?.value
             let fields: Logging.Logger.Metadata = ["file": "\(file.lastPathComponent, privacy: .public)", "count": .stringConvertible(accounts.count)]
             do throws(AccountFailure) {
-                try await coding.encoder.encode(Records(records: accounts, directory: recordedDirectory), subject: file.lastPathComponent).write(to: file)
+                let records = Records(records: accounts, directory: recordedDirectory, antigravitySelection: antigravitySelection)
+                try await coding.encoder.encode(records, subject: file.lastPathComponent).write(to: file)
                 logger.debug("saved accounts", metadata: fields)
             } catch {
                 logger.error("accounts save failed", error: error, metadata: fields)

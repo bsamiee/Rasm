@@ -51,6 +51,8 @@ nonisolated struct AntigravityLogin: Sendable {
     let document: Data
     let identity: AccountIdentity
 
+    var password: Data { Data((Self.keyringPrefix + document.base64EncodedString()).utf8) }
+
     init?(_ document: Data) throws(AccountFailure) {
         let fields = try JSONDecoder().decode(Fields.self, from: document, subject: Self.filename)
         guard fields.token?.refreshToken?.isEmpty == false else { return nil }
@@ -290,11 +292,7 @@ nonisolated struct AntigravitySession: Sendable {
     func activate(_ account: Account, outgoing: @MainActor @Sendable (AccountIdentity) async -> UUID) async throws(AccountFailure) {
         let held = try await Self.activeLogin.read()
         if try Self.login(in: held)?.identity.isSameAccount(as: account.identity) == true { return }
-        guard let document = try privateLogin(account.id).contents(), let login = try AntigravityLogin(document) else {
-            throw AccountFailure(.antigravity, .signInRequired(.missing))
-        }
-        guard account.identity.isSameAccount(as: login.identity) else { throw AccountFailure(.antigravity, .signInRequired(.otherAccount)) }
-        try await activate(login, over: held, outgoing: outgoing)
+        try await activate(savedLogin(for: account), over: held, outgoing: outgoing)
     }
 
     func activate(_ login: AntigravityLogin, outgoing: @MainActor @Sendable (AccountIdentity) async -> UUID) async throws(AccountFailure) {
@@ -305,14 +303,41 @@ nonisolated struct AntigravitySession: Sendable {
         try await login.document.write(to: privateLogin(id))
     }
 
+    func activeIdentity() async throws(AccountFailure) -> AccountIdentity? {
+        try await Self.login(in: Self.activeLogin.read())?.identity
+    }
+
+    func preserveSelection(_ account: Account) async throws(AccountFailure) -> AccountIdentity? {
+        if let held = try await Self.activeLogin.read() {
+            guard let active = try Self.login(in: held) else { return nil }
+            if account.identity.isSameAccount(as: active.identity), try privateLogin(account.id).contents() != active.document {
+                try await save(active, for: account.id)
+            }
+            return active.identity
+        }
+        let saved = try savedLogin(for: account)
+        return try await withTaskCancellationShield { () async throws(AccountFailure) in
+            let inserted = await Result { () async throws(AccountFailure) in try await Self.activeLogin.write(saved.password, updating: false) }
+            guard let published = try await Self.activeLogin.read() else {
+                try inserted.get()
+                throw AccountFailure(.antigravity, .activeAccountChanged)
+            }
+            return try Self.login(in: published)?.identity
+        }
+    }
+
     private func activate(_ login: AntigravityLogin, over held: Data?, outgoing: @MainActor @Sendable (AccountIdentity) async -> UUID) async throws(AccountFailure) {
         if let active = try Self.login(in: held), !active.identity.isSameAccount(as: login.identity) {
             try await save(active, for: outgoing(active.identity))
         }
+        try await Self.publish(login, over: held)
+    }
+
+    private static func publish(_ login: AntigravityLogin, over held: Data?) async throws(AccountFailure) {
         guard try await Self.activeLogin.read() == held else { throw AccountFailure(.antigravity, .activeAccountChanged) }
         guard !Task.isCancelled else { throw AccountFailure(.antigravity, .cancelled) }
         try await withTaskCancellationShield { () async throws(AccountFailure) in
-            let password = Data((AntigravityLogin.keyringPrefix + login.document.base64EncodedString()).utf8)
+            let password = login.password
             try await Self.activeLogin.write(password)
             guard try await Self.activeLogin.read() == password else { throw AccountFailure(.antigravity, .activeAccountChanged) }
         }
@@ -326,6 +351,14 @@ nonisolated struct AntigravitySession: Sendable {
             throw AccountFailure(subject: AntigravityLogin.filename, reason: .unreadable(CocoaError(.fileReadCorruptFile)))
         }
         return try AntigravityLogin(document)
+    }
+
+    private func savedLogin(for account: Account) throws(AccountFailure) -> AntigravityLogin {
+        guard let document = try privateLogin(account.id).contents(), let login = try AntigravityLogin(document) else {
+            throw AccountFailure(.antigravity, .signInRequired(.missing))
+        }
+        guard account.identity.isSameAccount(as: login.identity) else { throw AccountFailure(.antigravity, .signInRequired(.otherAccount)) }
+        return login
     }
 
     private func privateLogin(_ id: UUID) -> URL { locations.accountDirectory(id).appending(path: AntigravityLogin.filename) }

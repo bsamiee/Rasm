@@ -11,24 +11,33 @@ nonisolated struct KeychainItem: Sendable {
     let service: String
     let account: String
 
+    static func userKeychains() async throws(AccountFailure) -> [URL] {
+        let printed = try await security(["list-keychains", "-d", "user"])
+        return printed?.split(whereSeparator: \.isNewline).compactMap { line in
+            let path = line.trimmingCharacters(in: .whitespaces)
+            guard path.hasPrefix("\"/"), path.hasSuffix("\"") else { return nil }
+            return URL(filePath: String(path.dropFirst().dropLast()))
+        } ?? []
+    }
+
     func read() async throws(AccountFailure) -> Data? {
-        try await security(["find-generic-password", "-a", account, "-s", service, "-w"]).map { printed in
+        try await Self.security(["find-generic-password", "-a", account, "-s", service, "-w"]).map { printed in
             let text = printed.hasSuffix("\n") ? printed.dropLast() : printed[...]
             return Hex.decode(text, as: Data.self) ?? Data(text.utf8)
         }
     }
 
-    func write(_ password: Data) async throws(AccountFailure) {
-        let arguments = ["add-generic-password", "-U", "-a", account, "-s", service, "-X", Hex.encode(password)]
+    func write(_ password: Data, updating: Bool = true) async throws(AccountFailure) {
+        let arguments = ["add-generic-password"] + (updating ? ["-U"] : []) + ["-a", account, "-s", service, "-X", Hex.encode(password)]
         let line = arguments.map { argument in "\"" + argument.replacing("\\", with: "\\\\").replacing("\"", with: "\\\"") + "\"" }.joined(separator: " ") + "\n"
-        _ = if line.utf8.count <= 4032 { try await security(["-i"], input: .string(line)) } else { try await security(Arguments(arguments)) }
+        _ = if line.utf8.count <= 4032 { try await Self.security(["-i"], input: .string(line)) } else { try await Self.security(Arguments(arguments)) }
     }
 
     func delete() async throws(AccountFailure) {
-        _ = try await security(["delete-generic-password", "-a", account, "-s", service])
+        _ = try await Self.security(["delete-generic-password", "-a", account, "-s", service])
     }
 
-    private func security(_ arguments: Arguments, input: some InputProtocol = .none) async throws(AccountFailure) -> String? {
+    private static func security(_ arguments: Arguments, input: some InputProtocol = .none) async throws(AccountFailure) -> String? {
         func code(_ status: OSStatus) -> Int32 { status & 0x00FF_FFFF }
         let invocation = Configuration(
             executable: .path("/usr/bin/security"),
