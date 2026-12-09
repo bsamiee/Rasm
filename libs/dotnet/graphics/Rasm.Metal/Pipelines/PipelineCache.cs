@@ -629,7 +629,7 @@ internal static class ShaderCalls {
                 [shape.Distances, Table(shape.Encoding, [.. shape.Outline.Cons(shape.Fill.ToSeq())])]),
             bolt: static (_, bolt) => Kernel(
                 new PixelKernel<Bolt_field>(new Bolt_field { frame = bolt.Frame }),
-                [new PixelPass.Kernel(new PixelKernel<Bolt_path>(ParameterMaps.Map(bolt)), [], PixelExtent.Validated((1 << (int)Bolt_limit.levels) + 1, 1 + bolt.Branches).ThrowIfFail())]),
+                [new PixelPass.Kernel(new PixelKernel<Bolt_path>(ParameterMaps.Map(bolt)), [], PixelExtent.Validated((1 << ProceduralField.Bolt.Levels) + 1, 1 + bolt.Branches).ThrowIfFail())]),
             glitchOffsets: static (_, offsets) => Kernel(new PixelKernel<Glitch_offsets>(ParameterMaps.Map(offsets)), []),
             glitchCorruption: static (_, corruption) => Kernel(new PixelKernel<Glitch_corruption>(ParameterMaps.Map(corruption)), [corruption.Planes]),
             videoSync: static (_, sync) => Kernel(new PixelKernel<Video_sync>(ParameterMaps.Map(sync)) {

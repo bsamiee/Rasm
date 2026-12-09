@@ -161,6 +161,12 @@ public static class ShaderTypes {
             intersection: rasm_metal_distance_field_code.intersection, morph: rasm_metal_distance_field_code.morph);
     }
 
+    // --- [LIMITS]
+
+    extension(ProceduralField.Bolt) {
+        public static int Levels => (int)Bolt_limit.levels;
+    }
+
     // --- [RECORDS]
 
     extension(HashSeed seed) {
