@@ -181,8 +181,9 @@ endforeach()
 - CMake on Apple takes `ar` and `strip` from the compiler's folder or the PATH, and never `llvm-ar` or `llvm-strip`
 - LLVM installs holding ports of Apple's tools (conda's `ar`, `ld`, `strip`) hand CMake those tools when the compiler is named from that folder
 - Objective-C++ reads `CMAKE_OBJCXX_*_INIT` and never the C++ values, so each loop names `OBJCXX`
-- CMake passes Apple clang no `-isysroot`, which `-Wpoison-system-directories` reports, so toolchains set `CMAKE_OSX_SYSROOT` to `macosx`
-- Empty `CMAKE_OSX_DEPLOYMENT_TARGET` builds for the host's macOS (`minos` of `vtool -show-build`), so toolchains set one under `if(NOT <variable>)`
+- CMake reads `SDKROOT` into `CMAKE_OSX_SYSROOT` and `MACOSX_DEPLOYMENT_TARGET` into `CMAKE_OSX_DEPLOYMENT_TARGET`, and vcpkg ports inherit both
+- Trees without them pass Apple clang no `-isysroot` (`-Wpoison-system-directories`) and build for the host's macOS (`minos` of `vtool -show-build`)
+- `CMAKE_SYSTEM_ENVIRONMENT_ID` holding both values refreshes a tree after either changes, as a cache keeps the value of its first configure
 - `-ffile-prefix-map=<source>=.` writes relative paths into `__FILE__` and debug info, so checkouts holding their trees build identical objects
 
 ### [03.1]-[STANDARD_LIBRARY]
