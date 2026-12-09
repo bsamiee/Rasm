@@ -21,15 +21,6 @@ namespace rasm::rhino::display {
 
 namespace {
 
-// --- [TABLES] --------------------------------------------------------------------------
-
-constexpr Correspondence bitmap_formats{
-    Row{.encoded = rasm_rhino_bitmap_format_rgba32f, .decoded = CRhinoDisplayEngine::PixelFormat::RGBA32F},
-    Row{.encoded = rasm_rhino_bitmap_format_rgba16f, .decoded = CRhinoDisplayEngine::PixelFormat::RGBA16F},
-    Row{.encoded = rasm_rhino_bitmap_format_rgba8, .decoded = CRhinoDisplayEngine::PixelFormat::RGBA8},
-    Row{.encoded = rasm_rhino_bitmap_format_bgra8, .decoded = CRhinoDisplayEngine::PixelFormat::BGRA8},
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 constexpr auto bytes_per_pixel(CRhinoDisplayEngine::PixelFormat format) noexcept -> std::size_t {
@@ -64,7 +55,7 @@ auto bitmap_of(const rasm_rhino_bitmap& bitmap) -> std::expected<Image, Refusal>
                         : std::unexpected{Refusal::invalid};
         },
         elements_of(bitmap.pixels, bitmap.length),
-        bitmap_formats.decode(bitmap.format),
+        enumerator_of(static_cast<CRhinoDisplayEngine::PixelFormat>(bitmap.format)),
         flag_set_of(bitmap.flags));
 }
 

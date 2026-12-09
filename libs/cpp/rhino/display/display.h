@@ -9,12 +9,7 @@ RASM_RHINO_BEGIN
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum rasm_rhino_bitmap_format : uint32_t {
-    rasm_rhino_bitmap_format_rgba32f,
-    rasm_rhino_bitmap_format_rgba16f,
-    rasm_rhino_bitmap_format_rgba8,
-    rasm_rhino_bitmap_format_bgra8,
-} rasm_rhino_bitmap_format;
+typedef uint32_t rasm_rhino_bitmap_format;
 
 typedef enum __attribute__((flag_enum)) rasm_rhino_bitmap_flags : uint32_t {
     rasm_rhino_bitmap_flags_none = 0U,
