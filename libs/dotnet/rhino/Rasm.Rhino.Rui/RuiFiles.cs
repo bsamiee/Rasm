@@ -9,6 +9,7 @@ using System.Xml;
 using System.Xml.Linq;
 using LanguageExt.ClassInstances;
 using Rasm.Hosting;
+using Rasm.Rhino.Document.Files;
 using Rasm.Rhino.PlugIns;
 using Rasm.Rhino.UI;
 using Rasm.Rhino.UI.Rows;
@@ -68,17 +69,12 @@ internal static class RuiFiles {
                 Use: _ =>
                     from loaded in IO.lift(() => AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.GetFullPath(plugIn)))
                     from document in IO.lift(Declared(loaded).Traverse(declared => Document(loaded, declared)).As())
-                    from written in IO.lift(() => document.Match(
-                        Some: held => {
-                            string staged = Path.Join(Path.GetDirectoryName(rui), Path.GetRandomFileName());
-                            try {
-                                using (XmlWriter writer = XmlWriter.Create(staged, new XmlWriterSettings { Encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), OmitXmlDeclaration = true, Indent = true })) held.Save(writer);
-                                File.Move(staged, rui, overwrite: true);
-                            } finally {
-                                File.Delete(staged);
-                            }
-                        },
-                        None: () => File.Delete(rui)))
+                    from written in document.Match(
+                        Some: held => IO.lift(OutputPath.Of(rui)).Bind(path => FilePublication.Write(path, overwrite: true, stream => IO.lift(() => {
+                            using XmlWriter writer = XmlWriter.Create(stream, new XmlWriterSettings { Encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), OmitXmlDeclaration = true, Indent = true });
+                            held.Save(writer);
+                        }))),
+                        None: () => IO.lift(() => File.Delete(rui)))
                     select written,
                 Fin: static handler => IO.lift(() => AssemblyLoadContext.Default.Resolving -= handler)),
         };
