@@ -267,14 +267,15 @@ const compileQueries = <F extends Fields>(table: Table<F, TableCapabilities>, de
             }),
         ),
     );
-    const upgrade = (row: SqlConnection.Row): Effect.Effect<Result.Result<{ readonly raw: SqlConnection.Row; readonly row: Schema.Struct.Type<F>; readonly upgraded: boolean }, void>, Schema.SchemaError, Schema.Struct<F>['DecodingServices']> =>
+    const Key = Schema.Struct(Record.filter(table.schema.fields, (_, field) => keyFieldSet.has(field)));
+    const upgrade = (row: SqlConnection.Row): Effect.Effect<Result.Result<{ readonly raw: SqlConnection.Row; readonly row: Schema.Struct.Type<F>; readonly upgraded: boolean }, SqlConnection.Row>, Schema.SchemaError, Schema.Struct<F>['DecodingServices']> =>
         decodeRow(row).pipe(
             Effect.map((decoded) => Result.succeed({ raw: row, row: decoded, upgraded: false })),
             Effect.catch(() =>
                 Effect.all(Record.map(documentCodecs, (codec, field) => codec(row[field]))).pipe(
                     Effect.map((upgradedFields) => ({ ...row, ...upgradedFields })),
                     Effect.matchEffect({
-                        onFailure: (failure) => Effect.annotateLogs(Effect.logInfo('row skipped: document matches no declared schema', failure), { table: table.name, ...pickKey(row) }).pipe(Effect.as(Result.failVoid)),
+                        onFailure: (failure) => Effect.annotateLogs(Effect.logInfo('row retired: document matches no declared schema', failure), { table: table.name, ...pickKey(row) }).pipe(Effect.as(Result.fail(row))),
                         onSuccess: (raw) => Effect.map(decodeRow(raw), (decoded) => Result.succeed({ raw, row: decoded, upgraded: true })),
                     }),
                 ),
@@ -296,25 +297,46 @@ const compileQueries = <F extends Fields>(table: Table<F, TableCapabilities>, de
             rows: Schema.fromJsonString(Batch.check(Schema.makeFilter((rows) => HashSet.size(HashSet.fromIterable(rows.map(pickKey))) === rows.length, { expected: 'rows with distinct keys' }))),
             kept: Schema.Array(Schema.String),
         }),
-        Result: Schema.Struct({ key: Schema.Struct(Record.filter(table.schema.fields, (_, field) => keyFieldSet.has(field))), inserted: Schema.BooleanFromBit }),
+        Result: Schema.Struct({ key: Key, inserted: Schema.BooleanFromBit }),
         execute: ({ rows, kept }) => {
             const updated = Array.filterMap(writableEntries, ({ field, entry }) => (keyFieldSet.has(field) || kept.includes(field) ? Result.failVoid : Result.succeed(entry)));
             return Effect.flatMap(fragments, (parts) => parts.upsert(rows, updated));
         },
     });
     const load = (persist: boolean) => (rows: readonly SqlConnection.Row[]) =>
-        Effect.filterMapEffect(rows, upgrade).pipe(
-            Effect.tap((decoded) =>
-                Engine.Writes.pipe(
+        Effect.forEach(rows, upgrade).pipe(
+            Effect.tap((loaded) => {
+                const upgraded = Array.getSuccesses(loaded).filter(Struct.get('upgraded')).map(Struct.get('row'));
+                return Engine.Writes.pipe(
                     Effect.serviceOption,
                     Effect.flatMap((writes) =>
-                        Option.all([writes, Option.liftPredicate(decoded.filter((entry) => persist && entry.upgraded).map(Struct.get('row')), Array.isReadonlyArrayNonEmpty)]).pipe(
-                            Option.map(([service, upgraded]) => Effect.provideService(upsert({ rows: upgraded, kept: [] }), Engine.Writes, service)),
+                        Option.filter(writes, () => persist).pipe(
+                            Option.map((service) =>
+                                Effect.provideService(
+                                    Effect.all([
+                                        Effect.when(upsert({ rows: upgraded, kept: [] }), Effect.succeed(Array.isReadonlyArrayNonEmpty(upgraded))),
+                                        Effect.forEach(
+                                            Array.getFailures(loaded),
+                                            Function.flow(
+                                                pickKey,
+                                                Schema.decodeUnknownEffect(Key),
+                                                Effect.map(Record.map(Array.of)),
+                                                Effect.flatMap(Schema.encodeEffect(SelectionCodec)),
+                                                Effect.flatMap((where) => Effect.flatMap(fragments, (parts) => parts.remove(where))),
+                                            ),
+                                            { discard: true },
+                                        ),
+                                    ]),
+                                    Engine.Writes,
+                                    service,
+                                ),
+                            ),
                             Effect.transposeOption,
                         ),
                     ),
-                ),
-            ),
+                );
+            }),
+            Effect.map(Array.getSuccesses),
         );
     const queryAll = <Req extends Schema.Constraint, E, R>(Request: Req, execute: (request: Req['Encoded']) => Effect.Effect<readonly SqlConnection.Row[], E, R>, persist: boolean) =>
         Function.flow(Schema.encodeEffect(Request), Effect.flatMap(execute), Effect.flatMap(load(persist)), Effect.map(Array.map(Struct.get('row'))));
