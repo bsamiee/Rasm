@@ -4,11 +4,11 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 __attribute__((objc_runtime_visible))
-@interface MRDocument : NSDocument
+@interface MRDocumentWindow : NSWindow
 @end
 
-__attribute__((objc_runtime_visible))
-@interface MRDocumentWindow : NSWindow
+@interface NSBundle (MRAdditions)
++ (NSBundle*)rhinoApplicationBundle;
 @end
 
 @interface NSApplication (RhinoTestPrivate)
@@ -28,16 +28,17 @@ static const char domain_key = 0;
 static const char application_key = 0;
 static const char suite_key = 0;
 static const char alerts_key = 0;
-static const char document_classes_key = 0;
 static _Thread_local BOOL license_progress;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+static NSBundle* rhino(void) { return MRDocumentWindow.class == Nil ? nil : NSBundle.rhinoApplicationBundle; }
 
 static CFStringRef redirected(CFStringRef app) {
     NSString* domain = objc_getAssociatedObject(NSUserDefaults.class, &domain_key);
     NSString* application = objc_getAssociatedObject(NSUserDefaults.class, &application_key);
     NSString* named = (__bridge NSString*)app;
-    return domain != nil && (app == kCFPreferencesCurrentApplication || [application isEqualToString:named] || [named hasPrefix:@"com.mcneel.rhinoceros"]) ? (__bridge CFStringRef)domain : app;
+    return domain != nil && (app == kCFPreferencesCurrentApplication || [application isEqualToString:named] || [rhino().bundleIdentifier isEqualToString:named]) ? (__bridge CFStringRef)domain : app;
 }
 
 static CFPropertyListRef copy_app_value(CFStringRef key, CFStringRef app) { return CFPreferencesCopyAppValue(key, redirected(app)); }
@@ -80,42 +81,17 @@ static void refuse(NSString* line) {
 }
 
 static NSString* texts_of(NSView* view) {
-    NSMutableArray<NSString*>* texts = [NSMutableArray array];
-    if ([view isKindOfClass:NSTextField.class] && ((NSTextField*)view).stringValue.length > 0) {
-        [texts addObject:((NSTextField*)view).stringValue];
-    }
+    NSMutableArray<NSString*>* texts = [NSMutableArray arrayWithObject:[view isKindOfClass:NSTextField.class] ? ((NSTextField*)view).stringValue : @""];
     for (NSView* child in view.subviews) {
-        NSString* inner = texts_of(child);
-        if (inner.length > 0) {
-            [texts addObject:inner];
-        }
+        [texts addObject:texts_of(child)];
     }
+    [texts removeObject:@""];
     return [texts componentsJoinedByString:@" | "];
 }
 
 static void refuse_window(NSString* kind, NSWindow* window) {
     refuse([NSString stringWithFormat:@"%@ refused: %@ '%@' %@", kind, NSStringFromClass(window.class), window.title, texts_of(window.contentView)]);
 }
-
-static NSDictionary<NSString*, NSString*>* document_classes(void) {
-    NSDictionary<NSString*, NSString*>* held = objc_getAssociatedObject(NSDocumentController.class, &document_classes_key);
-    NSURL* app = [NSBundle bundleForClass:MRDocument.class].bundleURL.URLByDeletingLastPathComponent.URLByDeletingLastPathComponent.URLByDeletingLastPathComponent;
-    if (held != nil || app == nil) {
-        return held;
-    }
-    NSMutableDictionary<NSString*, NSString*>* table = [NSMutableDictionary dictionary];
-    for (NSDictionary<NSString*, NSString*>* row in [NSBundle bundleWithURL:app].infoDictionary[@"CFBundleDocumentTypes"]) {
-        NSString* type = row[@"CFBundleTypeName"];
-        NSString* declared = row[@"NSDocumentClass"];
-        if (type != nil && declared != nil) {
-            table[type] = declared;
-        }
-    }
-    objc_setAssociatedObject(NSDocumentController.class, &document_classes_key, table, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    return table;
-}
-
-static void order_offscreen(NSWindow* window);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -130,25 +106,33 @@ static void order_offscreen(NSWindow* window);
 
 @implementation NSWindow (RhinoTestBackground)
 
+- (void)rhino_test_orderHidden {
+    if ([self isKindOfClass:MRDocumentWindow.class]) {
+        self.alphaValue = 0;
+        self.ignoresMouseEvents = YES;
+        [self rhino_test_orderWindow:NSWindowBelow relativeTo:0];
+    }
+}
+
 - (void)rhino_test_orderWindow:(NSWindowOrderingMode)place relativeTo:(NSInteger)relative_to {
     if (place == NSWindowOut) {
         [self rhino_test_orderWindow:place relativeTo:relative_to];
     } else {
-        order_offscreen(self);
+        [self rhino_test_orderHidden];
     }
 }
 
 - (void)rhino_test_orderFrontRegardless {
-    order_offscreen(self);
+    [self rhino_test_orderHidden];
 }
 
 - (void)rhino_test_makeKeyAndOrderFront:(id)sender {
-    order_offscreen(self);
+    [self rhino_test_orderHidden];
 }
 
 - (void)rhino_test_setIsVisible:(BOOL)visible {
     if (visible) {
-        order_offscreen(self);
+        [self rhino_test_orderHidden];
     } else {
         [self rhino_test_setIsVisible:visible];
     }
@@ -211,21 +195,17 @@ static void order_offscreen(NSWindow* window);
 @implementation NSDocumentController (RhinoTestBackground)
 
 - (nullable Class)rhino_test_documentClassForType:(NSString*)type {
-    NSString* name = document_classes()[type];
-    Class declared = name == nil ? Nil : NSClassFromString(name);
-    return declared == Nil ? [self rhino_test_documentClassForType:type] : declared;
+    for (NSDictionary<NSString*, NSString*>* row in rhino().infoDictionary[@"CFBundleDocumentTypes"]) {
+        NSString* declared = row[@"NSDocumentClass"];
+        Class named = declared != nil && [row[@"CFBundleTypeName"] isEqualToString:type] ? NSClassFromString(declared) : Nil;
+        if (named != Nil) {
+            return named;
+        }
+    }
+    return [self rhino_test_documentClassForType:type];
 }
 
 @end
-
-static void order_offscreen(NSWindow* window) {
-    if ([window isKindOfClass:MRDocumentWindow.class]) {
-        window.alphaValue = 0;
-        window.ignoresMouseEvents = YES;
-        [window setFrameOrigin:NSMakePoint(-100000, -100000)];
-        [window rhino_test_orderWindow:NSWindowBelow relativeTo:0];
-    }
-}
 
 __attribute__((used, section("__DATA,__interpose"))) static const struct {
     const void* replacement;

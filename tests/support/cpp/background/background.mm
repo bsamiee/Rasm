@@ -1,6 +1,5 @@
 #import <AppKit/NSAlert.h>
 #import <AppKit/NSApplication.h>
-#import <AppKit/NSDocument.h>
 #import <AppKit/NSDocumentController.h>
 #import <AppKit/NSRunningApplication.h>
 #import <AppKit/NSTextField.h>
@@ -17,23 +16,25 @@
 #import <Foundation/NSStream.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSThread.h>
-#import <Foundation/NSURL.h>
 #import <Foundation/NSUserDefaults.h>
 #import <SPI/app_kit.h>
 #import <objc/runtime.h>
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
+#include <tuple>
+#include <type_traits>
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 __attribute__((objc_runtime_visible))
-@interface MRDocument : NSDocument
+@interface MRDocumentWindow : NSWindow
 @end
 
-__attribute__((objc_runtime_visible))
-@interface MRDocumentWindow : NSWindow
+@interface NSBundle (MRAdditions)
++ (NSBundle*)rhinoApplicationBundle;
 @end
 
 extern "C" {
@@ -49,7 +50,6 @@ constexpr char domain_key{};
 constexpr char application_key{};
 constexpr char suite_key{};
 constexpr char alerts_key{};
-constexpr char document_classes_key{};
 constexpr char license_progress_key{};
 
 }
@@ -76,14 +76,28 @@ struct Exchange {
 
 namespace {
 
+// --- [HOST]
+
+auto rhino() -> NSBundle* { return MRDocumentWindow.class == Nil ? nil : NSBundle.rhinoApplicationBundle; }
+
 // --- [PREFERENCES]
 
-auto redirected(const CFStringRef app) -> CFStringRef {
-    NSString* const domain = objc_getAssociatedObject(NSUserDefaults.class, &domain_key);
-    NSString* const application = objc_getAssociatedObject(NSUserDefaults.class, &application_key);
-    const auto named = (__bridge NSString*)app;
-    return domain != nil && (app == kCFPreferencesCurrentApplication || [application isEqualToString:named] || [named hasPrefix:@"com.mcneel.rhinoceros"]) ? (__bridge CFStringRef)domain : app;
-}
+template <auto Function, std::size_t Application>
+constexpr Interposition<std::remove_pointer_t<decltype(Function)>> redirection{
+    .replacement =
+        [](auto... arguments) {
+            NSString* const domain = objc_getAssociatedObject(NSUserDefaults.class, &domain_key);
+            NSString* const application = objc_getAssociatedObject(NSUserDefaults.class, &application_key);
+            auto values = std::tuple{arguments...};
+            CFStringRef& app = std::get<Application>(values);
+            const auto named = (__bridge NSString*)app;
+            if (domain != nil && (app == kCFPreferencesCurrentApplication || [application isEqualToString:named] || [rhino().bundleIdentifier isEqualToString:named])) {
+                app = (__bridge CFStringRef)domain;
+            }
+            return std::apply(Function, values);
+        },
+    .original = Function,
+};
 
 // --- [REFUSALS]
 
@@ -108,16 +122,11 @@ auto refuse(NSString* const line) -> void {
 }
 
 auto texts_of(NSView* const view) -> NSString* {
-    NSMutableArray<NSString*>* const texts = [NSMutableArray array];
-    if ([view isKindOfClass:NSTextField.class] && static_cast<NSTextField*>(view).stringValue.length > 0) {
-        [texts addObject:static_cast<NSTextField*>(view).stringValue];
-    }
+    NSMutableArray<NSString*>* const texts = [NSMutableArray arrayWithObject:[view isKindOfClass:NSTextField.class] ? static_cast<NSTextField*>(view).stringValue : @""];
     for (NSView* const child in view.subviews) {
-        NSString* const inner = texts_of(child);
-        if (inner.length > 0) {
-            [texts addObject:inner];
-        }
+        [texts addObject:texts_of(child)];
     }
+    [texts removeObject:@""];
     return [texts componentsJoinedByString:@" | "];
 }
 
@@ -126,30 +135,6 @@ auto refuse_window(NSString* const kind, NSWindow* const window) -> void {
 }
 
 auto licensing() -> bool { return objc_getAssociatedObject(NSThread.currentThread, &license_progress_key) != nil; }
-
-// --- [DOCUMENTS]
-
-auto document_classes() -> NSDictionary<NSString*, NSString*>* {
-    NSDictionary<NSString*, NSString*>* const held = objc_getAssociatedObject(NSDocumentController.class, &document_classes_key);
-    NSURL* const app = [NSBundle bundleForClass:MRDocument.class].bundleURL.URLByDeletingLastPathComponent.URLByDeletingLastPathComponent.URLByDeletingLastPathComponent;
-    if (held != nil || app == nil) {
-        return held;
-    }
-    NSMutableDictionary<NSString*, NSString*>* const table = [NSMutableDictionary dictionary];
-    for (NSDictionary<NSString*, NSString*>* const row in [NSBundle bundleWithURL:app].infoDictionary[@"CFBundleDocumentTypes"]) {
-        NSString* const type = row[@"CFBundleTypeName"];
-        NSString* const declared = row[@"NSDocumentClass"];
-        if (type != nil && declared != nil) {
-            table[type] = declared;
-        }
-    }
-    objc_setAssociatedObject(NSDocumentController.class, &document_classes_key, table, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    return table;
-}
-
-// --- [WINDOWS]
-
-auto order_offscreen(NSWindow* window) -> void;
 
 }
 
@@ -166,25 +151,33 @@ auto order_offscreen(NSWindow* window) -> void;
 
 @implementation NSWindow (RASMBackground)
 
+- (void)rasm_orderHidden {
+    if ([self isKindOfClass:MRDocumentWindow.class]) {
+        self.alphaValue = 0;
+        self.ignoresMouseEvents = YES;
+        [self rasm_orderWindow:NSWindowBelow relativeTo:0];
+    }
+}
+
 - (void)rasm_orderWindow:(NSWindowOrderingMode)place relativeTo:(NSInteger)relative_to {
     if (place == NSWindowOut) {
         [self rasm_orderWindow:place relativeTo:relative_to];
     } else {
-        order_offscreen(self);
+        [self rasm_orderHidden];
     }
 }
 
 - (void)rasm_orderFrontRegardless {
-    order_offscreen(self);
+    [self rasm_orderHidden];
 }
 
 - (void)rasm_makeKeyAndOrderFront:(id)sender {
-    order_offscreen(self);
+    [self rasm_orderHidden];
 }
 
 - (void)rasm_setIsVisible:(BOOL)visible {
     if (visible) {
-        order_offscreen(self);
+        [self rasm_orderHidden];
     } else {
         [self rasm_setIsVisible:visible];
     }
@@ -247,68 +240,28 @@ auto order_offscreen(NSWindow* window) -> void;
 @implementation NSDocumentController (RASMBackground)
 
 - (nullable Class)rasm_documentClassForType:(NSString*)type {
-    NSString* const name = document_classes()[type];
-    const Class declared = name == nil ? Nil : NSClassFromString(name);
-    return declared == Nil ? [self rasm_documentClassForType:type] : declared;
+    for (NSDictionary<NSString*, NSString*>* const row in rhino().infoDictionary[@"CFBundleDocumentTypes"]) {
+        NSString* const declared = row[@"NSDocumentClass"];
+        const Class named = declared != nil && [row[@"CFBundleTypeName"] isEqualToString:type] ? NSClassFromString(declared) : Nil;
+        if (named != Nil) {
+            return named;
+        }
+    }
+    return [self rasm_documentClassForType:type];
 }
 
 @end
 
-namespace {
-
-auto order_offscreen(NSWindow* const window) -> void {
-    if ([window isKindOfClass:MRDocumentWindow.class]) {
-        window.alphaValue = 0;
-        window.ignoresMouseEvents = YES;
-        [window setFrameOrigin:NSMakePoint(-100000, -100000)];
-        [window rasm_orderWindow:NSWindowBelow relativeTo:0];
-    }
-}
-
-}
-
 [[gnu::used, gnu::section("__DATA,__interpose")]] constexpr struct {
-    Interposition<decltype(CFPreferencesCopyAppValue)> copy_app_value{
-        .replacement = [](const CFStringRef key, const CFStringRef app) -> CFPropertyListRef { return CFPreferencesCopyAppValue(key, redirected(app)); },
-        .original = CFPreferencesCopyAppValue,
-    };
-    Interposition<decltype(CFPreferencesSetAppValue)> set_app_value{
-        .replacement = [](const CFStringRef key, const CFPropertyListRef value, const CFStringRef app) { CFPreferencesSetAppValue(key, value, redirected(app)); },
-        .original = CFPreferencesSetAppValue,
-    };
-    Interposition<decltype(CFPreferencesAppSynchronize)> app_synchronize{
-        .replacement = [](const CFStringRef app) { return CFPreferencesAppSynchronize(redirected(app)); },
-        .original = CFPreferencesAppSynchronize,
-    };
-    Interposition<decltype(CFPreferencesGetAppBooleanValue)> get_app_boolean_value{
-        .replacement = [](const CFStringRef key, const CFStringRef app, Boolean* const valid) { return CFPreferencesGetAppBooleanValue(key, redirected(app), valid); },
-        .original = CFPreferencesGetAppBooleanValue,
-    };
-    Interposition<decltype(CFPreferencesGetAppIntegerValue)> get_app_integer_value{
-        .replacement = [](const CFStringRef key, const CFStringRef app, Boolean* const valid) { return CFPreferencesGetAppIntegerValue(key, redirected(app), valid); },
-        .original = CFPreferencesGetAppIntegerValue,
-    };
-    Interposition<decltype(CFPreferencesCopyValue)> copy_value{
-        .replacement = [](const CFStringRef key, const CFStringRef app, const CFStringRef user, const CFStringRef host) -> CFPropertyListRef {
-            return CFPreferencesCopyValue(key, redirected(app), user, host);
-        },
-        .original = CFPreferencesCopyValue,
-    };
-    Interposition<decltype(CFPreferencesSetValue)> set_value{
-        .replacement =
-            [](const CFStringRef key, const CFPropertyListRef value, const CFStringRef app, const CFStringRef user, const CFStringRef host) {
-                CFPreferencesSetValue(key, value, redirected(app), user, host);
-            },
-        .original = CFPreferencesSetValue,
-    };
-    Interposition<decltype(CFPreferencesSynchronize)> synchronize{
-        .replacement = [](const CFStringRef app, const CFStringRef user, const CFStringRef host) { return CFPreferencesSynchronize(redirected(app), user, host); },
-        .original = CFPreferencesSynchronize,
-    };
-    Interposition<decltype(CFPreferencesCopyKeyList)> copy_key_list{
-        .replacement = [](const CFStringRef app, const CFStringRef user, const CFStringRef host) { return CFPreferencesCopyKeyList(redirected(app), user, host); },
-        .original = CFPreferencesCopyKeyList,
-    };
+    Interposition<decltype(CFPreferencesCopyAppValue)> copy_app_value{redirection<CFPreferencesCopyAppValue, 1>};
+    Interposition<decltype(CFPreferencesSetAppValue)> set_app_value{redirection<CFPreferencesSetAppValue, 2>};
+    Interposition<decltype(CFPreferencesAppSynchronize)> app_synchronize{redirection<CFPreferencesAppSynchronize, 0>};
+    Interposition<decltype(CFPreferencesGetAppBooleanValue)> get_app_boolean_value{redirection<CFPreferencesGetAppBooleanValue, 1>};
+    Interposition<decltype(CFPreferencesGetAppIntegerValue)> get_app_integer_value{redirection<CFPreferencesGetAppIntegerValue, 1>};
+    Interposition<decltype(CFPreferencesCopyValue)> copy_value{redirection<CFPreferencesCopyValue, 1>};
+    Interposition<decltype(CFPreferencesSetValue)> set_value{redirection<CFPreferencesSetValue, 2>};
+    Interposition<decltype(CFPreferencesSynchronize)> synchronize{redirection<CFPreferencesSynchronize, 0>};
+    Interposition<decltype(CFPreferencesCopyKeyList)> copy_key_list{redirection<CFPreferencesCopyKeyList, 0>};
     Interposition<decltype(TransformProcessType)> transform_process_type{
         .replacement = [](const ProcessSerialNumber* const process, const ProcessApplicationTransformState state) -> OSStatus {
             if (state == kProcessTransformToBackgroundApplication) {
