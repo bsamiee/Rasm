@@ -271,6 +271,18 @@ auto key_action_of(const display::List& list, std::uint32_t part, Key keyed, std
 
 // --- [GESTURES]
 
+auto announce(const ON_wString& text) -> void {
+    NSWindow* const window = NSApp.mainWindow;
+    NSString* const spoken = (__bridge_transfer NSString*)text.ToAppleCFString();
+    if (window != nil && spoken != nil) {
+        NSAccessibilityPostNotificationWithUserInfo(
+            window,
+            NSAccessibilityAnnouncementRequestedNotification,
+            @{NSAccessibilityAnnouncementKey : spoken,
+              NSAccessibilityPriorityKey : @(NSAccessibilityPriorityHigh)});
+    }
+}
+
 auto stage_of(const Gesture& gesture) -> Stage {
     return gesture.visit(Overloaded{
         [](const std::monostate&) { return Stage::idle; },
@@ -791,20 +803,19 @@ auto Defined_user_interface_object<Base>::OnKeyDown(unsigned int key, unsigned i
     CRhinoDoc* const document = CRhinoDoc::FromRuntimeSerialNumber(this->DocumentRuntimeSerialNumber());
     const std::optional<Focus> focus = overlay == nullptr ? std::nullopt : overlay->focus;
     const std::shared_ptr<display::List> list = focus ? overlay->list_of(focus->part.list) : nullptr;
-    const CRhinoView* const view = RhinoApp().ActiveView();
-    if (list == nullptr || document == nullptr || view == nullptr) {
+    const std::optional<CRhinoMouseEventArgs> mouse = mouse_at();
+    if (list == nullptr || document == nullptr || !mouse) {
         return false;
     }
-    const CRhinoMouseEventArgs mouse = mouse_at(view->ActiveViewport());
     const std::uint32_t held = input::modifiers();
     const std::expected<Key, Refusal> keyed = key_of(NSApp.currentEvent);
     const auto named = std::ranges::find_if(list->rows.keys, [key, held](const rasm_rhino_key_edit& row) { return row.key == key && row.modifiers == held; });
     if (named != list->rows.keys.end()) {
-        raise(*overlay, mouse, focus->part.list, named->edit, {}, now);
+        raise(*overlay, *mouse, focus->part.list, named->edit, {}, now);
         return true;
     }
     if (keyed == Key::cancel) {
-        const bool escaped = escape(*overlay, *list, mouse, now);
+        const bool escaped = escape(*overlay, *list, *mouse, now);
         if (!escaped) {
             this->ReleaseKeyboardFocus(document);
         }
@@ -833,9 +844,9 @@ auto Defined_user_interface_object<Base>::OnKeyDown(unsigned int key, unsigned i
                 if (change.focuses) {
                     take(*document, Part{.list = target, .part = change.part}, CRhinoUserInterfaceObject::FocusReason::Navigation, now);
                 }
-                commit(*overlay, mouse, target, change.part, change.component, change.value, now);
+                commit(*overlay, *mouse, target, change.part, change.component, change.value, now);
             },
-            [&](const Raising& raising) { raise(*overlay, mouse, target, raising.edit, raising.text, now); },
+            [&](const Raising& raising) { raise(*overlay, *mouse, target, raising.edit, raising.text, now); },
         });
     }
     return true;
@@ -976,8 +987,8 @@ Attachment::Attachment(rasm_rhino_handle list, std::shared_ptr<Overlay> overlay,
                 },
                 [weak = std::weak_ptr{overlay_}, list, &clock](input::Hold held) {
                     const std::shared_ptr<Overlay> shown = weak.lock();
-                    if (const CRhinoView* const view = RhinoApp().ActiveView(); shown != nullptr && view != nullptr) {
-                        run(*shown, mouse_at(view->ActiveViewport()), Waiting{.list = list, .action = Committing{.held = std::move(held)}}, clock());
+                    if (const std::optional<CRhinoMouseEventArgs> mouse = mouse_at(); shown != nullptr && mouse) {
+                        run(*shown, *mouse, Waiting{.list = list, .action = Committing{.held = std::move(held)}}, clock());
                     } else if (const std::shared_ptr<display::List> found = shown == nullptr ? nullptr : shown->list_of(list)) {
                         input::cancel(*found, std::move(held), clock());
                     }
@@ -1017,9 +1028,12 @@ auto retire(CRhinoUserInterfaceObject& object) -> void {
 
 // --- [GESTURES]
 
-auto mouse_at(CRhinoViewport& viewport) -> CRhinoMouseEventArgs {
-    const ON_2iPoint center = center_of(viewport).value_or(ON_2iPoint::Origin);
-    return {center.x, center.y, CRhinoMouseCallback::no_mouse_button, &viewport};
+auto mouse_at() -> std::optional<CRhinoMouseEventArgs> {
+    return borrowed(RhinoApp().ActiveView()).transform([](CRhinoView& view) {
+        CRhinoViewport& viewport = view.ActiveViewport();
+        const ON_2iPoint center = center_of(viewport).value_or(ON_2iPoint::Origin);
+        return CRhinoMouseEventArgs{center.x, center.y, CRhinoMouseCallback::no_mouse_button, &viewport};
+    });
 }
 
 auto run(Overlay& overlay, const CRhinoMouseEventArgs& mouse, Waiting waiting, display::Clock::time_point now) -> void {
@@ -1052,18 +1066,6 @@ auto raise(Overlay& overlay, const CRhinoMouseEventArgs& mouse, rasm_rhino_handl
     run(overlay, mouse, Waiting{.list = list, .action = Raising{.text = std::move(text), .edit = edit}}, now);
 }
 
-auto announce(const ON_wString& text) -> void {
-    NSWindow* const window = NSApp.mainWindow;
-    NSString* const spoken = (__bridge_transfer NSString*)text.ToAppleCFString();
-    if (window != nil && spoken != nil) {
-        NSAccessibilityPostNotificationWithUserInfo(
-            window,
-            NSAccessibilityAnnouncementRequestedNotification,
-            @{NSAccessibilityAnnouncementKey : spoken,
-              NSAccessibilityPriorityKey : @(NSAccessibilityPriorityHigh)});
-    }
-}
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 extern "C" rasm_rhino_status rasm_rhino_ui_object_add(rasm_rhino_session* session, rasm_rhino_handle list, const rasm_rhino_overlay* overlay, rasm_rhino_handle* host) noexcept {
@@ -1074,7 +1076,7 @@ extern "C" rasm_rhino_status rasm_rhino_ui_object_add(rasm_rhino_session* sessio
         std::erase_if(overlays, [](const std::weak_ptr<Overlay>& held) { return held.expired(); });
         const auto found = std::ranges::find_if(overlays, [&binding](const std::weak_ptr<Overlay>& held) {
             const std::shared_ptr<Overlay> other = held.lock();
-            return !ON_UuidIsNil(other->binding.owner) && other->binding.owner == binding.owner && other->binding.document == binding.document && other->binding.viewport == binding.viewport;
+            return !ON_UuidIsNil(other->binding.owner) && other->binding == binding;
         });
         const std::shared_ptr<Overlay> shared = found != overlays.end() ? found->lock() : overlays.emplace_back(std::make_shared<Overlay>(state, binding)).lock();
         return shared->attach(list).and_then([&] {

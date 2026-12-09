@@ -199,20 +199,19 @@ public:
         const Protected_region region;
         const display::Clock::time_point now = display::Clock::now();
         const std::shared_ptr<Overlay> overlay = overlay_.lock();
-        CRhinoView* const view = RhinoApp().ActiveView();
-        if (overlay == nullptr || view == nullptr) {
+        const std::optional<CRhinoMouseEventArgs> mouse = mouse_at();
+        if (overlay == nullptr || !mouse) {
             return;
         }
-        const CRhinoMouseEventArgs mouse = mouse_at(view->ActiveViewport());
         commit_.visit(Overloaded{
             [&](const Cell& cell) {
                 if (const std::optional<Cell_row> found = cell_row_of(overlay, cell)) {
-                    raise(*overlay, mouse, cell.list, found->row.get().edit, Text(), now);
+                    raise(*overlay, *mouse, cell.list, found->row.get().edit, Text(), now);
                 }
             },
             [&](const Part& part) {
                 const std::shared_ptr<display::List> list = overlay->list_of(part.list);
-                CRhinoDoc* const document = view->GetDocument();
+                const CRhinoDoc* const document = mouse->Document();
                 if (list == nullptr || document == nullptr) {
                     return;
                 }
@@ -221,7 +220,7 @@ public:
                 const std::expected<double, display::Parse_error> parsed = display::parse(*list, format, Text(), *document);
                 refused_ = !parsed;
                 if (parsed) {
-                    commit(*overlay, mouse, part.list, part.part, component, *parsed, now);
+                    commit(*overlay, *mouse, part.list, part.part, component, *parsed, now);
                     end(*overlay);
                 }
             },
@@ -283,11 +282,11 @@ public:
         const Protected_region region;
         const std::shared_ptr<Overlay> overlay = overlay_.lock();
         const std::optional<Cell_row> found = cell_row_of(overlay, cell_);
-        const CRhinoView* const view = RhinoApp().ActiveView();
-        if (overlay == nullptr || !found || view == nullptr || SelectedIndex() < 0) {
+        const std::optional<CRhinoMouseEventArgs> mouse = mouse_at();
+        if (overlay == nullptr || !found || !mouse || SelectedIndex() < 0) {
             return;
         }
-        commit(*overlay, mouse_at(view->ActiveViewport()), cell_.list, std::nullopt, found->row.get().component, SelectedIndex(), display::Clock::now());
+        commit(*overlay, *mouse, cell_.list, std::nullopt, found->row.get().component, SelectedIndex(), display::Clock::now());
     }
 
 private:

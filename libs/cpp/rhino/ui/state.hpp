@@ -38,6 +38,8 @@ struct Binding {
     ON_UUID owner;
     unsigned int document;
     unsigned int viewport;
+
+    friend auto operator==(const Binding&, const Binding&) -> bool = default;
 };
 
 struct Target {
@@ -249,7 +251,7 @@ auto retire(CRhinoUserInterfaceObject& object) -> void;
 
 // --- [GESTURES]
 
-auto mouse_at(CRhinoViewport& viewport) -> CRhinoMouseEventArgs;
+auto mouse_at() -> std::optional<CRhinoMouseEventArgs>;
 
 auto run(Overlay& overlay, const CRhinoMouseEventArgs& mouse, Waiting waiting, display::Clock::time_point now) -> void;
 
@@ -257,8 +259,6 @@ auto commit(Overlay& overlay, const CRhinoMouseEventArgs& mouse, rasm_rhino_hand
     -> void;
 
 auto raise(Overlay& overlay, const CRhinoMouseEventArgs& mouse, rasm_rhino_handle list, std::uint32_t edit, ON_wString text, display::Clock::time_point now) -> void;
-
-auto announce(const ON_wString& text) -> void;
 
 // --- [PANELS]
 
