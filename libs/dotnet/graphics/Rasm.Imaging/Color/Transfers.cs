@@ -60,7 +60,7 @@ public abstract partial record Transfer : IConvertible<string> {
                 _ => Fault.Of(ImagingReason.Missing, value),
             };
 
-    public static Fault<ImagingReason>? Validate(string? value, IFormatProvider? provider, out Transfer? item) => TextValidation.Parsed(value, Read, out item);
+    public static Fault<ImagingReason>? Validate(string? value, IFormatProvider? provider, out Transfer? item) => Fault.Validate(value, Read, ImagingReason.Malformed, out item);
 
     protected virtual bool PrintMembers(StringBuilder builder) => builder.Append(ToValue()).Length > 0;
 

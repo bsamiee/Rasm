@@ -171,7 +171,7 @@ public sealed partial class SunWindow {
         TryCreate(start, end, step, out SunWindow? window, out Fault<RhinoReason>? fault) ? window : fault;
 
     static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref LocalDateTime start, ref LocalDateTime end, ref Period step) =>
-        validationError = Conversions.Rejection(Rule(start, end, step));
+        validationError = Fault.Rejection(Rule(start, end, step), RhinoReason.Invalid);
 
     private static Fin<Unit> Rule(LocalDateTime start, LocalDateTime end, Period step) =>
         (Fault.Unless(start <= end, RhinoReason.Invalid, (start, end)),

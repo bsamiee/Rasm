@@ -20,13 +20,3 @@ public sealed partial class ImagingReason : IFaultReason {
 
     public string Message { get; }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-internal static class TextValidation {
-    internal static Fault<ImagingReason>? Parsed<T>(string? value, Func<string, Fin<T>> read, out T? item) where T : class {
-        Fin<Option<T>> parsed = Optional(value).Traverse(read).As();
-        item = parsed.ToOption().Bind(static held => held).ValueUnsafe();
-        return parsed.Match(Succ: static _ => null, Fail: static error => error.Filter<Fault<ImagingReason>>().Head as Fault<ImagingReason>);
-    }
-}

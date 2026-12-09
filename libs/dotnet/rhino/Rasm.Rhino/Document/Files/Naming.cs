@@ -112,7 +112,7 @@ public abstract partial record OutputFolder : IConvertible<string> {
                 .Map(static segments => (OutputFolder)new BesideDocument(segments))
             : new Absolute(value);
 
-    public static Fault<RhinoReason>? Validate(string? value, IFormatProvider? provider, out OutputFolder? item) => Conversions.Validate(value, Validated, out item);
+    public static Fault<RhinoReason>? Validate(string? value, IFormatProvider? provider, out OutputFolder? item) => Fault.Validate(value, Validated, RhinoReason.Invalid, out item);
 
     public string ToValue() => Switch(
         absolute: static absolute => absolute.Folder,
@@ -137,7 +137,7 @@ public abstract partial record Stem : IConvertible<string> {
             Some: static named => NamePart.Validated(named).Map(static part => (Stem)new Literal(part)),
             None: static () => new DocumentName());
 
-    public static Fault<RhinoReason>? Validate(string? value, IFormatProvider? provider, out Stem? item) => Conversions.Validate(value, Validated, out item);
+    public static Fault<RhinoReason>? Validate(string? value, IFormatProvider? provider, out Stem? item) => Fault.Validate(value, Validated, RhinoReason.Invalid, out item);
 
     public string ToValue() => Switch(
         documentName: static _ => "",

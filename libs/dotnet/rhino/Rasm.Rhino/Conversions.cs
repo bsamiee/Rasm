@@ -111,16 +111,4 @@ public static class Conversions {
 
     public static bool Same<T>(T held, T wanted) =>
         (held, wanted) switch { (Color left, Color right) => left.ToArgb() == right.ToArgb(), _ => EqualityComparer<T>.Default.Equals(held, wanted) };
-
-    // --- [HOOKS]
-
-    public static Fault<RhinoReason>? Rejection<T>(Fin<T> result) =>
-        result.Match<Fault<RhinoReason>?>(Succ: static _ => null, Fail: static error =>
-            error.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> failure && error.Count is 1 ? failure : Fault.Of(RhinoReason.Invalid, typeof(T), inner: error));
-
-    internal static Fault<RhinoReason>? Validate<T>(string? value, Func<string, Fin<T>> validated, out T? item) where T : class {
-        Fin<Option<T>> parsed = Optional(value).Traverse(validated).As();
-        item = parsed.ToOption().Bind(static held => held).ValueUnsafe();
-        return Rejection(parsed);
-    }
 }

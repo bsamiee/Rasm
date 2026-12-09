@@ -115,7 +115,7 @@ public sealed partial record Gamut : IConvertible<string> {
 
     public string ToValue() => Key.IfNone(Configuration.Rgb.Name);
 
-    public static Fault<ImagingReason>? Validate(string? value, IFormatProvider? provider, out Gamut? item) => TextValidation.Parsed(value, Read, out item);
+    public static Fault<ImagingReason>? Validate(string? value, IFormatProvider? provider, out Gamut? item) => Fault.Validate(value, Read, ImagingReason.Malformed, out item);
 
     private static Fin<Gamut> Read(string value) =>
         value.Split(':') switch {

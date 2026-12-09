@@ -19,4 +19,9 @@
     <ItemGroup Label="Application Hosting">
         <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
     </ItemGroup>
+
+    <ItemGroup Label="Object Factory Access">
+        <InternalsVisibleTo Include="Rasm.Imaging" />
+        <InternalsVisibleTo Include="Rasm.Rhino" />
+    </ItemGroup>
 </Project>
