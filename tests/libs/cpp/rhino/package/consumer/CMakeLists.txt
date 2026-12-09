@@ -22,10 +22,7 @@ foreach(extension IN ITEMS c cpp)
         @ONLY
     )
     add_executable(consumer_${extension} "${source}")
-    set_target_properties(
-        consumer_${extension}
-        PROPERTIES C_EXTENSIONS OFF CXX_STANDARD 26 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF COMPILE_WARNING_AS_ERROR ON
-    )
+    set_target_properties(consumer_${extension} PROPERTIES COMPILE_WARNING_AS_ERROR ON)
     target_link_libraries(consumer_${extension} PRIVATE rasm-rhino::rasm-rhino)
     add_test(NAME imports_${extension} COMMAND dyld_info -imports "$<TARGET_FILE:consumer_${extension}>")
     set_tests_properties(imports_${extension} PROPERTIES PASS_REGULAR_EXPRESSION "_rasm_rhino_open +\\(from librasm-rhino\\)")
