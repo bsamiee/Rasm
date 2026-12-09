@@ -22,23 +22,28 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./plugin": "./plugin.ts",
-        "./dependencies": "./dependencies.ts",
-        "./runtime": "./runtime.ts",
+        "./delivery/install": "./delivery/install.ts",
+        "./delivery/rename-exchange": "./delivery/rename-exchange.ts",
+        "./delivery/zip-archive": "./delivery/zip-archive.ts",
+        "./errors": "./errors.ts",
         "./executor": "./executor.ts",
-        "./worker": "./worker.ts",
-        "./install": "./install.ts",
-        "./newest": "./newest.ts",
-        "./paths": "./paths.ts",
-        "./platform": "./platform.ts",
-        "./ready-signal": "./ready-signal.ts",
-        "./release-tag": "./release-tag.ts",
-        "./version-actions": "./version-actions.ts",
-        "./zip": "./zip.ts",
         "./executors.json": "./executors.json",
+        "./executors/*/executor": "./executors/*/executor.ts",
         "./generators.json": "./generators.json",
-        "./executors/*": "./executors/*/executor.ts",
-        "./generators/*": "./generators/*/generator.ts",
+        "./generators/*/generator": "./generators/*/generator.ts",
+        "./plugin": "./plugin.ts",
+        "./ready-signal": "./ready-signal.ts",
+        "./release/select-newest": "./release/select-newest.ts",
+        "./release/tag": "./release/tag.ts",
+        "./release/version-actions": "./release/version-actions.ts",
+        "./runtime": "./runtime.ts",
+        "./worker/evaluate": "./worker/evaluate.ts",
+        "./worker/evaluator": "./worker/evaluator.ts",
+        "./workspace/dependencies": "./workspace/dependencies.ts",
+        "./workspace/inputs": "./workspace/inputs.ts",
+        "./workspace/paths": "./workspace/paths.ts",
+        "./workspace/platform": "./workspace/platform.ts",
+        "./workspace/tsconfig": "./workspace/tsconfig.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -46,36 +51,44 @@
             "#/*": "./dist/*.js"
         },
         "exports": {
-            "./plugin": "./dist/plugin.js",
-            "./dependencies": "./dist/dependencies.js",
-            "./runtime": "./dist/runtime.js",
+            "./delivery/install": "./dist/delivery/install.js",
+            "./delivery/rename-exchange": "./dist/delivery/rename-exchange.js",
+            "./delivery/zip-archive": "./dist/delivery/zip-archive.js",
+            "./errors": "./dist/errors.js",
             "./executor": "./dist/executor.js",
-            "./worker": "./dist/worker.js",
-            "./install": "./dist/install.js",
-            "./newest": "./dist/newest.js",
-            "./paths": "./dist/paths.js",
-            "./platform": "./dist/platform.js",
-            "./ready-signal": "./dist/ready-signal.js",
-            "./release-tag": "./dist/release-tag.js",
-            "./version-actions": "./dist/version-actions.js",
-            "./zip": "./dist/zip.js",
             "./executors.json": "./executors.json",
+            "./executors/*/executor": "./dist/executors/*/executor.js",
             "./generators.json": "./generators.json",
-            "./executors/*": "./dist/executors/*/executor.js",
-            "./generators/*": "./dist/generators/*/generator.js",
+            "./generators/*/generator": "./dist/generators/*/generator.js",
+            "./plugin": "./dist/plugin.js",
+            "./ready-signal": "./dist/ready-signal.js",
+            "./release/select-newest": "./dist/release/select-newest.js",
+            "./release/tag": "./dist/release/tag.js",
+            "./release/version-actions": "./dist/release/version-actions.js",
+            "./runtime": "./dist/runtime.js",
+            "./worker/evaluate": "./dist/worker/evaluate.js",
+            "./worker/evaluator": "./dist/worker/evaluator.js",
+            "./workspace/dependencies": "./dist/workspace/dependencies.js",
+            "./workspace/inputs": "./dist/workspace/inputs.js",
+            "./workspace/paths": "./dist/workspace/paths.js",
+            "./workspace/platform": "./dist/workspace/platform.js",
+            "./workspace/tsconfig": "./dist/workspace/tsconfig.js",
             "./package.json": "./package.json"
         },
         "access": "public"
     },
     "dependencies": {
         "@effect/platform-node": "catalog:",
+        "@rasm/errors": "workspace:*",
         "@rasm/process": "workspace:*",
-        "effect": "catalog:"
+        "effect": "catalog:",
+        "which": "catalog:"
     },
     "devDependencies": {
         "@nx/devkit": "catalog:",
         "@nx/js": "catalog:",
         "@types/node": "catalog:",
+        "@types/which": "catalog:",
         "nx": "catalog:",
         "vite": "catalog:"
     },
@@ -86,9 +99,6 @@
         "vite": "catalog:peers"
     },
     "peerDependenciesMeta": {
-        "@nx/js": {
-            "optional": true
-        },
         "vite": {
             "optional": true
         }

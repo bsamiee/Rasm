@@ -20,7 +20,7 @@
     "exports": {
         "./color": "./color.ts",
         "./errors": "./errors.ts",
-        "./icc/gamut": "./icc/gamut.ts",
+        "./icc/gamut-boundary": "./icc/gamut-boundary.ts",
         "./icc/profile": "./icc/profile.ts",
         "./icc/transform": "./icc/transform.ts",
         "./image/lut": "./image/lut.ts",
@@ -33,8 +33,8 @@
         "./theme/scale": "./theme/scale.ts",
         "./theme/scheme": "./theme/scheme.ts",
         "./theme/terminal": "./theme/terminal.ts",
-        "./vision/appearance": "./vision/appearance.ts",
         "./vision/deficiency": "./vision/deficiency.ts",
+        "./vision/viewing-conditions": "./vision/viewing-conditions.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -44,7 +44,7 @@
         "exports": {
             "./color": "./dist/color.js",
             "./errors": "./dist/errors.js",
-            "./icc/gamut": "./dist/icc/gamut.js",
+            "./icc/gamut-boundary": "./dist/icc/gamut-boundary.js",
             "./icc/profile": "./dist/icc/profile.js",
             "./icc/transform": "./dist/icc/transform.js",
             "./image/lut": "./dist/image/lut.js",
@@ -57,13 +57,14 @@
             "./theme/scale": "./dist/theme/scale.js",
             "./theme/scheme": "./dist/theme/scheme.js",
             "./theme/terminal": "./dist/theme/terminal.js",
-            "./vision/appearance": "./dist/vision/appearance.js",
             "./vision/deficiency": "./dist/vision/deficiency.js",
+            "./vision/viewing-conditions": "./dist/vision/viewing-conditions.js",
             "./package.json": "./package.json"
         },
         "access": "public"
     },
     "dependencies": {
+        "@rasm/errors": "workspace:*",
         "@solana/codecs": "catalog:",
         "@texel/color": "catalog:",
         "color-space": "catalog:",

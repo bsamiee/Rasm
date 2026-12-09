@@ -1,8 +1,9 @@
-import { Array, Effect, Option, Order, Predicate, Record, Schema, Struct } from 'effect';
+import { Array, Effect, HashSet, Option, Order, Predicate, Record, Schema, Struct } from 'effect';
 import type { PDFAnnotationType, PDFDocument, PDFObject } from 'mupdf';
 import { OptionalContent } from '#/content/optional-content';
 import { Document } from '#/document';
 import { PdfError } from '#/errors';
+import { PdfObject } from '#/pdf-object';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -25,35 +26,18 @@ type Items = (entry: Entry) => readonly string[];
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const ENGINE = { _tag: 'Engine', engine: 'mupdf' } as const;
-const REFERENCE = Schema.is(Schema.Literal('OBJR'));
 const ACTIONS = Schema.is(Schema.Literals(['JavaScript', 'Launch', 'SubmitForm', 'ImportData']));
 const POSITIONS = Schema.is(Schema.Literals(['A', 'Next']));
 const DELETION = Order.mapInput(Order.flip(Order.Number), ({ ordinal }: Entry) => ordinal);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const present = (object: PDFObject, key: string): Option.Option<PDFObject> => Option.liftPredicate(object.get(key), (value) => !value.isNull());
-
-const has = (object: PDFObject, key: string): boolean => Option.isSome(present(object, key));
-
-const named = (object: PDFObject, key: string): Option.Option<string> =>
-    Option.map(
-        Option.liftPredicate(object.get(key), (value) => value.isName()),
-        (value) => value.asName(),
-    );
+const has = (object: PDFObject, key: string): boolean => Option.isSome(PdfObject.present(object.get(key)));
 
 const identity = (value: PDFObject, at: string, key: string | number): string => (value.isIndirect() ? `${value.asIndirect()}` : `${at}/${key}`);
 
-const children = (container: PDFObject): readonly (readonly [string | number, PDFObject])[] => {
-    const held: (readonly [string | number, PDFObject])[] = [];
-    container.forEach((value, key) => {
-        held.push([key, value]);
-    });
-    return held;
-};
-
 const located = (holder: () => PDFObject, at: string, name: string): readonly Entry[] =>
-    children(holder()).flatMap(([key, value], ordinal) => {
+    PdfObject.pairs(holder()).flatMap(([key, value], ordinal) => {
         const here = identity(value, at, key);
         const dictionary = value.isDictionary();
         const entry: Entry = {
@@ -66,19 +50,19 @@ const located = (holder: () => PDFObject, at: string, name: string): readonly En
             at: here,
             dictionary,
             annotation: Option.liftPredicate(value, () => dictionary).pipe(
-                Option.map((object) => (Option.exists(named(object, 'Type'), REFERENCE) ? { object: object.get('Obj'), at: identity(object.get('Obj'), here, 'Obj') } : { object, at: here })),
+                Option.map((object) => (Option.contains(PdfObject.named(object.get('Type')), 'OBJR') ? { object: object.get('Obj'), at: identity(object.get('Obj'), here, 'Obj') } : { object, at: here })),
                 Option.map((target) =>
-                    present(target.object, 'Parent').pipe(
+                    PdfObject.present(target.object.get('Parent')).pipe(
                         Option.filter((parent) => has(parent, 'Subtype')),
                         Option.match({ onNone: () => target, onSome: (parent) => ({ object: parent, at: identity(parent, target.at, 'Parent') }) }),
                     ),
                 ),
                 Option.flatMap((base) =>
-                    Option.map(named(base.object, 'Subtype'), (subtype) => ({
+                    Option.map(PdfObject.named(base.object.get('Subtype')), (subtype) => ({
                         subtype,
                         owner: Option.firstSomeOf([
-                            Option.map(present(base.object, 'FS'), (file) => identity(file, base.at, 'FS')),
-                            present(base.object, 'Parent').pipe(
+                            Option.map(PdfObject.present(base.object.get('FS')), (file) => identity(file, base.at, 'FS')),
+                            PdfObject.present(base.object.get('Parent')).pipe(
                                 Option.filter(() => !has(base.object, 'T')),
                                 Option.map((field) => identity(field, base.at, 'Parent')),
                             ),
@@ -124,14 +108,14 @@ const CATEGORIES = {
     Metadata: keyed({ Info: own, Metadata: own }),
     Attachments: either([keyed({ EmbeddedFiles: nested, AF: nested }), annotated(['FileAttachment']), valued((value) => has(value, 'EF'))]),
     Scripts: either([
-        keyed({ JavaScript: nested, OpenAction: own, AA: ({ value, at }) => children(value).map(([key, action]) => identity(action, at, key)) }),
-        ({ name, value, at, dictionary }) => (dictionary && (has(value, 'JS') || (POSITIONS(name) && Option.exists(named(value, 'S'), ACTIONS))) ? Option.some([at]) : Option.none()),
+        keyed({ JavaScript: nested, OpenAction: own, AA: ({ value, at }) => PdfObject.pairs(value).map(([key, action]) => identity(action, at, key)) }),
+        ({ name, value, at, dictionary }) => (dictionary && (has(value, 'JS') || (POSITIONS(name) && Option.exists(PdfObject.named(value.get('S')), ACTIONS))) ? Option.some([at]) : Option.none()),
     ]),
     Comments: annotated(['Text', 'FreeText', 'Line', 'Square', 'Circle', 'Polygon', 'PolyLine', 'Highlight', 'Underline', 'Squiggly', 'StrikeOut', 'Caret', 'Stamp', 'Ink', 'Sound', 'Redact', 'Projection', 'Popup']),
     FormFields: either([
         keyed({ AcroForm: nested }),
         annotated(['Widget']),
-        ({ value, at, dictionary }) => (dictionary && !has(value, 'Subtype') && (has(value, 'FT') || (has(value, 'T') && (has(value, 'Kids') || has(value, 'Parent')))) ? Option.some(children(value.get('Kids')).some(([, kid]) => has(kid, 'T')) ? [] : [at]) : Option.none()),
+        ({ value, at, dictionary }) => (dictionary && !has(value, 'Subtype') && (has(value, 'FT') || (has(value, 'T') && (has(value, 'Kids') || has(value, 'Parent')))) ? Option.some(PdfObject.pairs(value.get('Kids')).some(([, kid]) => has(kid, 'T')) ? [] : [at]) : Option.none()),
     ]),
     Bookmarks: either([keyed({ Outlines: nested }), valued((value) => has(value, 'Title') && has(value, 'Parent'))]),
     Links: annotated(['Link']),
@@ -165,10 +149,10 @@ const HiddenInformation = {
     Category,
     Report,
     find: Effect.fn('HiddenInformation.find')(function* (document: PDFDocument) {
-        const { findings, revisions } = yield* Effect.try({ try: () => ({ findings: scan(document), revisions: document.countVersions() - 1 }), catch: PdfError.of(ENGINE, 'hidden information') });
+        const { findings, revisions } = yield* Effect.try({ try: () => ({ findings: scan(document), revisions: document.countVersions() - 1 }), catch: PdfError.from(ENGINE, 'hidden information') });
         const groups = yield* OptionalContent.groups(document);
         return Report.make({
-            found: new Map(Category.literals.map((category) => [category, new Set(findings.filter((finding) => finding.category === category).flatMap(({ items }) => items)).size] as const).filter(([, count]) => count > 0)),
+            found: new Map(Category.literals.map((category) => [category, HashSet.size(HashSet.fromIterable(findings.filter((finding) => finding.category === category).flatMap(({ items }) => items)))] as const).filter(([, count]) => count > 0)),
             hiddenGroups: groups.filter(({ visible }) => !visible).length,
             revisions,
         });
@@ -181,7 +165,7 @@ const HiddenInformation = {
                     holder().delete(key);
                 });
             },
-            catch: PdfError.of(ENGINE, 'hidden information removal'),
+            catch: PdfError.from(ENGINE, 'hidden information removal'),
         });
         return yield* Document.save(document, Document.WriteOptions.cases.Full.make({ garbage: 'compact', ...options, clean: true, sanitize: true }));
     }),

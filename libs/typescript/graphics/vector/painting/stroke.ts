@@ -1,11 +1,11 @@
 import { Array, Effect, Function, Number, Schema, SchemaIssue, SchemaParser, SchemaTransformation, String, Struct } from 'effect';
 import { outline, type ProfilePath } from 'paper/offset';
 import { CurveKernel } from '#/kernels/curve';
-import { Region } from '#/painting/region';
 import { Path } from '#/path';
 import { Box } from '#/primitives/box';
 import { Length } from '#/primitives/length';
-import { PathMeasure } from '#/queries/measure';
+import { PathMeasure } from '#/queries/path-measure';
+import { Region } from '#/region';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -42,7 +42,7 @@ const UserLength = Length.Css.pipe(
             decode: (length, options) =>
                 Length.match(length, {
                     Absolute: (absolute) => Effect.succeed(Length.to(absolute, 'px')),
-                    Percentage: () => Effect.fail(new SchemaIssue.InvalidValue({ message: 'absolute CSS length, as a stroke percentage reads the viewport diagonal' }, length, options)),
+                    Percentage: () => Effect.fail(new SchemaIssue.InvalidValue({ expected: 'absolute CSS length, as a stroke percentage reads the viewport diagonal' }, length, options)),
                 }),
             encode: (value) => Effect.succeed(Length.cases.Absolute.make({ value, unit: 'px' })),
         }),

@@ -9,9 +9,6 @@
             "path": "../../system/process"
         },
         {
-            "path": "../../graphics/iconography"
-        },
-        {
             "path": "../../network/http"
         }
     ]

@@ -121,9 +121,14 @@ class KeyMap extends Context.Service<
                         keymap.registerLayerFields({ scope: (value, context) => context.activeWhen({ get: () => holds(value), subscribe: (onChange) => registry.subscribe(stack, onChange) }) }),
                         keymap.registerBindingFields({ typing: (value, context) => Option.liftPredicate(value, (held) => held !== true).pipe(Option.match({ onNone: Function.constVoid, onSome: () => context.activeWhen({ get: () => !typing.get(), subscribe: typing.subscribe }) })) }),
                         keymap.intercept('key:after', ({ handled, focused, consume }) => {
-                            if (!handled && focused === null && !holds(Option.none())) {
-                                consume({ preventDefault: true, stopPropagation: true });
-                            }
+                            Option.liftPredicate(consume, () => !handled && focused === null && !holds(Option.none())).pipe(
+                                Option.match({
+                                    onNone: Function.constVoid,
+                                    onSome: (stop) => {
+                                        stop({ preventDefault: true, stopPropagation: true });
+                                    },
+                                }),
+                            );
                         }),
                         keymap.on('state', publish),
                         keymap.on('pendingSequence', publish),

@@ -22,7 +22,7 @@ const RequestAlert = <Msg>(
               .attr('role', 'alert')
               .children(
                   Match.valueTags(error, {
-                      PlacementConflict: ({ placements }) => [
+                      PlacementConflictError: ({ placements }) => [
                           h.p('Draft places files missing from library or of another type. Remove each placement or upload its file again'),
                           h.ul(
                               placements.map(({ path, assetId }) =>
@@ -36,14 +36,14 @@ const RequestAlert = <Msg>(
                               ),
                           ),
                       ],
-                      PreconditionFailed: ({ revision }) => h.p(`Draft revision ${revision} saved in another tab. Edits stay here until reload replaces them or replacing keeps them`),
-                      UploadRefused: ({ message }) => h.p(message),
+                      PreconditionFailedError: ({ revision }) => h.p(`Draft revision ${revision} saved in another tab. Edits stay here until reload replaces them or replacing keeps them`),
+                      UploadRefusedError: ({ message }) => h.p(message),
                       Unauthorized: () => h.p('Sign in as owner to edit'),
                       Forbidden: () => h.p('Sign in as owner to edit'),
                       NotFound: () => h.p('Upload data already removed. Refresh list'),
                       Conflict: () => h.p(conflict ?? 'Action conflicts with current state'),
                       ServiceUnavailable: () => h.p('Service unavailable. Edits stay here'),
-                      HttpClientError: () => h.p('Request failed. Edits stay here. Try again'),
+                      HttpClientError: () => h.p('Request failed. Edits stay here. Retry'),
                   }),
               );
 };

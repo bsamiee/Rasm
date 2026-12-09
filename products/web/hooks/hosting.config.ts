@@ -1,10 +1,10 @@
-import { WebApp } from '@rasm/web-hosting/app';
+import { App } from '@rasm/web-hosting/app';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const hosting = WebApp.make({
+const hosting = App.make({
     name: 'hooks',
-    env: { POSTGRES_URL: WebApp.Binding.Postgres(), TAILSCALE_WEBHOOK_SECRET: WebApp.Binding.Secret() },
+    env: { POSTGRES_URL: App.Binding.Postgres(), TAILSCALE_WEBHOOK_SECRET: App.Binding.Secret() },
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

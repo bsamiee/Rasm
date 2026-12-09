@@ -1,5 +1,5 @@
-import type { Element } from '@rasm/claude-harness/host/element';
 import { mount } from '@rasm/claude-harness/mount';
+import type { Element } from '@rasm/claude-harness/session/element';
 import { Ui } from '@rasm/claude-harness/session/ui';
 import type { On } from 'claude-code';
 import { Context, Duration, Effect, Layer, Option, Stream, SubscriptionRef } from 'effect';
@@ -10,13 +10,15 @@ const WAIT = Duration.minutes(2);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Asking extends Context.Service<Asking, { readonly url: SubscriptionRef.SubscriptionRef<Option.Option<string>> }>()('@rasm/sazandeh/skills/mod-ui/templates/ask/Asking') {
-    static readonly layer = Option.none<string>().pipe(SubscriptionRef.make, Effect.bindTo('url'), Layer.effect(Asking));
+class Asking extends Context.Service<Asking>()('@rasm/sazandeh/skills/mod-ui/templates/ask/Asking', {
+    make: SubscriptionRef.make(Option.none<string>()),
+}) {
+    static readonly layer = Layer.effect(Asking, Asking.make);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const held = (url: Option.Option<string>) => Asking.use((asking) => SubscriptionRef.set(asking.url, url));
+const held = (url: Option.Option<string>) => Asking.use(SubscriptionRef.set(url));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -58,7 +60,7 @@ function register(on: On) {
                     : next(e),
         },
         render: {
-            state: Stream.unwrap(Asking.use((asking) => Effect.succeed(asking.url.pipe(SubscriptionRef.changes)))),
+            state: Stream.unwrap(Asking.useSync(SubscriptionRef.changes)),
             AskUserQuestion: (_e, url, next) =>
                 Option.match(url, {
                     onNone: () => next(),

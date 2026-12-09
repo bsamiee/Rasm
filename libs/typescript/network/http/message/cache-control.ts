@@ -22,7 +22,7 @@ class CacheControl extends Schema.Opaque<CacheControl>()(
                                 Record.fromIterableWith(parseDictionary(String.toLowerCase(header)), ([directive, [value]]) => [directive, value instanceof Token ? value.toString() : value]),
                                 Schema.is(Argument),
                             ),
-                        catch: () => new SchemaIssue.InvalidValue({ message: 'an RFC 9111 Cache-Control field value' }, header, options),
+                        catch: () => new SchemaIssue.InvalidValue({ message: 'RFC 9111 Cache-Control field value' }, header, options),
                     }),
                 encode: (directives, options) => Effect.try({ try: () => serializeDictionary(directives), catch: () => new SchemaIssue.InvalidValue({ message: 'directives RFC 8941 serializes' }, directives, options) }),
             }),

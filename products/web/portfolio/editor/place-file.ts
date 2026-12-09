@@ -6,11 +6,11 @@ import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Button, Checkbox, CheckboxGroup } from 'effect/ui/kit';
 import { Check } from 'lucide';
-import { Labels } from '#/media/labels';
-import { MediaFigure } from '#/media/media-figure';
+import { MediaFigure } from '#/media/figure';
 import { Asset } from '#/model/asset';
+import { Labels } from '#/model/labels';
 import { Placement } from '#/model/placement';
-import { Composition } from '#/model/portfolio';
+import { Portfolio } from '#/model/portfolio';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -29,7 +29,7 @@ const PlaceFileMessage = UiSchema.TaggedEnum({
 
 const PlaceFileEvents = UiSchema.TaggedEnum({
     SelectedAsset: { assetId: Schema.NullOr(Asset.Id) },
-    AddedCompositions: { compositions: Composition.pipe(Schema.toType, Schema.Array) },
+    AddedCompositions: { compositions: Portfolio.Composition.pipe(Schema.toType, Schema.Array) },
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -58,7 +58,7 @@ const PlaceFile = Html.component({
         SelectedAsset: ($, { assetId }) => $.evolve({ order: [] }).emit(PlaceFileEvents.SelectedAsset({ assetId })),
         UpdatedOrder: ($, { order }) => $.evolve({ order }),
         ResetOrder: ($) => $.evolve({ order: [] }),
-        ClickedAdd: ($) => $.evolve({ order: [] }).emit(PlaceFileEvents.AddedCompositions({ compositions: selection($.props, $.model.order).chosen.map((placement) => Composition.make({ id: Composition.fields.id.make(SecureRandom.uuidV7Unsafe()), items: [placement] })) })),
+        ClickedAdd: ($) => $.evolve({ order: [] }).emit(PlaceFileEvents.AddedCompositions({ compositions: selection($.props, $.model.order).chosen.map((placement) => Portfolio.Composition.make({ id: Portfolio.Composition.fields.id.make(SecureRandom.uuidV7Unsafe()), items: [placement] })) })),
     },
     view: (h, model) => {
         const { assets } = h.props;
@@ -71,7 +71,7 @@ const PlaceFile = Html.component({
                 AssetMenu(h, {
                     key: 'source-file',
                     props: {
-                        label: Option.match(file, { onNone: () => 'Select file', onSome: Struct.get('name') }),
+                        label: Option.match(file, { onNone: () => 'Select', onSome: Struct.get('name') }),
                         ariaLabel: 'Source file',
                         items: Array.map(files, (asset) => ({ value: asset, label: asset.name })),
                     },

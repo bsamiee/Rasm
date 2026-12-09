@@ -3,7 +3,7 @@ import { extname } from 'node:path';
 import { execPath, platform } from 'node:process';
 import { pathToFileURL } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
-import { run } from '@rasm/process/run';
+import { run } from '@rasm/process/child/run';
 import { Array, Effect, FileSystem, Formatter, Glob, Match, Option, Order, Path, Record, Schema, Stream, Struct } from 'effect';
 import { Zip } from 'effect/encoding';
 import { normalizePath, type Plugin } from 'vite';

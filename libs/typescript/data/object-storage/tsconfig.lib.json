@@ -1,8 +1,8 @@
 {
     "extends": "../../../../tsconfig.base.json",
     "compilerOptions": {
-        "types": ["node"]
+        "lib": ["esnext", "dom"]
     },
     "include": ["**/*.ts"],
-    "exclude": ["dist", "providers/r2.ts"]
+    "exclude": ["dist", "providers/r2.ts", "**/*.node.ts"]
 }

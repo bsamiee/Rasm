@@ -9,10 +9,13 @@
             "path": "./libs/typescript/adobe/applications/indesign"
         },
         {
+            "path": "./libs/typescript/data/errors"
+        },
+        {
             "path": "./libs/typescript/data/object-storage"
         },
         {
-            "path": "./libs/typescript/graphics/typography"
+            "path": "./libs/typescript/typography/typesetting"
         },
         {
             "path": "./libs/typescript/macos/automation"
@@ -255,7 +258,7 @@
             "path": "./tests/libs/typescript/web/hosting"
         },
         {
-            "path": "./tests/e2e/portfolio-webdriver"
+            "path": "./tests/products/web/portfolio"
         },
         {
             "path": "./tests/libs/typescript/adobe/applications/indesign"
@@ -394,9 +397,6 @@
         },
         {
             "path": "./libs/typescript/data/quran"
-        },
-        {
-            "path": "./libs/typescript/graphics/hyphenation"
         }
     ]
 }

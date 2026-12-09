@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import process from 'node:process';
 import { readySignal } from '@rasm/nx/ready-signal';
-import { Array, Cause, Effect, MutableRef, Predicate, Record, Schema, Struct } from 'effect';
+import { Array, Cause, Effect, MutableRef, Option, Predicate, Record, Schema, Struct } from 'effect';
 import type { InlineConfig, Plugin, resolveConfig, resolveEnvPrefix } from 'vite';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -12,7 +12,7 @@ const Builds = Schema.Array(Schema.Struct({ BUILD_OUTPUT_ROOT: Schema.String }))
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const handle = Effect.fnUntraced(function* ({ entry, outDir, command }: { readonly entry: string; readonly outDir?: string; readonly command: 'build' | 'serve' }, edges: () => readonly (readonly [url: string, specifier: string])[]) {
+const handle = Effect.fnUntraced(function* ({ entry, outDir }: { readonly entry: string; readonly outDir?: string }, edges: () => readonly (readonly [url: string, specifier: string])[]) {
     const require: (specifier: 'vite') => { readonly resolveConfig: typeof resolveConfig; readonly resolveEnvPrefix: typeof resolveEnvPrefix } = createRequire(entry);
     const vite = yield* Effect.try({
         try: () => require('vite'),
@@ -29,51 +29,70 @@ const handle = Effect.fnUntraced(function* ({ entry, outDir, command }: { readon
             },
         },
     } satisfies Plugin;
-    const inline = {
-        configFile: entry,
-        configLoader: 'native',
-        plugins: [capture],
-        ...(command === 'serve' && { logLevel: 'silent' }),
-        ...(outDir !== undefined && { build: { outDir } }),
-    } satisfies InlineConfig;
-    const mode = command === 'build' ? 'production' : undefined;
     const priorCwd = process.cwd;
-    yield* Effect.sync(() => Object.assign(process, { cwd: () => dirname(entry) }));
-    const config = yield* Effect.tryPromise({
-        try: () =>
-            vite.resolveConfig(inline, command, mode, mode, false, undefined, (plugins) => {
-                plugins.splice(0, plugins.length, ...plugins.map(Struct.omit(['configResolved'])));
-            }),
-        catch: (cause) => new Cause.UnknownError(cause, `vite.resolveConfig(${command}) failed`),
-    }).pipe(Effect.ensuring(Effect.sync(() => Object.assign(process, { cwd: priorCwd }))));
-    const directory = config.envDir === false ? undefined : config.envDir;
+    yield* Effect.acquireRelease(
+        Effect.sync(() => Object.assign(process, { cwd: () => dirname(entry) })),
+        () => Effect.sync(() => Object.assign(process, { cwd: priorCwd })),
+    );
+    const resolveFor = (command: 'build' | 'serve') => {
+        const mode = command === 'build' ? 'production' : undefined;
+        const inline = {
+            configFile: entry,
+            configLoader: 'native',
+            plugins: [capture],
+            ...(command === 'serve' && { logLevel: 'silent' }),
+            ...(outDir !== undefined && { build: { outDir } }),
+        } satisfies InlineConfig;
+        return Effect.tryPromise({
+            try: () =>
+                vite.resolveConfig(inline, command, mode, mode, false, undefined, (plugins) => {
+                    plugins.splice(0, plugins.length, ...plugins.map(Struct.omit(['configResolved'])));
+                }),
+            catch: (cause) => new Cause.UnknownError(cause, `vite.resolveConfig(${command}) failed`),
+        });
+    };
+    const config = yield* resolveFor('build');
     const built = config.builder === undefined ? Array.fromNullishOr(config.environments[Predicate.isTruthy(config.build.ssr) ? 'ssr' : 'client']) : Record.values(config.environments);
     const library = config.build.lib !== false;
     const page = join(config.root, 'index.html');
     const paged = existsSync(page);
+    const buildable = library || paged || config.builder !== undefined || built.some(({ input, build }) => input !== undefined || Predicate.isString(build.ssr) || build.rolldownOptions.input !== undefined);
     const signals = config.plugins.some(({ name }) => name === readySignal().name);
+    const buildServed = MutableRef.get(serves) || (!library && (paged || signals));
+    const serveHeld = buildable && !buildServed ? yield* Effect.sync(() => MutableRef.set(serves, false)).pipe(Effect.andThen(Effect.option(resolveFor('serve'))), Effect.map(Option.getOrUndefined)) : undefined;
+    const active = serveHeld ?? config;
     const reached = edges();
     const emitted = yield* Effect.forEach(Array.dedupe(reached.filter(([, specifier]) => specifier === '@cloudflare/build-output-utils').map(([url]) => url)), (url) => Effect.tryPromise({ try: (): Promise<unknown> => import(url), catch: (cause) => new Cause.UnknownError(cause, `Failed to import ${url}`) }), {
         concurrency: 'unbounded',
     }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Builds)));
+    const readEnv = (resolved: typeof config) => {
+        const directory = resolved.envDir === false ? undefined : resolved.envDir;
+        return {
+            directory,
+            files: Array.fromNullishOr(directory).flatMap((folder) => ['.env', '.env.local', `.env.${resolved.mode}`, `.env.${resolved.mode}.local`].map((name) => join(folder, name))),
+            prefixes: vite.resolveEnvPrefix(Struct.pick(resolved, ['envPrefix'])),
+        };
+    };
+    const buildEnv = readEnv(config);
+    const serveEnv = serveHeld === undefined ? undefined : readEnv(serveHeld);
     return {
         page,
         cache: config.cacheDir,
         library,
-        buildable: library || paged || config.builder !== undefined || built.some(({ input, build }) => input !== undefined || Predicate.isString(build.ssr) || build.rolldownOptions.input !== undefined),
-        signals,
-        served: MutableRef.get(serves) || (command === 'build' && !library && (paged || signals)),
-        servers: Record.map({ serve: config.server, preview: config.preview }, ({ port, host }) => ({ port, ...(Predicate.isString(host) && { host }) })),
+        buildable,
+        signals: signals || (serveHeld?.plugins.some(({ name }) => name === readySignal().name) ?? false),
+        served: buildServed || MutableRef.get(serves),
+        servers: Record.map({ serve: active.server, preview: active.preview }, ({ port, host }) => ({ port, ...(Predicate.isString(host) && { host }) })),
         singleExecutable: reached.some(([, specifier]) => specifier === '@rasm/vite/single-executable'),
         written: Array.dedupe([...built.filter(({ build }) => build.write).map(({ build }) => resolve(config.root, build.outDir)), ...emitted.map(({ BUILD_OUTPUT_ROOT }) => resolve(dirname(page), BUILD_OUTPUT_ROOT))]),
         env: {
-            ...(directory !== undefined && { directory }),
-            files: Array.fromNullishOr(directory).flatMap((folder) => ['.env', '.env.local', `.env.${config.mode}`, `.env.${config.mode}.local`].map((name) => join(folder, name))),
-            prefixes: vite.resolveEnvPrefix(Struct.pick(config, ['envPrefix'])),
+            ...(buildEnv.directory !== undefined && { directory: buildEnv.directory }),
+            files: Array.dedupe([...buildEnv.files, ...(serveEnv?.files ?? [])]),
+            prefixes: Array.dedupe([...buildEnv.prefixes, ...(serveEnv?.prefixes ?? [])]),
         },
-        loaded: config.configFileDependencies,
+        loaded: Array.dedupe([...config.configFileDependencies, ...(serveHeld?.configFileDependencies ?? [])]),
     };
-});
+}, Effect.scoped);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

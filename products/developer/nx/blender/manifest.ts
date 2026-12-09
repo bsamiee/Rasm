@@ -1,9 +1,9 @@
 import { arch, platform } from 'node:process';
 import { quoteShellArg } from '@nx/devkit/internal';
-import { zip } from '@rasm/nx/zip';
+import { ZipArchive } from '@rasm/nx/delivery/zip-archive';
+import { NxError } from '@rasm/nx/errors';
 import { Array, Effect, Path, Record, Schema } from 'effect';
 import { Toml } from 'effect/encoding';
-import { BlenderError } from '#/errors';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -28,9 +28,9 @@ class Manifest extends Schema.Class<Manifest, { readonly brand: unique symbol }>
     static readonly parse = (text: string, file: string) =>
         Effect.fromResult(Toml.parse(text)).pipe(
             Effect.flatMap((document) => Schema.decodeUnknownEffect(Manifest)({ ...document, document })),
-            Effect.mapError(BlenderError.of({ _tag: 'Undecodable' }, file)),
+            Effect.mapError(NxError.from({ _tag: 'Undecodable', files: [file] }, file)),
         );
-    static readonly extract = (archive: string) => zip.read(archive, Manifest.file).pipe(Effect.flatMap((bytes) => Manifest.parse(new TextDecoder().decode(bytes), `${archive}/${Manifest.file}`)));
+    static readonly extract = (archive: string) => ZipArchive.read(archive, Manifest.file).pipe(Effect.flatMap((bytes) => Manifest.parse(new TextDecoder().decode(bytes), `${archive}/${Manifest.file}`)));
 
     // --- [PLATFORMS]
 
@@ -57,18 +57,10 @@ class Manifest extends Schema.Class<Manifest, { readonly brand: unique symbol }>
                 (archive) => Effect.map(Manifest.extract(archive), (found) => found.id === this.id && found.version === this.version && !found.foreign),
                 { concurrency: 'unbounded' },
             ),
-        ).pipe(Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => BlenderError.of({ _tag: 'Unbuilt' }, subject)()));
+        ).pipe(Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => NxError.of({ _tag: 'Missing', expected: 'built platform archive' }, subject)));
     }
-}
-
-class Pyproject extends Schema.Class<Pyproject, { readonly brand: unique symbol }>('Pyproject')({
-    project: Schema.optionalKey(Schema.Struct({ name: Schema.NonEmptyString })),
-    'dependency-groups': Schema.optionalKey(Schema.Struct({ blender: Schema.Unknown.pipe(Schema.Array, Schema.optionalKey) })),
-}) {
-    static readonly file = 'pyproject.toml';
-    static readonly parse = (text: string, file: string) => Effect.fromResult(Toml.parse(text)).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Pyproject)), Effect.mapError(BlenderError.of({ _tag: 'Undecodable' }, file)));
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Manifest, Pyproject };
+export { Manifest };

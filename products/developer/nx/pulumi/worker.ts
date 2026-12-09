@@ -2,7 +2,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { createRequire, isBuiltin, registerHooks, type ResolveFnOutput, type ResolveHookContext } from 'node:module';
 import { extname, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { paths } from '@rasm/nx/paths';
+import { paths } from '@rasm/nx/workspace/paths';
 import { isCallExpression, isExportDeclaration, isExternalModuleReference, isIdentifier, isImportDeclaration, isImportEqualsDeclaration, isNamedExports, isNamedImports, isStringLiteral, type Node, SyntaxKind } from '@typescript/native/ast';
 import { API } from '@typescript/native/sync';
 import { Array, Cause, Effect, Match, Option, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';

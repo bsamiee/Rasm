@@ -4,15 +4,12 @@
         "noEmit": true,
         "lib": ["esnext", "dom"],
         "module": "preserve",
-        "types": ["chrome", "vite/client", "web", "node"]
+        "types": ["chrome", "vite/client", "web"]
     },
     "include": ["**/*", "_locales/*/messages.json"],
     "references": [
         {
             "path": "../../../../libs/typescript/web/extension"
-        },
-        {
-            "path": "../../../../libs/typescript/developer/vite"
         }
     ]
 }

@@ -1,51 +1,65 @@
 import { Presigned } from '@rasm/object-storage/presigned';
 import { CurrentUser } from '@rasm/web-hosting/auth/current-user';
-import { Array, Option, Result, Schema, SchemaTransformation } from 'effect';
+import { Array, ErrorReporter, Option, Result, Schema, SchemaTransformation } from 'effect';
 import { HttpApi, HttpApiClient, HttpApiEndpoint, HttpApiError, HttpApiGroup, HttpApiSchema } from 'effect/http-api';
 import { Asset } from '#/model/asset';
-import { PortfolioData, StoredPortfolio } from '#/model/portfolio';
+import { Portfolio } from '#/model/portfolio';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Recovery extends Schema.Opaque<Recovery, { readonly brand: unique symbol }>()(Schema.Struct({ id: Asset.Id, name: Schema.NonEmptyString, status: Schema.Literals(['incomplete', 'cleanup', 'removing']) })) {}
+class Recovery extends Schema.Opaque<Recovery>()(Schema.Struct({ id: Asset.Id, name: Schema.NonEmptyString, status: Schema.Literals(['incomplete', 'cleanup', 'removing']) })) {}
 const Revision = Schema.TemplateLiteralParser(['"', Schema.Natural, '"']).pipe(Schema.decodeTo(Schema.Natural, SchemaTransformation.transform({ decode: ([, revision]) => revision, encode: (revision) => ['"', revision, '"'] as const })));
-const draftEtag = { 'draft-etag': Revision.annotate({ description: 'Draft revision as a strong entity tag, sent in place of ETag because Cloudflare rewrites a strong ETag on a response it recompresses as weak, and If-Match compares strongly, so a weak tag never matches' }) };
+const draftEtag = { 'draft-etag': Revision };
 const Upload = Schema.Struct({ attempt: Schema.String, objects: Schema.Array(Schema.Struct({ key: Schema.String, width: Schema.optionalKey(Schema.Int) })) });
 const Refusal = Schema.TaggedUnion({ Unknown: { key: Schema.String }, Size: { key: Schema.String }, Missing: { keys: Schema.NonEmptyArray(Schema.String) } });
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-class PreconditionFailed extends Schema.TaggedError<PreconditionFailed, { readonly brand: unique symbol }>()('PreconditionFailed', { revision: Schema.Natural }, { httpApiStatus: 412 }) {
-    override get message() {
-        return `Stored draft is at revision ${this.revision}`;
+class PreconditionFailedError extends Schema.TaggedError<PreconditionFailedError, { readonly brand: unique symbol }>()('PreconditionFailedError', { revision: Schema.Natural, message: Schema.String }, { httpApiStatus: 412 }) {
+    static readonly of = (revision: number) => PreconditionFailedError.make({ revision, message: `Stored draft is at revision ${revision}` });
+
+    override get [ErrorReporter.ignore]() {
+        return true;
     }
 }
-class PlacementConflict extends Schema.TaggedError<PlacementConflict, { readonly brand: unique symbol }>()('PlacementConflict', { placements: Schema.NonEmptyArray(Schema.Struct({ path: Schema.Array(Schema.Union([Schema.String, Schema.Int])), assetId: Asset.Id })) }, { httpApiStatus: 409 }) {
-    override get message() {
-        return `Draft places unavailable files ${this.placements.map(({ assetId }) => assetId).join(', ')}`;
+class PlacementConflictError extends Schema.TaggedError<PlacementConflictError, { readonly brand: unique symbol }>()(
+    'PlacementConflictError',
+    { placements: Schema.NonEmptyArray(Schema.Struct({ path: Schema.Array(Schema.Union([Schema.String, Schema.Int])), assetId: Asset.Id })), message: Schema.String },
+    { httpApiStatus: 409 },
+) {
+    static readonly of = (placements: PlacementConflictError['placements']) => PlacementConflictError.make({ placements, message: `Draft places unavailable files ${placements.map(({ assetId }) => assetId).join(', ')}` });
+
+    override get [ErrorReporter.ignore]() {
+        return true;
     }
 }
-class UploadRefused extends Schema.TaggedError<UploadRefused, { readonly brand: unique symbol }>()('UploadRefused', { reason: Refusal }, { httpApiStatus: 400 }) {
-    override get message() {
-        return Refusal.match(this.reason, {
-            Unknown: ({ key }) => `Object ${key} belongs to no open upload`,
-            Size: ({ key }) => `Object ${key} differs from its declared size or type`,
-            Missing: ({ keys }) => `Objects ${keys.join(', ')} are not uploaded`,
+class UploadRefusedError extends Schema.TaggedError<UploadRefusedError, { readonly brand: unique symbol }>()('UploadRefusedError', { reason: Refusal, message: Schema.String }, { httpApiStatus: 400 }) {
+    static readonly of = (reason: UploadRefusedError['reason']) =>
+        UploadRefusedError.make({
+            reason,
+            message: Refusal.match(reason, {
+                Unknown: ({ key }) => `Object ${key} belongs to no open upload`,
+                Size: ({ key }) => `Object ${key} differs from its declared size or type`,
+                Missing: ({ keys }) => `Objects ${keys.join(', ')} are not uploaded`,
+            }),
         });
+
+    override get [ErrorReporter.ignore]() {
+        return true;
     }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const write = { headers: { 'if-match': Revision }, success: HttpApiSchema.WithHeaders(HttpApiSchema.NoContent, draftEtag), error: [PreconditionFailed, PlacementConflict] };
+const write = { headers: { 'if-match': Revision }, success: HttpApiSchema.WithHeaders(HttpApiSchema.NoContent, draftEtag), error: [PreconditionFailedError, PlacementConflictError] };
 const contract = HttpApi.make('portfolio')
     .add(
         HttpApiGroup.make('documents')
             .add(
-                HttpApiEndpoint.get('draft', '/draft', { success: HttpApiSchema.WithHeaders(PortfolioData, draftEtag) }),
-                HttpApiEndpoint.put('save', '/draft', { payload: StoredPortfolio, ...write }),
+                HttpApiEndpoint.get('draft', '/draft', { success: HttpApiSchema.WithHeaders(Portfolio.Data, draftEtag) }),
+                HttpApiEndpoint.put('save', '/draft', { payload: Portfolio.Stored, ...write }),
                 HttpApiEndpoint.put('publish', '/published', {
-                    payload: StoredPortfolio.check(Schema.makeFilter(({ entries = [] }) => Array.filterMap(entries, ({ title }, index) => (title === undefined || title.trim() === '' ? Result.succeed({ path: ['entries', index, 'title'], issue: 'Title required to publish' }) : Result.failVoid)))),
+                    payload: Portfolio.Stored.check(Schema.makeFilter(({ entries = [] }) => Array.filterMap(entries, ({ title }, index) => (title === undefined || title.trim() === '' ? Result.succeed({ path: ['entries', index, 'title'], issue: 'Title required to publish' }) : Result.failVoid)))),
                     ...write,
                 }),
             )
@@ -55,8 +69,8 @@ const contract = HttpApi.make('portfolio')
                 HttpApiEndpoint.get('recovery', '/assets/recovery', { success: Schema.Array(Recovery) }),
                 HttpApiEndpoint.post('discard', '/assets/:id/discard', { params: { id: Asset.Id }, error: [HttpApiError.NotFoundNoContent] }),
                 HttpApiEndpoint.post('begin', '/assets', { payload: Asset.Stored, success: Upload, error: [HttpApiError.ConflictNoContent] }),
-                HttpApiEndpoint.post('sign', '/assets/signatures', { payload: Presigned.UploadRequest, success: Presigned, error: [UploadRefused] }),
-                HttpApiEndpoint.post('complete', '/assets/:id/uploads/:attempt', { params: { id: Asset.Id, attempt: Schema.String }, error: [UploadRefused, HttpApiError.ConflictNoContent] }),
+                HttpApiEndpoint.post('sign', '/assets/signatures', { payload: Presigned.UploadRequest, success: Presigned, error: [UploadRefusedError] }),
+                HttpApiEndpoint.post('complete', '/assets/:id/uploads/:attempt', { params: { id: Asset.Id, attempt: Schema.String }, error: [UploadRefusedError, HttpApiError.ConflictNoContent] }),
                 HttpApiEndpoint.delete('delete', '/assets/:id', { params: { id: Asset.Id }, error: [HttpApiError.ConflictNoContent] }),
             )
             .middleware(CurrentUser.RequireAllowed)
@@ -71,10 +85,10 @@ const contract = HttpApi.make('portfolio')
 const urls = HttpApiClient.urlBuilder(contract);
 const href = (id: typeof Asset.Id.Type, width?: number) => urls.assets.read({ params: { id, width: Option.fromUndefinedOr(width) } });
 const Api = Object.assign(contract, {
-    PlacementConflict,
-    PreconditionFailed,
+    PlacementConflictError,
+    PreconditionFailedError,
     Recovery,
-    UploadRefused,
+    UploadRefusedError,
     locate: (asset: typeof Asset.Stored.Type): typeof Asset.Encoded =>
         Asset.Stored.match(asset, {
             image: ({ renditions, ...image }) => ({ ...image, href: href(image.id), ...(renditions !== undefined && { renditions: Array.map(renditions, (rendition) => ({ ...rendition, href: href(image.id, rendition.width) })) }) }),
@@ -85,4 +99,4 @@ const Api = Object.assign(contract, {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Api };
+export { Api, type PlacementConflictError, type PreconditionFailedError, type UploadRefusedError };

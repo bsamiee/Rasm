@@ -14,7 +14,7 @@ package actor ScriptingDictionaries {
         self.cachedDefinition = cachedDefinition
     }
 
-    package func dictionary(of installation: Installation) async throws(ApplicationFailure) -> ScriptingDictionary {
+    package func dictionary(of installation: Installation) async throws(AutomationError) -> ScriptingDictionary {
         let processes: Set<ProcessInstance> = Set(try NSWorkspace.shared.instances(of: installation.runs).map(\.process))
         let descriptor = DictionaryCache.Descriptor(
             url: installation.url,
@@ -27,7 +27,7 @@ package actor ScriptingDictionaries {
         do throws(AppleEventFailure) {
             return try await cache.dictionary(for: descriptor, running: processes, fallbackDefinition: cachedDefinition(installation))
         } catch {
-            throw ApplicationFailure(subject: installation.name, reason: .event(error))
+            throw AutomationError(subject: installation.name, reason: .event(error))
         }
     }
 }

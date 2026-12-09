@@ -1,4 +1,4 @@
-import { run } from '@rasm/process/run';
+import { run } from '@rasm/process/child/run';
 import { Array, Data, type Duration, Effect, Function, Match, Option, pipe, Predicate, Record, String, Struct } from 'effect';
 import type { ChildProcessSpawner } from 'effect/process';
 import { type CallExpr, type CmdSubst, type DblQuoted, type File, LangVariant, type ParamExp, walk, type Word, type WordPart } from 'sh-syntax';
@@ -143,7 +143,7 @@ esac`,
                         Effect.fromOption,
                     ),
                 ),
-                Effect.mapError(ShellError.of({ _tag: 'Host' }, at.shell)),
+                Effect.mapError(ShellError.from({ _tag: 'Host' }, at.shell)),
             );
             const records = Array.chunksOf(printed.split('\0'), 3).filter(Predicate.isTupleOf(3));
             const stated = Array.groupBy(records, ([kind]) => kind);

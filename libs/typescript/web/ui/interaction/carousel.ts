@@ -1,4 +1,4 @@
-import { Array, Effect, Number, Option, Order, Queue, Schema, Stream } from 'effect';
+import { Array, Effect, Number, Option, Order, Result, Schema, Stream } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Messages } from '#/messages';
@@ -33,28 +33,22 @@ const Track = Mount.makeStream('CarouselTrack', { args: { selected: Schema.Int }
             ),
             Stream.drain,
         ),
-        Stream.callback<number>((queue) =>
-            Effect.gen(function* () {
-                const signal = yield* Effect.abortSignal;
-                node.addEventListener(
-                    'scrollend',
-                    () => {
-                        Array.match(slides(), {
-                            onEmpty: () => undefined,
-                            onNonEmpty: (present) =>
-                                Queue.offerUnsafe(
-                                    queue,
-                                    Array.min(
-                                        Array.map(present, (element, index) => ({ index, distance: Math.abs(offset(element)) })),
-                                        Order.Struct({ distance: Order.Number, index: Order.Number }),
-                                    ).index,
-                                ),
-                        });
-                    },
-                    { signal },
-                );
-            }),
-        ).pipe(Stream.map((index) => Message.Settled({ index }))),
+        Stream.fromEventListener(node, 'scrollend').pipe(
+            Stream.filterMap(() =>
+                Array.match(slides(), {
+                    onEmpty: () => Result.failVoid,
+                    onNonEmpty: (present) =>
+                        Result.succeed(
+                            Message.Settled({
+                                index: Array.min(
+                                    Array.map(present, (element, index) => ({ index, distance: Math.abs(offset(element)) })),
+                                    Order.Struct({ distance: Order.Number, index: Order.Number }),
+                                ).index,
+                            }),
+                        ),
+                }),
+            ),
+        ),
     );
 });
 

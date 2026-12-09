@@ -17,18 +17,18 @@ private let annotationText = CGColor(gray: 1, alpha: 1)
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension CGImage {
-    func png() throws(ApplicationFailure) -> Data {
+    func png() throws(AutomationError) -> Data {
         let encoded = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(encoded, UTType.png.identifier as CFString, 1, nil) else {
-            throw ApplicationFailure(subject: UTType.png.identifier, reason: .noEncoder(extensions: []))
+            throw AutomationError(subject: UTType.png.identifier, reason: .noEncoder(extensions: []))
         }
         CGImageDestinationAddImage(destination, self, [kCGImageDestinationOptimizeColorForSharing: true] as CFDictionary)
-        guard CGImageDestinationFinalize(destination) else { throw ApplicationFailure(subject: "png \(width)x\(height)", reason: .absent) }
+        guard CGImageDestinationFinalize(destination) else { throw AutomationError(subject: "png \(width)x\(height)", reason: .absent) }
         return encoded as Data
     }
 
-    func scaled(longestSide: Capture.LongestSide) throws(ApplicationFailure) -> CGImage {
-        guard width > 0, height > 0 else { throw ApplicationFailure(subject: "scale \(width)x\(height)", reason: .absent) }
+    func scaled(longestSide: Capture.LongestSide) throws(AutomationError) -> CGImage {
+        guard width > 0, height > 0 else { throw AutomationError(subject: "scale \(width)x\(height)", reason: .absent) }
         let longest = max(width, height)
         guard longest > longestSide.rawValue else { return self }
         let factor = CGFloat(longestSide.rawValue) / CGFloat(longest)
@@ -40,12 +40,12 @@ extension CGImage {
             highQualityDownsample: true,
         )
         guard let scaled = rendering.createCGImage(placed, from: CGRect(x: 0, y: 0, width: targetWidth, height: targetHeight), format: .RGBA8, colorSpace: colorSpace) else {
-            throw ApplicationFailure(subject: "scale \(width)x\(height)", reason: .absent)
+            throw AutomationError(subject: "scale \(width)x\(height)", reason: .absent)
         }
         return scaled
     }
 
-    func draw(_ annotations: [Capture.Annotation], in area: CGRect) throws(ApplicationFailure) -> CGImage {
+    func draw(_ annotations: [Capture.Annotation], in area: CGRect) throws(AutomationError) -> CGImage {
         guard width > 0, height > 0, area.width > 0, area.height > 0 else { return self }
         let meeting: [Capture.Annotation] = annotations.filter { annotation in annotation.frame.intersects(area) }
         guard !meeting.isEmpty else { return self }
@@ -62,7 +62,7 @@ extension CGImage {
                 bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
             )
         else {
-            throw ApplicationFailure(subject: subject, reason: .absent)
+            throw AutomationError(subject: subject, reason: .absent)
         }
         let scale: (x: CGFloat, y: CGFloat) = (CGFloat(width) / area.width, CGFloat(height) / area.height)
         let pixel: CGFloat = min(scale.x, scale.y)
@@ -103,11 +103,11 @@ extension CGImage {
             context.textPosition = CGPoint(x: label.minX + bounds.maxY / 4, y: label.minY + bounds.maxY)
             CTLineDraw(line, context)
         }
-        guard let marked = context.makeImage() else { throw ApplicationFailure(subject: subject, reason: .absent) }
+        guard let marked = context.makeImage() else { throw AutomationError(subject: subject, reason: .absent) }
         return marked
     }
 
-    func drew(after first: CGImage, _ second: CGImage) throws(ApplicationFailure) -> Bool {
+    func drew(after first: CGImage, _ second: CGImage) throws(AutomationError) -> Bool {
         guard first.width == width, first.height == height, second.width == width, second.height == height else { return true }
         guard width > 0, height > 0 else { return false }
         if bitsPerPixel == 32, bitsPerComponent == 8,
@@ -166,7 +166,7 @@ extension CGImage {
         return try drewWithCoreImage(after: first, second)
     }
 
-    func contrasts(in regions: [CGRect]) throws(ApplicationFailure) -> [Float] {
+    func contrasts(in regions: [CGRect]) throws(AutomationError) -> [Float] {
         guard !regions.isEmpty else { return [] }
         guard width > 0, height > 0 else { return Array(repeating: 0, count: regions.count) }
         if bitsPerPixel == 32, bitsPerComponent == 8,
@@ -242,15 +242,15 @@ extension CGImage {
         }
     }
 
-    private func drewWithCoreImage(after first: CGImage, _ second: CGImage) throws(ApplicationFailure) -> Bool {
-        let refusal = ApplicationFailure(subject: "drawn \(width)x\(height)", reason: .refused)
+    private func drewWithCoreImage(after first: CGImage, _ second: CGImage) throws(AutomationError) -> Bool {
+        let refusal = AutomationError(subject: "drawn \(width)x\(height)", reason: .refused)
         let after = CIImage(cgImage: self)
         let stills: [CIImage] = [CIImage(cgImage: first), CIImage(cgImage: second), after]
         let alpha = CIVector(x: 0, y: 0, z: 0, w: 1)
         let code = CGFloat(UInt8.max)
         let lanes: [[CIImage]] = try [
             stills.map { still in still.settingAlphaOne(in: still.extent) },
-            stills.map { still throws(ApplicationFailure) -> CIImage in
+            stills.map { still throws(AutomationError) -> CIImage in
                 let coverage = CIFilter.colorMatrix()
                 coverage.inputImage = still
                 coverage.rVector = alpha
@@ -262,8 +262,8 @@ extension CGImage {
                 return lane
             },
         ]
-        let drawn: [CIImage] = try lanes.map { lane throws(ApplicationFailure) -> CIImage in
-            let changes: [CIImage] = try zip(lane, lane.dropFirst()).map { back, front throws(ApplicationFailure) -> CIImage in
+        let drawn: [CIImage] = try lanes.map { lane throws(AutomationError) -> CIImage in
+            let changes: [CIImage] = try zip(lane, lane.dropFirst()).map { back, front throws(AutomationError) -> CIImage in
                 let difference = CIFilter.differenceBlendMode()
                 difference.inputImage = front
                 difference.backgroundImage = back
@@ -297,8 +297,8 @@ extension CGImage {
         return SIMD3(pixel.x, pixel.y, pixel.z) != .zero
     }
 
-    private func contrastsWithCoreImage(in regions: [CGRect]) throws(ApplicationFailure) -> [Float] {
-        let refusal = ApplicationFailure(subject: "contrast \(width)x\(height)", reason: .refused)
+    private func contrastsWithCoreImage(in regions: [CGRect]) throws(AutomationError) -> [Float] {
+        let refusal = AutomationError(subject: "contrast \(width)x\(height)", reason: .refused)
         let imageBounds = CGRect(x: 0, y: 0, width: width, height: height)
         let matrix = vImage_ARGBToYpCbCrMatrix.itu_R_709_2
         let weights = CIVector(x: CGFloat(matrix.R_Yp), y: CGFloat(matrix.G_Yp), z: CGFloat(matrix.B_Yp), w: 0)
@@ -308,7 +308,7 @@ extension CGImage {
         luma.gVector = weights
         luma.bVector = weights
         let plane: CIImage? = luma.outputImage
-        return try regions.map { (region: CGRect) throws(ApplicationFailure) -> Float in
+        return try regions.map { (region: CGRect) throws(AutomationError) -> Float in
             let clamped = region.integral.intersection(imageBounds)
             guard !clamped.isNull, !clamped.isEmpty else { return 0 }
             let range = CIFilter.areaMinMaxRed()
@@ -323,10 +323,10 @@ extension CGImage {
 }
 
 extension Data {
-    func scale(longestSide: Capture.LongestSide) throws(ApplicationFailure) -> CGImage {
+    func scale(longestSide: Capture.LongestSide) throws(AutomationError) -> CGImage {
         let options = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: longestSide.rawValue] as CFDictionary
         guard let image = CGImageSourceCreateWithData(self as CFData, nil).flatMap({ source in CGImageSourceCreateThumbnailAtIndex(source, 0, options) }) else {
-            throw ApplicationFailure(subject: "image", reason: .absent)
+            throw AutomationError(subject: "image", reason: .absent)
         }
         return image
     }

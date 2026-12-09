@@ -1,9 +1,10 @@
 import { posix } from 'node:path';
 import { escapeGlob, formatFiles, globAsync, normalizePath, type Tree, writeJson } from '@nx/devkit';
 import type { SyncGeneratorResult } from '@nx/devkit/internal';
-import { paths } from '@rasm/nx/paths';
-import { runtime } from '@rasm/nx/runtime';
+import { Runtime } from '@rasm/nx/runtime';
+import { paths } from '@rasm/nx/workspace/paths';
 import { Array, Cause, Effect, Equal, Option, Order, Predicate, Record, Schema, Struct } from 'effect';
+import { Manifest } from '#/manifest';
 import { Marketplace } from '#/marketplace';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -15,21 +16,19 @@ class Options extends Schema.Opaque<Options>()(
     }),
 ) {}
 
-const PluginManifest = Schema.fromJsonString(Schema.Struct({ name: Schema.NonEmptyString }));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const readJson = <A>(tree: Tree, file: string, schema: Schema.Decoder<A, never>) =>
-    Effect.fromOption(Option.fromNullishOr(tree.read(file, 'utf-8')), () => new Cause.NoSuchElementError(`${file} is absent`)).pipe(Effect.flatMap((text) => Schema.decodeEffect(schema)(text).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} does not decode`)))));
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
+const readSchema = <S extends Schema.Top>(tree: Tree, file: string, schema: S) =>
+    Effect.fromNullishOr(tree.read(file, 'utf-8')).pipe(
+        Effect.mapError(() => new Cause.UnknownError(file, `Failed to read ${file}`)),
+        Effect.flatMap(Schema.decodeUnknownEffect(schema)),
+        Effect.mapError((cause) => (Cause.isUnknownError(cause) ? cause : new Cause.UnknownError(cause, `Failed to decode ${file}`))),
+    );
 
 const generate = (tree: Tree, raw: typeof Options.Encoded = {}) =>
-    runtime(
+    Runtime(
         Effect.gen(function* () {
-            const decoded = yield* Schema.decodeEffect(Options)(raw);
+            const decoded = yield* Schema.decodeEffect(Options)(raw).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, 'Invalid generator options')));
             const [marketplace, pluginsDir] = [paths.normalizeRoot(decoded.marketplace), paths.normalizeRoot(decoded.pluginsDir)];
-            const held = yield* readJson(tree, marketplace, Marketplace.Json);
+            const held = yield* readSchema(tree, marketplace, Marketplace.Json);
             const released = Record.fromIterableBy(
                 held.plugins.filter(({ source }) => !Predicate.isString(source)),
                 Struct.get('name'),
@@ -42,7 +41,7 @@ const generate = (tree: Tree, raw: typeof Options.Encoded = {}) =>
                 Array.dedupeWith(manifests.map(normalizePath).toSorted(Order.String), (left, right) => posix.dirname(posix.dirname(left)) === posix.dirname(posix.dirname(right))),
                 Effect.fnUntraced(function* (file: string) {
                     const folder = posix.dirname(posix.dirname(file));
-                    const { name } = yield* readJson(tree, file, PluginManifest);
+                    const { name } = yield* readSchema(tree, file, Manifest.Named);
                     return { folder, row: Option.getOrElse(Record.get(released, name), (): Marketplace['plugins'][number] => ({ name, source: Marketplace.relative(folder) })) };
                 }),
             );
@@ -50,7 +49,7 @@ const generate = (tree: Tree, raw: typeof Options.Encoded = {}) =>
                 Array.groupBy(discovered, ({ row }) => row.name),
                 (entries) => entries.length > 1,
             );
-            yield* Effect.when(new Cause.IllegalArgumentError(Record.collect(duplicated, (name, entries) => `Duplicate plugin name "${name}" found in ${entries.map(Struct.get('folder')).join(', ')}`).join('\n')), Effect.succeed(!Record.isEmptyRecord(duplicated)));
+            yield* new Cause.IllegalArgumentError(Record.collect(duplicated, (name, entries) => `Duplicate plugin name "${name}" found in ${entries.map(Struct.get('folder')).join(', ')}`).join('\n')).pipe(Effect.fail, Effect.when(Effect.succeed(!Record.isEmptyRecord(duplicated))));
             const document = { ...held, plugins: discovered.map(Struct.get('row')).toSorted(Order.mapInput(Order.String, Struct.get('name'))) };
             const changed = !Equal.equals(held, document);
             yield* Effect.when(

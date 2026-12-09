@@ -11,7 +11,7 @@
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
-        "icons/*.svg",
+        "mark.svg",
         "tsconfig.base.json"
     ],
     "type": "module",
@@ -24,14 +24,14 @@
     },
     "exports": {
         "./host": "./host.ts",
-        "./logs": "./logs.node.ts",
-        "./manifest": "./manifest.shared.ts",
-        "./packaging": "./packaging.node.ts",
-        "./peer": "./peer.shared.ts",
+        "./logs.node": "./logs.node.ts",
+        "./manifest": "./manifest.ts",
+        "./package.node": "./package.node.ts",
+        "./peer": "./peer.ts",
         "./plugin": "./plugin.ts",
-        "./serve": "./serve.node.ts",
+        "./serve.node": "./serve.node.ts",
         "./spectrum": "./spectrum.ts",
-        "./vite": "./vite.node.ts",
+        "./vite.node": "./vite.node.ts",
         "./tsconfig.base.json": "./tsconfig.base.json",
         "./package.json": "./package.json"
     },
@@ -42,14 +42,14 @@
         },
         "exports": {
             "./host": "./dist/host.js",
-            "./logs": "./dist/logs.node.js",
-            "./manifest": "./dist/manifest.shared.js",
-            "./packaging": "./dist/packaging.node.js",
-            "./peer": "./dist/peer.shared.js",
+            "./logs.node": "./dist/logs.node.js",
+            "./manifest": "./dist/manifest.js",
+            "./package.node": "./dist/package.node.js",
+            "./peer": "./dist/peer.js",
             "./plugin": "./dist/plugin.js",
-            "./serve": "./dist/serve.node.js",
+            "./serve.node": "./dist/serve.node.js",
             "./spectrum": "./dist/spectrum.js",
-            "./vite": "./dist/vite.node.js",
+            "./vite.node": "./dist/vite.node.js",
             "./tsconfig.base.json": "./tsconfig.base.json",
             "./package.json": "./package.json"
         },
@@ -69,8 +69,7 @@
         "colorjs.io": "catalog:",
         "core-js": "catalog:",
         "image-size": "catalog:",
-        "jsonc-parser": "catalog:",
-        "unplugin-macros": "catalog:"
+        "jsonc-parser": "catalog:"
     },
     "devDependencies": {
         "@adobe-uxp-types/uxp": "catalog:",

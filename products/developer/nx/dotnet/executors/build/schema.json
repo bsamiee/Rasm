@@ -22,7 +22,7 @@
         },
         "outputs": {
             "type": "array",
-            "description": "Paths the target outputs name as {options.outputs.<n>}",
+            "description": "Paths declared as task outputs via {options.outputs.<n>}",
             "items": {
                 "type": "string"
             }

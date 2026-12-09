@@ -1,0 +1,33 @@
+diff --git a/package.json b/package.json
+index 0672b0d..2c18057 100644
+--- a/package.json
++++ b/package.json
+@@ -45,6 +45,9 @@
+     "./types": {
+       "types": "./types/module.d.ts"
+     },
++    "./with-protocol": {
++      "types": "./with-protocol.d.ts"
++    },
+     "./package.json": "./package.json"
+   },
+   "typesVersions": {
+@@ -63,6 +66,7 @@
+   "files": [
+     "index.d.ts",
+     "authored.d.ts",
++    "with-protocol.d.ts",
+     "types/",
+     "flat/",
+     "README.md",
+diff --git a/with-protocol.d.ts b/with-protocol.d.ts
+new file mode 100644
+index 0000000..13e8e0b
+--- /dev/null
++++ b/with-protocol.d.ts
+@@ -0,0 +1,5 @@
++declare module 'adobe:indesign' {
++  export * from 'indesign-uxp-types/flat';
++  import * as _indesign from 'indesign-uxp-types/flat';
++  export default _indesign;
++}

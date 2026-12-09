@@ -1,7 +1,7 @@
 {
     "extends": "../../../tsconfig.base.json",
     "compilerOptions": {
-        "composite": false,
+        "outDir": "${configDir}/.types",
         "noEmit": true,
         "lib": ["esnext", "dom"],
         "module": "preserve",
@@ -10,6 +10,12 @@
     },
     "include": ["server"],
     "references": [
+        {
+            "path": "./tsconfig.app.json"
+        },
+        {
+            "path": "./tsconfig.node.json"
+        },
         {
             "path": "../../../libs/typescript/data/database"
         },
@@ -20,13 +26,18 @@
             "path": "../../../libs/typescript/web/hosting/tsconfig.worker.json"
         },
         {
-            "path": "../../../libs/typescript/web/media"
+            "path": "../../../libs/typescript/data/object-storage/tsconfig.lib.json"
         },
         {
-            "path": "../../../libs/typescript/data/object-storage/tsconfig.lib.json"
+            "path": "../../../libs/typescript/network/http/tsconfig.lib.json"
         },
         {
             "path": "../../../libs/typescript/web/ui"
         }
-    ]
+    ],
+    "nx": {
+        "sync": {
+            "ignoredDependencies": ["@rasm/color", "@rasm/format", "@rasm/iconography", "@rasm/nx", "@rasm/pdf", "@rasm/telemetry", "@rasm/typography", "@rasm/vite", "@rasm/web-media"]
+        }
+    }
 }

@@ -1,4 +1,4 @@
-import { Engine } from '@rasm/database/dialects/engine';
+import { Engine } from '@rasm/database/engine';
 import { CacheControl } from '@rasm/http/message/cache-control';
 import { ObjectStorage } from '@rasm/object-storage/storage';
 import { Identity } from '@rasm/web-hosting/auth/identity';
@@ -8,11 +8,15 @@ import { HttpApiBuilder, HttpApiError } from 'effect/http-api';
 import { SqlClient, type SqlError, SqlSchema, type Statement } from 'effect/sql';
 import { Api } from '#/model/api';
 import { Asset } from '#/model/asset';
-import { PortfolioCatalog } from '#/server/catalog';
+import { Tables } from '#/server/tables';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const PUBLISHED_CACHE_CONTROL = Schema.encodeSync(CacheControl)({ private: true, 'max-age': Duration.days(1) });
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const { assets, generatedPaths, references, UploadAttempt, unavailable } = PortfolioCatalog;
+const { assets, generatedPaths, guardStorage, references, UploadAttempt } = Tables;
 
 class Release extends Schema.Opaque<Release>()(Schema.Struct({ assetId: assets.schema.fields.id, action: Schema.Literals(['discard', 'delete']) })) {}
 const AssetRead = Schema.Struct({ id: assets.schema.fields.id, width: Schema.OptionFromNullOr(Schema.Int) });
@@ -41,7 +45,8 @@ const readAsset = Effect.fn('readAsset')(
                     WHERE a.available`,
                 ),
         }),
-        Effect.catchTag(['SqlError', 'SchemaError'], unavailable, () => HttpApiError.NotFound.make()),
+        guardStorage,
+        Effect.catchTag('NoSuchElementError', () => HttpApiError.NotFound.make()),
     ),
 );
 const readRecovery = SqlSchema.findAll({
@@ -53,7 +58,7 @@ const readRecovery = SqlSchema.findAll({
             CASE WHEN removing IS TRUE THEN 'removing' WHEN ${sql('objectKey')} IS NULL THEN 'incomplete' ELSE 'cleanup' END AS status
             FROM assets WHERE NOT available OR EXISTS (SELECT 1 FROM json_each(uploads) WHERE value ->> '$.id' <> ${sql('objectKey')})`,
         ),
-})(undefined).pipe(Effect.catchTag(['SqlError', 'SchemaError'], unavailable), Effect.withSpan('readRecovery'));
+})(undefined).pipe(guardStorage, Effect.withSpan('readRecovery'));
 
 // --- [UPLOADS]
 
@@ -83,14 +88,15 @@ const beginUpload = Effect.fn('beginUpload')(
                 ),
         }),
         Effect.map(Function.flow(Struct.get('objectKey'), Option.isSome)),
-        Effect.catchTag(['SqlError', 'SchemaError'], unavailable, () => HttpApiError.Conflict.make()),
+        guardStorage,
+        Effect.catchTag('NoSuchElementError', () => HttpApiError.Conflict.make()),
     ),
 );
 const claimed = <A, R>(statement: Effect.Effect<readonly A[], SqlError.SqlError, R>) =>
     statement.pipe(
         Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => HttpApiError.Conflict.make()),
         Effect.asVoid,
-        Effect.catchTag('SqlError', unavailable),
+        guardStorage,
     );
 const attachUpload = Effect.fn('attachUpload')(
     (assetId: typeof Asset.Id.Type, key: string, uploadId: string) =>
@@ -137,7 +143,7 @@ const releaseUploads = Effect.fn('releaseUploads')(
                 }),
         }),
         Effect.map(Struct.get('objects')),
-        Effect.catchTag(['SqlError', 'SchemaError'], unavailable),
+        guardStorage,
     ),
 );
 const finishRelease = Effect.fn('finishRelease')(
@@ -157,7 +163,7 @@ const finishRelease = Effect.fn('finishRelease')(
             ),
         ),
     Effect.asVoid,
-    Effect.catchTag('SqlError', unavailable),
+    guardStorage,
 );
 const releaseObjects = Effect.fnUntraced(function* (release: Release) {
     const [storage, objects] = yield* Effect.all([ObjectStorage, releaseUploads(release)]);
@@ -197,46 +203,40 @@ const sign = HttpApiBuilder.handler(
     Api,
     'assets',
     'sign',
-    Effect.fn('sign')(
-        function* ({ payload }) {
-            const unknown = () => Api.UploadRefused.make({ reason: { _tag: 'Unknown', key: payload.key } });
-            const object = yield* Effect.flatMap(declared({ key: payload.key, attempt: null }), (found) => Effect.fromOption(Array.head(found), unknown));
-            yield* Option.some(payload).pipe(
-                Option.filter((held): held is Extract<typeof held, { readonly uploadId: unknown }> => 'uploadId' in held && Option.isNone(object.uploadId)),
-                Option.map((held) => Effect.catchTag(attachUpload(object.assetId, held.key, held.uploadId), 'Conflict', unknown)),
-                Effect.transposeOption,
-            );
-            return yield* ObjectStorage.use((storage) => storage.sign(payload, { size: ByteSize.bytes(object.size), contentType: object.mime }));
-        },
-        Effect.catchTag(['SqlError', 'SchemaError', 'StorageError'], unavailable),
-    ),
+    Effect.fn('sign')(function* ({ payload }) {
+        const unknown = () => Api.UploadRefusedError.of({ _tag: 'Unknown', key: payload.key });
+        const object = yield* Effect.flatMap(declared({ key: payload.key, attempt: null }), (found) => Effect.fromOption(Array.head(found), unknown));
+        yield* Option.some(payload).pipe(
+            Option.filter((held): held is Extract<typeof held, { readonly uploadId: unknown }> => 'uploadId' in held && Option.isNone(object.uploadId)),
+            Option.map((held) => Effect.catchTag(attachUpload(object.assetId, held.key, held.uploadId), 'Conflict', unknown)),
+            Effect.transposeOption,
+        );
+        return yield* ObjectStorage.use((storage) => storage.sign(payload, { size: ByteSize.bytes(object.size), contentType: object.mime }));
+    }, guardStorage),
 );
 const complete = HttpApiBuilder.handler(
     Api,
     'assets',
     'complete',
-    Effect.fn('complete')(
-        function* ({ params: { id, attempt } }) {
-            const [storage, rows] = yield* Effect.all([ObjectStorage, declared({ key: null, attempt })]);
-            const held = yield* Effect.forEach(
-                rows.filter(({ assetId }) => assetId === id),
-                (object) => Effect.map(storage.head(object.key), (stat) => ({ object, stat })),
-                { concurrency: 'unbounded' },
-            );
-            const missing = held.filter(({ stat }) => Option.isNone(stat)).map(({ object }) => object.key);
-            yield* Option.liftPredicate(missing, Array.isArrayNonEmpty).pipe(
-                Option.map((keys) => Api.UploadRefused.make({ reason: { _tag: 'Missing', keys } })),
-                Effect.transposeOption,
-            );
-            const differing = held.find(({ object, stat }) => Option.exists(stat, ({ size, contentType }) => ByteSize.toNumberUnsafe(size) !== object.size || contentType !== object.mime));
-            yield* Option.fromUndefinedOr(differing).pipe(
-                Option.map(({ object }) => Api.UploadRefused.make({ reason: { _tag: 'Size', key: object.key } })),
-                Effect.transposeOption,
-            );
-            yield* completeUpload(id, attempt);
-        },
-        Effect.catchTag(['SqlError', 'SchemaError', 'StorageError'], unavailable),
-    ),
+    Effect.fn('complete')(function* ({ params: { id, attempt } }) {
+        const [storage, rows] = yield* Effect.all([ObjectStorage, declared({ key: null, attempt })]);
+        const held = yield* Effect.forEach(
+            rows.filter(({ assetId }) => assetId === id),
+            (object) => Effect.map(storage.head(object.key), (stat) => ({ object, stat })),
+            { concurrency: 'unbounded' },
+        );
+        const missing = held.filter(({ stat }) => Option.isNone(stat)).map(({ object }) => object.key);
+        yield* Option.liftPredicate(missing, Array.isArrayNonEmpty).pipe(
+            Option.map((keys) => Api.UploadRefusedError.of({ _tag: 'Missing', keys })),
+            Effect.transposeOption,
+        );
+        const differing = held.find(({ object, stat }) => Option.exists(stat, ({ size, contentType }) => ByteSize.toNumberUnsafe(size) !== object.size || contentType !== object.mime));
+        yield* Option.fromUndefinedOr(differing).pipe(
+            Option.map(({ object }) => Api.UploadRefusedError.of({ _tag: 'Size', key: object.key })),
+            Effect.transposeOption,
+        );
+        yield* completeUpload(id, attempt);
+    }, guardStorage),
 );
 const read = HttpApiBuilder.handler(
     Api,
@@ -248,10 +248,10 @@ const read = HttpApiBuilder.handler(
             Effect.catchTag(Identity.requireAllowed, ['Unauthorized', 'Forbidden'], () => HttpApiError.NotFound.make()),
             Effect.succeed(!published),
         );
-        return yield* storage.serve({ key: objectKey, mime, ...Record.getSomes({ filename: name }), ...(published && { cacheControl: yield* Schema.encodeEffect(CacheControl)({ private: true, 'max-age': Duration.days(1) }).pipe(Effect.orDie) }) }, { disposition: 'inline' });
+        return yield* storage.serve({ key: objectKey, mime, ...Record.getSomes({ filename: name }), ...(published && { cacheControl: PUBLISHED_CACHE_CONTROL }) }, { disposition: 'inline' });
     }),
 );
-const assetGroup = HttpApiBuilder.group(Api, 'assets', (handlers) =>
+const Assets = HttpApiBuilder.group(Api, 'assets', (handlers) =>
     handlers.handleAll({
         begin,
         sign,
@@ -265,4 +265,4 @@ const assetGroup = HttpApiBuilder.group(Api, 'assets', (handlers) =>
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { assetGroup };
+export { Assets };

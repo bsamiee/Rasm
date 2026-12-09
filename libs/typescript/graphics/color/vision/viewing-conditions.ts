@@ -1,0 +1,93 @@
+import colorSpace from 'color-space';
+import { fromHellwig2022, toHellwig2022 } from 'color-space/hellwig2022';
+import { spaces } from 'colorjs.io/fn';
+import { type Cam16Environment, type Cam16Input, type Cam16Object, environment, fromCam16, toCam16 } from 'colorjs.io/src/spaces/cam16.js';
+import { Array, Match, Number, Record, Schema, Struct } from 'effect';
+import { Color } from '#/color';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const MODELS = {
+    Cam16: { forward: toCam16, inverse: fromCam16 },
+    Hellwig2022: {
+        forward: ([x, y, z], env) => toHellwig2022([x * 100, y * 100, z * 100], env),
+        inverse: (correlates, env) => {
+            const [x, y, z] = fromHellwig2022(correlates, env);
+            return [x / 100, y / 100, z / 100];
+        },
+    },
+} as const satisfies Record<string, { forward(xyz: [number, number, number], env: Cam16Environment): Cam16Object; inverse(correlates: Cam16Input, env: Cam16Environment): [number, number, number] }>;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const Share = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
+
+class Correlates extends Schema.Opaque<Correlates>()(Schema.Struct(Struct.Record(['J', 'C', 'h', 's', 'Q', 'M', 'H'], Schema.Finite))) {}
+
+class ViewingConditions extends Schema.Class<ViewingConditions, { readonly brand: unique symbol }>('ViewingConditions')({
+    white: Color,
+    adapting: Schema.Finite.check(Schema.isGreaterThan(0)),
+    background: Share,
+    surround: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
+    glare: Share,
+    adaptation: Schema.TaggedUnion({ Discounted: {}, Partial: {} }),
+}) {
+    // --- [SCHEMAS]
+
+    static readonly Model = Schema.TaggedUnion(Record.map(MODELS, () => ({})));
+
+    static readonly Correlates = Correlates;
+
+    // --- [CONSTRUCTORS]
+
+    static readonly of = ({ white, luminance, surround, glare }: { readonly white: Color; readonly luminance: number; readonly surround: number; readonly glare: number }, background: Color): ViewingConditions => {
+        const relative = background.luminance() / white.luminance();
+        return ViewingConditions.make({ white, adapting: luminance * relative, background: relative, surround: surround / luminance, glare, adaptation: { _tag: 'Partial' } });
+    };
+
+    static readonly srgb = ViewingConditions.of({ white: Color.of(spaces.sRGB, [1, 1, 1]), luminance: 80, surround: (64 * 0.2) / Math.PI, glare: 0.01 }, Color.of(spaces.sRGB_Linear, [0.2, 0.2, 0.2]));
+
+    // --- [CORRELATES]
+
+    get #environment(): Cam16Environment {
+        const white = tristimulus(this.white);
+        return environment(white, this.adapting, this.background * white[1] * 100, category(this.surround), ViewingConditions.fields.adaptation.guards.Discounted(this.adaptation));
+    }
+
+    correlates(color: Color, { _tag }: (typeof ViewingConditions.Model)['Type'] = ViewingConditions.Model.cases.Cam16.make({})): Correlates {
+        return Correlates.make(MODELS[_tag].forward(tristimulus(color), this.#environment));
+    }
+
+    toColor(correlates: Cam16Input, { _tag }: (typeof ViewingConditions.Model)['Type'] = ViewingConditions.Model.cases.Cam16.make({})): Color {
+        return Color.fromPlain({ space: spaces.XYZ_D65, coords: MODELS[_tag].inverse(correlates, this.#environment), alpha: 1 });
+    }
+
+    // --- [UNIFORM]
+
+    ucs(color: Color): readonly [number, number, number] {
+        const { J, M, h } = this.correlates(color);
+        const [lightness = Number.Number.NaN, a = Number.Number.NaN, b = Number.Number.NaN] = colorSpace.cam16['cam16-ucs'](J, M, h);
+        return [lightness, a, b];
+    }
+
+    difference(a: Color, b: Color): number {
+        return Math.hypot(...Array.zipWith(this.ucs(a), this.ucs(b), Number.subtract));
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const category = Match.type<number>().pipe(
+    Match.when(0, () => 'dark' as const),
+    Match.when(Number.isLessThan(0.2), () => 'dim' as const),
+    Match.orElse(() => 'average' as const),
+);
+
+const tristimulus = (color: Color): [number, number, number] => {
+    const [x, y, z] = color.to(spaces.XYZ_D65).coords;
+    return [x ?? 0, y ?? 0, z ?? 0];
+};
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { ViewingConditions };

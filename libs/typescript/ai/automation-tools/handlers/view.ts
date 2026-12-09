@@ -1,16 +1,18 @@
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { Capture } from '@rasm/macos-automation/capture';
-import { AutomationClient } from '@rasm/macos-automation/client';
-import { ApplicationFailure } from '@rasm/macos-automation/errors';
+import { AutomationClient } from '@rasm/macos-automation/client.node';
+import { AutomationError } from '@rasm/macos-automation/errors';
 import { Element } from '@rasm/macos-automation/interface/element';
+import { ToolCall } from '@rasm/mcp/protocol/tool-call';
 import { Server } from '@rasm/mcp/server';
-import { ToolCall } from '@rasm/mcp/server/tool-call';
-import { Array, Cause, Config, Context, Effect, HashMap, Match, Option, Predicate, Record, Result, Schema, Struct, SubscriptionRef, Tuple } from 'effect';
+import { SearchError } from '@rasm/search/errors';
+import { Array, Config, Context, Effect, HashMap, Match, Option, Predicate, Record, Result, Schema, Struct, SubscriptionRef, Tuple } from 'effect';
 import { McpSchema, type Tool } from 'effect/ai';
 import { Flag, GlobalFlag } from 'effect/cli';
-import type { Tools } from '#/definitions';
+import { AutomationToolsError } from '#/errors';
 import { InterfaceIndex } from '#/handle/interface-index';
-import { Target } from '#/handle/target';
+import { Target } from '#/target';
+import type { Tools } from '#/tools';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -33,7 +35,7 @@ const FrameStore = Context.Reference<HashMap.HashMap<number, Pick<typeof Capture
     defaultValue: HashMap.empty,
 });
 const Render = Context.Reference<(row: Effect.Success<typeof Target.current>['row'], id: string) => Effect.Effect<{ readonly image: Uint8Array; readonly title: string }, Error>>('@rasm/automation-tools/handlers/view/Render', {
-    defaultValue: () => (row, id) => new Cause.NoSuchElementError(`object ${id}: no renderer in ${row.name}`),
+    defaultValue: () => (row, id) => AutomationToolsError.of({ _tag: 'Unsupported', capability: 'renderer' }, `${row.name} object ${id}`),
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -50,18 +52,18 @@ const point = (viewed: Context.Service.Shape<typeof FrameStore>, { instance, sta
     const live = bounds(listed);
     const held = listed.flatMap(({ number, onScreen }) => (onScreen && !Option.exists(wanted, (at) => at !== number) ? viewed.pipe(HashMap.get(number), Option.toArray).filter((image) => image.instance === instance) : []));
     const placed: Result.Result<HashMap.HashMap.Value<Context.Service.Shape<typeof FrameStore>>, Error> = Array.match(held, {
-        onEmpty: () => Result.fail(new Cause.NoSuchElementError('no image of a shown window')),
-        onNonEmpty: (several) => (Predicate.isTupleOf(several, 1) ? Result.succeed(several[0]) : Result.fail(new Cause.IllegalArgumentError(`in required among images of windows ${NUMBERS.format(several.flatMap(({ windows: shown }) => Array.take(shown, 1).map((number) => `${number}`)))}`))),
+        onEmpty: () => Result.fail(SearchError.of({ subject: 'image of a shown window' })),
+        onNonEmpty: (several) => (Predicate.isTupleOf(several, 1) ? Result.succeed(several[0]) : Result.fail(McpSchema.InvalidParams.make({ message: `in required among images of windows ${NUMBERS.format(several.flatMap(({ windows: shown }) => Array.take(shown, 1).map((number) => `${number}`)))}` }))),
     });
     const current = Result.filterOrFail(
         placed,
         ({ bounds: captured, moved }) => !moved && !HashMap.some(captured, (frame, number) => !live.pipe(HashMap.get(number), Option.contains(frame))),
-        ({ windows: shown }) => new Cause.NoSuchElementError(`window ${NUMBERS.format(shown.map((number) => `${number}`))} moved since its image`),
+        ({ windows: shown }) => AutomationToolsError.of({ _tag: 'StaleImage', windows: Array.isReadonlyArrayNonEmpty(shown) ? shown : [0] }, instance),
     );
     return ([x, y]: readonly [x: number, y: number], to: 'pixel' | 'corner' = 'pixel') =>
         Result.flatMap(current, ({ frame: [[left, top], [across, down]], width, height, windows: shown }) => {
             const within = x >= 0 && y >= 0 && width > 0 && height > 0 && (to === 'corner' ? x <= width && y <= height : x < width && y < height);
-            return within ? Result.succeed({ at: Tuple.make(left + (x * across) / width, top + (y * down) / height), windows: shown }) : Result.fail(new Cause.IllegalArgumentError(`point ${x},${y} outside image of ${width} by ${height} pixels`));
+            return within ? Result.succeed({ at: Tuple.make(left + (x * across) / width, top + (y * down) / height), windows: shown }) : Result.fail(McpSchema.InvalidParams.make({ message: `point ${x},${y} outside image of ${width} by ${height} pixels` }));
         });
 };
 const emitFrames: (shown: { readonly instance: Instance['instance']; readonly state: Instance['state']; readonly before: Instance['state'] }, source: Capture['source'], taken: readonly (typeof Capture.Frame.Type)[]) => Effect.Effect<void, never, Handle> = Effect.fnUntraced(function* (
@@ -146,7 +148,7 @@ const View = {
                     const { held } = yield* Server.Handle.use((handle) => handle.get(Target));
                     if (scope === 'all' && Option.isNone(held)) {
                         const [server, side, { add }] = yield* Effect.all([AutomationClient, Side, ToolCall]);
-                        yield* Effect.when(new Cause.IllegalArgumentError('of:"all" without a target takes no duration or text'), Effect.succeed(duration !== undefined || text === true));
+                        yield* Effect.when(McpSchema.InvalidParams.make({ message: 'of:"all" without a target takes no duration or text' }), Effect.succeed(duration !== undefined || text === true));
                         const screen = yield* server.screen({ longestSide: Option.some(side) });
                         yield* Effect.forEach(Array.getSuccesses(screen.frames), ({ png }) => add(McpSchema.ImageContent.make({ data: png, mimeType: 'image/png' })), { discard: true });
                         return { captures: [{ frames: screen.frames.map(Result.map(Struct.omit(['png']))) }] } satisfies Shown;
@@ -157,7 +159,7 @@ const View = {
                     if (Array.isArrayNonEmpty(numbers)) {
                         return { captures: [yield* capture(live, { _tag: 'windows', numbers }, mode)] } satisfies Shown;
                     }
-                    return yield* new Cause.NoSuchElementError(`${row.name} shows no window`);
+                    return yield* AutomationError.of({ _tag: 'NotOpen' }, row.name);
                 }),
             ),
             Match.when(
@@ -168,7 +170,7 @@ const View = {
                         const numbers = windows(each.state).flatMap((shown) => (shown.document === held ? [shown.number] : []));
                         return Array.isReadonlyArrayNonEmpty(numbers) ? Result.succeed({ each, numbers }) : Result.failVoid;
                     });
-                    yield* Effect.when(new Cause.NoSuchElementError(`document ${held}: shown in no window`), Effect.succeed(Array.isReadonlyArrayEmpty(showing)));
+                    yield* Effect.when(AutomationError.of({ _tag: 'NotOpen' }, held), Effect.succeed(Array.isReadonlyArrayEmpty(showing)));
                     yield* Target.hold(showing.map(({ each }) => Target.Hold.Using({ instance: each.instance })));
                     return { captures: yield* Effect.forEach(showing, ({ each, numbers }) => capture(each, { _tag: 'windows', numbers }, mode), { concurrency: 'unbounded' }) } satisfies Shown;
                 }),
@@ -190,7 +192,7 @@ const View = {
                     const node = yield* InterfaceIndex.reach(aim, at);
                     const path = Option.getOrElse(Option.firstSomeOf([node.token, node.path]), () => `${at}`);
                     const shown = node.live ? [{ held: node.element, container: Array.lastNonEmpty(node.containers) }] : [];
-                    yield* Effect.when(ApplicationFailure.of('notOpen', path), Effect.succeed(!node.live));
+                    yield* Effect.when(AutomationError.of({ _tag: 'NotOpen' }, path), Effect.succeed(!node.live));
                     const captures = yield* Effect.forEach(shown, ({ held, container }) => {
                         const frame = Element.match(held, { container: (each) => each.frame, control: (each) => each.frame ?? container.frame, option: () => undefined });
                         const unseen = held._tag === 'control' && held.frame === undefined && container.frame !== undefined;
@@ -198,7 +200,7 @@ const View = {
                         const root = Array.findFirst(windows(aim.live.state), (each) => (each.container === held.ref ? Option.some(each.number) : Option.none()));
                         const whole = Option.firstSomeOf([root, ...(Option.isNone(part) ? [Option.fromUndefinedOr(container.window), front(aim.live.state)] : [])]);
                         const source: Option.Option<Capture['source']> = unseen ? Option.none() : Option.firstSomeOf([Option.map(whole, (number): Capture['source'] => ({ _tag: 'windows', numbers: [number] })), part]);
-                        return Effect.fromOption(source, () => new Cause.NoSuchElementError(`${path} not in view`)).pipe(Effect.flatMap((taken) => capture(aim.live, taken, mode)));
+                        return Effect.fromOption(source, () => AutomationError.of({ _tag: 'NotOpen' }, path)).pipe(Effect.flatMap((taken) => capture(aim.live, taken, mode)));
                     });
                     const openers = shown.filter(({ held, container }) => held._tag === 'control' && held.opens !== undefined && container.kind !== 'statusItem');
                     const opened = yield* Effect.forEach(openers, ({ held }) => InterfaceIndex.read(aim, { _tag: 'menu', ref: held.ref }));

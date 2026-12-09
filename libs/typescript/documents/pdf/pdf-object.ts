@@ -1,0 +1,69 @@
+import { Array, HashSet, Option } from 'effect';
+import type { PDFObject } from 'mupdf';
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const elements = (array: PDFObject): readonly PDFObject[] =>
+    Array.allocate(array.length)
+        .keys()
+        .map((index) => array.get(index))
+        .toArray();
+
+const items = (value: PDFObject): readonly PDFObject[] =>
+    Option.liftPredicate(value, (held) => !held.isNull()).pipe(
+        Option.match({
+            onNone: Array.empty,
+            onSome: (held) => (held.isArray() ? elements(held) : [held]),
+        }),
+    );
+
+const pairs = (container: PDFObject): readonly (readonly [string | number, PDFObject])[] => {
+    const held: (readonly [string | number, PDFObject])[] = [];
+    container.forEach((value, key) => {
+        held.push([key, value]);
+    });
+    return held;
+};
+
+const entries = (container: PDFObject): readonly (readonly [string, PDFObject])[] => pairs(container).map(([key, value]) => [`${key}`, value] as const);
+
+const names = (array: PDFObject): readonly string[] => elements(array).map((item) => item.asName());
+
+const present = (value: PDFObject): Option.Option<PDFObject> => Option.liftPredicate(value, (held) => !held.isNull());
+
+const text = (value: PDFObject): Option.Option<string> => Option.liftPredicate(value, (held) => held.isString()).pipe(Option.map((held) => held.asString()));
+
+const named = (value: PDFObject): Option.Option<string> => Option.liftPredicate(value, (held) => held.isName()).pipe(Option.map((held) => held.asName()));
+
+const ensure = (owner: PDFObject, key: string, make: () => PDFObject): PDFObject =>
+    present(owner.get(key)).pipe(
+        Option.getOrElse(() => {
+            const made = make();
+            owner.put(key, made);
+            return made;
+        }),
+    );
+
+const numberTree = (node: PDFObject, seen: HashSet.HashSet<number> = HashSet.empty()): readonly (readonly [number, PDFObject])[] =>
+    node.isDictionary()
+        ? [
+              ...Array.chunksOf(elements(node.get('Nums')), 2).flatMap(([key, ...rest]) =>
+                  Array.head(rest).pipe(
+                      Option.filter(() => key.isInteger()),
+                      Option.map((value) => [key.asNumber(), value] as const),
+                      Option.toArray,
+                  ),
+              ),
+              ...elements(node.get('Kids'))
+                  .filter((kid) => !(kid.isIndirect() && HashSet.has(seen, kid.asIndirect())))
+                  .flatMap((kid) => numberTree(kid, kid.isIndirect() ? HashSet.add(seen, kid.asIndirect()) : seen)),
+          ]
+        : [];
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const PdfObject = { elements, items, pairs, entries, names, present, text, named, ensure, numberTree } as const;
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { PdfObject };

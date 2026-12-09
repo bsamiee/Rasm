@@ -1,23 +1,25 @@
 {
     "extends": "../../../../tsconfig.base.json",
     "compilerOptions": {
-        "lib": ["esnext", "dom"],
-        "types": ["node", "@cloudflare/workers-types"]
+        "lib": ["esnext", "dom"]
     },
     "include": ["**/*.ts"],
-    "exclude": ["dist", "cloudflare/kv.ts", "cloudflare/serve.ts", "cloudflare/worker.ts"],
+    "exclude": ["dist", "**/*.node.ts", "**/*.worker.ts", "cloudflare/worker.ts", "cloudflare/workers-kv.ts", "server/node.ts", "server/worker.ts"],
     "references": [
         {
-            "path": "../../network/http"
+            "path": "../../data/errors"
         },
         {
-            "path": "../../observability/telemetry"
+            "path": "../../network/http/tsconfig.lib.json"
+        },
+        {
+            "path": "../../observability/telemetry/tsconfig.lib.json"
         },
         {
             "path": "../../data/object-storage/tsconfig.lib.json"
         },
         {
-            "path": "../../graphics/iconography"
+            "path": "../../graphics/iconography/tsconfig.lib.json"
         },
         {
             "path": "../../data/database"

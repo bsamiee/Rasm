@@ -25,9 +25,9 @@
     },
     "exports": {
         ".": "./plugin.ts",
-        "./version-actions": "./version-actions.ts",
         "./executors.json": "./executors.json",
-        "./executors/*": "./executors/*/executor.ts",
+        "./executors/*/executor": "./executors/*/executor.ts",
+        "./version-actions": "./version-actions.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -36,9 +36,9 @@
         },
         "exports": {
             ".": "./dist/plugin.js",
-            "./version-actions": "./dist/version-actions.js",
             "./executors.json": "./executors.json",
-            "./executors/*": "./dist/executors/*/executor.js",
+            "./executors/*/executor": "./dist/executors/*/executor.js",
+            "./version-actions": "./dist/version-actions.js",
             "./package.json": "./package.json"
         },
         "access": "public"
@@ -52,12 +52,10 @@
     "devDependencies": {
         "@nx/devkit": "catalog:",
         "@types/node": "catalog:",
-        "@types/which": "catalog:",
-        "nx": "catalog:"
+        "@types/which": "catalog:"
     },
     "peerDependencies": {
-        "@nx/devkit": "catalog:peers",
-        "nx": "catalog:peers"
+        "@nx/devkit": "catalog:peers"
     },
     "engines": {
         "node": ">=27.0.0-0"

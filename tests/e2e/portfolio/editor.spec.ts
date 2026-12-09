@@ -97,11 +97,11 @@ blank('previews an unsaved draft on the page, and returns to the published page'
     await editing(owner).getByRole('button', { name: 'New project' }).click();
     await editing(owner).getByRole('textbox', { name: 'Title' }).fill('Harbour Library');
     await editing(owner).getByRole('button', { name: 'Preview draft' }).click();
-    await expect(owner.getByText('Private preview · snapshot')).toBeVisible();
+    await expect(owner.getByText('Private draft preview')).toBeVisible();
     await expect(chapters(owner)).toHaveText(['Harbour Library']);
     await owner.getByRole('button', { name: 'Return to published' }).click();
     await expect(owner.getByRole('heading', { name: 'No work published yet' })).toBeVisible();
-    await expect(owner.getByText('Private preview · snapshot')).toBeHidden();
+    await expect(owner.getByText('Private draft preview')).toBeHidden();
 });
 
 blank('publishes a draft to the page of the owner at once and of a visitor on the next load', async ({ page, owner }) => {

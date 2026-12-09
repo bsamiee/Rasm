@@ -116,7 +116,7 @@ private func input(_ shape: Shape, _ draw: Draw, edges: Set<Input.Edge> = [.down
     }
 }
 
-private func timeline(of input: Input, _ host: Host) throws(ApplicationFailure) -> [(offset: Duration, event: CGEvent)] {
+private func timeline(of input: Input, _ host: Host) throws(AutomationError) -> [(offset: Duration, event: CGEvent)] {
     var generator = Xoshiro(seed: (host.seed, 1, 2, 3))
     return try input.timeline(doubleClick: host.interval, keyRepeat: (host.delay, host.repeatInterval), frame: { _ in host.frame }, layout: layout, clickState: 1, using: &generator)
 }

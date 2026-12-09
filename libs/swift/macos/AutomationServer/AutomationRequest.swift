@@ -101,12 +101,36 @@ enum AutomationRequest: Decodable, Sendable {
     case diagnostics(application: Application?, folders: [LogLine.Folder], since: DiagnosticLookback?, limit: UInt, find: String?)
 }
 
-private enum Pushed: CaseTagged, Sendable {
+private enum Pushed: Encodable, Sendable {
+    private enum CodingKeys: CodingKey {
+        case read
+    }
+
     case installations(ClaimedListing)
     case instances(read: EncodedResult<[Instance.Snapshot]>)
     case changed(read: EncodedResult<InstanceEvent>)
     case observed(ApplicationSession.SessionSnapshot)
     case session(read: EncodedResult<LoginSession>)
+
+    func encode(to encoder: any Encoder) throws {
+        switch self {
+            case .installations(let listing):
+                try encoder.encodeTag("installations")
+                try listing.encode(to: encoder)
+            case .instances(let read):
+                var fields = try encoder.encodeTag("instances", keyedBy: CodingKeys.self)
+                try fields.encode(read, forKey: .read)
+            case .changed(let read):
+                var fields = try encoder.encodeTag("changed", keyedBy: CodingKeys.self)
+                try fields.encode(read, forKey: .read)
+            case .observed(let snapshot):
+                try encoder.encodeTag("observed")
+                try snapshot.encode(to: encoder)
+            case .session(let read):
+                var fields = try encoder.encodeTag("session", keyedBy: CodingKeys.self)
+                try fields.encode(read, forKey: .read)
+        }
+    }
 }
 
 private struct PortCacheEntry: Sendable {
@@ -118,17 +142,17 @@ private struct PortCacheEntry: Sendable {
 private struct ExecuteResult: Encodable, Sendable {
     let reply: AppleEventValue
     let written: EncodedResult<[URL]>
-    let released: ApplicationFailure?
+    let released: AutomationError?
 }
 
 private struct QuitResult: Encodable, Sendable {
     let state: InstanceState
-    let released: ApplicationFailure?
+    let released: AutomationError?
 }
 
 private struct CaptureResult<Frame: Encodable & Sendable>: Encodable, Sendable {
     let frames: [EncodedResult<Frame>]
-    let restored: ApplicationFailure?
+    let restored: AutomationError?
 }
 
 private struct Scaled: Encodable, Sendable {
@@ -155,15 +179,15 @@ extension AutomationRequest {
                 let followed = sessions.updates(for: claimed)
                 let portCache: Mutex<[ProcessInstance: PortCacheEntry]> = Mutex([:])
                 let instances = sessions.states(of: claimed, following: followed).map { states -> [Pushed] in
-                    let snapshots = Result { () throws(ApplicationFailure) -> [Instance.Snapshot] in
+                    let snapshots = Result { () throws(AutomationError) -> [Instance.Snapshot] in
                         let listed = try states.get()
                         let now: ContinuousClock.Instant = .now
                         let activeProcesses: Set<ProcessInstance> = Set(listed.keys.map(\.process))
                         portCache.withLock { cache in cache = cache.filter { process, _ in activeProcesses.contains(process) } }
                         return
                             try listed
-                            .map { entry -> Result<Instance.Snapshot, ApplicationFailure> in
-                                Result { () throws(ApplicationFailure) in
+                            .map { entry -> Result<Instance.Snapshot, AutomationError> in
+                                Result { () throws(AutomationError) in
                                     let ports: Result<[in_port_t], Errno>
                                     if case .running(let activity) = entry.value.state {
                                         let launching: Bool = activity.isLaunching
@@ -185,7 +209,7 @@ extension AutomationRequest {
                                 }
                             }
                             .filter { snapshot in snapshot[case: \.failure]?.reason != .absent }
-                            .map { snapshot throws(ApplicationFailure) in try snapshot.get() }
+                            .map { snapshot throws(AutomationError) in try snapshot.get() }
                     }
                     return [Pushed.instances(read: EncodedResult(snapshots))]
                 }
@@ -211,7 +235,7 @@ extension AutomationRequest {
             case .installation(let url):
                 return try .value(ClaimedInstallation(Installation(at: url, matching: predicate)))
             case .pasteboard(let content):
-                return try await .value(Automation.Pasteboard(.general, reading: content))
+                return try await .value(Pasteboard(.general, reading: content))
             case .watch(let process, let mode):
                 return try await observations.perform(for: process) {
                     let session = try await sessions.resolve(process, matching: matching)
@@ -272,8 +296,8 @@ extension AutomationRequest {
                 let session = try await sessions.resolve(process, matching: matching)
                 try LoginSession.require("recording")
                 let recorded = await session.record(source, keyFrames: keyFrameLimit, longestSide: longestSide, movie: movie) {
-                    (_: @escaping @Sendable (Int) -> Void) async throws(ApplicationFailure) in
-                    do { try await Task.sleep(for: duration) } catch { throw ApplicationFailure(subject: "recording", reason: .cancelled) }
+                    (_: @escaping @Sendable (Int) -> Void) async throws(AutomationError) in
+                    do { try await Task.sleep(for: duration) } catch { throw AutomationError(subject: "recording", reason: .cancelled) }
                 }
                 try recorded.value.get()
                 return try .value(CaptureResult(frames: recorded.frames.get().map { frame in EncodedResult(Result<Recording.KeyFrame, Never>.success(frame)) }, restored: recorded.restored))
@@ -297,11 +321,11 @@ extension AutomationRequest {
         }
     }
 
-    private static func requireLive(_ process: ProcessInstance) throws(ApplicationFailure) {
+    private static func requireLive(_ process: ProcessInstance) throws(AutomationError) {
         switch Result(catching: { () throws(Errno) in try ProcessInstance(of: process.pid) }) {
             case .success(let current) where current == process: break
-            case .success, .failure(.noSuchProcess): throw ApplicationFailure(subject: process.rawValue, reason: .absent)
-            case .failure(let error): throw ApplicationFailure(subject: process.rawValue, reason: .system(error))
+            case .success, .failure(.noSuchProcess): throw AutomationError(subject: process.rawValue, reason: .absent)
+            case .failure(let error): throw AutomationError(subject: process.rawValue, reason: .system(error))
         }
     }
 }

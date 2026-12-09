@@ -1,12 +1,12 @@
 {
     "executors": {
         "install": {
-            "implementation": "./dist/executors/install/executor#installUxp",
+            "implementation": "./dist/executors/install/executor#install",
             "schema": "./executors/install/schema.json",
             "description": "Installs an unpacked Adobe UXP plugin build into the per-user UXP folder and PluginsInfo registry, replacing earlier folders and CEP extensions"
         },
         "serve": {
-            "implementation": "./dist/executors/serve/executor#serveUxp",
+            "implementation": "./dist/executors/serve/executor#serve",
             "schema": "./executors/serve/schema.json",
             "description": "Serves an unpacked Adobe UXP plugin build to running Adobe hosts through UXP Developer Tools, reloading on manifest updates and unloading at exit"
         }

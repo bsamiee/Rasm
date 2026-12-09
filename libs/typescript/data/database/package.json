@@ -19,10 +19,6 @@
     },
     "exports": {
         "./catalog": "./catalog.ts",
-        "./errors": "./errors.ts",
-        "./schema/column": "./schema/column.ts",
-        "./schema/table": "./schema/table.ts",
-        "./dialects/engine": "./dialects/engine.ts",
         "./dialects/clickhouse": "./dialects/clickhouse.ts",
         "./dialects/postgres/pg": "./dialects/postgres/pg.ts",
         "./dialects/postgres/pglite": "./dialects/postgres/pglite.ts",
@@ -32,6 +28,10 @@
         "./dialects/sqlite/libsql": "./dialects/sqlite/libsql.ts",
         "./dialects/sqlite/node": "./dialects/sqlite/node.ts",
         "./dialects/sqlite/wasm": "./dialects/sqlite/wasm.ts",
+        "./engine": "./engine.ts",
+        "./errors": "./errors.ts",
+        "./schema/column": "./schema/column.ts",
+        "./schema/table": "./schema/table.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -40,10 +40,6 @@
         },
         "exports": {
             "./catalog": "./dist/catalog.js",
-            "./errors": "./dist/errors.js",
-            "./schema/column": "./dist/schema/column.js",
-            "./schema/table": "./dist/schema/table.js",
-            "./dialects/engine": "./dist/dialects/engine.js",
             "./dialects/clickhouse": "./dist/dialects/clickhouse.js",
             "./dialects/postgres/pg": "./dist/dialects/postgres/pg.js",
             "./dialects/postgres/pglite": "./dist/dialects/postgres/pglite.js",
@@ -53,6 +49,10 @@
             "./dialects/sqlite/libsql": "./dist/dialects/sqlite/libsql.js",
             "./dialects/sqlite/node": "./dist/dialects/sqlite/node.js",
             "./dialects/sqlite/wasm": "./dist/dialects/sqlite/wasm.js",
+            "./engine": "./dist/engine.js",
+            "./errors": "./dist/errors.js",
+            "./schema/column": "./dist/schema/column.js",
+            "./schema/table": "./dist/schema/table.js",
             "./package.json": "./package.json"
         },
         "access": "public"

@@ -1,14 +1,14 @@
 {
     "executors": {
         "cargo": {
-            "implementation": "./dist/executors/cargo/executor#cargo",
-            "batchImplementation": "./dist/executors/cargo/executor#cargo",
+            "implementation": "./dist/executors/cargo/executor#runCargo",
+            "batchImplementation": "./dist/executors/cargo/executor#runCargo",
             "preferBatch": true,
             "schema": "./executors/cargo/schema.json",
             "description": "Runs Cargo commands, batching tasks with matching invocations into one process and attributing compiler and nextest events per crate"
         },
         "upgrade": {
-            "implementation": "./dist/executors/upgrade/executor#upgradeRust",
+            "implementation": "./dist/executors/upgrade/executor#upgrade",
             "schema": "./executors/upgrade/schema.json",
             "description": "Upgrades Dylint libraries when present, moves unpinned Cargo requirements to their newest releases including qualifying prereleases, formats manifests with Tombi when installed, and updates Cargo.lock"
         }

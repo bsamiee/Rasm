@@ -21,8 +21,9 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./errors": "./errors.ts",
+        "./target": "./target.ts",
         "./toolkit": "./toolkit.ts",
-        "./handle/target": "./handle/target.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -30,8 +31,9 @@
             "#/*": "./dist/*.js"
         },
         "exports": {
+            "./errors": "./dist/errors.js",
+            "./target": "./dist/target.js",
             "./toolkit": "./dist/toolkit.js",
-            "./handle/target": "./dist/handle/target.js",
             "./package.json": "./package.json"
         },
         "access": "public"
@@ -39,6 +41,7 @@
     "dependencies": {
         "@rasm/darwin": "workspace:*",
         "@rasm/database": "workspace:*",
+        "@rasm/errors": "workspace:*",
         "@rasm/macos-automation": "workspace:*",
         "@rasm/mcp": "workspace:*",
         "@rasm/search": "workspace:*"

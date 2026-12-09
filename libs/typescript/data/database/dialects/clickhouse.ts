@@ -2,7 +2,7 @@ import { ClickhouseClient } from '@effect/sql-clickhouse';
 import { Array, Boolean, Context, Duration, Effect, Equal, Formatter, Function, HashSet, Match, Option, Order, Predicate, Record, Result, Schema, Struct } from 'effect';
 import { SqlClient, SqlSchema, Statement } from 'effect/sql';
 import type { Catalog } from '#/catalog';
-import { Engine } from '#/dialects/engine';
+import { Engine } from '#/engine';
 import { ReconciliationError } from '#/errors';
 import { Column } from '#/schema/column';
 import { Reconciliation } from '#/schema/reconciliation';
@@ -244,7 +244,7 @@ const ddlDialect: Omit<Engine['Service'], 'transformQueryNames' | 'execute' | 'r
     plan: Effect.fnUntraced(
         function* (sql: SqlClient.SqlClient, catalog: Catalog) {
             const compiled = yield* Reconciliation.ddl(sql, ddlDialect, catalog);
-            const observed = yield* inspectCatalog(compiled.tables.map(Struct.get('staging')));
+            const observed = yield* inspectCatalog(compiled.tables.map(Struct.get('staging'))).pipe(Effect.catchTag(['SchemaError', 'NoSuchElementError'], Effect.die));
             const resolved = compiled.diff(observed.tables.map(Struct.assign({ references: [] })));
             const [matchedParts, createdParts, populated] = yield* Effect.all([Effect.forEach(resolved.matched, compileParts, { concurrency: 'unbounded' }), Effect.forEach(resolved.created, compileParts, { concurrency: 'unbounded' }), resolved.populated], { concurrency: 'unbounded' });
             const matched = matchedParts.map((entry) => {

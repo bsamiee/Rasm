@@ -2,9 +2,9 @@ import { join, posix, resolve } from 'node:path';
 import { env } from 'node:process';
 import { detectPackageManager, escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { getLockFileName, readModulePackageJson } from '@nx/devkit/internal';
-import { Dependencies } from '@rasm/nx/dependencies';
-import { paths } from '@rasm/nx/paths';
-import { createPlugin } from '@rasm/nx/plugin';
+import { Plugin } from '@rasm/nx/plugin';
+import { Dependencies } from '@rasm/nx/workspace/dependencies';
+import { paths } from '@rasm/nx/workspace/paths';
 import { Array, Effect, Match, Option, Record, Schema, String, Struct } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -61,7 +61,7 @@ const leased = (held: string, start: string) =>
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const plugin = createPlugin({
+const plugin = Plugin({
     module: import.meta.url,
     glob: '{nx.json,**/package.json,**/Dockerfile,**/Dockerfile.*}',
     options: Schema.Struct({

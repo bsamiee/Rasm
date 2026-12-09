@@ -1,10 +1,11 @@
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Quad } from '@rasm/vector/primitives/quad';
-import { Array, DateTime, Effect, Number, Option, pipe, Predicate, Record, Schema, String, Struct } from 'effect';
+import { Array, DateTime, Effect, Function, Number, Option, pipe, Predicate, Record, Schema, String, Struct } from 'effect';
 import type { AnnotColor, ColorSpace, PDFAnnotation, PDFAnnotationBorderEffect, PDFAnnotationBorderStyle, PDFAnnotationIntent, PDFAnnotationLineEndingStyle, PDFAnnotationType, PDFDocument, PDFObject, PDFPage, Quad as Corners } from 'mupdf';
 import { Document } from '#/document';
 import { PdfError } from '#/errors';
+import { PdfObject } from '#/pdf-object';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -77,8 +78,6 @@ const SPACES = {
 
 const Unit = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 
-const Length = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
-
 const Color = Schema.Union([Schema.Tuple([Unit]), Schema.Tuple([Unit, Unit, Unit]), Schema.Tuple([Unit, Unit, Unit, Unit])]);
 
 const Ending = Schema.Literals(Struct.keys(ENDINGS));
@@ -90,7 +89,7 @@ const Content = Schema.TaggedUnion({
     Text: { text: Schema.NonEmptyString, font: Schema.NonEmptyString, size: Schema.Finite.check(Schema.isGreaterThan(0)), program: Schema.optionalKey(Schema.Uint8Array), color: Schema.optionalKey(Color) },
 });
 
-class Stamping extends Schema.Opaque<Stamping>()(Schema.Struct({ content: Content, placement: Box.check(Schema.makeFilter((placement: Box) => !placement.isEmpty)), opacity: Schema.optionalKey(Unit) })) {}
+class Stamping extends Schema.Opaque<Stamping>()(Schema.Struct({ content: Content, placement: Box.NonEmpty, opacity: Schema.optionalKey(Unit) })) {}
 
 // --- [CODECS] --------------------------------------------------------------------------
 
@@ -129,7 +128,7 @@ const FIELDS = {
     created: field(Schema.DateTimeUtc, { read: (annotation) => dated(annotation, 'CreationDate', () => annotation.getCreationDate()), write: (annotation, value) => annotation.setCreationDate(DateTime.toDateUtc(value)) }),
     flags: field(Schema.ReadonlySet(Schema.Literals(Struct.keys(FLAGS))), {
         read: (annotation, { PDFAnnotation: statics }) => Option.some(new Set(Struct.keys(FLAGS).filter((flag) => (annotation.getFlags() & FLAGS[flag](statics)) !== 0))),
-        write: (annotation, value, { PDFAnnotation: statics }) => annotation.setFlags(Number.sumAll(Array.map(Array.fromIterable(value), (flag) => FLAGS[flag](statics)))),
+        write: (annotation, value, { PDFAnnotation: statics }) => annotation.setFlags(Number.sumAll(value.values().map((flag) => FLAGS[flag](statics)))),
     }),
     color: field(Color, { read: (annotation) => color(annotation.getColor()), write: (annotation, value) => annotation.setColor([...value]) }),
     interior: field(Color, { read: (annotation) => color(annotation.getInteriorColor()), write: (annotation, value) => annotation.setInteriorColor([...value]) }),
@@ -150,7 +149,7 @@ const FIELDS = {
         write: (annotation, value) => annotation.setIntent(INTENTS[value].engine),
     }),
     endings: field(Schema.Struct({ start: Ending, end: Ending }), { read: (annotation) => Option.some(annotation.getLineEndingStyles()), write: (annotation, { start, end }) => annotation.setLineEndingStyles(start, end) }),
-    border: field(Schema.Struct({ width: Length, style: Schema.Literals(Struct.keys(BORDERS)), dashes: Schema.Array(Length) }), {
+    border: field(Schema.Struct({ width: Box.Extent, style: Schema.Literals(Struct.keys(BORDERS)), dashes: Schema.Array(Box.Extent) }), {
         read: (annotation) =>
             Option.some({
                 width: annotation.getBorderWidth(),
@@ -166,14 +165,14 @@ const FIELDS = {
             annotation.setBorderDashPattern([...dashes]);
         },
     }),
-    effect: field(Schema.Struct({ style: Schema.Literals(Struct.keys(EFFECTS)), intensity: Length }), {
+    effect: field(Schema.Struct({ style: Schema.Literals(Struct.keys(EFFECTS)), intensity: Box.Extent }), {
         read: (annotation) => Option.some({ style: annotation.getBorderEffect(), intensity: annotation.getBorderEffectIntensity() }),
         write: (annotation, { style, intensity }) => {
             annotation.setBorderEffect(style);
             annotation.setBorderEffectIntensity(intensity);
         },
     }),
-    appearance: field(Schema.Struct({ font: Schema.NonEmptyString, size: Length, color: Schema.optionalKey(Color) }), {
+    appearance: field(Schema.Struct({ font: Schema.NonEmptyString, size: Box.Extent, color: Schema.optionalKey(Color) }), {
         read: (annotation) => {
             const { font, size, color: spelled } = annotation.getDefaultAppearance();
             return Option.some({
@@ -211,7 +210,7 @@ const FIELDS = {
     }),
     caption: field(Schema.Boolean, { read: (annotation) => Option.some(annotation.getObject().get('Cap').asBoolean()), write: (annotation, value) => annotation.setLineCaption(value) }),
     captionOffset: field(Point, { read: (annotation) => Option.some(Point.fromTuple(annotation.getLineCaptionOffset())), write: (annotation, value) => annotation.setLineCaptionOffset(Point.toTuple(value)) }),
-    leader: field(Schema.Struct({ length: Schema.Finite, extension: Length, offset: Length }), {
+    leader: field(Schema.Struct({ length: Schema.Finite, extension: Box.Extent, offset: Box.Extent }), {
         read: (annotation) => Option.some({ length: annotation.getLineLeader(), extension: annotation.getLineLeaderExtension(), offset: annotation.getLineLeaderOffset() }),
         write: (annotation, { length, extension, offset }) => {
             annotation.setLineLeader(length);
@@ -275,7 +274,7 @@ const decoded = Schema.decodeUnknownEffect(Schema.toType(Annotation));
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const entries = Effect.fnUntraced(function* (page: PDFPage, index: number, engine: Mupdf) {
-    const held = yield* Effect.try({ try: () => page.getAnnotations(), catch: PdfError.of(ENGINE, `page ${index + 1} annotations`) });
+    const held = yield* Effect.try({ try: () => page.getAnnotations(), catch: PdfError.from(ENGINE, `page ${index + 1} annotations`) });
     return yield* Effect.forEach(
         held,
         Effect.fnUntraced(function* (annotation) {
@@ -289,9 +288,9 @@ const entries = Effect.fnUntraced(function* (page: PDFPage, index: number, engin
                         Record.fromIterableWith((key): readonly [string, Option.Option<unknown>] => [key, ACCESS[key].read(annotation, engine)]),
                         Record.getSomes,
                     ),
-                catch: PdfError.of(ENGINE, subject),
+                catch: PdfError.from(ENGINE, subject),
             });
-            const value = yield* decoded({ _tag: annotation.getType(), ...read }).pipe(Effect.mapError(PdfError.of({ _tag: 'Malformed' }, subject)));
+            const value = yield* decoded({ _tag: annotation.getType(), ...read }).pipe(Effect.mapError(PdfError.from({ _tag: 'Malformed' }, subject)));
             return [annotation, value] as const;
         }),
     );
@@ -312,17 +311,26 @@ const add = Effect.fn('Annotations.add')(function* (document: PDFDocument, { pag
         try: () => {
             const target = page.createAnnotation(valid._tag);
             Struct.keys(ACCESS).forEach(<K extends keyof Values>(key: K) => {
-                const value = written[key];
-                if (value !== undefined) {
-                    ACCESS[key].write(target, value, engine);
-                }
+                Option.fromUndefinedOr(written[key]).pipe(
+                    Option.match({
+                        onNone: Function.constVoid,
+                        onSome: (value) => {
+                            ACCESS[key].write(target, value, engine);
+                        },
+                    }),
+                );
             });
-            if (group !== undefined) {
-                target.getObject().put('OC', group);
-            }
+            Option.fromUndefinedOr(group).pipe(
+                Option.match({
+                    onNone: Function.constVoid,
+                    onSome: (held) => {
+                        target.getObject().put('OC', held);
+                    },
+                }),
+            );
             target.update();
         },
-        catch: PdfError.of(ENGINE, `page ${index + 1} ${valid._tag} annotation`),
+        catch: PdfError.from(ENGINE, `page ${index + 1} ${valid._tag} annotation`),
     });
 }, Effect.scoped);
 
@@ -336,7 +344,7 @@ const remove = Effect.fn('Annotations.remove')(function* (document: PDFDocument,
                 page.deleteAnnotation(target);
             });
         },
-        catch: PdfError.of(ENGINE, `page ${index + 1} annotation removal`),
+        catch: PdfError.from(ENGINE, `page ${index + 1} annotation removal`),
     });
     return doomed.length;
 }, Effect.scoped);
@@ -355,13 +363,13 @@ const redact = Effect.fn('Annotations.redact')(function* (
             target.setQuadPoints(areas.map((area) => corners(Quad.fromBox(area))));
             target.applyRedaction(blackBoxes === undefined ? undefined : Number.Number(blackBoxes), images === undefined ? undefined : IMAGES[images](engine.PDFPage), lineArt === undefined ? undefined : LINE_ART[lineArt](engine.PDFPage), glyphs === undefined ? undefined : TEXT[glyphs](engine.PDFPage));
         },
-        catch: PdfError.of(ENGINE, `page ${index + 1} redaction`),
+        catch: PdfError.from(ENGINE, `page ${index + 1} redaction`),
     });
 }, Effect.scoped);
 
 const stamp = Effect.fn('Annotations.stamp')(function* (document: PDFDocument, pages: readonly number[], { behind = false, group, ...request }: Stamping & { readonly behind?: boolean; readonly group?: PDFObject }) {
     const { content, placement, opacity = 1 } = yield* Schema.decodeEffect(Schema.toType(Stamping))(request);
-    const drawing = PdfError.of(ENGINE, 'stamp drawing');
+    const drawing = PdfError.from(ENGINE, 'stamp drawing');
     const engine = yield* Document.mupdf;
     const targets = yield* Effect.forEach(pages, (index) => Document.page(document, index));
     const buffer = yield* Document.acquire(() => new engine.Buffer(), 'stamp buffer');
@@ -409,47 +417,30 @@ const stamp = Effect.fn('Annotations.stamp')(function* (document: PDFDocument, p
                 ...(group === undefined ? {} : { OC: group }),
             });
         },
-        catch: PdfError.of(ENGINE, 'stamp form'),
+        catch: PdfError.from(ENGINE, 'stamp form'),
     });
     yield* Effect.forEach(
         targets,
         Effect.fnUntraced(function* (target) {
-            const placing = PdfError.of(ENGINE, 'stamp placement');
+            const placing = PdfError.from(ENGINE, 'stamp placement');
             const xobjects = yield* Effect.try({
                 try: () => {
-                    const owner = target.getObject();
-                    const inherited = owner.getInheritable('Resources');
-                    const resources = inherited.isNull() ? document.newDictionary() : inherited;
-                    const held = resources.get('XObject');
-                    const dictionary = held.isNull() ? document.newDictionary() : held;
-                    if (owner.get('Resources').isNull()) {
-                        owner.put('Resources', resources);
-                    }
-                    resources.put('XObject', dictionary);
-                    return dictionary;
+                    const resources = PdfObject.ensure(target.getObject(), 'Resources', () => document.newDictionary());
+                    return PdfObject.ensure(resources, 'XObject', () => document.newDictionary());
                 },
                 catch: placing,
             });
-            const taken = new Set<string>();
-            xobjects.forEach((_, key) => {
-                taken.add(`${key}`);
-            });
+            const taken = new Set(PdfObject.entries(xobjects).map(([key]) => key));
             const name = yield* Effect.fromOption(
                 Array.findFirst(
                     Array.range(0, taken.size).map((ordinal) => `Stamp${ordinal}`),
                     (candidate) => !taken.has(candidate) || xobjects.get(candidate).asIndirect() === form.asIndirect(),
                 ),
-            );
+            ).pipe(Effect.orDie);
             yield* Effect.try({
                 try: () => {
                     const owner = target.getObject();
-                    const contents = owner.get('Contents');
-                    const existing = contents.isArray()
-                        ? Array.allocate(contents.length)
-                              .keys()
-                              .map((item) => contents.get(item))
-                              .toArray()
-                        : [contents].filter((held) => !held.isNull());
+                    const existing = PdfObject.items(owner.get('Contents'));
                     const matrix = engine.Matrix.concat(engine.Matrix.concat(source.getTransform(), engine.Matrix.translate(placement.x, placement.y)), engine.Matrix.invert(target.getTransform()));
                     const drawn = document.addStream(`q ${matrix.join(' ')} cm /${name} Do Q`, {});
                     xobjects.put(name, form);
@@ -462,7 +453,7 @@ const stamp = Effect.fn('Annotations.stamp')(function* (document: PDFDocument, p
     );
 }, Effect.scoped);
 
-const flatten = (document: PDFDocument, { annotations, widgets }: { readonly annotations?: boolean; readonly widgets?: boolean } = {}): Effect.Effect<void, PdfError> => Effect.try({ try: () => document.bake(annotations, widgets), catch: PdfError.of(ENGINE, 'annotation flattening') });
+const flatten = (document: PDFDocument, { annotations, widgets }: { readonly annotations?: boolean; readonly widgets?: boolean } = {}): Effect.Effect<void, PdfError> => Effect.try({ try: () => document.bake(annotations, widgets), catch: PdfError.from(ENGINE, 'annotation flattening') });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

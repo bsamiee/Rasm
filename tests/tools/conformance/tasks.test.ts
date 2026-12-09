@@ -1,7 +1,7 @@
 import { realpathSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import type { ProjectConfiguration, TargetConfiguration } from '@nx/devkit';
-import rule from '@rasm/conformance/tasks';
+import rule from '@rasm/conformance/tasks/rule';
 import { describe, expect, it, vi } from 'vitest';
 import { reported } from '#/workspace';
 

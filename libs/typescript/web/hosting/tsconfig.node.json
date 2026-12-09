@@ -1,0 +1,36 @@
+{
+    "extends": "../../../../tsconfig.base.json",
+    "compilerOptions": {
+        "types": ["node"]
+    },
+    "include": ["server/node.ts", "**/*.node.ts"],
+    "references": [
+        {
+            "path": "./tsconfig.lib.json"
+        },
+        {
+            "path": "../../data/errors"
+        },
+        {
+            "path": "../../network/http/tsconfig.lib.json"
+        },
+        {
+            "path": "../../observability/telemetry/tsconfig.node.json"
+        },
+        {
+            "path": "../../data/object-storage/tsconfig.lib.json"
+        },
+        {
+            "path": "../../data/database"
+        },
+        {
+            "path": "../../graphics/iconography/tsconfig.lib.json"
+        },
+        {
+            "path": "../../graphics/iconography/tsconfig.node.json"
+        },
+        {
+            "path": "../../graphics/color"
+        }
+    ]
+}

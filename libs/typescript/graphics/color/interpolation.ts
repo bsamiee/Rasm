@@ -1,4 +1,4 @@
-import { type RangeOptions, spaces } from 'colorjs.io/fn';
+import { type RangeOptions, defaults, spaces } from 'colorjs.io/fn';
 import { constrain } from 'colorjs.io/src/angles.js';
 import { interpolate } from 'colorjs.io/src/util.js';
 import { fixupHueDecreasing, fixupHueIncreasing, fixupHueLonger, fixupHueShorter, interpolatorSplineBasis, interpolatorSplineBasisClosed, interpolatorSplineMonotone, interpolatorSplineMonotone2, interpolatorSplineMonotoneClosed, interpolatorSplineNatural, interpolatorSplineNaturalClosed } from 'culori/fn';
@@ -39,7 +39,13 @@ const Method = Schema.TaggedUnion({
     Pigment: { illuminant: Schema.optionalKey(Spectrum.Illuminant), observer: Schema.optionalKey(Spectrum.Observer), adaptation: Schema.optionalKey(Color.Adaptation) },
 });
 
+const Sampling = Schema.TaggedUnion({
+    Count: { count: Schema.Int.check(Schema.isGreaterThan(0)), method: Schema.optionalKey(Color.Difference) },
+    Step: { distance: Schema.Finite.check(Schema.isGreaterThan(0)), method: Schema.optionalKey(Color.Difference) },
+});
+
 const Interpolation = Object.assign(Method, {
+    Sampling,
     curve: (stops: Array.NonEmptyReadonlyArray<Color>, interpolation: Interpolation = Method.cases.Linear.make({}), progression: (t: number) => number = Function.identity): ((t: number) => Color) => {
         const at = Method.match(interpolation, {
             Linear: (linear) => piecewise(ranges(stops, linear).parts),
@@ -81,6 +87,49 @@ const Interpolation = Object.assign(Method, {
             },
         });
         return (t: number) => at(Color.clampUnit(progression(Color.clampUnit(t))));
+    },
+    sample: (stops: Array.NonEmptyReadonlyArray<Color>, sampling: typeof Sampling.Type, { interpolation, gamut = Color.gamuts.sRGB }: { readonly interpolation?: Interpolation; readonly gamut?: (typeof Color.gamuts)[keyof typeof Color.gamuts] } = {}): Array.NonEmptyReadonlyArray<Color> => {
+        const at = Interpolation.curve(stops, interpolation);
+        const { method = 'OK' } = sampling;
+        const backdrops = [Color.of(gamut.space, [0, 0, 0]), Color.of(gamut.space, [1, 1, 1])] as const;
+        const measure = (points: Array.NonEmptyReadonlyArray<{ readonly t: number; readonly color: Color }>) =>
+            Array.zipWith(
+                points,
+                Array.scan(
+                    Array.window(points, 2),
+                    0,
+                    (sum, [from, into]) =>
+                        sum +
+                        Array.max(
+                            Array.map(backdrops, (backdrop) => from.color.compositeOver(backdrop).deltaE(into.color.compositeOver(backdrop), method)),
+                            Number.Order,
+                        ),
+                ),
+                (point, sum) => ({ ...point, sum }),
+            );
+        const refine = (knots: ReturnType<typeof measure>): ReturnType<typeof measure> => {
+            const finer = measure(
+                Array.prepend(
+                    Array.window(knots, 2).flatMap(([from, into]) => {
+                        const t = (from.t + into.t) / 2;
+                        return [{ t, color: at(t) }, into];
+                    }),
+                    Array.headNonEmpty(knots),
+                ),
+            );
+            return Math.abs(Array.lastNonEmpty(finer).sum - Array.lastNonEmpty(knots).sum) < 10 ** -defaults.precision ? finer : refine(finer);
+        };
+        const pieces = Math.max(stops.length - 1, 1);
+        const knots = refine(measure(Array.makeBy(pieces + 1, (index) => ({ t: index / pieces, color: at(index / pieces) }))));
+        const length = Array.lastNonEmpty(knots).sum;
+        const samples = Sampling.match(sampling, { Count: ({ count }) => count, Step: ({ distance }) => Math.ceil(length / distance) + 1 });
+        return Array.makeBy(samples, (index) => {
+            const target = length * Option.getOrElse(Number.divide(index, samples - 1), () => 0.5);
+            const above = Number.clamp(Array.takeWhile(knots, ({ sum }) => sum < target).length, { minimum: 1, maximum: knots.length - 1 });
+            const from = Array.getUnsafe(knots, above - 1);
+            const into = Array.getUnsafe(knots, above);
+            return at(from.t + (into.t - from.t) * Option.getOrElse(Number.divide(target - from.sum, into.sum - from.sum), () => 0)).toGamut({ space: gamut.space });
+        });
     },
 });
 

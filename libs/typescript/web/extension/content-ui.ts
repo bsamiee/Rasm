@@ -1,5 +1,5 @@
 import { Effect, Match, MutableRef, Option, type Scope } from 'effect';
-import { localize } from '#/localization';
+import { localize } from '#/localize';
 import { Zoom } from '#/zoom';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -11,6 +11,10 @@ interface Options<K extends keyof HTMLElementTagNameMap> {
     readonly css: string;
     readonly zoom: number;
 }
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+const signals = new WeakMap<HTMLElement, AbortSignal>();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -30,15 +34,28 @@ const open = <K extends keyof HTMLElementTagNameMap>({ tag, surface, mode, css, 
     const host = document.querySelector<HTMLElement>(tag) ?? document.createElement(tag);
     const root = browser.dom.openOrClosedShadowRoot(host) ?? host.attachShadow({ mode });
     const element = root.querySelector(surface) ?? document.createElement(surface);
-    const controller = new AbortController();
-    const { signal } = controller;
-    const observer = new MutationObserver(() => {
-        if (!host.isConnected) {
-            controller.abort();
-        }
-    });
-    signal.addEventListener('abort', () => observer.disconnect());
-    [document, document.documentElement].forEach((parent) => observer.observe(parent, { childList: true }));
+    const signal = Option.fromUndefinedOr(signals.get(host)).pipe(
+        Option.filter(({ aborted }) => !aborted),
+        Option.getOrElse(() => {
+            const controller = new AbortController();
+            const observer = new MutationObserver(() => {
+                if (!host.isConnected) {
+                    controller.abort();
+                }
+            });
+            controller.signal.addEventListener(
+                'abort',
+                () => {
+                    observer.disconnect();
+                    signals.delete(host);
+                },
+                { once: true },
+            );
+            [document, document.documentElement].forEach((parent) => observer.observe(parent, { childList: true }));
+            signals.set(host, controller.signal);
+            return controller.signal;
+        }),
+    );
     if (!element.isConnected) {
         const restore = MutableRef.make(focused());
         const refresh = (): void => {

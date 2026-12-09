@@ -1,28 +1,28 @@
 import { ATTR_ERROR_TYPE, ATTR_GEN_AI_OPERATION_NAME, ATTR_GEN_AI_PROMPT_NAME, ATTR_GEN_AI_TOOL_NAME, ATTR_MCP_METHOD_NAME, ATTR_MCP_RESOURCE_URI, ERROR_TYPE_VALUE_OTHER, GEN_AI_OPERATION_NAME_VALUE_EXECUTE_TOOL, METRIC_MCP_SERVER_OPERATION_DURATION } from '@opentelemetry/semantic-conventions/incubating';
 import { Column } from '@rasm/database/schema/column';
+import { Problem } from '@rasm/http/message/problem';
 import { OriginPolicy } from '@rasm/http/policy/origin';
 import { Query } from '@rasm/search/query';
 import { OperationMetrics } from '@rasm/telemetry/metrics/operation';
 import { Array, Boolean, Cause, Context, Data, Deferred, Duration, Effect, Exit, Fiber, FiberSet, Formatter, Function, Layer, Number, Option, Order, RcMap, Record, Redacted, Ref, Result, Schema, type Scope, Stream, Struct, SubscriptionRef, Tuple, TxRef, TxSubscriptionRef, UndefinedOr } from 'effect';
 import { McpProtocol, McpSchema, McpServer, type Tool, type Toolkit } from 'effect/ai';
 import { type Aead, SecureRandom } from 'effect/crypto';
-import { HttpRouter, HttpServerRespondable } from 'effect/http';
+import { HttpRouter } from 'effect/http';
 import { HttpApiBuilder, type HttpApiEndpoint, HttpApiError } from 'effect/http-api';
 import { Jwk, Jwt } from 'effect/jose';
 import { Host, NetAddress } from 'effect/net';
-import { HandlesApi } from '#/server/handles';
-import { HandleStore } from '#/server/store';
-import { ToolCall } from '#/server/tool-call';
+import { HandlesApi } from '#/protocol/handles-api';
+import { ToolCall } from '#/protocol/tool-call';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type CallOutcome = McpSchema.CallToolResult | McpSchema.InputRequired;
 type CallExit = Exit.Exit<CallOutcome, McpSchema.InternalError | Cause.NoSuchElementError>;
-type RunningCall = (typeof HandleStore.Record.Type)['running'][number] & {
+type RunningCall = HandleRecord['running'][number] & {
     readonly fiber: Fiber.Fiber<CallOutcome, McpSchema.InternalError | Cause.NoSuchElementError>;
     readonly ends: Stream.Stream<Schema.Json>;
 };
-type HandleState = Pick<typeof HandleStore.Record.Type, (typeof COPIED_FIELDS)[number]> & {
+type HandleState = Pick<HandleRecord, (typeof COPIED_FIELDS)[number]> & {
     readonly state: Context.Context<never>;
     readonly pending: Record.ReadonlyRecord<string, Schema.Json>;
     readonly held: readonly ((slot: HandleState) => HandleState)[];
@@ -41,9 +41,20 @@ type ServerState = Effect.Success<ReturnType<typeof openServerState>>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+class HandleRecord extends Schema.Opaque<HandleRecord>()(
+    Schema.Struct({
+        state: Schema.Record(Schema.String, Schema.Json),
+        dropped: Schema.Natural,
+        notices: Schema.Array(HandlesApi.Notice),
+        handed: Schema.Array(HandlesApi.Notice),
+        rows: HandlesApi.Rows,
+        calls: Schema.Natural,
+        running: Schema.Array(Schema.Struct({ call: Schema.Natural, tool: Schema.String })),
+    }),
+) {}
 const EMPTY_HANDLE: HandleState = { state: Context.empty(), pending: {}, dropped: 0, held: [], notices: [], handed: [], rows: { revision: 0, items: [] }, blocks: [], calls: 0, polls: 0, inProgress: 0, running: [] };
-const STORED_FIELDS = [...Struct.keys(HandleStore.Record.fields), 'pending'] as const;
-const COPIED_FIELDS = Struct.keys(Struct.omit(HandleStore.Record.fields, ['state', 'running']));
+const STORED_FIELDS = [...Struct.keys(HandleRecord.fields), 'pending'] as const;
+const COPIED_FIELDS = Struct.keys(Struct.omit(HandleRecord.fields, ['state', 'running']));
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -52,8 +63,8 @@ const Leading = Schema.Struct({
     handle: Schema.optionalKey(Schema.String),
     dropped: Schema.optionalKey(Schema.Natural),
     notices: Schema.optionalKey(HandlesApi.Notice.fields.event.pipe(Schema.Array)),
-    early: Schema.optionalKey(Schema.Struct({ ...HandleStore.Record.fields.running.value.fields, ended: Schema.optionalKey(Schema.Json) })),
-    pending: Schema.optionalKey(HandleStore.Record.fields.running),
+    early: Schema.optionalKey(Schema.Struct({ ...HandleRecord.fields.running.value.fields, ended: Schema.optionalKey(Schema.Json) })),
+    pending: Schema.optionalKey(HandleRecord.fields.running),
 });
 const LEADING_PROPERTIES = Record.map(Leading.fields, (field) => Schema.toJsonSchemaDocument(field, { onExcessProperty: 'error' }).schema);
 const RowChange = Data.taggedEnum<RowChange>();
@@ -90,6 +101,29 @@ class Handle extends Context.Service<Handle, typeof handleState>()('@rasm/mcp/se
     );
 }
 
+class HandleStore extends Context.Service<
+    HandleStore,
+    {
+        readonly open: (options: { readonly scheme: string; readonly folder: string | undefined }) => Effect.Effect<
+            {
+                readonly secret: Redacted.Redacted<Jwk.SecretJwk>;
+                readonly sequence: number;
+                readonly entries: readonly { readonly handle: string; readonly body: HandleRecord }[];
+                readonly sync: <Slot>(options: {
+                    readonly live: TxSubscriptionRef.TxSubscriptionRef<Record.ReadonlyRecord<string, TxSubscriptionRef.TxSubscriptionRef<Slot>>>;
+                    readonly sequence: TxRef.TxRef<number>;
+                    readonly unchanged: (before: Slot | undefined, next: Slot) => boolean;
+                    readonly encode: (slot: Slot) => Effect.Effect<HandleRecord>;
+                }) => Effect.Effect<void, never, Scope.Scope>;
+            },
+            Error,
+            Scope.Scope
+        >;
+    }
+>()('@rasm/mcp/server/HandleStore') {
+    static readonly Record = HandleRecord;
+}
+
 class Server extends Context.Service<
     Server,
     {
@@ -101,11 +135,12 @@ class Server extends Context.Service<
         readonly notifyListChanged: Effect.Effect<void, Error>;
         readonly bind: Effect.Effect<typeof HandlesApi.Binding.Type>;
         readonly poll: (handle: string, query: HttpApiEndpoint.Query<typeof HandlesApi.groups.handles.endpoints.poll>['Type']) => Effect.Effect<typeof HandlesApi.PollResult.Type, Cause.NoSuchElementError>;
-        readonly press: (handle: string, key: string) => Effect.Effect<void, Cause.NoSuchElementError | Cause.UnknownError>;
+        readonly press: (handle: string, key: string) => Effect.Effect<void, Cause.NoSuchElementError | McpSchema.InternalError>;
         readonly release: (handle: string) => Effect.Effect<void, Cause.NoSuchElementError>;
     }
 >()('@rasm/mcp/server') {
     static readonly Handle = Handle;
+    static readonly HandleStore = HandleStore;
     static readonly protocols = Option.getOrThrow(
         Option.liftPredicate(
             Array.sortWith(Record.values(McpProtocol), (adapter: McpProtocol.ProtocolAdapter) => adapter.protocolVersion, Order.flip(Order.String)),
@@ -243,7 +278,7 @@ class Server extends Context.Service<
                 }
                 return yield* Effect.forEach(sources, (run) => Effect.flip(run(pressed))).pipe(
                     Effect.flip,
-                    Effect.mapError((misses) => new Cause.UnknownError(misses, `row ${pressed}: press unanswered`)),
+                    Effect.mapError((misses) => McpSchema.InternalError.make({ message: `row ${pressed}: press unanswered`, data: misses })),
                 );
             }, Effect.scoped),
             release: (handle) => releaseHandle(state, handle),
@@ -292,8 +327,8 @@ class Server extends Context.Service<
                                     poll: ({ params, query }) => Effect.mapError(served.poll(params.handle, query), notFoundError),
                                     press: ({ params }) =>
                                         served.press(params.handle, params.key).pipe(
-                                            Effect.tapErrorTag('UnknownError', Effect.logWarning),
-                                            Effect.mapError((error) => (Cause.isUnknownError(error) ? HttpApiError.ServiceUnavailable.make() : HttpApiError.NotFound.make())),
+                                            Effect.tapErrorTag('InternalError', Effect.logWarning),
+                                            Effect.mapError((error) => (Schema.is(McpSchema.InternalError)(error) ? HttpApiError.ServiceUnavailable.make() : HttpApiError.NotFound.make())),
                                         ),
                                     release: ({ params }) => Effect.mapError(served.release(params.handle), notFoundError),
                                 }),
@@ -309,8 +344,11 @@ class Server extends Context.Service<
             HttpRouter.middleware(
                 (next) =>
                     OriginPolicy.make({ hosts: [...hosts, ...names, bound] })
-                        .authority()
-                        .pipe(Effect.andThen(next), Effect.catchTag('HttpSecurityError', HttpServerRespondable.toResponse)),
+                        .checkAuthority()
+                        .pipe(
+                            Effect.andThen(next),
+                            Effect.catchTag('HttpSecurityError', (error) => Effect.succeed(Problem.fromHttpSecurityError(error))),
+                        ),
                 { global: true },
             ),
         );
@@ -417,7 +455,7 @@ const recordCompletion =
                 const [text, rest] = Array.partition(result.content, (block) => (block.type === 'text' ? Result.succeed(block.text) : Result.fail(block)));
                 return { fields: { isError: result.isError === true, ...(isJsonObject(result.structuredContent) ? { result: result.structuredContent } : { text }) }, blocks: rest };
             },
-            onFailure: (cause) => ({ fields: Cause.hasInterruptsOnly(cause) ? { interrupted: true } : { isError: true, text: Cause.prettyErrors(cause).map(Struct.get('message')) }, blocks: [] }),
+            onFailure: (cause) => ({ fields: Cause.hasInterruptsOnly(cause) ? { interrupted: true } : { isError: true, text: Cause.prettyErrors(cause).map((error) => Formatter.format(error)) }, blocks: [] }),
         });
         return applyRoute({ limit, sequence, routed: Option.some({ notice: { event: { finished: { call, tool, ...fields } }, push: true } }), woken: true })({ ...removeRunning(call)(slot), blocks: [...slot.blocks, ...blocks] });
     };
@@ -481,7 +519,14 @@ const openServerState = Effect.fnUntraced(function* ({
         }),
         idleTimeToLive: retention,
     });
-    const store = yield* HandleStore.open({ scheme: implementation.name, folder: state });
+    const store = yield* Option.match(yield* Effect.serviceOption(HandleStore), {
+        onSome: (provider) => provider.open({ scheme: implementation.name, folder: state }),
+        onNone: () =>
+            Jwk.generateSecret('dir').pipe(
+                Effect.orDie,
+                Effect.map((secret) => ({ secret, sequence: 0, entries: Array.empty<{ readonly handle: string; readonly body: HandleRecord }>(), sync: () => Effect.void })),
+            ),
+    });
     const sequence = yield* TxRef.make(store.sequence);
     const interrupted = yield* Effect.forEach(store.entries, ({ handle, body }) =>
         RcMap.get(handles, handle).pipe(
@@ -518,7 +563,11 @@ const openServerState = Effect.fnUntraced(function* ({
 });
 const findHandle = (state: ServerState, known: string) => state.handles.pipe(RcMap.getOption(known), Effect.flatMap(Effect.fromOption));
 const issueHandle = (state: ServerState) => Effect.flatMap(state.random.uuidV7(), (id) => RcMap.get(state.handles, id));
-const releaseHandle = (state: ServerState, handle: string) => Effect.scoped(findHandle(state, handle)).pipe(Effect.andThen(TxSubscriptionRef.update(state.live, Record.remove(handle))), Effect.andThen(RcMap.invalidate(state.handles, handle)));
+const releaseHandle = (state: ServerState, handle: string) =>
+    TxSubscriptionRef.modify(state.live, (rows) => (Record.has(rows, handle) ? [true, Record.remove(rows, handle)] : [false, rows])).pipe(
+        Effect.filterOrFail(Function.identity, () => new Cause.NoSuchElementError()),
+        Effect.andThen(RcMap.invalidate(state.handles, handle)),
+    );
 const visibilityServices = Effect.fnUntraced(function* (state: ServerState, subject: Readonly<Record<string, string>>, { annotations, services = Context.empty() }: Pick<Parameters<McpServer.McpServer['Service']['addResource']>[0], 'annotations' | 'services'>) {
     const check = annotations.pipe(
         Context.get(Server.Visibility),
@@ -636,12 +685,6 @@ const runToolCall = <E extends McpSchema.InternalError | Cause.NoSuchElementErro
             const slot = flushHeld(held);
             return Tuple.make(Struct.pick(slot, ['dropped', 'notices', 'blocks', 'running']), { ...slot, dropped: 0, notices: [], blocks: [] });
         });
-        yield* Effect.addFinalizer((exit) =>
-            TxSubscriptionRef.update(row, (slot) => ({ ...slot, dropped: slot.dropped + taken.dropped, notices: Array.sortWith([...taken.notices, ...slot.notices], Struct.get('sequence'), Number.Order), blocks: [...taken.blocks, ...slot.blocks] })).pipe(
-                Effect.when(exit.pipe(Exit.hasInterrupts, Effect.succeed)),
-                Effect.asVoid,
-            ),
-        );
         const leading = Record.getSomes<string, Schema.Json>({
             handle: issued,
             dropped: Option.liftPredicate(taken.dropped, Number.isGreaterThan(0)),

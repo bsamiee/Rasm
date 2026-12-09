@@ -131,6 +131,7 @@ class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/fra
             );
         return {
             adopt,
+            adoptOrFail: (stack: DisposableStack, ref: bigint, call: Parameters<Ffi['Service']['failPosix']>[0]) => Effect.fromOption(adopt(stack, ref), (): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'Unknown', ...call, description: 'CoreFoundation returned a null reference' })),
             readValue,
             createValue,
             readDictionary: (ref: bigint, keys: Record.ReadonlyRecord<string, string>, call: Parameters<Ffi['Service']['failPosix']>[0]) =>

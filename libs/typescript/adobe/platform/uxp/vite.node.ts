@@ -3,13 +3,14 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { TextDecoder, TextDecoderStream, TextEncoder, TextEncoderStream } from '@exodus/bytes/encoding-lite.js';
 import { checks } from '@rasm/vite/checks';
+import { macros } from '@rasm/vite/macros';
 import { Array, Cause, Effect, FileSystem, Formatter, Layer, Path, Record, Result, Schema, String, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
 import { Url } from 'effect/http';
 import type { JSONPath } from 'jsonc-parser';
-import Macros from 'unplugin-macros/vite';
-import { defaultClientConditions, defaultServerConditions, type Plugin, type UserConfig, withFilter } from 'vite';
-import { UxpManifest } from '#/manifest.shared';
+import { defaultClientConditions, defaultServerConditions, type Plugin, type UserConfig } from 'vite';
+import { UxpManifest } from '#/manifest';
+import { fill } from '#/manifest-theme';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -21,7 +22,6 @@ const NODE_BUILTIN = new RegExp(
         .join('|')})(?:/|$))`,
     'u',
 );
-const MACRO_IMPORT = /(?:^|[^\w$])['"]?type['"]?\s*:\s*['"]macro['"]/u;
 const SCALES = [1, 2];
 const ENCODING_EXPORTS = ['TextDecoder', 'TextDecoderStream', 'TextEncoder', 'TextEncoderStream'] as const satisfies readonly (keyof {
     readonly TextDecoder: typeof TextDecoder;
@@ -34,7 +34,7 @@ const TONES = Array.groupBy(Struct.keys(UxpManifest.themes), (theme): string => 
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const uxpConfig = ({ link, mark = fileURLToPath(import.meta.resolve('#/icons/mark.svg')) }: { readonly link?: URL | undefined; readonly mark?: string | undefined } = {}): UserConfig => {
+const uxpConfig = ({ link, mark = fileURLToPath(import.meta.resolve('#/mark.svg')) }: { readonly link?: URL | undefined; readonly mark?: string | undefined } = {}): UserConfig => {
     const linkEdits: readonly (readonly [JSONPath, unknown])[] =
         link === undefined
             ? []
@@ -56,12 +56,7 @@ const uxpConfig = ({ link, mark = fileURLToPath(import.meta.resolve('#/icons/mar
         environments: { ssr: { resolve: { noExternal: true, builtins: [HOST_MODULE], conditions: Array.intersection(defaultServerConditions, defaultClientConditions) } } },
         plugins: [
             checks(),
-            withFilter(Macros(), {
-                transform: {
-                    id: { include: [/\.[cm]?[jt]sx?$/u], exclude: [/node_modules/u, /\.d\.[cm]?ts$/u] },
-                    code: MACRO_IMPORT,
-                },
-            }),
+            macros(),
             {
                 name: 'uxp',
                 sharedDuringBuild: true,
@@ -80,16 +75,17 @@ const uxpConfig = ({ link, mark = fileURLToPath(import.meta.resolve('#/icons/mar
                         const tools = yield* Effect.all(
                             {
                                 frame: Effect.tryPromise({ try: () => import('@rasm/iconography/rendition/frame'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @rasm/iconography/rendition/frame') }),
-                                grid: Effect.tryPromise({ try: () => import('@rasm/iconography/source/grid'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @rasm/iconography/source/grid') }),
+                                grid: Effect.tryPromise({ try: () => import('@rasm/iconography/rendition/grid'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @rasm/iconography/rendition/grid') }),
                                 icon: Effect.tryPromise({ try: () => import('@rasm/iconography/icon'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @rasm/iconography/icon') }),
-                                renderer: Effect.tryPromise({ try: () => import('@rasm/iconography/rendition/renderer.node'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @rasm/iconography/rendition/renderer.node') }),
+                                renderer: Effect.tryPromise({ try: () => import('@rasm/iconography/rendition/renderer'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @rasm/iconography/rendition/renderer') }),
+                                resvg: Effect.tryPromise({ try: () => import('@rasm/iconography/rendition/renderer.node'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @rasm/iconography/rendition/renderer.node') }),
                                 theme: Effect.tryPromise({ try: () => import('@rasm/iconography/rendition/theme'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @rasm/iconography/rendition/theme') }),
                                 jsonc: Effect.tryPromise({ try: () => import('jsonc-parser'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load jsonc-parser') }),
                                 node: Effect.tryPromise({ try: () => import('@effect/platform-node/NodeServices'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @effect/platform-node/NodeServices') }),
                             },
                             { concurrency: 'unbounded' },
                         );
-                        const services = Layer.provideMerge(tools.renderer.Renderer.layer, Layer.merge(tools.node.layer, Digest.layerWebCrypto));
+                        const services = Layer.provideMerge(tools.resvg.ResvgRenderer.layer, Layer.merge(tools.node.layer, Digest.layerWebCrypto));
                         yield* Effect.gen({ self: this }, function* () {
                             const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
                             const { root } = this.environment.config;
@@ -113,7 +109,7 @@ const uxpConfig = ({ link, mark = fileURLToPath(import.meta.resolve('#/icons/mar
                             });
                             const [renderer, themes, grids, drawn] = yield* Effect.all([
                                 tools.renderer.Renderer,
-                                Effect.forEach(Record.toEntries(TONES), ([tone, theme]) => Effect.map(Schema.decodeEffect(tools.theme.Theme)({ color: UxpManifest.fill(host.app, Array.headNonEmpty(theme)) }), (resolved) => ({ tone, theme: resolved }))),
+                                Effect.forEach(Record.toEntries(TONES), ([tone, theme]) => Effect.map(Schema.decodeEffect(tools.theme.Theme)({ color: fill(host.app, Array.headNonEmpty(theme)) }), (resolved) => ({ tone, theme: resolved }))),
                                 Effect.orDie(Effect.all(Record.map(UxpManifest.grid, (stated) => Schema.decodeEffect(tools.grid.Grid)(stated)))),
                                 Effect.forEach(icons, (stated) => Effect.map(tools.icon.Icon.fromFiles(stated.drawing), (icon) => ({ ...stated, icon })), { concurrency: 'unbounded' }),
                             ]);

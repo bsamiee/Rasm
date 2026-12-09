@@ -1,5 +1,4 @@
 import { Array, Context, DateTime, Duration, Effect, Exit, Layer, Match, Option, Predicate, Record, Schema, type Scope } from 'effect';
-import type { KuraOptions as NativeOptions } from 'kura-pdf';
 import type { KuraOptions } from 'kura-pdf-wasm';
 import { Finding } from '#/conformance/finding';
 import { Standard } from '#/conformance/standard';
@@ -7,13 +6,13 @@ import { PdfError } from '#/errors';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Declared = Omit<Pick<KuraOptions, Extract<keyof KuraOptions, keyof NativeOptions> | 'vars'>, 'embedSource'> & Pick<NativeOptions, 'embedSource'>;
+type Declared = Omit<KuraOptions, 'embedSource' | 'embedSourceMime' | 'now'> & { readonly embedSource?: boolean };
 
 type Options = { readonly [K in keyof Declared]: Exclude<Declared[K], ArrayBuffer> };
 
 type Engine<O extends Options> = {
-    readonly convert: (bytes: Uint8Array, target: Option.Option<typeof Standard.Type>, options?: O) => Effect.Effect<{ readonly pdf: Uint8Array; readonly findings: readonly Finding[] }, PdfError>;
-    readonly check: (bytes: Uint8Array, target: Option.Option<typeof Standard.Type>, options?: O) => Effect.Effect<{ readonly compliant: boolean; readonly findings: readonly Finding[] }, PdfError>;
+    readonly convert: (bytes: Uint8Array, target: Option.Option<Standard>, options?: O) => Effect.Effect<{ readonly pdf: Uint8Array; readonly findings: readonly Finding[] }, PdfError>;
+    readonly check: (bytes: Uint8Array, target: Option.Option<Standard>, options?: O) => Effect.Effect<{ readonly compliant: boolean; readonly findings: readonly Finding[] }, PdfError>;
 };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -55,9 +54,9 @@ class Rejected extends Schema.Opaque<Rejected>()(Schema.Struct({ ok: Schema.Lite
 class Kura extends Context.Service<Kura, Engine<Options>>()('@rasm/pdf/conformance/kura') {
     // --- [CONSTRUCTORS]
 
-    static readonly make = <O extends Options>(run: (input: Uint8Array, level: Option.Option<typeof Standard.Type | 'none'>, options: Partial<O> & { readonly check?: true }) => Effect.Effect<unknown, PdfError, Scope.Scope>): Engine<O> => {
+    static readonly make = <O extends Options>(run: (input: Uint8Array, level: Option.Option<Standard | 'none'>, options: Partial<O> & { readonly check?: true }) => Effect.Effect<unknown, PdfError, Scope.Scope>): Engine<O> => {
         const settle = <S extends typeof Checked | typeof Converted>(accepted: S) =>
-            Effect.fnUntraced(function* (bytes: Uint8Array, target: Option.Option<typeof Standard.Type>, options: Partial<O> & { readonly check?: true }) {
+            Effect.fnUntraced(function* (bytes: Uint8Array, target: Option.Option<Standard>, options: Partial<O> & { readonly check?: true }) {
                 const subject = Option.match(target, { onNone: () => 'document', onSome: Standard.designation });
                 const raw = yield* run(
                     bytes,
@@ -65,17 +64,17 @@ class Kura extends Context.Service<Kura, Engine<Options>>()('@rasm/pdf/conforman
                     options,
                 );
                 yield* Schema.decodeUnknownOption(Rejected)(raw).pipe(
-                    Option.map((rejected) => PdfError.of(Kura.#reason(rejected, options.password), subject)(rejected)),
+                    Option.map((rejected) => Effect.fail(PdfError.of(Kura.#reason(rejected, options.password), subject, rejected))),
                     Effect.transposeOption,
                 );
-                return yield* Schema.decodeUnknownEffect(accepted)(raw).pipe(Effect.mapError(PdfError.of({ _tag: 'Engine', engine: 'kura' }, subject)));
+                return yield* Schema.decodeUnknownEffect(accepted)(raw).pipe(Effect.mapError(PdfError.from({ _tag: 'Engine', engine: 'kura' }, subject)));
             }, Effect.scoped);
         return {
-            convert: Effect.fn('Kura.convert')(function* (bytes: Uint8Array, target: Option.Option<typeof Standard.Type>, options: Partial<O> = {}) {
+            convert: Effect.fn('Kura.convert')(function* (bytes: Uint8Array, target: Option.Option<Standard>, options: Partial<O> = {}) {
                 const { pdf, issues, analysis } = yield* settle(Converted)(bytes, target, options);
                 return { pdf, findings: [...issues, ...analysis] };
             }),
-            check: Effect.fn('Kura.check')(function* (bytes: Uint8Array, target: Option.Option<typeof Standard.Type>, options: Partial<O> = {}) {
+            check: Effect.fn('Kura.check')(function* (bytes: Uint8Array, target: Option.Option<Standard>, options: Partial<O> = {}) {
                 const { compliant, issues, analysis } = yield* settle(Checked)(bytes, target, { ...options, check: true });
                 return { compliant, findings: [...issues, ...analysis] };
             }),
@@ -84,8 +83,8 @@ class Kura extends Context.Service<Kura, Engine<Options>>()('@rasm/pdf/conforman
 
     static readonly layerWasm = Layer.effect(
         Kura,
-        Effect.tryPromise({ try: () => import('kura-pdf-wasm/engine/kura.js'), catch: PdfError.of({ _tag: 'Unavailable' }, 'kura-pdf-wasm') }).pipe(
-            Effect.flatMap((engine) => Effect.tryPromise({ try: () => engine.default(), catch: PdfError.of({ _tag: 'Unavailable' }, 'kura-pdf-wasm') })),
+        Effect.tryPromise({ try: () => import('kura-pdf-wasm/engine/kura.js'), catch: PdfError.from({ _tag: 'Unavailable' }, 'kura-pdf-wasm') }).pipe(
+            Effect.flatMap((engine) => Effect.tryPromise({ try: () => engine.default(), catch: PdfError.from({ _tag: 'Unavailable' }, 'kura-pdf-wasm') })),
             Effect.cachedWithTTL((exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero)),
             Effect.map((module) =>
                 Kura.make<Options>(
@@ -104,7 +103,7 @@ class Kura extends Context.Service<Kura, Engine<Options>>()('@rasm/pdf/conforman
                                         ...(embedSource === true ? { embedSource: input } : {}),
                                     },
                                 ),
-                            catch: PdfError.of({ _tag: 'Engine', engine: 'kura' }, 'kura-pdf-wasm'),
+                            catch: PdfError.from({ _tag: 'Engine', engine: 'kura' }, 'document'),
                         });
                     }),
                 ),

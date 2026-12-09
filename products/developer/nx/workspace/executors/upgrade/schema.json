@@ -19,7 +19,7 @@
         },
         "dryRun": {
             "type": "boolean",
-            "description": "Previews upgrades, lockfile bumps, and hk.pkl import moves without writing files, default from NX_DRY_RUN"
+            "description": "Default from NX_DRY_RUN"
         },
         "__unparsed__": {
             "type": "array",

@@ -1,5 +1,6 @@
 import AsyncAlgorithms
 import CasePathsCore
+import Encoding
 package import Files
 package import Foundation
 import System
@@ -30,7 +31,7 @@ package struct LogLine: Encodable, Sendable {
 
     private static let decoder: JSONDecoder = {
         let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
+        decoder.dateDecodingStrategy = .custom { decoder in try Date(iso8601: decoder.singleValueContainer().decode(String.self)) }
         return decoder
     }()
 

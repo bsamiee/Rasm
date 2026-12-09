@@ -1,26 +1,27 @@
-import type { Engine } from '@rasm/database/dialects/engine';
+import type { Engine } from '@rasm/database/engine';
 import { CacheControl } from '@rasm/http/message/cache-control';
-import { Problem } from '@rasm/http/problem';
+import { Problem } from '@rasm/http/message/problem';
 import type { ObjectStorage } from '@rasm/object-storage/storage';
-import { type Array, Cause, Config, Context, type Duration, Effect, ErrorReporter, Filter, Layer, Match, Option, Predicate, Record, Ref, Schema, type Scope, Struct } from 'effect';
+import { type Array, Config, Context, type Duration, Effect, Filter, Layer, Option, Predicate, Record, Ref, Result, Schema, type Scope, Struct } from 'effect';
 import type { Sharding } from 'effect/cluster';
 import { Aead, Cipher, Digest, Kdf, KeyAgreement, KeyWrap, Mac, SecureRandom, Signature } from 'effect/crypto';
 import { FindMyWay, Headers, type HttpClient, HttpEffect, HttpMiddleware, HttpRouter, type HttpServer, HttpServerResponse, HttpStatus } from 'effect/http';
 import type { KeyValueStore, PersistedQueue } from 'effect/persistence';
 import type { SqlClient, SqlError } from 'effect/sql';
 import type { WorkflowEngine } from 'effect/workflow';
-import { WebApp } from '#/app';
+import { App } from '#/app';
 import { HostingError } from '#/errors';
 import type { Renderer } from '#/html/renderer';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Binding = WebApp['env'][string];
-type Clustered = Predicate.Refinement.Out<typeof WebApp.clustered>;
-interface Typed extends Struct.Lambda {
-    (binding: Binding): (typeof Bound)[Binding['_tag']];
+type Binding = App['env'][string];
+type Clustered = Predicate.Refinement.Out<typeof App.clustered>;
+type BoundSchemas<TImages extends { readonly input: (...args: never[]) => unknown }> = ReturnType<typeof boundSchemas<TImages>>;
+interface Typed<TImages extends { readonly input: (...args: never[]) => unknown }> extends Struct.Lambda {
+    (binding: Binding): BoundSchemas<TImages>[Binding['_tag']];
     readonly '~lambda.in': Binding;
-    readonly '~lambda.out': (typeof Bound)[this['~lambda.in']['_tag']];
+    readonly '~lambda.out': BoundSchemas<TImages>[this['~lambda.in']['_tag']];
 }
 type Shared = Renderer | HttpClient.HttpClient | Layer.Success<typeof webCrypto>;
 type Options<ReadinessErr = never> = {
@@ -34,20 +35,21 @@ type Options<ReadinessErr = never> = {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Bound = {
-    Sqlite: Schema.declare((value): value is Layer.Layer<Engine | SqlClient.SqlClient | typeof Engine.Writes.Identifier | typeof Engine.Search.Identifier, SqlError.SqlError | Config.ConfigError | Schema.SchemaError> => Layer.isLayer(value)),
-    Postgres: Schema.Redacted(Schema.String),
-    Bucket: Schema.declare((value): value is Layer.Layer<ObjectStorage, Config.ConfigError | Schema.SchemaError> => Layer.isLayer(value)),
-    Kv: Schema.declare((value): value is Layer.Layer<KeyValueStore.KeyValueStore, Config.ConfigError | Schema.SchemaError> => Layer.isLayer(value)),
-    Secret: Schema.Redacted(Schema.String),
-    Text: Schema.String,
-    Json: Schema.Json,
-    Queue: Schema.declare((value): value is Layer.Layer<PersistedQueue.PersistedQueueFactory> => Layer.isLayer(value)),
-    Workflow: Schema.declare((value): value is Layer.Layer<WorkflowEngine.WorkflowEngine> => Layer.isLayer(value)),
-    DurableObject: Schema.declare((value): value is Layer.Layer<Sharding.Sharding | WorkflowEngine.WorkflowEngine | PersistedQueue.PersistedQueueFactory> => Layer.isLayer(value)),
-    Images: Schema.declare((value): value is ImagesBinding => Predicate.hasProperty(value, 'input') && Predicate.isFunction(value.input), { expected: 'ImagesBinding' }),
-    RateLimit: Schema.declare((value): value is (key: string) => Effect.Effect<void, HostingError> => Predicate.isFunction(value)),
-} as const satisfies Record<Binding['_tag'], Schema.Top>;
+const boundSchemas = <TImages extends { readonly input: (...args: never[]) => unknown }>() =>
+    ({
+        Sqlite: Schema.declare((value): value is Layer.Layer<Engine | SqlClient.SqlClient | typeof Engine.Writes.Identifier | typeof Engine.Search.Identifier, SqlError.SqlError | Config.ConfigError | Schema.SchemaError> => Layer.isLayer(value)),
+        Postgres: Schema.Redacted(Schema.String),
+        Bucket: Schema.declare((value): value is Layer.Layer<ObjectStorage, Config.ConfigError | Schema.SchemaError> => Layer.isLayer(value)),
+        Kv: Schema.declare((value): value is Layer.Layer<KeyValueStore.KeyValueStore, Config.ConfigError | Schema.SchemaError> => Layer.isLayer(value)),
+        Secret: Schema.Redacted(Schema.String),
+        Text: Schema.String,
+        Json: Schema.Json,
+        Queue: Schema.declare((value): value is Layer.Layer<PersistedQueue.PersistedQueueFactory> => Layer.isLayer(value)),
+        Workflow: Schema.declare((value): value is Layer.Layer<WorkflowEngine.WorkflowEngine> => Layer.isLayer(value)),
+        DurableObject: Schema.declare((value): value is Layer.Layer<Sharding.Sharding | WorkflowEngine.WorkflowEngine | PersistedQueue.PersistedQueueFactory> => Layer.isLayer(value)),
+        Images: Schema.declare((value): value is TImages => Predicate.hasProperty(value, 'input') && Predicate.isFunction(value.input), { expected: 'ImagesBinding' }),
+        RateLimit: Schema.declare((value): value is (key: string) => Effect.Effect<void, HostingError> => Predicate.isFunction(value)),
+    }) as const satisfies Record<Binding['_tag'], Schema.Top>;
 const JsonString = Schema.fromJsonString(Schema.Json);
 
 const webCrypto = Layer.mergeAll(Digest.layerWebCrypto, Mac.layerWebCrypto, Signature.layerWebCrypto, Aead.layerWebCrypto, Cipher.layerWebCrypto, Kdf.layerWebCrypto, KeyAgreement.layerWebCrypto, KeyWrap.layerWebCrypto).pipe(Layer.provideMerge(SecureRandom.layerWebCrypto));
@@ -84,14 +86,15 @@ class Mount extends Context.Service<
     // --- [MOUNTING]
 
     static readonly make =
-        <R, RServices, RRouter, ERouter>(
-            bindings: (context: { readonly app: WebApp; readonly options: Options<unknown> }) => Effect.Effect<
+        <R, RServices, RRouter, ERouter, TImages extends { readonly input: (...args: never[]) => unknown } = never>(
+            bindings: (context: { readonly app: App; readonly options: Options<unknown> }) => Effect.Effect<
                 {
-                    readonly runtime: { readonly [K in 'Sqlite' | 'Bucket' | 'Postgres' as Lowercase<K>]: (variable: string) => Effect.Effect<(typeof Bound)[K]['Type'], Config.ConfigError | Schema.SchemaError | HostingError> } & {
-                        readonly kv?: (variable: string) => Effect.Effect<(typeof Bound)['Kv']['Type'], Config.ConfigError | Schema.SchemaError | HostingError>;
+                    readonly runtime: { readonly [K in 'Sqlite' | 'Bucket' | 'Postgres' as Lowercase<K>]: (variable: string) => Effect.Effect<BoundSchemas<TImages>[K]['Type'], Config.ConfigError | Schema.SchemaError | HostingError> } & {
+                        readonly kv?: (variable: string) => Effect.Effect<BoundSchemas<TImages>['Kv']['Type'], Config.ConfigError | Schema.SchemaError | HostingError>;
                         readonly read?: (variable: string) => unknown;
-                        readonly cluster?: (binding: Clustered) => Effect.Effect<(typeof Bound)[Clustered['_tag']]['Type'], Schema.SchemaError | HostingError>;
-                        readonly rateLimit?: (variable: string, declared: Extract<Binding, { readonly _tag: 'RateLimit' }>) => Effect.Effect<(typeof Bound)['RateLimit']['Type'], Config.ConfigError | Schema.SchemaError | HostingError>;
+                        readonly images?: (variable: string) => Effect.Effect<TImages, Config.ConfigError | Schema.SchemaError | HostingError>;
+                        readonly cluster?: (binding: Clustered) => Effect.Effect<BoundSchemas<TImages>[Clustered['_tag']]['Type'], Schema.SchemaError | HostingError>;
+                        readonly rateLimit?: (variable: string, declared: Extract<Binding, { readonly _tag: 'RateLimit' }>) => Effect.Effect<BoundSchemas<TImages>['RateLimit']['Type'], Config.ConfigError | Schema.SchemaError | HostingError>;
                     };
                     readonly services: Layer.Layer<Renderer | HttpClient.HttpClient, never, RServices>;
                     readonly router: Layer.Layer<HttpRouter.Request<'Requires', Mount>, ERouter, RRouter | HttpRouter.HttpRouter>;
@@ -101,9 +104,9 @@ class Mount extends Context.Service<
             >,
         ) =>
         <const E extends Record.ReadonlyRecord<string, Binding> = Record.ReadonlyRecord<string, Binding>, Err = never, ReadinessErr = never>(
-            app: WebApp<E>,
+            app: App<E>,
             routes: (
-                bound: Schema.Struct<{ readonly [K in keyof E]: (typeof Bound)[E[K]['_tag']] }>['Type'],
+                bound: Schema.Struct<{ readonly [K in keyof E]: BoundSchemas<TImages>[E[K]['_tag']] }>['Type'],
             ) => Layer.Layer<never, Err, Shared | Untraced | Layer.Success<typeof HttpServer.layerServices> | HttpRouter.HttpRouter | HttpRouter.Request<'Error', unknown> | HttpRouter.Request<'GlobalError', unknown> | HttpRouter.Request.From<'Requires', Shared | Mount>>,
             options: Options<ReadinessErr> = {},
         ) => {
@@ -111,8 +114,9 @@ class Mount extends Context.Service<
             const noContent = HttpServerResponse.empty({ status: HttpStatus.fromLiteral('NoContent') });
             const serviceUnavailable = HttpServerResponse.empty({ status: HttpStatus.fromLiteral('ServiceUnavailable') });
             const probe = (options.readiness ?? Effect.void).pipe(Effect.tapError(Effect.logWarning), Effect.match({ onFailure: () => serviceUnavailable, onSuccess: () => noContent }));
+            const schemas = boundSchemas<TImages>();
             const hosted = Layer.mergeAll(
-                Mount.untraced(HttpRouter.addAll([HttpRouter.route('GET', WebApp.probes.liveness, noContent), HttpRouter.route('GET', WebApp.probes.readiness, Ref.get(draining).pipe(Effect.flatMap((closing) => (closing ? Effect.succeed(serviceUnavailable) : probe))))]).pipe(Layer.provide(HttpRouter.disableLogger))),
+                Mount.untraced(HttpRouter.addAll([HttpRouter.route('GET', App.probes.liveness, noContent), HttpRouter.route('GET', App.probes.readiness, Ref.get(draining).pipe(Effect.flatMap((closing) => (closing ? Effect.succeed(serviceUnavailable) : probe))))]).pipe(Layer.provide(HttpRouter.disableLogger))),
                 Mount.#problems,
                 app.responses === false ? Layer.empty : HttpRouter.middleware(app.responses.middleware(), { global: true }),
                 Schema.encodeEffect(CacheControl)(app.cache.api).pipe(
@@ -129,22 +133,23 @@ class Mount extends Context.Service<
                     Effect.gen(function* () {
                         const { runtime, services, router } = yield* bindings({ app, options: { ...options, renderer: { cacheControl: app.cache.document, ...(app.responses && { responses: app.responses }), ...options.renderer } } });
                         const bound = yield* Effect.all(
-                            Record.map(app.env, (binding, variable) => {
-                                const unsupported = HostingError.of({ _tag: 'Unsupported', fields: [binding._tag] }, `${app.name}.${variable}`)();
-                                return Match.value(binding).pipe(
-                                    Match.when(WebApp.clustered, (clustered) => runtime.cluster?.(clustered) ?? unsupported),
-                                    Match.tagsExhaustive({
-                                        Sqlite: () => runtime.sqlite(variable),
-                                        Bucket: () => runtime.bucket(variable),
-                                        Postgres: () => runtime.postgres(variable),
-                                        Kv: () => runtime.kv?.(variable) ?? unsupported,
-                                        Secret: () => Config.Redacted(variable),
-                                        Text: ({ value }) => Config.String(variable).pipe(Config.withDefault(value)),
-                                        Json: ({ value }) => (runtime.read === undefined ? Config.schema(JsonString, variable).pipe(Config.withDefault(value)) : Effect.succeed(runtime.read(variable) ?? value)),
-                                        Images: () => (runtime.read === undefined ? unsupported : Effect.succeed(runtime.read(variable))),
-                                        RateLimit: (declared) => runtime.rateLimit?.(variable, declared) ?? unsupported,
-                                    }),
-                                );
+                            Record.map(app.env, (binding, variable): Effect.Effect<unknown, Config.ConfigError | Schema.SchemaError | HostingError> => {
+                                const unsupported = Effect.fail(HostingError.of({ _tag: 'Unsupported', fields: [binding._tag] }, `${app.name}.${variable}`));
+                                const cluster = (clustered: Clustered) => runtime.cluster?.(clustered) ?? unsupported;
+                                return App.Binding.$match(binding, {
+                                    Sqlite: () => runtime.sqlite(variable),
+                                    Bucket: () => runtime.bucket(variable),
+                                    Postgres: () => runtime.postgres(variable),
+                                    Kv: () => runtime.kv?.(variable) ?? unsupported,
+                                    Secret: () => Config.Redacted(variable),
+                                    Text: ({ value }) => Config.String(variable).pipe(Config.withDefault(value)),
+                                    Json: ({ value }) => (runtime.read === undefined ? Config.schema(JsonString, variable).pipe(Config.withDefault(value)) : Effect.succeed(runtime.read(variable) ?? value)),
+                                    Queue: cluster,
+                                    Workflow: cluster,
+                                    DurableObject: cluster,
+                                    Images: () => (runtime.images?.(variable) ?? unsupported).pipe(Effect.map((image): unknown => image)),
+                                    RateLimit: (declared) => runtime.rateLimit?.(variable, declared) ?? unsupported,
+                                });
                             }),
                             { concurrency: 'unbounded' },
                         ).pipe(
@@ -153,7 +158,7 @@ class Mount extends Context.Service<
                                     Schema.Struct(
                                         Struct.map(
                                             app.env,
-                                            Struct.lambda<Typed>((binding) => Bound[binding._tag]),
+                                            Struct.lambda<Typed<TImages>>((binding) => schemas[binding._tag]),
                                         ),
                                     ),
                                 ),
@@ -191,10 +196,12 @@ class Mount extends Context.Service<
         Invalid: 'InternalServerError',
         Unsupported: 'InternalServerError',
         Limited: 'TooManyRequests',
-        Failed: 'InternalServerError',
     } as const satisfies Record<HostingError['reason']['_tag'], HttpStatus.Literal>;
 
-    static readonly #problems = HttpRouter.middleware((effect) => Effect.catchCauseFilter(effect, Filter.composePassthrough(Cause.findError, Filter.instanceOf(HostingError)), (error, cause) => ErrorReporter.report(cause).pipe(Effect.as(Problem.blank(Mount.#statuses[error.reason._tag])))), { global: true });
+    static readonly #problems = HttpRouter.middleware(
+        Problem.middleware((error) => Filter.instanceOf(HostingError)(error).pipe(Result.map((held) => Problem.blank(Mount.#statuses[held.reason._tag])))),
+        { global: true },
+    );
 
     // --- [ROUTES]
 

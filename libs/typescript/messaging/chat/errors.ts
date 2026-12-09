@@ -1,62 +1,40 @@
-import { Array, Duration, ErrorReporter, type LogLevel, type Record, Schema, String } from 'effect';
-import { ChatError, ChatThread } from 'effect/chat';
+import { ReasonError } from '@rasm/errors/reason';
+import { ErrorReporter, type LogLevel, Schema } from 'effect';
+import { ChatThread } from 'effect/chat';
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-class ChatRuntimeError extends Schema.TaggedError<ChatRuntimeError, { readonly brand: unique symbol }>()('ChatRuntimeError', {
-    reason: Schema.TaggedUnion({
-        StoreFailure: {},
+class ChatDispatchError extends Schema.TaggedError<ChatDispatchError, { readonly brand: unique symbol }>()(
+    'ChatDispatchError',
+    ReasonError.fields({
         UnknownTenant: { platform: Schema.String, tenantId: Schema.String },
         FollowUpExpired: { command: Schema.String, age: Schema.Duration, limit: Schema.Duration },
         WindowExpired: { thread: ChatThread.ChatThread },
-        MissingCapability: { platform: Schema.String, capability: ChatError.Capability },
     }),
-    subject: Schema.String,
-    cause: Schema.optionalKey(Schema.Defect()),
-    message: Schema.String,
-}) {
+) {
     // --- [CONSTRUCTORS]
 
-    static readonly of = (reason: ChatRuntimeError['reason'], subject: string) => (cause?: unknown) => {
-        const details = ChatRuntimeError.fields.reason
-            .matchOrElse(
-                reason,
-                {
-                    UnknownTenant: ({ platform, tenantId }) => [`${platform}:${tenantId}`],
-                    FollowUpExpired: ({ command, age, limit }) => [command, `${Duration.format(age)} > ${Duration.format(limit)}`],
-                    WindowExpired: ({ thread }) => [ChatThread.toString(thread)],
-                    MissingCapability: ({ platform, capability }) => [platform, capability],
-                },
-                Array.empty<string>,
-            )
-            .join(', ');
-        const summary = `${subject}: ${String.noCase(reason._tag)}`;
-        return ChatRuntimeError.make({ reason, subject, ...(cause === undefined ? {} : { cause }), message: String.isNonEmpty(details) ? `${summary} (${details})` : summary });
-    };
+    static readonly #formatValue = (value: unknown) => (Schema.is(ChatThread.ChatThread)(value) ? ChatThread.toString(value) : undefined);
+
+    static readonly of = (reason: ChatDispatchError['reason'], subject: string, cause?: unknown) => ChatDispatchError.make(ReasonError.input(reason, subject, cause, ChatDispatchError.#formatValue));
+
+    static readonly from = (reason: ChatDispatchError['reason'], subject: string) => (cause?: unknown) => ChatDispatchError.of(reason, subject, cause);
 
     // --- [REPORTING]
 
-    static readonly #severityByReason: Record<ChatRuntimeError['reason']['_tag'], LogLevel.Severity> = {
-        StoreFailure: 'Error',
-        UnknownTenant: 'Warn',
-        FollowUpExpired: 'Warn',
-        WindowExpired: 'Info',
-        MissingCapability: 'Warn',
-    };
+    override get [ErrorReporter.severity](): LogLevel.Severity {
+        return this.reason._tag === 'WindowExpired' ? 'Info' : 'Warn';
+    }
 
-    override get [ErrorReporter.ignore]() {
+    override get [ErrorReporter.ignore](): boolean {
         return this[ErrorReporter.severity] === 'Info';
     }
 
-    override get [ErrorReporter.severity]() {
-        return ChatRuntimeError.#severityByReason[this.reason._tag];
-    }
-
     override get [ErrorReporter.attributes]() {
-        return { reason: this.reason._tag, subject: this.subject };
+        return ReasonError.attributes(this);
     }
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ChatRuntimeError };
+export { ChatDispatchError };

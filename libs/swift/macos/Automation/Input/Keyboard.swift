@@ -174,7 +174,7 @@ enum Key: Codable, Hashable, Sendable {
 
     // --- [STROKES]
 
-    func strokes(holding modifiers: Set<Modifier>, on layout: (Character, Set<Modifier>) -> [Stroke]?) throws(ApplicationFailure) -> [Stroke] {
+    func strokes(holding modifiers: Set<Modifier>, on layout: (Character, Set<Modifier>) -> [Stroke]?) throws(AutomationError) -> [Stroke] {
         let typed: [Stroke] =
             switch self {
                 case .code(let code): [Stroke(code: code, flags: [], text: nil)]
@@ -189,7 +189,7 @@ enum Key: Codable, Hashable, Sendable {
                             if case .unicode(let text) = segment { Stroke(code: Self.unmappedCode, flags: [], text: .unicode(text)) } else { nil }
                         }
                     } else {
-                        throw ApplicationFailure(subject: (Modifier.allCases.filter(modifiers.contains).map(\.rawValue) + [String(character)]).joined(separator: "+"), reason: .absent)
+                        throw AutomationError(subject: (Modifier.allCases.filter(modifiers.contains).map(\.rawValue) + [String(character)]).joined(separator: "+"), reason: .absent)
                     }
             }
         let held = CGEventFlags(modifiers.map(\.key.flag))
@@ -255,18 +255,18 @@ final class KeyboardLayout: Sendable {
     // --- [LAYOUT]
 
     @MainActor
-    static func current(keyboardType: CGEventSourceKeyboardType) throws(ApplicationFailure) -> KeyboardLayout {
-        guard let source = unsafe TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue() else { throw ApplicationFailure(subject: "keyboard layout input source", reason: .absent) }
+    static func current(keyboardType: CGEventSourceKeyboardType) throws(AutomationError) -> KeyboardLayout {
+        guard let source = unsafe TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue() else { throw AutomationError(subject: "keyboard layout input source", reason: .absent) }
         let identifier: String =
             unsafe TISGetInputSourceProperty(source, kTISPropertyInputSourceID).map { (property: UnsafeMutableRawPointer) -> String in
                 unsafe Unmanaged<CFString>.fromOpaque(property).takeUnretainedValue() as String
             } ?? String(describing: source)
-        guard let property = unsafe TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { throw ApplicationFailure(subject: identifier, reason: .absent) }
+        guard let property = unsafe TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { throw AutomationError(subject: identifier, reason: .absent) }
         let rawData: Data = unsafe Unmanaged<CFData>.fromOpaque(property).takeUnretainedValue() as Data
         let key = CacheKey(keyboardType: keyboardType, data: rawData)
         if let cached = cache.withLock({ cached in cached[key] }) { return cached }
         guard let layout = KeyboardLayout(data: rawData, keyboardType: keyboardType) else {
-            throw ApplicationFailure(subject: identifier, cause: DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: kTISPropertyUnicodeKeyLayoutData as String)))
+            throw AutomationError(subject: identifier, cause: DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: kTISPropertyUnicodeKeyLayoutData as String)))
         }
         cache.withLock { cached in
             if cached.count >= 16 { cached.removeAll(keepingCapacity: true) }
@@ -367,11 +367,11 @@ final class KeyboardLayout: Sendable {
 
     @MainActor
     static var reservedShortcuts: Set<SystemShortcut> {
-        get throws(ApplicationFailure) {
+        get throws(AutomationError) {
             var listed: Unmanaged<CFArray>?
             let status: OSStatus = unsafe CopySymbolicHotKeys(&listed)
             let entries: [AnyObject]? = unsafe listed?.takeRetainedValue() as? [AnyObject]
-            guard status == noErr, let entries else { throw ApplicationFailure(subject: "symbolic hot keys", reason: .foundation(NSError(domain: NSOSStatusErrorDomain, code: Int(status)))) }
+            guard status == noErr, let entries else { throw AutomationError(subject: "symbolic hot keys", reason: .foundation(NSError(domain: NSOSStatusErrorDomain, code: Int(status)))) }
             var keys = Set<SystemShortcut>()
             for entry in entries {
                 let fields = entry as? [String: Any]
@@ -380,7 +380,7 @@ final class KeyboardLayout: Sendable {
                     case (true?, let code?, let modifiers?): keys.insert(SystemShortcut(keyCode: code, carbonModifiers: modifiers))
                     default:
                         let mismatch = DecodingError.typeMismatch([String: Any].self, DecodingError.Context(codingPath: [], debugDescription: String(describing: entry)))
-                        throw ApplicationFailure(subject: "symbolic hot keys", cause: mismatch)
+                        throw AutomationError(subject: "symbolic hot keys", cause: mismatch)
                 }
             }
             return keys

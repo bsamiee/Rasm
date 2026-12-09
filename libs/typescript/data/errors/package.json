@@ -1,0 +1,37 @@
+{
+    "name": "@rasm/errors",
+    "version": "0.1.0",
+    "description": "Reason-union domain error fields, formatting, and telemetry attribute derivation over Effect Schema",
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/bsamiee/Rasm.git",
+        "directory": "libs/typescript/data/errors"
+    },
+    "files": [
+        "dist/**/*.js",
+        "dist/**/*.d.ts"
+    ],
+    "type": "module",
+    "sideEffects": false,
+    "exports": {
+        "./reason": "./reason.ts",
+        "./package.json": "./package.json"
+    },
+    "publishConfig": {
+        "exports": {
+            "./reason": "./dist/reason.js",
+            "./package.json": "./package.json"
+        },
+        "access": "public"
+    },
+    "devDependencies": {
+        "effect": "catalog:"
+    },
+    "peerDependencies": {
+        "effect": "catalog:peers"
+    },
+    "engines": {
+        "node": ">=27.0.0-0"
+    }
+}

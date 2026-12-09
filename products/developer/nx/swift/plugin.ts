@@ -5,12 +5,11 @@ import { platform } from 'node:process';
 import { pathToFileURL } from 'node:url';
 import { DependencyType, escapeGlob, getOutputsForTargetAndConfiguration, normalizePath, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
 import { getDaemonClientEnvGeneration, hashFile, hashObject, PluginCache, quoteShellArg } from '@nx/devkit/internal';
-import { paths } from '@rasm/nx/paths';
-import { createPlugin } from '@rasm/nx/plugin';
+import { Plugin } from '@rasm/nx/plugin';
+import { paths } from '@rasm/nx/workspace/paths';
 import { Array, Cause, Config, Effect, FileSystem, Glob, Graph, Match, Option, Predicate, Record, Ref, Result, Schema, SemVer, Struct, UndefinedOr } from 'effect';
-import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { hashMultiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
-import { analyzer } from '#/analyzer';
+import { Analyzer } from '#/analyzer';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -26,7 +25,7 @@ interface CleanPart {
     readonly metadata?: TargetConfiguration['metadata'];
 }
 
-type TargetPart = ReturnType<createPlugin<Options>['publish']>;
+type TargetPart = ReturnType<Plugin<Options>['publish']>;
 
 interface ProjectPart {
     readonly file: string;
@@ -209,7 +208,7 @@ const linkedTargets = (local: DescribedPackage, products?: readonly string[]) =>
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const base = createPlugin({
+const base = Plugin({
     module: import.meta.url,
     glob: '**/{Package.swift,*.xcodeproj/project.xcproj,*.xcodeproj/project.pbxproj,*.xcworkspace/contents.xcworkspacedata}',
     options: Options,
@@ -226,7 +225,7 @@ const base = createPlugin({
                   const containers = configFiles.filter((file) => basename(file) === 'project.xcproj' || (basename(file) === 'contents.xcworkspacedata' && isPackagePath(dirname(dirname(file))))).toSorted();
                   const marker = (containerPath: string) => containers.find((file) => dirname(file) === containerPath) ?? containerPath;
                   const [{ default: which }, { run }] = yield* Effect.all(
-                      [Effect.tryPromise({ try: () => import('which'), catch: (cause) => new Cause.UnknownError(cause, 'Failed to load which') }), Effect.tryPromise({ try: () => import('@rasm/process/run'), catch: (cause) => new Cause.UnknownError(cause, 'Failed to load @rasm/process/run') })],
+                      [Effect.tryPromise({ try: () => import('which'), catch: (cause) => new Cause.UnknownError(cause, 'Failed to load which') }), Effect.tryPromise({ try: () => import('@rasm/process/child/run'), catch: (cause) => new Cause.UnknownError(cause, 'Failed to load @rasm/process/child/run') })],
                       { concurrency: 'unbounded' },
                   );
                   const [developer, swiftBin, toolchains, xcconfig, bundledGlob] = yield* Effect.all(
@@ -253,8 +252,8 @@ const base = createPlugin({
                                 Effect.flatMap((dev) => fs.access(join(dev, 'usr', 'bin', 'xcodebuild'))),
                                 Effect.mapError(() => new Cause.NoSuchElementError('xcodebuild absent')),
                             );
-                            const binary = yield* analyzer();
-                            const analyzerDir = analyzer.root(binary);
+                            const binary = yield* Analyzer();
+                            const analyzerDir = Analyzer.root(binary);
                             const ownerManifest = findPackageJSON(pathToFileURL(binary));
                             const inWorkspace = paths.isContained(relative(workspaceRoot, analyzerDir)) && ((yield* fs.exists(join(analyzerDir, 'Package.swift'))) || (ownerManifest !== undefined && isProject(relativize(dirname(ownerManifest)))));
                             const stampPatterns = yield* inWorkspace
@@ -265,11 +264,11 @@ const base = createPlugin({
                                       );
                                       const found = yield* sources.length > 0 ? glob(sources) : Effect.succeed(Array.empty<readonly string[]>());
                                       const changed = Array.union(found.flat(), Record.keys(files)).filter((file) => files[file] !== hashFile(join(workspaceRoot, file)));
-                                      yield* Effect.when(new Cause.UnknownError(changed, `nx-swift-analyzer predates ${changed.join(', ')}, ${analyzer.rebuild}`), Effect.succeed(Array.isReadonlyArrayNonEmpty(changed)));
+                                      yield* Effect.when(new Cause.UnknownError(changed, `nx-swift-analyzer predates ${changed.join(', ')}, ${Analyzer.rebuild}`), Effect.succeed(Array.isReadonlyArrayNonEmpty(changed)));
                                       return [...sources, escapeGlob(relativize(`${binary}.hash`))];
                                   })
                                 : Effect.succeed(Array.empty<string>());
-                            const cache = new PluginCache<{ readonly stamp: string; readonly raw: string }>(join(workspaceDataDirectoryForWorkspace(workspaceRoot), 'rasm-nx-swift-xcode.hash'));
+                            const cache = new PluginCache<{ readonly stamp: string; readonly raw: string }>(join(paths.dataDirectory(workspaceRoot), 'rasm-nx-swift-xcode.hash'));
                             const envGeneration = getDaemonClientEnvGeneration();
                             const key = hashObject({ containers, workspaceRoot });
                             const [sourceHash = ''] = yield* Effect.tryPromise({
@@ -283,7 +282,7 @@ const base = createPlugin({
                                     onSome: ({ raw }) => Schema.decodeEffect(AnalyzerReportJson)(raw),
                                     onNone: Effect.fnUntraced(function* () {
                                         const { stdout } = yield* run([binary, 'analyze', ...containers], { cwd: workspaceRoot });
-                                        const decoded = yield* Schema.decodeEffect(AnalyzerReportJson)(stdout).pipe(Effect.catchTag('SchemaError', ({ message }) => new Cause.NoSuchElementError(`nx-swift-analyzer report unreadable, ${analyzer.rebuild}: ${message}`)));
+                                        const decoded = yield* Schema.decodeEffect(AnalyzerReportJson)(stdout).pipe(Effect.catchTag('SchemaError', ({ message }) => new Cause.NoSuchElementError(`nx-swift-analyzer report unreadable, ${Analyzer.rebuild}: ${message}`)));
                                         yield* Effect.when(
                                             Effect.sync(() => {
                                                 cache.set(key, { stamp, raw: stdout });
@@ -335,7 +334,7 @@ const base = createPlugin({
                   const xcodeFailures = xcodeOutcome._tag === 'Analyzed' ? Record.toEntries(xcodeOutcome.report.failures).map(([containerPath, reason]) => [marker(containerPath), new Cause.UnknownError(containerPath, reason)] as const) : Array.empty<readonly [string, Error]>();
                   const packageEntries = yield* Option.isSome(toolchain) && manifests.length > 0
                       ? Effect.gen(function* () {
-                            const cache = new PluginCache<{ readonly stamp: string; readonly raw: typeof SwiftPackage.Encoded }>(join(workspaceDataDirectoryForWorkspace(workspaceRoot), 'rasm-nx-swift-packages.hash'));
+                            const cache = new PluginCache<{ readonly stamp: string; readonly raw: typeof SwiftPackage.Encoded }>(join(paths.dataDirectory(workspaceRoot), 'rasm-nx-swift-packages.hash'));
                             const envGeneration = getDaemonClientEnvGeneration();
                             const installedStamp = hashObject([...swiftInstalled.map((at) => [at, hashFile(at)]), ['TOOLCHAINS', Option.getOrNull(toolchains)]]);
                             const sourceHashes = yield* Effect.tryPromise({
@@ -582,7 +581,7 @@ const base = createPlugin({
                           const released = extname(path) === '.xcodeproj';
                           const lock = join(built, isWorkspace ? '' : 'project.xcworkspace', 'xcshareddata', 'swiftpm', 'Package.resolved');
                           const flags = [isWorkspace ? '-workspace' : '-project', built, '-skipMacroValidation', '-skipPackagePluginValidation'] as const;
-                          const cloned = join(relative(workspaceRoot, workspaceDataDirectoryForWorkspace(workspaceRoot)), 'xcode-packages', path);
+                          const cloned = join(relative(workspaceRoot, paths.dataDirectory(workspaceRoot)), 'xcode-packages', path);
                           const destination = ['-destination', `platform=macOS,arch=${machine()},variant=macos`] as const;
                           const generic = ['-destination', 'generic/platform=macOS'] as const;
                           const invoke = (action: string, scheme: string, ...extra: readonly string[]): Array.NonEmptyReadonlyArray<string> => ['xcodebuild', action, ...flags, '-onlyUsePackageVersionsFromResolvedFile', '-scheme', scheme, ...extra];
@@ -671,7 +670,7 @@ const base = createPlugin({
                                                 options: { runs: builds },
                                                 configurations: buildConfigurations,
                                                 ...launched,
-                                                metadata: { description: 'Builds each shared scheme for the architecture of this Mac alone, archiving under configuration release', help: { command: 'xcodebuild build -help', example: { args: ['-quiet'] } } },
+                                                metadata: { description: 'Builds each shared scheme for the architecture of this Mac only, archiving under configuration release', help: { command: 'xcodebuild build -help', example: { args: ['-quiet'] } } },
                                             },
                                         },
                                         {
@@ -684,7 +683,7 @@ const base = createPlugin({
                                                 options: { runs: [...analyzes, ...shaderAnalyses] },
                                                 configurations: Record.mapEntries(configured, (added, variant) => [variant.toLowerCase(), { runs: [...analyzes.map((argv) => [...argv, ...added]), ...shaderAnalyses] }]),
                                                 ...launched,
-                                                metadata: { description: 'Builds and analyzes each shared scheme for the architecture of this Mac alone', help: { command: 'xcodebuild analyze -help', example: { args: ['-quiet'] } } },
+                                                metadata: { description: 'Builds and analyzes each shared scheme for the architecture of this Mac only', help: { command: 'xcodebuild analyze -help', example: { args: ['-quiet'] } } },
                                             },
                                         },
                                         {
@@ -929,7 +928,13 @@ const base = createPlugin({
                           : {
                                 projects: projectsByOwnerFile.get(file) ?? {},
                                 edges: containerEdgesByFile.get(file) ?? [],
-                                sources: [XCODE_GLOB, XCODE_AUX_GLOB, ...analyzerStampSources, '**/Package.swift', '**/Package@swift-*.swift', '**/package.json', ...linked.sources],
+                                sources: Array.dedupe([
+                                    XCODE_GLOB,
+                                    XCODE_AUX_GLOB,
+                                    ...analyzerStampSources,
+                                    ...(analyzedContainers.find((container) => container.file === file)?.projects ?? []).flatMap((at) => packageAt(at).flatMap(({ folder }) => [escapeGlob(join(folder, 'Package.swift')), join(escapeGlob(folder), 'Package@swift-*.swift'), escapeGlob(join(folder, 'package.json'))])),
+                                    ...linked.sources,
+                                ]),
                                 listings: linked.listings,
                                 installed: [...analyzerInstalled, ...swiftInstalled],
                                 environment: ['XCODE_XCCONFIG_FILE', 'DEVELOPER_DIR', 'TOOLCHAINS'],
@@ -946,7 +951,22 @@ const base = createPlugin({
                                           onSome: () => ({
                                               projects: projectsByOwnerFile.get(file) ?? {},
                                               edges: edgesByFile.get(file) ?? [],
-                                              sources: [escapeGlob(file), join(escapeGlob(dirname(file)), 'Package@swift-*.swift'), escapeGlob(join(dirname(file), 'package.json')), '**/Package.swift', '**/{Info.plist,*.entitlements}', XCODE_GLOB, '**/*.xcscheme', ...linked.sources],
+                                              sources: Array.dedupe([
+                                                  escapeGlob(file),
+                                                  join(escapeGlob(dirname(file)), 'Package@swift-*.swift'),
+                                                  escapeGlob(join(dirname(file), 'package.json')),
+                                                  join(escapeGlob(dirname(file)), '**', 'Package.swift'),
+                                                  join(escapeGlob(dirname(file)), '**', '{Info.plist,*.entitlements}'),
+                                                  XCODE_GLOB,
+                                                  '**/*.xcscheme',
+                                                  ...Option.fromUndefinedOr(placed.get(resolve(workspaceRoot, dirname(file))))
+                                                      .pipe(
+                                                          Option.map((local) => reach([local]).filter((node): node is DescribedPackage => !('type' in node))),
+                                                          Option.getOrElse(Array.empty<DescribedPackage>),
+                                                      )
+                                                      .flatMap(({ folder, file: depFile }) => [escapeGlob(depFile), join(escapeGlob(folder), 'Package@swift-*.swift'), escapeGlob(join(folder, 'package.json'))]),
+                                                  ...linked.sources,
+                                              ]),
                                               listings: linked.listings,
                                               installed: [...swiftInstalled, ...analyzerInstalled],
                                               environment: ['DEVELOPER_DIR', 'TOOLCHAINS'],

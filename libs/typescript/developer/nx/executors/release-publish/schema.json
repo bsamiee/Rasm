@@ -29,16 +29,12 @@
         },
         "credentials": {
             "type": "array",
-            "description": "Environment variables that must all be set and non-empty to publish, unset or empty skipping the publish",
-            "default": [],
             "items": {
                 "type": "string"
             }
         },
         "cwd": {
-            "type": "string",
-            "description": "Working directory relative to the workspace root",
-            "default": "."
+            "type": "string"
         },
         "env": {
             "type": "object",

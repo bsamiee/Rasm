@@ -61,7 +61,7 @@ struct WindowFrameMotion {
     private var constraint: Constraint = .free
     private var observed: CGRect
 
-    init(from start: CGRect, to destination: WindowHistory.Placement, on element: AXUIElement) throws(ApplicationFailure) {
+    init(from start: CGRect, to destination: WindowHistory.Placement, on element: AXUIElement) throws(AutomationError) {
         self.start = start
         self.destination = destination
         let sizing = start.size != destination.frame.size
@@ -69,10 +69,10 @@ struct WindowFrameMotion {
         let movable = try element.settable(.position)
         let goal = sizing && !resizable ? destination.arrangement?.frame(accepting: start.size) : destination.frame
         guard let goal else {
-            throw ApplicationFailure(subject: "\(NSAccessibility.Attribute.size.rawValue) of \(element.name)", reason: .refused)
+            throw AutomationError(subject: "\(NSAccessibility.Attribute.size.rawValue) of \(element.name)", reason: .refused)
         }
         guard movable || goal.origin == start.origin else {
-            throw ApplicationFailure(subject: "\(NSAccessibility.Attribute.position.rawValue) of \(element.name)", reason: .refused)
+            throw AutomationError(subject: "\(NSAccessibility.Attribute.position.rawValue) of \(element.name)", reason: .refused)
         }
         self.movable = movable
         self.resizable = resizable
@@ -84,7 +84,7 @@ struct WindowFrameMotion {
         on element: AXUIElement,
         in workAreas: [Display.WorkArea],
         until deadline: ContinuousClock.Instant,
-    ) throws(ApplicationFailure) {
+    ) throws(AutomationError) {
         let target = destination.frame
         let mix = { (start: CGFloat, end: CGFloat) in start + (end - start) * progress }
         let requested = CGRect(
@@ -131,7 +131,7 @@ struct WindowFrameMotion {
 
     // --- [FRAME_WRITES]
 
-    private mutating func move(toward frame: CGRect, on element: AXUIElement, until deadline: ContinuousClock.Instant) throws(ApplicationFailure) {
+    private mutating func move(toward frame: CGRect, on element: AXUIElement, until deadline: ContinuousClock.Instant) throws(AutomationError) {
         guard abs(frame.minX - observed.minX) > frameTolerance || abs(frame.minY - observed.minY) > frameTolerance else { return }
         try write(.position, AXValue.encode(frame.origin), toward: frame, on: element, until: deadline)
     }
@@ -143,15 +143,15 @@ struct WindowFrameMotion {
         toward frame: CGRect,
         on element: AXUIElement,
         until deadline: ContinuousClock.Instant,
-    ) throws(ApplicationFailure) -> Bool {
-        if Task.isCancelled { throw ApplicationFailure(subject: "frame of \(element.name)", reason: .cancelled) }
+    ) throws(AutomationError) -> Bool {
+        if Task.isCancelled { throw AutomationError(subject: "frame of \(element.name)", reason: .cancelled) }
         guard WindowFrameTiming.permitsMotion, ContinuousClock.now < deadline else { return false }
-        guard let value else { throw ApplicationFailure(subject: attribute.rawValue, reason: .invalidValue(.rect(frame))) }
-        let applied = Result { () throws(ApplicationFailure) in try element.writeFrameAttribute(attribute, value: value) }
-        let read = Result { () throws(ApplicationFailure) -> CGRect in
+        guard let value else { throw AutomationError(subject: attribute.rawValue, reason: .invalidValue(.rect(frame))) }
+        let applied = Result { () throws(AutomationError) in try element.writeFrameAttribute(attribute, value: value) }
+        let read = Result { () throws(AutomationError) -> CGRect in
             let frame = try element.frame
             guard let frame, frame.size.width > 0, frame.size.height > 0, DesktopGeometry.isUsable(frame) else {
-                throw ApplicationFailure(subject: "frame of \(element.name)", reason: .readBack(frame.map(AttributeValue.Scalar.rect)))
+                throw AutomationError(subject: "frame of \(element.name)", reason: .readBack(frame.map(AttributeValue.Scalar.rect)))
             }
             return frame
         }
@@ -159,7 +159,7 @@ struct WindowFrameMotion {
             case (.success, .success(let accepted)):
                 observed = accepted
                 return true
-            case (.failure(let error), .failure(let failure)): throw ApplicationFailure(subject: "frame of \(element.name)", reason: .attempts([error, failure]))
+            case (.failure(let error), .failure(let failure)): throw AutomationError(subject: "frame of \(element.name)", reason: .attempts([error, failure]))
             case (.failure(let error), .success), (.success, .failure(let error)): throw error
         }
     }
@@ -221,10 +221,10 @@ final class WindowFrameTiming: NSObject {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension AXUIElement {
-    func writeFrameAttribute(_ attribute: NSAccessibility.Attribute, value: CFTypeRef) throws(ApplicationFailure) {
+    func writeFrameAttribute(_ attribute: NSAccessibility.Attribute, value: CFTypeRef) throws(AutomationError) {
         let answer = AXUIElementSetAttributeValue(self, attribute.rawValue as CFString, value)
         guard answer == .success else {
-            throw ApplicationFailure(answer, subject: "\(attribute.rawValue) of \(name)", process: process, call: .action)
+            throw AutomationError(answer, subject: "\(attribute.rawValue) of \(name)", process: process, call: .action)
         }
     }
 }

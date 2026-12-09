@@ -27,7 +27,7 @@ extension ApplicationSession {
         }
     }
 
-    private nonisolated func quit(_ mode: QuitMode, in dictionary: ScriptingDictionary?) async throws(ApplicationFailure) -> InstanceState {
+    private nonisolated func quit(_ mode: QuitMode, in dictionary: ScriptingDictionary?) async throws(AutomationError) -> InstanceState {
         let subject = "quit of \(instance.application.name)"
         let saves = { (eventClass: AEEventClass, eventID: AEEventID) -> Bool in
             dictionary?.commands.contains { command in
@@ -42,7 +42,7 @@ extension ApplicationSession {
             }
         let (readiness, ready) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         defer { ready.finish() }
-        let refusals = readiness.prefix(1).compactMap { [instance] () async -> ApplicationFailure? in
+        let refusals = readiness.prefix(1).compactMap { [instance] () async -> AutomationError? in
             let event = { (eventClass: AEEventClass, eventID: AEEventID, parameters: [AEKeyword: NSAppleEventDescriptor]) -> NSAppleEventDescriptor in
                 let built = NSAppleEventDescriptor(
                     eventClass: eventClass,
@@ -73,32 +73,32 @@ extension ApplicationSession {
                             try await NSAppleEventDescriptor.send(event(AEEventClass(kCoreEventClass), AEEventID(kAEQuitApplication), parameters)) { _ in }
                         }
                 }
-            let signal: Result<Int32?, ApplicationFailure> =
+            let signal: Result<Int32?, AutomationError> =
                 switch asked {
                     case nil: .success(SIGKILL)
                     case .success: .success(nil)
                     case .failure where instance.process.hasExited: .success(nil)
                     case .failure(let error) where error.reason == .undelivered(AppleEventFailure.Status(OSStatus(procNotFound))): .success(SIGTERM)
                     case .failure(let error) where mode == .asking && error.reason.is(\.notPermitted):
-                        instance.application.terminate() ? .success(nil) : .failure(ApplicationFailure(subject: subject, reason: .event(error)))
-                    case .failure(let error): .failure(ApplicationFailure(subject: subject, reason: .event(error)))
+                        instance.application.terminate() ? .success(nil) : .failure(AutomationError(subject: subject, reason: .event(error)))
+                    case .failure(let error): .failure(AutomationError(subject: subject, reason: .event(error)))
                 }
             switch signal {
                 case .failure(let error): return error
                 case .success(nil): return nil
                 case .success(let chosen?):
                     do throws(ProcessFailure) { try instance.process.signal(chosen) } catch  where error.reason == .system(.noSuchProcess) {} catch {
-                        return ApplicationFailure(subject: subject, reason: .process(error))
+                        return AutomationError(subject: subject, reason: .process(error))
                     }
                     return nil
             }
         }
-        let outcome: Result<InstanceState, ApplicationFailure> = await Result { () async throws(ApplicationFailure) -> InstanceState in
+        let outcome: Result<InstanceState, AutomationError> = await Result { () async throws(AutomationError) -> InstanceState in
             var sent: Bool = false
             var prompted: Bool = false
             for await element in merge(
-                chain(await messages().map { message -> Result<Message, ApplicationFailure>? in .success(message) }, [Result<Message, ApplicationFailure>?.none].async),
-                refusals.map { refusal -> Result<Message, ApplicationFailure>? in .failure(refusal) },
+                chain(await messages().map { message -> Result<Message, AutomationError>? in .success(message) }, [Result<Message, AutomationError>?.none].async),
+                refusals.map { refusal -> Result<Message, AutomationError>? in .failure(refusal) },
             ) {
                 guard let message = try element?.get() else { break }
                 prompted = prompted || message[case: \.event]?.change.is(\.prompting) == true
@@ -131,24 +131,24 @@ extension ApplicationSession {
     package nonisolated func quit(
         _ mode: QuitMode,
         dictionaries: ScriptingDictionaries,
-    ) async throws(ApplicationFailure) -> (state: InstanceState, released: ApplicationFailure?) {
+    ) async throws(AutomationError) -> (state: InstanceState, released: AutomationError?) {
         let installation: Installation?
         do throws(ApplicationsFailure) {
             installation = try [.saving, .discarding].contains(mode) ? instance.application.bundleURL.map { url throws(ApplicationsFailure) in try Installation(at: url) } : nil
         } catch {
-            throw ApplicationFailure(error)
+            throw AutomationError(error)
         }
         let scriptable: Bool
         do throws(ApplicationsFailure) {
             scriptable = try installation?.scriptable ?? false
         } catch {
-            throw ApplicationFailure(error)
+            throw AutomationError(error)
         }
         let dictionary: ScriptingDictionary? = if let installation, scriptable { try await dictionaries.dictionary(of: installation) } else { nil }
         let pid = instance.process.pid
         let hold = try await ForegroundGrant.shared.holding(
             excluding: { application in application.processIdentifier == pid },
-            { () async throws(ApplicationFailure) in try await quit(mode, in: dictionary) },
+            { () async throws(AutomationError) in try await quit(mode, in: dictionary) },
         )
         return (try hold.value.get(), hold.released)
     }

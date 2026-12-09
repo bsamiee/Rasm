@@ -1,72 +1,36 @@
-import { Problem } from '@rasm/http/problem';
-import { Effect, ErrorReporter, type LogLevel, Option, Schema, String } from 'effect';
-import { HttpServerRespondable, type HttpStatus } from 'effect/http';
+import { ReasonError } from '@rasm/errors/reason';
+import { ErrorReporter, type LogLevel, Schema } from 'effect';
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-class WebhookError
-    extends Schema.TaggedError<WebhookError, { readonly brand: unique symbol }>()('WebhookError', {
-        reason: Schema.TaggedUnion({
-            UnsupportedMediaType: { received: Schema.OptionFromOptionalKey(Schema.String), expected: Schema.String },
-            DisallowedOrigin: { origin: Schema.OptionFromOptionalKey(Schema.String) },
-            DisallowedRate: {},
-            DisallowedCallback: { callback: Schema.String },
-            DisallowedMethod: { allow: Schema.Array(Schema.String) },
-        }),
-        subject: Schema.String,
-        cause: Schema.optionalKey(Schema.Defect()),
-        message: Schema.String,
-    })
-    implements HttpServerRespondable.Respondable
-{
+class WebhookError extends Schema.TaggedError<WebhookError, { readonly brand: unique symbol }>()(
+    'WebhookError',
+    ReasonError.fields({
+        UnsupportedMediaType: { received: Schema.OptionFromOptionalKey(Schema.String), expected: Schema.String },
+        DisallowedOrigin: { origin: Schema.OptionFromOptionalKey(Schema.String) },
+        DisallowedRate: {},
+        DisallowedCallback: { callback: Schema.String },
+        DisallowedMethod: { allow: Schema.Array(Schema.String) },
+    }),
+) {
     // --- [CONSTRUCTORS]
 
-    static readonly of = (reason: WebhookError['reason'], subject: string) => (cause?: unknown) => {
-        const details = WebhookError.fields.reason
-            .match(reason, {
-                UnsupportedMediaType: ({ received, expected }) => {
-                    const actual = received.pipe(Option.map(String.trim), Option.filter(String.isNonEmpty), Option.getOrUndefined);
-                    const wanted = String.trim(expected);
-                    return [...(actual === undefined ? [] : [`received ${actual}`]), ...(String.isNonEmpty(wanted) ? [`expected ${wanted}`] : [])];
-                },
-                DisallowedOrigin: ({ origin }) => origin.pipe(Option.map(String.trim), Option.filter(String.isNonEmpty), Option.toArray),
-                DisallowedRate: () => [],
-                DisallowedCallback: ({ callback }) => [callback],
-                DisallowedMethod: ({ allow }) => [`allow ${allow.join(', ')}`],
-            })
-            .join(', ');
-        const summary = `${subject}: ${String.noCase(reason._tag)}`;
-        return WebhookError.make({ reason, subject, ...(cause === undefined ? {} : { cause }), message: String.isNonEmpty(details) ? `${summary} (${details})` : summary });
-    };
+    static readonly of = (reason: WebhookError['reason'], subject: string, cause?: unknown) => WebhookError.make(ReasonError.input(reason, subject, cause));
 
-    // --- [SPEC]
-
-    static readonly #byReason = {
-        UnsupportedMediaType: { status: 'UnsupportedMediaType', severity: 'Info' },
-        DisallowedOrigin: { status: 'Forbidden', severity: 'Warn' },
-        DisallowedRate: { status: 'Forbidden', severity: 'Warn' },
-        DisallowedCallback: { status: 'Forbidden', severity: 'Warn' },
-        DisallowedMethod: { status: 'Forbidden', severity: 'Warn' },
-    } as const satisfies Record<WebhookError['reason']['_tag'], { readonly status: HttpStatus.Literal; readonly severity: LogLevel.Severity }>;
+    static readonly from = (reason: WebhookError['reason'], subject: string) => (cause?: unknown) => WebhookError.of(reason, subject, cause);
 
     // --- [REPORTING]
 
-    override get [ErrorReporter.ignore]() {
+    override get [ErrorReporter.severity](): LogLevel.Severity {
+        return this.reason._tag === 'UnsupportedMediaType' ? 'Info' : 'Warn';
+    }
+
+    override get [ErrorReporter.ignore](): boolean {
         return this[ErrorReporter.severity] === 'Info';
     }
 
-    override get [ErrorReporter.severity]() {
-        return WebhookError.#byReason[this.reason._tag].severity;
-    }
-
     override get [ErrorReporter.attributes]() {
-        return { reason: this.reason._tag, subject: this.subject };
-    }
-
-    // --- [HTTP]
-
-    [HttpServerRespondable.symbol]() {
-        return Effect.succeed(Problem.blank(WebhookError.#byReason[this.reason._tag].status, { detail: this.message }));
+        return ReasonError.attributes(this);
     }
 }
 

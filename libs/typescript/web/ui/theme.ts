@@ -3,7 +3,6 @@ import { ColorScheme } from '@rasm/color/theme/scheme';
 import { FontFallback } from '@rasm/typography/font/fallback';
 import { TypeScale } from '@rasm/typography/scale';
 import { Array, Duration, Number, Option, Record, Result, Schema, Struct } from 'effect';
-import type { GenericFontFamily } from 'lightningcss';
 import { createGeneratorEasing, generateLinearEasing, spring } from 'motion-dom';
 import { type ChildProps, parse, root } from 'postcss';
 import customMedia from 'postcss-custom-media';
@@ -18,7 +17,7 @@ const STACKING = ['raised', 'sticky'] as const;
 
 const FONTS = ['body', 'heading', 'code'] as const;
 
-const GENERIC = ['serif', 'sans-serif', 'cursive', 'fantasy', 'monospace', 'system-ui', 'emoji', 'math', 'fangsong', 'ui-serif', 'ui-sans-serif', 'ui-monospace', 'ui-rounded'] as const satisfies readonly GenericFontFamily[];
+const GENERIC = ['serif', 'sans-serif', 'cursive', 'fantasy', 'monospace', 'system-ui', 'emoji', 'math', 'fangsong', 'ui-serif', 'ui-sans-serif', 'ui-monospace', 'ui-rounded'] as const;
 
 const STYLESHEET_READS = { space: { negative: 3, positive: 1 }, motion: 2, elevation: 3 } as const;
 

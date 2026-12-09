@@ -9,9 +9,9 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./preferences/file.node": "./preferences/file.node.ts",
+        "./preferences.node": "./preferences.node.ts",
         "./render": "./render.ts",
-        "./scripting/alerts.es5": "./scripting/alerts.es5.ts",
+        "./scripting/alert-suppression.es5": "./scripting/alert-suppression.es5.ts",
         "./scripting/application": "./scripting/application.ts",
         "./scripting/declarations.node": "./scripting/declarations.node.ts",
         "./workspace/shortcuts.node": "./workspace/shortcuts.node.ts",

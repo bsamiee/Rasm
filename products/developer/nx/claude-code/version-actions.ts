@@ -1,31 +1,25 @@
-import { paths } from '@rasm/nx/paths';
-import { versionActions } from '@rasm/nx/version-actions';
+import { versionActions } from '@rasm/nx/release/version-actions';
+import { paths } from '@rasm/nx/workspace/paths';
 import { Array, Cause, Effect, Option, Predicate, Schema } from 'effect';
 import { applyEdits, modify } from 'jsonc-parser';
+import { Manifest } from '#/manifest';
 import { Marketplace } from '#/marketplace';
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const MANIFEST = '.claude-plugin/plugin.json';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Options = Schema.Struct({ marketplace: Marketplace.Location });
-const PluginManifest = Schema.fromJsonString(Schema.Struct({ name: Schema.NonEmptyString, version: Schema.NonEmptyString }));
 const Archive = Schema.Struct({ source: Schema.Literal('archive') });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const ClaudeCodeVersionActions = versionActions({
     options: Options,
-    manifests: [MANIFEST],
-    decode: ({ text, file }) => Schema.decodeEffect(PluginManifest)(text).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} states no name and version`))),
+    manifests: [Manifest.file],
+    decode: ({ text, file }) => Schema.decodeEffect(Manifest.Versioned)(text).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} states no name and version`))),
 })({
     readVersion: ({ manifest }) => Effect.succeed(manifest.version),
     updateVersion: Effect.fnUntraced(function* ({ actions: { projectGraphNode, releaseGroup }, tree, options, manifestPath, manifestsToUpdate, decode, read }, newVersion) {
-        const version = yield* versionActions.requireStableSemver(newVersion, manifestPath(MANIFEST));
+        const version = yield* versionActions.requireStableSemver(newVersion, manifestPath(Manifest.file));
         const marketplace = paths.normalizeRoot(options.marketplace);
         const edits = yield* Effect.forEach(
             manifestsToUpdate,

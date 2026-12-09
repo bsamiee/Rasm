@@ -135,13 +135,7 @@ const TuiHarness = {
                 ),
             type: (text: string) =>
                 Effect.andThen(
-                    Effect.promise(() =>
-                        setup.mockInput.pressKeys(
-                            Iterator.from(GRAPHEMES.segment(text))
-                                .map(({ segment }) => segment)
-                                .toArray(),
-                        ),
-                    ),
+                    Effect.promise(() => setup.mockInput.pressKeys([...GRAPHEMES.segment(text)].map(({ segment }) => segment))),
                     settle,
                 ),
             paste: (text: string) =>

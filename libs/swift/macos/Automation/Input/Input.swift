@@ -83,11 +83,11 @@ extension Input {
     func timeline(
         doubleClick interval: Duration,
         keyRepeat: (delay: Duration, interval: Duration)?,
-        frame: (SIMD2<Double>?) throws(ApplicationFailure) -> Duration,
+        frame: (SIMD2<Double>?) throws(AutomationError) -> Duration,
         layout: (Character, Set<Modifier>) -> [Stroke]?,
         clickState first: Int64,
         using generator: inout some RandomNumberGenerator,
-    ) throws(ApplicationFailure) -> [(offset: Duration, event: CGEvent)] {
+    ) throws(AutomationError) -> [(offset: Duration, event: CGEvent)] {
         let timing = try computeTiming(doubleClick: interval, keyRepeat: keyRepeat, frame: frame, clickState: first, using: &generator)
         let held = CGEventFlags(modifiers.map(\.key.flag))
         let pen: Bool = path.first.map { sample in sample.pressure != nil || sample.tilt != nil } ?? false
@@ -115,10 +115,10 @@ extension Input {
     private func computeTiming(
         doubleClick interval: Duration,
         keyRepeat: (delay: Duration, interval: Duration)?,
-        frame: (SIMD2<Double>?) throws(ApplicationFailure) -> Duration,
+        frame: (SIMD2<Double>?) throws(AutomationError) -> Duration,
         clickState first: Int64,
         using generator: inout some RandomNumberGenerator,
-    ) throws(ApplicationFailure) -> Timing {
+    ) throws(AutomationError) -> Timing {
         let walked: [Double]
         let travel: Double
         let isDrag: Bool
@@ -174,7 +174,7 @@ extension Input {
                 : max(pressDuration, min(interval / 4, .milliseconds(80))))
         let least: Duration = max(every - schedule.jitter, pressDuration) * (schedule.count - 1) + pressDuration
         guard least <= Self.replyLimit else {
-            throw ApplicationFailure(subject: "\(schedule.count)x \(contact)", reason: .pastReplyDeadline(Self.replyLimit))
+            throw AutomationError(subject: "\(schedule.count)x \(contact)", reason: .pastReplyDeadline(Self.replyLimit))
         }
         let initial: (start: Duration, clickState: Int64, edges: Set<Edge>) = (.zero, first, edges.union(schedule.count > 1 ? [Edge.up] : []))
         let presses: [(start: Duration, clickState: Int64, edges: Set<Edge>)] = (1..<schedule.count).reduce(into: [initial]) { presses, index in
@@ -187,7 +187,7 @@ extension Input {
 
     // --- [CONTACTS]
 
-    private func pointerTimeline(button: CGMouseButton?, timing: Timing, pen: Bool, held: CGEventFlags) throws(ApplicationFailure) -> [(offset: Duration, event: CGEvent)] {
+    private func pointerTimeline(button: CGMouseButton?, timing: Timing, pen: Bool, held: CGEventFlags) throws(AutomationError) -> [(offset: Duration, event: CGEvent)] {
         let ends: [Int] = timing.walked.enumerated().map { index, distance in
             index + 1 + Int((Double(timing.paced - timing.walked.count) * (timing.travel > 0 ? distance / timing.travel : Double(index + 1) / Double(timing.walked.count))).rounded())
         }
@@ -226,7 +226,7 @@ extension Input {
                 moments.append(contentsOf: lifted)
             }
         }
-        return try moments.map { offset, type, point, press throws(ApplicationFailure) -> (offset: Duration, event: CGEvent) in
+        return try moments.map { offset, type, point, press throws(AutomationError) -> (offset: Duration, event: CGEvent) in
             let sample: Sample = points[point]
             let up: Bool = type == types.up
             let delta: SIMD2<Double> = up || point == 0 ? .zero : sample.at.rounded(.toNearestOrAwayFromZero) - points[point - 1].at.rounded(.toNearestOrAwayFromZero)
@@ -249,7 +249,7 @@ extension Input {
         }
     }
 
-    private func wheelTimeline(by: SIMD2<Double>, unit: CGScrollEventUnit, timing: Timing, held: CGEventFlags) throws(ApplicationFailure) -> [(offset: Duration, event: CGEvent)] {
+    private func wheelTimeline(by: SIMD2<Double>, unit: CGScrollEventUnit, timing: Timing, held: CGEventFlags) throws(AutomationError) -> [(offset: Duration, event: CGEvent)] {
         let steps: Int = max(timing.paced, 1)
         let reached: [SIMD2<Double>] = (0...steps).map { index in (by * Double(index) / Double(steps)).rounded(.toNearestOrAwayFromZero) }
         let moments: [(offset: Duration, share: SIMD2<Double>, phase: CGScrollPhase)] = timing.presses.flatMap { press -> [(offset: Duration, share: SIMD2<Double>, phase: CGScrollPhase)] in
@@ -258,7 +258,7 @@ extension Input {
                 (press.start + timing.step * index, pair.0 - pair.1, index == 0 && press.edges.contains(.down) ? .began : .changed)
             } + ended
         }
-        return try moments.map { offset, share, phase throws(ApplicationFailure) -> (offset: Duration, event: CGEvent) in
+        return try moments.map { offset, share, phase throws(AutomationError) -> (offset: Duration, event: CGEvent) in
             let made = CGEvent(scrollWheelEvent2Source: nil, units: unit, wheelCount: 2, wheel1: Int32(share.y), wheel2: Int32(share.x), wheel3: 0)
             let event = try self.event(from: made, at: path.first?.at, flags: held)
             guard unit == .pixel else { return (offset, event) }
@@ -273,7 +273,7 @@ extension Input {
         keyRepeat: (delay: Duration, interval: Duration)?,
         layout: (Character, Set<Modifier>) -> [Stroke]?,
         held: CGEventFlags,
-    ) throws(ApplicationFailure) -> [(offset: Duration, event: CGEvent)] {
+    ) throws(AutomationError) -> [(offset: Duration, event: CGEvent)] {
         let strokes: [Stroke] = try key.strokes(holding: modifiers, on: layout)
         let repeats: [Duration] =
             keyRepeat.map { keyRepeat in
@@ -291,7 +291,7 @@ extension Input {
                     }
                 let downs: [Duration] = posted.contains(.down) ? [press.start] + (last ? repeats.map { offset in press.start + offset } : []) : []
                 let moments: [(offset: Duration, down: Bool)] = downs.map { offset in (offset, true) } + (posted.contains(.up) ? [(press.start + (last ? hold : .zero), false)] : [])
-                let typed: [(offset: Duration, event: CGEvent)] = try moments.map { offset, down throws(ApplicationFailure) -> (offset: Duration, event: CGEvent) in
+                let typed: [(offset: Duration, event: CGEvent)] = try moments.map { offset, down throws(AutomationError) -> (offset: Duration, event: CGEvent) in
                     (offset, try event(from: CGEvent(keyboardEventSource: nil, virtualKey: stroke.code, keyDown: down), at: path.first?.at, flags: stroke.flags, text: down ? stroke.text : nil))
                 }
                 let added: [Modifier] = Modifier.allCases.filter { modifier in stroke.flags.contains(modifier.key.flag) && !modifiers.contains(modifier) }
@@ -305,7 +305,7 @@ extension Input {
         text: String,
         presses: [(start: Duration, clickState: Int64, edges: Set<Edge>)],
         held: CGEventFlags,
-    ) throws(ApplicationFailure) -> [(offset: Duration, event: CGEvent)] {
+    ) throws(AutomationError) -> [(offset: Duration, event: CGEvent)] {
         let segments: [TextSegment] = text.unicodeInputSegments()
         let gap: Duration = segments.count > 1 ? .milliseconds(1) : .zero
         var typed: [(offset: Duration, event: CGEvent)] = []
@@ -335,9 +335,9 @@ extension Input {
         pen: Bool,
         held: CGEventFlags,
         endOffset: Duration,
-    ) throws(ApplicationFailure) -> (enter: [(offset: Duration, event: CGEvent)], leave: [(offset: Duration, event: CGEvent)]) {
+    ) throws(AutomationError) -> (enter: [(offset: Duration, event: CGEvent)], leave: [(offset: Duration, event: CGEvent)]) {
         guard pen else { return ([], []) }
-        func make(entering: Bool, offset: Duration) throws(ApplicationFailure) -> [(offset: Duration, event: CGEvent)] {
+        func make(entering: Bool, offset: Duration) throws(AutomationError) -> [(offset: Duration, event: CGEvent)] {
             guard edges.contains(entering ? .down : .up) else { return [] }
             let event = try self.event(from: CGEvent(source: nil), at: (entering ? path.first : path.last)?.at, flags: held)
             let capabilities = NX_TABLET_CAPABILITY_ABSXMASK | NX_TABLET_CAPABILITY_ABSYMASK | NX_TABLET_CAPABILITY_PRESSUREMASK | NX_TABLET_CAPABILITY_TILTXMASK | NX_TABLET_CAPABILITY_TILTYMASK
@@ -356,7 +356,7 @@ extension Input {
         holding base: CGEventFlags,
         around inner: [(offset: Duration, event: CGEvent)],
         edges: Set<Edge>,
-    ) throws(ApplicationFailure) -> [(offset: Duration, event: CGEvent)] {
+    ) throws(AutomationError) -> [(offset: Duration, event: CGEvent)] {
         let all: CGEventFlags = base.union(CGEventFlags(added.map(\.key.flag)))
         let opening: [(offset: Duration, modifier: Modifier, flags: CGEventFlags)] = (edges.contains(.down) ? added : []).reduce(into: []) { built, modifier in
             built.append((inner.first?.offset ?? .zero, modifier, (built.last?.flags ?? base).union(modifier.key.flag)))
@@ -364,14 +364,14 @@ extension Input {
         let closing: [(offset: Duration, modifier: Modifier, flags: CGEventFlags)] = (edges.contains(.up) ? added : []).reversed().reduce(into: []) { built, modifier in
             built.append((inner.last?.offset ?? hold, modifier, (built.last?.flags ?? all).subtracting(modifier.key.flag)))
         }
-        let changed: [(offset: Duration, event: CGEvent)] = try (opening + closing).map { offset, modifier, flags throws(ApplicationFailure) -> (offset: Duration, event: CGEvent) in
+        let changed: [(offset: Duration, event: CGEvent)] = try (opening + closing).map { offset, modifier, flags throws(AutomationError) -> (offset: Duration, event: CGEvent) in
             (offset, try event(from: CGEvent(keyboardEventSource: nil, virtualKey: modifier.key.code, keyDown: flags.contains(modifier.key.flag)), at: path.first?.at, flags: flags))
         }
         return Array(changed.prefix(opening.count)) + inner + changed.suffix(closing.count)
     }
 
-    private func event(from made: CGEvent?, at point: SIMD2<Double>?, flags: CGEventFlags, text: Stroke.Text? = nil) throws(ApplicationFailure) -> CGEvent {
-        guard let made else { throw ApplicationFailure(subject: "\(contact)", reason: .refused) }
+    private func event(from made: CGEvent?, at point: SIMD2<Double>?, flags: CGEventFlags, text: Stroke.Text? = nil) throws(AutomationError) -> CGEvent {
+        guard let made else { throw AutomationError(subject: "\(contact)", reason: .refused) }
         let own: CGEventFlags = made.type == .keyDown || made.type == .keyUp ? made.flags.intersection([.maskHelp, .maskSecondaryFn, .maskNumericPad]) : []
         made.flags = own.union(flags)
         if let point { made.location = CGPoint(x: point.x, y: point.y) }

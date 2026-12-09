@@ -1,4 +1,4 @@
-import { Array, type Cause, Combiner, Data, Effect, Equal, Function, HashMap, HashSet, Iterable, Match, Number, Option, Predicate, Record, Ref, Stream, String, Struct } from 'effect';
+import { Array, Combiner, Data, Effect, Equal, Function, HashMap, HashSet, Iterable, Match, Number, Option, Predicate, Record, Ref, Stream, String, Struct } from 'effect';
 import { BinCmdOperator, CaseOperator, type Command, type Lit, type Node, RedirOperator, type Stmt, walk, type Word } from 'sh-syntax';
 import { Arguments } from '#/analysis/arguments';
 import { Invocation } from '#/analysis/invocation';
@@ -23,7 +23,7 @@ type Visit = { readonly node: Node; readonly parent: Node | null; readonly prop:
 type Hosts = {
     readonly parse: (source: string, dialect: Script['dialect']) => Effect.Effect<Script, ShellError>;
     readonly probe: (shell: string, environment: Record.ReadonlyRecord<string, string>) => Effect.Effect<Option.Option<Script['dialect']>>;
-    readonly read: (path: string) => Effect.Effect<Option.Option<string>, Cause.NoSuchElementError>;
+    readonly read: (path: string) => Effect.Effect<Reading>;
     readonly directory: (path: string) => Effect.Effect<boolean>;
     readonly programs: (program: string) => Effect.Effect<Option.Option<Usage>, ShellError>;
 };
@@ -59,6 +59,9 @@ const pipes: ReadonlySet<number> = new Set([BinCmdOperator.Pipe, BinCmdOperator.
 const escapes: Record.ReadonlyRecord<string, string> = { '%%': '%', '\\\\': '\\', '\\n': '\n', '\\t': '\t' };
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+type Reading = Data.TaggedEnum<{ Missing: object; Opaque: object; Text: { readonly text: string } }>;
+const Reading = Data.taggedEnum<Reading>();
 
 const rebindStatus = ({ zero, nonzero }: Pick<FlowFields, 'zero' | 'nonzero'>) => ({
     zero: Option.map(zero, (state) => state.bind(status, Binding.Known({ value: '0' }))),
@@ -187,7 +190,15 @@ class Context extends Data.Class<{
             const cached = HashMap.get(yield* Ref.get(files), file);
             return yield* Option.match(cached, {
                 onSome: Effect.succeed,
-                onNone: () => Effect.catchTag(read(file), 'NoSuchElementError', () => Effect.succeed(missing)),
+                onNone: () =>
+                    Effect.map(
+                        read(file),
+                        Reading.$match({
+                            Missing: () => missing,
+                            Opaque: () => Option.none(),
+                            Text: ({ text }) => Option.some(text),
+                        }),
+                    ),
             });
         });
     }
@@ -819,12 +830,15 @@ const forms: { readonly [T in Command['type']]: (form: Extract<Command, { readon
     },
 };
 const dispatch = Match.type<Command>().pipe(Match.discriminatorsExhaustive('type')(forms));
-const analyze = Effect.fnUntraced(function* (script: Script, hosts: Hosts): Effect.fn.Return<readonly Invocation[], ShellError> {
-    const files = yield* Ref.make(HashMap.empty<string, Option.Option<string>>());
-    const at = { within: [], stage: Option.none(), stdin: Invocation.Stdin.Inherited(), background: false, repeated: Option.none() };
-    const context = new Context({ hosts: { ...hosts, origin: script, files }, script, remote: Option.none(), visited: HashSet.make([Option.none(), script.source] as const), aliased: new Set(), calls: new Set(), at });
-    return Array.dedupe((yield* run(script.tree.syntax.stmts, State.start(script.scope, script.dialect), context)).found);
-});
+const analyze = Object.assign(
+    Effect.fnUntraced(function* (script: Script, hosts: Hosts): Effect.fn.Return<readonly Invocation[], ShellError> {
+        const files = yield* Ref.make(HashMap.empty<string, Option.Option<string>>());
+        const at = { within: [], stage: Option.none(), stdin: Invocation.Stdin.Inherited(), background: false, repeated: Option.none() };
+        const context = new Context({ hosts: { ...hosts, origin: script, files }, script, remote: Option.none(), visited: HashSet.make([Option.none(), script.source] as const), aliased: new Set(), calls: new Set(), at });
+        return Array.dedupe((yield* run(script.tree.syntax.stmts, State.start(script.scope, script.dialect), context)).found);
+    }),
+    { Reading },
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

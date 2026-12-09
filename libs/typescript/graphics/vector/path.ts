@@ -3,7 +3,6 @@ import { area, closestPointOnBezier, evalDeCasteljau, fromTo, getBoundingBox, ha
 import { grahamScan } from 'flo-graham-scan';
 import type { EqualizeOptions, NormalSegment, PathArray, PathSegment } from 'svg-path-commander';
 import { arcTools, equalize, normalizePath, parsePathString, pathToString, resamplePath, reversePath, shapeToPathArray } from 'svg-path-commander/util';
-import { applyToPoint } from 'transformation-matrix';
 import { VectorError } from '#/errors';
 import { CurveKernel } from '#/kernels/curve';
 import { Box } from '#/primitives/box';
@@ -85,7 +84,7 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
         Schema.decodeTo(
             Path,
             SchemaTransformation.transformEffect({
-                decode: (data, options) => Result.try({ try: () => ({ contours: fromPathArray(parsePathString(data)).contours }), catch: () => new SchemaIssue.InvalidValue({ message: 'SVG path data grammar' }, data, options) }).pipe(Effect.fromResult),
+                decode: (data, options) => Result.try({ try: () => ({ contours: fromPathArray(parsePathString(data)).contours }), catch: () => new SchemaIssue.InvalidValue({ expected: 'SVG path data grammar' }, data, options) }).pipe(Effect.fromResult),
                 encode: (encoded) => Effect.succeed(pathToString(toPathArray(encoded), 'off')),
             }),
         ),
@@ -159,14 +158,14 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
         Polygon: ({ points }) => Path.fromPolygons([points]),
     });
 
-    static readonly hull = (points: Iterable<Point>): Path => Path.fromPolygons(Option.toArray(Option.fromUndefinedOr(grahamScan(Array.fromIterable(points).map(Point.toTuple), false))).map(Array.map(Point.fromTuple)));
+    static readonly convexHull = (points: Iterable<Point>): Path => Path.fromPolygons(Option.toArray(Option.fromUndefinedOr(grahamScan(Array.fromIterable(points).map(Point.toTuple), false))).map(Array.map(Point.fromTuple)));
 
     static readonly concat = (...paths: readonly Path[]): Path => Path.make({ contours: paths.flatMap(Struct.get('contours')) });
 
     static readonly equalize = (a: Path, b: Path, options?: EqualizeOptions): Result.Result<readonly [Path, Path], VectorError> =>
         a.isEmpty || b.isEmpty
             ? Result.succeed(Tuple.make(a, b))
-            : Result.try({ try: () => equalize(toPathArray(a), toPathArray(b), options), catch: VectorError.of('Refused', `equalized point count ${options?.points ?? 'auto'}`) }).pipe(Result.map(([left, right]) => Tuple.make(fromPathArray(left), fromPathArray(right))));
+            : Result.try({ try: () => equalize(toPathArray(a), toPathArray(b), options), catch: VectorError.from({ _tag: 'Refused' }, `equalized point count ${options?.points ?? 'auto'}`) }).pipe(Result.map(([left, right]) => Tuple.make(fromPathArray(left), fromPathArray(right))));
 
     static readonly interpolate = (a: Path, b: Path, factor: number): Result.Result<Path, VectorError> => {
         const structure = (path: Path) => path.contours.map(({ segments, closed }) => ({ kinds: segments.map(Struct.get('_tag')), closed }));
@@ -178,8 +177,8 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
                       segments: Array.zipWith(from.segments, to.segments, (left, right) => curveToSegment(Array.zipWith(segmentPoints(left), segmentPoints(right), lerp))),
                       closed: from.closed,
                   })),
-              }).pipe(Result.mapError(VectorError.of('Refused', `interpolation factor ${factor}`)))
-            : Result.fail(VectorError.of('Refused', 'interpolated paths of differing structure')());
+              }).pipe(Result.mapError(VectorError.from({ _tag: 'Refused' }, `interpolation factor ${factor}`)))
+            : Result.fail(VectorError.of({ _tag: 'Refused' }, 'interpolated paths of differing structure'));
     };
 
     // --- [PROPERTIES]
@@ -208,12 +207,12 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
         return Path.make({ contours: this.contours.map(({ start, segments, closed }) => ({ start: f(start), segments: segments.map((segment) => curveToSegment(segmentPoints(segment).map((point) => f(point)))), closed })) });
     }
     transform(matrix: Transform): Path {
-        return this.map((point) => applyToPoint(matrix, point));
+        return this.map((point) => matrix.apply(point));
     }
-    reversed(): Path {
+    reverse(): Path {
         return fromPathArray(reversePath(toPathArray({ contours: this.contours.toReversed() })));
     }
-    closed(): Path {
+    close(): Path {
         return Path.make({ contours: this.contours.map((contour) => ({ ...contour, closed: true })) });
     }
     flatten(tolerance: typeof Tolerance.Type): Path {

@@ -6,7 +6,7 @@
     "include": ["**/*.node.ts"],
     "references": [
         {
-            "path": "./tsconfig.shared.json"
+            "path": "./tsconfig.lib.json"
         },
         {
             "path": "../object-model/tsconfig.lib.json"

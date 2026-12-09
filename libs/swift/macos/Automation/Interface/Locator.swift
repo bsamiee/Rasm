@@ -104,7 +104,7 @@ package struct Locator: Codable, Hashable, Sendable {
         }
     }
 
-    private static let encoder: JSONEncoder = JSONLines.encoder
+    private static let encoder: JSONEncoder = JSONLines.encoder(sortedKeys: true)
     private static let decoder = JSONDecoder()
 
     let steps: [Step]
@@ -115,11 +115,11 @@ package struct Locator: Codable, Hashable, Sendable {
 
     func appending(_ step: Step) -> Self { Self(steps: steps + CollectionOfOne(step)) }
 
-    func text() throws(ApplicationFailure) -> String {
+    func text() throws(AutomationError) -> String {
         do {
             return String(decoding: try Self.encoder.encode(stored.steps), as: UTF8.self)
         } catch {
-            throw ApplicationFailure(subject: "Address of \(steps.map(\.role.token).joined(separator: " > "))", reason: .foundation(error as NSError))
+            throw AutomationError(subject: "Address of \(steps.map(\.role.token).joined(separator: " > "))", reason: .foundation(error as NSError))
         }
     }
 

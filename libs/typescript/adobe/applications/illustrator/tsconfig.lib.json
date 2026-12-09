@@ -1,5 +1,8 @@
 {
     "extends": "../../platform/uxp/tsconfig.base.json",
+    "compilerOptions": {
+        "emitDeclarationOnly": true
+    },
     "include": ["**/*.ts"],
     "exclude": ["dist", "**/*.node.ts", "**/*.es5.ts"],
     "references": [

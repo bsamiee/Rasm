@@ -1,6 +1,6 @@
 import { LibsqlClient } from '@effect/sql-libsql';
-import { Engine } from '#/dialects/engine';
 import { sqliteDialect } from '#/dialects/sqlite/dialect';
+import { Engine } from '#/engine';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

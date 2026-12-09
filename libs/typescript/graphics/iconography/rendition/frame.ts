@@ -2,7 +2,7 @@ import { Color } from '@rasm/color/color';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Effect, Option, Schema, Struct } from 'effect';
-import type { Ink } from '#/source/ink';
+import type { Ink } from '#/rendition/ink';
 import type { Master } from '#/source/master';
 
 // --- [TYPES] ---------------------------------------------------------------------------

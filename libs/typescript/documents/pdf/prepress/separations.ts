@@ -1,3 +1,4 @@
+import { Box } from '@rasm/vector/primitives/box';
 import { Array, Cause, Effect, Number, Option, Order, Record, Schema, SchemaGetter } from 'effect';
 import { Raster } from '#/content/raster';
 import { Document } from '#/document';
@@ -28,22 +29,23 @@ const Output = {
 class Options extends Schema.Opaque<Options>()(
     Schema.Struct({
         resolution: Raster.Options.fields.resolution,
-        pages: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)).pipe(Schema.NonEmptyArray)),
+        pages: Schema.optionalKey(Schema.Natural.pipe(Schema.NonEmptyArray)),
     }),
 ) {}
 
-class Coverage extends Schema.Opaque<Coverage>()(Schema.Struct({ ...Options.fields, limit: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))) })) {}
+class Coverage extends Schema.Opaque<Coverage>()(Schema.Struct({ ...Options.fields, limit: Schema.optionalKey(Box.Extent) })) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const measure = (samples: Uint8ClampedArray<ArrayBuffer> | Uint16Array<ArrayBuffer>, above: number) => ({
-    mean: Number.sumAll(samples) / (samples.length * SAMPLE_MAX),
-    peak: Iterator.from(samples).reduce((peak, sample) => Math.max(peak, sample), 0) / SAMPLE_MAX,
-    area:
-        Iterator.from(samples)
-            .filter((sample) => sample > above)
-            .reduce(Number.increment, 0) / samples.length,
-});
+const measure = (samples: Uint8ClampedArray<ArrayBuffer> | Uint16Array<ArrayBuffer>, above: number) => {
+    const stats = { sum: 0, peak: 0, count: 0 };
+    samples.forEach((sample) => {
+        stats.sum += sample;
+        stats.peak = Math.max(stats.peak, sample);
+        stats.count += sample > above ? 1 : 0;
+    });
+    return samples.length === 0 ? { mean: 0, peak: 0, area: 0 } : { mean: stats.sum / (samples.length * SAMPLE_MAX), peak: stats.peak / SAMPLE_MAX, area: stats.count / samples.length };
+};
 
 const plates = Effect.fn('Separations.plates')(function* (bytes: Uint8Array, options: Options) {
     const { resolution, pages } = yield* Schema.decodeEffect(Options)(options);
@@ -72,7 +74,7 @@ const plates = Effect.fn('Separations.plates')(function* (bytes: Uint8Array, opt
     );
     const indices = Option.getOrElse(selected, () => composites.map((_, index) => index));
     const missing = indices.slice(composites.length);
-    yield* Effect.when(new Cause.NoSuchElementError(`page indices ${missing.join(', ')} outside the document`), Effect.succeed(Array.isArrayNonEmpty(missing)));
+    yield* Effect.when(new Cause.NoSuchElementError(`page indices ${missing.join(', ')} outside 0..${composites.length - 1}`), Effect.succeed(Array.isArrayNonEmpty(missing)));
     return Array.zipWith(composites, indices, ({ ordinal, tiff }, page) => ({
         page,
         composite: tiff,
@@ -99,11 +101,15 @@ const coverage = Effect.fn('Separations.coverage')(function* (bytes: Uint8Array,
                         },
                         `page ${page + 1} separation`,
                     );
-                    const samples = pixmap.getPixels().slice();
-                    return { plate, samples, view: new DataView(samples.buffer) };
+                    return { plate, samples: pixmap.getPixels().slice() };
                 }),
             );
-            const total = Uint16Array.from({ length: image.getWidth() * image.getHeight() }, (_, pixel) => inks.reduce((sum, { view }) => sum + view.getUint8(pixel), 0));
+            const total = new Uint16Array(image.getWidth() * image.getHeight());
+            inks.forEach(({ samples }) => {
+                samples.forEach((sample, pixel) => {
+                    total[pixel] = (total[pixel] ?? 0) + sample;
+                });
+            });
             return { page, plates: inks.map(({ plate, samples }) => ({ plate, ...measure(samples, 0) })), total: measure(total, limit * SAMPLE_MAX) };
         }).pipe(Effect.scoped),
     );

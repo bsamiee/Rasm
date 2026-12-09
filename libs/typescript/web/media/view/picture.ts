@@ -3,8 +3,8 @@ import { Array, Effect, Function, Option, Schema, Struct } from 'effect';
 import { Mount } from 'effect/ui';
 import { Html, HtmlHead } from 'effect/ui/html';
 import { MediaAsset } from '#/asset';
-import { Rendition } from '#/asset/rendition';
-import { Load } from '#/view/load';
+import { Rendition } from '#/rendition';
+import { Load } from '#/view/media-load';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

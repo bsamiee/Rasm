@@ -1,14 +1,14 @@
 import { CacheControl } from '@rasm/http/message/cache-control';
-import { WebApp } from '@rasm/web-hosting/app';
+import { App } from '@rasm/web-hosting/app';
 import { Duration } from 'effect';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const hosting = WebApp.make({
+const hosting = App.make({
     name: 'portfolio',
     env: {
-        DB: WebApp.Binding.Sqlite(),
-        BUCKET: WebApp.Binding.Bucket({
+        DB: App.Binding.Sqlite(),
+        BUCKET: App.Binding.Bucket({
             abortMultipartUpload: Duration.weeks(1),
             expire: { production: {}, preview: { '': Duration.weeks(1) } },
             infrequentAccess: {},

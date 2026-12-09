@@ -1,4 +1,4 @@
-import { globSync } from 'node:fs';
+import { existsSync, globSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { pid } from 'node:process';
 import { pathToFileURL } from 'node:url';
@@ -55,7 +55,7 @@ export default defineConfig({
         attachmentsDir: join(ARTIFACTS, 'attachments'),
         silent: 'passed-only',
         projects: globSync(patterns.positive, { cwd: import.meta.dirname, exclude: ['**/node_modules/**', '**/.*/**'] })
-            .filter(Predicate.and((file: string) => file !== 'package.json', buildPackageJsonWorkspacesMatcher(patterns)))
+            .filter(Predicate.and((file: string) => file !== 'package.json' && !existsSync(join(import.meta.dirname, dirname(file), 'vitest.config.ts')), buildPackageJsonWorkspacesMatcher(patterns)))
             .flatMap((file): TestProjectInlineConfiguration[] => {
                 const root = dirname(file);
                 const { name, devDependencies = {}, peerDependencies = {} } = readJsonFile<PackageJson>(join(import.meta.dirname, file));
@@ -97,7 +97,7 @@ export default defineConfig({
                               { root, plugins: [bounded], test: { ...test, name: `${name} node`, exclude: [...defaultExclude, WORKERS] } },
                               { root, plugins: [cloudflareTest({ config: true })], test: { ...test, name: `${name} workers`, include: [WORKERS] } },
                           ]),
-                          Match.when({ vitest: Match.string }, () => [{ root, plugins: [bounded], test }]),
+                          Match.when({ vitest: Match.string }, () => [{ root, plugins: [bounded], test: { ...test, exclude: [...defaultExclude, '**/*.spec.ts'] } }]),
                           Match.orElse(() => []),
                       );
             }),

@@ -45,7 +45,7 @@ final class ImagePerformanceTests: XCTestCase {
                 return
             }
             startMeasuring()
-            let changed = Result { () throws(ApplicationFailure) -> Bool in try after.drew(after: first, second) }
+            let changed = Result { () throws(AutomationError) -> Bool in try after.drew(after: first, second) }
             stopMeasuring()
             XCTAssertEqual(changed, .success(true))
         }
@@ -62,7 +62,7 @@ final class ImagePerformanceTests: XCTestCase {
                 return
             }
             startMeasuring()
-            let contrasts = Result { () throws(ApplicationFailure) -> [Float] in try image.contrasts(in: areas) }
+            let contrasts = Result { () throws(AutomationError) -> [Float] in try image.contrasts(in: areas) }
             stopMeasuring()
             XCTAssertEqual(contrasts.map(\.count), .success(areas.count))
         }

@@ -18,4 +18,4 @@ rule:
               - has: { field: key, regex: '^on(None|Some|Empty|NonEmpty|False|True)$' }
               - has: { field: value, kind: arrow_function, has: { field: body, matches: void-effect } }
               - inside: { kind: object, inside: { kind: arguments, inside: { matches: case-match } } }
-message: '`Effect.void` stands for a branch that runs nothing, run the other effect through `Effect.when(<effect>, Effect.succeed(<condition>))`, `Effect.transposeOption(Option.map(<option>, <effect>))`, or an operation taking the non-empty array'
+message: '`Effect.void` stands for a branch that runs nothing, run other effect through `Effect.when(<effect>, Effect.succeed(<condition>))`, `Effect.transposeOption(Option.map(<option>, <effect>))`, or an operation taking the non-empty array'

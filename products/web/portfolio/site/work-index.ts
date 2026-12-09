@@ -1,8 +1,8 @@
 import { SectionNav } from '@rasm/web-ui/navigation/section-nav';
 import { Array, Option, Schema } from 'effect';
 import type { Html } from 'effect/ui/html';
-import { Labels } from '#/media/labels';
-import type { Entry } from '#/model/portfolio';
+import { Labels } from '#/model/labels';
+import type { Portfolio } from '#/model/portfolio';
 import { SiteNavigation } from '#/site/navigation';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -10,10 +10,10 @@ import { SiteNavigation } from '#/site/navigation';
 const WorkIndex = <Msg>(
     h: Html.H<Msg>,
     options: {
-        readonly entries: readonly Entry[];
-        readonly active: Entry['id'] | null;
-        readonly onJump: (entry: Entry) => Msg;
-        readonly onSettled: (project: Option.Option<Entry['id']>) => Msg;
+        readonly entries: readonly (typeof Portfolio.Entry)['Type'][];
+        readonly active: (typeof Portfolio.Entry)['Type']['id'] | null;
+        readonly onJump: (entry: (typeof Portfolio.Entry)['Type']) => Msg;
+        readonly onSettled: (project: Option.Option<(typeof Portfolio.Entry)['Type']['id']>) => Msg;
     },
 ) =>
     h.nav.attr('aria-label', 'Work index').children(
@@ -37,7 +37,7 @@ const WorkIndex = <Msg>(
                       .value(options.active ?? '')
                       .on('change', ({ value }) => Array.findFirst(options.entries, ({ id }) => id === value).pipe(Option.map(options.onJump), Option.getOrUndefined))
                       .children(
-                          h.option.attrs({ disabled: '', value: '' }).children('Select work'),
+                          h.option.attrs({ disabled: '', value: '' }).children('Select'),
                           options.entries.map((entry, index) =>
                               h.option
                                   .key(entry.id)

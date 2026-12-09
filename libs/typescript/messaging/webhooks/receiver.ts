@@ -1,19 +1,20 @@
-import { METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES, METRIC_MESSAGING_PROCESS_DURATION } from '@opentelemetry/semantic-conventions/incubating';
-import { HttpBinding } from '@rasm/cloudevents/binding/http';
+import { ATTR_MESSAGING_OPERATION_NAME, ATTR_MESSAGING_SYSTEM_NAME, METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES, METRIC_MESSAGING_PROCESS_DURATION } from '@opentelemetry/semantic-conventions/incubating';
+import { HttpBinding } from '@rasm/cloudevents/bindings/http';
 import { HttpSecurityError } from '@rasm/http/errors';
 import { CacheControl } from '@rasm/http/message/cache-control';
+import { Problem } from '@rasm/http/message/problem';
 import { Egress } from '@rasm/http/policy/egress';
-import { Array, type Duration, Effect, Function, type Layer, Number, Option, Order, Predicate, Result, Schema, type Scope, String, type Types } from 'effect';
+import { OperationMetrics } from '@rasm/telemetry/metrics/operation';
+import { Array, type Duration, Effect, Filter, Function, type Layer, Number, Option, Order, Predicate, Result, Schema, type Scope, String, type Types } from 'effect';
 import { type CryptoError, Digest } from 'effect/crypto';
-import { Headers, HttpEffect, type HttpMiddleware, HttpRouter, type HttpServerError, HttpServerRequest, HttpServerResponse, Url } from 'effect/http';
-import { Delivery } from '#/delivery';
+import { Headers, HttpEffect, type HttpMiddleware, HttpRouter, type HttpServerError, HttpServerRequest, HttpServerResponse, type HttpStatus, Url } from 'effect/http';
 import type { Endpoint } from '#/endpoint';
 import { WebhookError } from '#/errors';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Verified = Effect.Success<ReturnType<Endpoint['protocol']['verify']>>;
-type MountRoute<Payload extends Schema.Top, EH, RH, E, R> = HttpRouter.Route<EH | E | CryptoError.CryptoError | HttpSecurityError | HttpServerError.HttpServerError | Schema.SchemaError | WebhookError, Exclude<RH | R | Payload['DecodingServices'], HttpRouter.Provided>>;
+type MountRoute<Payload extends Schema.Top, EH, RH, E, R> = HttpRouter.Route<Exclude<Exclude<EH | E, WebhookError>, HttpSecurityError> | CryptoError.CryptoError | HttpServerError.HttpServerError | Schema.SchemaError, Exclude<RH | R | Payload['DecodingServices'], HttpRouter.Provided>>;
 type VerifyingProtocol<KeyInput, Key, ELoad, RLoad, EVerify> = Endpoint['protocol'] & {
     loadKey(input: KeyInput): Effect.Effect<Key, ELoad, RLoad>;
     verify(keys: Array.NonEmptyReadonlyArray<Types.NoInfer<Key>>, request: HttpServerRequest.HttpServerRequest, tolerance: Duration.Duration): Effect.Effect<Verified, EVerify>;
@@ -44,6 +45,22 @@ interface ReceiverConfig<E, R> {
     readonly abuseProtection: (typeof AbuseProtection)['Type'] | undefined;
 }
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const problemStatus = {
+    UnsupportedMediaType: 'UnsupportedMediaType',
+    DisallowedOrigin: 'Forbidden',
+    DisallowedRate: 'Forbidden',
+    DisallowedCallback: 'Forbidden',
+    DisallowedMethod: 'Forbidden',
+} as const satisfies Record<WebhookError['reason']['_tag'], HttpStatus.Literal>;
+
+const respondProblems = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    effect.pipe(
+        Problem.respond<E, Exclude<E, WebhookError>>((error) => Filter.instanceOf(WebhookError)(error).pipe(Result.map((webhook) => Problem.blank(problemStatus[webhook.reason._tag], { detail: webhook.message })))),
+        Problem.respond<Exclude<E, WebhookError>, Exclude<Exclude<E, WebhookError>, HttpSecurityError>>((error) => Filter.instanceOf(HttpSecurityError)(error).pipe(Result.map(Problem.fromHttpSecurityError))),
+    );
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 const AbuseProtection = Schema.Struct({
@@ -58,11 +75,10 @@ const AbuseProtection = Schema.Struct({
 class Receiver<S extends Schema.Top = Schema.Top, E = never, R = never> {
     // --- [METRICS]
 
-    static readonly delivery = Delivery.make({
-        operation: 'receive',
-        span: 'Webhook.verify',
-        count: { name: METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES, description: 'Number of webhook deliveries received' },
-        duration: { name: METRIC_MESSAGING_PROCESS_DURATION, description: 'Duration of webhook verification and decoding in seconds' },
+    static readonly metrics = OperationMetrics.make({
+        duration: { name: METRIC_MESSAGING_PROCESS_DURATION },
+        count: { name: METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES },
+        attributes: { [ATTR_MESSAGING_SYSTEM_NAME]: 'webhook', [ATTR_MESSAGING_OPERATION_NAME]: 'receive' },
     });
 
     // --- [CONSTRUCTORS]
@@ -125,7 +141,7 @@ class Receiver<S extends Schema.Top = Schema.Top, E = never, R = never> {
         return Effect.map(Receiver.make({ ...options, endpoint }), (receiver) => receiver.route(path, handle, { uninterruptible, redactedParams }));
     }
 
-    static router<const Mounts extends readonly unknown[]>(
+    static layerRouter<const Mounts extends readonly unknown[]>(
         mounts: Mounts & { readonly [I in keyof Mounts]: Mounts[I] extends Effect.Effect<HttpRouter.Route<infer ERoute, infer RRoute>, infer EBuild, infer RBuild> ? Effect.Effect<HttpRouter.Route<ERoute, RRoute>, EBuild, RBuild> : never },
         options?: Parameters<typeof HttpRouter.addAll>[1],
     ): [Mounts[number]] extends [never]
@@ -133,83 +149,82 @@ class Receiver<S extends Schema.Top = Schema.Top, E = never, R = never> {
         : Mounts[number] extends Effect.Effect<HttpRouter.Route<infer ERoute, infer RRoute>, infer EBuild, infer RBuild>
           ? Layer.Layer<never, EBuild, HttpRouter.HttpRouter | Exclude<RBuild, Scope.Scope> | HttpRouter.Request.From<'Requires', Exclude<RRoute, HttpRouter.Provided>> | HttpRouter.Request.From<'Error', ERoute>>
           : never;
-    static router<ERoute, RRoute, EBuild, RBuild>(mounts: readonly Effect.Effect<HttpRouter.Route<ERoute, RRoute>, EBuild, RBuild>[], options?: Parameters<typeof HttpRouter.addAll>[1]) {
+    static layerRouter<ERoute, RRoute, EBuild, RBuild>(mounts: readonly Effect.Effect<HttpRouter.Route<ERoute, RRoute>, EBuild, RBuild>[], options?: Parameters<typeof HttpRouter.addAll>[1]) {
         return HttpRouter.addAll(Effect.all(mounts), options);
     }
 
     // --- [OPERATIONS]
 
     verify(request: HttpServerRequest.HttpServerRequest) {
-        return Receiver.delivery.measure(
-            Effect.gen({ self: this }, function* () {
-                const body = new Uint8Array(yield* Effect.provideService(request.arrayBuffer, HttpServerRequest.MaxBodySize, this.endpoint.maxBodySize));
-                const verified = yield* this.#config.verifySignature(request);
-                const event = yield* this.endpoint.decode(body);
-                yield* HttpSecurityError.rejectStale('event', this.endpoint.tolerance, { issued: this.endpoint.timestampOf(event) });
-                const id = yield* Option.fromUndefinedOr(verified.parameters.nonce).pipe(
-                    Option.filter(String.isNonEmpty),
-                    Option.orElse(() => this.endpoint.deliveryIdOf(event)),
-                    Option.match({ onNone: () => this.#config.digest.digestHex(Digest.sha256, body), onSome: Effect.succeed }),
-                );
-                return { id, event, queryAuth: verified.queryAuth === true };
-            }),
-        );
+        return Receiver.metrics
+            .measure(
+                Effect.gen({ self: this }, function* () {
+                    const body = new Uint8Array(yield* Effect.provideService(request.arrayBuffer, HttpServerRequest.MaxBodySize, this.endpoint.maxBodySize));
+                    const verified = yield* this.#config.verifySignature(request);
+                    const event = yield* this.endpoint.decode(body);
+                    yield* HttpSecurityError.rejectStale('event', this.endpoint.tolerance, { issued: this.endpoint.timestampOf(event) });
+                    const id = yield* Option.fromUndefinedOr(verified.parameters.nonce).pipe(
+                        Option.filter(String.isNonEmpty),
+                        Option.orElse(() => this.endpoint.deliveryIdOf(event)),
+                        Option.match({ onNone: () => this.#config.digest.digestHex(Digest.sha256, body), onSome: Effect.succeed }),
+                    );
+                    return { id, event, queryAuth: verified.queryAuth === true };
+                }),
+            )
+            .pipe(Effect.withSpan('Webhook.verify', { attributes: Receiver.metrics.attributes }, { captureStackTrace: false }));
     }
 
     receive<A, EAccept, RAccept>(
         accept: (delivery: VerifiedDelivery<S['Type']>) => Effect.Effect<A, EAccept, RAccept>,
-    ): Effect.Effect<HttpServerResponse.HttpServerResponse, EAccept | E | CryptoError.CryptoError | HttpSecurityError | HttpServerError.HttpServerError | Schema.SchemaError | WebhookError, RAccept | R | S['DecodingServices'] | HttpServerRequest.HttpServerRequest> {
+    ): Effect.Effect<HttpServerResponse.HttpServerResponse, Exclude<Exclude<EAccept | E, WebhookError>, HttpSecurityError> | CryptoError.CryptoError | HttpServerError.HttpServerError | Schema.SchemaError, RAccept | R | S['DecodingServices'] | HttpServerRequest.HttpServerRequest> {
         return Effect.gen({ self: this }, function* () {
             const [incoming, validation] = yield* Effect.all([HttpServerRequest.HttpServerRequest, HttpServerRequest.schemaHeaders(HttpBinding.ValidationRequest)]);
-            const { abuseProtection, respondChallenge, requireContentType } = this.#config;
+            const { abuseProtection, respondChallenge } = this.#config;
             const preflight = abuseProtection !== undefined && incoming.method === 'OPTIONS';
+            const methodResponse = incoming.method !== 'POST' && !preflight ? Option.some(HttpServerResponse.empty({ status: 405, headers: { allow: abuseProtection === undefined ? 'POST' : 'POST, OPTIONS' } })) : Option.none<HttpServerResponse.HttpServerResponse>();
             const origin = Option.fromUndefinedOr(validation['webhook-request-origin']);
             const allowedOrigin = Option.flatMap(origin, Schema.decodeOption(HttpBinding.Origin)).pipe(
                 Option.filter((domain) => abuseProtection?.allowedOrigins === '*' || abuseProtection?.allowedOrigins.includes(domain) === true),
                 Option.map((domain) => (abuseProtection?.allowedOrigins === '*' ? '*' : domain)),
             );
-            const contentType = Headers.get(incoming.headers, 'content-type');
-            yield* HttpServerResponse.empty({ status: 405, headers: { allow: abuseProtection === undefined ? 'POST' : 'POST, OPTIONS' } }).pipe(Effect.fail, Effect.when(Effect.succeed(incoming.method !== 'POST' && !preflight)));
-            yield* Effect.when(WebhookError.of({ _tag: 'DisallowedOrigin', origin }, 'webhook-request-origin')(), Effect.succeed(abuseProtection !== undefined && Option.isNone(allowedOrigin) && (preflight || abuseProtection.requireOriginHeader || Option.isSome(origin))));
+            yield* Effect.when(WebhookError.of({ _tag: 'DisallowedOrigin', origin }, 'webhook-request-origin'), Effect.succeed(Option.isNone(methodResponse) && abuseProtection !== undefined && Option.isNone(allowedOrigin) && (preflight || abuseProtection.requireOriginHeader || Option.isSome(origin))));
             yield* Option.fromUndefinedOr(validation['webhook-request-callback']).pipe(
-                Option.filter((callback) => preflight && !Option.exists(Option.fromUndefinedOr(abuseProtection.callbacks), (policy) => Result.isSuccess(Url.fromString(callback).pipe(Result.flatMap((url) => policy.check(url)))))),
-                Option.map((callback) => WebhookError.of({ _tag: 'DisallowedCallback', callback }, 'webhook-request-callback')()),
+                Option.filter((callback) => Option.isNone(methodResponse) && preflight && !Option.exists(Option.fromUndefinedOr(abuseProtection.callbacks), (policy) => Result.isSuccess(Url.fromString(callback).pipe(Result.flatMap((url) => policy.check(url)))))),
+                Option.map((callback) => WebhookError.of({ _tag: 'DisallowedCallback', callback }, 'webhook-request-callback')),
                 Effect.transposeOption,
             );
-            yield* allowedOrigin.pipe(
-                Option.filter(() => preflight),
-                Option.map((allowed) =>
-                    Schema.encodeEffect(HttpBinding.ValidationResponse)({
-                        allow: ['POST', 'OPTIONS'],
-                        'webhook-allowed-origin': allowed,
-                        'webhook-allowed-rate': Function.pipe(
-                            Array.getSomes([Option.fromUndefinedOr(validation['webhook-request-rate']).pipe(Option.filter(() => abuseProtection?.allowedRate !== '*')), Option.liftPredicate(abuseProtection?.allowedRate, Predicate.isNumber)]),
-                            Array.match({ onEmpty: () => '*' as const, onNonEmpty: Array.min(Order.Number) }),
-                        ),
-                    }).pipe(
-                        Effect.orDie,
-                        Effect.flatMap((allowance) => Effect.fail(HttpServerResponse.empty({ status: 200, headers: allowance }))),
-                    ),
-                ),
-                Effect.transposeOption,
-            );
-            yield* Effect.suspend(() => respondChallenge(incoming.headers)).pipe(
-                Effect.flatMap((challenged) =>
-                    challenged.pipe(
-                        Option.map((headers) => Effect.fail(HttpServerResponse.empty({ status: 204, headers }))),
-                        Effect.transposeOption,
-                    ),
-                ),
-                Effect.when(Headers.get(incoming.headers, 'webhook-challenge').pipe(Option.exists(String.isNonEmpty), Effect.succeed)),
-            );
-            yield* Effect.when(WebhookError.of({ _tag: 'UnsupportedMediaType', received: contentType, expected: this.endpoint.contentType }, 'content-type')(), Effect.succeed(requireContentType && !Option.exists(contentType, (value) => this.endpoint.matchesContentType(value))));
-            const delivery = yield* this.verify(incoming);
-            const response = yield* Option.match(this.endpoint.handshakeOf(delivery.event), {
+            const preflightResponse = Option.isSome(methodResponse)
+                ? methodResponse
+                : yield* Option.filter(allowedOrigin, () => preflight).pipe(
+                      Option.map((allowed) =>
+                          Schema.encodeEffect(HttpBinding.ValidationResponse)({
+                              allow: ['POST', 'OPTIONS'],
+                              'webhook-allowed-origin': allowed,
+                              'webhook-allowed-rate': Function.pipe(
+                                  Array.getSomes([Option.fromUndefinedOr(validation['webhook-request-rate']).pipe(Option.filter(() => abuseProtection?.allowedRate !== '*')), Option.liftPredicate(abuseProtection?.allowedRate, Predicate.isNumber)]),
+                                  Array.match({ onEmpty: () => '*' as const, onNonEmpty: Array.min(Order.Number) }),
+                              ),
+                          }).pipe(
+                              Effect.orDie,
+                              Effect.map((allowance) => HttpServerResponse.empty({ status: 200, headers: allowance })),
+                          ),
+                      ),
+                      Effect.transposeOption,
+                  );
+            const challengeResponse = Option.isSome(preflightResponse)
+                ? preflightResponse
+                : yield* Headers.get(incoming.headers, 'webhook-challenge').pipe(
+                      Option.filter(String.isNonEmpty),
+                      Option.map(() => respondChallenge(incoming.headers)),
+                      Effect.transposeOption,
+                      Effect.map(Option.flatten),
+                      Effect.map(Option.map((headers) => HttpServerResponse.empty({ status: 204, headers }))),
+                  );
+            return yield* Option.match(challengeResponse, {
                 onSome: Effect.succeed,
-                onNone: () => Effect.map(accept({ id: delivery.id, event: delivery.event }), (accepted) => (HttpServerResponse.isHttpServerResponse(accepted) ? accepted : HttpServerResponse.empty())),
+                onNone: () => this.#deliver(incoming, accept),
             });
-            return delivery.queryAuth && Number.between({ minimum: 200, maximum: 299 })(response.status) ? HttpServerResponse.setHeader(response, 'cache-control', yield* Schema.encodeEffect(CacheControl)({ private: true }).pipe(Effect.orDie)) : response;
-        }).pipe(Effect.catchIf(HttpServerResponse.isHttpServerResponse, Effect.succeed));
+        }).pipe(respondProblems);
     }
 
     route<A, EAccept, RAccept>(path: HttpRouter.PathInput, accept: (delivery: VerifiedDelivery<S['Type']>) => Effect.Effect<A, EAccept, RAccept>, options?: Parameters<typeof HttpRouter.route>[3]) {
@@ -219,6 +234,19 @@ class Receiver<S extends Schema.Top = Schema.Top, E = never, R = never> {
     toWebHandler<A, EAccept, RAccept>(accept: (delivery: VerifiedDelivery<S['Type']>) => Effect.Effect<A, EAccept, RAccept>, options?: { readonly middleware?: HttpMiddleware.HttpMiddleware | undefined }) {
         type Provided = Exclude<RAccept | R | S['DecodingServices'], HttpServerRequest.HttpServerRequest | Scope.Scope>;
         return Effect.map(Effect.context<Provided>(), (context) => HttpEffect.toWebHandlerWith<Provided, RAccept | R | S['DecodingServices'] | HttpServerRequest.HttpServerRequest, never>(context)(this.receive(accept), options?.middleware));
+    }
+
+    #deliver<A, EAccept, RAccept>(incoming: HttpServerRequest.HttpServerRequest, accept: (delivery: VerifiedDelivery<S['Type']>) => Effect.Effect<A, EAccept, RAccept>) {
+        return Effect.gen({ self: this }, function* () {
+            const contentType = Headers.get(incoming.headers, 'content-type');
+            yield* Effect.when(WebhookError.of({ _tag: 'UnsupportedMediaType', received: contentType, expected: this.endpoint.contentType }, 'content-type'), Effect.succeed(this.#config.requireContentType && !Option.exists(contentType, (value) => this.endpoint.matchesContentType(value))));
+            const delivery = yield* this.verify(incoming);
+            const response = yield* Option.match(this.endpoint.handshakeOf(delivery.event), {
+                onSome: Effect.succeed,
+                onNone: () => Effect.map(accept({ id: delivery.id, event: delivery.event }), (accepted) => (HttpServerResponse.isHttpServerResponse(accepted) ? accepted : HttpServerResponse.empty())),
+            });
+            return delivery.queryAuth && Number.between({ minimum: 200, maximum: 299 })(response.status) ? HttpServerResponse.setHeader(response, 'cache-control', yield* Schema.encodeEffect(CacheControl)({ private: true }).pipe(Effect.orDie)) : response;
+        });
     }
 }
 

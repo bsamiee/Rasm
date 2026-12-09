@@ -1,5 +1,5 @@
 import type { TargetConfiguration } from '@nx/devkit';
-import rule from '@rasm/conformance/targets';
+import rule from '@rasm/conformance/targets/rule';
 import { describe, expect, it } from 'vitest';
 import { reported } from '#/workspace';
 

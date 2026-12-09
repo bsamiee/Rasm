@@ -4,7 +4,7 @@ import { Component, Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlMount, HtmlSubscription } from 'effect/ui/html';
 import { MediaAsset } from '#/asset';
 import { MediaError } from '#/errors';
-import { Load } from '#/view/load';
+import { Load } from '#/view/media-load';
 import { Picture } from '#/view/picture';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -63,39 +63,32 @@ const Playing = Mount.makeStream('VideoPlaying', { args: { source: Source, skin:
             const attached = Source.match(source, {
                 Progressive: () => Stream.empty,
                 Hls: ({ src }) =>
-                    Stream.unwrap(
-                        Effect.gen(function* () {
-                            const errors = yield* Queue.unbounded<{ readonly fatal: boolean }>();
-                            yield* node.canPlayType('application/vnd.apple.mpegurl') === ''
-                                ? Effect.gen(function* () {
-                                      const { default: Hls } = yield* Effect.tryPromise({ try: () => import('hls.js'), catch: MediaError.of({ _tag: 'Unavailable' }, 'hls.js') });
-                                      yield* Effect.filterOrFail(Effect.sync(Hls.isSupported), Function.identity, () => MediaError.of({ _tag: 'Unsupported' }, src)());
-                                      const player = yield* Effect.acquireRelease(
-                                          Effect.sync(() => new Hls()),
-                                          (held) => Effect.sync(() => held.destroy()),
-                                      );
-                                      yield* Effect.sync(() =>
-                                          player.on(Hls.Events.ERROR, (_, data) => {
-                                              Queue.offerUnsafe(errors, data);
-                                          }),
-                                      );
-                                      yield* Effect.sync(() => player.loadSource(src));
-                                      yield* Effect.sync(() => player.attachMedia(node));
-                                  })
-                                : Effect.sync(() => node.setAttribute('src', src));
-                            return Stream.fromQueue(errors).pipe(
-                                Stream.filter(({ fatal }) => fatal),
-                                Stream.take(1),
-                                Stream.as(Message.FailedLoad()),
-                            );
-                        }),
-                    ).pipe(
-                        Stream.tapError(Effect.logWarning),
-                        Stream.orElseSucceed(() => Message.FailedLoad()),
-                    ),
+                    node.canPlayType('application/vnd.apple.mpegurl') === ''
+                        ? Stream.callback<{ readonly fatal: boolean }, MediaError>((queue) =>
+                              Effect.gen(function* () {
+                                  const { default: Hls } = yield* Effect.tryPromise({ try: () => import('hls.js'), catch: MediaError.from({ _tag: 'Unavailable' }, 'hls.js') });
+                                  yield* Effect.filterOrFail(Effect.sync(Hls.isSupported), Function.identity, () => MediaError.of({ _tag: 'Unsupported' }, src));
+                                  const player = yield* Effect.acquireRelease(
+                                      Effect.sync(() => new Hls()),
+                                      (held) => Effect.sync(() => held.destroy()),
+                                  );
+                                  player.on(Hls.Events.ERROR, (_, data) => {
+                                      Queue.offerUnsafe(queue, data);
+                                  });
+                                  player.loadSource(src);
+                                  player.attachMedia(node);
+                              }),
+                          ).pipe(
+                              Stream.filter(({ fatal }) => fatal),
+                              Stream.take(1),
+                              Stream.as(Message.FailedLoad()),
+                              Stream.tapError(Effect.logWarning),
+                              Stream.orElseSucceed(() => Message.FailedLoad()),
+                          )
+                        : Stream.sync(() => node.setAttribute('src', src)).pipe(Stream.drain),
             });
             const skinned = Effect.all(
-                [Effect.tryPromise({ try: () => import('@videojs/html/video/player'), catch: MediaError.of({ _tag: 'Unavailable' }, '@videojs/html/video/player') }), Effect.tryPromise({ try: () => import('@videojs/html/video/skin'), catch: MediaError.of({ _tag: 'Unavailable' }, '@videojs/html/video/skin') })],
+                [Effect.tryPromise({ try: () => import('@videojs/html/video/player'), catch: MediaError.from({ _tag: 'Unavailable' }, '@videojs/html/video/player') }), Effect.tryPromise({ try: () => import('@videojs/html/video/skin'), catch: MediaError.from({ _tag: 'Unavailable' }, '@videojs/html/video/skin') })],
                 { concurrency: 'unbounded' },
             ).pipe(
                 Effect.map(() => (node.played.length > 0 ? Message.DeclinedSkin() : Message.LoadedSkin())),
@@ -108,7 +101,7 @@ const Playing = Mount.makeStream('VideoPlaying', { args: { source: Source, skin:
                     node.muted = true;
                     return node.play();
                 },
-                catch: MediaError.of({ _tag: 'Unavailable' }, node.currentSrc),
+                catch: MediaError.from({ _tag: 'Unavailable' }, source.src),
             }).pipe(
                 Effect.as<typeof Message.Type | Component.Noop>(Component.noop),
                 Effect.catch((error) => Effect.logInfo(error).pipe(Effect.as(Message.Blocked()))),

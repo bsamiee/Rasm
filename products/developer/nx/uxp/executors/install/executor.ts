@@ -1,19 +1,17 @@
 import { executor } from '@rasm/nx/executor';
-import { install } from '@rasm/nx/install';
-import { UxpPackage } from '@rasm/uxp/packaging';
 import { Console, Effect, FileSystem, Path, Schema } from 'effect';
-import { Manifest } from '#/manifest';
+import { locateManifests } from '#/locate-manifests';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const installUxp = executor(
+const install = executor(
     Schema.Struct({}).annotate({
         description: 'Installs an unpacked Adobe UXP plugin build into the per-user UXP folder and PluginsInfo registry, replacing earlier folders and CEP extensions',
     }),
     function* (_options, context) {
-        const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+        const [fs, path, delivery, { UxpPackage }] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Effect.promise(() => import('@rasm/nx/delivery/install')), Effect.promise(() => import('@rasm/uxp/package.node'))]);
         yield* Effect.forEach(
-            yield* Manifest.locate(context),
+            yield* locateManifests(context),
             Effect.fnUntraced(function* ({ manifest, folder, entries }) {
                 const [{ target, registries, earlier }, staged] = yield* Effect.all([UxpPackage.planInstall(manifest), fs.makeTempDirectoryScoped()]);
                 const written = yield* Effect.forEach(
@@ -26,7 +24,7 @@ const installUxp = executor(
                     { concurrency: 'unbounded' },
                 );
                 yield* Effect.forEach(entries, ([relative, source]) => Effect.andThen(fs.makeDirectory(path.dirname(path.join(staged, relative)), { recursive: true }), fs.copyFile(source, path.join(staged, relative))), { concurrency: 'unbounded', discard: true });
-                yield* install([[staged, target], ...written]);
+                yield* delivery.install([[staged, target], ...written]);
                 yield* Effect.forEach(earlier, (at) => fs.remove(at, { recursive: true, force: true }), { concurrency: 'unbounded', discard: true });
                 yield* Console.log(`installed: ${folder} -> ${target}`);
             }, Effect.scoped),
@@ -37,4 +35,4 @@ const installUxp = executor(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { installUxp };
+export { install };

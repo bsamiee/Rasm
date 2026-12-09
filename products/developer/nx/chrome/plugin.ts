@@ -1,9 +1,9 @@
 import { basename, join, posix } from 'node:path';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
-import { Dependencies } from '@rasm/nx/dependencies';
-import { createPlugin } from '@rasm/nx/plugin';
+import { NxError } from '@rasm/nx/errors';
+import { Plugin } from '@rasm/nx/plugin';
+import { Dependencies } from '@rasm/nx/workspace/dependencies';
 import { Array, Effect, FileSystem, Option, Schema, Struct } from 'effect';
-import { ChromeError } from '#/errors';
 import { Listing } from '#/listing';
 import { Manifest } from '#/manifest';
 
@@ -15,7 +15,7 @@ const PackageSummary = Schema.Struct({ name: Schema.optionalKey(Schema.NonEmptyS
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const plugin = createPlugin({
+const plugin = Plugin({
     module: import.meta.url,
     glob: `**/${Manifest.file}`,
     options: Schema.Struct({
@@ -43,7 +43,7 @@ const plugin = createPlugin({
         return Effect.fnUntraced(function* (file: string) {
             const root = posix.dirname(file);
             const listing = posix.join(root, Listing.file);
-            const decoded = yield* Effect.flatMap(fs.readFileString(join(workspaceRoot, file)), (text) => Effect.mapError(Schema.decodeEffect(Inspected)(text), ChromeError.of({ _tag: 'Undecodable' }, file)));
+            const decoded = yield* Effect.flatMap(fs.readFileString(join(workspaceRoot, file)), (text) => Effect.mapError(Schema.decodeEffect(Inspected)(text), NxError.from({ _tag: 'Undecodable', files: [file] }, file)));
             if (!Schema.is(Manifest)(decoded)) {
                 return { sources: [escapeGlob(file)] };
             }
@@ -53,7 +53,7 @@ const plugin = createPlugin({
             );
             const requirements = yield* members;
             const folderName = root === '.' ? basename(workspaceRoot) : posix.basename(root);
-            const [buildTargetName, packTargetName, deployTargetName] = [context.targetName('build'), context.targetName('pack'), context.targetName('deploy')];
+            const [buildTargetGlob, packTargetName, deployTargetName] = [context.targetGlob('build'), context.targetName('pack'), context.targetName('deploy')];
             const versionActionsOptions = Struct.pick(context.options, ['credential', 'publisher']);
             const packageName = requirements.find((member) => member.root === root)?.packageName;
             const dependents = requirements
@@ -70,11 +70,11 @@ const plugin = createPlugin({
                             context.pack(root, {
                                 name: `${folderName}.zip`,
                                 outputPath: context.resolveOutput(context.options.outputPath, root, isProject(root) ? undefined : folderName),
-                                dependsOn: [buildTargetName],
+                                dependsOn: [buildTargetGlob],
                                 metadata: { description: 'Writes the Chrome extension ZIP archive from build outputs or project sources' },
                             }),
                             { verb: 'attach', target: { dependsOn: ['...', ...mediaDependsOn], inputs: [{ dependentTasksOutputFiles: '**/[!.]*' }] } satisfies TargetConfiguration },
-                            context.install({ dependsOn: [buildTargetName], metadata: { description: 'Installs the unpacked Chrome extension build into the running Chrome via chrome-devtools and reloads it', help: { command: 'chrome-devtools --help', example: {} } } }),
+                            context.install({ dependsOn: [buildTargetGlob], metadata: { description: 'Installs the unpacked Chrome extension build into the running Chrome via chrome-devtools and reloads it', help: { command: 'chrome-devtools --help', example: {} } } }),
                             {
                                 verb: 'deploy',
                                 target: {

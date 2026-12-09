@@ -39,6 +39,8 @@ class ReconciliationError extends Schema.TaggedError<ReconciliationError, { read
     findings: Schema.NonEmptyArray(Schema.Struct({ table: Schema.String, columns: Schema.NonEmptyArray(Schema.String), reason: Reason })),
     message: Schema.String,
 }) {
+    // --- [CONSTRUCTORS]
+
     static readonly finding = (table: string, columns: readonly string[], reason: ReconciliationError['findings'][number]['reason']) => Array.match(columns, { onEmpty: Array.empty, onNonEmpty: (nonEmpty) => [{ table, columns: Array.dedupe(nonEmpty), reason }] });
     static readonly unsupported = (table: string, refusal: (typeof Reason.cases.Unsupported.Type)['refusal'], columns: readonly string[]) => ReconciliationError.finding(table, columns, { _tag: 'Unsupported', refusal });
     static readonly raise = (findings: readonly ReconciliationError['findings'][number][]) =>
@@ -48,7 +50,12 @@ class ReconciliationError extends Schema.TaggedError<ReconciliationError, { read
             Effect.asVoid,
         );
 
-    override readonly [ErrorReporter.severity] = 'Error';
+    // --- [REPORTING]
+
+    override get [ErrorReporter.severity]() {
+        return 'Error' as const;
+    }
+
     override get [ErrorReporter.attributes]() {
         return { findings: this.findings.length, tables: Array.dedupe(this.findings.map(Struct.get('table'))) };
     }

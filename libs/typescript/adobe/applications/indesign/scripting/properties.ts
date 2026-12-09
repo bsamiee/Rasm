@@ -1,16 +1,16 @@
-import { encode } from '@rasm/object-model/encoding';
-import { HostError } from '@rasm/object-model/errors';
+import { encode } from '@rasm/object-model/encode.es5';
+import { ObjectModelError } from '@rasm/object-model/errors';
 import { Specifier } from '@rasm/object-model/specifier';
-import { Unmatched } from '@rasm/search/errors';
+import { SearchError } from '@rasm/search/errors';
 import { UxpHost } from '@rasm/uxp/host';
 import type { EventListener, FindChangeDropShadowSetting, FindChangeInnerShadowSetting, InDesignDOMObject, MenuAction } from 'adobe:indesign';
 import { Array, Cause, Effect, Function, flow, identity, Match, Number, Option, Predicate, Record, Result, Schema, SchemaAST, Struct } from 'effect';
 import { InDesign } from '#/scripting/application';
-import { Settings } from '#/text/records.shared';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Failure = HostError | Unmatched | Schema.SchemaError;
+type Properties<Host, Computed extends string = never> = Partial<Record.ReadonlyRecord<Extract<keyof Host, string> | Computed, unknown>>;
+type Failure = ObjectModelError | SearchError | Schema.SchemaError;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -36,10 +36,9 @@ const encoding: Parameters<typeof encode>[1] = {
         Match.when(Option.isOption, Option.getOrUndefined),
         Match.when(Result.isResult, Result.match({ onSuccess: (success) => ({ _tag: 'Success', success }), onFailure: (failure) => ({ _tag: 'Failure', failure }) })),
         Match.when(Predicate.isPromise, () => {
-            throw new Cause.IllegalArgumentError('Promise value: reads are synchronous');
+            throw ObjectModelError.invalid('Promise value: reads are synchronous')();
         }),
         Match.when(Schema.is(UxpHost.Entry), ({ url }) => String(url)),
-        Match.when(Schema.is(Settings), flow(Schema.encodeOption(Schema.toCodecJson(Settings)), Option.getOrUndefined)),
         Match.when(Predicate.isError, flow(Schema.encodeOption(Schema.Defect()), Option.getOrUndefined)),
         Match.when(
             Predicate.isMap,
@@ -103,7 +102,7 @@ const pickValue = (ast: SchemaAST.AST, value: unknown, skipped: readonly Propert
     );
 const picked = (schema: Schema.Top, value: object, skipped: readonly PropertyKey[] = []): Record.ReadonlyRecord<string, unknown> => Option.getOrElse(Option.liftPredicate(pickValue(SchemaAST.toEncoded(schema.ast), value, skipped), isPlain), Record.empty);
 const read = <S extends Schema.Top>(schema: S, subject: string, value: () => unknown) =>
-    Effect.try({ try: () => encoded(value()), catch: (cause) => (Cause.isIllegalArgumentError(cause) ? cause : HostError.refused(subject)(cause)) }).pipe(Effect.flatMap(flow(Schema.decodeUnknownEffect(Schema.toCodecJson(schema)), Effect.orDie)));
+    Effect.try({ try: () => encoded(value()), catch: (cause) => (Schema.is(ObjectModelError)(cause) ? cause : ObjectModelError.refused(subject)(cause)) }).pipe(Effect.flatMap(flow(Schema.decodeUnknownEffect(Schema.toCodecJson(schema)), Effect.orDie)));
 const pick = <S extends Schema.Top>(schema: S, object: InDesignDOMObject<unknown>, supplied: () => Record.ReadonlyRecord<string, unknown> = Record.empty) =>
     read(schema, object.toSpecifier(), () => {
         const given = supplied();
@@ -131,8 +130,8 @@ const unavailable = (object: InDesignDOMObject<unknown>, field: string, writing:
 const all = Effect.fnUntraced(function* (object: InDesignDOMObject<unknown>) {
     const [{ fields }, specifier] = [(yield* InDesign).declaration(object.constructorName), object.toSpecifier()];
     return yield* Option.match(unavailable(object, PROPERTIES, false), {
-        onNone: () => Effect.try({ try: (): Record.ReadonlyRecord<string, unknown> => object.properties, catch: HostError.refused(`${specifier} ${PROPERTIES}`) }),
-        onSome: () => Effect.all(Record.filterMap(fields, ({ collection }, name) => (Option.isSome(collection) || Option.isSome(unavailable(object, name, false)) ? Result.failVoid : Result.succeed(Effect.try({ try: (): unknown => Reflect.get(object, name), catch: HostError.refused(`${specifier} ${name}`) }))))),
+        onNone: () => Effect.try({ try: (): Record.ReadonlyRecord<string, unknown> => object.properties, catch: ObjectModelError.refused(`${specifier} ${PROPERTIES}`) }),
+        onSome: () => Effect.all(Record.filterMap(fields, ({ collection }, name) => (Option.isSome(collection) || Option.isSome(unavailable(object, name, false)) ? Result.failVoid : Result.succeed(Effect.try({ try: (): unknown => Reflect.get(object, name), catch: ObjectModelError.refused(`${specifier} ${name}`) }))))),
     });
 });
 const saved = (object: InDesignDOMObject<unknown>) =>
@@ -142,7 +141,7 @@ const saved = (object: InDesignDOMObject<unknown>) =>
         ),
     );
 const file = (owner: InDesignDOMObject<unknown>, field: string) =>
-    InDesign.use(({ app, ScriptLanguage }) => Effect.try({ try: (): unknown => app.doScript('var value = resolve(arguments[0])[arguments[1]]; value === null ? null : value.fsName', ScriptLanguage.JAVASCRIPT, [owner.toSpecifier(), field]), catch: HostError.refused(`${owner.toSpecifier()} ${field}`) })).pipe(
+    InDesign.use(({ app, ScriptLanguage }) => Effect.try({ try: (): unknown => app.doScript('var value = resolve(arguments[0])[arguments[1]]; value === null ? null : value.fsName', ScriptLanguage.JAVASCRIPT, [owner.toSpecifier(), field]), catch: ObjectModelError.refused(`${owner.toSpecifier()} ${field}`) })).pipe(
         Effect.flatMap(flow(Schema.decodeUnknownEffect(Schema.OptionFromNullOr(Schema.String)), Effect.orDie)),
     );
 
@@ -150,8 +149,8 @@ const file = (owner: InDesignDOMObject<unknown>, field: string) =>
 
 const member = Effect.fnUntraced(function* (kind: string, name: string) {
     const { members, isEnumeration, declared } = yield* InDesign;
-    const known = yield* Effect.fromOption(Option.liftPredicate(kind, isEnumeration), () => Unmatched.of({ subject: 'enumeration', query: Option.some(kind), candidates: Record.keys(declared.enumerations) }));
-    return yield* Unmatched.single(members(known), { subject: `${kind} member`, query: Option.some(name), names: (each) => [each.toString()] });
+    const known = yield* Effect.fromOption(Option.liftPredicate(kind, isEnumeration), () => SearchError.of({ subject: 'enumeration', query: Option.some(kind), candidates: Record.keys(declared.enumerations) }));
+    return yield* SearchError.single(members(known), { subject: `${kind} member`, query: Option.some(name), names: (each) => [each.toString()] });
 });
 const decode =
     (target: unknown, named: readonly string[]) =>
@@ -174,13 +173,13 @@ const decode =
                                     const field = Option.firstSomeOf([Record.findFirst(fields, ({ array }) => Option.contains(array, kind)), Record.findFirst(fields, ({ collection }) => Option.contains(collection, kind))]);
                                     const held = Option.zipWith(document, field, (owner, [key]): unknown => Reflect.get(owner, key));
                                     const listed = Option.map(held, (items): readonly unknown[] => (InDesign.collection(items) ? items.everyItem().getElements() : Array.ensure(items)));
-                                    return yield* Option.match(listed, { onNone: () => Effect.succeed<unknown>(text), onSome: (items) => Unmatched.single(items.filter(InDesign.named), { subject: kind, query: Option.some(text), names: (each) => [each.toSpecifier(), each.name] }) });
+                                    return yield* Option.match(listed, { onNone: () => Effect.succeed<unknown>(text), onSome: (items) => SearchError.single(items.filter(InDesign.named), { subject: kind, query: Option.some(text), names: (each) => [each.toSpecifier(), each.name] }) });
                                 },
                                 Effect.map(Array.of),
                                 Effect.flip,
                             ),
                         ).pipe(
-                            Effect.map((missed) => Unmatched.of({ subject: missed.map(({ subject }) => subject).join(' or '), query: Option.some(text), candidates: missed.flatMap(({ candidates }) => candidates) })),
+                            Effect.map((missed) => SearchError.of({ subject: missed.map(({ subject }) => subject).join(' or '), query: Option.some(text), candidates: missed.flatMap(({ candidates }) => candidates) })),
                             Effect.flip,
                             Effect.map(Array.headNonEmpty),
                         ),
@@ -191,15 +190,15 @@ const decode =
             Match.orElse(Effect.succeed),
         );
 const failAll = <E>(causes: readonly Cause.Cause<E>[]) => Effect.failCause(Cause.fromReasons(causes.flatMap(Struct.get('reasons'))));
-const decodeWrites = Effect.fnUntraced(function* (target: InDesignDOMObject<unknown>, values: Record.ReadonlyRecord<string, unknown>): Effect.fn.Return<readonly (readonly [string, Effect.Effect<unknown, HostError>])[], Failure, InDesign> {
+const decodeWrites = Effect.fnUntraced(function* (target: InDesignDOMObject<unknown>, values: Record.ReadonlyRecord<string, unknown>): Effect.fn.Return<readonly (readonly [string, Effect.Effect<unknown, ObjectModelError>])[], Failure, InDesign> {
     const [{ declaration }, specifier] = [yield* InDesign, target.toSpecifier()];
     const { fields } = declaration(target.constructorName);
     return yield* Effect.validate(
         Record.toEntries(values),
         Effect.fnUntraced(function* ([field, value]: readonly [string, unknown]) {
-            const refused = HostError.refused(`${specifier} ${field}`);
+            const refused = ObjectModelError.refused(`${specifier} ${field}`);
             yield* Option.liftPredicate(field, (name) => !Predicate.hasProperty(target, name)).pipe(
-                Option.map((name) => Unmatched.of({ subject: `field of ${specifier}`, query: Option.some(name), candidates: Record.keys(fields) })),
+                Option.map((name) => SearchError.of({ subject: `field of ${specifier}`, query: Option.some(name), candidates: Record.keys(fields) })),
                 Effect.transposeOption,
             );
             yield* unavailable(target, field, !isPlain(value)).pipe(Option.map(refused), Effect.transposeOption);
@@ -213,8 +212,8 @@ const decodeWrites = Effect.fnUntraced(function* (target: InDesignDOMObject<unkn
     ).pipe(Effect.map(Array.flatten), Effect.catch(failAll));
 });
 const write: {
-    (values: Record.ReadonlyRecord<string, unknown>): (target: InDesignDOMObject<unknown>) => Effect.Effect<Effect.Effect<readonly string[], HostError>, Failure, InDesign>;
-    (target: InDesignDOMObject<unknown>, values: Record.ReadonlyRecord<string, unknown>): Effect.Effect<Effect.Effect<readonly string[], HostError>, Failure, InDesign>;
+    (values: Record.ReadonlyRecord<string, unknown>): (target: InDesignDOMObject<unknown>) => Effect.Effect<Effect.Effect<readonly string[], ObjectModelError>, Failure, InDesign>;
+    (target: InDesignDOMObject<unknown>, values: Record.ReadonlyRecord<string, unknown>): Effect.Effect<Effect.Effect<readonly string[], ObjectModelError>, Failure, InDesign>;
 } = Function.dual(2, (target: InDesignDOMObject<unknown>, values: Record.ReadonlyRecord<string, unknown>) => Effect.map(decodeWrites(target, values), (writes) => Effect.validate(writes, ([name, written]) => written.pipe(Effect.as(name), Effect.sandbox)).pipe(Effect.catch(failAll))));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

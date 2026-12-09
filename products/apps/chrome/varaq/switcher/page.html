@@ -1,0 +1,40 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title data-message="switcher"></title>
+        <link rel="stylesheet" href="./page.css" />
+        <script type="module" src="./main.ts"></script>
+    </head>
+    <body>
+        <ol id="cards" role="listbox" aria-orientation="horizontal" aria-labelledby="label"></ol>
+        <ol id="rest" hidden></ol>
+        <p id="none" data-message="none"></p>
+        <search id="bar">
+            <input id="query" role="combobox" aria-controls="cards" aria-expanded="true" aria-autocomplete="list" autocomplete="off" spellcheck="false" data-message="query" />
+            <span id="count"></span>
+            <kbd>esc</kbd>
+            <p id="caption" aria-hidden="true">
+                <img class="icon" alt="" />
+                <span class="title"></span>
+                <span class="host"></span>
+                <span data-message="switch"></span>
+                <kbd>⏎</kbd>
+                <span data-message="next"></span>
+                <kbd>⇥</kbd>
+            </p>
+        </search>
+        <span id="label" data-message="cards" hidden></span>
+        <template>
+            <li class="card" role="option">
+                <img class="shot" loading="lazy" decoding="async" alt="" />
+                <img class="icon" alt="" />
+                <span class="title"></span>
+                <span class="group"></span>
+                <span class="pin" data-message="pinned"></span>
+                <span class="audio" data-message="audible"></span>
+                <span class="asleep" data-message="asleep"></span>
+            </li>
+        </template>
+    </body>
+</html>

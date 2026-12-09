@@ -8,24 +8,27 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./host/element": "./host/element.ts",
+        "./errors": "./errors.ts",
         "./mount": "./mount.ts",
-        "./plugin/mod": "./plugin/mod.shared.ts",
+        "./plugin/mod": "./plugin/mod.ts",
         "./plugin/vite.node": "./plugin/vite.node.ts",
         "./session/bash": "./session/bash.ts",
+        "./session/element": "./session/element.ts",
         "./session/engine": "./session/engine.ts",
         "./session/ledger": "./session/ledger.ts",
         "./session/ui": "./session/ui.ts",
+        "./tsconfig.base.json": "./tsconfig.base.json",
         "./package.json": "./package.json"
     },
     "dependencies": {
+        "@rasm/errors": "workspace:*",
         "@rasm/process": "workspace:*",
         "@rasm/shell": "workspace:*",
+        "@rasm/vite": "workspace:*",
         "sh-syntax": "catalog:"
     },
     "devDependencies": {
         "@effect/platform-node": "catalog:",
-        "@rasm/vite": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
         "vite": "catalog:"

@@ -3,9 +3,9 @@ import { Array, Context, Effect, Layer, Schema } from 'effect';
 import { Rpc, RpcClient, RpcGroup } from 'effect/rpc';
 import { Transferable } from 'effect/workers';
 import { MediaAsset } from '#/asset';
-import { Rendition } from '#/asset/rendition';
 import { MediaError } from '#/errors';
 import type { probe } from '#/ingest/probe';
+import { Rendition } from '#/rendition';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -22,7 +22,7 @@ const Rpcs = RpcGroup.make(
 class IngestWorker extends Context.Service<IngestWorker>()('@rasm/web-media/ingest/worker/IngestWorker', {
     make: Effect.gen(function* () {
         const client = yield* RpcClient.make(Rpcs);
-        return { probe: (...[file, options]: Parameters<typeof probe>) => client.probe({ file, ...options }).pipe(Effect.catchTag('RpcClientError', MediaError.of({ _tag: 'Unavailable' }, file.name))) };
+        return { probe: (...[file, options]: Parameters<typeof probe>) => client.probe({ file, ...options }).pipe(Effect.catchTag('RpcClientError', MediaError.from({ _tag: 'Unavailable' }, file.name))) };
     }),
 }) {
     static readonly Rpcs = Rpcs;
@@ -36,7 +36,7 @@ class IngestWorker extends Context.Service<IngestWorker>()('@rasm/web-media/inge
                 ).pipe(
                     Effect.map((spawned) =>
                         layer(() => {
-                            const worker = new Worker(new URL('./runner.js', import.meta.url), { type: 'module' });
+                            const worker = new Worker(new URL('./runner.worker.js', import.meta.url), { type: 'module' });
                             spawned.add(worker);
                             return worker;
                         }),

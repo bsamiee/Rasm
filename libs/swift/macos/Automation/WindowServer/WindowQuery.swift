@@ -12,14 +12,14 @@ struct Space: Encodable, Hashable, Sendable {
     let shown: Bool
     let display: UUID?
 
-    fileprivate static func read(_ iterator: SLSSpaceIterator, on displays: [UInt64: Set<UUID>]) throws(ApplicationFailure) -> [Self] {
+    fileprivate static func read(_ iterator: SLSSpaceIterator, on displays: [UInt64: Set<UUID>]) throws(AutomationError) -> [Self] {
         var result: OrderedDictionary<UInt64, Self> = [:]
         while SLSSpaceIteratorAdvance(iterator) {
             let id: UInt64 = SLSSpaceIteratorGetSpaceID(iterator)
             let assigned: Set<UUID> = displays[id, default: []]
             let space = Self(id: id, type: SLSSpaceIteratorGetType(iterator), shown: SLSSpaceIteratorGetAttributes(iterator).contains(.orderedIn), display: assigned.count == 1 ? assigned.first : nil)
             if let previous = result.updateValue(space, forKey: id), previous != space {
-                throw ApplicationFailure(subject: "Space \(id)", reason: .system(.badMessage))
+                throw AutomationError(subject: "Space \(id)", reason: .system(.badMessage))
             }
         }
         return result.values.elements
@@ -33,15 +33,15 @@ extension InstanceState.Window: CustomStringConvertible {
 }
 
 extension InstanceState.Window {
-    static func querySpaces(of rows: [Self]) throws(ApplicationFailure) -> [Self] {
+    static func querySpaces(of rows: [Self]) throws(AutomationError) -> [Self] {
         guard !rows.isEmpty else { return rows }
         let numbers = OrderedSet(rows.map(\.number))
         let subject: String = "Spaces of \(numbers.count) windows"
         let connection: SLSConnectionID = SLSMainConnectionID()
-        guard connection != 0 else { throw ApplicationFailure(.invalidConnection, subject: subject) }
-        guard let result = SLSWindowQueryWindows(connection, numbers.elements as CFArray, [.spaces, .managedDisplays]) else { throw ApplicationFailure(subject: subject, reason: .refused) }
-        guard let windows = SLSWindowQueryResultCopyWindows(result) else { throw ApplicationFailure(subject: subject, reason: .refused) }
-        guard let displays = SLSWindowQueryResultCopyManagedDisplays(result) else { throw ApplicationFailure(subject: "managed displays", reason: .refused) }
+        guard connection != 0 else { throw AutomationError(.invalidConnection, subject: subject) }
+        guard let result = SLSWindowQueryWindows(connection, numbers.elements as CFArray, [.spaces, .managedDisplays]) else { throw AutomationError(subject: subject, reason: .refused) }
+        guard let windows = SLSWindowQueryResultCopyWindows(result) else { throw AutomationError(subject: subject, reason: .refused) }
+        guard let displays = SLSWindowQueryResultCopyManagedDisplays(result) else { throw AutomationError(subject: "managed displays", reason: .refused) }
         var screens: [UInt64: Set<UUID>] = [:]
         while SLSManagedDisplayIteratorAdvance(displays) {
             let bytes: CFUUIDBytes = SLSManagedDisplayIteratorGetUUIDBytes(displays)
@@ -52,7 +52,7 @@ extension InstanceState.Window {
                 )
             )
             guard let spaces = SLSManagedDisplayIteratorCopyManagedSpaces(displays) else {
-                throw ApplicationFailure(subject: "Spaces of display \(display)", reason: .refused)
+                throw AutomationError(subject: "Spaces of display \(display)", reason: .refused)
             }
             while SLSSpaceIteratorAdvance(spaces) {
                 let spaceID: UInt64 = SLSSpaceIteratorGetSpaceID(spaces)
@@ -65,7 +65,7 @@ extension InstanceState.Window {
             let number: CGWindowID = SLSWindowIteratorGetWindowID(windows)
             guard numbers.contains(number) else { continue }
             guard let spaces = SLSWindowIteratorCopySpaces(windows) else {
-                throw ApplicationFailure(subject: "Spaces of window \(number)", reason: .refused)
+                throw AutomationError(subject: "Spaces of window \(number)", reason: .refused)
             }
             let parent: CGWindowID = SLSWindowIteratorGetParentID(windows)
             let placement: (parent: CGWindowID?, minimized: Bool, spaces: [Space]) = (
@@ -73,7 +73,7 @@ extension InstanceState.Window {
             )
             if let previous = placed[number] {
                 guard previous.parent == placement.parent, previous.minimized == placement.minimized, Set(previous.spaces) == Set(placement.spaces) else {
-                    throw ApplicationFailure(subject: "placement of window \(number)", reason: .system(.badMessage))
+                    throw AutomationError(subject: "placement of window \(number)", reason: .system(.badMessage))
                 }
             } else {
                 placed[number] = placement

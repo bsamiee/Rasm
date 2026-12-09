@@ -5,7 +5,7 @@
     "properties": {
         "dryRun": {
             "type": "boolean",
-            "description": "Prints gate decisions and planned upload without uploading or submitting, default from NX_DRY_RUN"
+            "description": "Default from NX_DRY_RUN"
         },
         "credential": {
             "type": "string",

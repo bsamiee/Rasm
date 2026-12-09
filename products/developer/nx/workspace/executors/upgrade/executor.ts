@@ -1,5 +1,5 @@
 import { executor } from '@rasm/nx/executor';
-import { run } from '@rasm/process/run';
+import { run } from '@rasm/process/child/run';
 import { Console, Effect, FileSystem, Option, Path, Schema, SemVer, String } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -8,13 +8,13 @@ const HK_PACKAGE = /package:\/\/github\.com\/jdx\/hk\/releases\/download\/v[^/]+
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const upgradeWorkspace = executor(
+const upgrade = executor(
     Schema.Struct({
         environments: Schema.Array(Schema.NonEmptyString)
             .annotate({ description: 'Locked mise environment names bumped independently after the default lockfile', default: [] })
             .pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
         hkConfig: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'hk.pkl path relative to the workspace root whose package:// hk imports move to the hk version mise resolves' }),
-        dryRun: Schema.optionalKey(Schema.Boolean).annotate({ description: 'Previews upgrades, lockfile bumps, and hk.pkl import moves without writing files, default from NX_DRY_RUN' }),
+        dryRun: executor.dryRun,
     }).annotate({
         description: 'Upgrades mise tools, bumps each locked mise environment independently, and moves hk.pkl package imports to the hk version mise resolves',
     }),
@@ -37,4 +37,4 @@ const upgradeWorkspace = executor(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { upgradeWorkspace };
+export { upgrade };

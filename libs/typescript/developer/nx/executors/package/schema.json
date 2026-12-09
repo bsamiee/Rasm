@@ -17,8 +17,6 @@
         },
         "exclude": {
             "type": "array",
-            "description": "File extensions or glob patterns omitted from the archive",
-            "default": [".map"],
             "items": {
                 "type": "string"
             }

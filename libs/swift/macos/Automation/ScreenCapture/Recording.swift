@@ -32,7 +32,11 @@ package enum Recording {
     package struct KeyFrame: Encodable, Sendable {
         // --- [ENCODING]
 
-        enum Marker: CaseTagged, Sendable {
+        enum Marker: Encodable, Sendable {
+            private enum CodingKeys: CodingKey {
+                case index, at
+            }
+
             case step(index: Int, at: Date)
             case event(InstanceEvent)
 
@@ -40,6 +44,18 @@ package enum Recording {
                 switch self {
                     case .step(_, let at): at
                     case .event(let event): event.at
+                }
+            }
+
+            func encode(to encoder: any Encoder) throws {
+                switch self {
+                    case .step(let index, let at):
+                        var fields = try encoder.encodeTag("step", keyedBy: CodingKeys.self)
+                        try fields.encode(index, forKey: .index)
+                        try fields.encode(at, forKey: .at)
+                    case .event(let event):
+                        try encoder.encodeTag("event")
+                        try event.encode(to: encoder)
                 }
             }
         }
@@ -143,8 +159,8 @@ final class CaptureStreamDelegate: NSObject, SCStreamOutput, SCStreamDelegate, S
         let image: CGImage?
     }
 
-    let first = AsyncStream<Result<Frame, ApplicationFailure>>.makeStream(bufferingPolicy: .bufferingOldest(1))
-    let outcomes = AsyncStream<Result<Void, ApplicationFailure>>.makeStream(bufferingPolicy: .bufferingOldest(1))
+    let first = AsyncStream<Result<Frame, AutomationError>>.makeStream(bufferingPolicy: .bufferingOldest(1))
+    let outcomes = AsyncStream<Result<Void, AutomationError>>.makeStream(bufferingPolicy: .bufferingOldest(1))
     let subject: String
     private let area: CGRect
     private let broadcast = Broadcast<Frame>()
@@ -217,8 +233,8 @@ final class CaptureStreamDelegate: NSObject, SCStreamOutput, SCStreamDelegate, S
 
     func recordingOutput(_: SCRecordingOutput, didFailWithError error: any Error) { fail(.foundation(error as NSError)) }
 
-    private func fail(_ reason: ApplicationFailure.Reason) {
-        let failure = ApplicationFailure(subject: subject, reason: reason)
+    private func fail(_ reason: AutomationError.Reason) {
+        let failure = AutomationError(subject: subject, reason: reason)
         first.continuation.yield(.failure(failure))
         first.continuation.finish()
         outcomes.continuation.yield(.failure(failure))
@@ -234,36 +250,36 @@ extension ApplicationSession {
         _ source: Capture.Source,
         longestSide: Capture.LongestSide? = nil,
         movie: URL? = nil,
-        while body: (_ output: CaptureStreamDelegate, _ start: CaptureStreamDelegate.Frame, _ shown: (frame: CGRect, windows: [CGWindowID])) async throws(ApplicationFailure) -> Value,
-    ) async throws(ApplicationFailure) -> (value: Value, activation: ActivationState?, restored: ApplicationFailure?) {
-        if let missing = Permission.screenCapture.missing { throw ApplicationFailure(subject: "recording", reason: .privacy(missing)) }
-        return try await presenting(source.ref) { (menus: [Container]) async throws(ApplicationFailure) -> Value in
+        while body: (_ output: CaptureStreamDelegate, _ start: CaptureStreamDelegate.Frame, _ shown: (frame: CGRect, windows: [CGWindowID])) async throws(AutomationError) -> Value,
+    ) async throws(AutomationError) -> (value: Value, activation: ActivationState?, restored: AutomationError?) {
+        if let missing = Permission.screenCapture.missing { throw AutomationError(subject: "recording", reason: .privacy(missing)) }
+        return try await presenting(source.ref) { (menus: [Container]) async throws(AutomationError) -> Value in
             let initial = try await capturePlan(source, showing: menus)
-            let planned: [CapturePlan] = try initial.plans.map { plan throws(ApplicationFailure) in try plan.get() }
+            let planned: [CapturePlan] = try initial.plans.map { plan throws(AutomationError) in try plan.get() }
             let area: CGRect = planned.map(\.frame).reduce(CGRect.null) { area, next in area.union(next) }
             let resolved: (plan: CapturePlan, content: SCShareableContent?)
             if planned.count > 1 {
                 let merged = try await capturePlan(.region(frame: area), showing: [], reusing: initial.content)
-                guard let first = try merged.plans.first?.get() else { throw ApplicationFailure(subject: "window for \(SCStream.self)", reason: .absent) }
+                guard let first = try merged.plans.first?.get() else { throw AutomationError(subject: "window for \(SCStream.self)", reason: .absent) }
                 resolved = (first, merged.content)
             } else if let first = planned.first {
                 resolved = (first, initial.content)
             } else {
-                throw ApplicationFailure(subject: "window for \(SCStream.self)", reason: .absent)
+                throw AutomationError(subject: "window for \(SCStream.self)", reason: .absent)
             }
             let joint = resolved.plan
             let subject = "\(SCStream.self) of \(joint.subject)"
-            let unshown = ApplicationFailure(subject: "window for \(subject)", reason: .absent)
+            let unshown = AutomationError(subject: "window for \(subject)", reason: .absent)
             let (windows, display): ([SCWindow], SCDisplay) =
                 switch joint.content {
                     case .composite(_, let windows, let displays) where displays.count == 1: (windows, displays[0])
                     case .composite(_, _, let displays) where displays.isEmpty: throw unshown
-                    case .composite, .displays: throw ApplicationFailure(subject: subject, reason: .spansDisplays)
+                    case .composite, .displays: throw AutomationError(subject: subject, reason: .spansDisplays)
                     case .region, .backingStore: throw unshown
                 }
             guard let application = windows.first?.owningApplication else { throw unshown }
             let bound: Duration = messagingTimeout * 2
-            let (expired, cancelled) = (ApplicationFailure(subject: subject, reason: .unanswered), ApplicationFailure(subject: subject, reason: .cancelled))
+            let (expired, cancelled) = (AutomationError(subject: subject, reason: .unanswered), AutomationError(subject: subject, reason: .cancelled))
             let content: SCShareableContent = if let cached = resolved.content { cached } else { try await CapturePlan.shareable() }
             let others: [SCRunningApplication] = content.applications.filter { running in running.processID != application.processID }
             let filter = SCContentFilter(display: display, excludingApplications: others, exceptingWindows: [])
@@ -288,7 +304,7 @@ extension ApplicationSession {
                 case (.some(let movie), .some(let type)) where file.availableOutputFileTypes.contains(type): (file.outputURL, file.outputFileType) = (movie, type)
                 case (.some(let movie), _):
                     let written: [String] = file.availableOutputFileTypes.compactMap { available in UTType(available.rawValue)?.preferredFilenameExtension }
-                    throw ApplicationFailure(subject: movie.path(percentEncoded: false), reason: .noEncoder(extensions: written))
+                    throw AutomationError(subject: movie.path(percentEncoded: false), reason: .noEncoder(extensions: written))
             }
             let recorder: SCRecordingOutput? = movie.map { _ in SCRecordingOutput(configuration: file, delegate: output) }
             let activity = ProcessInfo.processInfo.beginActivity(options: [.idleDisplaySleepDisabled, .userInitiated], reason: subject)
@@ -313,27 +329,27 @@ extension ApplicationSession {
                     recordingOutputAdded = true
                 }
             } catch {
-                throw ApplicationFailure(subject: subject, reason: .foundation(error as NSError))
+                throw AutomationError(subject: subject, reason: .foundation(error as NSError))
             }
-            let ran: Result<Value, ApplicationFailure> = await Result { () async throws(ApplicationFailure) -> Value in
-                try await Task.withTimeout(bound, expired: expired) { () async throws(ApplicationFailure) in
+            let ran: Result<Value, AutomationError> = await Result { () async throws(AutomationError) -> Value in
+                try await Task.withTimeout(bound, expired: expired) { () async throws(AutomationError) in
                     do { try await stream.startCapture() } catch is CancellationError { throw cancelled } catch {
-                        throw ApplicationFailure(subject: subject, reason: .foundation(error as NSError))
+                        throw AutomationError(subject: subject, reason: .foundation(error as NSError))
                     }
                 }
-                let start: CaptureStreamDelegate.Frame = try await Task.withTimeout(bound, expired: expired) { () async throws(ApplicationFailure) -> CaptureStreamDelegate.Frame in
-                    let first: Result<CaptureStreamDelegate.Frame, ApplicationFailure> = await output.first.stream.first { _ in true } ?? .failure(cancelled)
+                let start: CaptureStreamDelegate.Frame = try await Task.withTimeout(bound, expired: expired) { () async throws(AutomationError) -> CaptureStreamDelegate.Frame in
+                    let first: Result<CaptureStreamDelegate.Frame, AutomationError> = await output.first.stream.first { _ in true } ?? .failure(cancelled)
                     return try first.get()
                 }
                 return try await body(output, start, (shown, joint.windows))
             }
             let wasCapturing: Bool = stream.isCapturing
-            let stopping: Result<Void, ApplicationFailure> = await withTaskCancellationShield {
-                await Result { () async throws(ApplicationFailure) in
+            let stopping: Result<Void, AutomationError> = await withTaskCancellationShield {
+                await Result { () async throws(AutomationError) in
                     guard wasCapturing else { return }
-                    try await Task.withTimeout(bound, expired: expired) { () async throws(ApplicationFailure) in
+                    try await Task.withTimeout(bound, expired: expired) { () async throws(AutomationError) in
                         do { try await stream.stopCapture() } catch is CancellationError { throw cancelled } catch {
-                            throw ApplicationFailure(subject: subject, reason: .foundation(error as NSError))
+                            throw AutomationError(subject: subject, reason: .foundation(error as NSError))
                         }
                     }
                 }
@@ -343,10 +359,10 @@ extension ApplicationSession {
                 case (.success, true): break
                 case (.success, false), (.failure, _): output.outcomes.continuation.yield(stopping)
             }
-            let ended: Result<Void, ApplicationFailure> = await withTaskCancellationShield {
-                await Result { () async throws(ApplicationFailure) in
-                    try await Task.withTimeout(bound, expired: expired) { () async throws(ApplicationFailure) in
-                        let outcome: Result<Void, ApplicationFailure> = await output.outcomes.stream.first { _ in true } ?? .failure(cancelled)
+            let ended: Result<Void, AutomationError> = await withTaskCancellationShield {
+                await Result { () async throws(AutomationError) in
+                    try await Task.withTimeout(bound, expired: expired) { () async throws(AutomationError) in
+                        let outcome: Result<Void, AutomationError> = await output.outcomes.stream.first { _ in true } ?? .failure(cancelled)
                         try outcome.get()
                     }
                 }
@@ -363,15 +379,15 @@ extension ApplicationSession {
         longestSide: Capture.LongestSide? = nil,
         movie: URL? = nil,
         runBodyOnStreamFailure: Bool = false,
-        while body: (_ began: @escaping @Sendable (Int) -> Void) async throws(ApplicationFailure) -> Value,
-    ) async -> (value: Result<Value, ApplicationFailure>, frames: Result<[Recording.KeyFrame], ApplicationFailure>, restored: ApplicationFailure?) {
-        var ran: Result<Value, ApplicationFailure>?
-        var unrestored: ApplicationFailure?
-        let frames: Result<[Recording.KeyFrame], ApplicationFailure> = await Result { () async throws(ApplicationFailure) -> [Recording.KeyFrame] in
+        while body: (_ began: @escaping @Sendable (Int) -> Void) async throws(AutomationError) -> Value,
+    ) async -> (value: Result<Value, AutomationError>, frames: Result<[Recording.KeyFrame], AutomationError>, restored: AutomationError?) {
+        var ran: Result<Value, AutomationError>?
+        var unrestored: AutomationError?
+        let frames: Result<[Recording.KeyFrame], AutomationError> = await Result { () async throws(AutomationError) -> [Recording.KeyFrame] in
             let documents: [CGWindowID: URL] = await self.documents()
             let (keyFrames, activation, restored) = try await stream(source, longestSide: longestSide, movie: movie) {
-                (output: CaptureStreamDelegate, start: CaptureStreamDelegate.Frame, shown: (frame: CGRect, windows: [CGWindowID])) async throws(ApplicationFailure) -> [Recording.KeyFrame] in
-                guard let image = start.image else { throw ApplicationFailure(subject: "image of \(output.subject)", reason: .absent) }
+                (output: CaptureStreamDelegate, start: CaptureStreamDelegate.Frame, shown: (frame: CGRect, windows: [CGWindowID])) async throws(AutomationError) -> [Recording.KeyFrame] in
+                guard let image = start.image else { throw AutomationError(subject: "image of \(output.subject)", reason: .absent) }
                 let document: URL? = shown.windows.lazy.compactMap { number in documents[number] }.first
                 let screenshot = Capture(image: image, frame: shown.frame, windows: shown.windows, backingStore: false, document: document, activation: nil, recognized: nil)
                 let (steps, stepping) = AsyncStream<Recording.KeyFrame.Marker>.makeStream()
@@ -384,7 +400,7 @@ extension ApplicationSession {
                     after: Recording.KeyFrame(at: start.at, changed: nil, screenshot: screenshot),
                     keeping: limit,
                 )
-                ran = await Result { () async throws(ApplicationFailure) -> Value in try await body { index in stepping.yield(.step(index: index, at: .now)) } }
+                ran = await Result { () async throws(AutomationError) -> Value in try await body { index in stepping.yield(.step(index: index, at: .now)) } }
                 stepping.finish()
                 output.finish()
                 return await keyFrames
@@ -396,15 +412,15 @@ extension ApplicationSession {
                 return presented
             }
         }
-        let value: Result<Value, ApplicationFailure>
+        let value: Result<Value, AutomationError>
         if let ran {
             value = ran
         } else if runBodyOnStreamFailure {
-            value = await Result { () async throws(ApplicationFailure) -> Value in try await body { _ in } }
+            value = await Result { () async throws(AutomationError) -> Value in try await body { _ in } }
         } else if case .failure(let failure) = frames {
             value = .failure(failure)
         } else {
-            value = await Result { () async throws(ApplicationFailure) -> Value in try await body { _ in } }
+            value = await Result { () async throws(AutomationError) -> Value in try await body { _ in } }
         }
         return (value, frames, unrestored)
     }

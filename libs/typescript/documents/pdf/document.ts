@@ -43,38 +43,40 @@ const Boundary = Schema.Literals(Struct.keys(BOXES));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const mupdf = Effect.tryPromise({ try: () => import('mupdf'), catch: PdfError.of({ _tag: 'Unavailable' }, 'mupdf') });
+const mupdf = Effect.tryPromise({ try: () => import('mupdf'), catch: PdfError.from({ _tag: 'Unavailable' }, 'mupdf') });
 
 const box = Optic.makeIso<Rect, Box>(
     ([minX, minY, maxX, maxY]) => Box.fromBounds({ minX, minY, maxX, maxY }),
     ({ minX, minY, maxX, maxY }) => [minX, minY, maxX, maxY],
 );
 
-const acquire = <A extends { destroy(): void }>(create: () => A, subject: string, reason: PdfError['reason'] = ENGINE): Effect.Effect<A, PdfError, Scope.Scope> => Effect.acquireRelease(Effect.try({ try: create, catch: PdfError.of(reason, subject) }), (resource) => Effect.sync(() => resource.destroy()));
+const acquire = <A extends { destroy(): void }>(create: () => A, subject: string, reason: PdfError['reason'] = ENGINE): Effect.Effect<A, PdfError, Scope.Scope> => Effect.acquireRelease(Effect.try({ try: create, catch: PdfError.from(reason, subject) }), (resource) => Effect.sync(() => resource.destroy()));
 
 const open = Effect.fnUntraced(function* (source: Uint8Array | Stream, password?: string) {
     const engine = yield* mupdf;
     const opened = yield* acquire(() => engine.PDFDocument.openDocument(source), 'document', { _tag: 'Malformed' });
-    const document = yield* Effect.fromNullishOr(opened.asPDF()).pipe(Effect.mapError(PdfError.of({ _tag: 'Malformed' }, 'document')));
+    const document = yield* Effect.fromNullishOr(opened.asPDF()).pipe(Effect.mapError(PdfError.from({ _tag: 'Malformed' }, 'document')));
     yield* Effect.when(
-        PdfError.of({ _tag: 'PasswordRequired' }, 'document')(),
+        PdfError.of({ _tag: 'PasswordRequired' }, 'document'),
         Effect.sync(() => document.needsPassword() && password === undefined),
     );
     yield* Effect.when(
-        PdfError.of({ _tag: 'PasswordRejected' }, 'document')(),
+        PdfError.of({ _tag: 'PasswordRejected' }, 'document'),
         Effect.sync(() => password !== undefined && document.needsPassword() && document.authenticatePassword(password) === 0),
     );
     return document;
 });
 
-const page = (document: PDFDocument, index: number): Effect.Effect<PDFPage, PdfError | Cause.NoSuchElementError, Scope.Scope> =>
-    Effect.succeed(document.countPages()).pipe(
-        Effect.filterOrFail(
-            (count) => Number.Number.isInteger(index) && Number.between(index, { minimum: 0, maximum: count - 1 }),
-            (count) => new Cause.NoSuchElementError(`page index ${index} outside a document of ${count} pages`),
-        ),
-        Effect.andThen(acquire(() => document.loadPage(index), `page ${index + 1}`)),
+const ensurePages = (document: PDFDocument, pages: readonly number[]): Effect.Effect<void, Cause.NoSuchElementError> => {
+    const count = document.countPages();
+    return Array.findFirst(pages, (index) => !Number.Number.isInteger(index) || !Number.between(index, { minimum: 0, maximum: count - 1 })).pipe(
+        Option.map((index) => new Cause.NoSuchElementError(count === 0 ? `page index ${index} outside empty document` : `page index ${index} outside 0..${count - 1}`)),
+        Effect.transposeOption,
+        Effect.asVoid,
     );
+};
+
+const page = (document: PDFDocument, index: number): Effect.Effect<PDFPage, PdfError | Cause.NoSuchElementError, Scope.Scope> => ensurePages(document, [index]).pipe(Effect.andThen(acquire(() => document.loadPage(index), `page ${index + 1}`)));
 
 const write = (document: PDFDocument, { streams, garbage, appearance, encryption, ...flags }: Omit<typeof WriteOptions.cases.Full.Type, '_tag' | 'subsetFonts' | 'linearize'> & { readonly incremental?: true }): Effect.Effect<Uint8Array, PdfError, Scope.Scope> =>
     acquire(
@@ -101,7 +103,7 @@ const save = (document: PDFDocument, options: typeof WriteOptions.Type = WriteOp
                 subsetFonts === true
                     ? yield* write(document, Record.getSomes({ encryption: Option.fromUndefinedOr(written.encryption) })).pipe(
                           Effect.flatMap((bytes) => open(bytes)),
-                          Effect.tap((copy) => Effect.try({ try: () => copy.subsetFonts(), catch: PdfError.of(ENGINE, 'font subsetting') })),
+                          Effect.tap((copy) => Effect.try({ try: () => copy.subsetFonts(), catch: PdfError.from(ENGINE, 'font subsetting') })),
                       )
                     : document;
             const bytes = yield* write(source, written);
@@ -120,6 +122,7 @@ const Document = {
     open,
     stream: (reader: ConstructorParameters<typeof Stream>[0]) => Effect.flatMap(mupdf, (engine) => acquire(() => new engine.Stream(reader), 'document stream')),
     create: () => Effect.flatMap(mupdf, (engine) => acquire(() => new engine.PDFDocument(), 'document')),
+    ensurePages,
     page,
     indices: (document: PDFDocument): readonly number[] => Array.allocate(document.countPages()).keys().toArray(),
     box,

@@ -1,0 +1,16 @@
+{
+    "extends": "../../../../tsconfig.base.json",
+    "compilerOptions": {
+        "noEmit": true,
+        "types": ["node"]
+    },
+    "include": ["codegen/**/*.ts"],
+    "references": [
+        {
+            "path": "./tsconfig.lib.json"
+        },
+        {
+            "path": "../../system/process"
+        }
+    ]
+}

@@ -113,7 +113,7 @@ extension NSAccessibility.ParameterizedAttribute {
 
 @CasePathable
 @dynamicMemberLookup
-package enum AttributeValue: CaseTagged, Hashable, Sendable {
+package enum AttributeValue: Encodable, Hashable, Sendable {
     package enum Scalar: Codable, Hashable, Sendable {
         case bool(Bool)
         case number(Double)
@@ -140,6 +140,10 @@ package enum AttributeValue: CaseTagged, Hashable, Sendable {
         }
     }
 
+    private enum CodingKeys: CodingKey {
+        case value, red, green, blue, alpha, location, length, id, values, fields, error
+    }
+
     case bool(value: Bool)
     case integer(value: Int)
     case real(value: Double)
@@ -155,6 +159,60 @@ package enum AttributeValue: CaseTagged, Hashable, Sendable {
     case list(values: [Self])
     case record(fields: [String: Self])
     case refused(error: Lenient<AXError>)
+
+    package func encode(to encoder: any Encoder) throws {
+        switch self {
+            case .bool(let value):
+                var fields = try encoder.encodeTag("bool", keyedBy: CodingKeys.self)
+                try fields.encode(value, forKey: .value)
+            case .integer(let value):
+                var fields = try encoder.encodeTag("integer", keyedBy: CodingKeys.self)
+                try fields.encode(value, forKey: .value)
+            case .real(let value):
+                var fields = try encoder.encodeTag("real", keyedBy: CodingKeys.self)
+                try fields.encode(value, forKey: .value)
+            case .text(let value):
+                var fields = try encoder.encodeTag("text", keyedBy: CodingKeys.self)
+                try fields.encode(value, forKey: .value)
+            case .date(let value):
+                var fields = try encoder.encodeTag("date", keyedBy: CodingKeys.self)
+                try fields.encode(value, forKey: .value)
+            case .url(let value):
+                var fields = try encoder.encodeTag("url", keyedBy: CodingKeys.self)
+                try fields.encode(value, forKey: .value)
+            case .point(let value):
+                var fields = try encoder.encodeTag("point", keyedBy: CodingKeys.self)
+                try fields.encode(value, forKey: .value)
+            case .size(let value):
+                var fields = try encoder.encodeTag("size", keyedBy: CodingKeys.self)
+                try fields.encode(value, forKey: .value)
+            case .rect(let value):
+                var fields = try encoder.encodeTag("rect", keyedBy: CodingKeys.self)
+                try fields.encode(value, forKey: .value)
+            case .color(let red, let green, let blue, let alpha):
+                var fields = try encoder.encodeTag("color", keyedBy: CodingKeys.self)
+                try fields.encode(red, forKey: .red)
+                try fields.encode(green, forKey: .green)
+                try fields.encode(blue, forKey: .blue)
+                try fields.encode(alpha, forKey: .alpha)
+            case .range(let location, let length):
+                var fields = try encoder.encodeTag("range", keyedBy: CodingKeys.self)
+                try fields.encode(location, forKey: .location)
+                try fields.encode(length, forKey: .length)
+            case .element(let id):
+                var fields = try encoder.encodeTag("element", keyedBy: CodingKeys.self)
+                try fields.encode(id, forKey: .id)
+            case .list(let values):
+                var fields = try encoder.encodeTag("list", keyedBy: CodingKeys.self)
+                try fields.encode(values, forKey: .values)
+            case .record(let values):
+                var fields = try encoder.encodeTag("record", keyedBy: CodingKeys.self)
+                try fields.encode(values, forKey: .fields)
+            case .refused(let error):
+                var fields = try encoder.encodeTag("refused", keyedBy: CodingKeys.self)
+                try fields.encode(error, forKey: .error)
+        }
+    }
 
     var number: Double? { self.integer.map(Double.init) ?? self.real }
 

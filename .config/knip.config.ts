@@ -2,8 +2,8 @@ import { dirname, join, relative } from 'node:path';
 import { layer } from '@effect/platform-node/NodeServices';
 import { Mod } from '@rasm/claude-harness/plugin/mod';
 import { claudeCodePlugin } from '@rasm/claude-harness/plugin/vite.node';
-import { run } from '@rasm/process/run';
-import { chromeExtension } from '@rasm/vite/chrome-extension';
+import { run } from '@rasm/process/child/run';
+import { chromeExtension } from '@rasm/web-extension/vite.node';
 import { Effect, Option, Record, Result, String } from 'effect';
 import type { KnipConfiguration } from 'knip';
 
@@ -43,7 +43,7 @@ const knip = () =>
             ignoreDependencies: ['@effect/language-service', 'adobe', Mod.module, 'indesign-uxp-types'],
             cycles: { dynamicImports: true },
             rules: { cycles: 'error' },
-            oxlint: { config: ['.config/oxlintrc.json'] },
+            oxlint: { config: ['.config/oxlint.config.ts'] },
             ignoreIssues: {
                 'package.json': ['dependencies', 'devDependencies', 'optionalPeerDependencies'],
                 'products/apps/chrome/*/package.json': ['subpaths'],
@@ -52,7 +52,7 @@ const knip = () =>
             workspaces: Record.union(
                 {
                     '.': { entry: [], project: [] },
-                    'libs/typescript/graphics/harfbuzz': { ignoreDependencies: ['@types/emscripten'] },
+                    'libs/typescript/typography/harfbuzz': { ignoreDependencies: ['@types/emscripten'] },
                     'products/apps/adobe/atelier/server': { ignoreDependencies: ['es5-shim'] },
                     'products/apps/chrome/varaq': { ignoreDependencies: ['@material-symbols/svg-400'] },
                     'products/web/*': { entry: ['server/main.ts'] },

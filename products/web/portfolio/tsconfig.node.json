@@ -1,27 +1,50 @@
 {
     "extends": "../../../tsconfig.base.json",
     "compilerOptions": {
-        "composite": false,
-        "noEmit": true,
+        "outDir": "${configDir}/.types",
+        "emitDeclarationOnly": true,
         "module": "preserve",
         "types": ["node"]
     },
     "include": ["cloudflare.config.ts", "hosting.config.ts", "theme.config.ts", "vite.config.ts"],
     "references": [
         {
+            "path": "./tsconfig.app.json"
+        },
+        {
             "path": "../../../libs/typescript/web/hosting/tsconfig.lib.json"
         },
         {
-            "path": "../../../libs/typescript/web/media"
+            "path": "../../../libs/typescript/web/hosting/tsconfig.node.json"
+        },
+        {
+            "path": "../../../libs/typescript/web/media/tsconfig.node.json"
         },
         {
             "path": "../../../libs/typescript/web/ui"
         },
         {
-            "path": "../../../libs/typescript/graphics/typography"
+            "path": "../../../libs/typescript/typography/typesetting/tsconfig.lib.json"
         },
         {
             "path": "../../../libs/typescript/graphics/color"
+        },
+        {
+            "path": "../../../libs/typescript/network/http/tsconfig.lib.json"
+        },
+        {
+            "path": "../../../libs/typescript/developer/nx"
+        },
+        {
+            "path": "../../../libs/typescript/documents/pdf/tsconfig.node.json"
+        },
+        {
+            "path": "../../../libs/typescript/developer/vite"
         }
-    ]
+    ],
+    "nx": {
+        "sync": {
+            "ignoredDependencies": ["@rasm/database", "@rasm/format", "@rasm/iconography", "@rasm/object-storage", "@rasm/telemetry"]
+        }
+    }
 }

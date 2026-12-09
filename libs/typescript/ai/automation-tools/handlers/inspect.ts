@@ -1,12 +1,13 @@
 import type { Event } from '@rasm/macos-automation/application/event';
-import { AutomationClient } from '@rasm/macos-automation/client';
+import { AutomationClient } from '@rasm/macos-automation/client.node';
 import { Element } from '@rasm/macos-automation/interface/element';
 import { Server } from '@rasm/mcp/server';
-import { Array, Cause, Effect, Fiber, Match, Option, Record, Result, Stream, UndefinedOr } from 'effect';
+import { Array, Effect, Fiber, Match, Option, Record, Result, Stream, UndefinedOr } from 'effect';
 import type { Tool } from 'effect/ai';
-import { Tools } from '#/definitions';
+import { AutomationToolsError } from '#/errors';
 import { InterfaceIndex } from '#/handle/interface-index';
-import { Target } from '#/handle/target';
+import { Target } from '#/target';
+import { Tools } from '#/tools';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -17,7 +18,7 @@ const Inspect = {
         const { row, live } = target;
         if (within === Tools.Clipboard.literal) {
             const pasteboard = yield* server.pasteboard({ content: true });
-            const ref = yield* Effect.flatMap(server.intern({ instance: live.instance, locators: [pasteboard.locator] }), (refs) => Effect.fromOption(Array.head(refs), () => new Cause.NoSuchElementError(`locator ${pasteboard.locator}: no reference interned`)));
+            const ref = yield* Effect.flatMap(server.intern({ instance: live.instance, locators: [pasteboard.locator] }), (refs) => Effect.fromOption(Array.head(refs), () => AutomationToolsError.of({ _tag: 'NotInterned' }, pasteboard.locator)));
             return { clipboard: { ...pasteboard, ref }, ...(yield* Target.condition([live.instance])) } satisfies Tool.Success<typeof Tools.inspect>;
         }
         const searched = find !== undefined || kind !== undefined || unopened;

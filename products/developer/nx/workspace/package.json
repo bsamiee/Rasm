@@ -1,7 +1,7 @@
 {
     "name": "@rasm/nx-workspace",
     "version": "0.1.0",
-    "description": "Standalone Nx plugin inferring workspace root mise and GitHub Actions maintenance targets, bridging manifest nx.targets rows, resetting Nx after root cache cleans, and annotating failed tasks on GitHub Actions",
+    "description": "Standalone Nx plugin inferring workspace root mise, conformance, and GitHub Actions maintenance targets, bridging manifest nx.targets rows, resetting Nx after root cache cleans, and annotating failed tasks on GitHub Actions",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -19,14 +19,14 @@
     "exports": {
         ".": "./plugin.ts",
         "./executors.json": "./executors.json",
-        "./executors/*": "./executors/*/executor.ts",
+        "./executors/*/executor": "./executors/*/executor.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
         "exports": {
             ".": "./dist/plugin.js",
             "./executors.json": "./executors.json",
-            "./executors/*": "./dist/executors/*/executor.js",
+            "./executors/*/executor": "./dist/executors/*/executor.js",
             "./package.json": "./package.json"
         },
         "access": "public"
@@ -37,13 +37,20 @@
         "effect": "catalog:"
     },
     "devDependencies": {
+        "@nx/conformance": "catalog:",
         "@nx/devkit": "catalog:",
         "@types/node": "catalog:",
         "nx": "catalog:"
     },
     "peerDependencies": {
+        "@nx/conformance": "catalog:peers",
         "@nx/devkit": "catalog:peers",
         "nx": "catalog:peers"
+    },
+    "peerDependenciesMeta": {
+        "@nx/conformance": {
+            "optional": true
+        }
     },
     "engines": {
         "node": ">=27.0.0-0"

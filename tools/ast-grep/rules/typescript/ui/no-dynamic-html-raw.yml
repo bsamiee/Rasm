@@ -133,4 +133,4 @@ rule:
                                 - has: { field: value, not: { matches: typescript-static-text } }
 labels:
     SINK: { style: primary }
-message: '`$SINK` injects dynamic raw HTML, render structured elements through `effect/ui/html` builders instead'
+message: '`$SINK` injects dynamic raw HTML, render structured elements through `effect/ui/html` builders'

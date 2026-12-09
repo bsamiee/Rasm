@@ -2,6 +2,11 @@
     "$schema": "http://json-schema.org/schema",
     "$id": "workspace",
     "type": "object",
-    "properties": {},
+    "properties": {
+        "strict": {
+            "description": "Enables strict workspace, manifest, tsconfig, and documentation checks.",
+            "type": "boolean"
+        }
+    },
     "additionalProperties": false
 }

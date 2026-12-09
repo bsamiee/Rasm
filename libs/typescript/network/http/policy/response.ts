@@ -23,7 +23,7 @@ const contentSecurityHeaders = { contentSecurity: 'Content-Security-Policy', con
 const Sources = Schema.String.check(Schema.isPattern(/^[[!-~]--[;,]]+$/v)).pipe(Schema.Array, Schema.optionalKey);
 const isSources = Schema.is(Schema.Array(Schema.String));
 const Nonce = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9+/_-]+={0,2}$/u)).pipe(Schema.brand('Nonce'));
-const DictionaryKey = Schema.String.check(Schema.makeFilter(isValidKeyStr, { expected: 'an RFC 8941 dictionary key' }));
+const DictionaryKey = Schema.String.check(Schema.makeFilter(isValidKeyStr, { expected: 'RFC 8941 dictionary key' }));
 const AllowlistKeyword = Schema.Literals(['self', '*']);
 const isAllowlistKeyword = Schema.is(AllowlistKeyword);
 const ContentSecurity = Schema.Struct({
@@ -79,9 +79,9 @@ class ResponsePolicy extends Schema.Class<ResponsePolicy, { readonly brand: uniq
 }) {
     // --- [RESPONSES]
 
-    static readonly noStore = HttpServerResponse.setHeader('Cache-Control', Schema.encodeSync(CacheControl)(CacheControl.noStore));
+    static readonly withNoStore = HttpServerResponse.setHeader('Cache-Control', Schema.encodeSync(CacheControl)(CacheControl.noStore));
 
-    static readonly clearSiteData = HttpServerResponse.setHeader('Clear-Site-Data', '"cookies", "storage", "cache"');
+    static readonly withClearSiteData = HttpServerResponse.setHeader('Clear-Site-Data', '"cookies", "storage", "cache"');
 
     static readonly mergeContentSecurity = (base: Directives, overrides: Directives): Directives => {
         const held: Record.ReadonlyRecord<string, Value> = { ...base };

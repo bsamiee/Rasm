@@ -1,42 +1,50 @@
 import { Duration, Effect, Schema, SchemaTransformation } from 'effect';
 import { Event } from '#/application/event';
 import { Instance } from '#/application/instance';
-import { ApplicationFailure } from '#/errors';
+import { AutomationError } from '#/errors';
 import { Element } from '#/interface/element';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const RecognizedText = Schema.Struct({
-    text: Schema.String,
-    frame: Element.Frame,
-    imageFrame: Element.Frame,
-    enabled: Schema.Boolean,
-});
-const RecognizedBarcode = Schema.Struct({
-    payload: Schema.optionalKey(Schema.String),
-    symbology: Schema.String,
-    frame: Element.Frame,
-});
-const RecognizedTable = Schema.Struct({
-    rows: Schema.Struct({ text: Schema.String, frame: Element.Frame }).pipe(Schema.Array, Schema.Array),
-    frame: Element.Frame,
-});
-const Frame = Schema.Struct({
-    png: Schema.Uint8Array,
-    width: Schema.Int,
-    height: Schema.Int,
-    frame: Element.Frame,
-    windows: Schema.Array(Element.WindowNumber),
-    backingStore: Schema.Boolean,
-    document: Schema.optionalKey(Schema.String),
-    activation: Schema.optionalKey(Instance.ActivationState),
-    text: RecognizedText.pipe(Schema.Array, Schema.optionalKey),
-    barcodes: RecognizedBarcode.pipe(Schema.Array, Schema.optionalKey),
-    tables: RecognizedTable.pipe(Schema.Array, Schema.optionalKey),
-    at: Schema.optionalKey(Schema.DateTimeUtcFromString),
-    changed: Schema.optionalKey(Element.Frame),
-    markers: Schema.Union([Schema.TaggedStruct('step', { index: Schema.Int, at: Schema.DateTimeUtcFromString }), Schema.TaggedStruct('event', Event.InstanceEvent.fields)]).pipe(Schema.Array, Schema.optionalKey),
-});
+class RecognizedText extends Schema.Opaque<RecognizedText>()(
+    Schema.Struct({
+        text: Schema.String,
+        frame: Element.Frame,
+        imageFrame: Element.Frame,
+        enabled: Schema.Boolean,
+    }),
+) {}
+class RecognizedBarcode extends Schema.Opaque<RecognizedBarcode>()(
+    Schema.Struct({
+        payload: Schema.optionalKey(Schema.String),
+        symbology: Schema.String,
+        frame: Element.Frame,
+    }),
+) {}
+class RecognizedTable extends Schema.Opaque<RecognizedTable>()(
+    Schema.Struct({
+        rows: Schema.Struct({ text: Schema.String, frame: Element.Frame }).pipe(Schema.Array, Schema.Array),
+        frame: Element.Frame,
+    }),
+) {}
+class Frame extends Schema.Opaque<Frame>()(
+    Schema.Struct({
+        png: Schema.Uint8Array,
+        width: Schema.Int,
+        height: Schema.Int,
+        frame: Element.Frame,
+        windows: Schema.Array(Element.WindowNumber),
+        backingStore: Schema.Boolean,
+        document: Schema.optionalKey(Schema.String),
+        activation: Schema.optionalKey(Instance.ActivationState),
+        text: RecognizedText.pipe(Schema.Array, Schema.optionalKey),
+        barcodes: RecognizedBarcode.pipe(Schema.Array, Schema.optionalKey),
+        tables: RecognizedTable.pipe(Schema.Array, Schema.optionalKey),
+        at: Schema.optionalKey(Schema.DateTimeUtcFromString),
+        changed: Schema.optionalKey(Element.Frame),
+        markers: Schema.Union([Schema.TaggedStruct('step', { index: Schema.Int, at: Schema.DateTimeUtcFromString }), Schema.TaggedStruct('event', Event.InstanceEvent.fields)]).pipe(Schema.Array, Schema.optionalKey),
+    }),
+) {}
 const LongestSide = Schema.Int.check(Schema.isGreaterThan(0));
 class Capture extends Schema.Opaque<Capture>()(
     Schema.Struct({
@@ -57,10 +65,12 @@ class Capture extends Schema.Opaque<Capture>()(
 ) {
     static readonly LongestSide = LongestSide;
     static readonly Frame = Frame;
-    static readonly Result = Schema.Struct({
-        frames: Schema.Array(ApplicationFailure.read(Frame)),
-        restored: Schema.optionalKey(ApplicationFailure.Stated),
-    });
+    static readonly Outcome = class Outcome extends Schema.Opaque<Outcome>()(
+        Schema.Struct({
+            frames: Schema.Array(AutomationError.Result(Frame)),
+            restored: Schema.optionalKey(AutomationError.Stated),
+        }),
+    ) {};
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -201,7 +201,7 @@ jobs:
 
             # --- [CHECKS]
 
-            # Runs hk steps and conformance checks in the background beside Nx tasks
+            # Runs hk steps in the background beside Nx tasks
             - name: Run hk lint checks
               if: ${{ !cancelled() && steps.tools.outcome == 'success' && matrix.hk != '' }}
               background: true
@@ -217,10 +217,6 @@ jobs:
             - name: Check Nx sync generators
               if: ${{ !cancelled() && steps.tools.outcome == 'success' && matrix.checks == true }}
               run: nx sync:check
-            - name: Check Nx conformance rules
-              if: ${{ !cancelled() && steps.tools.outcome == 'success' && matrix.checks == true }}
-              background: true
-              run: nx conformance:check
             - id: projects
               name: Select row projects from project graph metadata
               if: ${{ !cancelled() && steps.tools.outcome == 'success' && matrix.group != '' }}
@@ -263,6 +259,9 @@ jobs:
                   ROOT: ${{ steps.projects.outputs.root }}
                   ROOT_TARGETS: ${{ matrix.root_targets }}
               run: nx run-many --projects="${ROOT}" --targets="${ROOT_TARGETS}"
+            - name: Check Nx conformance rules
+              if: ${{ !cancelled() && steps.tools.outcome == 'success' && matrix.checks == true }}
+              run: nx conformance:check
             - name: Run secondary CMake preset configurations
               if: ${{ !cancelled() && matrix.presets == true && steps.projects.outputs.list != '' }}
               env:

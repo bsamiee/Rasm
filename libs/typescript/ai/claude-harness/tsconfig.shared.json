@@ -1,8 +1,12 @@
 {
     "extends": "../../../../tsconfig.base.json",
     "compilerOptions": {
-        "emitDeclarationOnly": true,
-        "types": []
+        "emitDeclarationOnly": true
     },
-    "include": ["**/*.shared.ts"]
+    "include": ["errors.ts", "plugin/mod.ts"],
+    "references": [
+        {
+            "path": "../../data/errors"
+        }
+    ]
 }

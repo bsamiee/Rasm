@@ -27,6 +27,7 @@ class Box extends Schema.Class<Box, { readonly brand: unique symbol }>('Box')({
 
     static readonly Extent = Extent;
     static readonly Size = Size;
+    static readonly NonEmpty = Box.check(Schema.makeFilter((box) => !box.isEmpty, { expected: 'box of positive width and height' }));
     static readonly ViewBox = Schema.String.check(Schema.isPattern(VIEW_BOX)).pipe(
         Schema.decodeTo(
             Box,

@@ -1,8 +1,8 @@
 import { dirname, join } from 'node:path';
 import { globAsync, readJson, type Tree, updateJson } from '@nx/devkit';
 import type { SyncGeneratorResult } from '@nx/devkit/internal';
-import { runtime } from '@rasm/nx/runtime';
-import { run } from '@rasm/process/run';
+import { Runtime } from '@rasm/nx/runtime';
+import { run } from '@rasm/process/child/run';
 import { Array, Cache, Cause, Effect, Equal, Option, Predicate, Record, Schema, Stream, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 
@@ -77,7 +77,7 @@ const sync = Effect.fnUntraced(function* <E>(tree: Tree, dumped: (folder: string
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const generate = (tree: Tree) =>
-    runtime(
+    Runtime(
         Effect.gen(function* () {
             const [files, cache] = yield* Effect.all(
                 [

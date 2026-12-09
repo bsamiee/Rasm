@@ -5,8 +5,6 @@
     "properties": {
         "commands": {
             "type": "array",
-            "description": "Commands run in order (or concurrently when parallel is true), supporting Nx array spread merging across plugins",
-            "default": [],
             "items": {
                 "anyOf": [
                     {
@@ -57,16 +55,12 @@
         },
         "directories": {
             "type": "array",
-            "description": "Directories created recursively before running commands, relative to the workspace root",
-            "default": [],
             "items": {
                 "type": "string"
             }
         },
         "cwd": {
-            "type": "string",
-            "description": "Default working directory relative to the workspace root",
-            "default": "."
+            "type": "string"
         },
         "env": {
             "type": "object",
@@ -76,9 +70,7 @@
             "description": "Default environment variables applied to every command"
         },
         "parallel": {
-            "type": "boolean",
-            "description": "Runs all commands concurrently when true, or serially up to the first failure when false",
-            "default": false
+            "type": "boolean"
         },
         "dryRun": {
             "type": "boolean",

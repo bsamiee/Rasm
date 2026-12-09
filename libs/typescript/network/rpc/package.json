@@ -1,7 +1,7 @@
 {
     "name": "@rasm/rpc",
     "version": "0.1.0",
-    "description": "Effect RPC SDK: typed wire errors, MessagePack and Content-Length framing, auth/telemetry/resilience middleware, full-duplex sockets, subprocesses, reverse WebSocket peers, and OpenRPC endpoints",
+    "description": "Effect RPC SDK: typed wire errors, auth/telemetry/resilience middleware, full-duplex sockets, subprocesses, reverse WebSocket peers, and OpenRPC endpoints",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -18,19 +18,16 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./cause-error": "./cause-error.ts",
+        "./circuit-breaker": "./circuit-breaker.ts",
         "./endpoint": "./endpoint.ts",
         "./errors": "./errors.ts",
         "./middleware/auth": "./middleware/auth.ts",
-        "./middleware/circuit-breaker": "./middleware/circuit-breaker.ts",
         "./middleware/deadline": "./middleware/deadline.ts",
         "./middleware/rate-limit": "./middleware/rate-limit.ts",
         "./middleware/telemetry": "./middleware/telemetry.ts",
-        "./serialization": "./serialization.ts",
         "./transport/duplex": "./transport/duplex.ts",
         "./transport/peer": "./transport/peer.ts",
         "./transport/subprocess": "./transport/subprocess.ts",
-        "./transport/upgrade.node": "./transport/upgrade.node.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -38,44 +35,31 @@
             "#/*": "./dist/*.js"
         },
         "exports": {
-            "./cause-error": "./dist/cause-error.js",
+            "./circuit-breaker": "./dist/circuit-breaker.js",
             "./endpoint": "./dist/endpoint.js",
             "./errors": "./dist/errors.js",
             "./middleware/auth": "./dist/middleware/auth.js",
-            "./middleware/circuit-breaker": "./dist/middleware/circuit-breaker.js",
             "./middleware/deadline": "./dist/middleware/deadline.js",
             "./middleware/rate-limit": "./dist/middleware/rate-limit.js",
             "./middleware/telemetry": "./dist/middleware/telemetry.js",
-            "./serialization": "./dist/serialization.js",
             "./transport/duplex": "./dist/transport/duplex.js",
             "./transport/peer": "./dist/transport/peer.js",
             "./transport/subprocess": "./dist/transport/subprocess.js",
-            "./transport/upgrade.node": "./dist/transport/upgrade.node.js",
             "./package.json": "./package.json"
         },
         "access": "public"
     },
     "dependencies": {
-        "@msgpack/msgpack": "catalog:",
         "@opentelemetry/semantic-conventions": "catalog:",
+        "@rasm/errors": "workspace:*",
         "@rasm/http": "workspace:*",
-        "@rasm/telemetry": "workspace:*",
-        "whatwg-mimetype": "catalog:"
+        "@rasm/telemetry": "workspace:*"
     },
     "devDependencies": {
-        "@effect/platform-node": "catalog:",
-        "@types/node": "catalog:",
-        "@types/whatwg-mimetype": "catalog:",
         "effect": "catalog:"
     },
     "peerDependencies": {
-        "@effect/platform-node": "catalog:peers",
         "effect": "catalog:peers"
-    },
-    "peerDependenciesMeta": {
-        "@effect/platform-node": {
-            "optional": true
-        }
     },
     "engines": {
         "node": ">=27.0.0-0"

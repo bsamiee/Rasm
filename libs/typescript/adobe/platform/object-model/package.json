@@ -20,11 +20,12 @@
     "exports": {
         "./containment": "./containment.ts",
         "./declaration": "./declaration.ts",
-        "./encoding": "./encoding.es5.ts",
+        "./encode.es5": "./encode.es5.ts",
         "./errors": "./errors.ts",
         "./host-object": "./host-object.ts",
         "./specifier": "./specifier.ts",
-        "./typescript-declarations": "./typescript-declarations.node.ts",
+        "./typescript-declarations.node": "./typescript-declarations.node.ts",
+        "./vite.node": "./vite.node.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -34,25 +35,44 @@
         "exports": {
             "./containment": "./dist/containment.js",
             "./declaration": "./dist/declaration.js",
-            "./encoding": "./dist/encoding.es5.js",
+            "./encode.es5": "./dist/encode.es5.js",
             "./errors": "./dist/errors.js",
             "./host-object": "./dist/host-object.js",
             "./specifier": "./dist/specifier.js",
-            "./typescript-declarations": "./dist/typescript-declarations.node.js",
+            "./typescript-declarations.node": "./dist/typescript-declarations.node.js",
+            "./vite.node": "./dist/vite.node.js",
             "./package.json": "./package.json"
         },
         "access": "public"
     },
     "dependencies": {
+        "@rasm/errors": "workspace:*",
         "@rasm/search": "workspace:*",
         "@typescript/native": "catalog:"
     },
     "devDependencies": {
+        "@effect/platform-node": "catalog:",
+        "@rasm/vite": "workspace:*",
         "@types/node": "catalog:",
-        "effect": "catalog:"
+        "effect": "catalog:",
+        "vite": "catalog:"
     },
     "peerDependencies": {
-        "effect": "catalog:peers"
+        "@effect/platform-node": "catalog:peers",
+        "@rasm/vite": "workspace:^",
+        "effect": "catalog:peers",
+        "vite": "catalog:peers"
+    },
+    "peerDependenciesMeta": {
+        "@effect/platform-node": {
+            "optional": true
+        },
+        "@rasm/vite": {
+            "optional": true
+        },
+        "vite": {
+            "optional": true
+        }
     },
     "engines": {
         "node": ">=27.0.0-0"

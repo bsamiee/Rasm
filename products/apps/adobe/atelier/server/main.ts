@@ -1,3 +1,4 @@
+import 'effect/schema/SchemaJITCompiler/enable';
 import { parse } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { layerNodeHttpOptions } from '@effect/platform-node/NodeHttpClient';
@@ -5,32 +6,32 @@ import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
 import { AutomationTools } from '@rasm/automation-tools/toolkit';
 import { Host } from '@rasm/darwin/host';
-import { Job } from '@rasm/darwin/launchd';
-import { UnifiedLog } from '@rasm/darwin/telemetry/log';
-import { KernelStatistics } from '@rasm/darwin/telemetry/statistics';
-import { AutomationClient } from '@rasm/macos-automation/client';
+import { Launchd } from '@rasm/darwin/launchd';
+import { KernelStatistics } from '@rasm/darwin/telemetry/kernel-statistics';
+import { UnifiedLog } from '@rasm/darwin/telemetry/unified-log';
+import { AutomationClient } from '@rasm/macos-automation/client.node';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
+import { Cli } from '@rasm/mcp/cli.node';
 import { Upstream } from '@rasm/mcp/client/upstream';
-import { Cli } from '@rasm/mcp/server/cli';
-import { PeerTools } from '@rasm/mcp/server/peer-tools';
+import { PeerTools } from '@rasm/mcp/protocol/peer-tools';
 import { Specifier } from '@rasm/object-model/specifier';
 import { Peer } from '@rasm/rpc/transport/peer';
-import { Unmatched } from '@rasm/search/errors';
+import { SearchError } from '@rasm/search/errors';
 import { NodeTelemetry } from '@rasm/telemetry/sdk/node';
 import { UxpPeer } from '@rasm/uxp/peer';
 import { Array, Duration, Effect, Function, Layer, Option, Predicate, Schema } from 'effect';
 import { Digest, SecureRandom } from 'effect/crypto';
 import { type Rpc, type RpcGroup, RpcSerialization } from 'effect/rpc';
+import { AppServers } from '#/app-servers';
 import { Applications } from '#/applications';
 import { Declarations } from '#/declarations';
-import { Native } from '#/native';
 import manifest from '#/package.json' with { type: 'json' };
-import { scripts } from '#/scripts';
+import { makeScriptRunner } from '#/script-runner';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 Effect.gen(function* () {
-    const { identifier, version, executable, address, descriptors, exitTimeout, preferences } = yield* Job;
+    const { identifier, version, executable, address, descriptors, exitTimeout, preferences } = yield* Launchd;
     const exitWindow = Option.map(exitTimeout, Duration.divideUnsafe(2));
     const { layer: application, ended } = yield* AutomationClient.fromBundle(executable, exitWindow);
     return yield* Cli.serve({
@@ -41,7 +42,7 @@ Effect.gen(function* () {
             'Change document content through scripts, and drive the interface only where scripts cannot reach.',
             'An application comes forward to show a save dialog: save or close its documents through a script before closing it.',
             'InDesign adds document tools while its plugin is linked.',
-            Native.instruction,
+            AppServers.instruction,
         ],
         settings: [...AutomationTools.settings, Applications.Registry],
         address,
@@ -53,9 +54,12 @@ Effect.gen(function* () {
                 const links = yield* Peer.listen(UxpPeer.group(UxpPeer.Evaluate.merge(UxpPeer.Render, InterfaceDescription.Rpcs, PeerTools.Rpcs)), UxpPeer.listener()).pipe(Effect.provide(RpcSerialization.layerJson));
                 type Connected = Effect.Success<typeof links.peers>[number];
                 const applications = yield* Applications;
-                yield* Upstream.serve([Upstream.fromPeers(links.changes, { label: ({ identity }: Connected) => `${identity.plugin} in ${Predicate.isString(identity.application) ? identity.application : parse(fileURLToPath(identity.application)).name}`, events: ({ client }) => client.events() }), Native.upstreams], {
-                    route: applications.route,
-                });
+                yield* Upstream.serve(
+                    [Upstream.fromPeers(links.changes, { label: ({ identity }: Connected) => `${identity.plugin} in ${Predicate.isString(identity.application) ? identity.application : parse(fileURLToPath(identity.application)).name}`, events: ({ client }) => client.events() }), AppServers.upstreams],
+                    {
+                        route: applications.route,
+                    },
+                );
                 yield* Declarations.resources;
                 const matching =
                     <Sub extends Rpc.Any>(row: { readonly url: URL; readonly name: string }, group: RpcGroup.RpcGroup<Sub>) =>
@@ -69,10 +73,10 @@ Effect.gen(function* () {
                     },
                     script: {
                         description: `code is a TypeScript function body returning its result. It runs in the target's linked plugin, or else via the script command as InDesign UXP, Acrobat JavaScript, or ExtendScript; failures report the body line. Only linked plugins support await and resolve(specifier). UXP scripts load their host module with require('<host>'). ${Declarations.checked.join(', ')} scripts are type-checked before running, linking any broken declarations. Acrobat scripts access host objects through proxies that dismiss or refuse dialogs, while dynamic code strings (Function, indirect eval, setTimeOut, action scripts) still display dialogs`,
-                        run: yield* scripts(links, identifier),
+                        run: yield* makeScriptRunner(links, identifier),
                     },
                     render: Effect.fnUntraced(function* (row, id) {
-                        const [target, { client }] = yield* Effect.all([Schema.decodeEffect(Specifier.FromString)(id), links.peers.pipe(Effect.flatMap((peers) => Unmatched.single(peers.filter(matching(row, UxpPeer.Render)), { subject: `linked plugin of ${row.name} rendering objects`, names: ({ key }) => [key] })))]);
+                        const [target, { client }] = yield* Effect.all([Schema.decodeEffect(Specifier.FromString)(id), links.peers.pipe(Effect.flatMap((peers) => SearchError.single(peers.filter(matching(row, UxpPeer.Render)), { subject: `linked plugin of ${row.name} rendering objects`, names: ({ key }) => [key] })))]);
                         return { image: (yield* client.render({ target })).image, title: target.leaf };
                     }),
                     logs: applications.logs,
@@ -88,4 +92,4 @@ Effect.gen(function* () {
         ).pipe(Layer.provide(Layer.provideMerge(Declarations.layer, Applications.layer)), Layer.provide(layerNodeHttpOptions({ keepAlive: true })), Layer.provideMerge(application)),
         ending: ended,
     });
-}).pipe(Effect.provide(Layer.provideMerge(Layer.mergeAll(Job.layer, Host.layer.pipe(Layer.provide(SecureRandom.layerWebCrypto)), UnifiedLog, KernelStatistics, Digest.layerWebCrypto), layer)), runMain({ teardown: NodeTelemetry.teardown }));
+}).pipe(Effect.provide(Layer.provideMerge(Layer.mergeAll(Launchd.layer, Host.layer.pipe(Layer.provide(SecureRandom.layerWebCrypto)), UnifiedLog, KernelStatistics, Digest.layerWebCrypto), layer)), runMain({ teardown: NodeTelemetry.teardown }));

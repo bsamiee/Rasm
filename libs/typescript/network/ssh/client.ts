@@ -1,9 +1,9 @@
 import { flattenCommand } from '@effect/platform-node/NodeChildProcessSpawner';
 import { make } from '@effect/platform-node/NodeSocketServer';
 import { ATTR_SERVER_ADDRESS } from '@opentelemetry/semantic-conventions';
+import { run } from '@rasm/process/child/run';
+import { spawn } from '@rasm/process/child/spawn';
 import { ExitError } from '@rasm/process/errors';
-import { run } from '@rasm/process/run';
-import { spawn } from '@rasm/process/spawn';
 import { Array, Cause, Context, Deferred, Duration, Effect, Equal, Fiber, FileSystem, Function, Layer, Match, Option, PartitionedSemaphore, Path, PlatformError, Predicate, Record, Redacted, Result, Schema, type Scope, Sink, Stream, TxHashMap } from 'effect';
 import { Host, NetAddress } from 'effect/net';
 import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
@@ -25,10 +25,10 @@ const dialects = {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Ssh extends Context.Service<Ssh>()('@rasm/ssh/client/Ssh', {
+class SshClient extends Context.Service<SshClient>()('@rasm/ssh/client/SshClient', {
     make: Effect.fnUntraced(function* (folder: string) {
         const [spawner, fs, path, hostLocks, configured, active] = yield* Effect.all([ChildProcessSpawner.ChildProcessSpawner, FileSystem.FileSystem, Path.Path, PartitionedSemaphore.make<string>({ permits: 1 }), TxHashMap.empty<string, Destination>(), TxHashMap.empty<string, Destination>()]);
-        yield* Schema.decodeEffect(Destination.fields.identity.cases.Key.fields.file)(folder);
+        yield* Schema.decodeEffect(Destination.ConfigToken)(folder);
         const mux = (host: Destination, timeout?: Duration.Input) => new Mux({ control: host.controlPath(path, folder), subject: host.name, timeout: timeout ?? Option.getOrElse(host.timeout, () => Duration.infinity) });
         const withHostLock = (host: Destination) => hostLocks.withPermit(host.name);
         const writeConfigUnlocked = Effect.fnUntraced(function* (host: Destination) {
@@ -45,7 +45,7 @@ class Ssh extends Context.Service<Ssh>()('@rasm/ssh/client/Ssh', {
             );
             yield* TxHashMap.set(configured, host.name, host);
         });
-        const configure = Effect.fn('Ssh.configure')(function* (host: Destination) {
+        const configure = Effect.fn('SshClient.configure')(function* (host: Destination) {
             yield* annotateHost(host);
             yield* withHostLock(host)(writeConfigUnlocked(host));
         });
@@ -66,10 +66,10 @@ class Ssh extends Context.Service<Ssh>()('@rasm/ssh/client/Ssh', {
                     { words: Array.make('ssh', '-F', config, '--', host.name, 'exit'), within: Option.getOrUndefined(host.timeout) },
                 );
                 const start = Effect.firstSuccessOf(dials.map(({ words, within }) => Effect.provideService(run(words, { within, env: posixEnv, detached: false }), ChildProcessSpawner.ChildProcessSpawner, spawner))).pipe(
-                    Effect.catchTags({ ExitError: (exit) => SshError.of({ _tag: 'Unreachable', output: exit.stderr }, host.name)(exit), TimeoutError: SshError.of({ _tag: 'Unreachable' }, host.name) }),
+                    Effect.catchTags({ ExitError: (exit) => SshError.of({ _tag: 'Unreachable', output: exit.stderr }, host.name, exit), TimeoutError: SshError.from({ _tag: 'Unreachable' }, host.name) }),
                     Effect.andThen(mux(host).check()),
                     Effect.flatMap(Effect.fromOption),
-                    Effect.mapError((error) => (Cause.isNoSuchElementError(error) ? SshError.of({ _tag: 'Unreachable', output: 'control master did not stay alive' }, host.name)() : error)),
+                    Effect.mapError((error) => (Cause.isNoSuchElementError(error) ? SshError.of({ _tag: 'Unreachable', output: 'control master did not stay alive' }, host.name) : error)),
                 );
                 const pid = yield* mux(host)
                     .check()
@@ -88,11 +88,11 @@ class Ssh extends Context.Service<Ssh>()('@rasm/ssh/client/Ssh', {
                 },
                 (effect, host) => withHostLock(host)(effect),
             );
-        const dial = Effect.fn('Ssh.dial')((host: Destination, target: Host.HostPort | NetAddress.UnixPathAddress) => Effect.andThen(ensureMaster(host), mux(host).dial(target)));
-        const sftp = Effect.fn('Ssh.sftp')((host: Destination, options?: Partial<Pick<Mux, 'timeout'>>) => Effect.andThen(ensureMaster(host), Sftp.open(mux(host, options?.timeout))));
-        const fileSystem = Effect.fn('Ssh.fileSystem')((host: Destination, options?: Partial<Pick<Mux, 'timeout'>>) => Effect.map(sftp(host, options), (session) => session.toFileSystem()));
+        const dial = Effect.fn('SshClient.dial')((host: Destination, target: Host.HostPort | NetAddress.UnixPathAddress) => Effect.andThen(ensureMaster(host), mux(host).dial(target)));
+        const sftp = Effect.fn('SshClient.sftp')((host: Destination, options?: Partial<Pick<Mux, 'timeout'>>) => Effect.andThen(ensureMaster(host), Sftp.open(mux(host, options?.timeout))));
+        const fileSystem = Effect.fn('SshClient.fileSystem')((host: Destination, options?: Partial<Pick<Mux, 'timeout'>>) => Effect.map(sftp(host, options), (session) => session.toFileSystem()));
         const remoteSpawner = (host: Destination): ChildProcessSpawner.ChildProcessSpawner['Service'] => {
-            const standard = Effect.fn('Ssh.spawner.spawn')(function* (cmd: ChildProcess.StandardCommand): Effect.fn.Return<ChildProcessSpawner.ChildProcessHandle, PlatformError.PlatformError, Scope.Scope> {
+            const standard = Effect.fn('SshClient.spawner.spawn')(function* (cmd: ChildProcess.StandardCommand): Effect.fn.Return<ChildProcessSpawner.ChildProcessHandle, PlatformError.PlatformError, Scope.Scope> {
                 const { command, args, options } = cmd;
                 const shell = options.shell !== undefined && options.shell !== false;
                 const format = Match.value(options.shell).pipe(
@@ -233,24 +233,25 @@ class Ssh extends Context.Service<Ssh>()('@rasm/ssh/client/Ssh', {
         };
         return {
             configure,
-            status: Effect.fn('Ssh.status')((host: Destination) => Effect.andThen(annotateHost(host), mux(host).check())),
-            info: Effect.fn('Ssh.info')((host: Destination, name: Parameters<Mux['info']>[0]) => Effect.andThen(annotateHost(host), mux(host).info(name))),
-            stop: control('Ssh.stop', (master) => master.stop()),
-            terminate: control('Ssh.terminate', (master) => master.terminate()),
+            status: Effect.fn('SshClient.status')((host: Destination) => Effect.andThen(annotateHost(host), mux(host).check())),
+            info: Effect.fn('SshClient.info')((host: Destination, name: Parameters<Mux['info']>[0]) => Effect.andThen(annotateHost(host), mux(host).info(name))),
+            stop: control('SshClient.stop', (master) => master.stop()),
+            terminate: control('SshClient.terminate', (master) => master.terminate()),
             dial,
-            exec: Effect.fn('Ssh.exec')(<E = never, R = never>(host: Destination, words: Array.NonEmptyReadonlyArray<CommandLine.Word>, options?: Omit<NonNullable<Parameters<typeof Mux.prototype.exec<E, R>>[1]>, 'format' | 'closeSignal'> & Partial<Pick<Mux, 'timeout'>>) =>
+            exec: Effect.fn('SshClient.exec')(<E = never, R = never>(host: Destination, words: Array.NonEmptyReadonlyArray<CommandLine.Word>, options?: Omit<NonNullable<Parameters<typeof Mux.prototype.exec<E, R>>[1]>, 'format' | 'closeSignal'> & Partial<Pick<Mux, 'timeout'>>) =>
                 Effect.andThen(ensureMaster(host), mux(host, options?.timeout).exec(words, { ...options, format: host.shell })),
             ),
-            shell: Effect.fn('Ssh.shell')(<E = never, R = never>(host: Destination, options?: NonNullable<Parameters<typeof Mux.prototype.shell<E, R>>[0]> & Partial<Pick<Mux, 'timeout'>>) => Effect.andThen(ensureMaster(host), mux(host, options?.timeout).shell(options))),
-            run: Effect.fn('Ssh.run')(<E = never, R = never>(host: Destination, words: Array.NonEmptyReadonlyArray<CommandLine.Word>, options?: Pick<NonNullable<Parameters<typeof Mux.prototype.exec<E, R>>[1]>, 'env'> & Partial<Pick<Mux, 'timeout'>> & { readonly stdin?: Stream.Stream<Uint8Array, E, R> | undefined }) =>
-                Effect.gen(function* () {
-                    yield* ensureMaster(host);
-                    const { stdout, stderr, exit } = yield* mux(host, options?.timeout).exec(words, { env: options?.env, stdin: options?.stdin, format: host.shell });
-                    const [out, err, reason] = yield* Effect.all([stdout.pipe(Stream.decodeText, Stream.mkString), stderr.pipe(Stream.decodeText, Stream.mkString), exit], { concurrency: 'unbounded' });
-                    return reason._tag === 'Exited' && reason.code === 0 ? out : yield* ExitError.of({ command: CommandLine.display(words, { format: host.shell }), reason, stdout: out, stderr: err });
-                }).pipe(Effect.scoped, Effect.timeoutOrElse({ duration: options?.timeout ?? Duration.infinity, orElse: SshError.of({ _tag: 'Unreachable' }, host.name) })),
+            shell: Effect.fn('SshClient.shell')(<E = never, R = never>(host: Destination, options?: NonNullable<Parameters<typeof Mux.prototype.shell<E, R>>[0]> & Partial<Pick<Mux, 'timeout'>>) => Effect.andThen(ensureMaster(host), mux(host, options?.timeout).shell(options))),
+            run: Effect.fn('SshClient.run')(
+                <E = never, R = never>(host: Destination, words: Array.NonEmptyReadonlyArray<CommandLine.Word>, options?: Pick<NonNullable<Parameters<typeof Mux.prototype.exec<E, R>>[1]>, 'env'> & Partial<Pick<Mux, 'timeout'>> & { readonly stdin?: Stream.Stream<Uint8Array, E, R> | undefined }) =>
+                    Effect.gen(function* () {
+                        yield* ensureMaster(host);
+                        const { stdout, stderr, exit } = yield* mux(host, options?.timeout).exec(words, { env: options?.env, stdin: options?.stdin, format: host.shell });
+                        const [out, err, reason] = yield* Effect.all([stdout.pipe(Stream.decodeText, Stream.mkString), stderr.pipe(Stream.decodeText, Stream.mkString), exit], { concurrency: 'unbounded' });
+                        return reason._tag === 'Exited' && reason.code === 0 ? out : yield* ExitError.of({ subject: CommandLine.display(words, { format: host.shell }), reason, stdout: out, stderr: err });
+                    }).pipe(Effect.scoped, Effect.timeoutOrElse({ duration: options?.timeout ?? Duration.infinity, orElse: SshError.from({ _tag: 'Unreachable' }, host.name) })),
             ),
-            spawn: Effect.fn('Ssh.spawn')(function* (host: Destination, words: Array.NonEmptyReadonlyArray<CommandLine.Word>, options?: ChildProcess.CommandOptions) {
+            spawn: Effect.fn('SshClient.spawn')(function* (host: Destination, words: Array.NonEmptyReadonlyArray<CommandLine.Word>, options?: ChildProcess.CommandOptions) {
                 const sendEnv = yield* Effect.filterOrFail(
                     Effect.succeed(Record.keys(Record.filter(options?.env ?? {}, Predicate.isNotUndefined))),
                     (names) => !/[\0\s=]/u.test(names.join('')),
@@ -264,21 +265,21 @@ class Ssh extends Context.Service<Ssh>()('@rasm/ssh/client/Ssh', {
                     spawner,
                 );
             }),
-            forward: Effect.fn('Ssh.forward')(function* (host: Destination, spec: Forward) {
+            forward: Effect.fn('SshClient.forward')(function* (host: Destination, spec: Forward) {
                 yield* ensureMaster(host);
                 const master = mux(host);
                 return yield* Forward.matchOrElse(spec, { Local: ({ bind, connect }) => serveBridge(bind, host.name, dial(host, connect)).pipe(Effect.as(spec)) }, (remote) => master.proxy().pipe(Effect.andThen(Effect.acquireRelease(master.forward(remote), Function.constant(Effect.ignore(master.cancel(remote)))))));
             }, Mux.scoped),
-            tunnel: Effect.fn('Ssh.tunnel')(function* (host: Destination, connect: Host.HostPort | NetAddress.UnixPathAddress, bindHost: Host.HostInput = '127.0.0.1') {
+            tunnel: Effect.fn('SshClient.tunnel')(function* (host: Destination, connect: Host.HostPort | NetAddress.UnixPathAddress, bindHost: Host.HostInput = '127.0.0.1') {
                 const bind = yield* Effect.fromResult(
                     Host.hostFromInput(bindHost).pipe(
                         Result.flatMap((parsed) => Host.hostPort(parsed, 0)),
-                        Result.mapError(SshError.of({ _tag: 'Refused', detail: 'invalid bind host' }, host.name)),
+                        Result.mapError(SshError.from({ _tag: 'Refused', detail: 'invalid bind host' }, host.name)),
                     ),
                 );
                 yield* ensureMaster(host);
-                const address = yield* serveBridge(bind, host.name, dial(host, connect)).pipe(Effect.filterOrFail(NetAddress.isInetAddress, SshError.of({ _tag: 'Protocol', detail: 'expected inet bound address' }, host.name)));
-                return yield* Effect.fromResult(Host.hostPort(address.address, address.port).pipe(Result.mapError(SshError.of({ _tag: 'Protocol', detail: 'invalid bound socket address' }, host.name))));
+                const address = yield* serveBridge(bind, host.name, dial(host, connect)).pipe(Effect.filterOrFail(NetAddress.isInetAddress, SshError.from({ _tag: 'Protocol', detail: 'expected inet bound address' }, host.name)));
+                return yield* Effect.fromResult(Host.hostPort(address.address, address.port).pipe(Result.mapError(SshError.from({ _tag: 'Protocol', detail: 'invalid bound socket address' }, host.name))));
             }, Mux.scoped),
             sftp,
             fileSystem,
@@ -288,9 +289,9 @@ class Ssh extends Context.Service<Ssh>()('@rasm/ssh/client/Ssh', {
         } as const;
     }),
 }) {
-    static readonly layer = (folder: string) => Layer.effect(Ssh, Ssh.make(folder));
+    static readonly layer = (folder: string) => Layer.effect(SshClient, SshClient.make(folder));
 
-    static readonly makeScoped = Effect.fn('Ssh.makeScoped')(function* (prefix?: string): Effect.fn.Return<Ssh['Service'], Cause.IllegalArgumentError | PlatformError.PlatformError | Schema.SchemaError, ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path | Scope.Scope> {
+    static readonly makeScoped = Effect.fn('SshClient.makeScoped')(function* (prefix?: string): Effect.fn.Return<SshClient['Service'], Cause.IllegalArgumentError | PlatformError.PlatformError | Schema.SchemaError, ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path | Scope.Scope> {
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
         const folder = yield* Result.liftPredicate(
             prefix ?? 'ssh-',
@@ -300,12 +301,12 @@ class Ssh extends Context.Service<Ssh>()('@rasm/ssh/client/Ssh', {
             Effect.fromResult,
             Effect.flatMap((text) => fs.makeTempDirectoryScoped({ directory: '/tmp', prefix: text })),
         );
-        const ssh = yield* Ssh.make(folder);
+        const ssh = yield* SshClient.make(folder);
         yield* Effect.addFinalizer(() => fs.readDirectory(folder).pipe(Effect.flatMap(Effect.forEach((name) => Effect.ignore(new Mux({ control: path.join(folder, name, 'control'), subject: name, timeout: shutdownTimeout }).terminate()), { concurrency: 'unbounded', discard: true })), Effect.ignore));
         return ssh;
     });
 
-    static readonly layerScoped = (prefix?: string) => Layer.effect(Ssh, Ssh.makeScoped(prefix));
+    static readonly layerScoped = (prefix?: string) => Layer.effect(SshClient, SshClient.makeScoped(prefix));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -317,13 +318,13 @@ const refuse = (rows: readonly (readonly [boolean, string])[]) =>
         Option.map(([, description]) => badArg(description)),
         Effect.transposeOption,
     );
-const mapHandleError = (method: string) => (error: SshError) => error.toPlatformError('ChildProcessSpawner', method);
+const mapHandleError = (method: string) => (error: SshError) => Mux.toPlatformError(error, { module: 'ChildProcessSpawner', method });
 const mapSpawnerError =
     (command: string) =>
     (error: PlatformError.PlatformError | SshError | Cause.IllegalArgumentError | CommandLine.CommandLineError): PlatformError.PlatformError =>
         Match.valueTags(error, {
             PlatformError: Function.identity,
-            SshError: (sshError) => sshError.toPlatformError('ChildProcessSpawner', 'spawn', command),
+            SshError: (sshError) => Mux.toPlatformError(sshError, { module: 'ChildProcessSpawner', method: 'spawn', pathOrDescriptor: command }),
             IllegalArgumentError: (illegal) => badArg(illegal.message, illegal),
             CommandLineError: (invalid) => badArg(invalid.message, invalid),
         });
@@ -346,7 +347,7 @@ const resolveOutput = (name: 'stdout' | 'stderr', output: ChildProcess.CommandOp
         Match.orElse((sink) => Effect.succeed((raw: Stream.Stream<Uint8Array, PlatformError.PlatformError>) => raw.pipe(Stream.transduce(sink), Effect.succeed))),
     );
 const serveBridge = Effect.fnUntraced(function* <E, R>(bind: Host.HostPort | NetAddress.UnixPathAddress, subject: string, connect: Effect.Effect<Socket.Socket, E, R>) {
-    const server = yield* make({ ...(Host.isHostPort(bind) ? { host: Host.formatHost(bind.host), port: bind.port } : { path: bind.path }), allowHalfOpen: true }).pipe(Effect.mapError(SshError.of({ _tag: 'Refused', detail: `bind ${Host.isHostPort(bind) ? Host.formatHostPort(bind) : bind.path}` }, subject)));
+    const server = yield* make({ ...(Host.isHostPort(bind) ? { host: Host.formatHost(bind.host), port: bind.port } : { path: bind.path }), allowHalfOpen: true }).pipe(Effect.mapError(SshError.from({ _tag: 'Refused', detail: `bind ${Host.isHostPort(bind) ? Host.formatHostPort(bind) : bind.path}` }, subject)));
     yield* Effect.forkScoped(server.run((inbound) => bridge(inbound, connect)));
     return server.address;
 });
@@ -375,4 +376,4 @@ const bridge = Effect.fnUntraced(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Ssh };
+export { SshClient };

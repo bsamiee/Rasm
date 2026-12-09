@@ -25,6 +25,30 @@ const modes = {
     within: { holder: 'widget', moves: false, crossings: [] },
 } as const;
 
+const MOVE_KEYS = ['left', 'right', 'up', 'down', 'rowStart', 'rowEnd', 'gridStart', 'gridEnd'] as const;
+
+const CROSSING_KEYS = ['enter', 'exit'] as const;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const Move = Schema.Literals(MOVE_KEYS);
+
+const Focus = Schema.Literals(Struct.keys(modes));
+
+const Pressed = { move: Move, at: Schema.Int };
+
+const Crossed = { crossing: Schema.Literals(CROSSING_KEYS), at: Schema.Int };
+
+const Focused = { index: Schema.Int };
+
+const Message = UiSchema.TaggedEnum({ Pressed, Crossed, Focused, Settled: { index: Schema.Int, focus: Focus }, Placed: Focused });
+
+const Events = UiSchema.TaggedEnum({ Moved: { index: Schema.Int } });
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+const Item = Html.ref('SpatialNavigationItem', 'div');
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const overlap = (rect: Edges, origin: Edges, axis: keyof typeof axes) => Math.max(0, Math.min(rect[axes[axis].end], origin[axes[axis].end]) - Math.max(rect[axes[axis].start], origin[axes[axis].start]));
@@ -57,12 +81,12 @@ const moves = {
     rowEnd: { key: 'End', ctrl: false, run: (rects: readonly Edges[], origin: Edges) => Array.findLastIndex(rects, row(origin)) },
     gridStart: { key: 'Home', ctrl: true, run: () => Option.some(0) },
     gridEnd: { key: 'End', ctrl: true, run: (rects: readonly Edges[]) => Option.some(rects.length - 1) },
-} as const;
+} as const satisfies Record<Move, { readonly key: string; readonly ctrl: boolean; readonly run: (rects: readonly Edges[], origin: Edges) => Option.Option<number> }>;
 
 const crossings = {
     enter: { keys: ['Enter', 'F2'], target: (_item: HTMLElement, widgets: readonly HTMLElement[]) => Array.head(widgets) },
     exit: { keys: ['Escape'], target: (item: HTMLElement) => Option.some(item) },
-} as const;
+} as const satisfies Record<(typeof CROSSING_KEYS)[number], { readonly keys: readonly string[]; readonly target: (item: HTMLElement, widgets: readonly HTMLElement[]) => Option.Option<HTMLElement> }>;
 
 const marked = (node: Element, mark: string) => Array.filter(Array.fromIterable(node.querySelectorAll<HTMLElement>(`[${mark}]`)), (element) => element.checkVisibility() && !element.matches(':disabled'));
 
@@ -75,28 +99,6 @@ const direct = (widgets: readonly HTMLElement[]) =>
                 ':read-write, textarea, select, input:not([type=button], [type=checkbox], [type=color], [type=file], [type=image], [type=reset], [type=submit]), [role=combobox], [role=grid], [role=listbox], [role=menu], [role=menubar], [role=radiogroup], [role=separator], [role=slider], [role=spinbutton], [role=tablist], [role=textbox], [role=toolbar], [role=tree], [role=treegrid]',
             ),
     );
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Move = Schema.Literals(Struct.keys(moves));
-
-const Focus = Schema.Literals(Struct.keys(modes));
-
-const Pressed = { move: Move, at: Schema.Int };
-
-const Crossed = { crossing: Schema.Literals(Struct.keys(crossings)), at: Schema.Int };
-
-const Focused = { index: Schema.Int };
-
-const Message = UiSchema.TaggedEnum({ Pressed, Crossed, Focused, Settled: { index: Schema.Int, focus: Focus }, Placed: Focused });
-
-const Events = UiSchema.TaggedEnum({ Moved: { index: Schema.Int } });
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-const Item = Html.ref('SpatialNavigationItem', 'div');
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const move = (rects: readonly Edges[], at: number, key: Move): Option.Option<number> =>
     Array.get(rects, at).pipe(
@@ -206,7 +208,7 @@ const SpatialNavigation = Object.assign(
                         .on(
                             'keydown',
                             HtmlKeyboard.shortcuts([
-                                ...(moving ? Array.map(Struct.keys(moves), (key) => ({ key: moves[key].key, ctrl: moves[key].ctrl, repeat: true, message: Message.Pressed({ move: key, at: index }) })) : []),
+                                ...(moving ? Array.map(MOVE_KEYS, (key) => ({ key: moves[key].key, ctrl: moves[key].ctrl, repeat: true, message: Message.Pressed({ move: key, at: index }) })) : []),
                                 ...Array.flatMap(crossed, (crossing: keyof typeof crossings) => Array.map(crossings[crossing].keys, (key) => ({ key, whileTyping: true, message: Message.Crossed({ crossing, at: index }) }))),
                             ]),
                             { preventDefault: true },

@@ -4,7 +4,7 @@ import { Array, Context, Duration, Effect, Equal, Equivalence, Exit, Filter, For
 import { SqlClient, type SqlConnection, type SqlError, SqlSchema, type Statement } from 'effect/sql';
 import { deparseSync, loadModule, parseSync } from 'pgsql-parser';
 import type { Catalog } from '#/catalog';
-import { Engine } from '#/dialects/engine';
+import { Engine } from '#/engine';
 import { ReconciliationError } from '#/errors';
 import type { Column } from '#/schema/column';
 import { Reconciliation } from '#/schema/reconciliation';
@@ -267,7 +267,7 @@ const pgDdl: Omit<Engine['Service'], 'transformQueryNames' | 'plan' | 'rows'> = 
         );
         return ReconciliationError.unsupported(name, 'opclass', refused);
     },
-    role: (sql) => readRole(undefined).pipe(Effect.provideService(SqlClient.SqlClient, sql), Effect.map(Struct.get('role'))),
+    role: (sql) => readRole(undefined).pipe(Effect.provideService(SqlClient.SqlClient, sql), Effect.catchTag(['SchemaError', 'NoSuchElementError'], Effect.die), Effect.map(Struct.get('role'))),
     transactional: true,
 };
 
@@ -292,7 +292,7 @@ const postgresDialect = Effect.fnUntraced(function* (client: SqlClient.Base & { 
             return [sql`WITH held AS (${held}) SELECT DISTINCT ON (${keys(outer)}) ${projection(outer)} FROM held t ORDER BY ${keys(outer)}`];
         },
     });
-    const extension = yield* Effect.cachedWithTTL(trigramNamespace(undefined).pipe(Effect.map(Struct.get('namespace'))), (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero));
+    const extension = yield* Effect.cachedWithTTL(trigramNamespace(undefined).pipe(Effect.catchTag(['SchemaError', 'NoSuchElementError'], Effect.die), Effect.map(Struct.get('namespace'))), (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero));
     return Context.make(Engine, {
         ...pgDdl,
         transformQueryNames: client.config.transformQueryNames ?? Function.identity,
@@ -322,7 +322,7 @@ const postgresDialect = Effect.fnUntraced(function* (client: SqlClient.Base & { 
                 UNION SELECT f FROM unnest(${filters}::text[]) f WHERE NOT EXISTS (SELECT 1 FROM pg_ts_dict d WHERE d.dictname = f) AND EXISTS (SELECT 1 FROM pg_available_extensions v WHERE v.name = f)) a(name) ORDER BY a.name) AS absent, array_to_json(array(SELECT json_build_object('name', d.name, 'configuration', d.base::regconfig::text, 'configured', d.live IS NOT NULL,
             'drift', array(SELECT json_build_object('tokens', array_agg(k.alias ORDER BY k.tokid), 'dictionaries', k.wanted) FROM tokens k WHERE k.name = d.name AND k.now IS DISTINCT FROM k.wanted GROUP BY k.wanted)) FROM declared d))::text AS configurations`,
             ]);
-            const environment = yield* Option.flatMap(Array.last(prelude), Array.head).pipe(Effect.fromOption, Effect.flatMap(Schema.decodeUnknownEffect(Environment)));
+            const environment = yield* Option.flatMap(Array.last(prelude), Array.head).pipe(Effect.fromOption, Effect.flatMap(Schema.decodeUnknownEffect(Environment)), Effect.catchTag(['SchemaError', 'NoSuchElementError'], Effect.die));
             const absent = new Set(environment.absent);
             const existing = new Set(environment.configurations.filter(Struct.get('configured')).map(Struct.get('name')));
             const role = Option.match(runtime, { onNone: () => sql.literal('PUBLIC'), onSome: (name) => sql`${sql(name)}` });
@@ -357,7 +357,7 @@ const postgresDialect = Effect.fnUntraced(function* (client: SqlClient.Base & { 
             FROM relations r)
         SELECT json_build_object('tables', array(SELECT d.relation FROM described d WHERE NOT d.staged), 'staged', array(SELECT d.relation FROM described d WHERE d.staged))::text AS observed`,
             ]);
-            const observed = yield* Array.head(catalogRows).pipe(Effect.fromOption, Effect.flatMap(Schema.decodeUnknownEffect(ObservedPg)), Effect.map(Struct.get('observed')));
+            const observed = yield* Array.head(catalogRows).pipe(Effect.fromOption, Effect.flatMap(Schema.decodeUnknownEffect(ObservedPg)), Effect.catchTag(['SchemaError', 'NoSuchElementError'], Effect.die), Effect.map(Struct.get('observed')));
             const resolved = compiled.diff(observed.tables);
             const populated = yield* resolved.populated;
             yield* Effect.when(

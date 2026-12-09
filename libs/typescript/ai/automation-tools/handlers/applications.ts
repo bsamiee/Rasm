@@ -1,15 +1,18 @@
-import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog';
+import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
 import type { Installation } from '@rasm/macos-automation/application/installation';
 import { Instance } from '@rasm/macos-automation/application/instance';
-import { AutomationClient } from '@rasm/macos-automation/client';
-import { InterfaceMap } from '@rasm/macos-automation/interface/map';
+import { AutomationClient } from '@rasm/macos-automation/client.node';
+import { AutomationError } from '@rasm/macos-automation/errors';
+import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
+import { ToolCall } from '@rasm/mcp/protocol/tool-call';
 import { Server } from '@rasm/mcp/server';
-import { ToolCall } from '@rasm/mcp/server/tool-call';
+import { SearchError } from '@rasm/search/errors';
 import { Array, Cause, Context, Duration, Effect, Equivalence, HashSet, Option, Predicate, Record, Result, Stream, Struct, SubscriptionRef, UndefinedOr } from 'effect';
-import type { Tool } from 'effect/ai';
-import type { Tools } from '#/definitions';
+import { McpSchema, type Tool } from 'effect/ai';
+import { AutomationToolsError } from '#/errors';
 import { InterfaceIndex } from '#/handle/interface-index';
-import { Target } from '#/handle/target';
+import { Target } from '#/target';
+import type { Tools } from '#/tools';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -45,7 +48,7 @@ const Applications = {
                         bundle,
                     );
                     const every = Array.reduce(Array.drop(listings, 1), Array.flatten(Array.take(listings, 1)), Array.intersectionWith(bundle));
-                    return Predicate.isTupleOf(defaults, 1) ? defaults[0].url.href : yield* new Cause.IllegalArgumentError(`application required, documents open by default in ${NAMES.format(defaults.map(Struct.get('name')))}, every document opens in ${NAMES.format(every.map(Struct.get('name')))}`);
+                    return Predicate.isTupleOf(defaults, 1) ? defaults[0].url.href : yield* McpSchema.InvalidParams.make({ message: `application required, documents open by default in ${NAMES.format(defaults.map(Struct.get('name')))}, every document opens in ${NAMES.format(every.map(Struct.get('name')))}` });
                 });
                 const row = yield* Effect.flatMap(UndefinedOr.match(application, { onUndefined: () => preferred, onDefined: Effect.succeed }), Target.resolve);
                 yield* handle.set(Opens, { latest: call });
@@ -54,7 +57,7 @@ const Applications = {
                     Effect.andThen(Target.hold([Target.Hold.Launching({ instance, name: row.name })]), Effect.ignore(claim(instance), { log: 'Warn', message: 'target not taken at launch' })),
                 );
                 const front = yield* server.activate({ instance: launched.instance }).pipe(Effect.result, Effect.when(Effect.succeed(activate)));
-                const live = yield* Effect.fromOption(yield* claim(launched.instance), () => new Cause.NoSuchElementError(`${row.name} target taken by a later open`));
+                const live = yield* Effect.fromOption(yield* claim(launched.instance), () => AutomationToolsError.of({ _tag: 'TargetPreempted' }, row.name));
                 const targets = yield* Server.use(({ states }) => Stream.runHead(states(Target)));
                 const read = yield* Effect.result(InterfaceIndex.read({ row, live }));
                 return {
@@ -79,32 +82,34 @@ const Applications = {
                 const [instances, target] = yield* Effect.all([SubscriptionRef.get(server.running), handle.get(Target)]);
                 const found = Option.map(chosen, target.matching(instances));
                 const quit = Option.match(found, { onNone: () => Record.values(Instance.running(instances)).filter(({ instance }) => HashSet.has(target.opened, instance)), onSome: Struct.get('matched') });
-                if (Array.isReadonlyArrayEmpty(quit)) {
-                    const elsewhere = Option.flatMap(found, ({ foreign }) => Array.head(foreign));
-                    return yield* new Cause.NoSuchElementError(
-                        Option.match(chosen, {
-                            onNone: () => 'application required, no opened application running',
-                            onSome: ({ name }) => Option.match(elsewhere, { onNone: () => `${name} not running`, onSome: ({ url }) => `${name} runs from ${url.href}, not opened by you` }),
-                        }),
-                    );
-                }
-                const bound = wait ?? Duration.infinity;
-                yield* Target.hold(quit.map(({ instance }) => Target.Hold.Quitting({ instance })));
-                const outcomes = yield* Effect.forEach(quit, ({ instance }) => server.quit({ instance, ...Struct.pick(given, ['mode']) }).pipe(Effect.timeoutOrElse({ duration: bound, orElse: () => Effect.fail(new Cause.TimeoutError(`quit unanswered in ${Duration.format(bound)}`)) }), Effect.result), {
-                    concurrency: 'unbounded',
+                return yield* Array.match(quit, {
+                    onEmpty: () => {
+                        const elsewhere = Option.flatMap(found, ({ foreign }) => Array.head(foreign));
+                        return Option.match(chosen, {
+                            onNone: () => McpSchema.InvalidParams.make({ message: 'application required, no opened application running' }),
+                            onSome: ({ name }) => AutomationError.of({ _tag: 'NotOpen' }, name, { values: Option.match(elsewhere, { onNone: () => ['not running'], onSome: ({ url }) => [`runs from ${url.href}, not opened by you`] }) }),
+                        });
+                    },
+                    onNonEmpty: Effect.fnUntraced(function* (closing) {
+                        const bound = wait ?? Duration.infinity;
+                        yield* Target.hold(closing.map(({ instance }) => Target.Hold.Quitting({ instance })));
+                        const outcomes = yield* Effect.forEach(closing, ({ instance }) => server.quit({ instance, ...Struct.pick(given, ['mode']) }).pipe(Effect.timeoutOrElse({ duration: bound, orElse: () => Effect.fail(new Cause.TimeoutError(`quit unanswered in ${Duration.format(bound)}`)) }), Effect.result), {
+                            concurrency: 'unbounded',
+                        });
+                        const exited = Array.zipWith(closing, outcomes, ({ instance }, outcome) => (outcome.pipe(Result.getSuccess, Option.exists(Predicate.not(Instance.isAlive))) ? [instance] : [])).flat();
+                        const listed = yield* SubscriptionRef.changes(server.running).pipe(
+                            Stream.filter((rows) => !exited.some((instance) => Record.has(Instance.running(rows), instance))),
+                            Stream.runHead,
+                        );
+                        const after = Instance.byInstance(Option.getOrElse(listed, Array.empty<Instance>));
+                        return {
+                            quit: Array.zipWith(closing, outcomes, (each, outcome) => ({
+                                instance: { ...each, state: Result.match(outcome, { onSuccess: Struct.get('state'), onFailure: () => Option.match(Record.get(after, each.instance), { onNone: () => each.state, onSome: Struct.get('state') }) }) },
+                                outcome: Result.map(outcome, Struct.pick(['released'])),
+                            })),
+                        } satisfies Listed;
+                    }),
                 });
-                const exited = Array.zipWith(quit, outcomes, ({ instance }, outcome) => (outcome.pipe(Result.getSuccess, Option.exists(Predicate.not(Instance.isRunning))) ? [instance] : [])).flat();
-                const listed = yield* SubscriptionRef.changes(server.running).pipe(
-                    Stream.filter((rows) => !exited.some((instance) => Record.has(Instance.running(rows), instance))),
-                    Stream.runHead,
-                );
-                const after = Instance.byInstance(Option.getOrElse(listed, Array.empty<Instance>));
-                return {
-                    quit: Array.zipWith(quit, outcomes, (each, outcome) => ({
-                        instance: { ...each, state: Result.match(outcome, { onSuccess: Struct.get('state'), onFailure: () => Option.match(Record.get(after, each.instance), { onNone: () => each.state, onSome: Struct.get('state') }) }) },
-                        outcome: Result.map(outcome, Struct.pick(['released'])),
-                    })),
-                } satisfies Listed;
             }, Effect.scoped),
             list: () =>
                 UndefinedOr.match(application, {
@@ -140,7 +145,7 @@ const Applications = {
                             onNonEmpty: () => Record.values(Record.intersection(Array.groupBy(openers, Struct.get('bundle')), bundles, (found, row) => ({ row, opens: found.map(Struct.get('document')) }))),
                         });
                         const shown = scope.map(({ row, opens }) => ({ row, opens, matched: runs(row).matched })).filter(({ opens, matched }) => Array.isReadonlyArrayNonEmpty(opens) || Array.isReadonlyArrayNonEmpty(matched));
-                        yield* Effect.when(new Cause.NoSuchElementError(`no listed application opens ${NAMES.format(documents.map(Struct.get('href')))}`), Effect.succeed(Array.isReadonlyArrayNonEmpty(documents) && Array.isReadonlyArrayEmpty(shown)));
+                        yield* Effect.when(SearchError.of({ subject: `application opening ${NAMES.format(documents.map(Struct.get('href')))}`, candidates: entries.map(Struct.get('name')) }), Effect.succeed(Array.isReadonlyArrayNonEmpty(documents) && Array.isReadonlyArrayEmpty(shown)));
                         const listed = new Set(shown.map(({ row }) => row.url.href));
                         const top = entries.filter(({ url }) => !Array.unfold(new URL('..', url), (at) => (at.pathname === '/' ? Option.none() : Option.some([at.href, new URL('..', at)] as const))).some((href) => Record.has(bundles, href)));
                         return {

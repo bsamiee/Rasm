@@ -20,8 +20,8 @@ final class ElementPerformanceTests: XCTestCase {
         let window: AXUIElement = try XCTUnwrap(AXUIElementCreateApplication(application.processIdentifier).elements(.windows).first)
         let tree: [AXUIElement] = try Self.walk(window)
         benchmark([]) {
-            let failures: [ApplicationFailure] = tree.compactMap { (element: AXUIElement) -> ApplicationFailure? in
-                do throws(ApplicationFailure) {
+            let failures: [AutomationError] = tree.compactMap { (element: AXUIElement) -> AutomationError? in
+                do throws(AutomationError) {
                     _ = try element.element()
                     return nil
                 } catch {

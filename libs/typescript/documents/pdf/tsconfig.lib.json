@@ -2,25 +2,22 @@
     "extends": "../../../../tsconfig.base.json",
     "compilerOptions": {
         "lib": ["esnext", "dom"],
-        "types": ["node", "vite/client"]
+        "types": ["vite/client"]
     },
     "include": ["**/*.ts"],
-    "exclude": ["dist", "worker/runner.ts"],
+    "exclude": ["dist", "**/*.worker.ts", "**/*.node.ts"],
     "references": [
         {
             "path": "../../graphics/vector"
         },
         {
-            "path": "../../graphics/typography"
-        },
-        {
-            "path": "../../network/rpc"
-        },
-        {
-            "path": "../../system/process"
+            "path": "../../typography/typesetting/tsconfig.lib.json"
         },
         {
             "path": "../../data/format"
+        },
+        {
+            "path": "../../data/errors"
         },
         {
             "path": "../../web/ui"

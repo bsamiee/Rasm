@@ -38,7 +38,7 @@ class Transform extends Schema.Class<Transform, { readonly brand: unique symbol 
             SchemaTransformation.transformEffect({
                 decode: (text, options) =>
                     Option.match(Option.fromNullishOr(ATTRIBUTE.exec(text)), {
-                        onNone: () => Effect.fail(new SchemaIssue.InvalidValue({ message: 'preserveAspectRatio grammar' }, text, options)),
+                        onNone: () => Effect.fail(new SchemaIssue.InvalidValue({ expected: 'preserveAspectRatio grammar' }, text, options)),
                         onSome: ([, x, y, fit = 'meet']) => SchemaParser.decodeUnknownEffect(Alignment)(x === undefined ? { _tag: 'None' } : { _tag: 'Uniform', x, y, fit }, options),
                     }),
                 encode: (alignment) => Effect.succeed(Alignment.match(alignment, { None: () => 'none', Uniform: ({ x, y, fit }) => `x${x}Y${y} ${fit}` })),
@@ -49,7 +49,7 @@ class Transform extends Schema.Class<Transform, { readonly brand: unique symbol 
         Schema.decodeTo(
             Transform,
             SchemaTransformation.transformEffect({
-                decode: (text, options) => Result.try({ try: () => compose([identity(), ...fromDefinition(fromTransformAttribute(text))]), catch: () => new SchemaIssue.InvalidValue({ message: 'SVG transform list grammar' }, text, options) }).pipe(Effect.fromResult),
+                decode: (text, options) => Result.try({ try: () => compose([identity(), ...fromDefinition(fromTransformAttribute(text))]), catch: () => new SchemaIssue.InvalidValue({ expected: 'SVG transform list grammar' }, text, options) }).pipe(Effect.fromResult),
                 encode: (matrix) => Effect.succeed(toSVG(matrix)),
             }),
         ),
@@ -75,8 +75,11 @@ class Transform extends Schema.Class<Transform, { readonly brand: unique symbol 
     inverse(): Option.Option<Transform> {
         return Schema.decodeOption(Transform)(inverse(this));
     }
+    apply(point: Point): Point {
+        return applyToPoint(this, point);
+    }
     applyBox(box: Box): Box {
-        return Box.fromPoints(Array.map(Quad.fromBox(box).corners(), (corner) => applyToPoint(this, corner))).value;
+        return Box.fromPoints(Array.map(Quad.fromBox(box).corners, (corner) => this.apply(corner))).value;
     }
 }
 

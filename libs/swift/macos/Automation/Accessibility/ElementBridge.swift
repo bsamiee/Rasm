@@ -24,11 +24,11 @@ final class AXNotificationObserver: Sendable {
         let delivering: Atomic<Bool> = Atomic(true)
         private let runLoopSource: RunLoopSource
 
-        init(process: pid_t, handler: @escaping Handler) throws(ApplicationFailure) {
+        init(process: pid_t, handler: @escaping Handler) throws(AutomationError) {
             var created: AXObserver?
             let answer: AXError = unsafe AXObserverCreateWithInfoCallback(process, Self.deliver, &created)
             guard answer == .success, let created else {
-                throw ApplicationFailure(answer, subject: "AX notifications of \(ProcessInstance.name(of: process) ?? String(process))", process: process)
+                throw AutomationError(answer, subject: "AX notifications of \(ProcessInstance.name(of: process) ?? String(process))", process: process)
             }
             observer = created
             self.handler = handler
@@ -38,7 +38,7 @@ final class AXNotificationObserver: Sendable {
 
     private let state: State
 
-    init(process: pid_t, handler: @escaping Handler) throws(ApplicationFailure) {
+    init(process: pid_t, handler: @escaping Handler) throws(AutomationError) {
         state = try State(process: process, handler: handler)
     }
 
@@ -75,11 +75,11 @@ extension AXUIElement {
     }
 
     var isRemoteWebContent: Bool {
-        get throws(ApplicationFailure) { try actualProcess == process ? false : parameterizedAttributes().contains(.textMarkerRangeForUIElement) }
+        get throws(AutomationError) { try actualProcess == process ? false : parameterizedAttributes().contains(.textMarkerRangeForUIElement) }
     }
 
     var drawingWindow: CGWindowID? {
-        get throws(ApplicationFailure) {
+        get throws(AutomationError) {
             var window: CGWindowID = kCGNullWindowID
             let answer: AXError = unsafe _AXUIElementGetWindow(self, &window)
             return try answered(answer, window == kCGNullWindowID ? nil : window, reading: NSAccessibility.Attribute.window.rawValue)
@@ -87,10 +87,10 @@ extension AXUIElement {
     }
 
     var window: CGWindowID? {
-        get throws(ApplicationFailure) { try drawingWindow.map(resolveWindow(drawing:)) }
+        get throws(AutomationError) { try drawingWindow.map(resolveWindow(drawing:)) }
     }
 
-    private func resolveWindow(drawing number: CGWindowID) throws(ApplicationFailure) -> CGWindowID {
+    private func resolveWindow(drawing number: CGWindowID) throws(AutomationError) -> CGWindowID {
         guard let process, let answering = actualProcess else { return number }
         let served: pid_t? = answering == process ? try responsibleProcess(of: process) : process
         guard let served, served != answering else { return number }
@@ -137,13 +137,13 @@ extension AXUIElement {
     }
 
     var role: NSAccessibility.Role? {
-        get throws(ApplicationFailure) {
+        get throws(AutomationError) {
             try (attributePayload(.role) as? String).map(NSAccessibility.Role.init(rawValue:))
         }
     }
 
     var frame: CGRect? {
-        get throws(ApplicationFailure) {
+        get throws(AutomationError) {
             let requested: [NSAccessibility.Attribute] = [.position, .size]
             let (answer, values) = attributes(requested)
             switch answer {
@@ -155,7 +155,7 @@ extension AXUIElement {
                 switch values[attribute] {
                     case .refused(.known(let error)): throw failure(error, reading: attribute.rawValue)
                     case .refused(.unknown(let code)):
-                        throw ApplicationFailure(subject: attribute.rawValue, cause: NSError(domain: NSOSStatusErrorDomain, code: Int(code)))
+                        throw AutomationError(subject: attribute.rawValue, cause: NSError(domain: NSOSStatusErrorDomain, code: Int(code)))
                     default: break
                 }
             }
@@ -164,18 +164,18 @@ extension AXUIElement {
     }
 
     var parent: AXUIElement? {
-        get throws(ApplicationFailure) { try attributePayload(.parent).flatMap(Self.decode) }
+        get throws(AutomationError) { try attributePayload(.parent).flatMap(Self.decode) }
     }
 
-    var ancestors: UnfoldSequence<Result<AXUIElement, ApplicationFailure>, (next: Result<AXUIElement, ApplicationFailure>?, seen: Set<AXUIElement>, depth: Int)> {
-        sequence(state: (next: Result<AXUIElement, ApplicationFailure>?.some(.success(self)), seen: Set<AXUIElement>([self]), depth: 0)) { state in
+    var ancestors: UnfoldSequence<Result<AXUIElement, AutomationError>, (next: Result<AXUIElement, AutomationError>?, seen: Set<AXUIElement>, depth: Int)> {
+        sequence(state: (next: Result<AXUIElement, AutomationError>?.some(.success(self)), seen: Set<AXUIElement>([self]), depth: 0)) { state in
             guard let link = state.next else { return nil }
             guard case .success(let current) = link, state.depth < Self.maxAncestorDepth else {
                 state.next = nil
                 return link
             }
             state.depth += 1
-            switch Result(catching: { () throws(ApplicationFailure) -> AXUIElement? in try current.parent }) {
+            switch Result(catching: { () throws(AutomationError) -> AXUIElement? in try current.parent }) {
                 case .success(let parent?) where state.seen.insert(parent).inserted:
                     state.next = .success(parent)
                 case .success:
@@ -187,7 +187,7 @@ extension AXUIElement {
         }
     }
 
-    func element(_ id: Int, interning intern: (AXUIElement) -> Int) throws(ApplicationFailure) -> (answer: AXError, element: Element) {
+    func element(_ id: Int, interning intern: (AXUIElement) -> Int) throws(AutomationError) -> (answer: AXError, element: Element) {
         var listing: CFArray?
         let listed: AXError = unsafe AXUIElementCopyAttributeNames(self, &listing)
         let names: [NSAccessibility.Attribute] = ((listing as? [String]) ?? []).map(NSAccessibility.Attribute.init(rawValue:))
@@ -238,7 +238,7 @@ extension AXUIElement {
         return ([settableRead, rowsRead, windowRead].contains(.cannotComplete) ? .cannotComplete : described.answer, element)
     }
 
-    func element() throws(ApplicationFailure) -> (element: Element, handles: [AXUIElement]) {
+    func element() throws(AutomationError) -> (element: Element, handles: [AXUIElement]) {
         var handles: [AXUIElement] = [self]
         let (answer, read) = try element(0) { handle in
             handles.append(handle)
@@ -248,16 +248,16 @@ extension AXUIElement {
         return (read, handles)
     }
 
-    func value(_ attribute: NSAccessibility.Attribute) throws(ApplicationFailure) -> AttributeValue? {
+    func value(_ attribute: NSAccessibility.Attribute) throws(AutomationError) -> AttributeValue? {
         try attributePayload(attribute).flatMap { value in AttributeValue(value) { _ in nil } }
     }
 
-    func elements(_ attribute: NSAccessibility.Attribute) throws(ApplicationFailure) -> [AXUIElement] {
+    func elements(_ attribute: NSAccessibility.Attribute) throws(AutomationError) -> [AXUIElement] {
         guard let payload = try attributePayload(attribute) else { return [] }
         return ((payload as? [AnyObject]) ?? [payload]).compactMap(Self.decode)
     }
 
-    private func attributePayload(_ attribute: NSAccessibility.Attribute) throws(ApplicationFailure) -> CFTypeRef? {
+    private func attributePayload(_ attribute: NSAccessibility.Attribute) throws(AutomationError) -> CFTypeRef? {
         let result = rawAttribute(attribute)
         return switch result.answer {
             case .success: result.value
@@ -266,7 +266,7 @@ extension AXUIElement {
         }
     }
 
-    func elements(_ attribute: NSAccessibility.Attribute, in window: Range<Int>) throws(ApplicationFailure) -> [AXUIElement] {
+    func elements(_ attribute: NSAccessibility.Attribute, in window: Range<Int>) throws(AutomationError) -> [AXUIElement] {
         var total: CFIndex = 0
         let counted: AXError = unsafe AXUIElementGetAttributeValueCount(self, attribute.rawValue as CFString, &total)
         guard counted == .success else { throw failure(counted, reading: attribute.rawValue) }
@@ -276,7 +276,7 @@ extension AXUIElement {
         return ((listed as? [AnyObject]) ?? []).compactMap(Self.decode)
     }
 
-    func parameterized(_ attribute: NSAccessibility.ParameterizedAttribute, _ parameter: CFTypeRef) throws(ApplicationFailure) -> CFTypeRef? {
+    func parameterized(_ attribute: NSAccessibility.ParameterizedAttribute, _ parameter: CFTypeRef) throws(AutomationError) -> CFTypeRef? {
         var value: CFTypeRef?
         let error = unsafe AXUIElementCopyParameterizedAttributeValue(self, attribute.rawValue as CFString, parameter, &value)
         return switch error {
@@ -285,7 +285,7 @@ extension AXUIElement {
         }
     }
 
-    func parameterizedAttributes() throws(ApplicationFailure) -> Set<NSAccessibility.ParameterizedAttribute> {
+    func parameterizedAttributes() throws(AutomationError) -> Set<NSAccessibility.ParameterizedAttribute> {
         var names: CFArray?
         let error: AXError = unsafe AXUIElementCopyParameterizedAttributeNames(self, &names)
         guard [.success, .noValue, .attributeUnsupported, .parameterizedAttributeUnsupported, .notImplemented].contains(error) else {
@@ -294,14 +294,14 @@ extension AXUIElement {
         return Set(((names as? [String]) ?? []).map(NSAccessibility.ParameterizedAttribute.init(rawValue:)))
     }
 
-    func elements(matching keys: [NSAccessibilitySearchKey], containing text: String?, visibleOnly: Bool) throws(ApplicationFailure) -> [AXUIElement] {
+    func elements(matching keys: [NSAccessibilitySearchKey], containing text: String?, visibleOnly: Bool) throws(AutomationError) -> [AXUIElement] {
         let stated: [String: Any] = [NSAccessibilitySearchIdentifiersKey: keys.map(\.rawValue), NSAccessibilitySearchResultsLimitKey: UInt32.max, kAXVisibleOnlyKey: visibleOnly]
         let predicate: [String: Any] = stated.merging(text.map { text in [NSAccessibilitySearchTextKey: text] } ?? [:]) { first, _ in first }
         let found: CFTypeRef? = try parameterized(.uiElementsForSearchPredicateParameterizedAttribute, predicate as CFDictionary)
         return ((found as? [AnyObject]) ?? []).compactMap(Self.decode)
     }
 
-    func runs(of read: Element, interning intern: (AXUIElement) -> Int) throws(ApplicationFailure) -> [Control.Run] {
+    func runs(of read: Element, interning intern: (AXUIElement) -> Int) throws(AutomationError) -> [Control.Run] {
         let listed: Set<NSAccessibility.ParameterizedAttribute> = try parameterizedAttributes()
         let visible: CFRange? = read.values[.visibleCharacterRange]?.range.flatMap { (range: (location: Int, length: Int)) -> CFRange? in
             range.length > 0 ? CFRange(location: range.location, length: range.length) : nil
@@ -311,13 +311,13 @@ extension AXUIElement {
                 case (.some(let visible), _):
                     (
                         visible.location,
-                        try AXValue.encode(visible).flatMap { (span: AXValue) throws(ApplicationFailure) -> CFTypeRef? in try parameterized(.attributedStringForRange, span) },
+                        try AXValue.encode(visible).flatMap { (span: AXValue) throws(AutomationError) -> CFTypeRef? in try parameterized(.attributedStringForRange, span) },
                         true,
                     )
                 case (.none, true):
                     (
                         0,
-                        try parameterized(.textMarkerRangeForUIElement, self).flatMap { (whole: CFTypeRef) throws(ApplicationFailure) -> CFTypeRef? in
+                        try parameterized(.textMarkerRangeForUIElement, self).flatMap { (whole: CFTypeRef) throws(AutomationError) -> CFTypeRef? in
                             try parameterized(.attributedStringForTextMarkerRange, whole)
                         },
                         false,
@@ -327,11 +327,11 @@ extension AXUIElement {
         guard let styled = source.styled as? NSAttributedString else { return [] }
         let start: Int = source.start
         let ends: [Int] = source.indexed && listed.isSuperset(of: [.lineForIndex, .rangeForLine]) ? [start, start + max(styled.length - 1, 0)] : []
-        let lines: [Int] = try ends.map { (index: Int) throws(ApplicationFailure) -> Int? in
+        let lines: [Int] = try ends.map { (index: Int) throws(AutomationError) -> Int? in
             (try parameterized(.lineForIndex, index as NSNumber) as? NSNumber).map(\.intValue).flatMap { (line: Int) -> Int? in line == NSNotFound ? nil : line }
         }.compactMap(\.self)
         let following: [Int] = lines.count == 2 ? Array(stride(from: lines[0] + 1, through: lines[1], by: 1)) : []
-        let breaks: [Int] = try following.map { (line: Int) throws(ApplicationFailure) -> Int? in
+        let breaks: [Int] = try following.map { (line: Int) throws(AutomationError) -> Int? in
             try parameterized(.rangeForLine, line as NSNumber).flatMap { (value: CFTypeRef) -> Int? in
                 AttributeValue(value, interning: intern)?.range.map { (range: (location: Int, length: Int)) -> Int in range.location - start }
             }
@@ -343,11 +343,11 @@ extension AXUIElement {
                 (NSRange(location: pair.0, length: pair.1 - pair.0), attributes)
             }
         }
-        return try collected.map { run throws(ApplicationFailure) in
+        return try collected.map { run throws(AutomationError) in
             let bounds = CFRange(location: start + run.range.location, length: run.range.length)
             let frame: CFTypeRef? =
                 try source.indexed && listed.contains(.boundsForRange)
-                ? AXValue.encode(bounds).flatMap { (boxed: AXValue) throws(ApplicationFailure) -> CFTypeRef? in try parameterized(.boundsForRange, boxed) } : nil
+                ? AXValue.encode(bounds).flatMap { (boxed: AXValue) throws(AutomationError) -> CFTypeRef? in try parameterized(.boundsForRange, boxed) } : nil
             return Control.Run(
                 range: Control.TextRange(location: bounds.location, length: bounds.length),
                 text: styled.attributedSubstring(from: run.range).string,
@@ -359,7 +359,7 @@ extension AXUIElement {
         }
     }
 
-    func settable(_ attribute: NSAccessibility.Attribute) throws(ApplicationFailure) -> Bool {
+    func settable(_ attribute: NSAccessibility.Attribute) throws(AutomationError) -> Bool {
         var settable: DarwinBoolean = false
         let error = unsafe AXUIElementIsAttributeSettable(self, attribute.rawValue as CFString, &settable)
         return switch error {
@@ -376,14 +376,14 @@ extension AXUIElement {
         return label.map { label in "\(role) \(String(reflecting: label))" } ?? role
     }
 
-    func failure(_ error: AXError, reading attribute: String) -> ApplicationFailure {
+    func failure(_ error: AXError, reading attribute: String) -> AutomationError {
         let subject: String = process.flatMap(ProcessInstance.name(of:)).map { application in "\(attribute) of \(application)" } ?? attribute
-        return ApplicationFailure(error, subject: subject, process: process) {
-            ApplicationFailure(subject: "\(attribute) of \(self.name)", reason: .accessibility(error))
+        return AutomationError(error, subject: subject, process: process) {
+            AutomationError(subject: "\(attribute) of \(self.name)", reason: .accessibility(error))
         }
     }
 
-    func answered<Value>(_ answer: AXError, _ value: Value?, reading attribute: String) throws(ApplicationFailure) -> Value? {
+    func answered<Value>(_ answer: AXError, _ value: Value?, reading attribute: String) throws(AutomationError) -> Value? {
         switch answer {
             case .success: value
             case .cannotComplete, .apiDisabled: throw failure(answer, reading: attribute)

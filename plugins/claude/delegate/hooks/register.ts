@@ -28,7 +28,6 @@ class Run extends Schema.Opaque<Run>()(
     }),
 ) {}
 const Prompt = Schema.fromJsonString(Run);
-const Launched = Schema.Struct({ result: Schema.Struct({ agentId: Schema.String }) });
 const Fields = Schema.Record(Schema.String, Schema.Json);
 const FieldsJson = Schema.fromJsonString(Fields);
 
@@ -190,7 +189,7 @@ function register(on: On) {
                                 onSome: Effect.fnUntraced(function* ({ label }) {
                                     const [answer, limits, agents] = yield* Effect.all([engine.callTool({ tool: 'Agent', input: { subagent_type: agent, prompt, description: input.description }, ...Struct.pick(e, ['agentId']) }), engine.limits, engine.agents]);
                                     const running = `${FORMAT.number(Record.size(Record.filter(agents, ({ status }) => status === 'running')))} of ${FORMAT.count(limits.concurrent, { one: 'agent', other: 'agents' })} running`;
-                                    return Option.match(Schema.decodeUnknownOption(Launched)(answer), {
+                                    return Option.match(Schema.decodeUnknownOption(Engine.Launched)(answer), {
                                         onNone: () => ({ deny: `run started no agent for ${label}: ${answer.deny ?? answer.text ?? 'the Agent tool answered no agent id'}, ${running}` }),
                                         onSome: ({ result }) => ({ result: `started ${label} as agent ${result.agentId}, ${running}` }),
                                     });

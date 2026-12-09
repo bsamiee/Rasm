@@ -2,6 +2,7 @@ import { homedir } from 'node:os';
 import { dirname, join, parse } from 'node:path';
 import process, { type ProcessEventMap } from 'node:process';
 import { OtelLogger, OtelMetrics, OtelTracer, Resource } from '@effect/opentelemetry';
+import { layer as nodeServices } from '@effect/platform-node/NodeServices';
 import { type DiagLogger, DiagLogLevel, diag, ROOT_CONTEXT, trace } from '@opentelemetry/api';
 import { diagLogLevelFromString, getBooleanFromEnv, getNumberFromEnv, getStringFromEnv, getStringListFromEnv, W3CTraceContextPropagator } from '@opentelemetry/core';
 import { EnvironmentGetter } from '@opentelemetry/propagator-env-carrier';
@@ -13,10 +14,10 @@ import { Array, Cause, Config, ConfigProvider, Context, Duration, Effect, Equal,
 import { HttpTraceContext } from 'effect/http';
 import { UserDirectories } from 'effect/persistence';
 import { LogRecord } from '#/logs/record';
-import { RotatingFile } from '#/logs/rotating-file.node';
+import { RotatingFile } from '#/logs/rotating-file';
 import { SystemLog } from '#/logs/system';
-import { NodeMetrics } from '#/metrics/node';
-import { OtelRuntime } from '#/sdk/globals';
+import { NodeMetrics } from '#/metrics/node-metrics.node';
+import { OtelRuntime } from '#/sdk/otel-runtime';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -99,7 +100,14 @@ const startSdk = (launch: { readonly start: () => { readonly shutdown: () => Pro
     ).pipe(Effect.asVoid);
 
 const activeSignalsLayer = Effect.fnUntraced(function* (options: NodeOptions, instrumentations: StartSdkFromEnvOptions['instrumentations']) {
-    const [{ TracerProvider }, { MeterProvider }, { LoggerProvider }] = yield* Effect.promise(() => Promise.all([import('@opentelemetry/sdk-trace'), import('@opentelemetry/sdk-metrics'), import('@opentelemetry/sdk-logs')]));
+    const [traceSdk, metricsSdk, logsSdk] = yield* Effect.all(
+        [
+            importModule(() => import('@opentelemetry/sdk-trace'), '@opentelemetry/sdk-trace').pipe(Effect.tapError(warnFailure), Effect.option),
+            importModule(() => import('@opentelemetry/sdk-metrics'), '@opentelemetry/sdk-metrics').pipe(Effect.tapError(warnFailure), Effect.option),
+            importModule(() => import('@opentelemetry/sdk-logs'), '@opentelemetry/sdk-logs').pipe(Effect.tapError(warnFailure), Effect.option),
+        ],
+        { concurrency: 'unbounded' },
+    );
     yield* Option.liftPredicate(instrumentations?.flat() ?? [], Array.isReadonlyArrayNonEmpty).pipe(
         Option.map(
             Effect.fnUntraced(function* (flat) {
@@ -114,9 +122,12 @@ const activeSignalsLayer = Effect.fnUntraced(function* (options: NodeOptions, in
     );
     return Layer.mergeAll(
         Layer.empty,
-        ...Array.liftPredicate(() => OtelRuntime.slots.trace.read() instanceof TracerProvider)(OtelTracer.layerGlobal),
-        ...Array.liftPredicate(() => OtelRuntime.slots.metrics.read() instanceof MeterProvider)(NodeMetrics.layer(options.metrics)),
-        ...Array.liftPredicate((provider: unknown) => provider instanceof LoggerProvider)(OtelRuntime.slots.logs.read()).map((provider) => Layer.provide(OtelLogger.layer({}), Layer.succeed(OtelLogger.OtelLoggerProvider, provider))),
+        ...Array.liftPredicate(() => Option.exists(traceSdk, ({ TracerProvider }) => OtelRuntime.slots.trace.read() instanceof TracerProvider))(OtelTracer.layerGlobal),
+        ...Array.liftPredicate(() => Option.exists(metricsSdk, ({ MeterProvider }) => OtelRuntime.slots.metrics.read() instanceof MeterProvider))(NodeMetrics.layer(options.metrics)),
+        ...Option.flatMap(logsSdk, ({ LoggerProvider }) => Option.liftPredicate(OtelRuntime.slots.logs.read(), (provider) => provider instanceof LoggerProvider)).pipe(
+            Option.map((provider) => Layer.provide(OtelLogger.layer({}), Layer.succeed(OtelLogger.OtelLoggerProvider, provider))),
+            Option.toArray,
+        ),
     );
 });
 
@@ -148,7 +159,7 @@ const layer = (options: NodeOptions): Layer.Layer<never> => {
         Option.match(file, {
             onNone: () => [Logger.withConsoleError(json)],
             onSome: ({ path, rotation }) => [
-                RotatingFile.toLogger(json, path, rotation),
+                RotatingFile.toLogger(json, path, rotation).pipe(Effect.provide(nodeServices)),
                 ...Array.liftPredicate(() => process.stderr.isTTY)(
                     Logger.make((entry: Logger.Options<unknown>) => {
                         Array.liftPredicate(({ logLevel }: Logger.Options<unknown>) => LogLevel.isGreaterThanOrEqualTo(logLevel, 'Warn'))(entry).forEach(pretty.log);

@@ -15,4 +15,4 @@ rule:
         - matches: { effect-ui-callback: { name: { regex: '^(init|update|view|subscriptions|head|onPropsChange)$' } } }
 labels:
     RUN: { style: primary }
-message: '`$RUN` runs an effect inside a pure UI lifecycle callback, return a `Command`, `Subscription`, or message instead'
+message: '`$RUN` runs an effect inside a pure UI lifecycle callback, return a `Command`, `Subscription`, or message'

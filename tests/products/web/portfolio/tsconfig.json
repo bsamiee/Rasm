@@ -1,0 +1,18 @@
+{
+    "extends": "../../../../tsconfig.base.json",
+    "files": [],
+    "references": [
+        {
+            "path": "../../../support/typescript"
+        },
+        {
+            "path": "../../../../products/web/portfolio"
+        },
+        {
+            "path": "./tsconfig.node.json"
+        },
+        {
+            "path": "./tsconfig.browser.json"
+        }
+    ]
+}

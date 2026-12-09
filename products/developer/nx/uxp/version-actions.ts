@@ -1,16 +1,16 @@
-import { versionActions } from '@rasm/nx/version-actions';
+import { NxError } from '@rasm/nx/errors';
+import { versionActions } from '@rasm/nx/release/version-actions';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { Effect, Schema, SemVer } from 'effect';
 import { applyEdits, modify } from 'jsonc-parser';
-import { UxpError } from '#/errors';
-import { Manifest } from '#/manifest';
+import { locateManifests } from '#/locate-manifests';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const UxpVersionActions: versionActions['Class'] = versionActions({
     options: Schema.Struct({}),
     manifests: [UxpManifest.file],
-    decode: ({ text, file }) => Manifest.decode(file)(text),
+    decode: ({ text, file }) => locateManifests.decode(file)(text),
 })({
     readVersion: ({ manifest }) => manifest.version.pipe(SemVer.format, Effect.succeed),
     readRegistry: () => Effect.succeed({ currentVersion: null, logText: 'Adobe Developer Distribution has no read API' }),
@@ -21,7 +21,7 @@ const UxpVersionActions: versionActions['Class'] = versionActions({
             Effect.map(({ version }) => SemVer.format(version)),
             Effect.filterOrFail(
                 (stated) => stated === normalized,
-                (stated) => UxpError.of({ _tag: 'Shadowed', written: normalized, stated }, file)(),
+                (stated) => NxError.of({ _tag: 'Mismatch', field: 'version', expected: normalized, actual: stated }, file),
             ),
             Effect.as(written),
         );

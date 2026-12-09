@@ -13,6 +13,7 @@
         "@adobe-uxp-types/uxp": "catalog:",
         "@rasm/mcp": "workspace:*",
         "@types/node": "catalog:",
+        "@types/photoshop": "catalog:",
         "vite": "catalog:"
     }
 }

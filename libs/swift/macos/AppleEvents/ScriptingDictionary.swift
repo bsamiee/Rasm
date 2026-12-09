@@ -395,7 +395,7 @@ extension ScriptingDictionary {
 
     // --- [COMMANDS]
 
-    func command(_ query: Command.Query?, taking arguments: Set<String>) throws(Unmatched) -> Command {
+    func command(_ query: Command.Query?, taking arguments: Set<String>) throws(SearchError) -> Command {
         let matching: (Command) -> Bool =
             switch query {
                 case .some(.name(let name)): { command in command.name == name || command.synonyms.contains(name) }
@@ -409,7 +409,7 @@ extension ScriptingDictionary {
         let named: [[Command]] = [Command.language, commands].map { scope in scope.filter(matching) }
         let found: [Command] = named.map { scope in scope.filter(takes) }.first { scope in !scope.isEmpty } ?? []
         let kind = query == nil ? "script command" : "command"
-        return try Unmatched.single(
+        return try SearchError.single(
             found,
             subject: arguments.isEmpty ? kind : "\(kind) (\(arguments.sorted().joined(separator: ", ")))",
             query: query?.description,
@@ -461,7 +461,7 @@ extension ScriptingDictionary {
         target: sending NSAppleEventDescriptor,
         within deadline: Duration = .seconds(120),
     ) async throws(AggregateError<AppleEventFailure>) -> AppleEventValue {
-        let command = try AggregateError.lift(Result { () throws(Unmatched) in try command(query, taking: Set(arguments.keys)) }) { miss in
+        let command = try AggregateError.lift(Result { () throws(SearchError) in try command(query, taking: Set(arguments.keys)) }) { miss in
             AppleEventFailure(subject: query?.description ?? miss.subject, reason: .unmatched(miss))
         }.get()
         let event = try event(command, arguments: arguments, target: target)
@@ -469,7 +469,7 @@ extension ScriptingDictionary {
             return try await NSAppleEventDescriptor.send(
                 event,
                 within: deadline,
-                formatOffending: { object in (try? JSONLines.encoder.encode(AppleEventValue(object, in: self))).map { data in String(decoding: data, as: UTF8.self) } },
+                formatOffending: { object in (try? JSONLines.encoder().encode(AppleEventValue(object, in: self))).map { data in String(decoding: data, as: UTF8.self) } },
                 reading: { reply in AppleEventValue(reply, in: self) },
             )
         } catch {
@@ -483,7 +483,7 @@ extension ScriptingDictionary {
         let named = scopes.lazy.compactMap { scope in scope.byName[name] }.first ?? []
         let codes = named.isEmpty ? [FourCharCode(codeString: name)].compactMap(\.self) : OrderedSet(named.map(\.code)).elements
         return AggregateError.lift(
-            Unmatched.single(codes, subject: "term", query: name, candidates: OrderedSet(scopes.flatMap(\.visibleNames)).elements, named: \.codeString)
+            SearchError.single(codes, subject: "term", query: name, candidates: OrderedSet(scopes.flatMap(\.visibleNames)).elements, named: \.codeString)
                 .map { code in Term(name: name, code: code, types: Set(named.flatMap(\.types)), list: named.contains(where: \.list), members: []) }
         ) { miss in AppleEventFailure(subject: name, reason: .unmatched(miss)) }
     }

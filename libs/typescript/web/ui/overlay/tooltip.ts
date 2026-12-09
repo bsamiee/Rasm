@@ -2,7 +2,7 @@ import { Option, Schema, Struct } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Button, Tooltip as KitTooltip, TooltipProps } from 'effect/ui/kit';
-import { Popover } from '#/overlay/popover';
+import { CssLength } from '#/overlay/css-length';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -38,7 +38,7 @@ const Tooltip = Html.component({
             view: (tooltip) =>
                 h.span
                     .attr('data-overlay-anchor', '')
-                    .onMount(Popover.SideOffset().pipe(Mount.map((measured) => Message.Measured({ sideOffset: measured }))))
+                    .onMount(CssLength.sideOffset().pipe(Mount.map((measured) => Message.Measured({ sideOffset: measured }))))
                     .children(Button(h, { element: tooltip.trigger(h.button.attr('data-overlay-trigger', '')), onPress: Message.Pressed() }).children(h.slots.trigger), tooltip.positioner(h.div).children(tooltip.popup(h.div.attr('data-overlay-tooltip', '')).children(h.slots.body))),
         }),
 });

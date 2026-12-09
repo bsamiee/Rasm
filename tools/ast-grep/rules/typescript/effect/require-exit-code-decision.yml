@@ -189,4 +189,4 @@ rule:
                     - pattern: $STREAM
 labels:
     STREAM: { style: primary }
-message: '`$STREAM` reads process output with no decision on `exitCode` or `exitStatus`, read `exitCode` or `exitStatus` beside `stdout` and `stderr` from the handle `spawner.spawn` returns and fail a non-zero exit with `stderr` as its reason, in place or in the helper or `Match` the handle or code passes to'
+message: '`$STREAM` reads process output with no decision on `exitCode` or `exitStatus`, read `exitCode` or `exitStatus` beside `stdout` and `stderr` from handle `spawner.spawn` returns and fail non-zero exit with `stderr` as reason, in place or in a helper or `Match` taking handle or code'

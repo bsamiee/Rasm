@@ -16,8 +16,8 @@ package struct InstanceEvent: Encodable, Sendable {
     }
 
     @CasePathable
-    enum Change: CaseTagged, Sendable {
-        enum Priority: CaseLabeled, Sendable {
+    enum Change: Encodable, Sendable {
+        enum Priority: String, Encodable, Sendable {
             case low
             case medium
             case high
@@ -30,6 +30,11 @@ package struct InstanceEvent: Encodable, Sendable {
                     @unknown default: return nil
                 }
             }
+        }
+
+        private enum CodingKeys: CodingKey {
+            case identifier, name, url, container, kind, title, text, buttons, front, answers, `default`, cancel, close, secure, activation, granted, control, value, evidence, frame,
+                change, window, active, hidden, status, priority, report, termination
         }
 
         case started(identifier: String?, name: String?, url: URL?)
@@ -62,6 +67,95 @@ package struct InstanceEvent: Encodable, Sendable {
         case reported(report: DiagnosticReport)
         case sampled(report: URL)
         case exited(termination: InstanceState.Termination)
+
+        func encode(to encoder: any Encoder) throws {
+            switch self {
+                case .started(let identifier, let name, let url):
+                    var fields = try encoder.encodeTag("started", keyedBy: CodingKeys.self)
+                    try fields.encodeIfPresent(identifier, forKey: .identifier)
+                    try fields.encodeIfPresent(name, forKey: .name)
+                    try fields.encodeIfPresent(url, forKey: .url)
+                case .opened(let container, let kind, let title, let text, let buttons):
+                    var fields = try encoder.encodeTag("opened", keyedBy: CodingKeys.self)
+                    try fields.encode(container, forKey: .container)
+                    try fields.encode(kind, forKey: .kind)
+                    try fields.encodeIfPresent(title, forKey: .title)
+                    try fields.encode(text, forKey: .text)
+                    try fields.encode(buttons, forKey: .buttons)
+                case .closed(let container, let kind, let title, let front):
+                    var fields = try encoder.encodeTag("closed", keyedBy: CodingKeys.self)
+                    try fields.encode(container, forKey: .container)
+                    try fields.encode(kind, forKey: .kind)
+                    try fields.encodeIfPresent(title, forKey: .title)
+                    try fields.encodeIfPresent(front, forKey: .front)
+                case .prompting(let container, let kind, let title, let text, let answers, let defaultRef, let cancel, let close, let secure, let activation):
+                    var fields = try encoder.encodeTag("prompting", keyedBy: CodingKeys.self)
+                    try fields.encode(container, forKey: .container)
+                    try fields.encode(kind, forKey: .kind)
+                    try fields.encodeIfPresent(title, forKey: .title)
+                    try fields.encode(text, forKey: .text)
+                    try fields.encode(answers, forKey: .answers)
+                    try fields.encodeIfPresent(defaultRef, forKey: .default)
+                    try fields.encodeIfPresent(cancel, forKey: .cancel)
+                    try fields.encodeIfPresent(close, forKey: .close)
+                    try fields.encodeIfPresent(secure, forKey: .secure)
+                    try fields.encodeIfPresent(activation, forKey: .activation)
+                case .consenting(let granted):
+                    var fields = try encoder.encodeTag("consenting", keyedBy: CodingKeys.self)
+                    try fields.encodeIfPresent(granted, forKey: .granted)
+                case .focused(let control, let kind):
+                    var fields = try encoder.encodeTag("focused", keyedBy: CodingKeys.self)
+                    try fields.encode(control, forKey: .control)
+                    try fields.encode(kind, forKey: .kind)
+                case .value(let control, let kind, let value):
+                    var fields = try encoder.encodeTag("value", keyedBy: CodingKeys.self)
+                    try fields.encode(control, forKey: .control)
+                    try fields.encode(kind, forKey: .kind)
+                    try fields.encode(value, forKey: .value)
+                case .selection(let control, let kind, let evidence):
+                    var fields = try encoder.encodeTag("selection", keyedBy: CodingKeys.self)
+                    try fields.encode(control, forKey: .control)
+                    try fields.encode(kind, forKey: .kind)
+                    try fields.encode(evidence, forKey: .evidence)
+                case .title(let control):
+                    var fields = try encoder.encodeTag("title", keyedBy: CodingKeys.self)
+                    try fields.encode(control, forKey: .control)
+                case .expanded(let control):
+                    var fields = try encoder.encodeTag("expanded", keyedBy: CodingKeys.self)
+                    try fields.encode(control, forKey: .control)
+                case .moved(let container, let kind, let frame):
+                    var fields = try encoder.encodeTag("moved", keyedBy: CodingKeys.self)
+                    try fields.encode(container, forKey: .container)
+                    try fields.encode(kind, forKey: .kind)
+                    try fields.encode(frame, forKey: .frame)
+                case .window(let change, let window):
+                    var fields = try encoder.encodeTag("window", keyedBy: CodingKeys.self)
+                    try fields.encode(change, forKey: .change)
+                    try fields.encode(window, forKey: .window)
+                case .frontmost(let active):
+                    var fields = try encoder.encodeTag("frontmost", keyedBy: CodingKeys.self)
+                    try fields.encode(active, forKey: .active)
+                case .hidden(let hidden):
+                    var fields = try encoder.encodeTag("hidden", keyedBy: CodingKeys.self)
+                    try fields.encode(hidden, forKey: .hidden)
+                case .status(let status):
+                    var fields = try encoder.encodeTag("status", keyedBy: CodingKeys.self)
+                    try fields.encode(status, forKey: .status)
+                case .announced(let text, let priority):
+                    var fields = try encoder.encodeTag("announced", keyedBy: CodingKeys.self)
+                    try fields.encode(text, forKey: .text)
+                    try fields.encodeIfPresent(priority, forKey: .priority)
+                case .reported(let report):
+                    var fields = try encoder.encodeTag("reported", keyedBy: CodingKeys.self)
+                    try fields.encode(report, forKey: .report)
+                case .sampled(let report):
+                    var fields = try encoder.encodeTag("sampled", keyedBy: CodingKeys.self)
+                    try fields.encode(report, forKey: .report)
+                case .exited(let termination):
+                    var fields = try encoder.encodeTag("exited", keyedBy: CodingKeys.self)
+                    try fields.encode(termination, forKey: .termination)
+            }
+        }
     }
 
     let instance: ProcessInstance

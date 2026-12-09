@@ -212,7 +212,7 @@ struct Control: Encodable, Equatable, Sendable {
         }
     }
 
-    struct TextRange: Encodable, Equatable, Sendable {
+    struct TextRange: Codable, Equatable, Sendable {
         let location: Int
         let length: Int
     }
@@ -373,8 +373,8 @@ struct Container: Encodable, Equatable, Sendable {
 }
 
 package struct InterfaceTree: Encodable, Sendable {
-    package enum ReadScope: TaggedDecoding, Sendable {
-        package enum Tag: String, Decodable, Sendable {
+    package enum ReadScope: Decodable, Sendable {
+        private enum Tag: String, Decodable {
             case application, container, menu, rows, text, menus
         }
 
@@ -389,8 +389,8 @@ package struct InterfaceTree: Encodable, Sendable {
         case text(ref: Int)
         case menus
 
-        package init(tag: Tag, from decoder: any Decoder) throws {
-            let fields = try decoder.container(keyedBy: CodingKeys.self)
+        package init(from decoder: any Decoder) throws {
+            let (tag, fields) = try decoder.decodeTag(Tag.self, keyedBy: CodingKeys.self)
             self =
                 switch tag {
                     case .application: .application

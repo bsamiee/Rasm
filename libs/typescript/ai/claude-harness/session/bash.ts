@@ -1,12 +1,13 @@
-import { run } from '@rasm/process/run';
-import type { Script } from '@rasm/shell/script';
+import { run } from '@rasm/process/child/run';
 import { Shell } from '@rasm/shell/shell';
+import type { Script } from '@rasm/shell/syntax/script';
 import { Array, Cache, Config, Context, Duration, Effect, Exit, FileSystem, Glob, Layer, Option, Order, Path, PlatformError, Predicate, Record, Redacted, Result, String } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 import 'sh-syntax/vendors/wasm_exec';
 import { getProcessor } from 'sh-syntax/sync';
-import { Mod } from '#/plugin/mod.shared';
+import { HarnessError } from '#/errors';
+import { Mod } from '#/plugin/mod';
 import { Engine } from '#/session/engine';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -22,7 +23,7 @@ const BY_MTIME = Order.Struct({ mtime: Option.makeOrder(Order.Date) });
 
 class Bash extends Context.Service<Bash>()('@rasm/claude-harness/session/bash', {
     make: Effect.gen(function* () {
-        const [engine, shell, fs, processes, path] = yield* Effect.all([Engine, Shell, FileSystem.FileSystem, ChildProcessSpawner.ChildProcessSpawner, Path.Path]);
+        const [engine, shell, fs, processes, path, random] = yield* Effect.all([Engine, Shell, FileSystem.FileSystem, ChildProcessSpawner.ChildProcessSpawner, Path.Path, SecureRandom.SecureRandom]);
         const [{ stdout }, plugin, sessionId] = yield* Effect.all([run(['env', '-0'], { extendEnv: false }), Config.all({ data: Config.String('CLAUDE_PLUGIN_DATA'), pid: Config.String('CLAUDE_PID') }), engine.id], { concurrency: 'unbounded' });
         const variables = Record.fromEntries(
             Array.filterMap(stdout.split('\0'), (entry) =>
@@ -33,13 +34,10 @@ class Bash extends Context.Service<Bash>()('@rasm/claude-harness/session/bash', 
             ),
         );
         const readVariable = (name: string) => Option.filter(Record.get(variables, name), String.isNonEmpty);
-        const { binary, home } = yield* Effect.fromOption(
-            Option.all({
-                binary: Option.orElse(readVariable('CLAUDE_CODE_SHELL'), () => readVariable('SHELL')),
-                home: Option.orElse(readVariable('CLAUDE_CONFIG_DIR'), () => Option.map(readVariable('HOME'), (folder) => path.join(folder, '.claude'))),
-            }),
-            () => PlatformError.badArgument({ module: 'Bash', method: 'make', description: 'unset variable, names SHELL HOME' }),
-        );
+        const binaryOption = Option.orElse(readVariable('CLAUDE_CODE_SHELL'), () => readVariable('SHELL'));
+        const homeOption = Option.orElse(readVariable('CLAUDE_CONFIG_DIR'), () => Option.map(readVariable('HOME'), (folder) => path.join(folder, '.claude')));
+        const missing = [...(Option.isNone(binaryOption) ? ['SHELL'] : []), ...(Option.isNone(homeOption) ? ['HOME'] : [])];
+        const { binary, home } = yield* Effect.fromOption(Option.all({ binary: binaryOption, home: homeOption }), () => HarnessError.of({ _tag: 'Unconfigured', ...(Array.isReadonlyArrayNonEmpty(missing) ? { missing } : {}) }, 'bash environment'));
         const dialects = path.join(plugin.data, 'dialect', `${plugin.pid}-${sessionId}`);
         yield* Effect.addFinalizer(() => Effect.ignore(fs.remove(dialects, { recursive: true, force: true })));
         const probes = yield* Cache.makeWith(
@@ -48,7 +46,7 @@ class Bash extends Context.Service<Bash>()('@rasm/claude-harness/session/bash', 
                     onEmpty: () => Effect.map(shell.dialect({ shell: binary, environment: variables }), (dialect) => ({ source: Option.none<string>(), dialect })),
                     onNonEmpty: Effect.fnUntraced(function* (entries) {
                         const text = (yield* Effect.forEach(entries, ({ file }) => Effect.fromResult(CommandLine.join(['.', file])))).join('\n');
-                        const source = path.join(dialects, `${SecureRandom.uuidV7Unsafe()}.sh`);
+                        const source = path.join(dialects, `${yield* random.uuidV7()}.sh`);
                         yield* fs.writeFileString(source, text);
                         return { source: Option.some(source), dialect: yield* shell.dialect({ shell: binary, environment: variables, source }) };
                     }),

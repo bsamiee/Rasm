@@ -208,7 +208,7 @@ const makeTransport = Effect.fnUntraced(function* <Local extends Rpc.Any, Remote
     }).pipe(
         Effect.scoped,
         Effect.andThen(runHook('onPingTimeout', options.onPingTimeout)),
-        Effect.andThen(() => readError(new Error('ping timeout'))),
+        Effect.andThen(() => readError(new Cause.TimeoutError('ping timeout'))),
         Effect.tapCauseIf(Predicate.not(Cause.hasInterruptsOnly), (cause) =>
             Effect.uninterruptible(
                 Effect.gen(function* () {

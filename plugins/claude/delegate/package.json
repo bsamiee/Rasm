@@ -11,7 +11,6 @@
         "@rasm/format": "workspace:*",
         "@rasm/process": "workspace:*",
         "@rasm/shell": "workspace:*",
-        "@rasm/vite": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
         "vite": "catalog:"

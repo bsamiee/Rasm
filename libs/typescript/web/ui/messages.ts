@@ -96,7 +96,7 @@ const Messages = {
             PickedUp: ({ label, position, count }: Placed) => `${label} picked up, position ${position} of ${count}. Use arrow keys to move, press again to drop, or Escape to cancel.`,
             Moved: ({ label, position, count }: Placed) => `${label} moved to position ${position} of ${count}.`,
             Dropped: ({ label, position, count }: Placed) => `${label} dropped at position ${position} of ${count}.`,
-            Cancelled: ({ label, position, count }: Placed) => `${label} move cancelled, position ${position} of ${count}.`,
+            Cancelled: ({ label, position, count }: Placed) => `${label} move canceled, position ${position} of ${count}.`,
             skip: 'Skip to content',
             sections: 'On this page',
             carousel: 'carousel',
@@ -104,6 +104,9 @@ const Messages = {
             previous: 'Previous slide',
             next: 'Next slide',
             position: ({ position, count }: Record.ReadonlyRecord<'position' | 'count', string>) => `${position} of ${count}`,
+            zoom: 'Zoom',
+            zoomIn: 'Zoom in',
+            zoomOut: 'Zoom out',
         },
         {
             fa: {
@@ -130,6 +133,9 @@ const Messages = {
                 previous: 'اسلاید قبلی',
                 next: 'اسلاید بعدی',
                 position: ({ position, count }) => `${position} از ${count}`,
+                zoom: 'بزرگ‌نمایی',
+                zoomIn: 'بزرگ‌نمایی بیشتر',
+                zoomOut: 'کوچک‌نمایی',
             },
             ar: {
                 problem: 'توجد مشكلة',
@@ -162,6 +168,9 @@ const Messages = {
                 previous: 'الشريحة السابقة',
                 next: 'الشريحة التالية',
                 position: ({ position, count }) => `${position} من ${count}`,
+                zoom: 'التكبير',
+                zoomIn: 'تكبير',
+                zoomOut: 'تصغير',
             },
         },
     ),

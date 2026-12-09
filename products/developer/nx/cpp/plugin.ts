@@ -1,13 +1,11 @@
 import { basename, dirname, join, posix } from 'node:path';
 import { DependencyType, escapeGlob, type RawProjectGraphDependency } from '@nx/devkit';
 import { findProjectForPath, quoteShellArg } from '@nx/devkit/internal';
-import { paths } from '@rasm/nx/paths';
-import type { Platform } from '@rasm/nx/platform';
-import { createPlugin } from '@rasm/nx/plugin';
-import { run } from '@rasm/process/run';
+import { Plugin } from '@rasm/nx/plugin';
+import { paths } from '@rasm/nx/workspace/paths';
+import type { Platform } from '@rasm/nx/workspace/platform';
 import { Array, Effect, FileSystem, Option, Predicate, Record, Schema, Struct } from 'effect';
 import { CMakeLists } from '#/cmake-lists';
-import { CMakeTree } from '#/cmake-tree';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -31,7 +29,7 @@ const configured = <R extends { readonly configuration: { readonly name: string 
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const plugin = createPlugin({
+const plugin = Plugin({
     module: import.meta.url,
     glob: '**/CMakePresets.json',
     options: Options,
@@ -51,6 +49,7 @@ const plugin = createPlugin({
             return yield* Option.match(lists, {
                 onNone: () => Effect.succeed({ sources: [file], installed: [join(workspaceRoot, listFile)] }),
                 onSome: Effect.fnUntraced(function* (cmakeLists) {
+                    const [{ CMakeTree }, { run }] = yield* Effect.all([Effect.promise(() => import('#/cmake-tree')), Effect.promise(() => import('@rasm/process/child/run'))]);
                     const source = new CMakeTree({ workspaceRoot, tree });
                     const configureTarget = context.targetName('configure');
                     const host = [...HOST, context.platformInput];

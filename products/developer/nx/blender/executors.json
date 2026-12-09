@@ -1,17 +1,17 @@
 {
     "executors": {
         "pack": {
-            "implementation": "./dist/executors/pack/executor#packBlender",
+            "implementation": "./dist/executors/pack/executor#pack",
             "schema": "./executors/pack/schema.json",
             "description": "Builds Blender extension archives from blender_manifest.toml via blender_ext.py, vendoring local workspace wheels and resolving per-platform registry wheels through uv"
         },
         "install": {
-            "implementation": "./dist/executors/install/executor#installBlender",
+            "implementation": "./dist/executors/install/executor#install",
             "schema": "./executors/install/schema.json",
             "description": "Installs the packed Blender extension archive matching the host platform through blender --command extension install-file"
         },
         "test-host": {
-            "implementation": "./dist/executors/test-host/executor#testBlenderHost",
+            "implementation": "./dist/executors/test-host/executor#testHost",
             "schema": "./executors/test-host/schema.json",
             "description": "Runs Blender host tests or benchmarks against the packed extension archive through blender on PATH and verifies the JUnit XML and case results"
         }

@@ -1,9 +1,9 @@
 import { basename, dirname, extname, join, matchesGlob, posix, resolve } from 'node:path';
 import { createProjectFileMapUsingProjectGraph, normalizePath } from '@nx/devkit';
 import { Array, Cause, Effect, FileSystem, Option, PathFilter, Schema, Struct } from 'effect';
+import { ZipArchive } from '#/delivery/zip-archive';
 import { executor } from '#/executor';
-import { paths } from '#/paths';
-import { zip } from '#/zip';
+import { paths } from '#/workspace/paths';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -12,10 +12,8 @@ const packageArchive = executor(
         source: Schema.String.annotate({ description: 'Source file or directory relative to the workspace root; defaults to dependency build outputs when omitted' }).pipe(Schema.optionalKey),
         outputPath: Schema.String.annotate({ description: 'Output archive file path or output directory relative to the workspace root' }),
         name: Schema.String.annotate({ description: 'Archive file or base name when outputPath is a directory; defaults to the project name with .zip' }).pipe(Schema.optionalKey),
-        exclude: Schema.Array(Schema.String)
-            .annotate({ description: 'File extensions or glob patterns omitted from the archive', default: ['.map'] })
-            .pipe(Schema.withDecodingDefaultKey(Effect.succeed(['.map']))),
-        dryRun: Schema.Boolean.annotate({ description: 'Previews packaging without writing files, default from NX_DRY_RUN' }).pipe(Schema.optionalKey),
+        exclude: executor.defaulted(Schema.Array(Schema.String), ['.map'], 'File extensions or glob patterns omitted from the archive'),
+        dryRun: executor.dryRun.annotate({ description: 'Previews packaging without writing files, default from NX_DRY_RUN' }),
     }).annotate({
         description: 'Writes a deterministic ZIP archive preserving Unix modes from a source path or dependency outputs, replacing earlier archives',
     }),
@@ -45,7 +43,7 @@ const packageArchive = executor(
                 return chosen.map((file) => [normalizePath(posix.relative(common, file)), resolve(root, file)] as const);
             }),
         });
-        yield* zip.write(
+        yield* ZipArchive.write(
             destination,
             listed.filter(([entry, at]) => !earlier.includes(at) && !entry.endsWith(archiveExt) && !exclude.some((pattern) => (pattern.startsWith('.') && !/[*?[\]/]/u.test(pattern) ? entry.endsWith(pattern) : matchesGlob(entry, pattern)))),
         );

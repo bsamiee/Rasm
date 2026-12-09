@@ -5,8 +5,6 @@
     "properties": {
         "commands": {
             "type": "array",
-            "description": "Commands run in order up to the first failure before any removal, each accepting an argv list or an object with per-command cwd and env",
-            "default": [],
             "items": {
                 "anyOf": [
                     {
@@ -56,14 +54,10 @@
             }
         },
         "cwd": {
-            "type": "string",
-            "description": "Default folder commands run in, relative to the workspace root",
-            "default": "."
+            "type": "string"
         },
         "folders": {
             "type": "array",
-            "description": "Folders emptied except for the entry holding Nx workspace data, each named by an environment variable or by home under the user home directory while unset",
-            "default": [],
             "items": {
                 "type": "object",
                 "properties": {
@@ -80,21 +74,15 @@
         },
         "patterns": {
             "type": "array",
-            "description": "Globs removed beside declared target outputs, relative to the workspace root",
-            "default": [],
             "items": {
                 "type": "string"
             }
         },
         "cache": {
-            "type": "boolean",
-            "description": "Includes cacheCommands, cacheFolders, and cachePatterns when true",
-            "default": false
+            "type": "boolean"
         },
         "cacheCommands": {
             "type": "array",
-            "description": "Additional commands run when cache is true",
-            "default": [],
             "items": {
                 "anyOf": [
                     {
@@ -145,8 +133,6 @@
         },
         "cacheFolders": {
             "type": "array",
-            "description": "Additional folders emptied when cache is true",
-            "default": [],
             "items": {
                 "type": "object",
                 "properties": {
@@ -163,8 +149,6 @@
         },
         "cachePatterns": {
             "type": "array",
-            "description": "Additional globs removed when cache is true",
-            "default": [],
             "items": {
                 "type": "string"
             }

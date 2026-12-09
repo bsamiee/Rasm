@@ -1,3 +1,4 @@
+import { Length } from '@rasm/vector/primitives/length';
 import { Effect, Number, Option, Schema, Struct } from 'effect';
 import { Transferable } from 'effect/workers';
 import type { ColorSpace, ColorSpaceType, DisplayList, PageBox, PDFDocument, Pixmap } from 'mupdf';
@@ -19,22 +20,21 @@ const SPACES = {
 } satisfies Partial<Record<ColorSpaceType, (spaces: typeof ColorSpace) => ColorSpace>>;
 const RGBA = ['red', 'green', 'blue', 'alpha'] as const;
 const OPAQUE = 2 ** (8 * Uint8ClampedArray.BYTES_PER_ELEMENT) - 1;
+const POINTS_PER_INCH = Length.to({ _tag: 'Absolute', value: 1, unit: 'in' }, 'pt');
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Resolution = Schema.Finite.check(Schema.isGreaterThan(0));
-
-const Pixels = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
 class Options extends Schema.Opaque<Options>()(Schema.Struct({ resolution: Resolution, colorSpace: Schema.Literals(Struct.keys(SPACES)), alpha: Schema.optionalKey(Schema.Boolean) })) {}
 
 class Bitmap extends Schema.Opaque<Bitmap>()(
     Schema.Struct({
         data: Schema.instanceOf<abstract new () => Uint8ClampedArray<ArrayBuffer>>(Uint8ClampedArray).pipe(Transferable.schema((data) => [data.buffer])),
-        width: Pixels,
-        height: Pixels,
+        width: Schema.Natural,
+        height: Schema.Natural,
         resolution: Schema.Struct({ x: Resolution, y: Resolution }),
-    }).check(Schema.makeFilter(({ data, width, height }) => data.length === width * height * RGBA.length || `${data.length} samples hold no ${width}x${height} bitmap of ${RGBA.length} channels`)),
+    }).check(Schema.makeFilter(({ data, width, height }) => data.length === width * height * RGBA.length || `expected ${width * height * RGBA.length} samples (${width}x${height}x${RGBA.length}), got ${data.length}`)),
 ) {}
 
 const Format = Schema.TaggedUnion({ Png: {}, Jpeg: { quality: Schema.Finite }, Pam: {} });
@@ -46,7 +46,7 @@ const list = (document: PDFDocument, index: number, { annotations }: Pick<Page, 
 const render = Effect.fn('Raster.render')(function* (source: Page | DisplayList, options: Options) {
     const { resolution, colorSpace, alpha } = yield* Schema.decodeEffect(Options)(options);
     const mupdf = yield* Document.mupdf;
-    const scale = mupdf.Matrix.scale(resolution / 72, resolution / 72);
+    const scale = mupdf.Matrix.scale(resolution / POINTS_PER_INCH, resolution / POINTS_PER_INCH);
     const space = SPACES[colorSpace](mupdf.ColorSpace);
     return yield* (
         'document' in source
@@ -64,13 +64,16 @@ const bitmap = Effect.fn('Raster.bitmap')(function* (pixmap: Pixmap) {
     const components = rgb.getNumberOfComponents();
     const alpha = rgb.getAlpha() !== 0;
     const samples = rgb.getPixels();
+    const scales = alpha ? Float64Array.from({ length: OPAQUE + 1 }, (_, opacity) => Number.divide(OPAQUE, opacity).pipe(Option.getOrElse(() => 0))) : undefined;
     return Bitmap.make({
-        data: new Uint8ClampedArray(width * height * RGBA.length).map((_, index) => {
+        data: Uint8ClampedArray.from({ length: width * height * RGBA.length }, (_, index) => {
             const channel = index % RGBA.length;
             const pixel = (index - channel) / RGBA.length;
             const at = Math.floor(pixel / width) * stride + (pixel % width) * components;
-            const coverage = alpha ? (samples[at + components - 1] ?? 0) : OPAQUE;
-            return channel === RGBA.length - 1 ? coverage : Option.getOrElse(Number.divide((samples[at + channel] ?? 0) * OPAQUE, coverage), () => 0);
+            const opacity = scales === undefined ? OPAQUE : (samples[at + components - 1] ?? 0);
+            const sample = samples[at + channel] ?? 0;
+            const factor = scales === undefined ? 1 : (scales[opacity] ?? 0);
+            return channel === RGBA.length - 1 ? opacity : sample * factor;
         }),
         width,
         height,
@@ -86,7 +89,7 @@ const encode = (pixmap: Pixmap, format: typeof Format.Type): Effect.Effect<Uint8
                 Jpeg: ({ quality }) => pixmap.asJPEG(quality, true),
                 Pam: () => pixmap.asPAM(),
             }),
-        catch: PdfError.of({ _tag: 'Engine', engine: 'mupdf' }, `${format._tag} encoding`),
+        catch: PdfError.from({ _tag: 'Engine', engine: 'mupdf' }, `${format._tag} encoding`),
     });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

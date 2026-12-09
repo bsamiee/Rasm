@@ -1,5 +1,5 @@
 import { Containment } from '@rasm/object-model/containment';
-import { HostError } from '@rasm/object-model/errors';
+import { ObjectModelError } from '@rasm/object-model/errors';
 import { HostObject } from '@rasm/object-model/host-object';
 import { UxpHost } from '@rasm/uxp/host';
 import { Array, Context, Effect, Layer, Option, Predicate, Record, Schema } from 'effect';
@@ -51,7 +51,7 @@ class AfterEffects extends Context.Service<AfterEffects>()('@rasm/aftereffects/s
 }) {
     static readonly layer = Layer.effect(this, this.make);
     static readonly #bracket = (subject: string, { begin, end }: Record.ReadonlyRecord<'begin' | 'end', (app: typeof Application.Type) => unknown>) =>
-        AfterEffects.use(({ app }) => Effect.acquireRelease(Effect.try({ try: () => begin(app), catch: HostError.refused(subject) }), () => Effect.ignore(Effect.try({ try: () => end(app), catch: HostError.refused(subject) }), { log: 'Debug' })));
+        AfterEffects.use(({ app }) => Effect.acquireRelease(Effect.try({ try: () => begin(app), catch: ObjectModelError.refused(subject) }), () => Effect.orDie(Effect.try({ try: () => end(app), catch: ObjectModelError.refused(subject) }))));
     static readonly suppressDialogs = AfterEffects.#bracket('dialog suppression', { begin: (app) => app.beginSuppressDialogs(), end: (app) => app.endSuppressDialogs(false) });
     static readonly execute = (code: string, label: string) => AfterEffects.use(({ containment }) => UxpHost.execute(containment, code, (call) => AfterEffects.#bracket(`undo group ${label}`, { begin: (app) => app.beginUndoGroup(label), end: (app) => app.endUndoGroup() }).pipe(Effect.andThen(call), Effect.scoped)));
 }

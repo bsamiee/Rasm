@@ -91,7 +91,7 @@
         "CMakeLists.txt": ".clang-format, .clang-tidy, .clangd, *.cmake, CMakePresets.json, vcpkg.json",
         "config.toml": "config.*.toml, mise.lock, mise.*.lock",
         "Directory.Build.props": "Directory.Build.targets, Directory.Packages.props, global.json, NuGet.config, Workspace.slnx",
-        "hk.pkl": ".globalconfig, jscpd.json, knip.config.ts, oxlintrc.json, pmd.xml, ryl.toml, stylelint.config.ts, swift-format.json, swiftlint.yml",
+        "hk.pkl": ".globalconfig, jscpd.json, knip.config.ts, oxlint.config.ts, pmd.xml, ryl.toml, stylelint.config.ts, swift-format.json, swiftlint.yml",
         "Info.plist": "*.entitlements",
         "nx.json": ".editorconfig, sgconfig.yml",
         "package.json": "*.config.ts, .oxfmtrc.json, executors.json, generators.json, manifest.json, pnpm-lock.yaml, pnpm-workspace.yaml, tsconfig*.json",
@@ -193,7 +193,7 @@
     // --- [OXC] -------------------------------------------------------------------------
 
     "[css][html][javascript][javascriptreact][json][jsonc][typescript][typescriptreact][yaml]": { "editor.defaultFormatter": "oxc.oxc-vscode" },
-    "oxc.configPath": ".config/oxlintrc.json",
+    "oxc.configPath": ".config/oxlint.config.ts",
 
     // --- [PYTHON] ----------------------------------------------------------------------
 

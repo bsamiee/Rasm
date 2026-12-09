@@ -2,7 +2,7 @@ import { type ExecutorsJson, formatFiles, getProjects, readJson, type Tree, upda
 import type { PackageJson, SyncGeneratorResult } from '@nx/devkit/internal';
 import { Cause, Effect, Equal, JsonSchema, Option, Path, Predicate, Record, Schema, Struct } from 'effect';
 import { getImplementationFactory } from 'nx/src/config/schema-utils';
-import { runtime } from '#/runtime';
+import { Runtime } from '#/runtime';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -11,7 +11,7 @@ const WORDS = Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ $d
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const generate = (tree: Tree) =>
-    runtime(
+    Runtime(
         Effect.gen(function* () {
             const path = yield* Path.Path;
             const projects = Record.fromEntries(getProjects(tree));

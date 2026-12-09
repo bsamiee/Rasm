@@ -9,15 +9,13 @@ import { Raster } from '#/content/raster';
 
 const Unit = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 
-const Index = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
-
 const Extent = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
 
 class Word extends Schema.Opaque<Word>()(Schema.Struct({ text: Schema.NonEmptyString, quad: Quad, confidence: Unit })) {}
 
 class Line extends Schema.Opaque<Line>()(Schema.Struct({ words: Schema.NonEmptyArray(Word), confidence: Unit })) {}
 
-class Cell extends Schema.Opaque<Cell>()(Schema.Struct({ row: Index, column: Index, rowSpan: Extent, columnSpan: Extent, header: Schema.Boolean, bounds: Box, lines: Schema.Array(Line) })) {}
+class Cell extends Schema.Opaque<Cell>()(Schema.Struct({ row: Schema.Natural, column: Schema.Natural, rowSpan: Extent, columnSpan: Extent, header: Schema.Boolean, bounds: Box, lines: Schema.Array(Line) })) {}
 
 const Block = Schema.TaggedUnion({
     Heading: { level: Schema.Literals([1, 2, 3, 4, 5, 6]), lines: Schema.Array(Line) },

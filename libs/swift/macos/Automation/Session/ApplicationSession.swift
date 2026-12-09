@@ -72,7 +72,7 @@ package actor ApplicationSession {
     private let serial: ProcessSerialNumber?
     let build: String?
     let applicationElement: AXUIElement
-    private var observer: Result<AXNotificationObserver, ApplicationFailure>?
+    private var observer: Result<AXNotificationObserver, AutomationError>?
     private let updates: (stream: AsyncStream<Void>, continuation: AsyncStream<Void>.Continuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
     private let pendingNotifications: Mutex<[AXUIElement: Set<NSAccessibility.Notification>]> = Mutex([:])
     private let noticed: Mutex<(announced: [(text: String, priority: InstanceEvent.Change.Priority?)], waiting: [NSAccessibility.Notification: [UUID: AsyncStream<Void>.Continuation]]?)> = Mutex(
@@ -101,7 +101,7 @@ package actor ApplicationSession {
     var table: [AXUIElement: Int] = [:]
     var handles: [AXUIElement?] = []
     var locators: OrderedSet<Locator>
-    private let tableFile: (url: URL, handle: Result<FileHandle, ApplicationFailure>)
+    private let tableFile: (url: URL, handle: Result<FileHandle, AutomationError>)
     var located: [Int: Int] = [:]
     var scrolled: Set<Int> = []
     var steps: (running: Int, waiting: [CheckedContinuation<Void, Never>]) = (0, [])
@@ -145,7 +145,7 @@ package actor ApplicationSession {
         queue = DispatchSerialQueue(label: "\(String(reflecting: ApplicationSession.self)) \(instance.process)")
         let file: URL = ApplicationSession.tables.appending(component: instance.process.rawValue)
         var seed: OrderedSet<Locator> = []
-        let handle: Result<FileHandle, ApplicationFailure>
+        let handle: Result<FileHandle, AutomationError>
         do {
             let decoder = JSONDecoder()
             let lines: [Data] = try file.ifPresent { () throws -> Data in try Data(contentsOf: file) }?.split(separator: UInt8(ascii: "\n")) ?? []
@@ -154,7 +154,7 @@ package actor ApplicationSession {
             let descriptor = try FileDescriptor.open(FilePath(file.path(percentEncoded: false)), .writeOnly, options: [.append, .create, .closeOnExec], permissions: .ownerReadWrite)
             handle = .success(FileHandle(fileDescriptor: descriptor.rawValue, closeOnDealloc: true))
         } catch {
-            handle = .failure(ApplicationFailure(subject: file.path(percentEncoded: false), cause: error))
+            handle = .failure(AutomationError(subject: file.path(percentEncoded: false), cause: error))
         }
         locators = seed
         tableFile = (file, handle)
@@ -162,10 +162,10 @@ package actor ApplicationSession {
 
     package nonisolated var unownedExecutor: UnownedSerialExecutor { unsafe queue.asUnownedSerialExecutor() }
 
-    func start(windows notices: AsyncStream<Result<WindowServerConnection.Notice, ApplicationFailure>>, ending: @escaping @Sendable () async -> Void) {
+    func start(windows notices: AsyncStream<Result<WindowServerConnection.Notice, AutomationError>>, ending: @escaping @Sendable () async -> Void) {
         let process: pid_t = instance.process.pid
         let own: pid_t = getpid()
-        observer = Result { () throws(ApplicationFailure) -> AXNotificationObserver in
+        observer = Result { () throws(AutomationError) -> AXNotificationObserver in
             try AXNotificationObserver(process: process) { [weak self] element, name, fields in
                 guard let self else { return }
                 let processed: Bool = processedNotifications.values.contains(name)
@@ -197,7 +197,7 @@ package actor ApplicationSession {
         observations = [\NSRunningApplication.isActive, \.isHidden, \.isFinishedLaunching].map { [updates] property in
             instance.application.observe(property) { _, _ in updates.continuation.yield() }
         }
-        do throws(ApplicationFailure) { rows = try InstanceState.Window.querySpaces(of: InstanceState.Window.all(.optionAll, of: process, remote: true)) } catch { send(.failure(error)) }
+        do throws(AutomationError) { rows = try InstanceState.Window.querySpaces(of: InstanceState.Window.all(.optionAll, of: process, remote: true)) } catch { send(.failure(error)) }
         register()
         switch observer {
             case .success: update()
@@ -254,7 +254,7 @@ package actor ApplicationSession {
         )
         for (notification, answer) in added + removed
         where ![AXError.success, .cannotComplete, .notificationUnsupported, .notificationAlreadyRegistered, .notificationNotRegistered].contains(answer) {
-            send(.failure(ApplicationFailure(answer, subject: "\(notification.rawValue) of \(instance.application.name)", process: instance.process.pid)))
+            send(.failure(AutomationError(answer, subject: "\(notification.rawValue) of \(instance.application.name)", process: instance.process.pid)))
         }
     }
 
@@ -284,7 +284,7 @@ package actor ApplicationSession {
             case .manual:
                 if let refused = manuallyAccessible(false) { send(.failure(refused)) }
             case .enhanced:
-                do throws(ApplicationFailure) {
+                do throws(AutomationError) {
                     if let refused = try enhanced(false) { send(.failure(refused)) }
                 } catch {
                     send(.failure(error))
@@ -293,24 +293,24 @@ package actor ApplicationSession {
         }
     }
 
-    private func manuallyAccessible(_ enabled: Bool) -> ApplicationFailure? {
+    private func manuallyAccessible(_ enabled: Bool) -> AutomationError? {
         let answer = AXUIElementSetAttributeValue(applicationElement, NSAccessibility.Attribute.manualAccessibility.rawValue as CFString, enabled as NSNumber)
         return answer == .success ? nil : applicationElement.failure(answer, reading: NSAccessibility.Attribute.manualAccessibility.rawValue)
     }
 
-    private func enhanced(_ enabled: Bool) throws(ApplicationFailure) -> ApplicationFailure? {
+    private func enhanced(_ enabled: Bool) throws(AutomationError) -> AutomationError? {
         let attribute: NSAccessibility.Attribute = .enhancedUserInterface
         let subject = "\(attribute.rawValue) of \(instance.application.name)"
         let answer: AXError = AXUIElementSetAttributeValue(applicationElement, attribute.rawValue as CFString, enabled as NSNumber)
         let after: Bool? = try applicationElement.value(attribute)?.bool
         return switch (after == enabled, answer) {
             case (true, _): nil
-            case (false, .success), (false, .notImplemented): ApplicationFailure(subject: subject, reason: .readBack(after.map(AttributeValue.Scalar.bool)))
-            case (false, _): ApplicationFailure(answer, subject: subject, process: instance.process.pid, call: .action)
+            case (false, .success), (false, .notImplemented): AutomationError(subject: subject, reason: .readBack(after.map(AttributeValue.Scalar.bool)))
+            case (false, _): AutomationError(answer, subject: subject, process: instance.process.pid, call: .action)
         }
     }
 
-    func enhance(_ area: AXUIElement, complete: Bool) throws(ApplicationFailure) {
+    func enhance(_ area: AXUIElement, complete: Bool) throws(AutomationError) {
         switch (assistance, mode, complete || NSWorkspace.shared.isVoiceOverEnabled) {
             case (.enhanced(_, let shown), _, _): assistance = .enhanced(area: area, complete: shown)
             case (.undecided, .active, true), (.unmanaged, .active, true): assistance = .unneeded
@@ -321,20 +321,20 @@ package actor ApplicationSession {
                     if let refused { send(.failure(refused)) }
                     return
                 }
-                let refused: ApplicationFailure? = try enhanced(true)
+                let refused: AutomationError? = try enhanced(true)
                 assistance = refused == nil ? .enhanced(area: area, complete: false) : .unneeded
                 if let refused { send(.failure(refused)) }
             case (.unmanaged, .active, false):
-                let refused: ApplicationFailure? = try enhanced(true)
+                let refused: AutomationError? = try enhanced(true)
                 assistance = refused == nil ? .enhanced(area: area, complete: false) : .unneeded
                 if let refused { send(.failure(refused)) }
             case (.undecided, _, _), (.unmanaged, _, _), (.unneeded, _, _), (.manual, _, _): break
         }
     }
 
-    func shifted() throws(ApplicationFailure) -> Bool {
+    func shifted() throws(AutomationError) -> Bool {
         guard case .enhanced(let area, let shown) = assistance else { return false }
-        do throws(ApplicationFailure) {
+        do throws(AutomationError) {
             let complete: Bool = try area.value(.language)?.text?.isEmpty == false
             assistance = .enhanced(area: area, complete: complete)
             return complete != shown
@@ -346,7 +346,7 @@ package actor ApplicationSession {
     func report(_ found: Result<DiagnosticReport, DiagnosticFailure>) {
         switch found {
             case .success(let report): emit(.reported(report: report))
-            case .failure(let failure): send(.failure(ApplicationFailure(subject: "Diagnostics of \(instance.application.name)", reason: .foundation(failure as NSError))))
+            case .failure(let failure): send(.failure(AutomationError(subject: "Diagnostics of \(instance.application.name)", reason: .foundation(failure as NSError))))
         }
     }
 
@@ -355,7 +355,7 @@ package actor ApplicationSession {
         update()
     }
 
-    private func note(_ notice: Result<WindowServerConnection.Notice, ApplicationFailure>) {
+    private func note(_ notice: Result<WindowServerConnection.Notice, AutomationError>) {
         guard !closed else { return }
         switch notice {
             case .failure(let failure):
@@ -379,7 +379,7 @@ package actor ApplicationSession {
         guard !closed else { return }
         let process: pid_t = instance.process.pid
         let listed: [InstanceState.Window]
-        do throws(ApplicationFailure) { listed = try InstanceState.Window.querySpaces(of: InstanceState.Window.all(.optionAll, of: process, remote: true)) } catch {
+        do throws(AutomationError) { listed = try InstanceState.Window.querySpaces(of: InstanceState.Window.all(.optionAll, of: process, remote: true)) } catch {
             send(.failure(error))
             return
         }
@@ -441,13 +441,12 @@ package actor ApplicationSession {
     private func reorder() {
         let process: pid_t = instance.process.pid
         let front: pid_t?
-        do throws(ApplicationFailure) { front = try WindowServerConnection.frontProcess() } catch {
+        do throws(AutomationError) { front = try WindowServerConnection.frontProcess() } catch {
             send(.failure(error))
             return
         }
         let normal: [InstanceState.Window]
-        do throws(ApplicationFailure) { normal = try InstanceState.Window.all([.optionOnScreenOnly, .excludeDesktopElements]).filter { row in row.layer == CGWindowLevelForKey(.normalWindow) } } catch
-        {
+        do throws(AutomationError) { normal = try InstanceState.Window.all([.optionOnScreenOnly, .excludeDesktopElements]).filter { row in row.layer == CGWindowLevelForKey(.normalWindow) } } catch {
             send(.failure(error))
             return
         }
@@ -478,7 +477,7 @@ package actor ApplicationSession {
         do {
             if instance.process.hasExited { _ = try tableFile.url.ifPresent { () throws in try FileManager.default.removeItem(at: tableFile.url) } }
         } catch {
-            send(.failure(ApplicationFailure(subject: tableFile.url.path(percentEncoded: false), cause: error)))
+            send(.failure(AutomationError(subject: tableFile.url.path(percentEncoded: false), cause: error)))
         }
         let ending: [UUID: AsyncStream<Message>.Continuation] = subscribers.withLock { held in held.take() } ?? [:]
         for subscriber in ending.values { subscriber.finish() }
@@ -498,7 +497,7 @@ package actor ApplicationSession {
         case state(InstanceState)
         case event(InstanceEvent)
         case observation(SessionSnapshot)
-        case failure(ApplicationFailure)
+        case failure(AutomationError)
     }
 
     enum Processed: Sendable {
@@ -591,22 +590,22 @@ package actor ApplicationSession {
         _ proving: (userData: ClosedRange<Int64>, stateID: Int64)?,
         in reports: AsyncStream<Processed>?,
         clock: some Clock<Duration>,
-    ) async throws(ApplicationFailure) -> Bool {
+    ) async throws(AutomationError) -> Bool {
         guard let proving, let reports else { return false }
         let subject = "events delivered to \(instance.application.name)"
-        return try await Task.withTimeout(messagingTimeout, expired: ApplicationFailure(subject: subject, reason: .unansweredMayHaveRun), clock: clock) {
-            () async throws(ApplicationFailure) -> Bool in
+        return try await Task.withTimeout(messagingTimeout, expired: AutomationError(subject: subject, reason: .unansweredMayHaveRun), clock: clock) {
+            () async throws(AutomationError) -> Bool in
             for await case .event(proving.userData, proving.stateID) in reports { return true }
-            throw ApplicationFailure(subject: subject, reason: Task.isCancelled ? .cancelled : .system(.noSuchProcess))
+            throw AutomationError(subject: subject, reason: Task.isCancelled ? .cancelled : .system(.noSuchProcess))
         }
     }
 
-    nonisolated func drained(_ reports: AsyncStream<Processed>?, clock: some Clock<Duration>, within limit: Duration) async throws(ApplicationFailure) -> Bool {
+    nonisolated func drained(_ reports: AsyncStream<Processed>?, clock: some Clock<Duration>, within limit: Duration) async throws(AutomationError) -> Bool {
         guard let reports else { return false }
         let subject = "main thread of \(instance.application.name)"
-        return try await Task.withTimeout(limit, clock: clock) { () async throws(ApplicationFailure) -> Bool in
+        return try await Task.withTimeout(limit, clock: clock) { () async throws(AutomationError) -> Bool in
             for await case .idle in reports { return true }
-            throw ApplicationFailure(subject: subject, reason: Task.isCancelled ? .cancelled : .system(.noSuchProcess))
+            throw AutomationError(subject: subject, reason: Task.isCancelled ? .cancelled : .system(.noSuchProcess))
         } ?? false
     }
 
@@ -625,7 +624,7 @@ package actor ApplicationSession {
     private func emit(_ read: Result<InstanceEvent.Change, ProcessFailure>) {
         switch read {
             case .success(let change): emit(change)
-            case .failure(let failure): send(.failure(ApplicationFailure(subject: "Diagnostics of \(instance.application.name)", reason: .process(failure))))
+            case .failure(let failure): send(.failure(AutomationError(subject: "Diagnostics of \(instance.application.name)", reason: .process(failure))))
         }
     }
 
@@ -668,7 +667,7 @@ package actor ApplicationSession {
         switch tableFile.handle {
             case .success(let handle):
                 do { try handle.write(contentsOf: JSONLines.encode(locator.steps)) } catch {
-                    send(.failure(ApplicationFailure(subject: tableFile.url.path(percentEncoded: false), cause: error)))
+                    send(.failure(AutomationError(subject: tableFile.url.path(percentEncoded: false), cause: error)))
                 }
             case .failure(let failure): send(.failure(failure))
         }
@@ -721,7 +720,7 @@ package actor ApplicationSession {
 
     // --- [RECONCILIATION]
 
-    private func reconcile(_ marked: [AXUIElement: Set<NSAccessibility.Notification>]) throws(ApplicationFailure) {
+    private func reconcile(_ marked: [AXUIElement: Set<NSAccessibility.Notification>]) throws(AutomationError) {
         register()
         notifiedWindows = notifiedWindows.filter { _, element in marked[element]?.contains(.uiElementDestroyed) != true }
         for (element, names) in marked where !names.isDisjoint(with: windowNaming) && !notifiedWindows.values.contains(element) {
@@ -741,7 +740,7 @@ package actor ApplicationSession {
             emit(.selection(control: ref, kind: held.control.kind, evidence: .attribute))
         }
         let changed: [AXUIElement: Element] = Dictionary(
-            uniqueKeysWithValues: try marked.map { (entry: [AXUIElement: Set<NSAccessibility.Notification>].Element) throws(ApplicationFailure) -> (AXUIElement, Element)? in
+            uniqueKeysWithValues: try marked.map { (entry: [AXUIElement: Set<NSAccessibility.Notification>].Element) throws(AutomationError) -> (AXUIElement, Element)? in
                 guard entry.value.contains(.valueChanged), entry.value.isDisjoint(with: invalidating) else { return nil }
                 return try readAvailable(entry.key).map { element in (entry.key, element) }
             }.compactMap(\.self)
@@ -768,7 +767,7 @@ package actor ApplicationSession {
             !names.isDisjoint(with: invalidating) || (names.contains(.valueChanged) && !restated.contains(element))
         }
         let touched: Set<Int> = Set(
-            try rewalked.keys.map { (element: AXUIElement) throws(ApplicationFailure) -> Int? in
+            try rewalked.keys.map { (element: AXUIElement) throws(AutomationError) -> Int? in
                 guard let rooted = table[element].flatMap({ id in owners[id] }).flatMap({ ref in root(of: locators[ref]) }) else {
                     return try readAvailable(element).flatMap { (read: Element) -> Int? in read.values[.window]?.element ?? read.values[.topLevelUIElement]?.element }
                 }
@@ -815,10 +814,10 @@ package actor ApplicationSession {
         revealing = revealing && !now.hidden && !now.active
         activation = now
         if marked.values.contains(where: { names in names.contains(.titleChanged) }) { windowUpdates.continuation.yield() }
-        let read = Result { () throws(ApplicationFailure) -> InstanceState.Activity in
+        let read = Result { () throws(AutomationError) -> InstanceState.Activity in
             let thread: MainThread
-            do throws(Errno) { thread = try MainThread(of: instance.process) } catch { throw ApplicationFailure(subject: subject, reason: .system(error)) }
-            let pending: Duration? = try serial.flatMap { serial throws(ApplicationFailure) -> Duration? in try serial.pendingEventAge() }
+            do throws(Errno) { thread = try MainThread(of: instance.process) } catch { throw AutomationError(subject: subject, reason: .system(error)) }
+            let pending: Duration? = try serial.flatMap { serial throws(AutomationError) -> Duration? in try serial.pendingEventAge() }
             let held: Bool = [.stopped, .traced].contains(thread.state) || pending != nil
             let standing: Bool = state[case: \.running]?.status.is(\.unresponsive) == true
             let inFlight: Duration? = [unanswered, sampling?.began].compactMap(\.self).min().map { began in began.duration(to: .now) }
@@ -829,11 +828,11 @@ package actor ApplicationSession {
                     case (.some(let age), .some(let asked)): standing || asked < age
                 }
             if held { deferredNotifications = marked }
-            do throws(ApplicationFailure) {
+            do throws(AutomationError) {
                 if !held, instance.application.activationPolicy != .prohibited || !marked.isEmpty { try reconcile(marked) }
                 let writes: Bool = if case .undecided = assistance { !held && mode == .active } else { false }
                 let accepts: Bool = try writes ? applicationElement.settable(.manualAccessibility) : false
-                let refused: ApplicationFailure? = accepts ? manuallyAccessible(true) : nil
+                let refused: AutomationError? = accepts ? manuallyAccessible(true) : nil
                 if let refused, refused.reason.is(\.unanswered) || refused.reason.is(\.unansweredMayHaveRun) || refused.reason == .system(.noSuchProcess) { throw refused }
                 if writes { assistance = accepts && refused == nil ? .manual : .unmanaged }
                 if let refused { send(.failure(refused)) }
@@ -878,21 +877,37 @@ package actor ApplicationSession {
 
     // --- [ACTIVATION]
 
-    package enum ActivationState: CaseTagged, Equatable, Sendable {
+    package enum ActivationState: Encodable, Equatable, Sendable {
+        private enum CodingKeys: CodingKey {
+            case back
+        }
+
         case background
         case foreground
         case restored(back: Bool)
+
+        package func encode(to encoder: any Encoder) throws {
+            switch self {
+                case .background:
+                    try encoder.encodeTag("background")
+                case .foreground:
+                    try encoder.encodeTag("foreground")
+                case .restored(let back):
+                    var fields = try encoder.encodeTag("restored", keyedBy: CodingKeys.self)
+                    try fields.encode(back, forKey: .back)
+            }
+        }
     }
 
-    package func activate(clock: some Clock<Duration> = SuspendingClock()) async throws(ApplicationFailure) -> ActivationState {
+    package func activate(clock: some Clock<Duration> = SuspendingClock()) async throws(AutomationError) -> ActivationState {
         let subject = "activating \(instance.application.name)"
         let ahead: Bool = instance.application.isActive
         let activations: AsyncStream<Message> = messages()
         try await ForegroundGrant.shared.permit(instance.process.pid).get()
         let front: NSRunningApplication = try WindowServerConnection.frontProcess().flatMap(NSRunningApplication.init(processIdentifier:)) ?? .current
-        guard ahead || instance.application.activate(from: front, options: []) else { throw ApplicationFailure(subject: subject, reason: .refused) }
+        guard ahead || instance.application.activate(from: front, options: []) else { throw AutomationError(subject: subject, reason: .refused) }
         let seen: Void? = if ahead { () } else { try await next({ change in change[case: \.frontmost] == true ? () : nil }, in: activations, clock: clock) }
-        guard seen != nil else { throw ApplicationFailure(subject: subject, reason: .noChangeSeen) }
+        guard seen != nil else { throw AutomationError(subject: subject, reason: .noChangeSeen) }
         return .foreground
     }
 
@@ -928,16 +943,16 @@ package actor ApplicationSession {
         in events: AsyncStream<Message>,
         clock: some Clock<Duration>,
         within limit: Duration = messagingTimeout,
-    ) async throws(ApplicationFailure) -> Matched? {
+    ) async throws(AutomationError) -> Matched? {
         let subject = "waiting on \(instance.application.name)"
-        return try await Task.withTimeout(limit, clock: clock) { () async throws(ApplicationFailure) -> Matched in
+        return try await Task.withTimeout(limit, clock: clock) { () async throws(AutomationError) -> Matched in
             var replayed: Int = .min
             for await event in events.compactMap({ message in message[case: \.event] }) {
                 if event.change.is(\.started) { replayed = event.sequence }
                 guard event.sequence > replayed, let matched = await change(event.change) else { continue }
                 return matched
             }
-            throw ApplicationFailure(subject: subject, reason: Task.isCancelled ? .cancelled : .system(.noSuchProcess))
+            throw AutomationError(subject: subject, reason: Task.isCancelled ? .cancelled : .system(.noSuchProcess))
         }
     }
 
@@ -984,13 +999,13 @@ package actor ApplicationSession {
     }
 
     @discardableResult
-    nonisolated static func press(_ element: AXUIElement, action: NSAccessibility.Action) throws(ApplicationFailure) -> AXError {
+    nonisolated static func press(_ element: AXUIElement, action: NSAccessibility.Action) throws(AutomationError) -> AXError {
         let shortened: AXError = AXUIElementSetMessagingTimeout(element, Float(messagingTimeout / 2 / .seconds(1)))
-        guard shortened == .success else { throw ApplicationFailure(shortened, subject: "AX timeout of \(element.name)", process: element.process) }
+        guard shortened == .success else { throw AutomationError(shortened, subject: "AX timeout of \(element.name)", process: element.process) }
         let answer: AXError = AXUIElementPerformAction(element, action.rawValue as CFString)
         let restored: AXError = AXUIElementSetMessagingTimeout(element, 0)
-        guard [.success, .cannotComplete].contains(answer) else { throw ApplicationFailure(answer, subject: "\(action.rawValue) on \(element.name)", process: element.process) }
-        guard restored == .success else { throw ApplicationFailure(restored, subject: "restoring AX timeout of \(element.name)", process: element.process) }
+        guard [.success, .cannotComplete].contains(answer) else { throw AutomationError(answer, subject: "\(action.rawValue) on \(element.name)", process: element.process) }
+        guard restored == .success else { throw AutomationError(restored, subject: "restoring AX timeout of \(element.name)", process: element.process) }
         return answer
     }
 
@@ -1017,7 +1032,7 @@ package actor ApplicationSession {
         scrolled.formUnion(open.values.filter { container in container.parent == nil && container.window == number }.compactMap { container in located[container.ref] })
     }
 
-    func perform<Value: Sendable>(on ref: Int?, _ body: @Sendable (AXUIElement?) throws(ApplicationFailure) -> Value) async throws(ApplicationFailure) -> Value {
+    func perform<Value: Sendable>(on ref: Int?, _ body: @Sendable (AXUIElement?) throws(AutomationError) -> Value) async throws(AutomationError) -> Value {
         let element: AXUIElement? = if let ref { try await resolve(ref) } else { nil }
         return try body(element)
     }
@@ -1037,27 +1052,27 @@ package actor ApplicationSession {
     package nonisolated func execute(
         arguments: [String: AppleEventValue],
         dictionaries: ScriptingDictionaries,
-    ) async throws(ApplicationFailure) -> (reply: AppleEventValue, written: Result<[URL], FileFailure>, released: ApplicationFailure?) {
-        guard let url = instance.application.bundleURL else { throw ApplicationFailure(subject: "pid \(instance.process.pid)", reason: .absent) }
+    ) async throws(AutomationError) -> (reply: AppleEventValue, written: Result<[URL], FileFailure>, released: AutomationError?) {
+        guard let url = instance.application.bundleURL else { throw AutomationError(subject: "pid \(instance.process.pid)", reason: .absent) }
         await consent()
         let installation: Installation
         do throws(ApplicationsFailure) {
             installation = try Installation(at: url)
         } catch {
-            throw ApplicationFailure(error)
+            throw AutomationError(error)
         }
         let dictionary = try await dictionaries.dictionary(of: installation)
         let pid = instance.process.pid
-        let (hold, written) = try await FileEvent.written(await documentFiles) { () async throws(ApplicationFailure) in
+        let (hold, written) = try await FileEvent.written(await documentFiles) { () async throws(AutomationError) in
             try await ForegroundGrant.shared.holding(
                 excluding: { application in application.processIdentifier == pid },
                 { () async throws(AggregateError<AppleEventFailure>) in try await dictionary.send(nil, arguments: arguments, target: NSAppleEventDescriptor(processIdentifier: pid)) },
             )
         }
-        let reply: Result<AppleEventValue, ApplicationFailure> = hold.value.mapError { (failures: AggregateError<AppleEventFailure>) -> ApplicationFailure in
-            ApplicationFailure(
+        let reply: Result<AppleEventValue, AutomationError> = hold.value.mapError { (failures: AggregateError<AppleEventFailure>) -> AutomationError in
+            AutomationError(
                 subject: instance.application.name,
-                reason: .attempts(failures.errors.map { failure in ApplicationFailure(subject: instance.application.name, reason: .event(failure)) }),
+                reason: .attempts(failures.errors.map { failure in AutomationError(subject: instance.application.name, reason: .event(failure)) }),
             )
         }
         return (try reply.get(), written, hold.released)

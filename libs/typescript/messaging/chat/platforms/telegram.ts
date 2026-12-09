@@ -3,8 +3,8 @@ import { Egress } from '@rasm/http/policy/egress';
 import { Array, Config, Effect, Layer, Option, Schema } from 'effect';
 import { type ChatError, ChatThread } from 'effect/chat';
 import { Headers, HttpClient } from 'effect/http';
-import type { ChatRuntimeError } from '#/errors';
-import { BackingStore } from '#/store';
+import type { Persistence } from 'effect/persistence';
+import { BackingStore } from '#/platforms/backing-store';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -20,7 +20,7 @@ const layerRedactedSecretHeader: Layer.Layer<never> = Headers.CurrentRedactedNam
 const loadConfig = (prefix = 'telegram') =>
     Config.all({
         token: Config.Redacted('botToken'),
-        secretToken: Config.Redacted('webhookSecret'),
+        secretToken: Config.option(Config.Redacted('webhookSecret')),
         environment: Config.option(Config.Literals(['production', 'test'], 'environment')),
         apiUrl: Config.option(Config.schema(Schema.URLFromString, 'apiUrl')),
     }).pipe(Config.nested(prefix));
@@ -38,10 +38,11 @@ const Telegram = {
                         Option.fromUndefinedOr(onMigrated).pipe(
                             Option.map((notify) => notify(from, to)),
                             Effect.transposeOption,
+                            Effect.asVoid,
                         ),
                     ),
                 );
-            const withRemap = Effect.fnUntraced(function* <A, RE>(thread: ChatThread.ChatThread, run: (resolved: ChatThread.ChatThread) => Effect.Effect<A, ChatError.ChatError, RE>): Effect.fn.Return<A, ChatError.ChatError | ChatRuntimeError, RE | RM> {
+            const withRemap = Effect.fnUntraced(function* <A, RE>(thread: ChatThread.ChatThread, run: (resolved: ChatThread.ChatThread) => Effect.Effect<A, ChatError.ChatError, RE>): Effect.fn.Return<A, ChatError.ChatError | Persistence.PersistenceError | Schema.SchemaError, RE | RM> {
                 const target = yield* resolve(thread);
                 return yield* run(target).pipe(Effect.catchReason('ChatError', 'NotFound', (reason, error) => (Schema.is(TelegramBotApi.TelegramChatMigrated)(reason.cause) ? record(target, reason.cause.thread).pipe(Effect.andThen(run(reason.cause.thread))) : error)));
             });

@@ -1,4 +1,3 @@
-import { isValidSpanId, isValidTraceId, SeverityNumber, TraceFlags } from '@opentelemetry/api';
 import { ATTR_CODE_FUNCTION_NAME, ATTR_CODE_STACKTRACE, ATTR_EXCEPTION_MESSAGE, ATTR_EXCEPTION_STACKTRACE, ATTR_EXCEPTION_TYPE, ATTR_SERVICE_NAME, ATTR_SERVICE_VERSION } from '@opentelemetry/semantic-conventions';
 import { Array, Cause, Context, Effect, ErrorReporter, Filter, Formatter, Function, Layer, Logger, LogLevel, Option, Order, Predicate, Record, Redactable, References, Schema, type Scope, String, Struct, Tracer, Tuple } from 'effect';
 import type { OtlpResource } from 'effect/observability';
@@ -8,6 +7,9 @@ import type { OtlpResource } from 'effect/observability';
 const STACK_FRAME = /(?<=\(|at (?:async )?)(?!async )(?<file>[^()\r\n]+?):(?<line>\d+):(?<column>\d+)(?=\)|\r?$)/gmu;
 const NEEDS_QUOTING = /[\s"=\p{Cc}]/u;
 const INVALID_KEY_CHAR = new RegExp(NEEDS_QUOTING.source, 'gu');
+const VALID_TRACE_ID = /^(?!0{32}$)[\da-f]{32}$/iu;
+const VALID_SPAN_ID = /^(?!0{16}$)[\da-f]{16}$/iu;
+const SEVERITY_NUMBERS: Record.ReadonlyRecord<LogLevel.LogLevel, number> = { All: 0, Trace: 1, Debug: 5, Info: 9, Warn: 13, Error: 17, Fatal: 21, None: 0 };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -15,7 +17,14 @@ const SourceOrigin = Schema.Struct({ fileName: Schema.NonEmptyString, lineNumber
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const sourceMaps = Option.liftThrowable(() => globalThis.process.getBuiltinModule('node:module').findSourceMap)();
+const sourceMaps = Option.liftPredicate(
+    globalThis,
+    (host): host is typeof globalThis & { readonly process: { readonly getBuiltinModule: (id: string) => unknown } } => Predicate.hasProperty(host, 'process') && Predicate.hasProperty(host.process, 'getBuiltinModule') && Predicate.isFunction(host.process.getBuiltinModule),
+).pipe(
+    Option.flatMap((host) => Option.liftThrowable(() => host.process.getBuiltinModule('node:module'))()),
+    Option.filter((mod): mod is { readonly findSourceMap: (path: string) => { readonly findOrigin: (line: number, column: number) => unknown } | undefined } => Predicate.hasProperty(mod, 'findSourceMap') && Predicate.isFunction(mod.findSourceMap)),
+    Option.map((mod) => mod.findSourceMap),
+);
 
 const formatValue = (value: unknown) => {
     const redacted = Redactable.redact(value);
@@ -23,8 +32,8 @@ const formatValue = (value: unknown) => {
 };
 
 const traceContext = (span: Tracer.AnySpan): Option.Option<{ readonly trace_id: string; readonly span_id: string; readonly trace_flags: string }> =>
-    Option.some({ trace_id: span.traceId.padStart(32, '0'), span_id: span.spanId, trace_flags: (span.sampled ? TraceFlags.SAMPLED : TraceFlags.NONE).toString(16).padStart(2, '0') }).pipe(
-        Option.filter(({ trace_id, span_id }) => !Context.get(span.annotations, Tracer.DisablePropagation) && isValidTraceId(trace_id) && isValidSpanId(span_id)),
+    Option.some({ trace_id: span.traceId.padStart(32, '0'), span_id: span.spanId, trace_flags: span.sampled ? '01' : '00' }).pipe(
+        Option.filter(({ trace_id, span_id }) => !Context.get(span.annotations, Tracer.DisablePropagation) && VALID_TRACE_ID.test(trace_id) && VALID_SPAN_ID.test(span_id)),
         Option.orElse(() => Option.liftPredicate(span, (current) => current._tag === 'Span').pipe(Option.flatMap(Struct.get('parent')), Option.flatMap(traceContext))),
     );
 
@@ -54,7 +63,7 @@ const make = (resource: Parameters<typeof OtlpResource.make>[0] = {}) => {
         return {
             timestamp: date.toISOString().replace('Z', '000Z'),
             severity_text: String.toUpperCase(logLevel),
-            severity_number: logLevel === 'All' || logLevel === 'None' ? SeverityNumber.UNSPECIFIED : SeverityNumber[String.toUpperCase(logLevel)],
+            severity_number: SEVERITY_NUMBERS[logLevel],
             body: (Array.isReadonlyArrayNonEmpty(text) ? text : Array.map(errors, Struct.get('message'))).join(' '),
             ...span.pipe(
                 Option.filter((current) => current._tag === 'Span'),

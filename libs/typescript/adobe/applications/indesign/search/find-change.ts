@@ -1,11 +1,11 @@
-import { HostError } from '@rasm/object-model/errors';
-import { Unmatched } from '@rasm/search/errors';
+import { ObjectModelError } from '@rasm/object-model/errors';
+import { SearchError } from '@rasm/search/errors';
 import { UxpHost } from '@rasm/uxp/host';
 import type { InDesignDOMObject, PageItem, Text } from 'adobe:indesign';
 import { Array, Effect, Formatter, Function, identity, Match, Number, Option, Predicate, Record, Struct } from 'effect';
 import { InDesign } from '#/scripting/application';
 import { Properties } from '#/scripting/properties';
-import { FindChangeMode } from '#/search/records.shared';
+import { FindChangeMode } from '#/search/mode';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -20,7 +20,7 @@ const search = Effect.fnUntraced(function* (query: Query, scopes: readonly unkno
         Record.toEntries(members.preferences),
         Effect.fnUntraced(function* ([field, member]) {
             const held = yield* Properties.saved(app[member]);
-            const reset = Effect.try({ try: () => Object.assign(app, { [member]: NothingEnum.NOTHING })[member], catch: HostError.refused(`reset of ${member}`) });
+            const reset = Effect.try({ try: () => Object.assign(app, { [member]: NothingEnum.NOTHING })[member], catch: ObjectModelError.refused(`reset of ${member}`) });
             yield* Effect.acquireRelease(reset, Function.constant(Effect.flatMap(Effect.orDie(reset), (cleared) => UxpHost.restore(cleared, held))));
             yield* query[field].pipe(
                 Option.map((values) => Effect.flatten(Properties.write(app[member], values))),
@@ -35,7 +35,7 @@ const search = Effect.fnUntraced(function* (query: Query, scopes: readonly unkno
         Match.when(Predicate.isString, identity<string>),
         Match.orElse(Formatter.format),
     );
-    const searched = yield* Effect.forEach(scopes, (each) => (InDesign.owning(members.change)(each) ? Effect.succeed(each) : Unmatched.of({ subject: `${query.mode} search target`, query: InDesign.domObject(each) ? Option.some(each.toSpecifier()) : Option.none() })));
+    const searched = yield* Effect.forEach(scopes, (each) => (InDesign.owning(members.change)(each) ? Effect.succeed(each) : SearchError.of({ subject: `${query.mode} search target`, query: InDesign.domObject(each) ? Option.some(each.toSpecifier()) : Option.none() })));
     const found = yield* Effect.forEach(
         searched,
         Effect.fnUntraced(function* (each) {
@@ -44,7 +44,7 @@ const search = Effect.fnUntraced(function* (query: Query, scopes: readonly unkno
                 Option.map((document) => UxpHost.preserve(app, { activeDocument: document })),
                 Effect.transposeOption,
             );
-            const refused = HostError.refused(`${query.mode} search of ${each.toSpecifier()}`);
+            const refused = ObjectModelError.refused(`${query.mode} search of ${each.toSpecifier()}`);
             const hits = yield* Effect.try({ try: () => each[members.find](), catch: refused });
             const matches = yield* Effect.try({
                 try: () =>

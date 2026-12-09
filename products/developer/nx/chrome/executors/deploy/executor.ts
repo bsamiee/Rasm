@@ -1,7 +1,7 @@
 import { join, parse, posix } from 'node:path';
+import { ZipArchive } from '@rasm/nx/delivery/zip-archive';
 import { executor } from '@rasm/nx/executor';
-import { zip } from '@rasm/nx/zip';
-import { run } from '@rasm/process/run';
+import { run } from '@rasm/process/child/run';
 import { Array, Cause, Console, Effect, Equal, FileSystem, Formatter, Function, Match, Option, Pull, Record, Schema, String } from 'effect';
 import { HttpClient, HttpClientResponse } from 'effect/http';
 import { applyEdits, modify } from 'jsonc-parser';
@@ -31,9 +31,9 @@ const pixels = Effect.fnUntraced(function* <E, R>(bytes: Effect.Effect<ArrayBuff
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const deployExtension = executor(
+const deploy = executor(
     Schema.Struct({
-        dryRun: Schema.Boolean.annotate({ description: 'Prints each change in place of making it, default from NX_DRY_RUN' }).pipe(Schema.optionalKey),
+        dryRun: executor.dryRun,
         outputsOf: Schema.String.annotate({ description: 'Target whose dependency outputs on disk the run reads in place of its own, so a preview runs no build' }).pipe(Schema.optionalKey),
     }).annotate({
         description: 'Brings the Chrome Web Store item of a packed extension to what store.json, PRIVACY.md, and store images state',
@@ -70,7 +70,7 @@ const deployExtension = executor(
                         { concurrency: 'unbounded' },
                     );
                     const icon = join(stage, 'store-icon.png');
-                    yield* Effect.all([Effect.flatMap(HttpClient.get(privacy), HttpClientResponse.filterStatusOk), Effect.flatMap(zip.read(archive, mark), (bytes) => fs.writeFile(icon, bytes))], { concurrency: 'unbounded' });
+                    yield* Effect.all([Effect.flatMap(HttpClient.get(privacy), HttpClientResponse.filterStatusOk), Effect.flatMap(ZipArchive.read(archive, mark), (bytes) => fs.writeFile(icon, bytes))], { concurrency: 'unbounded' });
                     const page = yield* DevTools.open(WebStore.dashboard);
                     const publisher = yield* Effect.fromOption(Option.fromNullishOr(DevTools.pattern.exec(page.url)?.pathname.groups['publisher']), () => new Cause.NoSuchElementError(`${WebStore.dashboard} lands on ${page.url}, which names no publisher`));
                     yield* Effect.when(Cause.done(`would create an item from ${archive} at ${page.url}, write its ID to ${storeFile}, then set its listing and submit it for review`), Effect.succeed(listing.item === undefined && dryRun));
@@ -169,4 +169,4 @@ const deployExtension = executor(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { deployExtension };
+export { deploy };

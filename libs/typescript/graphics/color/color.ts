@@ -14,13 +14,12 @@ import { ColorError } from '#/errors';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Level = Partial<Readonly<Record<Algorithms, number>>>;
-
 type Mapping = (Omit<ToGamutOptions, 'space'> & { readonly space?: ColorSpace; readonly gamut?: never }) | { readonly gamut: (typeof Color.gamuts)[keyof typeof Color.gamuts]; readonly method: GamutMapMethod; readonly space?: never };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const POWERLESS = 1e-5;
+const ALGORITHMS = ['WCAG21', 'APCA', 'Michelson', 'Weber', 'Lstar', 'DeltaPhi'] as const satisfies readonly Algorithms[];
 
 // --- [SPACES] --------------------------------------------------------------------------
 
@@ -68,10 +67,12 @@ const registry = Function.memoize((all: readonly ColorSpace[]) => {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+class Contrast extends Schema.Opaque<Contrast>()(Schema.Struct(Struct.Record(ALGORITHMS, Schema.optionalKey(Schema.Finite)))) {}
+
 class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Color')({
     space: Schema.String.pipe(
         Schema.decodeTo(Schema.instanceOf(ColorSpace), {
-            decode: SchemaGetter.transformEffect((id, options) => Effect.fromOption(Record.get(registry(SPACES), id)).pipe(Effect.mapError(() => new SchemaIssue.InvalidValue({ expected: 'a registered color space id' }, id, options)))),
+            decode: SchemaGetter.transformEffect((id, options) => Effect.fromOption(Record.get(registry(SPACES), id)).pipe(Effect.mapError(() => new SchemaIssue.InvalidValue({ expected: 'registered color space id' }, id, options)))),
             encode: SchemaGetter.transform((space) => space.id),
         }),
     ),
@@ -80,12 +81,14 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
 }) {
     // --- [SCHEMAS]
 
+    static readonly Contrast = Contrast;
+
     static readonly Css = Schema.String.pipe(
         Schema.decodeTo(Schema.toType(Color), {
             decode: SchemaGetter.transformEffect((input, options) =>
                 Color.parse(input).pipe(
                     Effect.fromResult,
-                    Effect.mapError((cause) => new SchemaIssue.InvalidValue({ expected: 'a CSS Color 4 string', cause }, input, options)),
+                    Effect.mapError((cause) => new SchemaIssue.InvalidValue({ expected: 'CSS Color 4 string', cause }, input, options)),
                 ),
             ),
             encode: SchemaGetter.transform((color) => color.toCss()),
@@ -96,9 +99,9 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
 
     static readonly Illuminant = Schema.Literals(Struct.keys(whitepoint[2]).filter((name) => Record.has(whitepoint[10], name))).pipe(Schema.brand('Illuminant'));
 
-    static readonly Adaptation = Schema.String.check(Schema.makeFilter((id) => Record.has(CATs, id), { expected: 'a registered chromatic adaptation transform id' })).pipe(Schema.brand('Adaptation'));
+    static readonly Adaptation = Schema.String.check(Schema.makeFilter((id) => Record.has(CATs, id), { expected: 'registered chromatic adaptation transform id' })).pipe(Schema.brand('Adaptation'));
 
-    static readonly Difference = Schema.String.pipe(Schema.refine((method): method is Methods => Predicate.hasProperty(deltaEMethods, `deltaE${method}`), { expected: 'a colorjs deltaE method' }));
+    static readonly Difference = Schema.String.pipe(Schema.refine((method): method is Methods => Predicate.hasProperty(deltaEMethods, `deltaE${method}`), { expected: 'colorjs deltaE method' }));
 
     // --- [GAMUTS]
 
@@ -116,7 +119,7 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         text: { WCAG21: 4.5, APCA: 60 },
         large: { WCAG21: 3, APCA: 45 },
         ui: { WCAG21: 3, APCA: 30 },
-    } as const satisfies Record<string, Level>;
+    } as const satisfies Record<string, Contrast>;
 
     static readonly jnd = 0.02;
 
@@ -134,7 +137,7 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
                 registry(SPACES);
                 return Color.fromPlain(getColor(input.trim()));
             },
-            catch: ColorError.of({ _tag: 'Parse' }, input),
+            catch: ColorError.from({ _tag: 'Parse' }, input),
         });
 
     static readonly fromCctDuv = (cct: number, duv = 0, alpha: Color['alpha'] = 1) => measured(colorSpace['cct-duv'].xyz(cct, duv), alpha);
@@ -283,7 +286,7 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         return contrast(view(backdrop).toPlain(), view(this.compositeOver(backdrop)).toPlain(), algorithm);
     }
 
-    margin(backdrops: readonly Color[], level: Level, view?: (color: Color) => Color): number {
+    margin(backdrops: readonly Color[], level: Contrast, view?: (color: Color) => Color): number {
         return Array.match(
             Array.cartesian(backdrops, Struct.keys(level)).flatMap(([backdrop, algorithm]) =>
                 Option.fromUndefinedOr(level[algorithm]).pipe(
@@ -293,6 +296,10 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
             ),
             { onEmpty: () => Number.Number.POSITIVE_INFINITY, onNonEmpty: (ratios) => Array.min(ratios, Number.Order) },
         );
+    }
+
+    meetsMinimum(backdrops: readonly Color[], level: Contrast, view?: (color: Color) => Color): boolean {
+        return this.margin(backdrops, level, view) >= 1;
     }
 
     conformance(background: Color, size: 'normal' | 'large' = 'normal'): Option.Option<'AAA' | 'AA'> {
@@ -305,7 +312,7 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
 
     nearest(
         candidates: Array.NonEmptyReadonlyArray<Color>,
-        { method = '2000', background, level = {}, separation }: { readonly method?: Methods; readonly background?: Color | undefined; readonly level?: Level | undefined; readonly separation?: { readonly method: Methods; readonly minimum: number } | undefined } = {},
+        { method = '2000', background, level = {}, separation }: { readonly method?: Methods; readonly background?: Color | undefined; readonly level?: Contrast | undefined; readonly separation?: { readonly method: Methods; readonly minimum: number } | undefined } = {},
     ) {
         const effective = this.compositeOver(background);
         const backdrops = Array.fromNullishOr(background);
@@ -341,15 +348,15 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         return Color.fromPlain(toGamut(Color.of(spaces.OKLCH, [Color.clampUnit(toLightness(lightness ?? 0)), Math.max(0, toChroma(chroma ?? 0)), hue === null ? null : constrain(toHue(hue))], this.alpha).toPlain(), { space: gamut, method: Color.gamuts.sRGB.oklch.method, jnd: 0 }));
     }
 
-    rounded(): Color {
+    round(): Color {
         const [first, second, third] = this.coords.map((coord) => (coord === null ? null : toPrecision(coord, defaults.precision)));
         return Color.make({ space: this.space, coords: [first ?? null, second ?? null, third ?? null], alpha: this.alpha === null ? null : toPrecision(this.alpha, defaults.precision) });
     }
 
     // --- [SOLVING]
 
-    static readonly solve = (curve: (t: number) => Color, accepts: (color: Color) => boolean, { from, to: end }: { readonly from: number; readonly to: number }): Option.Option<Color> =>
-        Option.orElse(Option.liftPredicate(curve(from), accepts), () =>
+    static readonly solve = (curve: (t: number) => Color, accepts: (color: Color) => boolean, { start, end }: { readonly start: number; readonly end: number }): Option.Option<Color> =>
+        Option.orElse(Option.liftPredicate(curve(start), accepts), () =>
             Option.map(
                 Option.liftPredicate(curve(end), accepts),
                 (reached) =>
@@ -359,16 +366,16 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
                             const probe = curve(middle);
                             return accepts(probe) ? { ...bound, pass: middle, color: probe } : { ...bound, fail: middle };
                         },
-                        { pass: end, fail: from, color: reached },
+                        { pass: end, fail: start, color: reached },
                     ).color,
             ),
         );
 
-    withContrast(backdrops: Array.NonEmptyReadonlyArray<Color>, { level, gamut, prefer, view }: { readonly level: Level; readonly gamut?: ColorSpace; readonly prefer?: 'darker' | 'lighter'; readonly view?: (color: Color) => Color }): Color {
+    withContrast(backdrops: Array.NonEmptyReadonlyArray<Color>, { level, gamut, prefer, view }: { readonly level: Contrast; readonly gamut?: ColorSpace; readonly prefer?: 'darker' | 'lighter'; readonly view?: (color: Color) => Color }): Color {
         const start = Color.clampUnit(this.to(spaces.OKLCH).coords[0] ?? 0);
         const curve = (lightness: number) => this.withOklch({ lightness: Function.constant(lightness) }, gamut);
         const extremes: Array.NonEmptyReadonlyArray<number> = prefer === undefined ? [0, 1] : [{ darker: 0, lighter: 1 }[prefer]];
-        return Array.match(Array.getSomes(Array.map(extremes, (extreme) => Color.solve(curve, (color) => color.margin(backdrops, level, view) >= 1, { from: start, to: extreme }))), {
+        return Array.match(Array.getSomes(Array.map(extremes, (extreme) => Color.solve(curve, (color) => color.meetsMinimum(backdrops, level, view), { start, end: extreme }))), {
             onEmpty: () =>
                 Array.max(
                     Array.map(extremes, curve),

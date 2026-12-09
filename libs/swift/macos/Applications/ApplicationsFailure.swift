@@ -15,7 +15,7 @@ package struct ApplicationsFailure: ModuleError, Equatable {
         case notRunning
         case outsideScope
         case refused
-        case unmatched(Unmatched)
+        case unmatched(SearchError)
         case codeSigning(CodeSigningFailure)
         case file(FileFailure)
         case system(Errno)

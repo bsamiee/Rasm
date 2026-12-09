@@ -3,16 +3,16 @@ import { dirname, extname, join, parse, posix, resolve } from 'node:path';
 import { env } from 'node:process';
 import { escapeGlob, normalizePath } from '@nx/devkit';
 import { globWithWorkspaceContext } from '@nx/devkit/internal';
+import { install } from '@rasm/nx/delivery/install';
+import { ZipArchive } from '@rasm/nx/delivery/zip-archive';
+import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
-import { install } from '@rasm/nx/install';
-import { paths } from '@rasm/nx/paths';
-import { zip } from '@rasm/nx/zip';
-import { run } from '@rasm/process/run';
+import { paths } from '@rasm/nx/workspace/paths';
+import { run } from '@rasm/process/child/run';
 import { Array, Console, Effect, FileSystem, Option, PathFilter, Predicate, Record, Result, Schema } from 'effect';
 import { Ini } from 'effect/encoding';
 import { applyEdits, modify } from 'jsonc-parser';
 import { Engine } from '#/engine';
-import { UnrealError } from '#/errors';
 import { Manifest } from '#/manifest';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -59,9 +59,9 @@ const unreal = executor(
         const natives = yield* Effect.forEach(
             packaged.flatMap(() => Record.toEntries(manifest.nx.packages)),
             Effect.fnUntraced(function* ([at, { project, configuration = 'unreal' }]) {
-                const { data } = yield* Effect.fromNullishOr(projectGraph.nodes[project]).pipe(Effect.mapError(UnrealError.of({ _tag: 'UnknownProject', project }, descriptor)));
+                const { data } = yield* Effect.fromNullishOr(projectGraph.nodes[project]).pipe(Effect.mapError(NxError.from({ _tag: 'Missing', expected: project }, descriptor)));
                 const searched = paths.ancestorsOrSelf(paths.normalizeRoot(data.root)).map((folder) => posix.join(folder, 'CMakePresets.json'));
-                const tree = posix.dirname(yield* Effect.findFirst(searched, (file) => fs.exists(join(root, file))).pipe(Effect.flatMap(Effect.fromOption(UnrealError.of({ _tag: 'Missing', searched }, data.root)))));
+                const tree = posix.dirname(yield* Effect.findFirst(searched, (file) => fs.exists(join(root, file))).pipe(Effect.flatMap(Effect.fromOption(() => NxError.of({ _tag: 'Missing', searched }, data.root)))));
                 return { at, configuration, tree, installed: posix.relative(tree, data.root) };
             }),
         );
@@ -99,13 +99,15 @@ const unreal = executor(
                 const index = yield* fs.readFileString(join(reports, 'index.json')).pipe(Effect.flatMap(Schema.decodeEffect(Report)), Effect.result);
                 const failing = Result.match(index, { onFailure: () => [], onSuccess: ({ tests }) => tests.filter(({ state }) => state !== 'Success').map(({ fullTestPath, state }) => `${fullTestPath} ${state}`) });
                 const after = yield* crashes;
-                yield* Effect.when(UnrealError.of({ _tag: 'AutomationFailed', tests: failing, log, crashes: Array.difference(after, before) }, host)(Array.getFailures([execution, index])), Effect.succeed(failing.length > 0 || Result.isFailure(execution) || Result.isFailure(index)));
+                yield* NxError.of({ _tag: 'Refused', detail: `automation failed (${log})`, ...(Array.isReadonlyArrayNonEmpty(failing) && { findings: failing }) }, host, [...Array.getFailures([execution, index]), ...Array.difference(after, before)]).pipe(
+                    Effect.when(Effect.succeed(failing.length > 0 || Result.isFailure(execution) || Result.isFailure(index))),
+                );
             }),
             { discard: true },
         );
         const archives = yield* Effect.gen(function* () {
             const at = posix.dirname(descriptor);
-            const sources = (yield* Effect.tryPromise({ try: () => globWithWorkspaceContext(root, [posix.join(escapeGlob(at), '**')]), catch: UnrealError.of({ _tag: 'Unavailable' }, descriptor) })).map((file) => posix.relative(at, file));
+            const sources = (yield* Effect.tryPromise({ try: () => globWithWorkspaceContext(root, [posix.join(escapeGlob(at), '**')]), catch: NxError.from({ _tag: 'Unavailable' }, descriptor) })).map((file) => posix.relative(at, file));
             const uncopyrighted = yield* Effect.filter(
                 sources.filter((file) => /\.(?:c|cc|cpp|cxx|h|hh|hpp|hxx|inl|ipp|m|mm|cs)$/u.test(file)),
                 (file) => Effect.map(fs.readFileString(join(dir, file)), (content) => !/^\/\/ Copyright (?!.*Epic Games)(?=.*\b\d{4}\b)/u.test(content)),
@@ -118,7 +120,7 @@ const unreal = executor(
                 ...(manifest.Modules.length > 0 ? [] : ['it declares no C++ module (Fab 4.3.6.1.c)']),
                 ...manifest.Modules.filter(({ PlatformAllowList, PlatformDenyList }) => PlatformAllowList === undefined && PlatformDenyList === undefined).map(({ Name }) => `module ${Name} lists no platforms (Fab 4.3.6.b)`),
                 ...(manifest.FabURL === undefined ? ['it states no FabURL (Fab 4.3.6.c)'] : []),
-                ...dependencies.map((dependency) => `it depends on workspace plug-in ${dependency}, where Fab takes engine plug-ins alone (Fab 4.3.6.d)`),
+                ...dependencies.map((dependency) => `it depends on workspace plug-in ${dependency}, where Fab takes engine plug-ins only (Fab 4.3.6.d)`),
                 ...uncopyrighted.map((file) => `${posix.join(at, file)} opens with no // Copyright line naming its publisher and a year other than Epic Games (Fab 4.3.6.1.b)`),
                 ...folders.filter((folder) => !paths.isContained(posix.relative('Source/ThirdParty', folder))).map((folder) => `installed package folder ${folder} sits outside Source/ThirdParty/ (Fab 4.3.7.3.d)`),
             ];
@@ -147,7 +149,7 @@ const unreal = executor(
                                 .map((folder) => `${folder} is no Config, Content, Resources, or Source folder and Config/FilterPlugin.ini lists no /${folder}/... (Fab 4.3.7.3.b)`),
                             ...archived.filter(({ length }) => length > 170).map((file) => `${file} has path length ${file.length}, past 170 (Fab 4.3.7.3.c)`),
                         ],
-                        { onEmpty: () => Effect.succeed({ version, entries: [...entries].filter(([file]) => extname(file) !== '.map') }), onNonEmpty: (findings) => Effect.fail(UnrealError.of({ _tag: 'Refused', findings }, descriptor)()) },
+                        { onEmpty: () => Effect.succeed({ version, entries: [...entries].filter(([file]) => extname(file) !== '.map') }), onNonEmpty: (findings) => Effect.fail(NxError.of({ _tag: 'Refused', findings }, descriptor)) },
                     );
                 }),
             );
@@ -157,7 +159,7 @@ const unreal = executor(
             Effect.fnUntraced(function* (folder) {
                 yield* fs.remove(folder, { recursive: true, force: true });
                 yield* fs.makeDirectory(folder, { recursive: true });
-                yield* Effect.forEach(archives, ({ version, entries }) => zip.write(join(folder, `${name}-${version}.zip`), entries), { concurrency: 'unbounded', discard: true });
+                yield* Effect.forEach(archives, ({ version, entries }) => ZipArchive.write(join(folder, `${name}-${version}.zip`), entries), { concurrency: 'unbounded', discard: true });
             }),
             { discard: true },
         );

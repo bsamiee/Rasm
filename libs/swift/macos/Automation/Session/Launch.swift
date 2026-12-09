@@ -5,18 +5,42 @@ import AsyncAlgorithms
 import CasePathsCore
 import CodeSigning
 import Concurrency
-package import Encoding
+import Encoding
 import Files
 package import Processes
 import System
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-package enum LaunchEvent: CaseTagged, Sendable {
+package enum LaunchEvent: Encodable, Sendable {
+    private enum CodingKeys: CodingKey {
+        case instance, identifier, created, replacedOnDisk, state, reply, failure
+    }
+
     case launched(instance: ProcessInstance, identifier: String, created: Bool, replacedOnDisk: Bool)
     case state(state: InstanceState)
     case opened(reply: AppleEventValue)
-    case failed(failure: ApplicationFailure)
+    case failed(failure: AutomationError)
+
+    package func encode(to encoder: any Encoder) throws {
+        switch self {
+            case .launched(let instance, let identifier, let created, let replacedOnDisk):
+                var fields = try encoder.encodeTag("launched", keyedBy: CodingKeys.self)
+                try fields.encode(instance, forKey: .instance)
+                try fields.encode(identifier, forKey: .identifier)
+                try fields.encode(created, forKey: .created)
+                try fields.encode(replacedOnDisk, forKey: .replacedOnDisk)
+            case .state(let state):
+                var fields = try encoder.encodeTag("state", keyedBy: CodingKeys.self)
+                try fields.encode(state, forKey: .state)
+            case .opened(let reply):
+                var fields = try encoder.encodeTag("opened", keyedBy: CodingKeys.self)
+                try fields.encode(reply, forKey: .reply)
+            case .failed(let failure):
+                var fields = try encoder.encodeTag("failed", keyedBy: CodingKeys.self)
+                try fields.encode(failure, forKey: .failure)
+        }
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -30,16 +54,16 @@ extension NSWorkspace {
         newInstance: Bool,
         sessions: SessionRegistry,
         reporting output: AsyncStream<LaunchEvent>.Continuation,
-    ) async throws(ApplicationFailure) -> (session: ApplicationSession, settled: InstanceState?) {
+    ) async throws(AutomationError) -> (session: ApplicationSession, settled: InstanceState?) {
         for document in documents where document.isFileURL {
-            do { _ = try document.checkResourceIsReachable() } catch { throw ApplicationFailure(subject: document.path(percentEncoded: false), reason: .foundation(error as NSError)) }
+            do { _ = try document.checkResourceIsReachable() } catch { throw AutomationError(subject: document.path(percentEncoded: false), reason: .foundation(error as NSError)) }
         }
-        let executing = { () throws(ApplicationFailure) -> [ProcessInstance] in
+        let executing = { () throws(AutomationError) -> [ProcessInstance] in
             do throws(Errno) {
                 let canonical: FilePath? = try installation.executable.map { executable throws(Errno) in FilePath(try executable.canonical().path(percentEncoded: false)) }
                 return try canonical.map { canonical throws(Errno) in try ProcessInstance.all { path in path == canonical } } ?? []
             } catch {
-                throw ApplicationFailure(subject: installation.executable?.path(percentEncoded: false) ?? installation.name, reason: .system(error))
+                throw AutomationError(subject: installation.executable?.path(percentEncoded: false) ?? installation.name, reason: .system(error))
             }
         }
         let listed = try instances(of: installation.runs)
@@ -47,7 +71,7 @@ extension NSWorkspace {
             NSRunningApplication(processIdentifier: process.pid).flatMap { application in installation.runs(application) ? Instance(application: application, process: process) : nil }
         }
         let running: [Instance] = listed + registering
-        if !newInstance, !running.isEmpty, !arguments.isEmpty || !environment.isEmpty { throw ApplicationFailure(subject: installation.name, reason: .alreadyRunning) }
+        if !newInstance, !running.isEmpty, !arguments.isEmpty || !environment.isEmpty { throw AutomationError(subject: installation.name, reason: .alreadyRunning) }
         let before: Set<pid_t> = Set(running.map(\.process.pid))
         let creates: Bool = newInstance || running.isEmpty
         let configuration = OpenConfiguration()
@@ -72,14 +96,14 @@ extension NSWorkspace {
         }
         let hold = try await ForegroundGrant.shared.holding(
             excluding: { application in installation.runs(application) && !(creates && before.contains(application.processIdentifier)) },
-            { () async throws(ApplicationFailure) -> (session: ApplicationSession, settled: InstanceState?) in
+            { () async throws(AutomationError) -> (session: ApplicationSession, settled: InstanceState?) in
                 let opened: NSRunningApplication
                 do {
                     opened =
                         try await documents.isEmpty
                         ? openApplication(at: installation.url, configuration: configuration) : open(documents, withApplicationAt: installation.url, configuration: configuration)
                 } catch {
-                    throw ApplicationFailure(subject: installation.url.path(percentEncoded: false), reason: .foundation(error as NSError))
+                    throw AutomationError(subject: installation.url.path(percentEncoded: false), reason: .foundation(error as NSError))
                 }
                 let opening: [ProcessInstance] = try opened.processIdentifier == -1 ? executing() : []
                 let freshProcesses: [ProcessInstance] = opening.filter { process in !before.contains(process.pid) }
@@ -90,7 +114,7 @@ extension NSWorkspace {
                 let instance: Instance =
                     switch (found, opened.processIdentifier) {
                         case (.some(let found), _): found
-                        case (.none, -1): throw ApplicationFailure(subject: installation.url.path(percentEncoded: false), reason: .system(.noSuchProcess))
+                        case (.none, -1): throw AutomationError(subject: installation.url.path(percentEncoded: false), reason: .system(.noSuchProcess))
                         case (.none, _): try Instance(opened)
                     }
                 let created: Bool = !before.contains(instance.process.pid)
@@ -115,7 +139,7 @@ extension NSWorkspace {
                 }
                 if creates, let requested = await session.reveal() {
                     let unhidden: Bool = await RunningApplication(application: instance.application, process: instance.process).wait(for: \.isHidden, equals: false)
-                    if !unhidden { output.yield(.failed(failure: ApplicationFailure(subject: "Unhiding \(installation.name)", reason: requested ? .readBack(.bool(true)) : .refused))) }
+                    if !unhidden { output.yield(.failed(failure: AutomationError(subject: "Unhiding \(installation.name)", reason: requested ? .readBack(.bool(true)) : .refused))) }
                 }
                 return (session, settled)
             },
@@ -138,7 +162,7 @@ extension NSWorkspace {
         let (events, output) = AsyncStream<LaunchEvent>.makeStream()
         let launching = Task {
             defer { output.finish() }
-            let launched = await Result { () async throws(ApplicationFailure) in
+            let launched = await Result { () async throws(AutomationError) in
                 try await Self.shared.launch(
                     installation,
                     opening: parameters.isEmpty ? documents : [],
@@ -158,7 +182,7 @@ extension NSWorkspace {
                 await opening
                 ? Task.race {
                     let dictionary: ScriptingDictionary
-                    switch await Result(catching: { () async throws(ApplicationFailure) -> ScriptingDictionary in try await dictionaries.dictionary(of: installation) }) {
+                    switch await Result(catching: { () async throws(AutomationError) -> ScriptingDictionary in try await dictionaries.dictionary(of: installation) }) {
                         case .success(let read): dictionary = read
                         case .failure(let failure): return [.failed(failure: failure)]
                     }
@@ -172,7 +196,7 @@ extension NSWorkspace {
                     }
                     return switch reply {
                         case .success(let value): [.opened(reply: value)]
-                        case .failure(let failures): failures.errors.map { failure -> LaunchEvent in .failed(failure: ApplicationFailure(subject: installation.name, reason: .event(failure))) }
+                        case .failure(let failures): failures.errors.map { failure -> LaunchEvent in .failed(failure: AutomationError(subject: installation.name, reason: .event(failure))) }
                     }
                 } against: {
                     let interrupting = await session.states().first { state in state.is(\.exited) || state[case: \.running]?.prompting.isEmpty == false }

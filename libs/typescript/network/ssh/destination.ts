@@ -66,17 +66,21 @@ class Destination extends Schema.Class<Destination, { readonly brand: unique sym
     compression: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
     shell: Schema.Literals(['posix', 'powershell']).pipe(Schema.withDecodingDefaultKey(Effect.succeed('posix'))),
 }) {
+    // --- [MODELS]
+
+    static readonly ConfigToken = ConfigToken;
+
     // --- [CONSTRUCTORS]
 
     static readonly fromConfigText = Effect.fn('Destination.fromConfigText')(function* (alias: string, options: ConfigOptions & { readonly text: string }) {
-        const home = options.home ?? (yield* Effect.try({ try: homedir, catch: SshError.of({ _tag: 'Protocol', detail: 'unable to resolve home directory' }, alias) }));
+        const home = options.home ?? (yield* Effect.try({ try: homedir, catch: SshError.from({ _tag: 'Protocol', detail: 'unable to resolve home directory' }, alias) }));
         const localUser = yield* pipe(Option.fromUndefinedOr(options.defaultUser), Option.orElse(Option.liftThrowable(() => userInfo().username)), Option.filter(String.isNonEmpty), Option.match({ onSome: Effect.succeed, onNone: () => Config.NonEmptyString('USER').pipe(Effect.orElseSucceed(() => 'root')) }));
-        const config = yield* Effect.try({ try: () => withoutCanonicalize(SSHConfig.parse(options.text)), catch: SshError.of({ _tag: 'Protocol', detail: 'invalid ssh config' }, alias) });
+        const config = yield* Effect.try({ try: () => withoutCanonicalize(SSHConfig.parse(options.text)), catch: SshError.from({ _tag: 'Protocol', detail: 'invalid ssh config' }, alias) });
         const target = yield* resolveEndpoint({ config, home, localUser }, { alias, trust: options.trust });
         const route = yield* Match.value({ jumps: Array.head(target.directive('proxyjump')), line: Option.map(Array.head(target.directive('proxycommand')), (raw) => target.expand(raw).trim()) }).pipe(
             Match.withReturnType<Effect.Effect<typeof Route.Encoded, SshError>>(),
             Match.when({ jumps: Option.isSome }, ({ jumps }) =>
-                Effect.map(resolveHops({ config, home, localUser }, jumps.value, HashSet.make(alias.toLowerCase())).pipe(Effect.map(Struct.get('hops')), Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, SshError.of({ _tag: 'Protocol', detail: `empty ProxyJump ${jumps.value}` }, alias))), (hops) => ({
+                Effect.map(resolveHops({ config, home, localUser }, jumps.value, HashSet.make(alias.toLowerCase())).pipe(Effect.map(Struct.get('hops')), Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, SshError.from({ _tag: 'Protocol', detail: `empty ProxyJump ${jumps.value}` }, alias))), (hops) => ({
                     _tag: 'Jump',
                     hops,
                 })),
@@ -114,7 +118,7 @@ class Destination extends Schema.Class<Destination, { readonly brand: unique sym
 
     static readonly fromConfig = Effect.fn('Destination.fromConfig')(function* (alias: string, options: ConfigOptions & { readonly path?: string | undefined } = {}) {
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-        const home = options.home ?? (yield* Effect.try({ try: homedir, catch: SshError.of({ _tag: 'Protocol', detail: 'unable to resolve home directory' }, alias) }));
+        const home = options.home ?? (yield* Effect.try({ try: homedir, catch: SshError.from({ _tag: 'Protocol', detail: 'unable to resolve home directory' }, alias) }));
         const text = yield* fs.readFileString(options.path ?? path.join(home, '.ssh', 'config'));
         return yield* Destination.fromConfigText(alias, { ...options, home, text });
     });
@@ -253,7 +257,7 @@ const expandTokens = (value: string, tokens: { readonly d: string } & Record.Rea
 const resolveEndpoint = Effect.fnUntraced(function* (lookup: Lookup, query: { readonly alias: string; readonly user?: string | undefined; readonly port?: number | undefined; readonly trust?: ConfigOptions['trust'] }) {
     const computed = yield* Effect.try({
         try: () => Record.map(lookup.config.compute(query.user === undefined ? { Host: query.alias } : { Host: query.alias, User: query.user }, { ignoreCase: true, matchExec: false }), Array.ensure),
-        catch: SshError.of({ _tag: 'Protocol', detail: 'ssh config evaluation failed' }, query.alias),
+        catch: SshError.from({ _tag: 'Protocol', detail: 'ssh config evaluation failed' }, query.alias),
     });
     const directive = (keyword: string) => (computed[keyword] ?? []).filter((value) => value.toLowerCase() !== 'none');
     const user = query.user ?? computed['user']?.[0] ?? lookup.localUser;
@@ -307,16 +311,16 @@ const resolveHops = (lookup: Lookup, jumps: string, seen: HashSet.HashSet<string
         jumps.split(','),
         () => ({ hops: Array.empty<typeof Destination.Encoded>(), seen }),
         Effect.fnUntraced(function* (state, spec: string, index: number) {
-            const invalid = SshError.of({ _tag: 'Protocol', detail: `invalid ProxyJump ${spec}` }, spec);
+            const invalid = SshError.from({ _tag: 'Protocol', detail: `invalid ProxyJump ${spec}` }, spec);
             const groups = yield* Effect.fromOption(Option.fromNullishOr(jumpPattern.exec(spec.trim().replace(/^ssh:\/\//iu, ''))?.groups), invalid);
             const alias = yield* Effect.fromOption(Option.fromUndefinedOr(groups['bracketed'] ?? groups['host'] ?? groups['ipv6']), invalid);
             const port = yield* Option.fromUndefinedOr(groups['bracketPort'] ?? groups['port']).pipe(
                 Option.map((raw) => positiveInt(raw).pipe(Option.filter(Schema.is(PositivePort)), Effect.fromOption)),
                 Effect.transposeOption,
-                Effect.mapError(SshError.of({ _tag: 'Protocol', detail: `invalid port in ProxyJump ${spec}` }, spec)),
+                Effect.mapError(SshError.from({ _tag: 'Protocol', detail: `invalid port in ProxyJump ${spec}` }, spec)),
             );
             const visited = yield* Effect.succeed(state.seen).pipe(
-                Effect.filterOrFail(Predicate.not(HashSet.has(alias.toLowerCase())), () => SshError.of({ _tag: 'Protocol', detail: `ProxyJump cycle at ${alias}` }, alias)()),
+                Effect.filterOrFail(Predicate.not(HashSet.has(alias.toLowerCase())), () => SshError.of({ _tag: 'Protocol', detail: `ProxyJump cycle at ${alias}` }, alias)),
                 Effect.map(HashSet.add(alias.toLowerCase())),
             );
             const hop = yield* resolveEndpoint(lookup, { alias, user: groups['user'], port: Option.getOrUndefined(port) });

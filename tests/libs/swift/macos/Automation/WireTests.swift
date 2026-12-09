@@ -120,4 +120,43 @@ struct WireTests {
     func refusesAScopeWithNoTagNamingOneOfItsCases(text: String) {
         #expect(throws: DecodingError.self) { try read(InterfaceTree.ReadScope.self, text) }
     }
+
+    @Test
+    func decodesActionStepPressWithObjectTextRangeAndCaptureModeDefaults() throws {
+        let step = try read(ActionStep.self, #"{"_tag":"press","at":4,"range":{"location":2,"length":5},"to":"hi"}"#)
+        guard case .replace(ref: 4, range: .characters(2..<7), text: "hi") = step.action else {
+            Issue.record("Unexpected action \(step.action)")
+            return
+        }
+        let still = try read(Capture.Mode.self, #"{"_tag":"still","annotations":[]}"#)
+        guard case .still(let annotations, text: false) = still else {
+            Issue.record("Unexpected capture mode \(still)")
+            return
+        }
+        #expect(annotations.isEmpty)
+        let recording = try read(Capture.Mode.self, #"{"_tag":"recording","keyFrameLimit":4,"duration":1500}"#)
+        guard case .recording(let limit, let duration, nil) = recording else {
+            Issue.record("Unexpected capture mode \(recording)")
+            return
+        }
+        expectNoDifference(limit.rawValue, 4)
+        expectNoDifference(duration, .milliseconds(1500))
+    }
+
+    @Test
+    func formatsUndeliveredRouteFailuresCleanlyWithoutInvalidUnderlyingErrors() throws {
+        let error = AutomationError(subject: "click", reason: .undelivered(routes: [.window: .covered(by: "Dock"), .system: .frontElsewhere("Finder")]))
+        expectNoDifference((error as NSError).userInfo[NSMultipleUnderlyingErrorsKey] as? [AnyHashable], nil)
+        let encoded = try JSONDecoder().decode(JSONValue.self, from: JSONLines.encoder(sortedKeys: true).encode(EncodedError(error: error)))
+        expectNoDifference(
+            encoded,
+            .object([
+                "_tag": .string("AutomationError"),
+                "subject": .string("click"),
+                "reason": .string("undelivered"),
+                "values": .array([.string("system front elsewhere Finder, window covered Dock")]),
+                "message": .string("click undelivered system front elsewhere Finder, window covered Dock"),
+            ]),
+        )
+    }
 }

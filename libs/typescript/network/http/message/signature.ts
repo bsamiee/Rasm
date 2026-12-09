@@ -14,7 +14,7 @@ type Verifier = {
     readonly keyid: string | undefined;
     readonly algorithm: MessageSignature['algorithm'];
     readonly verify: (signature: Uint8Array, data: Uint8Array) => Effect.Effect<boolean, CryptoError.CryptoError>;
-    readonly digest: ((body: Uint8Array) => Effect.Effect<Uint8Array>) | undefined;
+    readonly digest: Digest.Digest['Service'];
 };
 type Key = Data.TaggedEnum<{
     Signing: Verifier & { readonly sign: (data: Uint8Array) => Effect.Effect<Uint8Array, CryptoError.CryptoError> };
@@ -24,6 +24,7 @@ const Key = Data.taggedEnum<Key>();
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+const isDigestAlgorithm = (value: keyof typeof digestAlgorithms | false): value is keyof typeof digestAlgorithms => value !== false;
 const encoder = new TextEncoder();
 const asymmetricAlgorithms = {
     ed25519: Signature.ed25519,
@@ -45,7 +46,7 @@ const pemDecoders: Record.ReadonlyRecord<string, (spec: Signature.Algorithm, tex
 
 class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: unique symbol }>('MessageSignature')({
     algorithm: Schema.Literals([...Record.keys(asymmetricAlgorithms), 'hmac-sha256']),
-    label: Schema.String.check(Schema.makeFilter(isValidKeyStr, { expected: 'an RFC 8941 dictionary key' })).pipe(Schema.optionalKey),
+    label: Schema.String.check(Schema.makeFilter(isValidKeyStr, { expected: 'RFC 8941 dictionary key' })).pipe(Schema.optionalKey),
     components: Schema.Union([Schema.String, Schema.Struct({ name: Schema.String, parameters: Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Finite, Schema.Boolean])) })]).pipe(
         Schema.Array,
         Schema.withDecodingDefaultKey(Effect.succeed(['@method', '@target-uri'])),
@@ -68,13 +69,11 @@ class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: 
     loadKey(input: KeyInput<Redacted.Redacted<string> | KeyFormat.JsonWebKey | Signature.PrivateKey | Signature.PublicKey | Mac.Key>): Effect.Effect<Key, CryptoError.CryptoError, Mac.Mac | Signature.Signature | Digest.Digest>;
     loadKey(input: KeyInput<Redacted.Redacted<string> | KeyFormat.JsonWebKey | Signature.PrivateKey | Signature.PublicKey | Mac.Key>): Effect.Effect<Key, CryptoError.CryptoError, Mac.Mac | Signature.Signature | Digest.Digest> {
         const { keyid, key } = Predicate.hasProperty(input, 'key') ? input : { keyid: undefined, key: input };
-        const { contentDigest } = this;
-        const digest = contentDigest === false ? Effect.undefined : Effect.map(Digest.Digest, (service) => (body: Uint8Array) => service.digest(digestAlgorithms[contentDigest], body));
         return Match.value(this.algorithm).pipe(
             Match.when('hmac-sha256', (algorithm) =>
                 Effect.gen(function* () {
-                    const [digests, mac, loaded] = yield* Effect.all([
-                        digest,
+                    const [digest, mac, loaded] = yield* Effect.all([
+                        Digest.Digest,
                         Mac.Mac,
                         Match.value(key).pipe(
                             Match.when(Mac.isKey, (existing) => (existing.algorithm.name === Mac.hmacSha256.name ? Effect.succeed(existing) : invalidKey('Mac', Mac.hmacSha256.name, existing.algorithm.name))),
@@ -83,14 +82,14 @@ class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: 
                             Match.orElse((jwk) => KeyFormat.decodeSecret(KeyFormat.jwk, Mac.hmacSha256, jwk)),
                         ),
                     ]);
-                    return Key.Signing({ keyid, algorithm, sign: (data) => mac.sign(loaded, data), verify: (signature, data) => mac.verify(loaded, signature, data), digest: digests });
+                    return Key.Signing({ keyid, algorithm, sign: (data) => mac.sign(loaded, data), verify: (signature, data) => mac.verify(loaded, signature, data), digest });
                 }),
             ),
             Match.orElse((algorithm) =>
                 Effect.gen(function* () {
                     const spec: Signature.Algorithm = asymmetricAlgorithms[algorithm];
-                    const [digests, signer, loaded] = yield* Effect.all([
-                        digest,
+                    const [digest, signer, loaded] = yield* Effect.all([
+                        Digest.Digest,
                         Signature.Signature,
                         Match.value(key).pipe(
                             Match.whenOr(Signature.isPrivateKey, Signature.isPublicKey, (existing): Effect.Effect<Signature.PrivateKey | Signature.PublicKey, CryptoError.CryptoError> => (existing.algorithm.name === spec.name ? Effect.succeed(existing) : invalidKey('Signature', spec.name, existing.algorithm.name))),
@@ -115,8 +114,8 @@ class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: 
                         ),
                     ]);
                     return yield* Signature.isPrivateKey(loaded)
-                        ? Effect.map(signer.publicKeyOf(loaded), (publicKey) => Key.Signing({ keyid, algorithm, sign: (data) => signer.sign(loaded, data), verify: (signature, data) => signer.verify(publicKey, signature, data), digest: digests }))
-                        : Effect.succeed(Key.Verifying({ keyid, algorithm, verify: (signature, data) => signer.verify(loaded, signature, data), digest: digests }));
+                        ? Effect.map(signer.publicKeyOf(loaded), (publicKey) => Key.Signing({ keyid, algorithm, sign: (data) => signer.sign(loaded, data), verify: (signature, data) => signer.verify(publicKey, signature, data), digest }))
+                        : Effect.succeed(Key.Verifying({ keyid, algorithm, verify: (signature, data) => signer.verify(loaded, signature, data), digest }));
                 }),
             ),
         );
@@ -134,11 +133,10 @@ class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: 
         return Effect.gen({ self: this }, function* () {
             const created = DateTime.toEpochSeconds(yield* DateTime.now);
             const label = this.label ?? 'sig1';
-            const { contentDigest } = this;
-            const digested = yield* Option.liftPredicate(contentDigest, Predicate.isString).pipe(
+            const digested = yield* Option.liftPredicate(this.contentDigest, isDigestAlgorithm).pipe(
                 Option.map((algorithm) =>
-                    Effect.all([Effect.fromOption(Option.fromUndefinedOr(keys.find((key) => key.digest !== undefined)?.digest), () => new Cause.IllegalArgumentError('content-digest: key was loaded with no digest service')), Content.bytes(message.body)]).pipe(
-                        Effect.flatMap(([digest, body]) => digest(body)),
+                    Content.bytes(message.body).pipe(
+                        Effect.flatMap((body) => keys[0].digest.digest(digestAlgorithms[algorithm], body)),
                         Effect.map((bytes) => serializeDictionary({ [algorithm]: new Uint8Array(bytes) })),
                     ),
                 ),
@@ -233,10 +231,9 @@ class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: 
                     onFailure: (outcome) => (CryptoError.isCryptoError(outcome) ? outcome : Effect.succeed(outcome)),
                 }),
             );
-            yield* Option.liftPredicate(this.contentDigest, Predicate.isString).pipe(
+            yield* Option.liftPredicate(this.contentDigest, isDigestAlgorithm).pipe(
                 Option.map(
                     Effect.fnUntraced(function* (algorithm) {
-                        const digest = yield* Effect.fromOption(Option.fromUndefinedOr(keys.find((key) => key.digest !== undefined)?.digest), () => mismatch('content-digest'));
                         const expected = yield* Option.fromUndefinedOr((yield* dictionaryOf(message.headers, 'content-digest')).get(algorithm)).pipe(
                             Option.map(([value]) => value),
                             Option.filter((value) => value instanceof ArrayBuffer),
@@ -244,7 +241,7 @@ class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: 
                             Effect.fromOption(() => unsigned('content-digest')),
                         );
                         const body: Effect.Effect<ArrayBuffer, HttpServerError.HttpServerError | HttpClientError.HttpClientError> = message.arrayBuffer;
-                        yield* Effect.flatMap(body, (bytes) => digest(new Uint8Array(bytes))).pipe(
+                        yield* Effect.flatMap(body, (bytes) => keys[0].digest.digest(digestAlgorithms[algorithm], new Uint8Array(bytes))).pipe(
                             Effect.filterOrFail(
                                 (actual) => Mac.timingSafeEqual(actual, expected),
                                 () => mismatch('content-digest'),

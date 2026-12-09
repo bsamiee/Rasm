@@ -63,27 +63,29 @@ struct AccumulationTests {
     @Test(
         arguments: [
             ([7], "7", ["c"], .success(7)),
-            ([], "9", ["a", "b"], .failure(Unmatched(subject: "window", query: "9", candidates: ["a", "b"]))),
-            ([7, 8], nil, ["c"], .failure(Unmatched(subject: "single window", query: nil, candidates: ["#7", "#8"]))),
-        ] as [([Int], String?, [String], Result<Int, Unmatched>)]
+            ([], "9", ["a", "b"], .failure(SearchError(subject: "window", reason: .missing, query: "9", candidates: ["a", "b"]))),
+            ([7, 8], nil, ["c"], .failure(SearchError(subject: "window", reason: .ambiguous, query: nil, candidates: ["#7", "#8"]))),
+        ] as [([Int], String?, [String], Result<Int, SearchError>)]
     )
-    func singlesOutOneMatch(matches: [Int], query: String?, candidates: [String], expected: Result<Int, Unmatched>) {
-        expectNoDifference(Unmatched.single(matches, subject: "window", query: query, candidates: candidates, named: { match in "#\(match)" }), expected)
+    func singlesOutOneMatch(matches: [Int], query: String?, candidates: [String], expected: Result<Int, SearchError>) {
+        expectNoDifference(SearchError.single(matches, subject: "window", query: query, candidates: candidates, named: { match in "#\(match)" }), expected)
     }
 
     @Test(
         arguments: [
-            ("9", [], "No window matching 9"),
-            ("9", ["a"], "No window matching 9, candidates: a"),
-            (nil, [], "No window"),
-            (nil, ["a"], "No window, candidates: a"),
-            ("win", ["dialog", "Window 1", "window 2"], "No window matching win, nearest: Window 1 and window 2"),
-            ("x", ["x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10"], "No window matching x, nearest: x1, x2, x3, x4, x5, x6, x7, x8, and 2 more"),
-            ("9", ["a", "b", "c", "d", "e", "f", "g", "h"], "No window matching 9, candidates: a, b, c, d, e, f, g, and h"),
-            ("9", ["a", "b", "c", "d", "e", "f", "g", "h", "i"], "No window matching 9, none of 9 candidates is near"),
-        ] as [(String?, [String], String)]
+            (.missing, "9", [], "No window matching 9"),
+            (.missing, "9", ["a"], "No window matching 9, candidates: a"),
+            (.missing, nil, [], "No window"),
+            (.missing, nil, ["a"], "No window, candidates: a"),
+            (.ambiguous, nil, ["#7", "#8"], "Multiple window, candidates: #7 and #8"),
+            (.ambiguous, "win", ["Window 1", "Window 2"], "Multiple window matching win, nearest: Window 1 and Window 2"),
+            (.missing, "win", ["dialog", "Window 1", "window 2"], "No window matching win, nearest: Window 1 and window 2"),
+            (.missing, "x", ["x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10"], "No window matching x, nearest: x1, x2, x3, x4, x5, x6, x7, x8, and 2 more"),
+            (.missing, "9", ["a", "b", "c", "d", "e", "f", "g", "h"], "No window matching 9, candidates: a, b, c, d, e, f, g, and h"),
+            (.missing, "9", ["a", "b", "c", "d", "e", "f", "g", "h", "i"], "No window matching 9, none of 9 candidates is near"),
+        ] as [(SearchError.Reason, String?, [String], String)]
     )
-    func describesTheMissFromItsQueryAndCandidates(query: String?, candidates: [String], expected: String) {
-        expectNoDifference(Unmatched(subject: "window", query: query, candidates: candidates).localizedDescription, expected)
+    func describesTheMissFromItsQueryAndCandidates(reason: SearchError.Reason, query: String?, candidates: [String], expected: String) {
+        expectNoDifference(SearchError(subject: "window", reason: reason, query: query, candidates: candidates).localizedDescription, expected)
     }
 }

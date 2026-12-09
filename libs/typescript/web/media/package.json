@@ -15,6 +15,8 @@
     ],
     "type": "module",
     "sideEffects": [
+        "./dist/ingest/runner.worker.js",
+        "./ingest/runner.worker.ts",
         "./view/*.css"
     ],
     "imports": {
@@ -22,24 +24,24 @@
     },
     "exports": {
         "./asset": "./asset.ts",
-        "./asset/metadata": "./asset/metadata.ts",
-        "./asset/placeholder": "./asset/placeholder.ts",
-        "./asset/rendition": "./asset/rendition.ts",
         "./errors": "./errors.ts",
+        "./ingest/capture-model": "./ingest/capture-model.ts",
+        "./ingest/encode-placeholder": "./ingest/encode-placeholder.ts",
         "./ingest/encoder": "./ingest/encoder.ts",
-        "./ingest/jsquash": "./ingest/jsquash.ts",
-        "./ingest/metadata": "./ingest/metadata.ts",
-        "./ingest/placeholder": "./ingest/placeholder.ts",
+        "./ingest/file-metadata": "./ingest/file-metadata.ts",
         "./ingest/probe": "./ingest/probe.ts",
-        "./ingest/vite": "./ingest/vite.ts",
+        "./ingest/vite.node": "./ingest/vite.node.ts",
+        "./ingest/wasm-encoders": "./ingest/wasm-encoders.ts",
         "./ingest/worker": "./ingest/worker.ts",
+        "./metadata": "./metadata.ts",
+        "./placeholder": "./placeholder.ts",
+        "./rendition": "./rendition.ts",
         "./view/audio-player": "./view/audio-player.ts",
         "./view/audio-player.css": "./view/audio-player.css",
         "./view/gallery": "./view/gallery.ts",
         "./view/gallery.css": "./view/gallery.css",
         "./view/lightbox": "./view/lightbox.ts",
         "./view/lightbox.css": "./view/lightbox.css",
-        "./view/load.css": "./view/load.css",
         "./view/model-viewer": "./view/model-viewer.ts",
         "./view/model-viewer.css": "./view/model-viewer.css",
         "./view/picture": "./view/picture.ts",
@@ -54,24 +56,24 @@
         },
         "exports": {
             "./asset": "./dist/asset.js",
-            "./asset/metadata": "./dist/asset/metadata.js",
-            "./asset/placeholder": "./dist/asset/placeholder.js",
-            "./asset/rendition": "./dist/asset/rendition.js",
             "./errors": "./dist/errors.js",
+            "./ingest/capture-model": "./dist/ingest/capture-model.js",
+            "./ingest/encode-placeholder": "./dist/ingest/encode-placeholder.js",
             "./ingest/encoder": "./dist/ingest/encoder.js",
-            "./ingest/jsquash": "./dist/ingest/jsquash.js",
-            "./ingest/metadata": "./dist/ingest/metadata.js",
-            "./ingest/placeholder": "./dist/ingest/placeholder.js",
+            "./ingest/file-metadata": "./dist/ingest/file-metadata.js",
             "./ingest/probe": "./dist/ingest/probe.js",
-            "./ingest/vite": "./dist/ingest/vite.js",
+            "./ingest/vite.node": "./dist/ingest/vite.node.js",
+            "./ingest/wasm-encoders": "./dist/ingest/wasm-encoders.js",
             "./ingest/worker": "./dist/ingest/worker.js",
+            "./metadata": "./dist/metadata.js",
+            "./placeholder": "./dist/placeholder.js",
+            "./rendition": "./dist/rendition.js",
             "./view/audio-player": "./dist/view/audio-player.js",
             "./view/audio-player.css": "./view/audio-player.css",
             "./view/gallery": "./dist/view/gallery.js",
             "./view/gallery.css": "./view/gallery.css",
             "./view/lightbox": "./dist/view/lightbox.js",
             "./view/lightbox.css": "./view/lightbox.css",
-            "./view/load.css": "./view/load.css",
             "./view/model-viewer": "./dist/view/model-viewer.js",
             "./view/model-viewer.css": "./view/model-viewer.css",
             "./view/picture": "./dist/view/picture.js",
@@ -83,6 +85,10 @@
         "access": "public"
     },
     "dependencies": {
+        "@rasm/errors": "workspace:*",
+        "thumbhash": "catalog:"
+    },
+    "devDependencies": {
         "@6over3/zeroperl-ts": "catalog:",
         "@effect/platform-browser": "catalog:",
         "@google/model-viewer": "catalog:",
@@ -90,28 +96,81 @@
         "@jsquash/jxl": "catalog:",
         "@jsquash/webp": "catalog:",
         "@rasm/color": "workspace:*",
+        "@rasm/vite": "workspace:*",
         "@rasm/web-ui": "workspace:*",
+        "@types/node": "catalog:",
         "@uswriting/exiftool": "catalog:",
         "@videojs/html": "catalog:",
+        "effect": "catalog:",
         "hls.js": "catalog:",
         "lucide": "catalog:",
         "mediabunny": "catalog:",
         "three": "catalog:",
-        "thumbhash": "catalog:"
-    },
-    "devDependencies": {
-        "@rasm/vite": "workspace:*",
-        "@types/node": "catalog:",
-        "effect": "catalog:",
         "vite": "catalog:"
     },
     "peerDependencies": {
+        "@6over3/zeroperl-ts": "catalog:peers",
+        "@effect/platform-browser": "catalog:peers",
+        "@google/model-viewer": "catalog:peers",
+        "@jsquash/avif": "catalog:peers",
+        "@jsquash/jxl": "catalog:peers",
+        "@jsquash/webp": "catalog:peers",
+        "@rasm/color": "workspace:^",
         "@rasm/vite": "workspace:^",
+        "@rasm/web-ui": "workspace:^",
+        "@uswriting/exiftool": "catalog:peers",
+        "@videojs/html": "catalog:peers",
         "effect": "catalog:peers",
+        "hls.js": "catalog:peers",
+        "lucide": "catalog:peers",
+        "mediabunny": "catalog:peers",
+        "three": "catalog:peers",
         "vite": "catalog:peers"
     },
     "peerDependenciesMeta": {
+        "@6over3/zeroperl-ts": {
+            "optional": true
+        },
+        "@effect/platform-browser": {
+            "optional": true
+        },
+        "@google/model-viewer": {
+            "optional": true
+        },
+        "@jsquash/avif": {
+            "optional": true
+        },
+        "@jsquash/jxl": {
+            "optional": true
+        },
+        "@jsquash/webp": {
+            "optional": true
+        },
+        "@rasm/color": {
+            "optional": true
+        },
         "@rasm/vite": {
+            "optional": true
+        },
+        "@rasm/web-ui": {
+            "optional": true
+        },
+        "@uswriting/exiftool": {
+            "optional": true
+        },
+        "@videojs/html": {
+            "optional": true
+        },
+        "hls.js": {
+            "optional": true
+        },
+        "lucide": {
+            "optional": true
+        },
+        "mediabunny": {
+            "optional": true
+        },
+        "three": {
             "optional": true
         },
         "vite": {

@@ -1,5 +1,4 @@
 import { Effect, Number, Schema, SchemaTransformation } from 'effect';
-import { PdfError } from '#/errors';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -13,7 +12,7 @@ class Finding extends Schema.Class<Finding, { readonly brand: unique symbol }>('
     fixed: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
     clause: Schema.OptionFromOptionalKey(Schema.NonEmptyString),
     guidance: Schema.OptionFromOptionalKey(Schema.Struct({ possibleCause: Schema.String, suggestedFix: Schema.String })),
-    source: PdfError.Engine.pick(['kura', 'page-validation']).pipe(Schema.withDecodingDefaultKey(Effect.succeed('kura'))),
+    source: Schema.Literals(['kura', 'page-validation']).pipe(Schema.withDecodingDefaultKey(Effect.succeed('kura'))),
 }) {
     static readonly Severity = Severity;
 }

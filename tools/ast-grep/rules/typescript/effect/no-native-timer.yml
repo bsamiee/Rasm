@@ -19,7 +19,7 @@ rule:
                     all:
                         - has: { field: property, regex: '^(set(Timeout|Interval|Immediate)|clear(Timeout|Interval|Immediate)|queueMicrotask|timeout|nextTick)$' }
                         - any:
-                              - regex: '^((window|self)\.set(Timeout|Interval)|((globalThis|window|self)\.)?(setImmediate|queueMicrotask|clear(Timeout|Interval|Immediate)|AbortSignal\.timeout|process\.nextTick))$'
+                              - regex: '^((globalThis|window|self)\.set(Timeout|Interval)|((globalThis|window|self)\.)?(setImmediate|queueMicrotask|clear(Timeout|Interval|Immediate)|AbortSignal\.timeout|process\.nextTick))$'
                                 matches: typescript-global-reference
                               - matches: process-timer
         - kind: import_specifier

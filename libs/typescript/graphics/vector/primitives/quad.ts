@@ -16,14 +16,14 @@ class Quad extends Schema.Class<Quad, { readonly brand: unique symbol }>('Quad')
 
     // --- [OPERATIONS]
 
-    corners(): readonly [Point, Point, Point, Point] {
+    get corners(): readonly [Point, Point, Point, Point] {
         return [this.upperLeft, this.upperRight, this.lowerRight, this.lowerLeft];
     }
-    bounds(): Box {
-        return Box.fromPoints(this.corners()).value;
+    get bounds(): Box {
+        return Box.fromPoints(this.corners).value;
     }
-    center(): Point {
-        const corners = this.corners();
+    get center(): Point {
+        const { corners } = this;
         return Point.scale(Array.reduce(corners, Point.zero, Point.add), 1 / corners.length);
     }
 }

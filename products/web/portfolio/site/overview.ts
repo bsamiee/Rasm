@@ -4,8 +4,8 @@ import { Option, Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Html, HtmlKeyboard } from 'effect/ui/html';
 import { CompositionGrid } from '#/media/composition-grid';
-import { Labels } from '#/media/labels';
-import { Composition } from '#/model/portfolio';
+import { Labels } from '#/model/labels';
+import { Portfolio } from '#/model/portfolio';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -13,7 +13,7 @@ const OverviewProps = Schema.Struct({
     open: Schema.Boolean,
     popupId: Schema.String,
     title: Schema.String,
-    compositions: Composition.pipe(Schema.toType, Schema.Array),
+    compositions: Portfolio.Composition.pipe(Schema.toType, Schema.Array),
     selected: Schema.Int,
 });
 

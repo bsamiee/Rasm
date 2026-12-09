@@ -2,7 +2,7 @@ import { Color } from '@rasm/color/color';
 import { Raster } from '@rasm/color/image/raster';
 import { Box } from '@rasm/vector/primitives/box';
 import { Transform } from '@rasm/vector/primitives/transform';
-import { Array, Context, Effect, Layer, Match, Option, Path, Record, Result, Schema, Stream, Struct } from 'effect';
+import { Array, Effect, Layer, Match, Option, Path, Record, Result, Schema, Stream, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import { fontdb, type usvg } from 'resvg-napi';
 import { nodeExtent, type Parsed, type ParseOptions, parse, parseAsync, renderPngAsync, renderRawAsync, systemFontsAsync } from 'resvg-napi/helpers';
@@ -11,10 +11,12 @@ import { Icns } from '#/containers/icns';
 import { Ico } from '#/containers/ico';
 import { IconographyError } from '#/errors';
 import type { Icon } from '#/icon';
-import { PixelFit } from '#/rendition/fitting';
 import { Frame } from '#/rendition/frame';
+import { Ink } from '#/rendition/ink';
+import { PixelFit } from '#/rendition/pixel-fit';
+import { Renderer } from '#/rendition/renderer';
 import { Theme } from '#/rendition/theme';
-import { Ink } from '#/source/ink';
+import { inkFromTree } from '#/rendition/usvg-ink.node';
 import { Master } from '#/source/master';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -28,6 +30,7 @@ type RenderOptions = { readonly theme?: Theme; readonly frame?: Frame; readonly 
 const INTRINSIC = Frame.cases.Intrinsic.make({});
 const BYTE = 8;
 const U8_MAX = 2 ** BYTE - 1;
+const DEFAULT_THEME = {};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -36,7 +39,7 @@ const Paths = Schema.Array(Schema.NonEmptyString).pipe(Schema.withDecodingDefaul
 const Fonts = Schema.Union([
     Schema.TaggedStruct('System', {}),
     Schema.TaggedStruct('Sources', { files: Paths, directories: Paths, data: Schema.Array(Schema.Uint8Array).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([]))) }).check(
-        Schema.makeFilter(({ files, directories, data }) => Array.isReadonlyArrayNonEmpty([...files, ...directories, ...data]), { expected: 'a font file, directory, or buffer' }),
+        Schema.makeFilter(({ files, directories, data }) => Array.isReadonlyArrayNonEmpty([...files, ...directories, ...data]), { expected: 'font file, directory, or buffer' }),
     ),
     Schema.TaggedStruct('Database', { database: Schema.instanceOf(fontdb.Database) }),
 ]).pipe(Schema.toTaggedUnion('_tag'));
@@ -47,7 +50,7 @@ const isTheme = Schema.is(Theme);
 const make = Effect.fnUntraced(function* (config: { readonly fonts?: Fonts } = {}) {
     const path = yield* Path.Path;
     const fallback = yield* Option.match(Option.fromUndefinedOr(config.fonts), { onNone: () => Effect.succeed<Inputs['fonts']>([]), onSome: load });
-    const extents = new WeakMap<Master, WeakMap<Inputs['fonts'], Map<Theme | undefined, Map<number | undefined, ReturnType<typeof measure>>>>>();
+    const extents = new WeakMap<Master, WeakMap<Inputs['fonts'], WeakMap<object, Map<number | undefined, ReturnType<typeof measure>>>>>();
     const inks = new WeakMap<Master, WeakMap<Inputs['fonts'], Result.Result<Ink, IconographyError>>>();
     const fontsOf = (given: Fonts | undefined) => Option.match(Option.fromUndefinedOr(given), { onNone: () => Effect.succeed(fallback), onSome: load });
     const extentsOf = (master: Master, inputs: Inputs) =>
@@ -55,8 +58,8 @@ const make = Effect.fnUntraced(function* (config: { readonly fonts?: Fonts } = {
             Effect.fromResult(
                 extents
                     .getOrInsertComputed(master, () => new WeakMap())
-                    .getOrInsertComputed(inputs.fonts, () => new Map())
-                    .getOrInsertComputed(inputs.theme, () => new Map())
+                    .getOrInsertComputed(inputs.fonts, () => new WeakMap())
+                    .getOrInsertComputed(inputs.theme ?? DEFAULT_THEME, () => new Map())
                     .getOrInsertComputed(inputs.dpi, () => measure(master, optionsOf(master, inputs, path))),
             ),
         );
@@ -78,7 +81,7 @@ const make = Effect.fnUntraced(function* (config: { readonly fonts?: Fonts } = {
                         const sentinel = Theme.make({ color: colorOf(current), parts: Record.fromIterableWith(parts, ({ name, key }) => [name, { color: colorOf(key) }]) });
                         const tree = yield* parseTree(master.source, optionsOf(master, { theme: sentinel, fonts, dpi: undefined }, path), Master.subject(master));
                         return yield* Effect.fromResult(
-                            Ink.fromTree(
+                            inkFromTree(
                                 tree,
                                 master,
                                 Match.type<usvg.Paint>().pipe(
@@ -138,21 +141,25 @@ const make = Effect.fnUntraced(function* (config: { readonly fonts?: Fonts } = {
         return { master, document, optionsFor: (theme: Theme | undefined) => optionsOf(master, { theme, fonts, dpi }, path) };
     });
     const rasterize = Effect.fnUntraced(function* <A>(icon: Icon, { theme, dpi, ...options }: RenderOptions, encode: (tree: usvg.Tree, signal: AbortSignal) => Promise<A>) {
-        const decoded = yield* Option.fromUndefinedOr(dpi).pipe(Option.map(Schema.decodeEffect(Dpi)), Effect.transposeOption);
+        const subject = Master.subject(icon.select(Option.getOrUndefined(Frame.targetWidth(options.frame ?? INTRINSIC))));
+        const decoded = yield* Option.fromUndefinedOr(dpi).pipe(
+            Option.map((value) => Schema.decodeEffect(Dpi)(value).pipe(Effect.mapError(IconographyError.from({ _tag: 'Attribute', name: 'dpi', value: `${value}` }, subject)))),
+            Effect.transposeOption,
+        );
         const { master, document, optionsFor } = yield* rendition(icon, { ...options, css: Option.none(), dpi: Option.getOrUndefined(decoded) });
         const tree = yield* parseTree(document, optionsFor(theme), Master.subject(master));
-        return yield* Effect.tryPromise({ try: (signal) => encode(tree, signal), catch: IconographyError.of({ _tag: 'Render' }, Master.subject(master)) });
+        return yield* Effect.tryPromise({ try: (signal) => encode(tree, signal), catch: IconographyError.from({ _tag: 'Render' }, Master.subject(master)) });
     }, Effect.scoped);
-    const png = Effect.fn('Renderer.png')(function* (icon: Icon, options: RenderOptions = {}) {
+    const png = Effect.fn('ResvgRenderer.png')(function* (icon: Icon, options: RenderOptions = {}) {
         return bytesOf(yield* rasterize(icon, options, (tree, signal) => renderPngAsync(tree, { signal })));
     });
     return {
-        measure: Effect.fn('Renderer.measure')(function* (icon: Icon, { theme, fonts: given }: Pick<RenderOptions, 'theme' | 'fonts'> = {}) {
+        measure: Effect.fn('ResvgRenderer.measure')(function* (icon: Icon, { theme, fonts: given }: Pick<RenderOptions, 'theme' | 'fonts'> = {}) {
             const fonts = yield* fontsOf(given);
             const { ink } = yield* extentsOf(icon.select(), { theme, fonts, dpi: undefined });
             return ink;
         }, Effect.scoped),
-        svg: Effect.fn('Renderer.svg')(function* (icon: Icon, { theme, optimize: minified = false, ...options }: Omit<RenderOptions, 'theme' | 'dpi'> & { readonly theme?: Theme | typeof Theme.Schemes.Type; readonly optimize?: boolean } = {}) {
+        svg: Effect.fn('ResvgRenderer.svg')(function* (icon: Icon, { theme, optimize: minified = false, ...options }: Omit<RenderOptions, 'theme' | 'dpi'> & { readonly theme?: Theme | typeof Theme.Schemes.Type; readonly optimize?: boolean } = {}) {
             const styling = Match.value(theme).pipe(
                 Match.when(Match.undefined, () => ({ paint: Option.none<Theme>(), css: Option.none<string>() })),
                 Match.when(isTheme, (painted) => ({ paint: Option.some(painted), css: Option.none<string>() })),
@@ -162,45 +169,48 @@ const make = Effect.fnUntraced(function* (config: { readonly fonts?: Fonts } = {
             const subject = Master.subject(master);
             const vector = yield* Option.match(styling.paint, {
                 onNone: () => Effect.succeed(document),
-                onSome: (painted) => parseTree(document, optionsFor(painted), subject).pipe(Effect.flatMap((tree) => Effect.tryPromise({ try: (signal) => tree.toStringAsync(undefined, signal), catch: IconographyError.of({ _tag: 'Render' }, subject) }))),
+                onSome: (painted) => parseTree(document, optionsFor(painted), subject).pipe(Effect.flatMap((tree) => Effect.tryPromise({ try: (signal) => tree.toStringAsync(undefined, signal), catch: IconographyError.from({ _tag: 'Render' }, subject) }))),
             });
-            return minified ? yield* Effect.try({ try: () => optimize(vector, { multipass: true, plugins: [{ name: 'preset-default', params: { overrides: { inlineStyles: false } } }, 'removeScripts'] }).data, catch: IconographyError.of({ _tag: 'Optimize' }, subject) }) : vector;
+            return minified ? yield* Effect.try({ try: () => optimize(vector, { multipass: true, plugins: [{ name: 'preset-default', params: { overrides: { inlineStyles: false } } }, 'removeScripts'] }).data, catch: IconographyError.from({ _tag: 'Optimize' }, subject) }) : vector;
         }, Effect.scoped),
         png,
-        pixels: Effect.fn('Renderer.pixels')(function* (icon: Icon, { order, ...options }: RenderOptions & { readonly order?: typeof Raster.Channels.cases.Straight.Encoded.order } = {}) {
-            const decoded = yield* Option.fromUndefinedOr(order).pipe(Option.map(Schema.decodeEffect(Raster.Channels.cases.Straight.fields.order)), Effect.transposeOption);
+        pixels: Effect.fn('ResvgRenderer.pixels')(function* (icon: Icon, { order, ...options }: RenderOptions & { readonly order?: typeof Raster.Channels.cases.Straight.Encoded.order } = {}) {
+            const decoded = yield* Option.fromUndefinedOr(order).pipe(
+                Option.map((value) => Schema.decodeEffect(Raster.Channels.cases.Straight.fields.order)(value).pipe(Effect.mapError(IconographyError.from({ _tag: 'Attribute', name: 'order', value }, Master.subject(icon.select(Option.getOrUndefined(Frame.targetWidth(options.frame ?? INTRINSIC)))))))),
+                Effect.transposeOption,
+            );
             const { width, height, data } = yield* rasterize(icon, options, (tree, signal) => renderRawAsync(tree, { signal }));
             const raster = Raster.make({ width, height, space: Color.gamuts.sRGB.space, channels: Raster.Channels.cases.Straight.make({ order: ['r', 'g', 'b', 'a'] }), data: bytesOf(data) });
             return Option.match(decoded, { onNone: () => raster, onSome: (reordered) => raster.reorder(reordered) });
         }),
-        ico: Effect.fn('Renderer.ico')(function* (icon: Icon, { sizes, frame = (size) => Frame.square(icon.select(size), size), ...options }: Omit<RenderOptions, 'frame'> & { readonly sizes: Array.NonEmptyReadonlyArray<number>; readonly frame?: (size: number) => Frame }) {
+        ico: Effect.fn('ResvgRenderer.ico')(function* (icon: Icon, { sizes, frame = (size) => Frame.square(icon.select(size), size), ...options }: Omit<RenderOptions, 'frame'> & { readonly sizes: Array.NonEmptyReadonlyArray<number>; readonly frame?: (size: number) => Frame }) {
             const images = yield* Effect.forEach(Array.dedupe(sizes), (size) => png(icon, { ...options, frame: frame(size) }), { concurrency: 'unbounded' });
             return yield* Ico.encode(images, Master.subject(icon.largest));
         }),
-        icns: Effect.fn('Renderer.icns')(function* (icon: Icon, { types, frame = (size) => Frame.square(icon.select(size), size), ...options }: Omit<RenderOptions, 'frame'> & { readonly types?: Array.NonEmptyReadonlyArray<keyof typeof Icns.types>; readonly frame?: (size: number) => Frame } = {}) {
+        icns: Effect.fn('ResvgRenderer.icns')(function* (icon: Icon, { types, frame = (size) => Frame.square(icon.select(size), size), ...options }: Omit<RenderOptions, 'frame'> & { readonly types?: Array.NonEmptyReadonlyArray<keyof typeof Icns.types>; readonly frame?: (size: number) => Frame } = {}) {
             const entries = yield* Effect.forEach(Map.groupBy(Array.dedupe(types ?? Record.keys(Icns.types)), Icns.pixels), ([size, group]) => Effect.map(png(icon, { ...options, frame: frame(size) }), (image) => group.map((type) => Icns.Entry.cases.Image.make({ type, png: image }))), { concurrency: 'unbounded' });
             return yield* Icns.make({ entries: yield* Option.liftPredicate(entries.flat(), Array.isArrayNonEmpty).pipe(Effect.fromOption, Effect.orDie) }).encode(Master.subject(icon.largest));
         }),
-        ink: Effect.fn('Renderer.ink')(function* (icon: Icon, { targetWidth, fonts }: { readonly targetWidth?: number; readonly fonts?: Fonts } = {}) {
+        ink: Effect.fn('ResvgRenderer.ink')(function* (icon: Icon, { targetWidth, fonts }: { readonly targetWidth?: number; readonly fonts?: Fonts } = {}) {
             return yield* inked(icon.select(targetWidth), yield* fontsOf(fonts));
         }, Effect.scoped),
     } as const;
 });
 
-class Renderer extends Context.Service<Renderer>()('@rasm/iconography/rendition/renderer.node/Renderer', { make: make() }) {
-    static readonly Fonts = Fonts;
-    static readonly layer = Layer.effect(Renderer, Renderer.make);
-    static readonly layerWith = (config: { readonly fonts?: Fonts }) => Layer.effect(Renderer, make(config));
-}
+const ResvgRenderer = {
+    Fonts,
+    layer: Layer.effect(Renderer, make()),
+    layerWith: (config: { readonly fonts?: Fonts }) => Layer.effect(Renderer, make(config)),
+} as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const load = Fonts.match({
-    System: ({ _tag }) => Effect.tryPromise({ try: (signal) => systemFontsAsync(signal), catch: IconographyError.of({ _tag: 'Render' }, _tag) }),
+    System: ({ _tag }) => Effect.tryPromise({ try: (signal) => systemFontsAsync(signal), catch: IconographyError.from({ _tag: 'Render' }, _tag) }),
     Sources: ({ _tag, files, directories, data }) =>
         Effect.acquireDisposable(Effect.sync(() => new fontdb.Database())).pipe(
-            Effect.tap((database) => Effect.forEach(directories, (directory) => Effect.tryPromise({ try: (signal) => database.loadFontsDirAsync(directory, signal), catch: IconographyError.of({ _tag: 'Render' }, _tag) }), { discard: true })),
-            Effect.tap((database) => Effect.forEach(files, (file) => Effect.try({ try: () => database.loadFontFile(file), catch: IconographyError.of({ _tag: 'Missing', names: [file] }, _tag) }), { discard: true })),
+            Effect.tap((database) => Effect.forEach(directories, (directory) => Effect.tryPromise({ try: (signal) => database.loadFontsDirAsync(directory, signal), catch: IconographyError.from({ _tag: 'Render' }, _tag) }), { discard: true })),
+            Effect.tap((database) => Effect.forEach(files, (file) => Effect.try({ try: () => database.loadFontFile(file), catch: IconographyError.from({ _tag: 'Missing', names: [file] }, _tag) }), { discard: true })),
             Effect.tap((database) => Effect.forEach(data, (buffer) => Effect.sync(() => database.loadFontData(buffer)), { discard: true })),
         ),
     Database: ({ database }) => Effect.succeed(database),
@@ -216,10 +226,10 @@ const optionsOf = (master: Master, { theme, fonts, dpi }: Inputs, path: Path.Pat
     ...(dpi === undefined ? {} : { dpi }),
 });
 
-const accept = ({ tree, pendingImages, pendingFonts }: Parsed, subject: string): Result.Result<usvg.Tree, IconographyError> => Array.match([...pendingImages, ...pendingFonts], { onEmpty: () => Result.succeed(tree), onNonEmpty: (names) => Result.fail(IconographyError.of({ _tag: 'Missing', names }, subject)()) });
+const accept = ({ tree, pendingImages, pendingFonts }: Parsed, subject: string): Result.Result<usvg.Tree, IconographyError> => Array.match([...pendingImages, ...pendingFonts], { onEmpty: () => Result.succeed(tree), onNonEmpty: (names) => Result.fail(IconographyError.of({ _tag: 'Missing', names }, subject)) });
 
 const parseTree = (source: string, options: ParseOptions, subject: string) =>
-    Effect.acquireRelease(Effect.tryPromise({ try: (signal) => parseAsync(source, { ...options, signal }), catch: IconographyError.of({ _tag: 'Render' }, subject) }), ({ tree }) => Effect.sync(() => tree.dispose())).pipe(Effect.flatMap((document) => Effect.fromResult(accept(document, subject))));
+    Effect.acquireRelease(Effect.tryPromise({ try: (signal) => parseAsync(source, { ...options, signal }), catch: IconographyError.from({ _tag: 'Render' }, subject) }), ({ tree }) => Effect.sync(() => tree.dispose())).pipe(Effect.flatMap((document) => Effect.fromResult(accept(document, subject))));
 
 const keyOf = ({ red, green, blue }: usvg.Color): number => (((red << BYTE) | green) << BYTE) | blue;
 
@@ -249,7 +259,7 @@ const solids = (group: usvg.Group): readonly number[] =>
 
 const measure = (master: Master, options: ParseOptions) => {
     const subject = Master.subject(master);
-    return Result.try({ try: () => parse(master.source, options), catch: IconographyError.of({ _tag: 'Render' }, subject) }).pipe(
+    return Result.try({ try: () => parse(master.source, options), catch: IconographyError.from({ _tag: 'Render' }, subject) }).pipe(
         Result.flatMap((document) => {
             using tree = document.tree;
             using root = tree.root();
@@ -259,7 +269,7 @@ const measure = (master: Master, options: ParseOptions) => {
                 Result.flatMap(() =>
                     Transform.viewport(master.viewBox, size, Option.getOrUndefined(master.preserveAspectRatio)).pipe(
                         Option.flatMap((viewport) => viewport.inverse()),
-                        Result.fromOption(() => IconographyError.of({ _tag: 'Render' }, subject)()),
+                        Result.fromOption(() => IconographyError.of({ _tag: 'Render' }, subject)),
                     ),
                 ),
                 Result.map((design) => ({ canvas: { viewBox: design.applyBox(Box.make({ x: 0, y: 0, ...size })), size }, ink: Option.map(Option.fromNullOr(nodeExtent({ kind: 'group', value: root })), (extent) => Box.make(extent)), colors: new Set(solids(root)) })),
@@ -276,4 +286,4 @@ const bytesOf = (view: Uint8Array) => new Uint8Array(view.buffer, view.byteOffse
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Renderer };
+export { ResvgRenderer };

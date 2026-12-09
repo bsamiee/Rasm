@@ -285,11 +285,35 @@ steps {
     local build =
       #"""
       import { spawnSync } from "node:child_process";
+      import { readdirSync } from "node:fs";
+      import { dirname, join, normalize, resolve } from "node:path";
       import { fileURLToPath } from "node:url";
       const [compiler, ...files] = process.argv.slice(1);
+      const root = normalize(process.cwd());
+      const targets = [...new Set(files.map((file) => normalize(resolve(root, file))))];
+      const candidates = new Set();
+      for (const target of targets) {
+        let dir = dirname(target);
+        while (dir === root || dir.startsWith(`${root}/`)) {
+          for (const name of readdirSync(dir)) {
+            if (/^tsconfig(?:\..+)?\.json$/u.test(name) && name !== "tsconfig.base.json") {
+              candidates.add(join(dir, name));
+            }
+          }
+          if (dir === root) break;
+          dir = dirname(dir);
+        }
+      }
       const { API } = await import(`${compiler}/sync`);
-      const api = new API({ cwd: process.cwd() });
-      const owners = [...new Set(api.createSnapshot({ openFiles: files }).operation.openedFiles.flatMap(({ project }) => project.configFileName ?? []))];
+      const api = new API({ cwd: root });
+      const owners = [];
+      const targetSet = new Set(targets);
+      for (const configPath of candidates) {
+        const { fileNames } = api.parseConfigFile(configPath);
+        if (fileNames.length > 0 && fileNames.some((fileName) => targetSet.has(normalize(fileName)))) {
+          owners.push(configPath);
+        }
+      }
       api.close();
       const manifest = import.meta.resolve(`${compiler}/package.json`);
       const { bin } = (await import(manifest, { with: { type: "json" } })).default;

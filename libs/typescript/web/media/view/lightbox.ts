@@ -19,10 +19,10 @@ const arrows = {
 
 const messages = Messages.make(
     'en',
-    { zoom: 'Zoom', zoomIn: 'Zoom in', zoomOut: 'Zoom out', fit: 'Fit to screen', previous: 'Previous image', next: 'Next image', original: 'Open original' },
+    { fit: 'Fit to screen', previous: 'Previous image', next: 'Next image', original: 'Open original' },
     {
-        fa: { zoom: 'بزرگ‌نمایی', zoomIn: 'بزرگ‌نمایی بیشتر', zoomOut: 'کوچک‌نمایی', fit: 'اندازهٔ صفحه', previous: 'تصویر قبلی', next: 'تصویر بعدی', original: 'باز کردن نسخهٔ اصلی' },
-        ar: { zoom: 'التكبير', zoomIn: 'تكبير', zoomOut: 'تصغير', fit: 'ملاءمة الشاشة', previous: 'الصورة السابقة', next: 'الصورة التالية', original: 'فتح الأصل' },
+        fa: { fit: 'اندازهٔ صفحه', previous: 'تصویر قبلی', next: 'تصویر بعدی', original: 'باز کردن نسخهٔ اصلی' },
+        ar: { fit: 'ملاءمة الشاشة', previous: 'الصورة السابقة', next: 'الصورة التالية', original: 'فتح الأصل' },
     },
 );
 
@@ -60,7 +60,7 @@ const Lightbox = Html.component({
     view: (h) => {
         const { items, index, open, label } = h.props;
         const text = messages(h.reads.locale);
-        const { position } = Messages.builtin(h.reads.locale);
+        const builtin = Messages.builtin(h.reads.locale);
         const target = (by: number) => Number.clamp(index + by, { minimum: 0, maximum: items.length - 1 });
         const current = Array.getUnsafe(items, target(0));
         const step = (by: 1 | -1, name: string, icon: typeof ChevronLeft) =>
@@ -93,11 +93,11 @@ const Lightbox = Html.component({
                                     .on('keydown', keys, { preventDefault: true })
                                     .children(viewport.surface(h.div).children(Picture(h, { key: `picture-${index}`, props: { ...current, sizes: `${zoom.bounds.maximum * 100}vw`, priority: 'visible' } }))),
                                 h.div.attrs({ 'data-media-lightbox-controls': '' }).children(
-                                    items.length > 1 ? [step(-1, text.previous, ChevronLeft), h.span.attr('role', 'status').children(position({ position: index + 1, count: items.length })), step(1, text.next, ChevronRight)] : undefined,
-                                    h.div.attrs({ role: 'group', 'aria-label': text.zoom }).children(
+                                    items.length > 1 ? [step(-1, text.previous, ChevronLeft), h.span.attr('role', 'status').children(builtin.position({ position: index + 1, count: items.length })), step(1, text.next, ChevronRight)] : undefined,
+                                    h.div.attrs({ role: 'group', 'aria-label': builtin.zoom }).children(
                                         viewport
                                             .zoomOut(h.button)
-                                            .attr('aria-label', text.zoomOut)
+                                            .attr('aria-label', builtin.zoomOut)
                                             .children(Icon(h, { key: 'zoom-out', props: { icon: Minus } })),
                                         viewport
                                             .reset(h.button)
@@ -105,7 +105,7 @@ const Lightbox = Html.component({
                                             .children(Icon(h, { key: 'fit', props: { icon: Maximize } })),
                                         viewport
                                             .zoomIn(h.button)
-                                            .attr('aria-label', text.zoomIn)
+                                            .attr('aria-label', builtin.zoomIn)
                                             .children(Icon(h, { key: 'zoom-in', props: { icon: Plus } })),
                                     ),
                                     h.a.attrs({ href: current.src, rel: 'noreferrer', target: '_blank' }).children(text.original, Icon(h, { key: 'original', props: { icon: ArrowUpRight } })),

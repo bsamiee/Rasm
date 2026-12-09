@@ -5,11 +5,11 @@ import { createValidator, type ValidationResult, type Validator, type ValidatorO
 import { PROTOBUF_TYPE, ProtobufDeserializer, ProtobufSerializer } from '@confluentinc/schemaregistry';
 import { Array, Effect, Match, Option, Predicate, Schema, String } from 'effect';
 import { SchemaRegistryError } from '#/errors';
-import { ConfluentSerde } from '#/formats/serde';
+import { ConfluentCodec } from '#/formats/confluent-codec';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type ProtobufOptions = ConfluentSerde & {
+type ProtobufOptions = ConfluentCodec & {
     readonly validator?: Validator | ValidatorOptions;
     readonly registry?: Registry;
     readonly binaryReadOptions?: Partial<BinaryReadOptions>;
@@ -58,8 +58,8 @@ const message = <Desc extends DescMessage>(descMessage: Desc, options: ProtobufO
 const schema = <Desc extends DescMessage>(descMessage: Desc, options: ProtobufOptions = {}): Schema.Codec<MessageShape<Desc>, Uint8Array> =>
     Schema.Uint8Array.pipe(
         Schema.decodeTo(message(descMessage, options), {
-            decode: ConfluentSerde.tryTransform((bytes: Uint8Array) => fromBinary(descMessage, bytes, options.binaryReadOptions)),
-            encode: ConfluentSerde.tryTransform((value: MessageShape<Desc>) => toBinary(descMessage, value, options.binaryWriteOptions)),
+            decode: ConfluentCodec.tryTransform((bytes: Uint8Array) => fromBinary(descMessage, bytes, options.binaryReadOptions)),
+            encode: ConfluentCodec.tryTransform((value: MessageShape<Desc>) => toBinary(descMessage, value, options.binaryWriteOptions)),
         }),
     );
 
@@ -68,8 +68,8 @@ const json = <Desc extends DescMessage>(descMessage: Desc, options: ProtobufOpti
     const write = { ...options.jsonWriteOptions, registry: registryOf(descMessage, options, options.jsonWriteOptions?.registry) };
     return Schema.MutableJson.pipe(
         Schema.decodeTo(message(descMessage, options), {
-            decode: ConfluentSerde.tryTransform((raw: Schema.MutableJson) => fromJson(descMessage, raw, read)),
-            encode: ConfluentSerde.tryTransform((value: MessageShape<Desc>): Schema.MutableJson => toJson(descMessage, value, write)),
+            decode: ConfluentCodec.tryTransform((raw: Schema.MutableJson) => fromJson(descMessage, raw, read)),
+            encode: ConfluentCodec.tryTransform((value: MessageShape<Desc>): Schema.MutableJson => toJson(descMessage, value, write)),
         }),
     );
 };
@@ -78,27 +78,18 @@ const fileRegistry: Schema.Codec<FileRegistry, Uint8Array> = Schema.Uint8Array.p
     Schema.decodeTo(
         Schema.declare((value): value is FileRegistry => Predicate.hasProperty(value, 'files') && Predicate.hasProperty(value, 'getFile'), { identifier: 'FileRegistry' }),
         {
-            decode: ConfluentSerde.tryTransform((bytes: Uint8Array) => createFileRegistry(fromBinary(FileDescriptorSetSchema, bytes))),
-            encode: ConfluentSerde.tryTransform((registry: FileRegistry) =>
-                toBinary(
-                    FileDescriptorSetSchema,
-                    create(FileDescriptorSetSchema, {
-                        file: Iterator.from(registry.files)
-                            .map(({ proto }) => proto)
-                            .toArray(),
-                    }),
-                ),
-            ),
+            decode: ConfluentCodec.tryTransform((bytes: Uint8Array) => createFileRegistry(fromBinary(FileDescriptorSetSchema, bytes))),
+            encode: ConfluentCodec.tryTransform((registry: FileRegistry) => toBinary(FileDescriptorSetSchema, create(FileDescriptorSetSchema, { file: Array.fromIterable(registry.files).map(({ proto }) => proto) }))),
         },
     ),
 );
 
-const toSchemaInfo = (file: DescFile, options: ProtobufOptions = {}) => ConfluentSerde.toSchemaInfo(PROTOBUF_TYPE, Schema.Uint8ArrayFromBase64)(toBinary(FileDescriptorProtoSchema, file.proto), options);
+const toSchemaInfo = (file: DescFile, options: ProtobufOptions = {}) => ConfluentCodec.toSchemaInfo(PROTOBUF_TYPE, Schema.Uint8ArrayFromBase64)(toBinary(FileDescriptorProtoSchema, file.proto), options);
 
 const codec = <Desc extends DescMessage>(descMessage: Desc, options: ProtobufOptions = {}) =>
-    Effect.try({ try: () => message(descMessage, options), catch: SchemaRegistryError.of({ _tag: 'Configuration' }, descMessage.typeName) }).pipe(
+    Effect.try({ try: () => message(descMessage, options), catch: SchemaRegistryError.from({ _tag: 'Configuration' }, descMessage.typeName) }).pipe(
         Effect.flatMap((validated) =>
-            ConfluentSerde.codec({
+            ConfluentCodec.codec({
                 message: validated,
                 Serializer: ProtobufSerializer,
                 Deserializer: ProtobufDeserializer,
@@ -107,7 +98,7 @@ const codec = <Desc extends DescMessage>(descMessage: Desc, options: ProtobufOpt
         ),
     );
 
-const ProtobufContract = {
+const ProtobufFormat = {
     message,
     schema,
     json,
@@ -118,4 +109,4 @@ const ProtobufContract = {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ProtobufContract };
+export { ProtobufFormat };

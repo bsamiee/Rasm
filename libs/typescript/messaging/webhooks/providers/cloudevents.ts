@@ -1,4 +1,4 @@
-import { EventFormat } from '@rasm/cloudevents/format/event';
+import { JsonFormat } from '@rasm/cloudevents/formats/json';
 import { Struct } from 'effect';
 import { Endpoint } from '#/endpoint';
 import { Scheme } from '#/signing/scheme';
@@ -7,8 +7,8 @@ import { Scheme } from '#/signing/scheme';
 
 const CloudEvents = Endpoint.make({
     protocol: Scheme.bearer,
-    payload: EventFormat.JsonEvent,
-    contentType: EventFormat.json.mediaType,
+    payload: JsonFormat.Event,
+    contentType: JsonFormat.event.mediaType,
     deliveryId: Struct.get('id'),
     eventType: Struct.get('type'),
 });

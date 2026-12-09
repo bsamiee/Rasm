@@ -2,12 +2,11 @@ import { homedir, userInfo } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { env } from 'node:process';
 import { executor } from '@rasm/nx/executor';
-import { install } from '@rasm/nx/install';
-import { paths } from '@rasm/nx/paths';
-import { run } from '@rasm/process/run';
+import { paths } from '@rasm/nx/workspace/paths';
+import { run } from '@rasm/process/child/run';
 import { Array, Cause, Console, Context, Effect, FileSystem, Layer, Option, Predicate, Schema, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
-import { runCommand } from '#/command';
+import { runSanitized } from '#/run-sanitized';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -31,7 +30,7 @@ const Agent = Schema.Struct({ Label: Schema.String, BundleProgram: Schema.String
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const installSwift = executor(
+const install = executor(
     Schema.Struct({
         runs: Schema.String.pipe(Schema.NonEmptyArray, Schema.Array)
             .annotate({ description: 'xcodebuild archive and build invocations without their -archivePath', default: [] })
@@ -46,7 +45,7 @@ const installSwift = executor(
         )
             .annotate({ description: 'SwiftPM executable products built, signed under Apple Development, and atomically installed into ~/.local/bin/<product>', default: [] })
             .pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
-        dryRun: Schema.Boolean.annotate({ description: 'Prints planned install steps without building or replacing binaries, default from NX_DRY_RUN' }).pipe(Schema.optionalKey),
+        dryRun: executor.dryRun,
     }).annotate({
         description:
             "Installs SwiftPM executables into ~/.local/bin and Xcode applications into INSTALL_PATH atomically, approving screen capture in replayd's ScreenCaptureApprovals.plist, copying archived dSYMs, relaunching SMAppService LaunchAgents bundles, proving each LaunchAgents job runs its installed program, and reporting stale running processes",
@@ -56,7 +55,7 @@ const installSwift = executor(
             ? Effect.forEach([...runs.map((argv) => `would run: ${CommandLine.display([...argv, ...words])}`), ...products.map(({ run: build, product }) => `would build and install ${product}: ${CommandLine.display([...build, ...words])}`)], (line) => Console.log(line), { discard: true })
             : Effect.when(
                   Effect.gen(function* () {
-                      const [{ CoreFoundation }, { Processes }] = yield* Effect.promise(() => Promise.all([import('@rasm/darwin/frameworks/core-foundation'), import('@rasm/darwin/processes')]));
+                      const [{ CoreFoundation }, { Processes }, delivery] = yield* Effect.promise(() => Promise.all([import('@rasm/darwin/frameworks/core-foundation'), import('@rasm/darwin/processes'), import('@rasm/nx/delivery/install')]));
                       const darwin = yield* Layer.build(Layer.mergeAll(CoreFoundation.layer, Processes.layer));
                       const [fs, coreFoundation, processes] = [yield* FileSystem.FileSystem, Context.get(darwin, CoreFoundation), Context.get(darwin, Processes)];
                       const stage = yield* fs.makeTempDirectoryScoped();
@@ -64,8 +63,8 @@ const installSwift = executor(
                           runs,
                           Effect.fnUntraced(function* (argv, index) {
                               const archive = join(stage, `${index}.xcarchive`);
-                              yield* runCommand([...argv, '-archivePath', archive, ...words], { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' });
-                              const { stdout } = yield* runCommand([...argv, ...words, '-showBuildSettings', '-json'], { cwd: root });
+                              yield* runSanitized([...argv, '-archivePath', archive, ...words], { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' });
+                              const { stdout } = yield* runSanitized([...argv, ...words, '-showBuildSettings', '-json'], { cwd: root });
                               const rows = yield* Schema.decodeEffect(Settings)(stdout);
                               return rows.map(({ action, buildSettings }) => ({ ...buildSettings, archive, folder: action === 'archive' ? join(archive, 'Products', buildSettings.INSTALL_PATH) : buildSettings.TARGET_BUILD_DIR }));
                           }),
@@ -100,7 +99,7 @@ const installSwift = executor(
                       yield* Effect.forEach(kept, ([from, to]) => fs.remove(to, { recursive: true, force: true }).pipe(Effect.andThen(fs.makeDirectory(dirname(to), { recursive: true })), Effect.andThen(fs.copy(from, to)), Effect.when(fs.exists(from))), { concurrency: 'unbounded', discard: true });
                       const pairs = applications.map(({ folder, FULL_PRODUCT_NAME, INSTALL_PATH }) => [join(folder, FULL_PRODUCT_NAME), join(INSTALL_PATH, FULL_PRODUCT_NAME)] as const);
                       const running = new Set((yield* processes.list).flatMap(({ executable }) => Option.toArray(executable).flatMap(paths.ancestors)));
-                      yield* install(pairs);
+                      yield* delivery.install(pairs);
                       const bundles = yield* Effect.forEach(pairs, ([, to]) =>
                           fs.readDirectory(join(to, 'Contents', 'Library', 'LaunchAgents')).pipe(
                               Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>())),
@@ -133,10 +132,11 @@ const installSwift = executor(
                       Effect.forEach(
                           products,
                           Effect.fnUntraced(function* ({ run: build, sign, product }) {
+                              const delivery = yield* Effect.promise(() => import('@rasm/nx/delivery/install'));
                               const at = join(homedir(), '.local', 'bin', product);
-                              yield* runCommand([...build, ...words], { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' });
-                              const { stdout } = yield* runCommand([...build, ...words, '--show-bin-path'], { cwd: root });
-                              yield* install([[join(stdout.trim(), product), at]], (staged) => run([...sign, '--sign', 'Apple Development', staged], { cwd: root }));
+                              yield* runSanitized([...build, ...words], { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' });
+                              const { stdout } = yield* runSanitized([...build, ...words, '--show-bin-path'], { cwd: root });
+                              yield* delivery.install([[join(stdout.trim(), product), at]], (staged) => run([...sign, '--sign', 'Apple Development', staged], { cwd: root }));
                               yield* Console.log(`installed: ${at}`);
                           }),
                           { discard: true },
@@ -148,4 +148,4 @@ const installSwift = executor(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { installSwift };
+export { install };

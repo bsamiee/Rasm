@@ -7,7 +7,7 @@ import type { Html } from 'effect/ui/html';
 import { Button } from 'effect/ui/kit';
 import { PlacementFields } from '#/editor/placement-fields';
 import type { EditorState } from '#/editor/state';
-import { MediaFigure } from '#/media/media-figure';
+import { MediaFigure } from '#/media/figure';
 import type { Asset } from '#/model/asset';
 import type { Placement } from '#/model/placement';
 import type { Portfolio } from '#/model/portfolio';

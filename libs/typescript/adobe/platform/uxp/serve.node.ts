@@ -1,9 +1,9 @@
-import { HostError } from '@rasm/object-model/errors';
+import { ObjectModelError } from '@rasm/object-model/errors';
 import { Deferred, Effect, FiberMap, FileSystem, Function, HashMap, Latch, Number, Option, Path, Predicate, type Record, Ref, Schema, SchemaGetter, Stream, String, Struct } from 'effect';
 import { Host, NetAddress } from 'effect/net';
 import { Socket } from 'effect/socket';
-import { UxpManifest } from '#/manifest.shared';
-import { UxpPackage } from '#/packaging.node';
+import { UxpManifest } from '#/manifest';
+import { UxpPackage } from '#/package.node';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -47,11 +47,11 @@ const serve = Effect.fn('serve')(function* (folder: string) {
     const [manifest, { port }] = yield* Effect.all([Effect.flatMap(fs.readFileString(path.join(folder, UxpManifest.file)), Schema.decodeEffect(UxpManifest.Package)), readPrefs], { concurrency: 'unbounded' });
     const hosts: ReadonlySet<string> = new Set(manifest.host.map(Struct.get('app')));
     const service = new URL(SERVICE.path, `ws://${Host.formatHostPort(Host.hostPortUnsafe(SERVICE.server, port))}`).href;
-    const unavailable = HostError.of({ _tag: 'Unavailable' }, `UXP Developer Tools at ${service}`);
+    const unavailable = ObjectModelError.unavailable(`UXP Developer Tools at ${service}`);
     const socket = yield* Effect.provide(Socket.makeWebSocket(service), Socket.layerWebSocketConstructorGlobal);
     const [writer, pending, counter, sessions, loaders, ready] = yield* Effect.all([
         socket.writer,
-        Ref.make(HashMap.empty<number, { readonly client: number; readonly answer: Deferred.Deferred<Reply, HostError> }>()),
+        Ref.make(HashMap.empty<number, { readonly client: number; readonly answer: Deferred.Deferred<Reply, ObjectModelError> }>()),
         Ref.make(0),
         Ref.make(HashMap.empty<number, { readonly app: App; readonly id: string }>()),
         FiberMap.make<number>(),
@@ -62,17 +62,17 @@ const serve = Effect.fn('serve')(function* (folder: string) {
     const forHost = (app: App) => Effect.when(Effect.succeed(hosts.has(app.appId)));
     const sendPluginAction = (client: number, message: Record.ReadonlyRecord<string, Schema.Json> & { readonly action: 'load' | 'debug' | 'reload' | 'unload' }) => (requestId: number) =>
         Schema.encodeEffect(Wire)({ command: 'proxy', clientId: client, requestId, message: { ...message, command: 'Plugin' } }).pipe(Effect.orDie, Effect.flatMap(writer.write));
-    const fail = (matches: Predicate.Predicate<{ readonly client: number }>, error: HostError) =>
+    const fail = (matches: Predicate.Predicate<{ readonly client: number }>, error: ObjectModelError) =>
         Ref.modify(pending, (requests) => [requests.pipe(HashMap.filter(matches), HashMap.toValues), HashMap.filter(requests, Predicate.not(matches))] as const).pipe(Effect.flatMap(Effect.forEach(({ answer }) => Deferred.fail(answer, error), { concurrency: 'unbounded', discard: true })));
     const closed = fail(Function.constTrue, unavailable());
     const request = Effect.fnUntraced(function* (client: number, message: Parameters<typeof sendPluginAction>[1]) {
-        const [requestId, answer] = yield* Effect.all([nextRequestId, Deferred.make<Reply, HostError>()]);
+        const [requestId, answer] = yield* Effect.all([nextRequestId, Deferred.make<Reply, ObjectModelError>()]);
         const reply = yield* Effect.acquireUseRelease(
             Ref.update(pending, HashMap.set(requestId, { client, answer })),
             () => Effect.andThen(sendPluginAction(client, message)(requestId), Deferred.await(answer)),
             () => Ref.update(pending, HashMap.remove(requestId)),
         );
-        return yield* Option.match(reply.error, { onNone: () => Effect.succeed(reply), onSome: HostError.refused(`Plugin/${message.action}`) });
+        return yield* Option.match(reply.error, { onNone: () => Effect.succeed(reply), onSome: ObjectModelError.refused(`Plugin/${message.action}`) });
     });
     const attach = (client: number, app: App, message: Parameters<typeof sendPluginAction>[1]) =>
         request(client, message).pipe(
@@ -92,8 +92,7 @@ const serve = Effect.fn('serve')(function* (folder: string) {
                 const { wsdebugUrl } = yield* Effect.flatMap(request(id, { action: 'debug', pluginSessionId }), Schema.decodeUnknownEffect(DebugReply));
                 yield* Effect.logInfo(`${manifest.id} loaded in ${app.appName} ${app.appVersion}, debugger ws://${wsdebugUrl[1]}`);
             }).pipe(Effect.ignoreCause({ log: 'Error', message: `${manifest.id} failed to load in ${app.appName}` }), FiberMap.run(loaders, id), forHost(app)),
-        didRemoveRuntimeClient: ({ id, app }) =>
-            fail(({ client }) => client === id, HostError.of({ _tag: 'Unavailable' }, app.appName)()).pipe(Effect.andThen(FiberMap.remove(loaders, id)), Effect.andThen(Ref.update(sessions, HashMap.remove(id))), Effect.andThen(Effect.logInfo(`${app.appName} disconnected`)), forHost(app)),
+        didRemoveRuntimeClient: ({ id, app }) => fail(({ client }) => client === id, ObjectModelError.unavailable(app.appName)()).pipe(Effect.andThen(FiberMap.remove(loaders, id)), Effect.andThen(Ref.update(sessions, HashMap.remove(id))), Effect.andThen(Effect.logInfo(`${app.appName} disconnected`)), forHost(app)),
         didPluginUnloaded: ({ plugin: { pluginId, hostPlugInSessionId, appInfo } }) => sessions.pipe(Ref.update(HashMap.filter(({ id }) => id !== hostPlugInSessionId)), Effect.andThen(Effect.logInfo(`${manifest.id} unloaded from ${appInfo.appName}`)), Effect.when(Effect.succeed(pluginId === manifest.id))),
         hostAppLog: ({ details }) => Effect.logInfo(details.message).pipe(forHost(details.appInfo)),
     });

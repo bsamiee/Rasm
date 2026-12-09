@@ -1,4 +1,4 @@
-import { PreferencesFolder } from '@rasm/adobe-installation/preferences';
+import { PreferencesFolder } from '@rasm/adobe-installation/preferences-folder';
 import { ShortcutNotation } from '@rasm/adobe-installation/shortcut-notation';
 import { readVersionAndDescriptor } from 'ag-psd/dist/descriptor.js';
 import { createReader, readSignature, readUint16 } from 'ag-psd/dist/psdReader.js';
@@ -25,7 +25,7 @@ const Toolbar = Schema.Uint8Array.pipe(
                     const descriptor: unknown = readVersionAndDescriptor(reader);
                     return { signature, descriptor };
                 },
-                catch: (cause) => new SchemaIssue.InvalidValue({ message: `Expected a Photoshop settings descriptor: ${Formatter.format(cause)}` }, bytes),
+                catch: (cause) => new SchemaIssue.InvalidValue({ message: `Photoshop settings descriptor: ${Formatter.format(cause)}` }, bytes),
             }),
         ),
         encode: SchemaGetter.forbiddenEncoding,
@@ -35,9 +35,9 @@ const Toolbar = Schema.Uint8Array.pipe(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const readPhotoshopShortcuts = Effect.fnUntraced(function* (product: Parameters<typeof PreferencesFolder.files>[0]) {
+const readPhotoshopShortcuts = Effect.fnUntraced(function* (product: Parameters<typeof PreferencesFolder.findFiles>[0]) {
     const files = yield* FileSystem.FileSystem;
-    const [sets, toolbars] = yield* Effect.all([PreferencesFolder.files(product, 'Keyboard Shortcuts.psp'), PreferencesFolder.files(product, 'Toolbar Customization.psp')]);
+    const [sets, toolbars] = yield* Effect.all([PreferencesFolder.findFiles(product, 'Keyboard Shortcuts.psp'), PreferencesFolder.findFiles(product, 'Toolbar Customization.psp')]);
     const listed = yield* Effect.forEach(sets, (file) => files.stream(file).pipe(Stream.pipeThroughChannel(Xml.decode()), Stream.pipeThroughChannel(Xml.elements(['photoshop-keyboard-shortcuts', 'tool'])), Stream.runCollect));
     const tools = yield* Schema.decodeUnknownEffect(ShortcutSet)(Array.filter(Array.flatten(listed), ({ attributes }) => Record.has(attributes, 'key')));
     const groups = yield* Effect.forEach(toolbars, (file) => Effect.flatMap(files.readFile(file), Schema.decodeEffect(Toolbar)));

@@ -2,9 +2,9 @@ import { Array, Context, Deferred, Effect, flow, Layer, Number, Option, Predicat
 import { Atom, AtomRegistry } from 'effect/reactivity';
 import { Command, type Component, Mount, UiAtom, UiSchema, Validation, type View } from 'effect/ui';
 import { BrowserHost, Html } from 'effect/ui/html';
-import { AlertDialog, Button, Dialog, Drawer, DrawerSwipeDirection, Popover as KitPopover, PopoverProps, ToastProvider, Toaster, ToasterRelay } from 'effect/ui/kit';
+import { AlertDialog, Button, Dialog, Drawer, DrawerSwipeDirection, Popover, PopoverProps, ToastProvider, Toaster, ToasterRelay } from 'effect/ui/kit';
 import { Messages } from '#/messages';
-import { Popover } from '#/overlay/popover';
+import { CssLength } from '#/overlay/css-length';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -18,7 +18,7 @@ type Spec<A, P, E> = {
     readonly settle: (event: E) => Option.Option<A>;
 };
 
-type Entry = Pick<Spec<unknown, unknown, unknown>, 'kind'> & {
+type LayerEntry = Pick<Spec<unknown, unknown, unknown>, 'kind'> & {
     readonly id: number;
     readonly open: boolean;
     readonly done: Deferred.Deferred<Option.Option<unknown>>;
@@ -59,7 +59,7 @@ const Question = Schema.Struct({ title: Schema.String, ...Field, ...Check });
 
 const Choice = Schema.Struct({ title: Schema.String, ...Listing });
 
-const Entry = Validation.make({ value: {} });
+const PromptValidation = Validation.make({ value: {} });
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -101,8 +101,8 @@ class Prompt extends Command.Service<Prompt>()('@rasm/web-ui/overlay/host/Prompt
 
     static readonly #content = Html.component({
         name: 'Prompt',
-        props: Schema.Struct({ ...Field, validation: Schema.declare((held): held is typeof Entry => Predicate.hasProperty(held, 'validate')) }),
-        model: Entry.State,
+        props: Schema.Struct({ ...Field, validation: Schema.declare((held): held is typeof PromptValidation => Predicate.hasProperty(held, 'validate')) }),
+        model: PromptValidation.State,
         message: Prompt.#Message,
         events: Prompt.#Message.cases.Answered,
     }).make({
@@ -197,7 +197,7 @@ class Overlay extends Context.Service<
 
     // --- [STATE]
 
-    static readonly stack = Atom.make<readonly Entry[]>([]).pipe(Atom.keepAlive);
+    static readonly stack = Atom.make<readonly LayerEntry[]>([]).pipe(Atom.keepAlive);
 
     static readonly shared = UiAtom.share(Overlay.stack, { name: 'Overlay' });
 
@@ -217,7 +217,7 @@ class Overlay extends Context.Service<
                 view: (toasts) =>
                     h.div
                         .attr('data-overlay', '')
-                        .onMount(Popover.SideOffset().pipe(Mount.map((measured) => Signal.Measured({ sideOffset: measured }))))
+                        .onMount(CssLength.sideOffset().pipe(Mount.map((measured) => Signal.Measured({ sideOffset: measured }))))
                         .children(
                             ToasterRelay(h, {}),
                             toasts
@@ -238,7 +238,7 @@ class Overlay extends Context.Service<
         },
     });
 
-    static readonly #surface = (h: Html.H<(typeof Signal)['Type']>, { id, open, kind, draw }: Entry, sideOffset: number | undefined) => {
+    static readonly #surface = (h: Html.H<(typeof Signal)['Type']>, { id, open, kind, draw }: LayerEntry, sideOffset: number | undefined) => {
         const key = String(id);
         const close = { RequestedClose: () => Outcome.Dismissed({ id }), RequestedOpen: () => undefined, Settled: ({ open: shown }: { readonly open: boolean }) => (shown ? undefined : Outcome.Closed({ id })) };
         const framed = (parts: { readonly title: Component.Headless.Parts<typeof Dialog>['title']; readonly description: Component.Headless.Parts<typeof Dialog>['description'] }, { title, description }: { readonly title: string; readonly description?: string | undefined }) => [
@@ -265,7 +265,7 @@ class Overlay extends Context.Service<
                         h.div.children(drawer.portal(h.div)?.children(drawer.backdrop(h.div.attr('data-overlay-backdrop', '')), drawer.viewport(h.div.attr('data-overlay-viewport', '')).children(drawer.popup(h.div.attr('data-overlay-popup', '')).children(drawer.content(h.div).children(framed(drawer, labels)))))),
                 }),
             Popover: ({ anchor, side, align }) =>
-                KitPopover(h, {
+                Popover(h, {
                     key,
                     props: { open, anchor, side, align, sideOffset },
                     onEmit: close,
@@ -300,7 +300,7 @@ class Overlay extends Context.Service<
                         open: Effect.fnUntraced(function* <A, P, E>({ kind, result, content, props, settle }: Spec<A, P, E>) {
                             const id = yield* Ref.getAndUpdate(counter, Number.increment);
                             const done = yield* Deferred.make<Option.Option<unknown>>();
-                            const entry: Entry = {
+                            const entry: LayerEntry = {
                                 id,
                                 kind,
                                 open: true,

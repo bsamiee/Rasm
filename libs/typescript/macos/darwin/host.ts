@@ -2,7 +2,7 @@ import { Array, Context, Duration, Effect, Layer, Match, Option, PlatformError, 
 import { SecureRandom } from 'effect/crypto';
 import { Ffi } from '#/ffi';
 import { CoreFoundation } from '#/frameworks/core-foundation';
-import { DarwinNotification } from '#/notification';
+import { Notifications } from '#/notifications';
 import { sdk } from '#/sdk';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -21,7 +21,7 @@ class Pressure extends Schema.Opaque<Pressure>()(
 
 class Host extends Context.Service<Host>()('@rasm/darwin/host', {
     make: Effect.gen(function* () {
-        const [{ functions, symbols, send, checkErrno }, cf, notification, random] = yield* Effect.all([Ffi, CoreFoundation, DarwinNotification, SecureRandom.SecureRandom]);
+        const [{ functions, symbols, send, checkErrno }, cf, notifications, random] = yield* Effect.all([Ffi, CoreFoundation, Notifications, SecureRandom.SecureRandom]);
         const { _dispatch_source_type_memorypressure } = symbols;
         const { notify, IOPSGetProvidingPowerSourceType, IOPSGetPowerSourceDescription, IOPSCopyExternalPowerAdapterDetails } = sdk.strings;
         const { dispatch_source_memorypressure_flags_t, OSThermalPressureLevel, IOSystemLoadAdvisoryLevel, IOPSLowBatteryWarningLevel } = sdk.enumerations;
@@ -38,21 +38,22 @@ class Host extends Context.Service<Host>()('@rasm/darwin/host', {
                 freePercentage: sysctl('kern.memorystatus_level'),
             }),
             thermal: Effect.scoped(
-                notification.register(notify.kOSThermalNotificationPressureLevelName).pipe(
+                notifications.register(notify.kOSThermalNotificationPressureLevelName).pipe(
                     Effect.flatMap(({ state }) => state),
                     Effect.flatMap((level) => Ffi.decodeEnum(OSThermalPressureLevel, Number(level), call('thermal', functions.notify_get_state, notify.kOSThermalNotificationPressureLevelName))),
                 ),
             ),
             advisory: Effect.gen(function* () {
-                const detailed = yield* Effect.fromOption(cf.adopt(yield* Ffi.scopedStack, functions.IOCopySystemLoadAdvisoryDetailed()), () => PlatformError.systemError({ _tag: 'Unknown', ...call('advisory', functions.IOCopySystemLoadAdvisoryDetailed) }));
-                const levels = yield* Schema.decodeUnknownEffect(Advisory)(cf.readValue(detailed).pipe(Option.getOrUndefined));
+                const called = call('advisory', functions.IOCopySystemLoadAdvisoryDetailed);
+                const detailed = yield* cf.adoptOrFail(yield* Ffi.scopedStack, functions.IOCopySystemLoadAdvisoryDetailed(), called);
+                const levels = yield* Schema.decodeUnknownEffect(Advisory)(cf.readValue(detailed).pipe(Option.getOrUndefined)).pipe(Effect.mapError((cause): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'InvalidData', ...called, description: cause.message, cause })));
                 return yield* Effect.all(Record.map(levels, (level, factor) => Ffi.decodeEnum(IOSystemLoadAdvisoryLevel, level, call('advisory', functions.IOCopySystemLoadAdvisoryDetailed, factor))));
             }).pipe(Effect.scoped),
             lowPowerMode: Effect.sync(() => send.isLowPowerModeEnabled(processInfo) !== 0),
             power: Effect.gen(function* () {
                 const stack = yield* Ffi.scopedStack;
-                const blob = yield* Effect.fromOption(cf.adopt(stack, functions.IOPSCopyPowerSourcesInfo()), () => PlatformError.systemError({ _tag: 'Unknown', ...call('power', functions.IOPSCopyPowerSourcesInfo) }));
-                const list = yield* Effect.fromOption(cf.adopt(stack, functions.IOPSCopyPowerSourcesList(blob)), () => PlatformError.systemError({ _tag: 'Unknown', ...call('power', functions.IOPSCopyPowerSourcesList) }));
+                const blob = yield* cf.adoptOrFail(stack, functions.IOPSCopyPowerSourcesInfo(), call('power', functions.IOPSCopyPowerSourcesInfo));
+                const list = yield* cf.adoptOrFail(stack, functions.IOPSCopyPowerSourcesList(blob), call('power', functions.IOPSCopyPowerSourcesList));
                 const providing = yield* Effect.fromOption(Option.filter(cf.readValue(functions.IOPSGetProvidingPowerSourceType(blob)), Predicate.isString), () => PlatformError.systemError({ _tag: 'InvalidData', ...call('power', functions.IOPSGetProvidingPowerSourceType), description: 'returned no CFString' }));
                 const remaining = functions.IOPSGetTimeRemainingEstimate();
                 return {
@@ -83,7 +84,7 @@ class Host extends Context.Service<Host>()('@rasm/darwin/host', {
             Stream.unwrap(
                 Effect.gen(function* () {
                     const bridge = `${call(method, functions.strdup).module}/${yield* random.uuidV7()}`;
-                    const posted = yield* notification.watch([bridge, 'com.apple.system.lowpowermode', ...names]);
+                    const posted = yield* notifications.watch([bridge, 'com.apple.system.lowpowermode', ...names]);
                     yield* Effect.acquireRelease(
                         checkErrno(
                             call(method, functions.strdup, bridge),
@@ -119,7 +120,7 @@ class Host extends Context.Service<Host>()('@rasm/darwin/host', {
     }),
 }) {
     static readonly Pressure = Pressure;
-    static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide([CoreFoundation.layer, DarwinNotification.layer, Ffi.layer]));
+    static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide([CoreFoundation.layer, Notifications.layer, Ffi.layer]));
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

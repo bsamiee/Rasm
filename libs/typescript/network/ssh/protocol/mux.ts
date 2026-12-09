@@ -1,8 +1,8 @@
 import { makeNet } from '@effect/platform-node/NodeSocket';
 import { ATTR_NETWORK_TRANSPORT, ATTR_SERVER_ADDRESS } from '@opentelemetry/semantic-conventions';
 import { SshReader, SshWriter } from '@peculiar/ssh';
-import { Signal } from '@rasm/process/signal';
-import { Array, Boolean, Bytes, Cause, Data, Deferred, type Duration, Effect, Exit, Function, Match, Number, Option, pipe, Predicate, Queue, Record, Redacted, Result, Scope, Semaphore, Sink, Stream, String, Struct, TxRef } from 'effect';
+import { Signal } from '@rasm/process/posix/signal';
+import { Array, Boolean, Bytes, Cause, Data, Deferred, type Duration, Effect, Exit, Filter, Function, Match, Number, Option, pipe, PlatformError, Predicate, Queue, Record, Redacted, Result, Scope, Semaphore, Sink, Stream, String, Struct, TxRef } from 'effect';
 import { Host, type NetAddress } from 'effect/net';
 import { type ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 import { Socket } from 'effect/socket';
@@ -84,24 +84,50 @@ class Mux extends Data.Class<{ readonly control: string; readonly subject: strin
         return yield* Scope.provide(effect, scope).pipe(Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))));
     });
 
+    static readonly toPlatformError = (
+        error: SshError,
+        options: {
+            readonly module: string;
+            readonly method: string;
+            readonly pathOrDescriptor?: string | number | undefined;
+            readonly onSftp?: ((code: number) => PlatformError.PlatformError) | undefined;
+        },
+    ): PlatformError.PlatformError => {
+        const system = (_tag: PlatformError.SystemErrorTag) =>
+            PlatformError.systemError({
+                _tag,
+                module: options.module,
+                method: options.method,
+                description: error.message,
+                ...(options.pathOrDescriptor === undefined ? {} : { pathOrDescriptor: options.pathOrDescriptor }),
+                cause: error,
+            });
+        return SshError.fields.reason.match(error.reason, {
+            Unreachable: () => system(unreachableSystemTag(error.cause)),
+            Refused: () => system('PermissionDenied'),
+            Protocol: () => system('InvalidData'),
+            Sftp: ({ code }) => options.onSftp?.(code) ?? system('Unknown'),
+        });
+    };
+
     // --- [WIRE]
 
-    private readonly within = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.timeoutOrElse(effect, { duration: this.timeout, orElse: SshError.of({ _tag: 'Unreachable' }, this.subject) });
+    private readonly within = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.timeoutOrElse(effect, { duration: this.timeout, orElse: SshError.from({ _tag: 'Unreachable' }, this.subject) });
 
     private readonly reject = (reply: MuxReply) =>
         Match.value(reply).pipe(
             Match.tags({
-                Refused: ({ detail }) => SshError.of({ _tag: 'Refused', detail }, this.subject)(),
-                Closed: () => SshError.of({ _tag: 'Unreachable' }, this.subject)(),
+                Refused: ({ detail }) => SshError.of({ _tag: 'Refused', detail }, this.subject),
+                Closed: () => SshError.of({ _tag: 'Unreachable' }, this.subject),
             }),
-            Match.orElse(({ _tag }) => SshError.of({ _tag: 'Protocol', detail: `reply ${_tag}` }, this.subject)()),
+            Match.orElse(({ _tag }) => SshError.of({ _tag: 'Protocol', detail: `reply ${_tag}` }, this.subject)),
         );
 
     private readonly frames = <E>(pull: Effect.Effect<Array.NonEmptyReadonlyArray<Uint8Array>, E>, bounds?: { readonly minimum: number; readonly maximum: number }, label = 'frame') =>
         Effect.fnUntraced({ self: this }, function* (this: Mux, buffer: Uint8Array) {
             const header = yield* gather(pull, 4, buffer);
             const length = new SshReader(header).readUint32();
-            yield* Effect.filterOrFail(Effect.succeed(length), Number.between(bounds ?? { minimum: 0, maximum: 256 * 1024 }), SshError.of({ _tag: 'Protocol', detail: `${label} length ${length}` }, this.subject));
+            yield* Effect.filterOrFail(Effect.succeed(length), Number.between(bounds ?? { minimum: 0, maximum: 256 * 1024 }), SshError.from({ _tag: 'Protocol', detail: `${label} length ${length}` }, this.subject));
             const packet = yield* gather(pull, 4 + length, header);
             return [packet.subarray(4, 4 + length), 4 + length === packet.length ? new Uint8Array() : packet.subarray(4 + length)] as const;
         });
@@ -109,7 +135,7 @@ class Mux extends Data.Class<{ readonly control: string; readonly subject: strin
     private readonly connect = Effect.fnUntraced(
         { self: this },
         function* (this: Mux, type: number, body: readonly Field[]) {
-            const protocol = (detail: string) => SshError.of({ _tag: 'Protocol', detail }, this.subject)();
+            const protocol = (detail: string) => SshError.of({ _tag: 'Protocol', detail }, this.subject);
             yield* Effect.annotateCurrentSpan({ [ATTR_SERVER_ADDRESS]: this.subject, [ATTR_NETWORK_TRANSPORT]: 'unix' });
             const socket = yield* makeNet({ path: this.control });
             const pull = yield* Socket.readerBytes(socket);
@@ -143,7 +169,7 @@ class Mux extends Data.Class<{ readonly control: string; readonly subject: strin
             );
             return { reply, rest, pull, writer, socket };
         },
-        (effect) => Effect.catchTag(effect, 'SocketError', SshError.of({ _tag: 'Unreachable' }, this.subject)),
+        (effect) => Effect.catchTag(effect, 'SocketError', SshError.from({ _tag: 'Unreachable' }, this.subject)),
     );
 
     private readonly request = <R extends MuxReply>(guard: Predicate.Refinement<MuxReply, R>, type: number, body: readonly Field[] = []) => this.connect(type, body).pipe(this.within, Effect.map(Struct.get('reply')), Effect.scoped, Effect.filterOrFail(guard, this.reject));
@@ -151,8 +177,8 @@ class Mux extends Data.Class<{ readonly control: string; readonly subject: strin
     private readonly channel = Effect.fnUntraced(
         { self: this },
         function* (this: Mux, kind: string, fields: readonly Field[], requests: readonly { readonly name: string; readonly detail: string; readonly body: readonly Field[] }[] = []) {
-            const unreachable = SshError.of({ _tag: 'Unreachable' }, this.subject);
-            const protocol = (detail: string) => SshError.of({ _tag: 'Protocol', detail }, this.subject)();
+            const unreachable = SshError.from({ _tag: 'Unreachable' }, this.subject);
+            const protocol = (detail: string) => SshError.of({ _tag: 'Protocol', detail }, this.subject);
             const { rest, pull, writer } = yield* this.proxy();
             const confirmOpen = Deferred.makeUnsafe<{ readonly remote: number; readonly packet: number }, SshError>();
             const status = Deferred.makeUnsafe<ChildProcessSpawner.ExitStatus, SshError>();
@@ -193,14 +219,14 @@ class Mux extends Data.Class<{ readonly control: string; readonly subject: strin
                         yield* ChannelMessage.$is('OpenConfirmation')(parsed) && parsed.packet === 0 ? Result.fail('zero max packet size') : Result.void;
                         yield* ChannelMessage.$is('Request')(parsed) || reader.remaining() === 0 ? Result.void : Result.fail(`trailing ${reader.remaining()}`);
                         return parsed;
-                    }).pipe(Result.mapError(SshError.of({ _tag: 'Protocol', detail: `message ${frame.subarray(0, 2).join(' ')} length ${frame.length}` }, this.subject)), Effect.fromResult),
+                    }).pipe(Result.mapError(SshError.from({ _tag: 'Protocol', detail: `message ${frame.subarray(0, 2).join(' ')} length ${frame.length}` }, this.subject)), Effect.fromResult),
                 ),
                 Stream.takeUntil(Predicate.or(ChannelMessage.$is('Close'), ChannelMessage.$is('OpenFailure'))),
                 Stream.runForEach(
                     ChannelMessage.$match({
                         OpenConfirmation: ({ remote, window, packet }) =>
                             Effect.suspend(() => (Deferred.isDoneUnsafe(confirmOpen) ? protocol('duplicate open confirmation') : TxRef.update(state, (current) => ({ ...current, windowBytes: Result.succeed(window) })).pipe(Effect.andThen(Deferred.succeed(confirmOpen, { remote, packet })), Effect.asVoid))),
-                        OpenFailure: ({ detail }) => Deferred.fail(confirmOpen, SshError.of({ _tag: 'Refused', detail }, this.subject)()).pipe(Effect.flatMap((failed) => failChannel(protocol(`unexpected open failure: ${detail}`)).pipe(Effect.when(Effect.succeed(!failed))))),
+                        OpenFailure: ({ detail }) => Deferred.fail(confirmOpen, SshError.of({ _tag: 'Refused', detail }, this.subject)).pipe(Effect.flatMap((failed) => failChannel(protocol(`unexpected open failure: ${detail}`)).pipe(Effect.when(Effect.succeed(!failed))))),
                         WindowAdjust: ({ bytes }) =>
                             Effect.andThen(
                                 requireOpen,
@@ -279,7 +305,7 @@ class Mux extends Data.Class<{ readonly control: string; readonly subject: strin
                         Effect.onError(Function.constant(TxRef.update(state, (current) => ({ ...current, pendingReplies: current.pendingReplies.filter((entry) => entry !== waiter) })))),
                         frameLock.withPermit,
                     );
-                    return requestLock.withPermit(Effect.uninterruptibleMask((restore) => queued.pipe(Effect.andThen(restore(Deferred.await(waiter)))))).pipe(Effect.filterOrFail(Function.identity, () => SshError.of({ _tag: 'Refused', detail }, this.subject)()));
+                    return requestLock.withPermit(Effect.uninterruptibleMask((restore) => queued.pipe(Effect.andThen(restore(Deferred.await(waiter)))))).pipe(Effect.filterOrFail(Function.identity, () => SshError.of({ _tag: 'Refused', detail }, this.subject)));
                 },
                 { discard: true },
             );
@@ -368,7 +394,7 @@ class Mux extends Data.Class<{ readonly control: string; readonly subject: strin
             Match.when({ forward: { _tag: 'Remote', bind: { _tag: 'HostPort', port: 0 } }, reply: { _tag: 'RemotePort' } }, (allocated) =>
                 Host.hostPort(allocated.forward.bind.host, allocated.reply.port).pipe(
                     Result.filterOrFail(({ port }) => port > 0, Function.constUndefined),
-                    Result.mapError(SshError.of({ _tag: 'Protocol', detail: `remote port ${allocated.reply.port}` }, this.subject)),
+                    Result.mapError(SshError.from({ _tag: 'Protocol', detail: `remote port ${allocated.reply.port}` }, this.subject)),
                     Result.map((bind) => Forward.cases.Remote.make({ bind, connect: allocated.forward.connect })),
                     Effect.fromResult,
                 ),
@@ -407,7 +433,7 @@ class Mux extends Data.Class<{ readonly control: string; readonly subject: strin
             yield* Stream.runDrain(channel.stderr).pipe(Effect.ignore, Effect.forkScoped);
             const frames = yield* Stream.toPull(Stream.unfold(new Uint8Array(), this.frames(yield* Stream.toPull(channel.stdout), { minimum: 1, maximum: maxFrame }, `${name} frame`)));
             return {
-                nextFrame: Effect.mapBoth(frames, { onSuccess: Array.headNonEmpty, onFailure: (error) => (Cause.isDone(error) ? SshError.of({ _tag: 'Unreachable', output: `${name} stream closed` }, this.subject)() : error) }),
+                nextFrame: Effect.mapBoth(frames, { onSuccess: Array.headNonEmpty, onFailure: (error) => (Cause.isDone(error) ? SshError.of({ _tag: 'Unreachable', output: `${name} stream closed` }, this.subject) : error) }),
                 send: (type: number, ...fields: readonly Field[]) => channel.transmit(packFrame([type], fields)),
             };
         },
@@ -492,6 +518,14 @@ const gather = <E>(pull: Effect.Effect<Array.NonEmptyReadonlyArray<Uint8Array>, 
 const dimensions = ({ cols = 80, rows = 24, widthPx = 0, heightPx = 0 }: NonNullable<SessionOptions<never, never>['pty']>) => [cols, rows, widthPx, heightPx];
 const encodeChunk = (chunk: Uint8Array | string) => (Predicate.isString(chunk) ? encoder.encode(chunk) : chunk);
 const writeSocketError = (cause: SshError) => Socket.SocketError.make({ reason: Socket.SocketWriteError.make({ cause }) });
+
+const unreachableSystemTag = Match.type<unknown>().pipe(
+    Match.withReturnType<PlatformError.SystemErrorTag>(),
+    Match.when(Cause.isTimeoutError, () => 'TimedOut'),
+    Match.whenFilter(Filter.compose(Filter.fromPredicate(Socket.isSocketError), Filter.reason('SocketError', 'SocketOpenError')), ({ kind }) => (kind === 'Timeout' ? 'TimedOut' : 'Unknown')),
+    Match.whenFilter(Filter.compose(Filter.fromPredicate(Socket.isSocketError), Filter.reason('SocketError', 'SocketCloseError')), () => 'UnexpectedEof'),
+    Match.orElse(() => 'Unknown'),
+);
 
 const encodeEndpoint = (endpoint: Host.HostPort | NetAddress.UnixPathAddress) =>
     Match.valueTags(endpoint, {

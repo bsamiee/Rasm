@@ -1,7 +1,7 @@
 import { dirname, join, normalize, parse, resolve, sep } from 'node:path';
 import { executor } from '@rasm/nx/executor';
-import { paths } from '@rasm/nx/paths';
-import { run } from '@rasm/process/run';
+import { paths } from '@rasm/nx/workspace/paths';
+import { run } from '@rasm/process/child/run';
 import { Array, Boolean, Cause, Config, Console, Effect, Exit, FileSystem, flow, Formatter, Option, PathFilter, Predicate, Result, Schema, SchemaTransformation, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 
@@ -36,7 +36,7 @@ const rows = (parent: Xml.Element, dataDriven: boolean): readonly (Xml.Element &
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const testDotnet = executor(
+const test = executor(
     Schema.Struct({
         project: Schema.String.annotate({ description: 'Project file, relative to the workspace root' }),
         configuration: Schema.String.annotate({ description: 'MSBuild configuration to test' }),
@@ -62,7 +62,7 @@ const testDotnet = executor(
                         Effect.findFirstFilter(paths.ancestors(projectFile), (at) =>
                             fs.readFileString(join(at, 'global.json')).pipe(
                                 Effect.flatMap(Schema.decodeEffect(GlobalJson)),
-                                Effect.map(({ test }) => Result.succeed(test?.runner?.trim().toLowerCase())),
+                                Effect.map((decoded) => Result.succeed(decoded.test?.runner?.trim().toLowerCase())),
                                 Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Result.failVoid)),
                             ),
                         ).pipe(Effect.map(Option.getOrUndefined)),
@@ -91,7 +91,7 @@ const testDotnet = executor(
             Result.liftPredicate(Array.isReadonlyArrayNonEmpty, () => new Cause.NoSuchElementError(`${project} has no test frameworks for ${configuration}`)),
             Effect.fromResult,
         );
-        const test = Effect.fnUntraced(function* (folder: string, switches: readonly string[], passthrough: readonly string[]) {
+        const runSuite = Effect.fnUntraced(function* (folder: string, switches: readonly string[], passthrough: readonly string[]) {
             const { stdout, stderr } = yield* run(['dotnet', 'test', ...switches, '--no-build', '--configuration', configuration, '--results-directory', folder, '--', ...passthrough], { cwd: dirname(projectFile) });
             const output = [stdout, stderr].filter(String.isNonEmpty);
             yield* Effect.when(Console.log(output.join('\n')), Effect.succeed(Array.isReadonlyArrayNonEmpty(output)));
@@ -178,7 +178,7 @@ const testDotnet = executor(
         });
         const owner = parse(projectFile).name.replace(/[. ]+$/u, '') || 'unknown';
         return yield* runner === 'microsoft.testing.platform'
-            ? test(reports, ['--project', projectFile, '--results-directory-layout', 'per-module', '--minimum-expected-tests', '1', '--report-trx', ...orchestrator], ['--minimum-expected-tests', '1', ...forwarded]).pipe(
+            ? runSuite(reports, ['--project', projectFile, '--results-directory-layout', 'per-module', '--minimum-expected-tests', '1', '--report-trx', ...orchestrator], ['--minimum-expected-tests', '1', ...forwarded]).pipe(
                   Effect.map((found) =>
                       found
                           .map((report) => normalize(report).split(sep))
@@ -192,7 +192,7 @@ const testDotnet = executor(
                   expected,
                   Effect.fnUntraced(function* (framework) {
                       const [partition, selection] = Predicate.isTupleOf(expected, 1) ? [reports, []] : [yield* fs.makeTempDirectory({ directory: reports, prefix: 'module-' }), ['--framework', framework]];
-                      yield* test(partition, [projectFile, ...orchestrator, ...selection, '--logger', `trx;LogFileName=${VSTEST_REPORT}`], [...forwarded, 'RunConfiguration.TreatNoTestsAsError=true']).pipe(
+                      yield* runSuite(partition, [projectFile, ...orchestrator, ...selection, '--logger', `trx;LogFileName=${VSTEST_REPORT}`], [...forwarded, 'RunConfiguration.TreatNoTestsAsError=true']).pipe(
                           Effect.filterOrFail(
                               (found) => found.includes(VSTEST_REPORT),
                               () => new Cause.NoSuchElementError(`${project} completed without its VSTest report for ${framework} in ${partition}`),
@@ -206,4 +206,4 @@ const testDotnet = executor(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { testDotnet };
+export { test };

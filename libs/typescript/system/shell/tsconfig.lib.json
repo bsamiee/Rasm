@@ -1,0 +1,13 @@
+{
+    "extends": "../../../../tsconfig.base.json",
+    "include": ["**/*.ts", "programs/catalog/*.json"],
+    "exclude": ["dist", "codegen.ts"],
+    "references": [
+        {
+            "path": "../../data/errors"
+        },
+        {
+            "path": "../process"
+        }
+    ]
+}

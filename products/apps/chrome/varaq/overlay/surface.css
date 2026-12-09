@@ -1,0 +1,71 @@
+@import '../theme/tokens.css';
+
+/* --- [SURFACE] ---------------------------------------------------------------------- */
+
+:host > [popover] {
+    --fade: 140ms if(media(prefers-reduced-motion: reduce): step-start; else: cubic-bezier(0.4, 0, 1, 1));
+    --opacity: 0;
+
+    inline-size: auto;
+    block-size: auto;
+    padding: 0;
+    container-type: size;
+    overflow: clip;
+    background: transparent;
+    border: 0;
+    transition:
+        display var(--fade) allow-discrete,
+        overlay var(--fade) allow-discrete;
+
+    &[inert] {
+        visibility: hidden;
+    }
+
+    &:popover-open:not([inert]) {
+        --fade: 160ms if(media(prefers-reduced-motion: reduce): step-end; else: linear(0, 0 44%, 0.5 72%, 1));
+        --opacity: 1;
+    }
+
+    &::before,
+    &::after,
+    iframe {
+        position: absolute;
+        inset: 0;
+        border: 0;
+        opacity: var(--opacity);
+        transition: opacity var(--fade);
+    }
+
+    &::before,
+    &::after {
+        z-index: -1;
+        margin-inline: auto;
+        content: '';
+        background: var(--material) var(--base);
+        border: if(media(forced-colors: active): 1px solid CanvasText; else: none);
+        corner-shape: squircle;
+        box-shadow:
+            inset 0 0 0 1px var(--line),
+            0 16px 48px var(--shadow);
+        backdrop-filter: var(--backdrop);
+    }
+
+    &::before {
+        inset-block-start: var(--top);
+        inline-size: calc(--flat() * var(--pitch) + var(--gap) + 2 * --over() * var(--stack));
+        block-size: var(--tray-block);
+        border-radius: 40px;
+    }
+
+    &::after {
+        inset-block-start: var(--bar-top);
+        inline-size: var(--bar-inline);
+        block-size: var(--bar-block);
+        border-radius: 26px;
+    }
+
+    iframe {
+        inline-size: 100%;
+        block-size: 100%;
+    }
+}

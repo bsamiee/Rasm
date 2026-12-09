@@ -1,6 +1,6 @@
 import { Array, Data, Duration, Effect, Formatter, Function, Layer, Option, Order, Record, Struct } from 'effect';
 import { SqlClient, type Statement } from 'effect/sql';
-import { Engine } from '#/dialects/engine';
+import { Engine } from '#/engine';
 import { Column } from '#/schema/column';
 import { Reconciliation } from '#/schema/reconciliation';
 import type { Table } from '#/schema/table';

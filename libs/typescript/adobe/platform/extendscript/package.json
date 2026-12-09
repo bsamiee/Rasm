@@ -10,11 +10,11 @@
     },
     "exports": {
         "./completion": "./completion.ts",
-        "./debug-adapter": "./debug-adapter.node.ts",
-        "./declarations": "./declarations.node.ts",
-        "./host": "./host.es5.ts",
-        "./script": "./script.node.ts",
-        "./vite": "./vite.node.ts",
+        "./debug-adapter": "./debug-adapter.ts",
+        "./declarations": "./declarations.ts",
+        "./host.es5": "./host.es5.ts",
+        "./script": "./script.ts",
+        "./vite": "./vite.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {

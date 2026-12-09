@@ -58,7 +58,7 @@ const TuiHost = {
                             Deferred.doneUnsafe(closed, Exit.void);
                         },
                     }),
-                catch: TuiError.of({ _tag: 'Renderer' }, 'terminal'),
+                catch: TuiError.from({ _tag: 'Unavailable' }, 'terminal'),
             }),
             (opened) =>
                 Effect.when(
@@ -75,7 +75,7 @@ const TuiHost = {
     ) =>
         Effect.gen(function* () {
             const { canPrompt } = yield* TerminalCapabilities.TerminalCapabilities;
-            yield* Effect.when(TuiError.of({ _tag: 'Interactive' }, 'terminal')(), Effect.succeed(!canPrompt));
+            yield* Effect.when(TuiError.of({ _tag: 'NotInteractive' }, 'terminal'), Effect.succeed(!canPrompt));
             const { renderer, closed } = yield* TuiHost.open(config);
             yield* Effect.annotateCurrentSpan({ 'tui.terminal': renderer.capabilities?.terminal.name, 'tui.multiplexer': renderer.capabilities?.multiplexer });
             const context = yield* Layer.build(TuiHost.layer(renderer, Theme.detect(renderer, theme), { renderables, clipboard, actions }));

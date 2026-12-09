@@ -43,9 +43,7 @@
             }
         },
         "cwd": {
-            "type": "string",
-            "description": "Working directory relative to the workspace root",
-            "default": "."
+            "type": "string"
         },
         "__unparsed__": {
             "type": "array",

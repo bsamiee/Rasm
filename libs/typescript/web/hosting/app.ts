@@ -10,7 +10,7 @@ import { HostingError } from '#/errors';
 type Binding = Data.TaggedEnum<{
     Sqlite: object;
     Postgres: object;
-    Bucket: (typeof WebApp.Bucket)['Type'];
+    Bucket: (typeof App.Bucket)['Type'];
     Kv: object;
     Secret: object;
     Text: { readonly value: string };
@@ -21,7 +21,7 @@ type Binding = Data.TaggedEnum<{
     Images: object;
     RateLimit: RateLimitBindingOptions['simple'];
 }>;
-type Declared = { readonly cache?: Partial<WebApp['cache']>; readonly responses?: WebApp['responses'] };
+type Declared = { readonly cache?: Partial<App['cache']>; readonly responses?: App['responses'] };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -34,7 +34,7 @@ const PositiveDuration = Schema.Duration.check(Schema.makeIsBetween({ order: Dur
 const BucketAges = Schema.Record(Schema.String, PositiveDuration);
 class Access extends Schema.Opaque<Access>()(Schema.Struct({ allowedEmails: Schema.NonEmptyArray(Schema.NonEmptyString) })) {}
 
-class WebApp<const E extends Record.ReadonlyRecord<string, Binding> = Record.ReadonlyRecord<string, Binding>, const A extends Access | undefined = Access | undefined> extends Data.Class<{
+class App<const E extends Record.ReadonlyRecord<string, Binding> = Record.ReadonlyRecord<string, Binding>, const A extends Access | undefined = Access | undefined> extends Data.Class<{
     readonly name: string;
     readonly env: E;
     readonly access: A;
@@ -44,14 +44,14 @@ class WebApp<const E extends Record.ReadonlyRecord<string, Binding> = Record.Rea
     // --- [DESCRIPTORS]
 
     static readonly Binding = Data.taggedEnum<Binding>();
-    static readonly clustered = Predicate.or(WebApp.Binding.$is('Queue'), Predicate.or(WebApp.Binding.$is('Workflow'), WebApp.Binding.$is('DurableObject')));
+    static readonly clustered = Predicate.or(App.Binding.$is('Queue'), Predicate.or(App.Binding.$is('Workflow'), App.Binding.$is('DurableObject')));
     static readonly environments = {
         production: { suffix: '', protect: true },
         preview: { suffix: '-preview', protect: false },
     } as const;
     static readonly Bucket = Schema.Struct({
         abortMultipartUpload: PositiveDuration,
-        expire: Schema.optionalKey(Schema.Struct(Record.map(WebApp.environments, () => Schema.optionalKey(BucketAges)))),
+        expire: Schema.optionalKey(Schema.Struct(Record.map(App.environments, () => Schema.optionalKey(BucketAges)))),
         infrequentAccess: Schema.optionalKey(BucketAges),
         cors: Schema.Struct({
             origins: Schema.NonEmptyArray(Schema.NonEmptyString),
@@ -69,31 +69,31 @@ class WebApp<const E extends Record.ReadonlyRecord<string, Binding> = Record.Rea
 
     // --- [CONSTRUCTORS]
 
-    static readonly #decodeBucket = Schema.decodeResult(WebApp.Bucket, { errors: 'all' });
+    static readonly #decodeBucket = Schema.decodeResult(App.Bucket, { errors: 'all' });
     static readonly #decodeAccess = Schema.decodeResult(Schema.UndefinedOr(Access), { errors: 'all' });
-    static readonly #reservedVariables: ReadonlySet<string> = new Set([WebApp.environmentVariable, WebApp.workerAssets.variable]);
+    static readonly #reservedVariables: ReadonlySet<string> = new Set([App.environmentVariable, App.workerAssets.variable]);
 
-    private constructor(props: Pick<WebApp<E, A>, 'name' | 'env' | 'access' | 'cache' | 'responses'>) {
+    private constructor(props: Pick<App<E, A>, 'name' | 'env' | 'access' | 'cache' | 'responses'>) {
         super(props);
     }
 
-    static make<const B extends Record.ReadonlyRecord<string, Binding>>(props: Pick<WebApp<B>, 'name' | 'env'> & Declared): WebApp<B, undefined>;
-    static make<const B extends Record.ReadonlyRecord<string, Binding>, const C extends Access>(props: Pick<WebApp<B, C>, 'name' | 'env' | 'access'> & Declared): WebApp<B, C>;
-    static make<const B extends Record.ReadonlyRecord<string, Binding>>({ name, env, access, cache, responses = ResponsePolicy.make({}) }: Pick<WebApp<B>, 'name' | 'env'> & Declared & { readonly access?: Access }): WebApp<B> {
-        const app = new WebApp({
+    static make<const B extends Record.ReadonlyRecord<string, Binding>>(props: Pick<App<B>, 'name' | 'env'> & Declared): App<B, undefined>;
+    static make<const B extends Record.ReadonlyRecord<string, Binding>, const C extends Access>(props: Pick<App<B, C>, 'name' | 'env' | 'access'> & Declared): App<B, C>;
+    static make<const B extends Record.ReadonlyRecord<string, Binding>>({ name, env, access, cache, responses = ResponsePolicy.make({}) }: Pick<App<B>, 'name' | 'env'> & Declared & { readonly access?: Access }): App<B> {
+        const app = new App({
             name,
             env,
             access,
             responses,
             cache: { document: { private: true, 'no-cache': true }, hashedAsset: { public: true, 'max-age': Duration.days(365), immutable: true }, publicAsset: { public: true, 'max-age': Duration.zero, 'must-revalidate': true }, api: CacheControl.noStore, ...cache },
         });
-        const fits = (...variables: readonly string[]) => Struct.keys(WebApp.environments).every((environment) => app.resourceName(environment, ...variables).length <= 63);
+        const fits = (...variables: readonly string[]) => Struct.keys(App.environments).every((environment) => app.resourceName(environment, ...variables).length <= 63);
         return Result.all([
-            APP_NAME.test(name) && fits() ? Result.void : Result.fail(HostingError.of({ _tag: 'Invalid' }, 'name')()),
-            WebApp.#decodeAccess(access).pipe(Result.mapError(HostingError.of({ _tag: 'Invalid' }, 'access'))),
-            ...Record.collect(app.cache, (routeClass, policy) => Schema.encodeResult(CacheControl)(policy).pipe(Result.mapError(HostingError.of({ _tag: 'Invalid' }, `cache.${routeClass}`)))),
+            APP_NAME.test(name) && fits() ? Result.void : Result.fail(HostingError.of({ _tag: 'Invalid' }, 'name')),
+            App.#decodeAccess(access).pipe(Result.mapError(HostingError.from({ _tag: 'Invalid' }, 'access'))),
+            ...Record.collect(app.cache, (routeClass, policy) => Schema.encodeResult(CacheControl)(policy).pipe(Result.mapError(HostingError.from({ _tag: 'Invalid' }, `cache.${routeClass}`)))),
             ...Record.collect(env, (variable, binding) =>
-                Result.all([ENV_VARIABLE.test(variable) && !WebApp.#reservedVariables.has(variable) && fits(variable) ? Result.void : Result.failVoid, WebApp.Binding.$is('Bucket')(binding) ? WebApp.#decodeBucket(binding) : Result.void]).pipe(Result.mapError(HostingError.of({ _tag: 'Invalid' }, `env.${variable}`))),
+                Result.all([ENV_VARIABLE.test(variable) && !App.#reservedVariables.has(variable) && fits(variable) ? Result.void : Result.failVoid, App.Binding.$is('Bucket')(binding) ? App.#decodeBucket(binding) : Result.void]).pipe(Result.mapError(HostingError.from({ _tag: 'Invalid' }, `env.${variable}`))),
             ),
         ]).pipe(
             Result.map(() => app),
@@ -103,11 +103,11 @@ class WebApp<const E extends Record.ReadonlyRecord<string, Binding> = Record.Rea
 
     // --- [NAMING]
 
-    resourceName(environment: keyof typeof WebApp.environments, ...variables: readonly string[]) {
-        return `${[this.name, ...variables].filter(String.isNonEmpty).map(flow(String.toLowerCase, String.snakeToKebab)).join('-')}${WebApp.environments[environment].suffix}`;
+    resourceName(environment: keyof typeof App.environments, ...variables: readonly string[]) {
+        return `${[this.name, ...variables].filter(String.isNonEmpty).map(flow(String.toLowerCase, String.snakeToKebab)).join('-')}${App.environments[environment].suffix}`;
     }
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { WebApp };
+export { App };

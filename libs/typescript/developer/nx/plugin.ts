@@ -43,24 +43,26 @@ import {
     quoteShellArg,
     readModulePackageJson,
 } from '@nx/devkit/internal';
-import { Array, Cause, Clock, Effect, Formatter, Function, Option, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Clock, Effect, FileSystem, Formatter, Function, Option, Order, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 import type { ExecutorsJson } from 'nx/src/config/misc-interfaces';
+import { isOnDaemon } from 'nx/src/daemon/is-on-daemon';
 import { findImports } from 'nx/src/native';
 import { coerceToError } from 'nx/src/project-graph/error-types';
-import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { hashMultiGlobWithWorkspaceContext, multiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
+import which from 'which';
 import type { clean } from '#/executors/clean/executor';
 import type { releasePublish } from '#/executors/release-publish/executor';
 import type { upgrade } from '#/executors/upgrade/executor';
-import { paths } from '#/paths';
-import { Platform } from '#/platform';
-import type { runtime } from '#/runtime';
+import type { Runtime } from '#/runtime';
+import { Inputs } from '#/workspace/inputs';
+import { paths } from '#/workspace/paths';
+import { Platform } from '#/workspace/platform';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type TargetNames = Readonly<Partial<Record<`${string}TargetName`, string>>>;
 
-type MaybeAsync<A> = A | Promise<A> | Effect.Effect<A, Error | readonly Error[], runtime['Services']>;
+type MaybeAsync<A> = A | Promise<A> | Effect.Effect<A, Error | readonly Error[], Runtime['Services']>;
 
 type CleanContribution = Omit<(typeof clean)['options']['Encoded'], 'cache' | 'dryRun'> & { readonly [Field in (typeof CLEAN_TARGET_FIELDS)[number]]?: TargetConfiguration[Field] | undefined };
 
@@ -84,6 +86,7 @@ interface StampTrackers {
     readonly listings: readonly string[];
     readonly installed: readonly string[];
     readonly environment: readonly string[];
+    readonly executables?: readonly string[];
 }
 
 interface NodeResult extends Partial<StampTrackers> {
@@ -114,22 +117,22 @@ interface PluginContext<Options> extends CreateNodesContext {
     readonly resolveOutput: (template: string, root: string, projectName?: string) => string;
     readonly unregistered: (root: string, extraSources?: readonly string[]) => NodeResult;
     readonly glob: (globs: readonly string[], exclude?: readonly string[]) => Effect.Effect<readonly (readonly string[])[], Cause.UnknownError>;
-    readonly joinInputs: (inputs: NonNullable<TargetConfiguration['inputs']>) => NonNullable<TargetConfiguration['inputs']>;
-    readonly platformInput: typeof PLATFORM_INPUT;
+    readonly joinInputs: typeof Inputs.join;
+    readonly platformInput: ReturnType<typeof Inputs.platform>;
     readonly pack: (root: string, archive: { readonly name: string; readonly outputPath: string; readonly dependsOn: readonly string[]; readonly metadata: NonNullable<TargetConfiguration['metadata']> }) => TargetRow;
     readonly install: (target: { readonly dependsOn: readonly string[]; readonly metadata: NonNullable<TargetConfiguration['metadata']> }) => TargetRow;
     readonly publish: (target: Described & { readonly dependsOn?: readonly string[]; readonly files?: readonly string[] } & ({ readonly executor?: never; readonly options: (typeof releasePublish)['options']['Encoded'] } | { readonly executor: string; readonly options: object })) => TargetRow;
-    readonly upgrade: (tool: string, target: Described & { readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly options: (typeof upgrade)['options']['Encoded'] }) => TargetRow;
+    readonly upgrade: (tool: string, target: Described & { readonly dependsOn?: readonly string[]; readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly options: (typeof upgrade)['options']['Encoded'] }) => TargetRow;
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const SELECTIVE_VERBS = new Set(['test', 'bench']);
+const NON_FORWARDING_VERBS = new Set(['build', 'codegen', 'typegen']);
 const RELEASE_PUBLISH = 'nx-release-publish';
 const TOOL_SEPARATOR = '--';
 const PROJECT_MANIFESTS = ['project.json', 'package.json'] as const;
 const SPREAD_OPTION_KEYS = new Set(['commands', 'directories', 'folders', 'patterns', 'cacheCommands', 'cacheFolders', 'cachePatterns']);
-const PLATFORM_INPUT = { runtime: 'node -p process.platform+process.arch' } as const;
 const CLEAN_TARGET_FIELDS = ['configurations', 'dependsOn', 'parallelism', 'metadata'] as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -146,31 +149,45 @@ const TargetOverrides = Schema.Record(Schema.String, Schema.NonEmptyString);
 
 const StatedOutputs = Schema.Struct({ outputs: Schema.Array(Schema.Unknown) });
 
+const Platforms = Schema.Array(Schema.Unknown);
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
 const loadTime = Clock.Clock.defaultValue().currentTimeMillisUnsafe();
+const fileHashes = new Map<string, string | null>();
+const fileImports = new Map<string, readonly (readonly [specifier: string, file: string])[]>();
 const codeDigests = new Map<string, { readonly files: readonly string[]; readonly code: string }>();
 const workspaceMatchers = new Map<string, { readonly stamp: string; readonly match: (relativePath: string) => boolean }>();
 const executorClosures = new Map<string, Map<string, { readonly files: readonly string[]; readonly stamp: string; readonly modules: readonly string[] }>>();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const settle = <A>(value: MaybeAsync<A>): Effect.Effect<A, Error> =>
+const onDaemon = () => env['NX_DAEMON_PROCESS'] === 'true' || isOnDaemon();
+
+const hashFileMemo = (at: string): string | null => (onDaemon() ? hashFile(at) : fileHashes.getOrInsertComputed(at, () => hashFile(at)));
+
+const toEffect = <A>(value: MaybeAsync<A>): Effect.Effect<A, Error> =>
     Effect.isEffect(value)
         ? Effect.flatMap(
               Effect.promise(() => import('#/runtime')),
-              ({ runtime }) => runtime.provide(value),
+              ({ Runtime }) => Runtime.provide(value),
           )
         : Effect.promise(() => Promise.resolve(value));
 
 const resolveImports = (files: readonly string[], follow: (at: string) => boolean, seen: ReadonlySet<string> = new Set(files)): readonly string[] => {
-    const resolutions = findImports({ [paths.library.name]: [...files] })
-        .flatMap(({ file, staticImportExpressions, dynamicImportExpressions }) => [...staticImportExpressions, ...dynamicImportExpressions].map((specifier) => [specifier, file] as const))
-        .map(([specifier, file]) =>
-            isBuiltin(specifier) || (!/^(?:[.#/]|file:)/u.test(specifier) && !Option.exists(Option.fromUndefinedOr(paths.findManifest(specifier, file)), (manifest) => follow(manifest) || follow(UndefinedOr.liftThrowable((at: string) => realpathSync(at))(manifest) ?? manifest)))
-                ? Result.fail(undefined)
-                : Result.try({ try: () => createRequire(file).resolve(specifier), catch: () => paths.findManifest(specifier.startsWith('#') ? pathToFileURL(file) : specifier, file) }),
-        );
+    const daemon = onDaemon();
+    const uncached = daemon ? [...files] : files.filter((file) => !fileImports.has(file));
+    const scanned = Array.isReadonlyArrayNonEmpty(uncached) ? findImports({ [paths.library.name]: uncached }) : [];
+    const grouped = Array.groupBy(scanned, Struct.get('file'));
+    const pairs = files.flatMap((file) => {
+        const read = () => (grouped[file] ?? []).flatMap(({ staticImportExpressions, dynamicImportExpressions }) => [...staticImportExpressions, ...dynamicImportExpressions].map((specifier) => [specifier, file] as const));
+        return daemon ? read() : fileImports.getOrInsertComputed(file, read);
+    });
+    const resolutions = pairs.map(([specifier, file]) =>
+        isBuiltin(specifier) || (!/^(?:[.#/]|file:)/u.test(specifier) && !Option.exists(Option.fromUndefinedOr(paths.findManifest(specifier, file)), (manifest) => follow(manifest) || follow(UndefinedOr.liftThrowable((at: string) => realpathSync(at))(manifest) ?? manifest)))
+            ? Result.fail(undefined)
+            : Result.try({ try: () => createRequire(file).resolve(specifier), catch: () => paths.findManifest(specifier.startsWith('#') ? pathToFileURL(file) : specifier, file) }),
+    );
     const [modules, unresolved] = Array.partition(resolutions, (entry) => entry);
     const next = Array.dedupe(modules).filter((at) => isAbsolute(at) && follow(at) && !seen.has(at));
     const packages = unresolved.filter(Predicate.isNotUndefined).map((at) => dirname(realpathSync(at)));
@@ -192,7 +209,7 @@ const computeStamps = Effect.fnUntraced(function* (workspaceRoot: string, entrie
         ]),
     );
     const offsets = Array.scan(listings, 0, (total, group) => total + group.length);
-    return entries.map(({ installed, environment }, index) => {
+    return entries.map(({ installed, environment, executables = [] }, index) => {
         const start = offsets[index] ?? 0;
         return hashArray([
             sourceHashes[index] ?? '',
@@ -202,12 +219,22 @@ const computeStamps = Effect.fnUntraced(function* (workspaceRoot: string, entrie
                     .flat()
                     .toSorted(),
             ),
-            hashObject(installed.map((at) => [at, hashFile(at)])),
+            hashObject(installed.map((at) => [at, hashFileMemo(at)])),
             hashObject(
                 environment.flatMap((name): readonly (readonly [string, string | null])[] =>
                     name.endsWith('*') ? Array.filterMap(Record.toEntries(env), ([key, value]) => (key.startsWith(name.slice(0, -1)) && Predicate.isString(value) ? Result.succeed([key, value] as const) : Result.failVoid)).toSorted(([left], [right]) => left.localeCompare(right)) : [[name, env[name] ?? null] as const],
                 ),
             ),
+            ...(executables.length > 0
+                ? [
+                      hashObject(
+                          executables.map((cmd) => {
+                              const resolved = which.sync(cmd, { nothrow: true });
+                              return [cmd, resolved === null ? null : [resolved, hashFileMemo(resolved)]] as const;
+                          }),
+                      ),
+                  ]
+                : []),
         ]);
     });
 });
@@ -219,7 +246,13 @@ const quoteCommand = (command: unknown): unknown => {
 
 const quoteCommands = Struct.evolve({ command: quoteCommand, commands: Array.map(quoteCommand) });
 
-const withSpread = <A>(items: readonly A[]): (A | '...')[] => (items[0] === '...' ? [...items] : ['...', ...items]);
+const extendDependencies = <A>(items: readonly A[]): (A | '...')[] => (items[0] === '...' ? [...items] : ['...', ...items]);
+
+const readOptional = (file: string) =>
+    FileSystem.FileSystem.use((fs) => fs.readFileString(file)).pipe(
+        Effect.asSome,
+        Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
+    );
 
 const joinLists = (earlier: Record.ReadonlyRecord<string, unknown>, later: Record.ReadonlyRecord<string, unknown>, stated: readonly Record.ReadonlyRecord<string, unknown>[] = [earlier, later]) =>
     Record.filter(
@@ -245,7 +278,7 @@ const spreadTarget = (target: TargetConfiguration): TargetConfiguration => {
                   ? Result.failVoid
                   : Result.succeed(
                         SPREAD_OPTION_KEYS.has(key) && Array.isArray(value)
-                            ? withSpread(
+                            ? extendDependencies(
                                   (key === 'commands' || key === 'cacheCommands') && (cwd !== undefined || shared !== undefined)
                                       ? value.map((entry: unknown) => {
                                             const command = Predicate.hasProperty(entry, 'command') ? entry : { command: entry };
@@ -261,9 +294,9 @@ const spreadTarget = (target: TargetConfiguration): TargetConfiguration => {
         : stated;
     return {
         ...target,
-        ...(target.dependsOn !== undefined && { dependsOn: withSpread(target.dependsOn) }),
-        ...(target.inputs !== undefined && { inputs: withSpread(target.inputs) }),
-        ...(target.outputs !== undefined && { outputs: withSpread(target.outputs) }),
+        ...(target.dependsOn !== undefined && { dependsOn: extendDependencies(target.dependsOn) }),
+        ...(target.inputs !== undefined && { inputs: extendDependencies(target.inputs) }),
+        ...(target.outputs !== undefined && { outputs: extendDependencies(target.outputs) }),
         ...(options !== undefined && { options }),
     };
 };
@@ -284,8 +317,6 @@ const emitWarnings = (warnings: readonly string[]) => {
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
-
-type createPlugin<Options> = PluginContext<Options>;
 
 const createPlugin = <Options, Encoded>(
     spec: ({ readonly name: string; readonly module?: string } | { readonly name?: string; readonly module: string }) & {
@@ -329,7 +360,7 @@ const createPlugin = <Options, Encoded>(
     const hook =
         <Context>(run: (options: Options, context: Context & Pick<PluginContext<Options>, 'targetName'>) => MaybeAsync<void>) =>
         (raw: (Encoded & TargetNames) | undefined, context: Context) =>
-            Effect.runPromise(settle(run(decodeOptions(raw), { ...context, targetName: (verb, tool) => resolveTargetName(raw, verb, tool) })));
+            Effect.runPromise(toEffect(run(decodeOptions(raw), { ...context, targetName: (verb, tool) => resolveTargetName(raw, verb, tool) })));
     const preTasksExecution: PreTasksExecution<Encoded & TargetNames> | undefined = spec.hooks?.preTasksExecution === undefined ? undefined : hook<Parameters<PreTasksExecution>[1]>(spec.hooks.preTasksExecution);
     const postTasksExecution: PostTasksExecution<Encoded & TargetNames> | undefined = spec.hooks?.postTasksExecution === undefined ? undefined : hook<Parameters<PostTasksExecution>[1]>(spec.hooks.postTasksExecution);
 
@@ -358,13 +389,13 @@ const createPlugin = <Options, Encoded>(
                                         (at) => !(UndefinedOr.liftThrowable((file: string) => realpathSync(file))(at) ?? at).split(sep).includes('node_modules') || (owner !== undefined && paths.isContained(relative(owner, at))),
                                     ),
                                 ).filter((at) => !at.endsWith('/**/*'));
-                                return { files: read, code: hashArray([pluginName, paths.library.version ?? '', manifest === undefined ? '' : (hashFile(manifest) ?? ''), ...read.map((file) => hashFile(file) ?? '')]) };
+                                return { files: read, code: hashArray([pluginName, paths.library.version ?? '', manifest === undefined ? '' : (hashFileMemo(manifest) ?? ''), ...read.map((file) => hashFileMemo(file) ?? '')]) };
                             },
                         }),
                     );
-                    const current = digest.files.every((file) => UndefinedOr.map(UndefinedOr.liftThrowable((at: string) => statSync(at))(file), ({ mtimeMs }) => Math.floor(mtimeMs) <= loadTime) ?? false);
+                    const current = !onDaemon() || digest.files.every((file) => UndefinedOr.map(UndefinedOr.liftThrowable((at: string) => statSync(at))(file), ({ mtimeMs }) => Math.floor(mtimeMs) <= loadTime) ?? false);
                     const cache = new PluginCache<readonly (StampTrackers & { readonly code: string; readonly stamp: string; readonly result: CreateNodesResult; readonly warnings: readonly string[]; readonly edges: readonly RawProjectGraphDependency[] })[]>(
-                        join(workspaceDataDirectoryForWorkspace(workspaceRoot), `${pluginName.replace(/^@/u, '').replaceAll('/', '-')}.hash`),
+                        join(paths.dataDirectory(workspaceRoot), `${pluginName.replace(/^@/u, '').replaceAll('/', '-')}.hash`),
                     );
                     const envGeneration = getDaemonClientEnvGeneration();
                     const keyFor = (file: string) => hashObject({ file, options: raw ?? {}, workspaceRoot });
@@ -383,7 +414,7 @@ const createPlugin = <Options, Encoded>(
                     if (!Array.isReadonlyArrayNonEmpty(missed)) {
                         return hitResults;
                     }
-                    const stamp = hashArray(paths.WORKSPACE_MANIFESTS.map((at) => hashFile(join(workspaceRoot, at)) ?? ''));
+                    const stamp = hashArray(paths.WORKSPACE_MANIFESTS.map((at) => hashFileMemo(join(workspaceRoot, at)) ?? ''));
                     const workspace = Option.fromUndefinedOr(workspaceMatchers.get(workspaceRoot)).pipe(
                         Option.filter((cached) => cached.stamp === stamp),
                         Option.getOrElse(() => ({ stamp, match: buildPackageJsonWorkspacesMatcher(buildPackageJsonPatterns(workspaceRoot, (file: string) => readJsonFile<PackageJson>(join(workspaceRoot, file)))) })),
@@ -442,12 +473,8 @@ const createPlugin = <Options, Encoded>(
                             return { sources: Array.dedupe([...PROJECT_MANIFESTS.map((name) => escapeGlob(posix.join(dir, name))), ...paths.WORKSPACE_MANIFESTS, ...extraSources]) };
                         },
                         glob: (globs, exclude) => Effect.tryPromise({ try: () => multiGlobWithWorkspaceContext(workspaceRoot, [...globs], exclude === undefined ? undefined : [...exclude]), catch: (cause) => new Cause.UnknownError(cause, `workspace glob ${globs.join(' ')}`) }),
-                        joinInputs: (inputs) => {
-                            const [external, kept] = Array.partition(inputs, (entry) => (Predicate.hasProperty(entry, 'externalDependencies') && Array.isArray(entry.externalDependencies) ? Result.succeed(entry.externalDependencies) : Result.fail(entry)));
-                            const packages = Array.dedupe(external.flat());
-                            return [...Array.dedupe(kept), ...(packages.length > 0 ? [{ externalDependencies: packages }] : [])];
-                        },
-                        platformInput: PLATFORM_INPUT,
+                        joinInputs: Inputs.join,
+                        platformInput: Inputs.platform(context.nxJsonConfiguration.namedInputs),
                         pack: (root, { name, outputPath, dependsOn, metadata }) => ({
                             verb: 'pack',
                             release: true,
@@ -473,13 +500,24 @@ const createPlugin = <Options, Encoded>(
                                 metadata: describe(row),
                             },
                         }),
-                        upgrade: (tool, row) => ({ ...Struct.pick(row, ['technology']), verb: 'upgrade', tool, target: { executor: `${paths.library.name}:upgrade`, inputs: [...row.inputs], options: row.options, metadata: describe(row) } }),
+                        upgrade: (tool, row) => ({
+                            ...Struct.pick(row, ['technology']),
+                            verb: 'upgrade',
+                            tool,
+                            target: {
+                                executor: `${paths.library.name}:upgrade`,
+                                ...(row.dependsOn !== undefined && { dependsOn: [...row.dependsOn] }),
+                                inputs: [...row.inputs],
+                                options: row.options,
+                                metadata: describe(row),
+                            },
+                        }),
                     };
-                    const node = yield* settle(spec.nodes(missed, pluginContext));
+                    const node = yield* toEffect(spec.nodes(missed, pluginContext));
                     const [readings, errors] = yield* Effect.partition(
                         missed,
                         (file) =>
-                            Effect.suspend(() => settle(node(file))).pipe(
+                            Effect.suspend(() => toEffect(node(file))).pipe(
                                 Effect.map((stated): { readonly file: string; readonly stated: NodeResult } => ({ file, stated: stated ?? {} })),
                                 Effect.sandbox,
                                 Effect.mapError((cause): [string, Error] => [file, cause.pipe(Cause.squash, coerceToError, (error) => (error.cause === undefined ? error : new Cause.UnknownError(error, `${error.message} (cause: ${Formatter.format(error.cause)})`)))]),
@@ -530,14 +568,8 @@ const createPlugin = <Options, Encoded>(
                                     },
                                 }),
                             }));
-                            const platforms = Platform.pipe(
-                                Schema.Array,
-                                Schema.UndefinedOr,
-                                Schema.decodeUnknownResult,
-                            )(metadata?.['platforms']).pipe(
-                                Result.getOrThrow,
-                                Option.fromUndefinedOr,
-                                Option.map((held) => Array.dedupe(held).toSorted()),
+                            const platforms = Schema.decodeUnknownOption(Platforms)(metadata?.['platforms']).pipe(
+                                Option.map((held) => Array.sort(Array.dedupe(held.filter(Schema.is(Platform))), Order.String)),
                                 Option.filter((held) => held.length < Platform.literals.length),
                             );
                             const described: NonNullable<ProjectConfiguration['metadata']> = { ...Struct.omit(metadata ?? {}, ['platforms']), ...Option.match(platforms, { onNone: () => ({}), onSome: (held) => ({ platforms: held }) }) };
@@ -556,7 +588,7 @@ const createPlugin = <Options, Encoded>(
                             const combined = Record.union(
                                 declared,
                                 {
-                                    ...(releaseTargets.length > 0 && { [resolveTargetName(raw, 'attach')]: { executor: `${paths.library.name}:attach`, dependsOn: withSpread(releaseTargets), inputs: ['...', { dependentTasksOutputFiles: '**/*' }], configurations: { release: {} } } }),
+                                    ...(releaseTargets.length > 0 && { [resolveTargetName(raw, 'attach')]: { executor: `${paths.library.name}:attach`, dependsOn: extendDependencies(releaseTargets), inputs: ['...', { dependentTasksOutputFiles: '**/*' }], configurations: { release: {} } } }),
                                     ...((Record.values(declared).some(({ outputs }) => outputs !== undefined && outputs.length > 0) || clean !== undefined) && {
                                         [resolveTargetName(raw, 'clean')]: spreadTarget({
                                             executor: `${paths.library.name}:clean`,
@@ -590,7 +622,7 @@ const createPlugin = <Options, Encoded>(
                             executor.startsWith('nx:')
                                 ? Array.empty<string>()
                                 : Option.fromUndefinedOr(closures.get(executor)).pipe(
-                                      Option.filter((prior) => prior.files.length > 0 && hashArray(prior.files.map((at) => hashFile(at) ?? '')) === prior.stamp),
+                                      Option.filter((prior) => prior.files.length > 0 && hashArray(prior.files.map((at) => hashFileMemo(at) ?? '')) === prior.stamp),
                                       Option.getOrElse(() => {
                                           const [provider, name] = parseExecutor(executor);
                                           const computed = Option.liftThrowable(readModulePackageJson)(provider, [workspaceRoot]).pipe(
@@ -610,7 +642,7 @@ const createPlugin = <Options, Encoded>(
                                                           (at) => paths.isWorkspacePath(relative(workspaceRoot, at)),
                                                       );
                                                       const read = closure.filter((at) => !at.endsWith('/**/*'));
-                                                      return { files: read, stamp: hashArray(read.map((at) => hashFile(at) ?? '')), modules: [join(folder, '**/*'), ...closure.filter((at) => !paths.isContained(relative(folder, at)))].map((at) => paths.relativize(workspaceRoot, at)) };
+                                                      return { files: read, stamp: hashArray(read.map((at) => hashFileMemo(at) ?? '')), modules: Array.dedupe([join(folder, '**/*'), ...closure.filter((at) => !paths.isContained(relative(folder, at)))].map((at) => paths.relativize(workspaceRoot, at))) };
                                                   },
                                               }),
                                           );
@@ -642,6 +674,7 @@ const createPlugin = <Options, Encoded>(
                                     ),
                                     (verb, members) => {
                                         const selective = SELECTIVE_VERBS.has(verb);
+                                        const forwarding = NON_FORWARDING_VERBS.has(verb) ? {} : ({ params: 'forward' } as const);
                                         return Array.match(selective ? members.filter(({ target: { metadata } }) => metadata?.['standalone'] !== true) : members, {
                                             onEmpty: () => [],
                                             onNonEmpty: (items) => [
@@ -649,7 +682,7 @@ const createPlugin = <Options, Encoded>(
                                                     resolveTargetName(raw, verb),
                                                     {
                                                         executor: 'nx:noop',
-                                                        dependsOn: selective ? ['...', ...items.map(({ name }) => ({ target: name, params: 'forward' as const }))] : [{ target: toolGlob(verb), params: 'forward' }],
+                                                        dependsOn: selective ? ['...', ...items.map(({ name }) => ({ target: name, ...forwarding }))] : [{ target: toolGlob(verb), ...forwarding }],
                                                         inputs: Array.dedupe(['...', ...items.flatMap(({ target: { inputs = ['default', '^default'] } }) => inputs).map((entry) => (Predicate.hasProperty(entry, 'dependentTasksOutputFiles') ? { ...entry, transitive: true } : entry))]),
                                                     } satisfies TargetConfiguration,
                                                 ] as const,
@@ -684,8 +717,9 @@ const createPlugin = <Options, Encoded>(
                                 result: { ...(Struct.keys(configured).length > 0 && { projects: configured }), ...(stated.externalNodes !== undefined && Struct.keys(stated.externalNodes).length > 0 && { externalNodes: { ...stated.externalNodes } }) } satisfies CreateNodesResult,
                                 sources: Array.dedupe([...(stated.sources ?? []), ...own.flatMap(({ root, executors }) => [...PROJECT_MANIFESTS.map((name) => escapeGlob(posix.join(root, name))), ...executors.flatMap((executor) => modules.get(executor) ?? [])])]),
                                 listings: Array.dedupe(stated.listings ?? []),
-                                installed: stated.installed ?? [],
-                                environment: stated.environment ?? [],
+                                installed: Array.dedupe(stated.installed ?? []),
+                                environment: Array.dedupe(stated.environment ?? []),
+                                ...(stated.executables !== undefined && { executables: Array.dedupe(stated.executables) }),
                                 warnings: stated.warnings ?? [],
                                 edges: stated.edges ?? [],
                             },
@@ -698,8 +732,7 @@ const createPlugin = <Options, Encoded>(
                     const fresh = evaluated.filter(({ cacheable }) => current && cacheable);
                     const freshStamps = yield* computeStamps(workspaceRoot, fresh.map(Struct.get('entry')));
                     fresh.forEach(({ file, entry }, index) => {
-                        const key = keyFor(file);
-                        cache.set(key, [{ code: digest.code, stamp: freshStamps[index] ?? '', ...entry }, ...(cache.get(key) ?? []).filter((row) => row.code !== digest.code).slice(0, 1)]);
+                        cache.set(keyFor(file), [{ code: digest.code, stamp: freshStamps[index] ?? '', ...entry }]);
                     });
                     yield* Effect.when(
                         Effect.sync(() => cache.writeToDisk()),
@@ -715,6 +748,11 @@ const createPlugin = <Options, Encoded>(
     };
 };
 
+type Plugin<Options> = PluginContext<Options>;
+
+const Plugin = Object.assign(createPlugin, { extendDependencies, readOptional });
+
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { createPlugin };
+export { Plugin };
+export type { CleanContribution, ProjectDefinition, TargetRow };

@@ -10,15 +10,15 @@ import { ChevronDown, ChevronUp, Download, Hand, Highlighter, type IconNode, Min
 import { AnnotationEditorType, AnnotationMode, getPdfFilenameFromUrl } from 'pdfjs-dist';
 import { DownloadManager, ScrollMode, SpreadMode } from 'pdfjs-dist/web/pdf_viewer.mjs';
 import { PdfError } from '#/errors';
-import { Pdf } from '#/viewer/pdfjs';
+import { Pdfjs } from '#/viewer/pdfjs';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const undetermined = new Intl.Locale('und');
 
-const fits = ['page-fit', 'page-width'] as const satisfies readonly (typeof Pdf.ScaleValue.Type)[];
+const fits = ['page-fit', 'page-width'] as const satisfies readonly (typeof Pdfjs.ScaleValue.Type)[];
 
-const tools = { Highlight: Highlighter, Text: Type, Drawing: PenLine } as const satisfies Partial<Record<typeof Pdf.Editor.Type, IconNode>>;
+const tools = { Highlight: Highlighter, Text: Type, Drawing: PenLine } as const satisfies Partial<Record<typeof Pdfjs.Editor.Type, IconNode>>;
 
 const steps = { ArrowUp: 1, ArrowDown: -1, PageUp: 10, PageDown: -10 } as const;
 
@@ -138,18 +138,18 @@ const messages = Messages.make(
 const Fit = Schema.Literals(fits);
 const Tool = Schema.Literals(Struct.keys(tools));
 const Source = Schema.Struct({ url: Schema.String, enableXfa: Schema.optionalKey(Schema.Boolean) });
-const Mode = Schema.TaggedUnion({ Preview: {}, Full: { gestures: Schema.optionalKey(Pdf.Gestures) } });
+const Mode = Schema.TaggedUnion({ Preview: {}, Full: { gestures: Schema.optionalKey(Pdfjs.Gestures) } });
 const Saved = Schema.TaggedStruct('Saved', { document: Schema.Uint8Array });
-const Emitted = Schema.Union([Pdf.Event, Saved]);
-const Order = Schema.Union([Pdf.Action, Schema.TaggedStruct('Save', {})]);
+const Emitted = Schema.Union([Pdfjs.Event, Saved]);
+const Order = Schema.Union([Pdfjs.Action, Schema.TaggedStruct('Save', {})]);
 const Secret = Schema.String.pipe(Schema.Redacted);
 class Request extends Schema.Opaque<Request>()(Schema.Struct({ seq: Schema.Int, order: Order })) {}
-class Finding extends Schema.Opaque<Finding>()(Schema.Struct({ query: Schema.String, matches: Pdf.MatchesCount })) {}
+class Finding extends Schema.Opaque<Finding>()(Schema.Struct({ query: Schema.String, matches: Pdfjs.MatchesCount })) {}
 const State = Schema.TaggedUnion({
     Opening: {},
-    Locked: { failure: Pdf.Event.cases.Failed, draft: Secret },
-    Unlocking: { failure: Pdf.Event.cases.Failed },
-    Showing: { pageLabels: Pdf.Event.cases.Ready.fields.pageLabels, snapshot: Pdf.Snapshot },
+    Locked: { failure: Pdfjs.Event.cases.Failed, draft: Secret },
+    Unlocking: { failure: Pdfjs.Event.cases.Failed },
+    Showing: { pageLabels: Pdfjs.Event.cases.Ready.fields.pageLabels, snapshot: Pdfjs.Snapshot },
 });
 const Model = Schema.Struct({
     attempt: Schema.Int,
@@ -210,7 +210,7 @@ const FindScope = Mount.makeStream('PdfReaderFind', {}, (node: HTMLElement) =>
 const Viewing = Mount.makeStream('PdfReader', { args: { source: Source, page: Schema.Int, mode: Mode, password: Model.fields.password, request: Model.fields.request } }, (container: HTMLDivElement, { source, page, mode, password, request }, changes) =>
     Stream.unwrap(
         Effect.gen(function* () {
-            const handle = yield* Pdf.mount(container, {
+            const handle = yield* Pdfjs.mount(container, {
                 ...source,
                 initialPage: page,
                 initialScale: 'page-fit',
@@ -228,7 +228,7 @@ const Viewing = Mount.makeStream('PdfReader', { args: { source: Source, page: Sc
                             handle.save.pipe(
                                 Effect.tap((document) => Effect.sync(() => new DownloadManager().download(document, source.url, getPdfFilenameFromUrl(source.url)))),
                                 Effect.map((document) => Saved.make({ document })),
-                                Effect.catchTag('PdfError', ({ reason, message }) => Effect.succeed(Pdf.Event.cases.Failed.make({ reason, message }))),
+                                Effect.catchTag('PdfError', ({ reason, message }) => Effect.succeed(Pdfjs.Event.cases.Failed.make({ reason, message }))),
                                 Effect.flatMap((outcome) => Queue.offer(outcomes, outcome)),
                             ),
                         ),
@@ -238,7 +238,7 @@ const Viewing = Mount.makeStream('PdfReader', { args: { source: Source, page: Sc
                 Effect.forkScoped,
             );
             return Stream.merge(handle.events, Stream.fromQueue(outcomes));
-        }).pipe(Effect.catchTag('PdfError', ({ reason, message }) => Effect.succeed(Stream.make(Pdf.Event.cases.Failed.make({ reason, message }))))),
+        }).pipe(Effect.catchTag('PdfError', ({ reason, message }) => Effect.succeed(Stream.make(Pdfjs.Event.cases.Failed.make({ reason, message }))))),
     ),
 );
 
@@ -266,24 +266,24 @@ const Reader = Object.assign(
                     Failed: (failure) => (Mode.guards.Full($.props.mode) && asksPassword(failure.reason) ? $.evolve({ state: State.cases.Locked.make({ failure, draft: Redacted.make('') }) }) : $.evolve({ state: State.cases.Opening.make({}) }).emit(event)),
                 }),
             Ordered: ($, { order: next }) => $.evolve({ pageText: Option.none(), request: ordered($.model.request, next) }),
-            Panned: ($, { pan }) => $.evolve({ pan, request: ordered($.model.request, Pdf.Action.cases.SetPan.make({ pan })) }),
+            Panned: ($, { pan }) => $.evolve({ pan, request: ordered($.model.request, Pdfjs.Action.cases.SetPan.make({ pan })) }),
             PageTyped: ($, { text }) => $.evolve({ pageText: Option.some(text) }),
             PageLeft: ($) => $.evolve({ pageText: Option.none() }),
             PageCommitted: ($, { page }) =>
                 $.evolve({
                     pageText: Option.none(),
-                    request: Option.match(page, { onNone: () => $.model.request, onSome: (target) => ordered($.model.request, Pdf.Action.cases.GoToPage.make({ page: target })) }),
+                    request: Option.match(page, { onNone: () => $.model.request, onSome: (target) => ordered($.model.request, Pdfjs.Action.cases.GoToPage.make({ page: target })) }),
                 }),
-            FindToggled: ($, { open }) => (open ? $.evolve({ find: (find) => Option.orElse(find, () => Option.some(Finding.make({ query: '', matches: Pdf.MatchesCount.make({ current: 0, total: 0 }) }))) }) : $.evolve({ find: Option.none(), request: ordered($.model.request, Pdf.Action.cases.CloseFind.make({})) })),
+            FindToggled: ($, { open }) => (open ? $.evolve({ find: (find) => Option.orElse(find, () => Option.some(Finding.make({ query: '', matches: Pdfjs.MatchesCount.make({ current: 0, total: 0 }) }))) }) : $.evolve({ find: Option.none(), request: ordered($.model.request, Pdfjs.Action.cases.CloseFind.make({})) })),
             QueryEdited: ($, { query }) =>
                 $.evolve({
                     find: Option.map((finding) => Finding.make({ query, matches: finding.matches })),
-                    request: ordered($.model.request, Pdf.Action.cases.Find.make({ query, kind: 'Find' })),
+                    request: ordered($.model.request, Pdfjs.Action.cases.Find.make({ query, kind: 'Find' })),
                 }),
             FindStepped: ($, { previous }) =>
                 Option.match($.model.find, {
                     onNone: () => $.model,
-                    onSome: ({ query }) => $.evolve({ request: ordered($.model.request, Pdf.Action.cases.Find.make({ query, kind: 'Again', previous })) }),
+                    onSome: ({ query }) => $.evolve({ request: ordered($.model.request, Pdfjs.Action.cases.Find.make({ query, kind: 'Again', previous })) }),
                 }),
             PasswordEdited: ($, { draft }) => $.evolve({ state: (state) => (State.guards.Locked(state) ? State.cases.Locked.make({ failure: state.failure, draft: Redacted.make(draft) }) : state) }),
             PasswordSubmitted: ($) => State.matchOrElse($.model.state, { Locked: ({ failure, draft }) => $.evolve({ attempt: $.model.attempt + 1, password: Option.some(draft), state: State.cases.Unlocking.make({ failure }) }) }, () => $.model),
@@ -308,7 +308,7 @@ const Reader = Object.assign(
                                           const current = snapshot.currentPageNumber;
                                           const shown = Option.getOrElse(Array.get(pageLabels, current - 1), () => `${current}`);
                                           const typed = Option.getOrElse(model.pageText, () => shown);
-                                          const go = (target: number) => order(Pdf.Action.cases.GoToPage.make({ page: Number.clamp(target, { minimum: 1, maximum: count }) }));
+                                          const go = (target: number) => order(Pdfjs.Action.cases.GoToPage.make({ page: Number.clamp(target, { minimum: 1, maximum: count }) }));
                                           const editing = snapshot.annotationEditorMode !== 'Disabled';
                                           return Toolbar(h, {
                                               key: 'toolbar',
@@ -322,20 +322,20 @@ const Reader = Object.assign(
                                                       .root(h.div)
                                                       .attrs({ 'aria-label': text.tools, 'data-pdf-reader-toolbar': '' })
                                                       .children(
-                                                          pressing({ value: 'zoom-out', name: text.zoomOut, icon: Minus, action: Pdf.Action.cases.StepScale.make({ delta: -1 }) }),
+                                                          pressing({ value: 'zoom-out', name: text.zoomOut, icon: Minus, action: Pdfjs.Action.cases.StepScale.make({ delta: -1 }) }),
                                                           ToggleGroup(h, {
                                                               key: 'fit',
                                                               props: { value: fits.filter((fit) => fit === snapshot.currentScaleValue), items: fits.map((value) => ({ value })) },
                                                               onEmit: ({ value }) =>
                                                                   Array.head(value).pipe(
                                                                       Option.filter(Schema.is(Fit)),
-                                                                      Option.map((fit) => order(Pdf.Action.cases.SetScale.make({ value: fit }))),
+                                                                      Option.map((fit) => order(Pdfjs.Action.cases.SetScale.make({ value: fit }))),
                                                                       Option.getOrUndefined,
                                                                   ),
                                                               view: (group) => group.root(h.div.attr('aria-label', text.fit)).children(fits.map((fit) => toolbar.button({ element: group.item({ element: h.button.key(fit), value: fit }), value: fit }).children(text[fit]))),
                                                           }),
-                                                          pressing({ value: 'zoom-in', name: text.zoomIn, icon: Plus, action: Pdf.Action.cases.StepScale.make({ delta: 1 }) }),
-                                                          pressing({ value: 'rotate', name: text.rotate, icon: RotateCw, action: Pdf.Action.cases.Rotate.make({}) }),
+                                                          pressing({ value: 'zoom-in', name: text.zoomIn, icon: Plus, action: Pdfjs.Action.cases.StepScale.make({ delta: 1 }) }),
+                                                          pressing({ value: 'rotate', name: text.rotate, icon: RotateCw, action: Pdfjs.Action.cases.Rotate.make({}) }),
                                                           Toggle(h, { element: toolbar.button({ element: h.button.key('pan'), value: 'pan' }), props: { pressed: model.pan }, onToggle: ({ pressed }) => Message.Panned({ pan: pressed }) })
                                                               .attrs({ 'aria-label': text.pan, title: text.pan })
                                                               .children(Icon(h, { key: 'pan', props: { icon: Hand } })),
@@ -345,7 +345,7 @@ const Reader = Object.assign(
                                                                     props: { value: Struct.keys(tools).filter((tool) => tool === snapshot.annotationEditorMode), items: Struct.keys(tools).map((value) => ({ value })) },
                                                                     onEmit: ({ value }) =>
                                                                         order(
-                                                                            Pdf.Action.cases.Edit.make({
+                                                                            Pdfjs.Action.cases.Edit.make({
                                                                                 editor: Array.head(value).pipe(
                                                                                     Option.filter(Schema.is(Tool)),
                                                                                     Option.getOrElse(() => 'None' as const),
@@ -460,7 +460,7 @@ const Reader = Object.assign(
                     h.div
                         .key(`stage-${model.attempt}`)
                         .attrs({ 'data-pdf-reader-stage': '', 'data-pan': model.pan ? '' : undefined, role: full ? 'region' : undefined, 'aria-label': full ? text.document : undefined, tabindex: full ? '0' : undefined })
-                        .on('dblclick', () => (model.pan ? order(Pdf.Action.cases.StepScale.make({ delta: 1 })) : undefined))
+                        .on('dblclick', () => (model.pan ? order(Pdfjs.Action.cases.StepScale.make({ delta: 1 })) : undefined))
                         .onMount(Viewing({ source, page, mode, password: model.password, request: model.request }).pipe(Mount.map((event) => Message.Received({ event }))))
                         .children(h.div.class('pdfViewer')),
                 ),

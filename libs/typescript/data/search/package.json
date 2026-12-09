@@ -35,6 +35,7 @@
     },
     "dependencies": {
         "@leeoniya/ufuzzy": "catalog:",
+        "@rasm/errors": "workspace:*",
         "@rasm/format": "workspace:*"
     },
     "devDependencies": {

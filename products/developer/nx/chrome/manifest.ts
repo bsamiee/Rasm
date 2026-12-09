@@ -1,6 +1,5 @@
-import { zip } from '@rasm/nx/zip';
+import { NxError } from '@rasm/nx/errors';
 import { Array, Effect, Order, Schema } from 'effect';
-import { ChromeError } from '#/errors';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -16,8 +15,12 @@ class Manifest extends Schema.Class<Manifest, { readonly brand: unique symbol }>
     static readonly file = 'manifest.json';
     static readonly order = Order.mapInput(Array.makeOrder(Order.Number), (version: string) => Array.pad(version.split('.').map(Number), 4, 0));
     static readonly #decode = Schema.decodeEffect(Schema.fromJsonString(Manifest));
-    static readonly decode = (text: string, file: string) => Manifest.#decode(text).pipe(Effect.mapError(ChromeError.of({ _tag: 'Undecodable' }, file)));
-    static readonly read = (archive: string) => Effect.flatMap(zip.read(archive, Manifest.file), (bytes) => Manifest.decode(new TextDecoder().decode(bytes), `${archive}/${Manifest.file}`));
+    static readonly decode = (text: string, file: string) => Manifest.#decode(text).pipe(Effect.mapError(NxError.from({ _tag: 'Undecodable', files: [file] }, file)));
+    static readonly read = (archive: string) =>
+        Effect.promise(() => import('@rasm/nx/delivery/zip-archive')).pipe(
+            Effect.flatMap(({ ZipArchive }) => ZipArchive.read(archive, Manifest.file)),
+            Effect.flatMap((bytes) => Manifest.decode(new TextDecoder().decode(bytes), `${archive}/${Manifest.file}`)),
+        );
     get display() {
         return this.version_name ?? this.version;
     }

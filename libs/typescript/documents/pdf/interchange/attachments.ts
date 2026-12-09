@@ -1,7 +1,8 @@
-import { Array, ByteSize, Cause, DateTime, Effect, Option, Record, Schema, Struct } from 'effect';
+import { Array, ByteSize, Cause, DateTime, Effect, Function, Option, Record, Schema, Struct } from 'effect';
 import type { PDFDocument, PDFObject } from 'mupdf';
 import { MIMEType } from 'whatwg-mimetype';
 import { PdfError } from '#/errors';
+import { PdfObject } from '#/pdf-object';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -41,8 +42,6 @@ class Collection extends Schema.Opaque<Collection>()(Schema.Struct({ view: Schem
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const present = (value: PDFObject): Option.Option<PDFObject> => Option.liftPredicate(value, (held) => !held.isNull());
-
 const undated = (instant: DateTime.Utc | undefined): Date =>
     Option.fromUndefinedOr(instant).pipe(
         Option.getOrElse(() => DateTime.subtract(DateTime.makeUnsafe(0), { seconds: 1 })),
@@ -50,42 +49,37 @@ const undated = (instant: DateTime.Utc | undefined): Date =>
     );
 
 const find = (document: PDFDocument, name: string): Effect.Effect<PDFObject, PdfError | Cause.NoSuchElementError> =>
-    Effect.try({ try: () => Record.get(document.getEmbeddedFiles(), name), catch: PdfError.of(ENGINE, `attachment ${name}`) }).pipe(
-        Effect.flatMap((found) =>
-            found.pipe(
-                Effect.fromOption,
-                Effect.mapError(() => new Cause.NoSuchElementError(`attachment ${name} absent from the document`)),
-            ),
-        ),
-    );
+    Effect.try({ try: () => Record.get(document.getEmbeddedFiles(), name), catch: PdfError.from(ENGINE, `attachment ${name}`) }).pipe(Effect.flatMap((found) => Effect.fromOption(found, () => new Cause.NoSuchElementError(`attachment ${name} absent from the document`))));
 
 const withdraw = (document: PDFDocument, specification: PDFObject, name: string): void => {
     const catalog = document.getTrailer().get('Root');
-    Option.toArray(present(catalog.get('AF'))).forEach((associated) => {
-        Array.match(
-            Array.allocate(associated.length)
-                .keys()
-                .map((index) => associated.get(index))
-                .filter((file) => file.asIndirect() !== specification.asIndirect())
-                .toArray(),
-            {
-                onEmpty: () => {
-                    catalog.delete('AF');
-                },
-                onNonEmpty: (kept) => {
-                    catalog.put('AF', kept);
-                },
+    PdfObject.present(catalog.get('AF')).pipe(
+        Option.match({
+            onNone: Function.constVoid,
+            onSome: (associated) => {
+                Array.match(
+                    PdfObject.elements(associated).filter((file) => file.asIndirect() !== specification.asIndirect()),
+                    {
+                        onEmpty: () => {
+                            catalog.delete('AF');
+                        },
+                        onNonEmpty: (kept) => {
+                            catalog.put('AF', kept);
+                        },
+                    },
+                );
             },
-        );
-    });
-    present(catalog.get('Collection', 'D'))
-        .pipe(
-            Option.filter((initial) => initial.isString() && initial.asString() === name),
-            Option.toArray,
-        )
-        .forEach(() => {
-            catalog.get('Collection').delete('D');
-        });
+        }),
+    );
+    PdfObject.present(catalog.get('Collection', 'D')).pipe(
+        Option.filter((initial) => initial.isString() && initial.asString() === name),
+        Option.match({
+            onNone: Function.constVoid,
+            onSome: () => {
+                catalog.get('Collection').delete('D');
+            },
+        }),
+    );
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -99,42 +93,41 @@ const Attachments = {
         return yield* Effect.try({
             try: () =>
                 Record.toEntries(document.getEmbeddedFiles()).flatMap(([name, specification]) =>
-                    Option.firstSomeOf(['UF', 'F'].map((key) => present(specification.get('EF', key)).pipe(Option.filter((stream) => stream.isStream())))).pipe(
+                    Option.firstSomeOf(['UF', 'F'].map((key) => PdfObject.present(specification.get('EF', key)).pipe(Option.filter((stream) => stream.isStream())))).pipe(
                         Option.map((stream) => {
                             const { mimetype, creationDate, modificationDate } = document.getFilespecParams(specification);
-                            const dated = (key: string, date: Date) => present(stream.get('Params', key)).pipe(Option.map(() => DateTime.fromDateUnsafe(date)));
+                            const dated = (key: string, date: Date) => PdfObject.present(stream.get('Params', key)).pipe(Option.map(() => DateTime.fromDateUnsafe(date)));
                             return Attachment.make({
                                 name,
                                 media: Option.fromNullOr(MIMEType.parse(mimetype)),
-                                size: present(stream.get('Params', 'Size')).pipe(
+                                size: PdfObject.present(stream.get('Params', 'Size')).pipe(
                                     Option.filter((size) => size.isNumber()),
                                     Option.match({ onNone: () => stream.readStream().getLength(), onSome: (size) => size.asNumber() }),
                                     ByteSize.bytes,
                                 ),
                                 created: dated('CreationDate', creationDate),
                                 modified: dated('ModDate', modificationDate),
-                                description: present(specification.get('Desc')).pipe(
-                                    Option.filter((text) => text.isString()),
-                                    Option.map((text) => text.asString()),
-                                ),
-                                relationship: present(specification.get('AFRelationship')).pipe(
-                                    Option.filter((relation) => relation.isName()),
-                                    Option.flatMap((relation) => Schema.decodeUnknownOption(Relationship)(relation.asName())),
-                                ),
+                                description: PdfObject.text(specification.get('Desc')),
+                                relationship: PdfObject.named(specification.get('AFRelationship')).pipe(Option.flatMap(Schema.decodeUnknownOption(Relationship))),
                             });
                         }),
                         Option.toArray,
                     ),
                 ),
-            catch: PdfError.of(ENGINE, 'attachments'),
+            catch: PdfError.from(ENGINE, 'attachments'),
         });
     }),
     add: Effect.fn('Attachments.add')(function* (document: PDFDocument, { name, media, bytes, created, modified, description, relationship, checksum }: Source) {
         yield* Effect.try({
             try: () => {
-                Option.toArray(Record.get(document.getEmbeddedFiles(), name)).forEach((replaced) => {
-                    withdraw(document, replaced, name);
-                });
+                Record.get(document.getEmbeddedFiles(), name).pipe(
+                    Option.match({
+                        onNone: Function.constVoid,
+                        onSome: (replaced) => {
+                            withdraw(document, replaced, name);
+                        },
+                    }),
+                );
                 const specification = document.addEmbeddedFile(name, media.essence, bytes, undated(created), undated(modified), checksum);
                 Record.toEntries(
                     Record.getSomes({
@@ -144,26 +137,31 @@ const Attachments = {
                 ).forEach(([key, value]) => {
                     specification.put(key, value);
                 });
-                Option.toArray(Option.fromUndefinedOr(relationship)).forEach(() => {
-                    const catalog = document.getTrailer().get('Root');
-                    Option.match(present(catalog.get('AF')), {
-                        onNone: () => {
-                            catalog.put('AF', [specification]);
+                Option.fromUndefinedOr(relationship).pipe(
+                    Option.match({
+                        onNone: Function.constVoid,
+                        onSome: () => {
+                            const catalog = document.getTrailer().get('Root');
+                            Option.match(PdfObject.present(catalog.get('AF')), {
+                                onNone: () => {
+                                    catalog.put('AF', [specification]);
+                                },
+                                onSome: (associated) => {
+                                    associated.push(specification);
+                                },
+                            });
                         },
-                        onSome: (associated) => {
-                            associated.push(specification);
-                        },
-                    });
-                });
+                    }),
+                );
                 document.insertEmbeddedFile(name, specification);
             },
-            catch: PdfError.of(ENGINE, `attachment ${name}`),
+            catch: PdfError.from(ENGINE, `attachment ${name}`),
         });
     }),
     read: Effect.fn('Attachments.read')(function* (document: PDFDocument, name: string) {
         const specification = yield* find(document, name);
-        const contents = yield* Effect.try({ try: () => document.getEmbeddedFileContents(specification), catch: PdfError.of(ENGINE, `attachment ${name}`) });
-        return yield* Effect.fromNullishOr(contents).pipe(Effect.mapBoth({ onFailure: PdfError.of({ _tag: 'Missing' }, `attachment ${name} contents`), onSuccess: (buffer) => buffer.asUint8Array().slice() }));
+        const contents = yield* Effect.try({ try: () => document.getEmbeddedFileContents(specification), catch: PdfError.from(ENGINE, `attachment ${name}`) });
+        return yield* Effect.fromNullishOr(contents).pipe(Effect.mapBoth({ onFailure: PdfError.from({ _tag: 'Missing' }, `attachment ${name} contents`), onSuccess: (buffer) => buffer.asUint8Array().slice() }));
     }),
     remove: Effect.fn('Attachments.remove')(function* (document: PDFDocument, name: string) {
         const specification = yield* find(document, name);
@@ -172,13 +170,13 @@ const Attachments = {
                 withdraw(document, specification, name);
                 document.deleteEmbeddedFile(name);
             },
-            catch: PdfError.of(ENGINE, `attachment ${name}`),
+            catch: PdfError.from(ENGINE, `attachment ${name}`),
         });
     }),
     collection: Effect.fn('Attachments.collection')(function* (document: PDFDocument) {
         return yield* Effect.try({
             try: () =>
-                present(document.getTrailer().get('Root', 'Collection')).pipe(
+                PdfObject.present(document.getTrailer().get('Root', 'Collection')).pipe(
                     Option.filter((collection) => collection.isDictionary()),
                     Option.map((collection) =>
                         Collection.make({
@@ -186,15 +184,14 @@ const Attachments = {
                                 Option.map(([view]) => view),
                                 Option.getOrElse(() => 'Details' as const),
                             ),
-                            ...present(collection.get('D')).pipe(
-                                Option.filter((initial) => initial.isString()),
-                                Option.map((initial) => ({ initial: initial.asString() })),
+                            ...PdfObject.text(collection.get('D')).pipe(
+                                Option.map((initial) => ({ initial })),
                                 Option.getOrUndefined,
                             ),
                         }),
                     ),
                 ),
-            catch: PdfError.of(ENGINE, 'portfolio collection'),
+            catch: PdfError.from(ENGINE, 'portfolio collection'),
         });
     }),
     setCollection: Effect.fn('Attachments.setCollection')(function* (document: PDFDocument, collection: Option.Option<Collection>) {
@@ -217,14 +214,19 @@ const Attachments = {
                         const dictionary = document.newDictionary();
                         dictionary.put('Type', document.newName('Collection'));
                         dictionary.put('View', document.newName(VIEWS[view]));
-                        Option.toArray(Option.fromUndefinedOr(initial)).forEach((first) => {
-                            dictionary.put('D', document.newString(first));
-                        });
+                        Option.fromUndefinedOr(initial).pipe(
+                            Option.match({
+                                onNone: Function.constVoid,
+                                onSome: (first) => {
+                                    dictionary.put('D', document.newString(first));
+                                },
+                            }),
+                        );
                         catalog.put('Collection', dictionary);
                     },
                 });
             },
-            catch: PdfError.of(ENGINE, 'portfolio collection'),
+            catch: PdfError.from(ENGINE, 'portfolio collection'),
         });
     }),
 } as const;

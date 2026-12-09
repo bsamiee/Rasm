@@ -1,7 +1,5 @@
-import { checks } from '@rasm/vite/checks';
-import { chromeExtension } from '@rasm/vite/chrome-extension';
-import { defineConfig } from 'vite';
+import { chromeExtension } from '@rasm/web-extension/vite.node';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-export default defineConfig({ plugins: [checks(), chromeExtension()] });
+export default chromeExtension();

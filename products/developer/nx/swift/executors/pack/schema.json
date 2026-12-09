@@ -93,14 +93,14 @@
         },
         "outputs": {
             "type": "array",
-            "description": "Paths the target outputs name as {options.outputs.<n>}",
+            "description": "Paths declared as task outputs via {options.outputs.<n>}",
             "items": {
                 "type": "string"
             }
         },
         "dryRun": {
             "type": "boolean",
-            "description": "Previews packaging and notarization steps without writing files, default from NX_DRY_RUN"
+            "description": "Default from NX_DRY_RUN"
         },
         "__unparsed__": {
             "type": "array",

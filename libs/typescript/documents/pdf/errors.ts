@@ -1,38 +1,28 @@
-import { ErrorReporter, type LogLevel, Record, Schema, String } from 'effect';
+import { ReasonError } from '@rasm/errors/reason';
+import { ErrorReporter, type LogLevel, Schema } from 'effect';
 import { Standard } from '#/conformance/standard';
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Engine = Schema.Literals(['mupdf', 'pdfjs', 'kura', 'ghostscript', 'libpdf', 'pkijs', 'page-validation', 'pdfnative', 'printing-services', 'qpdf', 'pixelmatch', 'chromium', 'gotenberg', 'typst', 'paddle', 'vision']);
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-class PdfError extends Schema.TaggedError<PdfError, { readonly brand: unique symbol }>()('PdfError', {
-    reason: Schema.TaggedUnion({
+class PdfError extends Schema.TaggedError<PdfError, { readonly brand: unique symbol }>()(
+    'PdfError',
+    ReasonError.fields({
         Malformed: {},
         Missing: {},
         Unavailable: {},
         PasswordRequired: {},
         PasswordRejected: {},
-        Unsupported: { engine: Engine },
-        Nonconforming: { engine: Engine, suggested: Schema.optionalKey(Standard) },
-        Engine: { engine: Engine },
-        Exit: { engine: Engine, code: Schema.Int },
+        Unsupported: { engine: Schema.NonEmptyString },
+        Nonconforming: { engine: Schema.NonEmptyString, suggested: Schema.optionalKey(Standard) },
+        Engine: { engine: Schema.NonEmptyString },
+        Exit: { engine: Schema.NonEmptyString, code: Schema.Int },
     }),
-    subject: Schema.String,
-    cause: Schema.optionalKey(Schema.Defect()),
-    message: Schema.String,
-}) {
+) {
     // --- [CONSTRUCTORS]
 
-    static readonly Engine = Engine;
+    static readonly of = (reason: PdfError['reason'], subject: string, cause?: unknown) => PdfError.make(ReasonError.input(reason, subject, cause, (value) => (Schema.is(Standard)(value) ? Standard.designation(value) : undefined)));
 
-    static readonly of =
-        (reason: PdfError['reason'], subject: string) =>
-        (cause?: unknown): PdfError => {
-            const { _tag, ...fields } = reason;
-            return PdfError.make({ reason, subject, ...(cause === undefined ? {} : { cause }), message: [subject, String.toLowerCase(_tag), ...Record.values<string, string | number>(fields)].join(' ') });
-        };
+    static readonly from = (reason: PdfError['reason'], subject: string) => (cause?: unknown) => PdfError.of(reason, subject, cause);
 
     // --- [REPORTING]
 
@@ -42,9 +32,12 @@ class PdfError extends Schema.TaggedError<PdfError, { readonly brand: unique sym
         return PdfError.#severity[this.reason._tag];
     }
 
+    override get [ErrorReporter.ignore](): boolean {
+        return this[ErrorReporter.severity] === 'Info';
+    }
+
     override get [ErrorReporter.attributes]() {
-        const { _tag, ...fields } = this.reason;
-        return { subject: this.subject, reason: _tag, ...fields };
+        return ReasonError.attributes(this);
     }
 }
 

@@ -1,8 +1,9 @@
 import { Box } from '@rasm/vector/primitives/box';
-import { Array, Cause, Effect, Number, Option, Record, Schema, Struct } from 'effect';
-import type { LinkDestType, OutlineIterator, PDFDocument, PDFObject } from 'mupdf';
+import { Array, Effect, Number, Option, Record, Schema, Struct } from 'effect';
+import type { LinkDestType, OutlineIterator, PDFDocument } from 'mupdf';
 import { Document } from '#/document';
 import { PdfError } from '#/errors';
+import { PdfObject } from '#/pdf-object';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -16,7 +17,6 @@ const STYLES = { Decimal: 'PAGE_LABEL_DECIMAL', RomanUpper: 'PAGE_LABEL_ROMAN_UC
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Coordinate = Schema.optionalKey(Schema.Finite);
-const Page = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
 const View = Schema.TaggedUnion({
     XYZ: { left: Coordinate, top: Coordinate, zoom: Schema.Finite.check(Schema.isGreaterThan(0)).pipe(Schema.optionalKey) },
@@ -29,7 +29,7 @@ const View = Schema.TaggedUnion({
     FitR: { bounds: Box },
 } satisfies Record<LinkDestType, Schema.Struct.Fields>);
 
-const Target = Schema.TaggedUnion({ External: { uri: Schema.URL }, Internal: { page: Page, view: View } });
+const Target = Schema.TaggedUnion({ External: { uri: Schema.URL }, Internal: { page: Schema.Natural, view: View } });
 
 const fields = { title: Schema.optionalKey(Schema.String), target: Schema.optionalKey(Target), open: Schema.Boolean };
 
@@ -37,7 +37,7 @@ class Item extends Schema.Opaque<Item>()(Schema.Struct({ ...fields, children: Sc
 
 class Range extends Schema.Opaque<Range>()(
     Schema.Struct({
-        start: Page,
+        start: Schema.Natural,
         style: Schema.Literals(Struct.keys(STYLES)).pipe(Schema.optionalKey),
         prefix: Schema.optionalKey(Schema.String),
         first: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).pipe(Schema.optionalKey),
@@ -100,17 +100,6 @@ const destination = (document: PDFDocument, link: string): Option.Option<typeof 
         },
     });
 
-const reach = (document: PDFDocument, pages: readonly number[]): Effect.Effect<void, Cause.NoSuchElementError> =>
-    Effect.forEach(
-        pages,
-        (page) =>
-            Effect.when(
-                new Cause.NoSuchElementError(`page index ${page} outside a document of ${document.countPages()} pages`),
-                Effect.sync(() => page >= document.countPages()),
-            ),
-        { discard: true },
-    );
-
 const pages = Target.match({ External: (): readonly number[] => [], Internal: ({ page }) => [page] });
 
 const read = (document: PDFDocument, outline: NonNullable<ReturnType<PDFDocument['loadOutline']>>): readonly Item[] =>
@@ -157,21 +146,6 @@ const place = (document: PDFDocument, iterator: OutlineIterator, items: readonly
     });
 };
 
-const entries = (node: PDFObject): readonly (readonly [number, PDFObject])[] =>
-    Option.liftPredicate(node, (tree) => tree.isDictionary()).pipe(
-        Option.map((tree) => {
-            const numbers = tree.get('Nums');
-            const kids = tree.get('Kids');
-            return [
-                ...Array.makeBy(Math.floor(numbers.length / 2), (pair) => [numbers.get(pair * 2).asNumber(), numbers.get(pair * 2 + 1)] as const),
-                ...Array.allocate(kids.length)
-                    .keys()
-                    .flatMap((index) => entries(kids.get(index))),
-            ];
-        }),
-        Option.getOrElse((): readonly (readonly [number, PDFObject])[] => []),
-    );
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Navigation = {
@@ -181,10 +155,10 @@ const Navigation = {
     Range,
     Link,
     outline: Effect.fn('Navigation.outline')(function* (document: PDFDocument) {
-        return yield* Effect.try({ try: () => read(document, document.loadOutline() ?? []), catch: PdfError.of(ENGINE, 'outline') });
+        return yield* Effect.try({ try: () => read(document, document.loadOutline() ?? []), catch: PdfError.from(ENGINE, 'outline') });
     }),
     setOutline: Effect.fn('Navigation.setOutline')(function* (document: PDFDocument, items: readonly Item[]) {
-        yield* reach(document, targets(items).flatMap(pages));
+        yield* Document.ensurePages(document, targets(items).flatMap(pages));
         const iterator = yield* Document.acquire(() => document.outlineIterator(), 'outline');
         yield* Effect.try({
             try: () => {
@@ -195,22 +169,22 @@ const Navigation = {
                     });
                 place(document, iterator, items);
             },
-            catch: PdfError.of(ENGINE, 'outline'),
+            catch: PdfError.from(ENGINE, 'outline'),
         });
     }, Effect.scoped),
     labels: Effect.fn('Navigation.labels')(function* (document: PDFDocument) {
         const mupdf = yield* Document.mupdf;
         return yield* Effect.try({
             try: () =>
-                entries(document.getTrailer().get('Root', 'PageLabels')).map(([start, range]) =>
+                PdfObject.numberTree(document.getTrailer().get('Root', 'PageLabels')).map(([start, range]) =>
                     Range.make({
                         start,
                         ...Record.findFirst(STYLES, (member) => mupdf.PDFDocument[member] === range.get('S').asName()).pipe(
                             Option.map(([style]) => ({ style })),
                             Option.getOrUndefined,
                         ),
-                        ...Option.liftPredicate(range.get('P'), (prefix) => prefix.isString()).pipe(
-                            Option.map((prefix) => ({ prefix: prefix.asString() })),
+                        ...PdfObject.text(range.get('P')).pipe(
+                            Option.map((prefix) => ({ prefix })),
                             Option.getOrUndefined,
                         ),
                         ...Option.liftPredicate(range.get('St'), (first) => first.isNumber()).pipe(
@@ -219,12 +193,12 @@ const Navigation = {
                         ),
                     }),
                 ),
-            catch: PdfError.of(ENGINE, 'page labels'),
+            catch: PdfError.from(ENGINE, 'page labels'),
         });
     }),
     setLabels: Effect.fn('Navigation.setLabels')(function* (document: PDFDocument, ranges: readonly Range[]) {
         const decoded = yield* Schema.decodeEffect(Ranges)(ranges);
-        yield* reach(
+        yield* Document.ensurePages(
             document,
             decoded.map(({ start }) => start),
         );
@@ -236,20 +210,20 @@ const Navigation = {
                     document.setPageLabels(start, Option.match(Option.fromUndefinedOr(style), { onNone: () => mupdf.PDFDocument.PAGE_LABEL_NONE, onSome: (named) => mupdf.PDFDocument[STYLES[named]] }), prefix, first);
                 });
             },
-            catch: PdfError.of(ENGINE, 'page labels'),
+            catch: PdfError.from(ENGINE, 'page labels'),
         });
     }),
     links: Effect.fn('Navigation.links')(function* (document: PDFDocument, index: number) {
         const page = yield* Document.page(document, index);
         return yield* Effect.try({
             try: () => page.getLinks().map((link) => Link.make({ bounds: Document.box.get(link.getBounds()), target: destination(document, link.getURI()) })),
-            catch: PdfError.of(ENGINE, `page ${index + 1} links`),
+            catch: PdfError.from(ENGINE, `page ${index + 1} links`),
         });
     }, Effect.scoped),
     link: Effect.fn('Navigation.link')(function* (document: PDFDocument, index: number, { bounds, target }: { readonly bounds: Box; readonly target: typeof Target.Type }) {
-        yield* reach(document, pages(target));
+        yield* Document.ensurePages(document, pages(target));
         const page = yield* Document.page(document, index);
-        yield* Effect.try({ try: () => page.createLink(Document.box.set(bounds), uri(document, target)), catch: PdfError.of(ENGINE, `page ${index + 1} link`) });
+        yield* Effect.try({ try: () => page.createLink(Document.box.set(bounds), uri(document, target)), catch: PdfError.from(ENGINE, `page ${index + 1} link`) });
     }, Effect.scoped),
 } as const;
 

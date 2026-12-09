@@ -1,13 +1,11 @@
 {
     "extends": "../../../../../tsconfig.base.json",
     "compilerOptions": {
+        "emitDeclarationOnly": true,
         "types": ["node"]
     },
     "include": ["**/*.node.ts"],
     "references": [
-        {
-            "path": "../../platform/object-model/tsconfig.lib.json"
-        },
         {
             "path": "../../../system/process"
         }

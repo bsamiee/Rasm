@@ -1,6 +1,6 @@
 import { SqliteClient } from '@effect/sql-sqlite-do';
-import { Engine } from '#/dialects/engine';
 import { sqliteDialect } from '#/dialects/sqlite/dialect';
+import { Engine } from '#/engine';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

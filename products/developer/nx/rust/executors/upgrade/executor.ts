@@ -1,10 +1,10 @@
 import { join, resolve } from 'node:path';
 import { executor } from '@rasm/nx/executor';
-import { newest } from '@rasm/nx/newest';
-import { run } from '@rasm/process/run';
+import { selectNewest } from '@rasm/nx/release/select-newest';
+import { run } from '@rasm/process/child/run';
 import { Array, Console, Effect, FileSystem, Option, Predicate, Record, Schema, SemVer, Struct } from 'effect';
 import { Toml } from 'effect/encoding';
-import { readReleases } from '#/registry';
+import { readReleases } from '#/read-releases';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -28,11 +28,11 @@ const CatalogEntry = Schema.Union([Schema.String, Schema.Struct({ version: Schem
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const upgradeRust = executor(
+const upgrade = executor(
     Schema.Struct({
         cwd: Schema.String.annotate({ description: 'Cargo workspace root, relative to the Nx workspace root', default: '.' }).pipe(Schema.withDecodingDefaultKey(Effect.succeed('.'))),
         dylint: Schema.Boolean.annotate({ description: 'Runs cargo dylint upgrade --quiet before upgrading Cargo requirements when true', default: false }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
-        dryRun: Schema.Boolean.annotate({ description: 'Default from NX_DRY_RUN' }).pipe(Schema.optionalKey),
+        dryRun: executor.dryRun,
     }).annotate({
         description: 'Upgrades Dylint libraries when present, moves unpinned Cargo requirements to their newest releases including qualifying prereleases, formats manifests with Tombi when installed, and updates Cargo.lock',
     }),
@@ -52,7 +52,7 @@ const upgradeRust = executor(
         const selected = Array.zip(names, releases).flatMap(([name, held]) => {
             const offered = held.filter(({ yanked }) => !yanked);
             return Array.findFirst(offered, ({ version }) => !SemVer.isPrerelease(version)).pipe(
-                Option.flatMap(({ version }) => newest(version, offered)),
+                Option.flatMap(({ version }) => selectNewest(version, offered)),
                 Option.match({ onNone: Array.empty<string>, onSome: ({ version }) => ['--package', `${name}@${SemVer.format(version)}`] }),
             );
         });
@@ -64,4 +64,4 @@ const upgradeRust = executor(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { upgradeRust };
+export { upgrade };

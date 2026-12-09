@@ -1,41 +1,63 @@
 import { RestError } from '@confluentinc/schemaregistry';
-import { isRetriable } from '@confluentinc/schemaregistry/dist/retry-helper.js';
-import { ErrorReporter, type LogLevel, Match, Record, Schema, String, Struct } from 'effect';
+import { ReasonError } from '@rasm/errors/reason';
+import { ErrorReporter, type LogLevel, Match, Schema } from 'effect';
 import { HttpClient } from 'effect/http';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const retriableStatuses: ReadonlySet<number> = new Set([408, 429, 500, 502, 503, 504]);
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-class SchemaRegistryError extends Schema.TaggedError<SchemaRegistryError, { readonly brand: unique symbol }>()('SchemaRegistryError', {
-    reason: Schema.TaggedUnion({
+class SchemaRegistryError extends Schema.TaggedError<SchemaRegistryError, { readonly brand: unique symbol }>()(
+    'SchemaRegistryError',
+    ReasonError.fields({
         Unavailable: { status: Schema.optionalKey(Schema.Finite) },
         Rejected: { status: Schema.Finite, errorCode: Schema.Finite },
         Serialization: {},
         Configuration: {},
     }),
-    subject: Schema.String,
-    cause: Schema.optionalKey(Schema.Defect()),
-    message: Schema.String,
-}) {
+) {
+    // --- [DESCRIPTORS]
+
+    static readonly #severityByReason = {
+        Unavailable: 'Warn',
+        Rejected: 'Error',
+        Serialization: 'Info',
+        Configuration: 'Error',
+    } as const satisfies Record<SchemaRegistryError['reason']['_tag'], LogLevel.Severity>;
+
     // --- [CONSTRUCTORS]
 
-    static readonly of = (reason: SchemaRegistryError['reason'], subject: string) => (cause?: unknown) => SchemaRegistryError.make({ reason, subject, ...(cause === undefined ? {} : { cause }), message: [subject, String.noCase(reason._tag), ...Record.values(Struct.omit(reason, ['_tag']))].join(' ') });
+    static readonly of = (reason: SchemaRegistryError['reason'], subject: string, cause?: unknown) => SchemaRegistryError.make(ReasonError.input(reason, subject, cause));
+
+    static readonly from = (reason: SchemaRegistryError['reason'], subject: string) => (cause?: unknown) => SchemaRegistryError.of(reason, subject, cause);
 
     static readonly fromForeign = (subject: string) => (cause: unknown) =>
         SchemaRegistryError.of(
             Match.value(cause).pipe(
                 Match.withReturnType<SchemaRegistryError['reason']>(),
-                Match.when(Match.instanceOf(RestError), ({ status, errorCode }) => (isRetriable(status) ? { _tag: 'Unavailable', status } : { _tag: 'Rejected', status, errorCode })),
+                Match.when(Match.instanceOf(RestError), ({ status, errorCode }) => (retriableStatuses.has(status) ? { _tag: 'Unavailable', status } : { _tag: 'Rejected', status, errorCode })),
                 Match.when({ cause: HttpClient.isTransientError }, () => ({ _tag: 'Unavailable' })),
                 Match.orElse(() => ({ _tag: 'Serialization' })),
             ),
             subject,
-        )(cause);
+            cause,
+        );
 
     // --- [REPORTING]
 
-    override readonly [ErrorReporter.severity]: LogLevel.Severity = ({ Unavailable: 'Warn', Rejected: 'Error', Serialization: 'Info', Configuration: 'Error' } as const)[this.reason._tag];
+    override get [ErrorReporter.severity](): LogLevel.Severity {
+        return SchemaRegistryError.#severityByReason[this.reason._tag];
+    }
 
-    override readonly [ErrorReporter.attributes] = { reason: this.reason._tag, subject: this.subject };
+    override get [ErrorReporter.ignore](): boolean {
+        return this[ErrorReporter.severity] === 'Info';
+    }
+
+    override get [ErrorReporter.attributes]() {
+        return ReasonError.attributes(this);
+    }
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

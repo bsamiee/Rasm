@@ -1,10 +1,10 @@
 import { tmpdir } from 'node:os';
+import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
-import { paths } from '@rasm/nx/paths';
-import { run } from '@rasm/process/run';
+import { paths } from '@rasm/nx/workspace/paths';
+import { run } from '@rasm/process/child/run';
 import { Array, Config, Console, Effect, FileSystem, Option, Path, Predicate, Record, Schema, Stream, String } from 'effect';
 import { Xml } from 'effect/encoding';
-import { BlenderError } from '#/errors';
 import { Manifest } from '#/manifest';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -17,7 +17,7 @@ const named = (nodes: Xml.Element['children'], name: string) => nodes.filter((no
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const testBlenderHost = executor(
+const testHost = executor(
     Schema.Struct({
         manifest: Schema.NonEmptyString.annotate({ description: 'Workspace-relative path to blender_manifest.toml of the extension under test' }),
         workspace: Schema.NonEmptyString.annotate({ description: 'Workspace-relative path to the owning uv.lock workspace root of the pytest harness' }),
@@ -33,12 +33,12 @@ const testBlenderHost = executor(
         const subject = `${project.name}:${targetName}`;
         const [declaredPath, cases] = [path.resolve(root, manifest), path.resolve(root, project.data.root)];
         const declared = yield* Manifest.parse(yield* fs.readFileString(declaredPath), manifest);
-        const [archive] = yield* declared.archives(root, yield* files, subject).pipe(Effect.filterOrFail(Predicate.isTupleOf(1), (archives) => BlenderError.of({ _tag: 'Ambiguous', archives }, subject)()));
+        const [archive] = yield* declared.archives(root, yield* files, subject).pipe(Effect.filterOrFail(Predicate.isTupleOf(1), (archives) => NxError.of({ _tag: 'Ambiguous', candidates: Array.isReadonlyArrayNonEmpty(archives) ? archives : [subject] }, subject)));
         const expected = yield* fs.glob(`${mode}_*.py`, { root: cases }).pipe(
             Effect.map((found) => found.map((file) => path.basename(file, '.py')).toSorted()),
-            Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => BlenderError.of({ _tag: 'Missing', path: path.join(cases, `${mode}_*.py`) }, subject)()),
+            Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => NxError.of({ _tag: 'Missing', expected: path.join(cases, `${mode}_*.py`) }, subject)),
         );
-        const runner = yield* Array.findFirst(Record.values(projectGraph.nodes), ({ data }) => data.root === paths.normalizeRoot(testSupport)).pipe(Effect.fromOption, Effect.mapError(BlenderError.of({ _tag: 'Missing', path: testSupport }, subject)));
+        const runner = yield* Array.findFirst(Record.values(projectGraph.nodes), ({ data }) => data.root === paths.normalizeRoot(testSupport)).pipe(Effect.fromOption, Effect.mapError(NxError.from({ _tag: 'Missing', expected: testSupport }, subject)));
         const directory = path.resolve(root, artifactsPath ?? Option.getOrElse(environment, () => path.join(tmpdir(), 'blender-tests')), project.name, mode);
         yield* fs.makeDirectory(directory, { recursive: true });
         const artifacts = yield* fs.makeTempDirectory({ directory });
@@ -62,16 +62,16 @@ const testBlenderHost = executor(
         );
         const output = String.trim(stdout);
         yield* Effect.when(Console.log(output), Effect.succeed(String.isNonEmpty(output)));
-        yield* fs.glob('*/result.json', { root: artifacts }).pipe(Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => BlenderError.of({ _tag: 'Missing', path: path.join(artifacts, '*', 'result.json') }, subject)()));
-        const undecodable = BlenderError.of({ _tag: 'Undecodable' }, report);
+        yield* fs.glob('*/result.json', { root: artifacts }).pipe(Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => NxError.of({ _tag: 'Missing', expected: path.join(artifacts, '*', 'result.json') }, subject)));
+        const undecodable = NxError.from({ _tag: 'Undecodable', files: [report] }, report);
         const [suite] = yield* fs.readFileString(report).pipe(
-            Effect.catchReason('PlatformError', 'NotFound', (cause) => cause.pipe(BlenderError.of({ _tag: 'Missing', path: report }, subject), Effect.fail)),
+            Effect.catchReason('PlatformError', 'NotFound', (cause) => Effect.fail(NxError.of({ _tag: 'Missing', expected: report }, subject, cause))),
             Effect.flatMap((text) => Stream.make(text).pipe(Stream.pipeThroughChannel(Xml.decodeString()), Stream.pipeThroughChannel(Xml.elements(['*'])), Stream.runCollect, Effect.mapError(undecodable))),
             Effect.map(Array.flatMap((top) => named(top.name === 'testsuites' ? top.children : [top], 'testsuite'))),
             Effect.filterOrFail(Predicate.isTupleOf(1), () => undecodable()),
         );
         const { tests, skipped, failures, errors } = yield* Schema.decodeUnknownEffect(Totals)(suite.attributes).pipe(Effect.mapError(undecodable));
-        yield* Effect.when(BlenderError.of({ _tag: 'Failed', skipped, failures, errors }, report)(), Effect.succeed([skipped, failures, errors].some((count) => count !== 0)));
+        yield* NxError.of({ _tag: 'Refused', detail: `skipped=${skipped} failures=${failures} errors=${errors}` }, report).pipe(Effect.when(Effect.succeed([skipped, failures, errors].some((count) => count !== 0))));
         const actual = named(suite.children, 'testcase')
             .map(({ attributes: { name = '' } }) =>
                 Schema.decodeUnknownOption(Schema.TemplateLiteralParser([Schema.String, '[', Schema.String, ']']))(name).pipe(
@@ -80,10 +80,10 @@ const testBlenderHost = executor(
                 ),
             )
             .toSorted();
-        yield* Effect.when(BlenderError.of({ _tag: 'Mismatch', expected: expected.join(', '), actual: actual.join(', ') }, report)(), Effect.succeed(tests !== expected.length || !Array.makeEquivalence(String.Equivalence)(actual, expected)));
+        yield* NxError.of({ _tag: 'Mismatch', expected: expected.join(', '), actual: actual.join(', ') }, report).pipe(Effect.when(Effect.succeed(tests !== expected.length || !Array.makeEquivalence(String.Equivalence)(actual, expected))));
     },
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { testBlenderHost };
+export { testHost };

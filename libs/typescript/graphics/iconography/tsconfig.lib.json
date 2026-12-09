@@ -1,0 +1,16 @@
+{
+    "extends": "../../../../tsconfig.base.json",
+    "include": ["**/*.ts"],
+    "exclude": ["dist", "**/*.node.ts"],
+    "references": [
+        {
+            "path": "../../data/errors"
+        },
+        {
+            "path": "../color"
+        },
+        {
+            "path": "../vector"
+        }
+    ]
+}

@@ -18,10 +18,26 @@ private let concealing: Set<NSPasteboard.PasteboardType> = [
 // --- [MODELS] --------------------------------------------------------------------------
 
 package struct Pasteboard: Encodable, Sendable {
-    enum Content: CaseTagged, Equatable, Sendable {
+    enum Content: Encodable, Equatable, Sendable {
+        private enum CodingKeys: CodingKey {
+            case value
+        }
+
         case text(value: String)
         case withheld
         case concealed
+
+        func encode(to encoder: any Encoder) throws {
+            switch self {
+                case .text(let value):
+                    var fields = try encoder.encodeTag("text", keyedBy: CodingKeys.self)
+                    try fields.encode(value, forKey: .value)
+                case .withheld:
+                    try encoder.encodeTag("withheld")
+                case .concealed:
+                    try encoder.encodeTag("concealed")
+            }
+        }
     }
 
     private enum CodingKeys: CodingKey {
@@ -64,32 +80,32 @@ extension Pasteboard {
 
     static func locator(of name: NSPasteboard.Name) -> Locator { Locator(steps: [Locator.Step(role: .pasteboard, key: .identifier(value: name.rawValue))]) }
 
-    private static func server(of name: NSPasteboard.Name) throws(ApplicationFailure) -> ProcessInstance? {
+    private static func server(of name: NSPasteboard.Name) throws(AutomationError) -> ProcessInstance? {
         if let kept = cachedServer.withLock({ server in server }), !kept.hasExited { return kept }
         do throws(Errno) {
             let found = try ProcessInstance.all { executable in executable == FilePath(kNSPasteboardServerPath) }.first
             cachedServer.withLock { server in server = found }
             return found
         } catch {
-            throw ApplicationFailure(subject: "pasteboard server of \(name.rawValue)", reason: .system(error))
+            throw AutomationError(subject: "pasteboard server of \(name.rawValue)", reason: .system(error))
         }
     }
 
-    static func write(_ text: String, to name: NSPasteboard.Name) throws(ApplicationFailure) {
+    static func write(_ text: String, to name: NSPasteboard.Name) throws(AutomationError) {
         let server: ProcessInstance? = try Self.server(of: name)
         let board = NSPasteboard(name: name)
         let changeCount: Int = board.prepareForNewContents(with: .currentHostOnly)
-        guard board.setString(text, forType: .string) else { throw ApplicationFailure(subject: "pasteboard \(name.rawValue)", reason: .refused) }
+        guard board.setString(text, forType: .string) else { throw AutomationError(subject: "pasteboard \(name.rawValue)", reason: .refused) }
         writes.withLock { writes in writes[name] = server.map { server in (server, changeCount) } }
     }
 
-    init?(_ name: NSPasteboard.Name, since changeCount: Int, writer process: pid_t, selectionBefore: String? = nil) async throws(ApplicationFailure) {
+    init?(_ name: NSPasteboard.Name, since changeCount: Int, writer process: pid_t, selectionBefore: String? = nil) async throws(AutomationError) {
         guard NSPasteboard(name: name).changeCount != changeCount else { return nil }
         let read = try await Pasteboard(name, reading: true)
         let written: (server: ProcessInstance, changeCount: Int)? = Self.writes.withLock { writes in writes[name] }
         let own: Bool = written.map { (write: (server: ProcessInstance, changeCount: Int)) -> Bool in !write.server.hasExited && write.changeCount == read.changeCount } ?? false
-        let selected = { () throws(ApplicationFailure) -> String? in
-            do throws(ApplicationFailure) {
+        let selected = { () throws(AutomationError) -> String? in
+            do throws(AutomationError) {
                 return try AXUIElementCreateApplication(process).elements(.focusedUIElement).first?.value(.selectedText)?.text
             } catch  where error.reason.is(\.notOpen) {
                 return nil
@@ -99,7 +115,7 @@ extension Pasteboard {
             switch (own, read.content) {
                 case (true, _): true
                 case (false, .text(let value)):
-                    try { () throws(ApplicationFailure) -> Bool in
+                    try { () throws(AutomationError) -> Bool in
                         let currentSelection: String? = try selected()
                         return currentSelection == value || (selectionBefore == value && currentSelection?.isEmpty != false)
                     }()
@@ -109,7 +125,7 @@ extension Pasteboard {
         self = read
     }
 
-    package init(_ name: NSPasteboard.Name, reading: Bool) async throws(ApplicationFailure) {
+    package init(_ name: NSPasteboard.Name, reading: Bool) async throws(AutomationError) {
         let board = NSPasteboard(name: name)
         let initialCount: Int = board.changeCount
         let initialBehavior: NSPasteboard.AccessBehavior = board.accessBehavior
@@ -145,7 +161,7 @@ extension Pasteboard {
             } catch let error as CocoaError where error.code.rawValue == NSPasteboardContentsNotAvailableError {
                 detected = ([], nil)
             } catch {
-                throw ApplicationFailure(subject: "pasteboard \(name.rawValue)", reason: .foundation(error as NSError))
+                throw AutomationError(subject: "pasteboard \(name.rawValue)", reason: .foundation(error as NSError))
             }
             let content: Content? = Self.readContent(from: board, types: types, concealed: concealed, reading: reading, accessBehavior: accessBehavior)
             if board.changeCount == changeCount, board.accessBehavior == accessBehavior {

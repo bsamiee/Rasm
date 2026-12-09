@@ -84,13 +84,13 @@ class IccTransform implements Disposable {
 
     static readonly GamutCheck = GamutCheck;
 
-    static readonly #of = (build: Build, ends: Spaces, buildLut?: boolean) =>
+    static readonly #make = (build: Build, ends: Spaces, buildLut?: boolean) =>
         Result.flatMap(build('device'), (device) => {
             const transform = new IccTransform(build, device, ends);
             return buildLut === true ? Result.map(transform.#luts.getOrInsertComputed('int8', build), () => transform) : Result.succeed(transform);
         });
 
-    static readonly create = (
+    static readonly of = (
         profiles: Array.NonEmptyReadonlyArray<IccProfile>,
         { intent = 'relative', proofingIntent = 'relative', buildLut, gamut, ...options }: jsColorEngine.TransformOptions & { readonly [K in keyof Marks]?: never } & Partial<Record<'intent' | 'proofingIntent', keyof typeof jsColorEngine.eIntent>> & { readonly gamut?: typeof GamutCheck.Type | undefined } = {},
     ) =>
@@ -98,7 +98,7 @@ class IccTransform implements Disposable {
             const [first, ...rest] = yield* Result.all(Array.map(profiles, (profile) => profile.engine()));
             const chain = [first, ...rest.flatMap((profile, stage) => [jsColorEngine.eIntent[stage === 0 ? intent : proofingIntent], profile])];
             const marks = Option.match(Option.fromUndefinedOr(gamut), { onNone: (): Marks => ({}), onSome: marksOf });
-            return yield* IccTransform.#of(
+            return yield* IccTransform.#make(
                 (dataFormat) =>
                     Result.try({
                         try: () => {
@@ -106,7 +106,7 @@ class IccTransform implements Disposable {
                             transform.createMultiStage(chain);
                             return transform;
                         },
-                        catch: ColorError.of({ _tag: 'Transform' }, 'create'),
+                        catch: ColorError.from({ _tag: 'Transform' }, 'ICC transform'),
                     }),
                 { input: Array.headNonEmpty(profiles).space, output: Array.lastNonEmpty(profiles).space },
                 buildLut,
@@ -114,29 +114,29 @@ class IccTransform implements Disposable {
         });
 
     static readonly fromPortableLut = (json: string, options?: { readonly verify?: boolean }) =>
-        IccTransform.#of((dataFormat) => Result.try({ try: () => jsColorEngine.Transform.fromJSON(json, { ...options, dataFormat }), catch: ColorError.of({ _tag: 'Transform' }, 'fromPortableLut') }), { input: Option.none(), output: Option.none() });
+        IccTransform.#make((dataFormat) => Result.try({ try: () => jsColorEngine.Transform.fromJSON(json, { ...options, dataFormat }), catch: ColorError.from({ _tag: 'Transform' }, 'portable LUT') }), { input: Option.none(), output: Option.none() });
 
     // --- [OPERATIONS]
 
     convert(color: Color): Result.Result<Color, ColorError> {
         return Option.match(Option.all(this.#spaces), {
-            onNone: () => Result.fail(ColorError.of({ _tag: 'Transform' }, 'convert')()),
+            onNone: () => Result.fail(ColorError.of({ _tag: 'Transform' }, color.space.id)),
             onSome: ({ input, output }) =>
-                this.convertColor(color.to(input).coords.map((coord) => coord ?? 0)).pipe(
-                    Result.flatMap((channels) => Result.mapError(Schema.decodeUnknownResult(Color.fields.coords)(channels), ColorError.of({ _tag: 'Transform' }, 'convert'))),
+                this.convertChannels(color.to(input).coords.map((coord) => coord ?? 0)).pipe(
+                    Result.flatMap((channels) => Result.mapError(Schema.decodeUnknownResult(Color.fields.coords)(channels), ColorError.from({ _tag: 'Transform' }, color.space.id))),
                     Result.map((coords) => Color.of(output, coords, color.alpha)),
                 ),
         });
     }
 
-    convertColor(channels: readonly number[]): Result.Result<readonly number[], ColorError> {
+    convertChannels(channels: readonly number[]): Result.Result<readonly number[], ColorError> {
         return Result.flatMap(
             Result.liftPredicate(
                 channels,
                 ({ length }) => length === this.inputChannels,
-                ({ length }) => ColorError.of({ _tag: 'Range', expected: this.inputChannels, received: length }, 'convertColor')(),
+                ({ length }) => ColorError.of({ _tag: 'Range', expected: this.inputChannels, received: length }, 'channels'),
             ),
-            (valid) => Result.try({ try: () => this.#device.transform<number[]>(valid), catch: ColorError.of({ _tag: 'Transform' }, 'convertColor') }),
+            (valid) => Result.try({ try: () => this.#device.transform<number[]>(valid), catch: ColorError.from({ _tag: 'Transform' }, 'channels') }),
         );
     }
 
@@ -155,16 +155,16 @@ class IccTransform implements Disposable {
                         yield* Result.liftPredicate(
                             raster.space,
                             (space) => Option.match(this.#spaces.input, { onNone: () => true, onSome: (bound) => bound === space }),
-                            (space) => ColorError.of({ _tag: 'Profile' }, space.id)(),
+                            (space) => ColorError.of({ _tag: 'Profile' }, space.id),
                         );
                         const channels = LAYOUT[raster.channels._tag];
-                        const data = yield* Result.liftPredicate(raster.reorder(channels.order).data, Schema.is(Integer), (held: Raster['data']) => ColorError.of({ _tag: 'Transform' }, held[Symbol.toStringTag])());
+                        const data = yield* Result.liftPredicate(raster.reorder(channels.order).data, Schema.is(Integer), (held: Raster['data']) => ColorError.of({ _tag: 'Transform' }, held[Symbol.toStringTag]));
                         return { channels, data, pixels: raster.width * raster.height, space: Option.some(raster.space), raster: Option.some(raster) };
                     }),
                 ),
                 Match.orElse(({ channels, data }) =>
                     Array.get([LAYOUT.Opaque, LAYOUT.Straight], channels - this.inputChannels).pipe(
-                        Result.fromOption(ColorError.of({ _tag: 'Range', expected: this.inputChannels, received: channels }, 'convertBuffer')),
+                        Result.fromOption(ColorError.from({ _tag: 'Range', expected: this.inputChannels, received: channels }, 'channels')),
                         Result.map((held) => ({ channels: held, data, pixels: data.length / channels, space: this.#spaces.input, raster: Option.none<Raster>() })),
                     ),
                 ),
@@ -177,7 +177,7 @@ class IccTransform implements Disposable {
                         Raster.Channels.matchOrElse(layout.channels, { Opaque: preserved }, (channels) =>
                             Result.gen(this, function* () {
                                 yield* requireRgb(this.inputChannels);
-                                const space = yield* Result.fromOption(layout.space, ColorError.of({ _tag: 'Profile' }, 'convertBuffer'));
+                                const space = yield* Result.fromOption(layout.space, ColorError.from({ _tag: 'Profile' }, 'buffer'));
                                 const scale = Raster.scale(layout.data);
                                 const fill = background.toGamut({ space }).coords.map((coord) => (coord ?? 0) * scale);
                                 return {
@@ -189,7 +189,7 @@ class IccTransform implements Disposable {
                 }),
             });
             const lut = yield* this.#luts.getOrInsertComputed(DEPTHS[layout.data[Symbol.toStringTag]], this.#build);
-            const data = yield* Result.try({ try: () => plan.run(lut, layout.data, layout.pixels), catch: ColorError.of({ _tag: 'Transform' }, 'convertBuffer') });
+            const data = yield* Result.try({ try: () => plan.run(lut, layout.data, layout.pixels), catch: ColorError.from({ _tag: 'Transform' }, 'buffer') });
             return Option.match(Option.all({ raster: layout.raster, space: this.#spaces.output }), {
                 onNone: (): Raster | Device => Device.make({ channels: this.outputChannels + plan.channels.order.length - LAYOUT.Opaque.order.length, data }),
                 onSome: ({ raster: { width, height }, space }) => Raster.make({ width, height, space, channels: plan.channels, data }),
@@ -198,7 +198,7 @@ class IccTransform implements Disposable {
     }
 
     toPortableLut(options?: { readonly dataType?: 'u8' | 'u16' }) {
-        return Result.flatMap(this.#luts.getOrInsertComputed('int16', this.#build), (lut) => Result.try({ try: () => Formatter.formatJson(lut.toJSON(options)), catch: ColorError.of({ _tag: 'Transform' }, 'toPortableLut') }));
+        return Result.flatMap(this.#luts.getOrInsertComputed('int16', this.#build), (lut) => Result.try({ try: () => Formatter.formatJson(lut.toJSON(options)), catch: ColorError.from({ _tag: 'Transform' }, 'portable LUT') }));
     }
 
     [Symbol.dispose](): void {
@@ -231,7 +231,7 @@ const requireRgb = (channels: number) =>
     Result.liftPredicate(
         channels,
         (count) => count === LAYOUT.Opaque.order.length,
-        (received) => ColorError.of({ _tag: 'Range', expected: LAYOUT.Opaque.order.length, received }, 'convertBuffer')(),
+        (received) => ColorError.of({ _tag: 'Range', expected: LAYOUT.Opaque.order.length, received }, 'channels'),
     );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

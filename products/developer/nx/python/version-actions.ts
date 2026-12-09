@@ -1,12 +1,12 @@
 import { dirname, join } from 'node:path';
 import { patch } from '@decimalturn/toml-patch';
 import { joinPathFragments } from '@nx/devkit';
-import { versionActions } from '@rasm/nx/version-actions';
-import { run } from '@rasm/process/run';
+import { NxError } from '@rasm/nx/errors';
+import { versionActions } from '@rasm/nx/release/version-actions';
+import { run } from '@rasm/process/child/run';
 import { clean, eq, explain, RANGE_PATTERN, satisfies } from '@renovatebot/pep440';
 import { Array, Effect, Equal, Option, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, SemVer, Stream, String, Struct, UndefinedOr } from 'effect';
 import { Toml } from 'effect/encoding';
-import { PythonError } from '#/errors';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -30,13 +30,13 @@ const toSemver = (version: string) =>
         Option.flatMap(({ release: [major = 0, minor = 0, micro = 0], pre }) => Option.getSuccess(SemVer.fromInput({ major, minor, patch: micro, prerelease: Array.fromNullishOr(pre).flatMap(([id = '', number = 0]) => [PRERELEASES[id] ?? id, number]) }))),
         Option.map(SemVer.format),
         Option.filter((form) => eq(form, version)),
-        Effect.fromOption(PythonError.of({ _tag: 'Unconvertible', form: 'SemVer' }, version)),
+        Effect.fromOption(() => NxError.of({ _tag: 'Unsupported', expected: 'SemVer', actual: version }, version)),
     );
 
 const toPep440 = (version: string) =>
     Effect.fromOption(
         Option.filter(Option.fromNullishOr(clean(version)), (form) => explain(form)?.is_postrelease === false),
-        PythonError.of({ _tag: 'Unconvertible', form: 'PEP 440' }, version),
+        () => NxError.of({ _tag: 'Unsupported', expected: 'PEP 440', actual: version }, version),
     );
 
 const parseRequirement = (row: string) => {

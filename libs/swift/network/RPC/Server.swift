@@ -7,13 +7,6 @@ import Synchronization
 import Tracing
 import W3CTraceContext
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-private enum ControlMessage: String {
-    case interrupt = "@effect/rpc/Interrupt"
-    case ack = "@effect/rpc/Ack"
-}
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 private struct TraceContextCarrier: Extractor {
@@ -88,7 +81,7 @@ private final class Runner<Request: Decodable & Sendable>: Sendable {
     }
 
     let output = AsyncChannel<Data>()
-    private let encoder = JSONLines.encoder
+    private let encoder = JSONLines.encoder()
     private let decoder = JSONDecoder()
     private let perform: @Sendable (Request) async throws -> RPCServer.Response
     private let onDrop: @Sendable (RPCFailure) -> Void
@@ -101,33 +94,33 @@ private final class Runner<Request: Decodable & Sendable>: Sendable {
     // --- [CALLS]
 
     func receive(_ line: Data) async {
-        let message: Message<JSONValue, JSONValue>
-        do { message = try JSONLines.decode(Message<JSONValue, JSONValue>.self, from: line, using: decoder) } catch {
+        let incoming: Incoming<Request>
+        do { incoming = try JSONLines.decode(Incoming<Request>.self, from: line, using: decoder) } catch {
             onDrop(RPCFailure(subject: "connection", cause: error, classifiedBy: RPCFailure.Reason.decodingFailed))
             return
         }
-        guard case .call(let id, let method, let params) = message.body else { return }
-        let target: JSONValue? = if case .object(let fields)? = params { fields["requestId"] } else { nil }
-        switch (id, ControlMessage(rawValue: method), target) {
-            case (nil, .interrupt, let target?):
+        switch incoming {
+            case .interrupt(let target):
                 let call = state.withLock { state in
                     state.running[target]?.clientInterrupted = true
                     return state.running[target]
                 }
                 call?.interrupt()
-            case (nil, .ack, let target?): state.withLock { state in state.running[target] }?.acks.yield()
-            case (let id?, nil, _):
+            case .ack(let target):
+                state.withLock { state in state.running[target] }?.acks.yield()
+            case .call(let id, let method, let trace, let request):
                 let (acks, ack) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
                 let atCapacity = state.withLock { state in
                     guard !state.closed, state.running[id] == nil else { return false }
                     guard state.running.count < 64 else { return true }
-                    state.running[id] = Call(task: Task { await self.answer(id, method, params, message, acknowledged: acks) }, acks: ack)
+                    state.running[id] = Call(task: Task { await self.answer(id, method, trace, request, acknowledged: acks) }, acks: ack)
                     return false
                 }
                 if atCapacity {
                     await send(id, answering: method) { try encodeExit(id, RPCFailure(subject: method, reason: .atCapacity)) }
                 }
-            default: break
+            case .ignored:
+                break
         }
     }
 
@@ -143,15 +136,20 @@ private final class Runner<Request: Decodable & Sendable>: Sendable {
 
     // --- [ANSWERS]
 
-    private func answer(_ id: JSONValue, _ method: String, _ params: JSONValue?, _ message: Message<JSONValue, JSONValue>, acknowledged acks: AsyncStream<Void>) async {
+    private func answer(
+        _ id: JSONValue,
+        _ method: String,
+        _ trace: Incoming<Request>.Trace,
+        _ request: Result<Request, AggregateError<Reason>>,
+        acknowledged acks: AsyncStream<Void>,
+    ) async {
         defer { state.withLock { state in state.running[id] = nil } }
-        let context = traceContext(for: message)
-        let decoded = decodeRequest(params, method: method)
+        let context = traceContext(for: trace)
         let outcome = await Result { () async throws -> RPCServer.Response in
             try await withSpan(method, context: context, ofKind: .server) { span in
                 span.attributes.rpc.system.name = .init(rawValue: "jsonrpc")
                 span.attributes.rpc.method = method
-                span.attributes.jsonrpc.protocol.version = message.version?.rawValue
+                span.attributes.jsonrpc.protocol.version = trace.version
                 span.attributes.jsonrpc.request.id =
                     switch id {
                         case .string(let text): text
@@ -160,7 +158,7 @@ private final class Runner<Request: Decodable & Sendable>: Sendable {
                         case .null, .bool, .array, .object: nil
                     }
                 try Task.checkCancellation()
-                return try await perform(try decoded.get())
+                return try await perform(try request.get())
             }
         }
         switch (outcome, Task.isCancelled) {
@@ -178,32 +176,14 @@ private final class Runner<Request: Decodable & Sendable>: Sendable {
         }
     }
 
-    private func traceContext(for message: Message<JSONValue, JSONValue>) -> InstrumentationContext {
+    private func traceContext(for trace: Incoming<Request>.Trace) -> InstrumentationContext {
         var context = InstrumentationContext.current ?? .topLevel
-        guard let trace = message.traceId, let span = message.spanId else { return context }
-        let flags: TraceFlags = message.sampled == false ? [] : .sampled
-        if case .success(let parsed) = Result(catching: { try TraceContext(traceParentHeaderValue: "00-\(trace)-\(span)-\(flags)") }) {
+        guard let traceId = trace.traceId, let spanId = trace.spanId else { return context }
+        let flags: TraceFlags = trace.sampled == false ? [] : .sampled
+        if case .success(let parsed) = Result(catching: { try TraceContext(traceParentHeaderValue: "00-\(traceId)-\(spanId)-\(flags)") }) {
             InstrumentationSystem.instrument.extract(["traceparent": parsed.traceParentHeaderValue], into: &context, using: TraceContextCarrier())
         }
         return context
-    }
-
-    private func decodeRequest(_ params: JSONValue?, method: String) -> Result<Request, AggregateError<Reason>> {
-        do {
-            return .success(try JSONValue.object([method: params ?? .object([:])]).decode(Request.self))
-        } catch let error as DecodingError {
-            let (path, key): ([any CodingKey], (any CodingKey)?) =
-                switch error {
-                    case .keyNotFound(let missing, let stated): (stated.codingPath, missing)
-                    case .typeMismatch(_, let stated), .valueNotFound(_, let stated), .dataCorrupted(let stated): (stated.codingPath, nil)
-                    @unknown default: ([], nil)
-                }
-            let keys: [any CodingKey] = Array(path.dropFirst()) + [key].compactMap(\.self)
-            let subject: String = ([method] + keys.map(\.stringValue)).joined(separator: ".")
-            return .failure(AggregateError(first: .fail(RPCFailure(subject: subject, cause: error, classifiedBy: RPCFailure.Reason.malformed))))
-        } catch {
-            return .failure(AggregateError(first: .die(error)))
-        }
     }
 
     private func stream<Chunk: Sendable>(

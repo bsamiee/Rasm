@@ -1,10 +1,10 @@
 {
     "extends": "./tsconfig.base.json",
     "include": ["**/*.ts"],
-    "exclude": ["dist", "**/*.shared.ts", "**/*.node.ts"],
+    "exclude": ["dist", "**/*.node.ts"],
     "references": [
         {
-            "path": "../../../observability/telemetry"
+            "path": "../../../observability/telemetry/tsconfig.lib.json"
         },
         {
             "path": "../../../data/search"
@@ -16,18 +16,18 @@
             "path": "../object-model/tsconfig.lib.json"
         },
         {
-            "path": "../../../network/http"
+            "path": "../../../graphics/iconography/tsconfig.lib.json"
+        },
+        {
+            "path": "../../../network/http/tsconfig.lib.json"
         },
         {
             "path": "../../../graphics/color"
-        },
-        {
-            "path": "./tsconfig.shared.json"
         }
     ],
     "nx": {
         "sync": {
-            "ignoredDependencies": ["@rasm/iconography", "@rasm/vite"]
+            "ignoredDependencies": ["@rasm/vite"]
         }
     }
 }

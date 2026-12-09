@@ -2,9 +2,9 @@ import { booleanOpWithPolyTree, ClipType, type PolyPath64, PolyTree64, scalePath
 import earcut, { flatten, refine } from 'earcut';
 import { Array, Effect, Graph, Match, Number, Option, Order, pipe, Predicate, Schema, Struct } from 'effect';
 import { PolygonKernel } from '#/kernels/polygon';
-import type { Region } from '#/painting/region';
 import type { Path } from '#/path';
 import { Point } from '#/primitives/point';
+import type { Region } from '#/region';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -56,7 +56,7 @@ class Triangulation extends Schema.Class<Triangulation, { readonly brand: unique
 
     // --- [OPERATIONS]
 
-    refined(quality: Quality = Quality.make({})): Triangulation {
+    refine(quality: Quality = Quality.make({})): Triangulation {
         return seal(ruppert(this, quality));
     }
 }

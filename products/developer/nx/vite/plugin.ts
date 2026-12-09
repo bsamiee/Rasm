@@ -3,9 +3,10 @@ import { join, posix } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { getServerAddress, quoteShellArg } from '@nx/devkit/internal';
-import { paths } from '@rasm/nx/paths';
-import { createPlugin } from '@rasm/nx/plugin';
-import { evaluate } from '@rasm/nx/worker';
+import { Plugin } from '@rasm/nx/plugin';
+import { evaluate } from '@rasm/nx/worker/evaluate';
+import { paths } from '@rasm/nx/workspace/paths';
+import { readTsconfigEmit } from '@rasm/nx/workspace/tsconfig';
 import { Array, Effect, Glob, Option, Record, Schema, Struct, UndefinedOr } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -35,38 +36,28 @@ const Reply = Schema.Struct({
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const plugin = createPlugin({
+const plugin = Plugin({
     module: import.meta.url,
     glob: '**/vite.config.{js,mjs,ts,cjs,mts,cts}',
     technology: 'vite',
     options: Options,
-    nodes:
-        (_missed, { options, workspaceRoot, exec, targetName, targetGlob, isProject, input, relativize, resolveOutput, unregistered }) =>
-        (file) => {
+    nodes: (_missed, { options, workspaceRoot, exec, targetName, targetGlob, isProject, input, relativize, resolveOutput, unregistered }) => {
+        const tsconfigCache: NonNullable<Parameters<typeof readTsconfigEmit>[2]> = new Map();
+        return (file) => {
             const root = posix.dirname(file);
             return isProject(root)
                 ? Effect.gen(function* () {
                       const outDir = UndefinedOr.map(options.outputPath, (template) => posix.relative(root, resolveOutput(template, root)) || '.');
-                      const resolve = (command: 'build' | 'serve') => evaluate({ worker: import.meta.resolve('#/worker'), reply: Reply, source: { workspaceRoot, file }, task: { command, ...(outDir !== undefined && { outDir }) } });
-                      const build = yield* resolve('build');
-                      const serve = build.buildable && !build.served ? yield* Effect.option(resolve('serve')) : Option.none();
-                      const loads = [build, ...Option.toArray(serve)];
-                      const resolved = {
-                          ...build,
-                          signals: loads.some(Struct.get('signals')),
-                          served: loads.some(Struct.get('served')),
-                          servers: Option.getOrElse(serve, () => build).servers,
-                          singleExecutable: loads.some(Struct.get('singleExecutable')),
-                          env: { ...build.env, files: Array.dedupe(loads.flatMap(({ env }) => env.files)), prefixes: Array.dedupe(loads.flatMap(({ env }) => env.prefixes)) },
-                          loaded: Array.dedupe(loads.flatMap(Struct.get('loaded'))),
-                      };
+                      const resolved = yield* evaluate({ worker: import.meta.resolve('#/worker'), reply: Reply, source: { workspaceRoot, file }, task: { ...(outDir !== undefined && { outDir }) } });
+                      const tsEmit = readTsconfigEmit(workspaceRoot, root, tsconfigCache);
                       const { packages, installed } = evaluate.findPackages({ workspaceRoot, file, specifiers: ['vite'], loaded: resolved.loaded });
                       const sourceInput = input(root);
-                      const configInput = yield* evaluate.configInputs({ workspaceRoot, root, input: sourceInput, loaded: resolved.loaded, packages, codegen: targetGlob('codegen') });
+                      const configInput = yield* evaluate.configInputs({ workspaceRoot, root, input: sourceInput, loaded: resolved.loaded, packages, codegen: targetGlob('codegen'), jsonCache: tsconfigCache });
                       const contained = (at: string) => Option.liftPredicate(relativize(at), paths.isContained);
                       const folders = Array.dedupe(resolved.written.map(relativize));
                       const cache = Option.getOrUndefined(contained(resolved.cache));
-                      const buildName = targetName('build');
+                      const hybrid = resolved.buildable && tsEmit.emitting;
+                      const buildTarget = hybrid ? targetName('build', 'vite') : targetName('build');
                       const outDirArgs = outDir === undefined ? [] : ['--outDir', outDir];
                       const sharedInputs: NonNullable<TargetConfiguration['inputs']> = [
                           sourceInput,
@@ -81,10 +72,11 @@ const plugin = createPlugin({
                           ? [
                                 {
                                     verb: 'build',
+                                    ...(hybrid && { tool: 'vite' }),
                                     target: {
                                         executor: 'nx:run-commands',
                                         options: { cwd: root, command: ['vite', 'build', '--configLoader', 'native', ...outDirArgs, ...(outDir === undefined ? [] : ['--emptyOutDir'])] },
-                                        dependsOn: [...configInput.dependsOn, `^${buildName}`],
+                                        dependsOn: [...configInput.dependsOn, `^${targetGlob('build')}`],
                                         cache: true,
                                         inputs: [...sharedInputs, ...(resolved.singleExecutable ? [{ runtime: 'node --version' }] : [])],
                                         outputs: folders.filter((to) => !folders.some((other) => other !== to && paths.ancestors(to).includes(other))).map((at) => paths.fileset(at)),
@@ -95,7 +87,7 @@ const plugin = createPlugin({
                                     ? Record.collect(
                                           {
                                               serve: { words: ['vite'], flags: [], after: [] },
-                                              preview: { words: ['vite', 'preview'], flags: outDirArgs, after: [buildName] },
+                                              preview: { words: ['vite', 'preview'], flags: outDirArgs, after: [buildTarget] },
                                           },
                                           (verb, { words, flags, after }) => {
                                               const address = getServerAddress(resolved.servers[verb].port, resolved.servers[verb].host);
@@ -126,13 +118,14 @@ const plugin = createPlugin({
                                   ...(cache !== undefined && { clean: { cachePatterns: [Glob.escape(cache)], metadata: { description: `Under configuration cache, removes Vite cacheDir ${cache}` } } }),
                               },
                           },
-                          sources: Array.dedupe([...resolved.loaded, ...configInput.tsconfigs, ...Option.toArray(contained(resolved.page)), ...Option.toArray(ownerRelative)]).map(escapeGlob),
-                          installed: Array.dedupe([...installed, ...resolved.env.files, ...(owner !== undefined && Option.isNone(ownerRelative) ? [owner] : [])]),
+                          sources: Array.dedupe([...resolved.loaded.map(escapeGlob), ...configInput.tsconfigs.map(escapeGlob), ...tsEmit.sources, ...Option.toArray(contained(resolved.page)).map(escapeGlob), ...Option.toArray(ownerRelative).map(escapeGlob)]),
+                          installed: Array.dedupe([...installed, ...tsEmit.installed, ...resolved.env.files, ...(owner !== undefined && Option.isNone(ownerRelative) ? [owner] : [])]),
                           environment: ['NODE_ENV', ...resolved.env.prefixes.map((prefix) => `${prefix}*`)],
                       };
                   })
                 : unregistered(root);
-        },
+        };
+    },
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

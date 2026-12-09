@@ -2,7 +2,7 @@ import { Session } from '@rasm/web-hosting/auth/session';
 import { Schema } from 'effect';
 import { Component, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
-import { PortfolioData } from '#/model/portfolio';
+import { Portfolio } from '#/model/portfolio';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -10,13 +10,13 @@ const Editing = Schema.Struct({ edit: Schema.Literal('true') }).pipe(Schema.from
 
 const DialogPhase = Schema.Literals(['idle', 'open', 'closed']);
 
-class Bootstrap extends Schema.Opaque<Bootstrap>()(Schema.Struct({ published: PortfolioData, session: Session.State })) {}
+class Bootstrap extends Schema.Opaque<Bootstrap>()(Schema.Struct({ published: Portfolio.Data, session: Session.State })) {}
 
 const Shared = Schema.Struct({ ...Bootstrap.fields, reducedMotion: Schema.Boolean });
 
 const SharedMessage = UiSchema.TaggedEnum({
-    PublishedRevised: { published: PortfolioData },
-    SetPreview: { preview: Schema.NullOr(PortfolioData) },
+    PublishedRevised: { published: Portfolio.Data },
+    SetPreview: { preview: Schema.NullOr(Portfolio.Data) },
     ClosedEditor: {},
 });
 

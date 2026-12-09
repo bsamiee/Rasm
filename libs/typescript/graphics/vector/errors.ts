@@ -1,31 +1,33 @@
-import { ErrorReporter, type LogLevel, Schema, String } from 'effect';
+import { ReasonError } from '@rasm/errors/reason';
+import { ErrorReporter, Schema } from 'effect';
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-class VectorError extends Schema.TaggedError<VectorError, { readonly brand: unique symbol }>()('VectorError', {
-    reason: Schema.TaggedUnion({
+class VectorError extends Schema.TaggedError<VectorError, { readonly brand: unique symbol }>()(
+    'VectorError',
+    ReasonError.fields({
         Corrupt: {},
         Refused: {},
     }),
-    subject: Schema.String,
-    cause: Schema.optionalKey(Schema.Defect()),
-    message: Schema.String,
-}) {
+) {
     // --- [CONSTRUCTORS]
 
-    static readonly of = (reason: VectorError['reason']['_tag'], subject: string) => (cause?: unknown) =>
-        VectorError.make({
-            reason: { _tag: reason },
-            subject,
-            ...(cause === undefined ? {} : { cause }),
-            message: `${subject} ${String.toLowerCase(reason)}`,
-        });
+    static readonly of = (reason: VectorError['reason'], subject: string, cause?: unknown) => VectorError.make(ReasonError.input(reason, subject, cause));
+
+    static readonly from = (reason: VectorError['reason'], subject: string) => (cause?: unknown) => VectorError.of(reason, subject, cause);
 
     // --- [REPORTING]
 
-    override readonly [ErrorReporter.severity]: LogLevel.Severity = this.reason._tag === 'Corrupt' ? 'Warn' : 'Info';
-    override get [ErrorReporter.attributes](): Record<string, unknown> {
-        return { reason: this.reason._tag, subject: this.subject };
+    override get [ErrorReporter.severity]() {
+        return VectorError.fields.reason.guards.Corrupt(this.reason) ? ('Warn' as const) : ('Info' as const);
+    }
+
+    override get [ErrorReporter.ignore]() {
+        return this[ErrorReporter.severity] === 'Info';
+    }
+
+    override get [ErrorReporter.attributes]() {
+        return ReasonError.attributes(this);
     }
 }
 

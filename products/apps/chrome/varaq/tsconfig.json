@@ -4,7 +4,7 @@
         "noEmit": true,
         "lib": ["esnext", "dom"],
         "module": "preserve",
-        "types": ["chrome", "vite/client", "web", "node"]
+        "types": ["chrome", "vite/client", "web"]
     },
     "include": ["**/*", "_locales/*/messages.json", "manifest.json", "package.json"],
     "references": [
@@ -16,9 +16,6 @@
         },
         {
             "path": "../../../../libs/typescript/data/search"
-        },
-        {
-            "path": "../../../../libs/typescript/developer/vite"
         }
     ]
 }

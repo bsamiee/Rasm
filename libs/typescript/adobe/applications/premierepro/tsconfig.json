@@ -1,12 +1,18 @@
 {
-    "extends": "../../../../../tsconfig.base.json",
-    "files": [],
+    "extends": "../../platform/uxp/tsconfig.base.json",
+    "compilerOptions": {
+        "emitDeclarationOnly": true
+    },
+    "include": ["**/*.ts"],
     "references": [
         {
-            "path": "./tsconfig.lib.json"
+            "path": "../../platform/uxp"
         },
         {
-            "path": "./tsconfig.node.json"
+            "path": "../../../data/search"
+        },
+        {
+            "path": "../../platform/object-model"
         }
     ]
 }

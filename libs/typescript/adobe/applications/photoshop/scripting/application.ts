@@ -1,8 +1,8 @@
 import { Containment } from '@rasm/object-model/containment';
-import { HostError } from '@rasm/object-model/errors';
+import { ObjectModelError } from '@rasm/object-model/errors';
 import { UxpHost } from '@rasm/uxp/host';
 import { action, app, constants, core } from 'adobe:photoshop';
-import { Array, Context, Effect, Exit, Layer, Option, Record, Schema, Struct } from 'effect';
+import { Array, Context, Deferred, Effect, Exit, Layer, Option, Record, Schema, Struct } from 'effect';
 import type { ColorSampler } from 'photoshop/dom/ColorSampler';
 import type { ActionDescriptor, ExecutionContext } from 'photoshop/dom/CoreModules';
 import type { Document } from 'photoshop/dom/Document';
@@ -44,38 +44,38 @@ class Photoshop extends Context.Service<Photoshop>()('@rasm/photoshop/scripting/
 }) {
     static readonly layer = Layer.effect(this, this.make);
     static readonly play = (commands: ActionDescriptor[]) =>
-        Effect.flatMap(Effect.tryPromise({ try: () => action.batchPlay(commands, {}), catch: HostError.refused(Array.map(commands, Struct.get('_obj')).join(', ')) }), (replies) =>
+        Effect.flatMap(Effect.tryPromise({ try: () => action.batchPlay(commands, {}), catch: ObjectModelError.refused(Array.map(commands, Struct.get('_obj')).join(', ')) }), (replies) =>
             Option.match(
-                Array.findFirst(Array.zip(commands, replies), ([{ _obj: command }, reply]) => Option.map(Schema.decodeUnknownOption(Refusal)(reply), HostError.refused(command))),
+                Array.findFirst(Array.zip(commands, replies), ([{ _obj: command }, reply]) => Option.map(Schema.decodeUnknownOption(Refusal)(reply), ObjectModelError.refused(command))),
                 { onNone: () => Effect.succeed(replies), onSome: Effect.fail },
             ),
         );
     static readonly property = <const Fields extends Schema.Struct.Fields>(reply: Schema.Struct<Fields>, _ref: 'application' | 'document' = 'application') =>
         Photoshop.play(Array.map(Struct.keys(reply.fields), (_property) => ({ _obj: 'get', _target: [{ _property }, { _ref, _enum: 'ordinal', _value: 'targetEnum' }] }))).pipe(Effect.flatMap((replies) => Schema.decodeUnknownEffect(reply)(Object.assign({}, ...replies))));
     static readonly application = Effect.map(Photoshop.property(Hosted), Struct.get('hostName'));
-    static readonly activeTool = Effect.tryPromise({ try: () => core.getActiveTool(), catch: HostError.refused('active tool') }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(ActiveTool)));
+    static readonly activeTool = Effect.tryPromise({ try: () => core.getActiveTool(), catch: ObjectModelError.refused('active tool') }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(ActiveTool)));
     static readonly #cancelled = (context: ExecutionContext) =>
         Effect.callback<never>((resume) => {
             Object.assign(context, { onCancel: () => resume(Effect.interrupt) });
             return Effect.sync(() => Object.assign(context, { onCancel: undefined }));
         });
     static readonly modal = Effect.fnUntraced(function* <A, E, R>(commandName: string, body: (context: ExecutionContext) => Effect.Effect<A, E, R>) {
-        const services = yield* Effect.context<R>();
-        const settled = yield* Effect.tryPromise({
-            try: (signal): Promise<unknown> => core.executeAsModal((context) => Effect.runPromiseExitWith(services)(Effect.raceFirst(body(context), Photoshop.#cancelled(context)), { signal }), { commandName }),
-            catch: (cause) => Option.match(Schema.decodeUnknownOption(Rejected)(cause), { onNone: () => HostError.refused(commandName)(cause), onSome: (reason) => HostError.of(reason, commandName)(cause) }),
-        });
-        return yield* yield* Effect.orDie(Schema.decodeUnknownEffect(Schema.declare((value: unknown): value is Exit.Exit<A, E> => Exit.isExit(value)))(settled));
+        const [services, outcome] = yield* Effect.all([Effect.context<R>(), Deferred.make<A, E | ObjectModelError>()]);
+        yield* Effect.tryPromise({
+            try: (signal) => core.executeAsModal((context) => Effect.runPromiseWith(services)(Effect.raceFirst(body(context), Photoshop.#cancelled(context)).pipe(Deferred.into(outcome)), { signal }), { commandName }),
+            catch: (cause) => Option.match(Schema.decodeUnknownOption(Rejected)(cause), { onNone: () => ObjectModelError.refused(commandName)(cause), onSome: (reason) => ObjectModelError.of(reason, commandName)(cause) }),
+        }).pipe(Effect.catch((error) => Deferred.fail(outcome, error)));
+        return yield* Deferred.await(outcome);
     });
     static readonly history = <A, E, R>(label: string, { hostControl }: ExecutionContext, body: Effect.Effect<A, E, R>) =>
-        app.documents.reduce<Effect.Effect<A, E | HostError, R>>(
+        app.documents.reduce<Effect.Effect<A, E | ObjectModelError, R>>(
             (inner, { id }) =>
                 Effect.acquireUseRelease(
-                    Effect.tryPromise({ try: () => hostControl.suspendHistory({ documentID: id, name: label }), catch: HostError.refused(`suspendHistory of document ${id}`) }),
+                    Effect.tryPromise({ try: () => hostControl.suspendHistory({ documentID: id, name: label }), catch: ObjectModelError.refused(`suspendHistory of document ${id}`) }),
                     () => inner,
                     (suspension, exit) =>
                         Effect.when(
-                            Effect.tryPromise({ try: () => hostControl.resumeHistory(suspension, Exit.isSuccess(exit)), catch: HostError.refused(`resumeHistory of document ${id}`) }),
+                            Effect.tryPromise({ try: () => hostControl.resumeHistory(suspension, Exit.isSuccess(exit)), catch: ObjectModelError.refused(`resumeHistory of document ${id}`) }),
                             Effect.sync(() => action.validateReference({ _ref: 'document', _id: id })),
                         ),
                 ),

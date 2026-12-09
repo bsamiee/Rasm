@@ -6,7 +6,7 @@ import jsColorEngine from 'jscolorengine';
 import { embeddedContainerType, extractEmbeddedProfile, findProfileInBytes } from 'jscolorengine/src/embeddedProfile.js';
 import { Color } from '#/color';
 import { ColorError } from '#/errors';
-import { GamutBoundary } from '#/icc/gamut';
+import { GamutBoundary } from '#/icc/gamut-boundary';
 import { Raster } from '#/image/raster';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -34,7 +34,7 @@ class IccProfile extends Schema.Class<IccProfile, { readonly brand: unique symbo
     static readonly extract = (container: Uint8Array) =>
         Option.fromNullOr(extractEmbeddedProfile(container)).pipe(
             Option.orElse(() => Option.liftPredicate(container, (bytes) => embeddedContainerType(bytes) === false).pipe(Option.flatMapNullishOr(findProfileInBytes))),
-            Option.match({ onNone: () => Result.fail(ColorError.of({ _tag: 'Profile' }, 'container')()), onSome: IccProfile.decode }),
+            Option.match({ onNone: () => Result.fail(ColorError.of({ _tag: 'Profile' }, 'container')), onSome: IccProfile.decode }),
         );
 
     static readonly builtin = (name: jsColorEngine.VirtualProfileName) => described(Source.cases.Builtin.make({ name }));
@@ -65,7 +65,7 @@ class IccProfile extends Schema.Class<IccProfile, { readonly brand: unique symbo
                             : { device: space, xyz: colorSpace.xyz };
                     return profile(device, { description: space.name, ...options, xyz });
                 },
-                catch: ColorError.of({ _tag: 'Profile' }, space.name),
+                catch: ColorError.from({ _tag: 'Profile' }, space.name),
             }),
             IccProfile.decode,
         );
@@ -95,14 +95,14 @@ class IccProfile extends Schema.Class<IccProfile, { readonly brand: unique symbo
                                 Match.orElse(jsColorEngine.Profile.gridFor),
                             );
                         },
-                        catch: ColorError.of({ _tag: 'Profile' }, engine.name),
-                    }).pipe(Result.flatMap((points) => Result.mapError(Schema.decodeUnknownResult(GamutBoundary.Resolution)(points), ColorError.of({ _tag: 'Profile' }, engine.name)))),
+                        catch: ColorError.from({ _tag: 'Profile' }, engine.name),
+                    }).pipe(Result.flatMap((points) => Result.mapError(Schema.decodeUnknownResult(GamutBoundary.Resolution)(points), ColorError.from({ _tag: 'Profile' }, engine.name)))),
             });
             const levels = Array.makeBy(grid, (step) => step / (grid - 1));
             const cube = Array.makeBy(channels, Function.constant(levels)).reduce<Array.NonEmptyReadonlyArray<readonly number[]>>((faces, axis) => Array.flatMap(faces, (point) => Array.map(axis, (level) => [...point, level])), [[]]);
             const surface = yield* Array.match(
                 Array.filter(cube, (point) => point.some((level) => level === 0 || level === 1)),
-                { onEmpty: () => Result.fail(ColorError.of({ _tag: 'Range', expected: 1, received: channels }, engine.name)()), onNonEmpty: Result.succeed },
+                { onEmpty: () => Result.fail(ColorError.of({ _tag: 'Range', expected: 1, received: channels }, engine.name)), onNonEmpty: Result.succeed },
             );
             return GamutBoundary.fromSurface(yield* measure(engine, surface), grid);
         });
@@ -113,17 +113,18 @@ const Facts = Schema.Struct(Struct.pick(IccProfile.fields, ['header', 'version']
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const load = Function.memoize((source: IccProfile['source']) =>
-    Result.try({
+const load = Function.memoize((source: IccProfile['source']) => {
+    const subject = source._tag === 'Builtin' ? source.name : 'ICC profile';
+    return Result.try({
         try: () => new jsColorEngine.Profile(Source.match(source, { Builtin: ({ name }) => name, Bytes: ({ bytes }) => bytes })),
-        catch: ColorError.of({ _tag: 'Profile' }, source._tag),
+        catch: ColorError.from({ _tag: 'Profile' }, subject),
     }).pipe(
         Result.filterOrFail(
             ({ loaded }) => loaded,
-            ({ lastError }) => ColorError.of({ _tag: 'Profile' }, source._tag)(lastError),
+            ({ lastError }) => ColorError.of({ _tag: 'Profile' }, subject, lastError),
         ),
-    ),
-);
+    );
+});
 
 const described = (source: IccProfile['source']) =>
     Result.gen(function* () {
@@ -131,7 +132,7 @@ const described = (source: IccProfile['source']) =>
         const { header, version } = yield* Schema.decodeUnknownResult(Facts)({
             header: { profileClass: engine.header.pClass, dataSpace: engine.colorSpace, pcs: engine.pcs },
             version: Predicate.isString(engine.header.version) ? engine.header.version : `${engine.version}.0.0`,
-        }).pipe(Result.mapError(ColorError.of({ _tag: 'Profile' }, engine.name)));
+        }).pipe(Result.mapError(ColorError.from({ _tag: 'Profile' }, engine.name)));
         const measured = yield* Result.transposeMapOption(
             Option.liftPredicate(header, ({ profileClass, dataSpace }) => profileClass !== 'link' && dataSpace === 'RGB'),
             () => measure(engine, Raster.ramps),
@@ -164,7 +165,7 @@ const measure = (engine: jsColorEngine.Profile, points: Array.NonEmptyReadonlyAr
                 return { space: spaces.Lab, coords: [L, a, b], alpha: 1 };
             });
         },
-        catch: ColorError.of({ _tag: 'Profile' }, engine.name),
+        catch: ColorError.from({ _tag: 'Profile' }, engine.name),
     });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

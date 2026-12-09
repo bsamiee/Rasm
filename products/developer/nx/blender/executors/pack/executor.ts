@@ -1,13 +1,14 @@
 import { fileURLToPath } from 'node:url';
 import { patch } from '@decimalturn/toml-patch';
 import { createProjectFileMapUsingProjectGraph } from '@nx/devkit';
+import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
-import { run } from '@rasm/process/run';
+import { run } from '@rasm/process/child/run';
 import { Array, Boolean, Config, Effect, FileSystem, Glob, Iterable, Option, Path, Record, Schema, Stream, String, Struct } from 'effect';
 import { Toml } from 'effect/encoding';
 import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
-import { BlenderError } from '#/errors';
-import { Manifest, Pyproject } from '#/manifest';
+import { Manifest } from '#/manifest';
+import { Pyproject } from '#/pyproject';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -22,7 +23,7 @@ const PYTHON_PLATFORMS: Record.ReadonlyRecord<string, string> = {
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Locked = Schema.Struct({
-    'requires-python': Schema.String.check(Schema.isPattern(/^==\d+\.\d+\.\*$/u, { expected: 'a single Python minor as ==<major>.<minor>.*, the one interpreter the bundled wheels load in' })),
+    'requires-python': Schema.String.check(Schema.isPattern(/^==\d+\.\d+\.\*$/u, { expected: 'single Python minor as ==<major>.<minor>.*, the one interpreter the bundled wheels load in' })),
     packages: Schema.Array(
         Schema.Struct({
             name: Schema.String,
@@ -41,7 +42,7 @@ const identifyWheel = (stem: string, tags: readonly string[] = [stem]) => {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const packBlender = executor(
+const pack = executor(
     Schema.Struct({
         outputPath: Schema.NonEmptyString.annotate({ description: 'Workspace-relative folder the archives are written to, each earlier archive of the extension in it removed first' }),
         workspace: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Workspace-relative path to the owning uv.lock workspace root' })),
@@ -105,7 +106,7 @@ const packBlender = executor(
                 const records = yield* Effect.forEach(
                     split.pipe(Option.getOrElse(() => Record.keys(PYTHON_PLATFORMS))),
                     Effect.fnUntraced(function* (platform) {
-                        const target = yield* Effect.fromNullishOr(PYTHON_PLATFORMS[platform]).pipe(Effect.mapError(BlenderError.of({ _tag: 'Unsupported', platform }, manifest)));
+                        const target = yield* Effect.fromNullishOr(PYTHON_PLATFORMS[platform]).pipe(Effect.mapError(NxError.from({ _tag: 'Unsupported', expected: Record.keys(PYTHON_PLATFORMS).join(', '), actual: platform }, manifest)));
                         const folder = path.join(work, platform);
                         yield* uv(['pip', 'install', '--requirements', registry, '--only-binary', ':all:', '--python', whole['requires-python'], '--python-platform', target, '--target', folder]);
                         return (yield* fs.glob('*.dist-info/WHEEL', { root: folder })).map((record) => ({ platform, record: path.join(folder, record) }));
@@ -117,7 +118,7 @@ const packBlender = executor(
                     Effect.fnUntraced(function* ({ platform, record }) {
                         const dist = path.basename(path.dirname(record), '.dist-info');
                         const tags = Array.getSomes(Iterable.map(String.linesIterator(yield* fs.readFileString(record)), (line) => Schema.decodeUnknownOption(Schema.TemplateLiteralParser(['Tag: ', Schema.String]))(line))).map(([, tag]) => tag);
-                        return { platform, wheel: yield* Effect.fromNullishOr(index.get(identifyWheel(dist, tags))).pipe(Effect.mapError(BlenderError.of({ _tag: 'Unlocked', platform }, dist))) };
+                        return { platform, wheel: yield* Effect.fromNullishOr(index.get(identifyWheel(dist, tags))).pipe(Effect.mapError(NxError.from({ _tag: 'Missing', expected: `locked wheel for ${platform}` }, dist))) };
                     }),
                 );
                 const store = Option.fromUndefinedOr(wheelStore).pipe(
@@ -160,4 +161,4 @@ const packBlender = executor(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { packBlender };
+export { pack };

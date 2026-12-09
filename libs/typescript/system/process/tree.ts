@@ -1,5 +1,5 @@
 import { Array, Data, DateTime, Duration, Effect, FileSystem, flow, Function, Graph, Iterable, Option, Order, pipe, Record, Result, Schema, String, Struct } from 'effect';
-import { run } from '#/run';
+import { run } from '#/child/run';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

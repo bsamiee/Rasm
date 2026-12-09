@@ -3,7 +3,7 @@ import Concurrency
 import CoreFoundation
 package import CoreGraphics
 import Darwin
-package import Encoding
+import Encoding
 import Foundation
 import Logging
 import Privacy
@@ -15,7 +15,7 @@ import Telemetry
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-package enum InputRoute: CaseTagged, Hashable, Sendable {
+package enum InputRoute: Encodable, Hashable, Sendable {
     package enum Kind: String, CaseIterable, Codable, Sendable, CustomStringConvertible {
         case accessibility
         case process
@@ -26,10 +26,30 @@ package enum InputRoute: CaseTagged, Hashable, Sendable {
         package var description: String { rawValue }
     }
 
+    private enum CodingKeys: CodingKey {
+        case receiver, number
+    }
+
     case process(receiver: pid_t?)
     case window(number: CGWindowID)
     case focused(number: CGWindowID)
     case system
+
+    package func encode(to encoder: any Encoder) throws {
+        switch self {
+            case .process(let receiver):
+                var fields = try encoder.encodeTag("process", keyedBy: CodingKeys.self)
+                try fields.encodeIfPresent(receiver, forKey: .receiver)
+            case .window(let number):
+                var fields = try encoder.encodeTag("window", keyedBy: CodingKeys.self)
+                try fields.encode(number, forKey: .number)
+            case .focused(let number):
+                var fields = try encoder.encodeTag("focused", keyedBy: CodingKeys.self)
+                try fields.encode(number, forKey: .number)
+            case .system:
+                try encoder.encodeTag("system")
+        }
+    }
 
     var kind: Kind {
         switch self {
@@ -64,10 +84,10 @@ private final class SessionEventTap {
     @MainActor
     private final class Receipts {
         let stateID: Int64
-        let continuation: AsyncStream<Result<Int64, ApplicationFailure>>.Continuation
+        let continuation: AsyncStream<Result<Int64, AutomationError>>.Continuation
         var pending: [Int64: CGEventType]
 
-        init(_ releases: [Int64: CGEventType], stateID: Int64, continuation: AsyncStream<Result<Int64, ApplicationFailure>>.Continuation) {
+        init(_ releases: [Int64: CGEventType], stateID: Int64, continuation: AsyncStream<Result<Int64, AutomationError>>.Continuation) {
             pending = releases
             self.stateID = stateID
             self.continuation = continuation
@@ -81,7 +101,7 @@ private final class SessionEventTap {
         switch type {
             case .tapDisabledByTimeout, .tapDisabledByUserInput:
                 MainActor.assumeIsolated {
-                    receipts?.continuation.yield(.failure(ApplicationFailure(subject: subject, reason: .refused)))
+                    receipts?.continuation.yield(.failure(AutomationError(subject: subject, reason: .refused)))
                     receipts?.continuation.finish()
                 }
                 return nil
@@ -101,13 +121,13 @@ private final class SessionEventTap {
 
     // --- [LIFECYCLE]
 
-    let events: AsyncStream<Result<Int64, ApplicationFailure>>
+    let events: AsyncStream<Result<Int64, AutomationError>>
     private let receipts: Receipts
     private var runLoopSource: RunLoopSource?
 
-    init(releases: [Int64: CGEventType], stateID: Int64) throws(ApplicationFailure) {
+    init(releases: [Int64: CGEventType], stateID: Int64) throws(AutomationError) {
         let mask: CGEventMask = releases.values.reduce(0) { mask, type in mask | CGEventMask(1) << type.rawValue }
-        let (events, continuation) = AsyncStream<Result<Int64, ApplicationFailure>>.makeStream(bufferingPolicy: .bufferingOldest(releases.count))
+        let (events, continuation) = AsyncStream<Result<Int64, AutomationError>>.makeStream(bufferingPolicy: .bufferingOldest(releases.count))
         let receipts = Receipts(releases, stateID: stateID, continuation: continuation)
         let port: CFMachPort? = unsafe CGEvent.tapCreate(
             tap: .cgSessionEventTap,
@@ -120,7 +140,7 @@ private final class SessionEventTap {
         guard let port, let source = RunLoopSource(port: port, runLoop: CFRunLoopGetMain()) else {
             if let port { CFMachPortInvalidate(port) }
             continuation.finish()
-            throw ApplicationFailure(subject: Self.subject, reason: .refused)
+            throw AutomationError(subject: Self.subject, reason: .refused)
         }
         self.events = events
         self.receipts = receipts
@@ -160,14 +180,14 @@ extension InputRoute {
         from source: CGEventSource,
         clock: some Clock<Duration> & Sendable,
         didDispatch: ((_ posted: IndexSet, _ held: Set<Int>) -> Void)? = nil,
-        observing: (_ proving: (userData: ClosedRange<Int64>, stateID: Int64)?) async throws(ApplicationFailure) -> Proof,
-    ) async throws(ApplicationFailure) -> (proof: Proof, restoration: ApplicationFailure?) {
+        observing: (_ proving: (userData: ClosedRange<Int64>, stateID: Int64)?) async throws(AutomationError) -> Proof,
+    ) async throws(AutomationError) -> (proof: Proof, restoration: AutomationError?) {
         let subject = kind.rawValue
-        let cancelled = ApplicationFailure(subject: subject, reason: .cancelled)
+        let cancelled = AutomationError(subject: subject, reason: .cancelled)
         let edges = Self.classifyEdges(in: timeline)
         let releasing: Bool = !edges.isEmpty && edges.allSatisfy { edge in edge?.down == false }
         guard !Task.isCancelled || releasing else { throw cancelled }
-        if let missing = Permission.postEvent.missing { throw ApplicationFailure(subject: subject, reason: .privacy(missing)) }
+        if let missing = Permission.postEvent.missing { throw AutomationError(subject: subject, reason: .privacy(missing)) }
         let tapped: Bool = self == .system
         let types: Set<CGEventType> = Set(timeline.map { _, event in event.type })
         let pointing: Bool = !types.isSubset(of: Self.keyTypes)
@@ -189,7 +209,7 @@ extension InputRoute {
             let (next, overflow) = last.addingReportingOverflow(eventCount)
             return overflow ? nil : exchange(&last, with: next)
         }
-        guard let previousID = reserved else { throw ApplicationFailure(subject: subject, reason: .system(.overflow)) }
+        guard let previousID = reserved else { throw AutomationError(subject: subject, reason: .system(.overflow)) }
         let releases: [Int64: CGEventType] =
             if tapped {
                 timeline.enumerated().reduce(into: [:]) { releases, entry in
@@ -206,7 +226,7 @@ extension InputRoute {
         }
         if let activation = target.activation {
             let opened: CGError = Self.deliverActivation(activation)
-            guard opened == .success else { throw ApplicationFailure(opened, subject: subject) }
+            guard opened == .success else { throw AutomationError(opened, subject: subject) }
         }
         let dispatched = await dispatchTimeline(
             timeline,
@@ -221,8 +241,8 @@ extension InputRoute {
             cancelled: cancelled,
             didDispatch: didDispatch,
         )
-        let observed: Result<Proof, ApplicationFailure>
-        do throws(ApplicationFailure) {
+        let observed: Result<Proof, AutomationError>
+        do throws(AutomationError) {
             if let walked = dispatched.walked, !releasing { throw walked }
             guard !Task.isCancelled || releasing else { throw cancelled }
             observed = .success(try await observing(target.receiver == process ? dispatched.proving.map { run in (userData: run.userData, stateID: stateID) } : nil))
@@ -251,7 +271,7 @@ extension InputRoute {
         keyed: Bool,
         process: pid_t,
         subject: String,
-    ) async throws(ApplicationFailure) {
+    ) async throws(AutomationError) {
         if types.contains(.keyDown) {
             let chords = try await KeyboardLayout.reservedShortcuts
             let claimed: [String] = timeline.compactMap { _, event in
@@ -259,34 +279,34 @@ extension InputRoute {
                 let modifiers = Modifier.allCases.filter(chord.modifiers.contains).map(\.rawValue)
                 return (["key \(chord.keyCode)"] + modifiers).joined(separator: "+")
             }
-            guard claimed.isEmpty else { throw ApplicationFailure(subject: claimed.joined(separator: ", "), reason: .systemShortcut) }
+            guard claimed.isEmpty else { throw AutomationError(subject: claimed.joined(separator: ", "), reason: .systemShortcut) }
         }
         if pointing {
             let front: pid_t? = try WindowServerConnection.frontProcess()
             if front != process {
-                throw ApplicationFailure(subject: subject, reason: .frontElsewhere(front.flatMap(ProcessInstance.name(of:))))
+                throw AutomationError(subject: subject, reason: .frontElsewhere(front.flatMap(ProcessInstance.name(of:))))
             }
         }
         if keyed {
             let keyFocus: pid_t? = try WindowServerConnection.keyFocusProcess()
             if keyFocus != process {
-                throw ApplicationFailure(subject: subject, reason: .keyFocusElsewhere(keyFocus.flatMap(ProcessInstance.name(of:))))
+                throw AutomationError(subject: subject, reason: .keyFocusElsewhere(keyFocus.flatMap(ProcessInstance.name(of:))))
             }
         }
         var checkedPoints: Set<CGPoint> = []
         for (_, event) in timeline where Self.pressTypes.contains(event.type) {
             let point = event.location
-            guard point.x.isFinite, point.y.isFinite else { throw ApplicationFailure(subject: subject, reason: .outsideWindow) }
+            guard point.x.isFinite, point.y.isFinite else { throw AutomationError(subject: subject, reason: .outsideWindow) }
             guard checkedPoints.insert(point).inserted else { continue }
             let hit = try WindowServerConnection.window(at: point)
-            let owner: pid_t? = try hit.flatMap { hit throws(ApplicationFailure) in try WindowServerConnection.owner(of: hit.connection)?.process }
+            let owner: pid_t? = try hit.flatMap { hit throws(AutomationError) in try WindowServerConnection.owner(of: hit.connection)?.process }
             guard owner == process else {
-                throw ApplicationFailure(subject: "\(subject) \(point.x),\(point.y)", reason: .covered(by: owner.flatMap(ProcessInstance.name(of:))))
+                throw AutomationError(subject: "\(subject) \(point.x),\(point.y)", reason: .covered(by: owner.flatMap(ProcessInstance.name(of:))))
             }
         }
     }
 
-    private func resolveTarget(process: pid_t, authenticated: Bool, subject: String) throws(ApplicationFailure) -> Target {
+    private func resolveTarget(process: pid_t, authenticated: Bool, subject: String) throws(AutomationError) -> Target {
         let (number, focused, serving): (CGWindowID?, CGWindowID?, pid_t?) =
             switch self {
                 case .process(let receiver): (nil, nil, receiver)
@@ -294,9 +314,9 @@ extension InputRoute {
                 case .focused(let number): (number, number, nil)
                 case .system: (nil, nil, nil)
             }
-        let target: InstanceState.Window? = try number.map { number throws(ApplicationFailure) in
+        let target: InstanceState.Window? = try number.map { number throws(AutomationError) in
             guard let described = try InstanceState.Window.described(number) else {
-                throw ApplicationFailure(subject: "window \(number)", reason: .absent)
+                throw AutomationError(subject: "window \(number)", reason: .absent)
             }
             return described
         }
@@ -309,15 +329,15 @@ extension InputRoute {
                 ]
             } ?? []
         let serial: ProcessSerialNumber? = ProcessSerialNumber(process: receiver)
-        let unserved = ApplicationFailure(subject: "window server serial of pid \(receiver)", reason: .absent)
+        let unserved = AutomationError(subject: "window server serial of pid \(receiver)", reason: .absent)
         let version: UInt32? = try authenticated ? serial?.owner()?.version : nil
         guard version != nil || !authenticated else { throw unserved }
         let activation: (serial: ProcessSerialNumber, record: CGEvent)? =
             if let window = focused {
-                try { () throws(ApplicationFailure) -> (serial: ProcessSerialNumber, record: CGEvent)? in
+                try { () throws(AutomationError) -> (serial: ProcessSerialNumber, record: CGEvent)? in
                     guard let serial else { throw unserved }
                     guard try !Self.receivingIsActive(receiver) else { return nil }
-                    guard let record = CGEvent(source: nil) else { throw ApplicationFailure(subject: subject, reason: .refused) }
+                    guard let record = CGEvent(source: nil) else { throw AutomationError(subject: subject, reason: .refused) }
                     record.type = appKitDefinedEventType
                     record.setIntegerValueField(windowNumberField, value: Int64(window))
                     record.setIntegerValueField(compoundSubtypeField, value: Int64(NSEvent.EventSubtype.applicationActivated.rawValue))
@@ -339,11 +359,11 @@ extension InputRoute {
         source: CGEventSource,
         clock: some Clock<Duration> & Sendable,
         subject: String,
-        cancelled: ApplicationFailure,
+        cancelled: AutomationError,
         didDispatch: ((_ posted: IndexSet, _ held: Set<Int>) -> Void)?,
-    ) async -> (walked: ApplicationFailure?, proving: (userData: ClosedRange<Int64>, edge: Bool)?, postedRelease: Int64?) {
+    ) async -> (walked: AutomationError?, proving: (userData: ClosedRange<Int64>, edge: Bool)?, postedRelease: Int64?) {
         let start = clock.now
-        var walked: ApplicationFailure?
+        var walked: AutomationError?
         var hovered = false
         var held: [SIMD2<Int64>: Int] = [:]
         var posted = IndexSet()
@@ -380,7 +400,7 @@ extension InputRoute {
             }
             if isKey, let version = target.version {
                 guard let message = unsafe SLSEventAuthenticationMessage(eventRecord: SLEventRecordPointer(event), pid: target.receiver, version: version) else {
-                    walked = walked ?? ApplicationFailure(subject: "\(subject) authentication", reason: .refused)
+                    walked = walked ?? AutomationError(subject: "\(subject) authentication", reason: .refused)
                     continue
                 }
                 SLEventSetAuthenticationMessage(event, message)
@@ -416,23 +436,23 @@ extension InputRoute {
     private func finishDelivery(
         activation: (serial: ProcessSerialNumber, record: CGEvent)?,
         receiver: pid_t,
-        sessionReleases: AsyncStream<Result<Int64, ApplicationFailure>>?,
+        sessionReleases: AsyncStream<Result<Int64, AutomationError>>?,
         postedRelease: Int64?,
         pointer: CGPoint?,
         clock: some Clock<Duration> & Sendable,
         subject: String,
-    ) async -> ApplicationFailure? {
-        let closed: Result<CGError, ApplicationFailure> = Result { () throws(ApplicationFailure) in
+    ) async -> AutomationError? {
+        let closed: Result<CGError, AutomationError> = Result { () throws(AutomationError) in
             guard let activation, try !Self.receivingIsActive(receiver) else { return .success }
             activation.record.setIntegerValueField(compoundSubtypeField, value: Int64(NSEvent.EventSubtype.applicationDeactivated.rawValue))
             return Self.deliverActivation(activation)
         }
-        let released: Result<Int64, ApplicationFailure>? = await withTaskCancellationShield { () async -> Result<Int64, ApplicationFailure>? in
+        let released: Result<Int64, AutomationError>? = await withTaskCancellationShield { () async -> Result<Int64, AutomationError>? in
             guard let sessionReleases, let postedRelease else { return nil }
-            let unanswered = ApplicationFailure(subject: SessionEventTap.subject, reason: .unanswered)
-            return await Result { () async throws(ApplicationFailure) -> Int64 in
-                try await Task.withTimeout(messagingTimeout, expired: unanswered, clock: clock) { () async throws(ApplicationFailure) -> Int64 in
-                    let seen: Result<Int64, ApplicationFailure>? = await sessionReleases.first { seen in
+            let unanswered = AutomationError(subject: SessionEventTap.subject, reason: .unanswered)
+            return await Result { () async throws(AutomationError) -> Int64 in
+                try await Task.withTimeout(messagingTimeout, expired: unanswered, clock: clock) { () async throws(AutomationError) -> Int64 in
+                    let seen: Result<Int64, AutomationError>? = await sessionReleases.first { seen in
                         if case .success(let userData) = seen { userData == postedRelease } else { true }
                     }
                     return try (seen ?? .failure(unanswered)).get()
@@ -441,14 +461,14 @@ extension InputRoute {
         }
         let restored: Bool =
             pointer.map { pointer in SLSWarpCursorPosition(SLSMainConnectionID(), pointer) == .success } ?? true
-        let unclosed: ApplicationFailure? =
+        let unclosed: AutomationError? =
             switch closed {
                 case .success(.success): nil
-                case .success(let refused): ApplicationFailure(refused, subject: subject)
+                case .success(let refused): AutomationError(refused, subject: subject)
                 case .failure(let failure): failure
             }
-        let unreleased: ApplicationFailure? = if case .failure(let failure)? = released { failure } else { nil }
-        let unrestored: ApplicationFailure? = restored ? nil : ApplicationFailure(subject: "pointer restore", reason: .refused)
+        let unreleased: AutomationError? = if case .failure(let failure)? = released { failure } else { nil }
+        let unrestored: AutomationError? = restored ? nil : AutomationError(subject: "pointer restore", reason: .refused)
         return unclosed ?? unreleased ?? unrestored
     }
 
@@ -467,7 +487,7 @@ extension InputRoute {
         }
     }
 
-    private static func receivingIsActive(_ receiver: pid_t) throws(ApplicationFailure) -> Bool {
+    private static func receivingIsActive(_ receiver: pid_t) throws(AutomationError) -> Bool {
         try WindowServerConnection.frontProcess().map { front in front == receiver } ?? (NSRunningApplication(processIdentifier: receiver)?.isActive == true)
     }
 

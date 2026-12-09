@@ -60,7 +60,7 @@ package final class RPCConnection<Method: RawRepresentable<String> & Hashable & 
     private let timeout: Duration
     private let failure: @Sendable (RPCFailure) -> Failure
     private let state: Mutex<State> = Mutex(State())
-    private let encoder = JSONLines.encoder
+    private let encoder = JSONLines.encoder()
     private let decoder = JSONDecoder()
 
     private init(timeout: Duration, failure: @escaping @Sendable (RPCFailure) -> Failure) {
@@ -190,7 +190,7 @@ package final class RPCConnection<Method: RawRepresentable<String> & Hashable & 
                             guard case .call(nil, _, let params) = message.body else {
                                 throw DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "Expected an RPC notification"))
                             }
-                            return try params ?? JSONValue.null.decode(Value.self)
+                            return try params ?? decoder.decode(Value.self, from: Data("null".utf8))
                         }
                         .mapError { error in failure(RPCFailure(subject: method.rawValue, cause: error, classifiedBy: RPCFailure.Reason.decodingFailed)) }
                     )

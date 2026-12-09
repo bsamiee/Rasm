@@ -1,14 +1,13 @@
 import { Digits } from '@rasm/format/digits';
-import type { HostError } from '@rasm/object-model/errors';
-import type { Unmatched } from '@rasm/search/errors';
+import type { ObjectModelError } from '@rasm/object-model/errors';
+import type { SearchError } from '@rasm/search/errors';
 import { CharacterStyle } from '@rasm/typography/style/character';
 import { ParagraphStyle } from '@rasm/typography/style/paragraph';
 import { Direction } from '@rasm/typography/text/direction';
 import type { Capitalization, CharacterDirectionOptions, DigitsTypeOptions, InDesignDOMObject, Justification, KashidasOptions, Leading, OTFFigureStyle, PageSideOptions, ParagraphDirectionOptions, ParagraphJustificationOptions, Position, SingleWordJustification, Text, TextDefault } from 'adobe:indesign';
-import { Array, type Cause, Effect, Equal, flow, identity, Match, Number, Option, Predicate, Record, Schema, SchemaGetter, SchemaIssue, SchemaTransformation, Struct } from 'effect';
+import { Array, Effect, Equal, flow, identity, Match, Number, Option, Predicate, Record, Schema, SchemaGetter, SchemaIssue, SchemaTransformation, Struct } from 'effect';
 import { InDesign } from '#/scripting/application';
 import { Properties } from '#/scripting/properties';
-import { Settings } from '#/text/records.shared';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -93,6 +92,14 @@ const SPACING = Record.map({ word: 'WordSpacing', letter: 'LetterSpacing', glyph
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+class Settings extends Schema.Class<Settings, { readonly brand: unique symbol }>('Settings')({
+    paragraph: Schema.Struct(Struct.pick(ParagraphStyle.fields, ['direction', 'alignment', 'spacing', 'kashida', 'space'])),
+    character: Schema.Struct(Struct.pick(CharacterStyle.fields, ['size', 'smallCapScale', 'direction', 'numberingSystem', 'features', 'marks', 'leading'])),
+}) {
+    toJSON() {
+        return Option.getOrUndefined(Schema.encodeOption(Schema.toCodecJson(Settings))(this));
+    }
+}
 const { thousandths, percent } = Record.map({ thousandths: 1000, percent: 100 }, (factor) => Schema.Finite.pipe(Schema.decodeTo(Schema.Finite, SchemaTransformation.transform({ decode: (value: number) => value / factor, encode: (value: number) => value * factor }))));
 const DirectionMember = Schema.Literals(['LEFT_TO_RIGHT_DIRECTION', 'RIGHT_TO_LEFT_DIRECTION'] as const satisfies readonly MemberName<typeof ParagraphDirectionOptions>[]).transform(['LTR', 'RTL']);
 class Placement extends Schema.Opaque<Placement>()(Schema.Struct({ paragraphDirection: DirectionMember, side: Schema.optionalKey(Schema.Literals(Struct.keys(SPINES))) })) {}
@@ -201,14 +208,15 @@ class TextSettings extends Schema.Class<TextSettings, { readonly brand: unique s
         ),
     }),
 }) {
+    static readonly Settings = Settings;
     static readonly kashidaWidths = kashidaWidths;
     static readonly thousandths = thousandths;
-    static readonly read: (target: Placed) => Effect.Effect<Settings, HostError | Cause.IllegalArgumentError, InDesign> = (target) =>
+    static readonly read: (target: Placed) => Effect.Effect<Settings, ObjectModelError, InDesign> = (target) =>
         placement(target).pipe(
             Effect.flatMap((placed) => readSettings(target, placed)),
             Effect.map(({ settings }) => settings),
         );
-    static readonly write: (target: Text | TextDefault, change: Change) => Effect.Effect<readonly string[], Cause.IllegalArgumentError | HostError | Schema.SchemaError | Unmatched, InDesign> = Effect.fnUntraced(function* (target: Text | TextDefault, change: Change) {
+    static readonly write: (target: Text | TextDefault, change: Change) => Effect.Effect<readonly string[], ObjectModelError | Schema.SchemaError | SearchError, InDesign> = Effect.fnUntraced(function* (target: Text | TextDefault, change: Change) {
         const { paragraph = {}, character = {} } = change;
         const placed = yield* placement(target);
         const { held, settings } = yield* readSettings(target, placed);
@@ -308,4 +316,4 @@ const readSettings = Effect.fnUntraced(function* (target: Placed, placed: Placem
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { TextSettings };
+export { Settings, TextSettings };

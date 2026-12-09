@@ -1,9 +1,9 @@
 import { basename, extname, join, resolve } from 'node:path';
 import { executor } from '@rasm/nx/executor';
-import { run } from '@rasm/process/run';
+import { run } from '@rasm/process/child/run';
 import { Array, Cause, Config, Console, Effect, FileSystem, Function, Match, Option, Schema } from 'effect';
 import { CommandLine } from 'effect/process';
-import { runCommand } from '#/command';
+import { runSanitized } from '#/run-sanitized';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -47,7 +47,7 @@ const readNotaryCredentials = Effect.gen(function* () {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const packSwift = executor(
+const pack = executor(
     Schema.Struct({
         exports: Schema.Array(ExportEntry)
             .annotate({ description: 'App archives packaged with ditto as .zip by default or exported and packaged as .dmg under release', default: [] })
@@ -57,8 +57,8 @@ const packSwift = executor(
             .pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
         release: Schema.Boolean.annotate({ description: 'Exports Xcode apps with Developer ID ExportOptions into a .dmg and notarizes when ASC_API_* credentials are set', default: false }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
         exportOptions: Schema.String.annotate({ description: 'Path to ExportOptions.plist relative to the workspace root' }).pipe(Schema.optionalKey),
-        outputs: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Paths the target outputs name as {options.outputs.<n>}' }),
-        dryRun: Schema.Boolean.annotate({ description: 'Previews packaging and notarization steps without writing files, default from NX_DRY_RUN' }).pipe(Schema.optionalKey),
+        outputs: executor.outputs,
+        dryRun: executor.dryRun,
     }).annotate({
         description: 'Packages Xcode apps and SwiftPM executables using ditto (.zip by default, Developer ID .dmg under release) and runs codesign, notarytool, stapler, and syspolicy_check when ASC_API_KEY_P8, ASC_API_KEY_ID, and ASC_API_ISSUER_ID are set',
     }),
@@ -97,7 +97,7 @@ const packSwift = executor(
                           const archivePath = archive === undefined ? join(staging, `app-${index}.xcarchive`) : resolve(root, archive);
                           yield* archiveRun === undefined
                               ? Effect.filterOrFail(fs.exists(archivePath), Function.identity, () => new Cause.NoSuchElementError(`Archive ${archivePath} is absent; build with -c release first`))
-                              : runCommand(archive === undefined ? ([...archiveRun, '-archivePath', archivePath] as const) : archiveRun, { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' });
+                              : runSanitized(archive === undefined ? ([...archiveRun, '-archivePath', archivePath] as const) : archiveRun, { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' });
                           const application = (yield* run(['plutil', '-extract', 'ApplicationProperties.ApplicationPath', 'raw', '-n', '-o', '-', join(archivePath, 'Info.plist')], { cwd: root })).stdout.trim();
                           const [folder, bundle, name] = [resolve(root, outputDir), basename(application), basename(application, extname(application))];
                           const [image, zip, exported, volume] = [join(folder, `${name}.dmg`), join(folder, `${name}.zip`), join(staging, `export-${index}`), join(staging, `volume-${index}`, name)];
@@ -106,7 +106,7 @@ const packSwift = executor(
                           yield* Option.match(exportPlist, {
                               onNone: () => run(['ditto', '-c', '-k', '--keepParent', join(archivePath, 'Products', application), zip, ...words], { cwd: root, stdout: 'inherit', stderr: 'inherit' }),
                               onSome: (plist) =>
-                                  runCommand(['xcodebuild', '-exportArchive', '-archivePath', archivePath, '-exportPath', exported, '-exportOptionsPlist', plist], { cwd: root, stdout: 'inherit', stderr: 'inherit' }).pipe(
+                                  runSanitized(['xcodebuild', '-exportArchive', '-archivePath', archivePath, '-exportPath', exported, '-exportOptionsPlist', plist], { cwd: root, stdout: 'inherit', stderr: 'inherit' }).pipe(
                                       Effect.andThen(run(['ditto', join(exported, bundle), join(volume, bundle)], { cwd: root })),
                                       Effect.andThen(fs.symlink('/Applications', join(volume, 'Applications'))),
                                       Effect.andThen(inherit(['diskutil', 'image', 'create', 'from', '--volumeName', name, volume, image])),
@@ -129,7 +129,7 @@ const packSwift = executor(
                   yield* Effect.forEach(
                       products,
                       Effect.fnUntraced(function* ({ run: buildRun, executable, sign, folder }, index) {
-                          yield* Effect.forEach(Array.fromNullishOr(buildRun), (argv) => runCommand(argv, { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }), { discard: true });
+                          yield* Effect.forEach(Array.fromNullishOr(buildRun), (argv) => runSanitized(argv, { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }), { discard: true });
                           const [outDir, base] = [resolve(root, folder), basename(executable)];
                           const [signed, zip] = [join(staging, `product-${index}`, base), join(outDir, `${base}.zip`)];
                           yield* fs.makeDirectory(outDir, { recursive: true });
@@ -147,4 +147,4 @@ const packSwift = executor(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { packSwift };
+export { pack };

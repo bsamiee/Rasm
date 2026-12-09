@@ -63,7 +63,7 @@ package struct JSONLogHandler: LogHandler {
     private let filter: LogFilter
     private let resource: [String: LogRecord.Attribute]
     private let trace: OTel.Configuration.LoggingMetadataProviderConfiguration
-    private let encoder = JSONLines.encoder
+    private let encoder = JSONLines.encoder()
 
     package init(
         label: String,

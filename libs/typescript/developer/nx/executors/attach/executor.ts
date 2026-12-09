@@ -1,10 +1,10 @@
 import { hash } from 'node:crypto';
 import { basename, join } from 'node:path';
-import { run } from '@rasm/process/run';
+import { run } from '@rasm/process/child/run';
 import { Array, Cause, Console, Effect, FileSystem, Function, Option, Record, Result, Schema, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
 import { executor } from '#/executor';
-import { releaseTag } from '#/release-tag';
+import { releaseTag } from '#/release/tag';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -20,7 +20,7 @@ const Release = Schema.fromJsonString(
 
 const attach = executor(
     Schema.Struct({
-        dryRun: Schema.Boolean.annotate({ description: 'Previews upload and release creation without requiring a tag or running gh, default from NX_DRY_RUN' }).pipe(Schema.optionalKey),
+        dryRun: executor.dryRun.annotate({ description: 'Previews upload and release creation without requiring a tag or running gh, default from NX_DRY_RUN' }),
     }).annotate({
         description: 'Uploads release files to the GitHub release of the project tag at HEAD, skipping matching digests, failing on differing digests, creating a missing release, and skipping without a tag',
     }),

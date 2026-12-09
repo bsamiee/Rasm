@@ -1,12 +1,11 @@
 import { join, posix } from 'node:path';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
-import { paths } from '@rasm/nx/paths';
-import { createPlugin } from '@rasm/nx/plugin';
-import { run } from '@rasm/process/run';
+import { Plugin } from '@rasm/nx/plugin';
+import { paths } from '@rasm/nx/workspace/paths';
 import { Array, Effect, FileSystem, Predicate, Record, Schema, String, Struct } from 'effect';
-import which from 'which';
-import { Manifest, Pyproject } from '#/manifest';
+import { Manifest } from '#/manifest';
+import { Pyproject } from '#/pyproject';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -37,15 +36,15 @@ const help = (verb: string) => ({ command: `uv ${Manifest.builder.map(quoteShell
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const plugin = createPlugin({
+const plugin = Plugin({
     module: import.meta.url,
     glob: `**/${Manifest.file}`,
     options: Options,
     technology: 'blender',
     versionActions: true,
     nodes: Effect.fnUntraced(function* (missed, context) {
-        const fs = yield* FileSystem.FileSystem;
-        const { workspaceRoot, glob, relativize, exec, input, executor, nxExecutor, targetName, resolveOutput, publish, install, options } = context;
+        const [fs, { run }, { default: which }] = yield* Effect.all([FileSystem.FileSystem, Effect.promise(() => import('@rasm/process/child/run')), Effect.promise(() => import('which'))]);
+        const { workspaceRoot, glob, relativize, exec, input, executor, nxExecutor, targetName, targetGlob, resolveOutput, publish, install, options } = context;
         const suiteDirs = new Map(
             missed.map((file) => {
                 const root = paths.normalizeRoot(posix.dirname(file));
@@ -133,7 +132,7 @@ const plugin = createPlugin({
                                 target: {
                                     executor: executor('pack'),
                                     cache: true,
-                                    ...(names.has(root) && { dependsOn: [`^${targetName('build')}`] }),
+                                    ...(names.has(root) && { dependsOn: [`^${targetGlob('build')}`] }),
                                     inputs: [{ dependentTasksOutputFiles: '**/*.whl', transitive: true }, ...inputs],
                                     outputs: [paths.fileset(outputPath, '*.zip')],
                                     options: { outputPath, ...(owner !== undefined && { workspace: owner }), ...(options.wheelStore !== undefined && { wheelStore: options.wheelStore }) },

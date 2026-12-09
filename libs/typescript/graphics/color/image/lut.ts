@@ -32,7 +32,7 @@ class Lut extends Schema.Class<Lut, { readonly brand: unique symbol }>('Lut')({
                 );
                 return Lut.make({ input, output, lattice, deviation: Struct.pick(verify(lattice), Struct.keys(Lut.fields.deviation.fields)) });
             },
-            catch: ColorError.of({ _tag: 'Domain' }, `${input.id} to ${output.id}`),
+            catch: ColorError.from({ _tag: 'Domain' }, `${input.id} to ${output.id}`),
         });
 
     // --- [CONVERSIONS]

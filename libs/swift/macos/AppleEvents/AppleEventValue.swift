@@ -150,7 +150,7 @@ extension AppleEventValue: Codable {
                 case .record: try .record(type: Self.decodeTypeCode(in: fields), fields: fields.decode([String: Self].self, forKey: .fields))
                 case .type: try .type(fields.decode(String.self, forKey: .name))
                 case .enumerator: try .enumerator(fields.decode(String.self, forKey: .name))
-                case .date: try .date(Date(fields.decode(String.self, forKey: .date), strategy: .iso8601))
+                case .date: try .date(Date(iso8601: fields.decode(String.self, forKey: .date)))
                 case .file: try .file(fields.decode(URL.self, forKey: .url))
                 case .specifier:
                     try .specifier(
@@ -329,7 +329,7 @@ extension AppleEventValue {
                     }
                 }
                 if primitives.contains(.date) {
-                    let parsed = Result { try Date(text, strategy: .iso8601) }
+                    let parsed = Result { try Date(iso8601: text) }
                     if case .success(let date) = parsed { return NSAppleEventDescriptor(date: date) }
                     if !acceptsText {
                         return try NSAppleEventDescriptor(
@@ -380,7 +380,7 @@ extension AppleEventValue {
                             ScriptingDictionary.resolve(name, in: dictionary.scope(containerClass)).map { term in NSAppleEventDescriptor(typeCode: term.code) }
                         case (.index, .text(let text)), (.relative, .text(let text)):
                             AggregateError.lift(
-                                Unmatched.single(
+                                SearchError.single(
                                     Ordinal.allCases.filter { ordinal in ordinal.form == form && ordinal.rawValue == text },
                                     subject: "ordinal (\(form.rawValue))",
                                     query: text,

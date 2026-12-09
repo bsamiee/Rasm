@@ -1,7 +1,8 @@
-import type { HttpSecurityError } from '@rasm/http/errors';
+import { HttpSecurityError } from '@rasm/http/errors';
+import { Problem } from '@rasm/http/message/problem';
 import type { OriginPolicy } from '@rasm/http/policy/origin';
-import { Array, Cause, Context, Deferred, Duration, Effect, Exit, flow, Function, Latch, Layer, MutableRef, Number, Option, Predicate, Record, Ref, Result, Schedule, Schema, Scope, Stream, TxRef, TxSubscriptionRef } from 'effect';
-import { HttpRouter, type HttpServerError, HttpServerRequest, HttpServerRespondable, HttpServerResponse, HttpStatus, Url, UrlParams } from 'effect/http';
+import { Array, Cause, Context, Deferred, Duration, Effect, Exit, flow, Function, Latch, Layer, Match, MutableRef, Number, Option, pipe, Predicate, Record, Ref, Result, Schedule, Schema, Scope, Stream, Struct, TxRef, TxSubscriptionRef } from 'effect';
+import { Headers, HttpRouter, type HttpServerError, HttpServerRequest, HttpServerRespondable, HttpServerResponse, HttpStatus, Url, UrlParams } from 'effect/http';
 import { NetAddress } from 'effect/net';
 import { type Rpc, RpcClient, type RpcClientError, type RpcGroup, type RpcSerialization, RpcServer } from 'effect/rpc';
 import { Socket, SocketServer } from 'effect/socket';
@@ -39,7 +40,7 @@ interface Listener<Rpcs extends Rpc.Any, Identity, Flatten extends boolean> {
         (match: Predicate.Predicate<Peer<Rpcs, Identity, Flatten>>, timeout: Duration.Input): Effect.Effect<Peer<Rpcs, Identity, Flatten>, RpcError>;
     };
 }
-type RouteRequirements<Rpcs extends Rpc.Any, RD = never, EI = never, RAuth = never> = HttpRouter.HttpRouter | RpcSerialization.RpcSerialization | Rpc.MiddlewareClient<Rpcs> | RD | RAuth | HttpRouter.Request.From<'Error', HttpServerError.HttpServerError | HttpSecurityError | EI>;
+type RouteRequirements<Rpcs extends Rpc.Any, RD = never, EI = never, RAuth = never> = HttpRouter.HttpRouter | RpcSerialization.RpcSerialization | Rpc.MiddlewareClient<Rpcs> | RD | RAuth | HttpRouter.Request.From<'Error', HttpServerError.HttpServerError | EI>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -47,6 +48,15 @@ const SUPERSEDED = new Socket.CloseEvent(4000, 'superseded by newer peer of its 
 const GOING_AWAY = new Socket.CloseEvent(1001, 'server shutting down');
 const CLOSED = new Socket.CloseEvent();
 const REQUESTS = 'requests';
+const rpcStatuses = {
+    Unauthorized: 'Unauthorized',
+    Forbidden: 'Forbidden',
+    NotFound: 'NotFound',
+    InvalidArgument: 'BadRequest',
+    DeadlineExceeded: 'GatewayTimeout',
+    RateLimited: 'TooManyRequests',
+    Unavailable: 'ServiceUnavailable',
+} as const satisfies Record<RpcError['reason']['_tag'], HttpStatus.Literal>;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -265,13 +275,40 @@ const register = Effect.fnUntraced(function* <Rpcs extends Rpc.Any, Identity, EI
         options.path,
         Effect.gen(function* () {
             const request = yield* HttpServerRequest.HttpServerRequest;
-            const proceed = () => upgradePeer(group, options, { links, identify: resolved });
-            const authorized = authorize === undefined ? proceed() : authorize(request).pipe(Effect.result, Effect.flatMap(Result.match({ onFailure: (failure) => HttpServerRespondable.toResponseOrElse(failure, HttpServerResponse.empty({ status: HttpStatus.fromLiteral('Forbidden') })), onSuccess: proceed })));
-            return yield* Option.fromUndefinedOr(origin).pipe(
-                Option.map((policy) => policy.upgrade()),
+            const gate = yield* Option.fromUndefinedOr(origin).pipe(
+                Option.map((policy) => policy.checkUpgrade()),
                 Effect.transposeOption,
-                Effect.andThen(authorized),
+                Effect.andThen(
+                    Option.fromUndefinedOr(authorize).pipe(
+                        Option.map((check) => check(request)),
+                        Effect.transposeOption,
+                    ),
+                ),
+                Effect.result,
             );
+            return yield* Result.match(gate, {
+                onFailure: (failure) =>
+                    Match.value<unknown>(failure).pipe(
+                        Match.when(Schema.is(HttpSecurityError), (error) => Effect.succeed(Problem.fromHttpSecurityError(error))),
+                        Match.when(Schema.is(RpcError), (error) => {
+                            const response = Problem.blank(rpcStatuses[error.reason._tag], {
+                                ...Option.fromUndefinedOr(RpcError.fields.reason.matchOrElse(error.reason, { Unauthorized: Struct.get('detail'), Forbidden: Struct.get('detail'), InvalidArgument: Struct.get('detail'), Unavailable: Struct.get('detail') }, Function.constUndefined)).pipe(
+                                    Option.map((detail) => ({ detail })),
+                                    Option.getOrUndefined,
+                                ),
+                            });
+                            return pipe(
+                                RpcError.fields.reason.matchOrElse(error.reason, { RateLimited: Struct.get('retryAfter'), Unavailable: Struct.get('retryAfter') }, Function.constUndefined),
+                                Option.fromUndefinedOr,
+                                Option.filter(Duration.isFinite),
+                                Option.match({ onNone: () => response, onSome: (delay) => HttpServerResponse.setHeader(response, 'retry-after', pipe(delay, Headers.retryAfterDuration, Headers.formatRetryAfter)) }),
+                                Effect.succeed,
+                            );
+                        }),
+                        Match.orElse((other) => HttpServerRespondable.toResponseOrElse(other, HttpServerResponse.empty({ status: HttpStatus.fromLiteral('Forbidden') }))),
+                    ),
+                onSuccess: () => upgradePeer(group, options, { links, identify: resolved }),
+            });
         }).pipe(Effect.updateContext((context: Context.Context<HttpRouter.Provided>) => Context.merge(services, context))),
     );
     const findMatch = (match: Predicate.Predicate<Peer<Rpcs, Identity, Flatten>>) => TxSubscriptionRef.get(links).pipe(Effect.map(Record.values), Effect.map(Array.findFirst(match)));

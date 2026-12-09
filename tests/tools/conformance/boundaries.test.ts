@@ -1,6 +1,9 @@
 import { resolveRule } from '@nx/conformance/resolve-rule';
+import { convertToReadOnly, createReadOnlyTree, createStubbedProjectGraphAndFileMapCache } from '@nx/conformance/testing';
 import { DependencyType } from '@nx/devkit';
-import rule from '@rasm/conformance/boundaries';
+import { resetWorkspaceContext } from '@nx/devkit/internal';
+import rule from '@rasm/conformance/boundaries/rule';
+import { Effect } from 'effect';
 import { assert, describe, expect, it } from 'vitest';
 import { reported } from '#/workspace';
 
@@ -62,5 +65,22 @@ describe('boundaries', () => {
                 rows,
             ),
         ).resolves.toStrictEqual(rows);
+    });
+
+    it('normalizes returned severity to high', async () => {
+        const result = await Effect.gen(function* () {
+            const { tree } = yield* Effect.acquireRelease(
+                Effect.promise(() => createReadOnlyTree()),
+                ({ cleanup }) =>
+                    Effect.sync(() => {
+                        resetWorkspaceContext();
+                        cleanup();
+                    }),
+            );
+            const { projectGraph, fileMapCache } = yield* Effect.promise(() => createStubbedProjectGraphAndFileMapCache(tree, []));
+            return yield* Effect.promise(() => rule.implementation({ tree: convertToReadOnly(tree), projectGraph, fileMapCache, ruleOptions: LAYERS }));
+        }).pipe(Effect.scoped, Effect.runPromise);
+
+        expect(result.severity).toBe('high');
     });
 });

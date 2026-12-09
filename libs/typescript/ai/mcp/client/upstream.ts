@@ -1,12 +1,12 @@
 import type { Peer } from '@rasm/rpc/transport/peer';
-import { Unmatched } from '@rasm/search/errors';
+import { SearchError } from '@rasm/search/errors';
 import { Array, Cause, Context, Data, Duration, Effect, Equal, FiberMap, Function, Match, Option, Predicate, pipe, Queue, RcRef, Record, Ref, Result, Schedule, Schema, Stream, Struct, Tuple } from 'effect';
 import { McpClient, McpClientError, McpProtocol, McpSchema, McpServer } from 'effect/ai';
 import { SecureRandom } from 'effect/crypto';
 import { type HttpClient, HttpStatus } from 'effect/http';
 import { Rpc, RpcClientError, type RpcGroup } from 'effect/rpc';
+import { PeerTools } from '#/protocol/peer-tools';
 import { Server } from '#/server';
-import { PeerTools } from '#/server/peer-tools';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -96,7 +96,7 @@ class Upstream<P = unknown> extends Data.Class<
         const connect = Effect.flatMap(Effect.all([endpoint, Server.Implementation]), ([at, implementation]) =>
             Effect.forEach(PROTOCOLS, (protocol) => Effect.flip(Effect.all({ client: McpClient.make(implementation), transport: McpClient.Transport, implementation: Effect.succeed(implementation) }).pipe(Effect.provideServiceEffect(McpClient.Transport, McpClient.http({ ...at, protocol }))))).pipe(
                 Effect.flip,
-                Effect.mapError((failures) => new Cause.UnknownError(failures, `${key}: no MCP protocol answered, ${Array.map(failures, Struct.get('message')).join('; ')}`)),
+                Effect.mapError((failures) => McpClientError.McpClientError.make({ reason: McpClientError.TransportError.make({ description: `${key}: no MCP protocol answered, ${Array.map(failures, Struct.get('message')).join('; ')}`, cause: failures }) })),
             ),
         );
         const liveStream = Effect.gen(function* () {
@@ -199,7 +199,7 @@ const forwardToSource = <P>(route: Route<P>, routes: Ref.Ref<Record.ReadonlyReco
         const target = yield* Array.isReadonlyArrayNonEmpty(Array.tailNonEmpty(peers)) ? route(peers, given) : Effect.succeed(Array.headNonEmpty(peers));
         const source = yield* Effect.fromOption(
             Array.findFirst(rows, ({ peer }) => Equal.equals(peer, target)),
-            () => McpSchema.InvalidParams.make({ message: Unmatched.of({ subject: `target serving ${at}`, candidates: Array.map(rows, Struct.get('label')) }).message }),
+            () => McpSchema.InvalidParams.make({ message: SearchError.of({ subject: `target serving ${at}`, candidates: Array.map(rows, Struct.get('label')) }).message }),
         );
         return yield* use(source);
     });
@@ -340,7 +340,7 @@ const connectPeer = <Session extends ToolPeer<unknown>>(options: { readonly labe
     Effect.fnUntraced(function* (peer: Session) {
         const peerLabel = options.label(peer);
         const { tools } = yield* peer.serves(PeerTools.Rpcs) ? peer.client['tools/list'](undefined) : Effect.succeed(McpSchema.ListToolsResult.make({ tools: [] }));
-        const unsupported = () => McpSchema.InternalError.make({ message: `${peerLabel}: serves tools alone` });
+        const unsupported = () => McpSchema.InternalError.make({ message: `${peerLabel}: serves only tools` });
         const events = options.events === undefined ? Stream.empty : options.events(peer).pipe(Stream.catchIf(Schema.is(RpcClientError.RpcClientError), (error) => Stream.fromEffectDrain(Effect.logInfo(`${peer.key}: events ended`, error))));
         return Tuple.make(
             peer,
@@ -372,7 +372,7 @@ const buildHttpUpstream = <Target>(
         stale,
         listing,
     }: {
-        readonly run: <A>(use: (session: Parameters<typeof list>[0]) => Effect.Effect<A, McpClientError.McpClientError, SecureRandom.SecureRandom>) => Effect.Effect<A, McpClientError.McpClientError | Cause.UnknownError | Error>;
+        readonly run: <A>(use: (session: Parameters<typeof list>[0]) => Effect.Effect<A, McpClientError.McpClientError, SecureRandom.SecureRandom>) => Effect.Effect<A, McpClientError.McpClientError | Error>;
         readonly stale: Queue.Queue<void>;
         readonly listing: Listing;
     },

@@ -18,4 +18,4 @@ rule:
                   not: { matches: typescript-static-text }
 labels:
     ID: { style: primary }
-message: '`$CALL` takes a static literal interaction id, pass dynamic payload through `value` or `metadata` instead of `$ID`'
+message: '`$CALL` takes a static literal interaction id, pass dynamic payload through `value` or `metadata` in place of `$ID`'

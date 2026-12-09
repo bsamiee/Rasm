@@ -61,24 +61,24 @@ const standardKey = {
 
 class Scheme<out ESecret = EncodingError.EncodingError, out R = Mac.Mac | Signature.Signature, in K = Redacted.Redacted<string> | Mac.Key | Ed25519Key, out L extends Key = Key> extends Data.Class<{
     readonly signatureHeader: string;
-    readonly format: Data.TaggedEnum<{ Value: { readonly prefix?: string | undefined }; Entries: { readonly separator: string; readonly valueSeparator: string } }>;
+    readonly inputFormat: Data.TaggedEnum<{ Value: { readonly prefix?: string | undefined }; Entries: { readonly separator: string; readonly valueSeparator: string } }>;
     readonly id?: Data.TaggedEnum<{ Signed: { readonly header: string }; Unsigned: { readonly header: string } }> | undefined;
     readonly timestamp?: Data.TaggedEnum<{ Header: { readonly name: string }; Entry: { readonly name: string } }> | undefined;
     readonly content?: { readonly separator: string; readonly prefix?: string } | undefined;
     readonly encoding: ByteEncoding;
     readonly challenge?: string | undefined;
-    readonly query?: string | undefined;
+    readonly queryParam?: string | undefined;
     readonly loader: {
         readonly load: (input: K) => Effect.Effect<L, ESecret | CryptoError.CryptoError, R>;
     };
 }> {
     // --- [CONSTRUCTORS]
 
-    static readonly Format = Data.taggedEnum<Scheme['format']>();
+    static readonly InputFormat = Data.taggedEnum<Scheme['inputFormat']>();
     static readonly Id = Data.taggedEnum<NonNullable<Scheme['id']>>();
     static readonly Timestamp = Data.taggedEnum<NonNullable<Scheme['timestamp']>>();
 
-    static readonly #grammarOf = Scheme.Format.$match({
+    static readonly #grammarOf = Scheme.InputFormat.$match({
         Value: ({ prefix }) => ({
             read: (header: string) => (prefix === undefined || String.toLowerCase(header).startsWith(String.toLowerCase(prefix)) ? [{ label: '', value: header.slice(prefix?.length ?? 0) }] : []),
             write: (entries: readonly { readonly label: string; readonly value: string }[]) => `${prefix ?? ''}${entries[0]?.value ?? ''}`,
@@ -96,7 +96,7 @@ class Scheme<out ESecret = EncodingError.EncodingError, out R = Mac.Mac | Signat
     static readonly prefixed = (prefix: string) =>
         new Scheme({
             signatureHeader: `${prefix}-signature`,
-            format: Scheme.Format.Entries({ separator: ' ', valueSeparator: ',' }),
+            inputFormat: Scheme.InputFormat.Entries({ separator: ' ', valueSeparator: ',' }),
             id: Scheme.Id.Signed({ header: `${prefix}-id` }),
             timestamp: Scheme.Timestamp.Header({ name: `${prefix}-timestamp` }),
             content: { separator: '.' },
@@ -128,7 +128,7 @@ class Scheme<out ESecret = EncodingError.EncodingError, out R = Mac.Mac | Signat
     ) =>
         new Scheme<never, Mac.Mac, Redacted.Redacted<string> | Mac.Key, Data.TaggedEnum.Value<Key, 'Signing'>>({
             signatureHeader,
-            format: Scheme.Format.Entries({ separator: options.separator ?? ',', valueSeparator: '=' }),
+            inputFormat: Scheme.InputFormat.Entries({ separator: options.separator ?? ',', valueSeparator: '=' }),
             id: options.idHeader === undefined ? undefined : Scheme.Id.Unsigned({ header: options.idHeader }),
             timestamp: options.timestamp === undefined ? undefined : Scheme.Timestamp.Entry({ name: options.timestamp }),
             content: options.timestamp === undefined ? undefined : { separator: options.contentSeparator ?? '.' },
@@ -139,7 +139,7 @@ class Scheme<out ESecret = EncodingError.EncodingError, out R = Mac.Mac | Signat
     static readonly raw = (signatureHeader: string, options: { readonly algorithm?: Mac.Algorithm | undefined; readonly encoding?: ByteEncoding | undefined; readonly idHeader?: string | undefined } = {}) =>
         new Scheme<never, Mac.Mac, Redacted.Redacted<string> | Mac.Key, Data.TaggedEnum.Value<Key, 'Signing'>>({
             signatureHeader,
-            format: Scheme.Format.Value({}),
+            inputFormat: Scheme.InputFormat.Value({}),
             id: options.idHeader === undefined ? undefined : Scheme.Id.Unsigned({ header: options.idHeader }),
             encoding: options.encoding ?? Hex,
             loader: new SymmetricKey({ algorithm: options.algorithm ?? Mac.hmacSha256, label: '' }),
@@ -148,10 +148,10 @@ class Scheme<out ESecret = EncodingError.EncodingError, out R = Mac.Mac | Signat
     static readonly token = (signatureHeader: string, options: { readonly prefix?: string | undefined; readonly idHeader?: string | undefined; readonly queryParam?: string | undefined } = {}) =>
         new Scheme<never, never, Redacted.Redacted<string>, Data.TaggedEnum.Value<Key, 'Signing'>>({
             signatureHeader,
-            format: Scheme.Format.Value({ prefix: options.prefix }),
+            inputFormat: Scheme.InputFormat.Value({ prefix: options.prefix }),
             id: options.idHeader === undefined ? undefined : Scheme.Id.Unsigned({ header: options.idHeader }),
             encoding: utf8Encoding,
-            query: options.queryParam,
+            queryParam: options.queryParam,
             loader: tokenKey,
         });
 
@@ -219,7 +219,7 @@ class Scheme<out ESecret = EncodingError.EncodingError, out R = Mac.Mac | Signat
 
     static readonly EpochSeconds = Schema.Natural.pipe(Schema.decodeTo(Schema.DateTimeUtcFromMillis, SchemaTransformation.transform({ decode: (seconds) => seconds * 1000, encode: (millis) => Math.floor(millis / 1000) })));
 
-    readonly #grammar = Scheme.#grammarOf(this.format);
+    readonly #grammar = Scheme.#grammarOf(this.inputFormat);
     readonly #signedId = Option.fromUndefinedOr(this.id).pipe(Option.filter(Scheme.Id.$is('Signed')));
     readonly #entryStamp = Option.fromUndefinedOr(this.timestamp).pipe(Option.filter(Scheme.Timestamp.$is('Entry')), Option.map(Struct.get('name')));
 
@@ -230,7 +230,7 @@ class Scheme<out ESecret = EncodingError.EncodingError, out R = Mac.Mac | Signat
     parse(headers: Headers.Headers, body: Uint8Array, url?: URL) {
         return Option.match(Headers.get(headers, this.signatureHeader), {
             onNone: () =>
-                Option.fromUndefinedOr(this.query).pipe(
+                Option.fromUndefinedOr(this.queryParam).pipe(
                     Option.flatMapNullishOr((name) => url?.searchParams.get(name)),
                     Option.filter(String.isNonEmpty),
                     Result.fromOption(() => HttpSecurityError.of({ _tag: 'Unsigned' }, this.signatureHeader)),

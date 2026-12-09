@@ -61,7 +61,7 @@ extension Recognition {
     private static let enabledContrastRatio: Float = 0.625
     private static let minimumEnabledContrast: Float = 0.08
 
-    static func recognize(in image: CGImage, frame: CGRect, language: Locale.Language, purpose: Purpose) async throws(ApplicationFailure) -> Self {
+    static func recognize(in image: CGImage, frame: CGRect, language: Locale.Language, purpose: Purpose) async throws(AutomationError) -> Self {
         let pixels = CGSize(width: image.width, height: image.height)
         let (labels, delivered, barcodes): (Set<String>, CGSize, Bool) =
             switch purpose {
@@ -77,9 +77,9 @@ extension Recognition {
         let subject = "ocr \(SIMD2<Double>(frame.minX, frame.minY).coordinates)"
         let documents: [DocumentObservation.Container]
         do { documents = try await request.perform(on: image).map(\.document) } catch VisionError.requestCancelled, is CancellationError {
-            throw ApplicationFailure(subject: subject, reason: .cancelled)
+            throw AutomationError(subject: subject, reason: .cancelled)
         } catch {
-            throw ApplicationFailure(subject: subject, reason: .foundation(error as NSError))
+            throw AutomationError(subject: subject, reason: .foundation(error as NSError))
         }
         let placed = { (box: NormalizedRect) -> CGRect in box.toImageCoordinates(frame.size, origin: .upperLeft).offsetBy(dx: frame.minX, dy: frame.minY) }
         let trailing: Set<NormalizedRect> = Set(

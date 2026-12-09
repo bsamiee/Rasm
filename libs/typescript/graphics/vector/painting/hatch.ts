@@ -1,8 +1,8 @@
 import { Array, Effect, Match, Number, Option, pipe, Record, Schema, SchemaIssue, SchemaTransformation, String } from 'effect';
 import { Numerical } from 'paper/core';
-import type { Region } from '#/painting/region';
 import { Path } from '#/path';
 import { Point } from '#/primitives/point';
+import type { Region } from '#/region';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -83,7 +83,7 @@ class Hatch extends Schema.Class<Hatch, { readonly brand: unique symbol }>('Hatc
                                 Record.fromEntries,
                                 Effect.succeed,
                             ),
-                        onNonEmpty: ([orphan]) => Effect.fail(new SchemaIssue.InvalidValue({ message: 'family line before any *NAME header' }, orphan, options)),
+                        onNonEmpty: ([orphan]) => Effect.fail(new SchemaIssue.InvalidValue({ expected: 'PAT *NAME header before family lines' }, orphan, options)),
                     });
                 },
                 encode: (patterns) =>

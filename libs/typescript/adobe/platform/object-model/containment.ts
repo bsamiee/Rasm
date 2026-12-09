@@ -1,4 +1,4 @@
-import { Unmatched } from '@rasm/search/errors';
+import { SearchError } from '@rasm/search/errors';
 import { Array, Effect, Function, Iterable, Match, Option, Predicate, Record, Result, type Schema, String, Struct, UndefinedOr } from 'effect';
 import { Specifier } from '#/specifier';
 
@@ -81,12 +81,12 @@ class Containment<const Kinds extends Record.ReadonlyRecord<string, Kind> = Reco
         this.kinds = kinds;
     }
 
-    resolve(specifier: Specifier): Effect.Effect<object, Unmatched> {
+    resolve(specifier: Specifier): Effect.Effect<object, SearchError> {
         const query = Option.some(specifier.path);
         return Effect.succeed(specifier).pipe(
             Effect.filterOrFail(
                 ({ end }) => end === undefined,
-                () => Unmatched.of({ subject: 'range', query }),
+                () => SearchError.of({ subject: 'range', query }),
             ),
             Effect.andThen(
                 Effect.reduce(
@@ -94,7 +94,7 @@ class Containment<const Kinds extends Record.ReadonlyRecord<string, Kind> = Reco
                     () => this.#root,
                     (container, { kind, selector }) => {
                         const entry = Option.getOrUndefined(Record.get(this.kinds, kind));
-                        const absent = () => Unmatched.of({ subject: kind, query, candidates: entry === undefined ? Record.keys(this.kinds) : [] });
+                        const absent = () => SearchError.of({ subject: kind, query, candidates: entry === undefined ? Record.keys(this.kinds) : [] });
                         const { found, missed } = Option.match(Option.fromUndefinedOr(selector), {
                             onNone: () => ({ found: entry?._tag === 'Property' ? entry.property(container) : readProperty(container, kind.replace(/^@/u, '')), missed: absent }),
                             onSome: (held) =>
@@ -102,11 +102,11 @@ class Containment<const Kinds extends Record.ReadonlyRecord<string, Kind> = Reco
                                     ? Specifier.Selector.match(held, {
                                           Key: ({ key, value }) => ({
                                               found: entry.find(container, key, value),
-                                              missed: () => Unmatched.of({ subject: kind, query, candidates: Array.filterMap(entry.read(container).all, (each) => Result.fromNullishOr(formatKey(readProperty(each, key)), Function.constVoid)) }),
+                                              missed: () => SearchError.of({ subject: kind, query, candidates: Array.filterMap(entry.read(container).all, (each) => Result.fromNullishOr(formatKey(readProperty(each, key)), Function.constVoid)) }),
                                           }),
                                           Index: ({ index }) => {
                                               const { length, item } = entry.read(container);
-                                              return { found: item(index < 0 ? length + index : index), missed: () => Unmatched.of({ subject: length > 0 ? `${kind} among indexes 0 to ${length - 1}` : kind, query }) };
+                                              return { found: item(index < 0 ? length + index : index), missed: () => SearchError.of({ subject: length > 0 ? `${kind} among indexes 0 to ${length - 1}` : kind, query }) };
                                           },
                                       })
                                     : { found: undefined, missed: absent },
@@ -189,4 +189,5 @@ const findByKey = (container: unknown, search: { readonly read: Extract<Kind, { 
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
+export type { Kind };
 export { Containment };

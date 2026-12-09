@@ -16,7 +16,7 @@ const HostPattern = Schema.String.pipe(
         decode: SchemaGetter.transform((pattern: string) => ({ host: pattern.replace(/^\./u, ''), subdomains: pattern.startsWith('.') })),
         encode: SchemaGetter.transform(({ host, subdomains }: { readonly host: string; readonly subdomains: boolean }) => `${subdomains ? '.' : ''}${host}`),
     }),
-    Schema.check(Schema.makeFilter(({ host, subdomains }) => host !== '.' && (Host.isDomainName(host) || !subdomains), { expected: 'a host, or a domain with a leading dot matching its subdomains alone' })),
+    Schema.check(Schema.makeFilter(({ host, subdomains }) => host !== '.' && (Host.isDomainName(host) || !subdomains), { expected: 'host, or domain with leading dot matching subdomains only' })),
 );
 
 class Egress extends Schema.Class<Egress, { readonly brand: unique symbol }>('Egress')({
@@ -37,7 +37,7 @@ class Egress extends Schema.Class<Egress, { readonly brand: unique symbol }>('Eg
 
     // --- [OPERATIONS]
 
-    admits(address: NetAddress.IpAddress): boolean {
+    allows(address: NetAddress.IpAddress): boolean {
         const held = NetAddress.toCanonical(address);
         return (
             !this.blockedNetworks.some((network) => IpNetwork.contains(network, held) || IpNetwork.contains(network, address)) &&
@@ -61,7 +61,7 @@ class Egress extends Schema.Class<Egress, { readonly brand: unique symbol }>('Eg
                 [!(this.ports?.includes(port) ?? port !== 0), { _tag: 'Port', port }],
                 [this.#hosts?.some((allowed) => (allowed.subdomains ? name.endsWith(`.${allowed.host}`) : name === allowed.host)) === false, { _tag: 'Host', host: name }],
                 [Host.isDomainName(host) && !this.allowPrivate && ['localhost', 'local', 'internal'].some((reserved) => name === reserved || name.endsWith(`.${reserved}`)), { _tag: 'Host', host: name }],
-                [NetAddress.isIpAddress(host) && !this.admits(host), { _tag: 'Address', address: name }],
+                [NetAddress.isIpAddress(host) && !this.allows(host), { _tag: 'Address', address: name }],
             ];
             return yield* Option.match(
                 Array.findFirst(refusals, ([refused]) => refused),

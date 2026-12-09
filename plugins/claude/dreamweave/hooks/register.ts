@@ -1,6 +1,6 @@
 import { mount } from '@rasm/claude-harness/mount';
 import { Engine } from '@rasm/claude-harness/session/engine';
-import { run } from '@rasm/process/run';
+import { run } from '@rasm/process/child/run';
 import type { On } from 'claude-code';
 import { Array, Context, Duration, Effect, FileSystem, Layer, Match, Option, Path, Record, Ref, Semaphore, Struct } from 'effect';
 import { KeyValueStore } from 'effect/persistence';
@@ -27,7 +27,7 @@ class Memories extends Context.Service<Memories>()('@rasm/dreamweave/hooks/regis
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const real = (path: string) => FileSystem.FileSystem.use((fs) => fs.realPath(path)).pipe(Effect.orElseSucceed(() => path));
+const real = (file: string) => FileSystem.FileSystem.use((fs) => fs.realPath(file)).pipe(Effect.orElseSucceed(() => file));
 const queued = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.flatMap(Memories, ({ lock }) => Semaphore.withPermit(lock)(effect));
 const regenerate = Effect.fnUntraced(function* (root: string) {
     const [engine, path] = yield* Effect.all([Engine, Path.Path]);
@@ -60,7 +60,8 @@ function register(on: On) {
                         {
                             onNone: () => Effect.succeed(answer),
                             onSome: Effect.fnUntraced(function* (file) {
-                                const root = (yield* real(file.path)).slice(0, -INDEX.length);
+                                const path = yield* Path.Path;
+                                const root = path.dirname(yield* real(file.path));
                                 yield* Memories.use(({ root: held }) => Ref.set(held, Option.some(root)));
                                 const [{ failed, report }, content] = yield* Effect.all([regenerate(root), FileSystem.FileSystem.use((fs) => fs.readFileString(file.path))]);
                                 return { blocks: failed ? [...answer.blocks, { name: 'memoryIndex', text: report }] : answer.blocks, instructionFiles: files.map((row) => (row === file ? { ...row, content } : row)) };
@@ -99,9 +100,9 @@ function register(on: On) {
                 Match.value(e).pipe(
                     Match.when({ tool: Match.is('Write', 'Edit') }, ({ file_path }) =>
                         Effect.gen(function* () {
-                            const [path, under] = yield* Effect.all([real(file_path), Memories.use(({ root }) => Ref.get(root))]);
-                            const folder = Option.filter(under, (held) => path.startsWith(held) && path.endsWith('.md'));
-                            const answer = yield* Option.exists(folder, (held) => path === `${held}${INDEX}`) ? Effect.succeed({ deny: `${INDEX}: generated from each memory file's description on every write, edit that description` }) : next(e);
+                            const [path, target, under] = yield* Effect.all([Path.Path, real(file_path), Memories.use(({ root }) => Ref.get(root))]);
+                            const folder = Option.filter(under, (held) => target.endsWith('.md') && Option.isSome(path.resolveWithin(held, path.relative(held, path.resolve(target)))));
+                            const answer = yield* Option.exists(folder, (held) => path.resolve(target) === path.join(held, INDEX)) ? Effect.succeed({ deny: `${INDEX}: generated from each memory file's description on every write, edit that description` }) : next(e);
                             const indexed = yield* folder.pipe(
                                 Option.filter(() => answer.deny === undefined),
                                 Option.map(refresh),

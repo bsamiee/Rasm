@@ -4,6 +4,8 @@ import type { ValidationProfile } from 'page-validation-wasm';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type Standard = typeof Standard.Type;
+
 type Levels = Exclude<Level, 'none'> | CheckOnlyLevel | `${ValidationProfile}` | 'ua2';
 
 type Families = Record.ReadonlyRecord<string, { readonly spelling: string; readonly parts: Record.ReadonlyRecord<string, readonly string[]> }>;

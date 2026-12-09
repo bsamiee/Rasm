@@ -4,8 +4,8 @@ import { serve } from '@rasm/web-hosting/server';
 import { Layer } from 'effect';
 import hosting from '#/hosting.config';
 import { app } from '#/server/app';
-import { PortfolioCatalog } from '#/server/catalog';
+import { Tables } from '#/server/tables';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-export default serve(hosting, ({ DB, BUCKET }) => Catalog.layer(PortfolioCatalog.catalog, DB).pipe(Layer.merge(BUCKET), app, Identity.provide(hosting.access, { development: import.meta.env.DEV })));
+export default serve(hosting, ({ DB, BUCKET }) => Catalog.layer(Tables.catalog, DB).pipe(Layer.merge(BUCKET), app, Identity.provide(hosting.access, { development: import.meta.env.DEV })));

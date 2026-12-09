@@ -1,14 +1,16 @@
-import { posix } from 'node:path';
+import { existsSync } from 'node:fs';
+import { join, posix } from 'node:path';
 import { escapeGlob, normalizePath, type TargetConfiguration } from '@nx/devkit';
-import { Dependencies } from '@rasm/nx/dependencies';
-import { paths } from '@rasm/nx/paths';
-import { createPlugin } from '@rasm/nx/plugin';
-import { evaluate } from '@rasm/nx/worker';
+import { Plugin } from '@rasm/nx/plugin';
+import { evaluate } from '@rasm/nx/worker/evaluate';
+import { Dependencies } from '@rasm/nx/workspace/dependencies';
+import { paths } from '@rasm/nx/workspace/paths';
 import { Array, Effect, Option, Order, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PLAYWRIGHT_CONFIG_GLOB = '**/playwright.config.{js,mjs,ts,cjs,mts,cts}';
+const VITEST_CONFIG_FILES = ['vitest.config.ts', 'vitest.config.mts', 'vitest.config.cts', 'vitest.config.js', 'vitest.config.mjs', 'vitest.config.cjs'] as const;
 const NX_RUN = /^(?:(?:npx|yarn|bunx?|bun x|pnpm(?: exec)?|pnpx) )?nx (?:run (?<project>[^\s:]+):(?<target>[^\s:]+)|(?<target>\S+) (?<project>[^\s:]+))$/u;
 const NX_COMMAND = /(?:^|\s)nx(?:@\S+)?\s/u;
 
@@ -49,7 +51,7 @@ const isUnder = (at: string, folder: string): boolean => paths.isContained(posix
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const plugin = createPlugin({
+const plugin = Plugin({
     module: import.meta.url,
     glob: PLAYWRIGHT_CONFIG_GLOB,
     technology: 'playwright',
@@ -62,6 +64,7 @@ const plugin = createPlugin({
             return isProject(home)
                 ? Effect.gen(function* () {
                       const declaredPackages = Option.match(readJson(posix.join(home, 'package.json'), Dependencies), { onNone: Array.empty<string>, onSome: (held) => Dependencies.names(held, ['dependencies', 'devDependencies']) });
+                      const hasSiblingVitest = declaredPackages.includes('vitest') || VITEST_CONFIG_FILES.some((name) => existsSync(join(workspaceRoot, home, name)));
                       const outputTemplate = Option.fromUndefinedOr(options.outputPath).pipe(
                           Option.map((raw) => normalizePath(raw).replace(/^(?:\{workspaceRoot\}\/+|\/+)/u, '')),
                           Option.filter(String.isNonEmpty),
@@ -105,7 +108,7 @@ const plugin = createPlugin({
                       });
                       const sharedDependsOn: NonNullable<TargetConfiguration['dependsOn']> = [
                           ...configInput.dependsOn,
-                          `^${targetName('build')}`,
+                          `^${targetGlob('build')}`,
                           ...Record.collect(Array.groupBy(tasks, Struct.get('target')), (target, rows) => ({ projects: Array.dedupe(rows.map(Struct.get('project'))).toSorted(Order.String), target, waitFor: 'ready' as const })),
                       ];
                       const envInputs = Array.dedupe([...resolved.environment.filter((name) => name !== 'CI'), ...(resolved.hasWebServer ? ['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'no_proxy', 'all_proxy', 'NODE_EXTRA_CA_CERTS'] : [])]).map((name) => ({ env: name }));
@@ -116,6 +119,7 @@ const plugin = createPlugin({
                               ? [
                                     {
                                         verb: 'test',
+                                        ...(hasSiblingVitest && { tool: 'playwright' }),
                                         target: {
                                             executor: 'nx:run-commands',
                                             options: {
@@ -171,7 +175,10 @@ const plugin = createPlugin({
                                   }),
                               },
                           },
-                          sources: Array.dedupe([...resolved.loaded, ...configInput.tsconfigs, ...(unregisteredConfigs.some((at) => Order.String(at, file) < 0) ? paths.WORKSPACE_MANIFESTS : [])]).map(escapeGlob),
+                          sources: [
+                              ...Array.dedupe([...resolved.loaded, ...configInput.tsconfigs, posix.join(home, 'package.json'), ...(unregisteredConfigs.some((at) => Order.String(at, file) < 0) ? paths.WORKSPACE_MANIFESTS : [])]).map(escapeGlob),
+                              posix.join(escapeGlob(home), 'vitest.config.{js,mjs,ts,cjs,mts,cts}'),
+                          ],
                           listings: Array.dedupe([...scanned, PLAYWRIGHT_CONFIG_GLOB, ...earlierManifests]),
                           installed,
                           environment: resolved.environment,

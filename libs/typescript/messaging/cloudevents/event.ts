@@ -18,13 +18,13 @@ const decoder = new TextDecoder('utf-8', { fatal: true });
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const MediaType = Schema.TaggedUnion({ Unspecified: {}, Json: {}, Text: {}, Protobuf: {}, Binary: {} });
+const MediaType = Schema.Literals(['Unspecified', 'Json', 'Text', 'Protobuf', 'Binary']);
 const JsonText = Schema.fromJsonString(Schema.Unknown);
-const Text = Schema.String.check(Schema.isPattern(/^[^\p{Cc}\p{Cs}\p{Noncharacter_Code_Point}]*$/u, { expected: 'a CloudEvents String without control characters, surrogates, or noncharacters' }));
+const Text = Schema.String.check(Schema.isPattern(/^[^\p{Cc}\p{Cs}\p{Noncharacter_Code_Point}]*$/u, { expected: 'CloudEvents String without control characters, surrogates, or noncharacters' }));
 const NonEmptyString = Text.check(Schema.isNonEmpty());
 const Integer = Schema.Finite.check(Schema.isInt32());
-const UriReference = Schema.String.check(Schema.isNonEmpty(), Schema.isPattern(URI_REFERENCE, { expected: 'an RFC 3986 URI-reference' }));
-const Uri = Schema.String.check(Schema.makeFilter((value) => URI_REFERENCE.exec(value)?.groups?.['scheme'] !== undefined, { expected: 'an RFC 3986 absolute URI' }));
+const UriReference = Schema.String.check(Schema.isNonEmpty(), Schema.isPattern(URI_REFERENCE, { expected: 'RFC 3986 URI-reference' }));
+const Uri = Schema.String.check(Schema.makeFilter((value) => URI_REFERENCE.exec(value)?.groups?.['scheme'] !== undefined, { expected: 'RFC 3986 absolute URI' }));
 const Timestamp = Schema.Union([
     Schema.DateTimeUtc,
     Schema.String.pipe(
@@ -40,7 +40,7 @@ const Timestamp = Schema.Union([
                                 Option.map(DateTime.add({ seconds: Option.match(Option.fromUndefinedOr(leap), { onNone: () => 0, onSome: () => 1 }) })),
                             ),
                         ),
-                        Effect.fromOption(() => new SchemaIssue.InvalidValue({ expected: 'an RFC 3339 timestamp' }, text, options)),
+                        Effect.fromOption(() => new SchemaIssue.InvalidValue({ expected: 'RFC 3339 timestamp' }, text, options)),
                     ),
                 encode: Function.flow(DateTime.formatIso, Effect.succeed),
             }),
@@ -53,12 +53,12 @@ const attributes = {
     id: NonEmptyString,
     source: UriReference,
     type: NonEmptyString,
-    datacontenttype: Schema.optionalKey(Text.check(Schema.makeFilter((value) => Predicate.isNotNull(MIMEType.parse(value)), { expected: 'an RFC 2046 media type' }))),
+    datacontenttype: Schema.optionalKey(Text.check(Schema.makeFilter((value) => Predicate.isNotNull(MIMEType.parse(value)), { expected: 'RFC 2046 media type' }))),
     dataschema: Schema.optionalKey(Uri),
     subject: Schema.optionalKey(NonEmptyString),
     time: Schema.optionalKey(Timestamp),
 };
-const AttributeName = Schema.String.check(Schema.isPattern(/^[a-z\d]+$/u), Schema.makeFilter(Schema.Literals(['data', ...Struct.keys(attributes)]).pipe(Schema.is, Predicate.not), { expected: 'an extension attribute name' }));
+const AttributeName = Schema.String.check(Schema.isPattern(/^[a-z\d]+$/u), Schema.makeFilter(Schema.Literals(['data', ...Struct.keys(attributes)]).pipe(Schema.is, Predicate.not), { expected: 'extension attribute name' }));
 
 class CloudEvent<T = unknown> extends Schema.Class<CloudEvent, { readonly brand: unique symbol }>('CloudEvent')({
     ...attributes,
@@ -86,25 +86,31 @@ class CloudEvent<T = unknown> extends Schema.Class<CloudEvent, { readonly brand:
     // --- [MEDIA_TYPES]
 
     static readonly MediaType = Object.assign(MediaType, {
-        of: (contentType: string | undefined) =>
+        of: (contentType: string | undefined): typeof MediaType.Type =>
             Option.fromUndefinedOr(contentType).pipe(
-                Option.map((text) => Option.fromNullishOr(MIMEType.parse(text))),
-                Option.map(Option.flatMap((type) => Record.findFirst({ Json: /^(?:application|text)\/json$|\+json$/u.test(type.essence), Protobuf: /^application\/protobuf$|\+protobuf$/u.test(type.essence), Text: type.type === 'text' || type.isXML() }, Function.identity))),
-                Option.map(Option.match({ onNone: () => 'Binary' as const, onSome: ([tag]) => tag })),
-                Option.getOrElse(() => 'Unspecified' as const),
-                (tag) => MediaType.cases[tag].make({}),
+                Option.flatMapNullishOr((text) => MIMEType.parse(text)),
+                Option.flatMap((type) => Record.findFirst({ Json: /^(?:application|text)\/json$|\+json$/u.test(type.essence), Protobuf: /^application\/protobuf$|\+protobuf$/u.test(type.essence), Text: type.type === 'text' || type.isXML() }, Function.identity)),
+                Option.match({
+                    onNone: () => (contentType === undefined ? ('Unspecified' as const) : ('Binary' as const)),
+                    onSome: ([tag]) => tag,
+                }),
             ),
     });
 
     static readonly decodeData = (bytes: Uint8Array, mediaType: typeof MediaType.Type): Result.Result<unknown, CloudEventError> => {
-        const text = () => Result.try({ try: () => decoder.decode(bytes), catch: CloudEventError.of({ _tag: 'Malformed' }, 'data') });
-        const json = () => Result.flatMap(text(), (value) => Result.mapError(Schema.decodeResult(JsonText)(value), CloudEventError.of({ _tag: 'Malformed' }, 'data')));
-        return MediaType.matchOrElse(mediaType, { Unspecified: () => Result.orElse(json(), () => Result.succeed(bytes)), Json: json, Text: text }, () => Result.succeed(bytes));
+        const text = () => Result.try({ try: () => decoder.decode(bytes), catch: CloudEventError.from({ _tag: 'Malformed' }, 'data') });
+        const json = () => Result.flatMap(text(), (value) => Result.mapError(Schema.decodeResult(JsonText)(value), CloudEventError.from({ _tag: 'Malformed' }, 'data')));
+        return Match.value(mediaType).pipe(
+            Match.when('Unspecified', () => Result.orElse(json(), () => Result.succeed(bytes))),
+            Match.when('Json', json),
+            Match.when('Text', text),
+            Match.orElse(() => Result.succeed(bytes)),
+        );
     };
 
     // --- [CONSTRUCTORS]
 
-    static readonly of = <D>(fields: ConstructorParameters<typeof CloudEvent>[0] & { readonly data?: Option.Option<D> }): Result.Result<CloudEvent<D>, CloudEventError> => Result.try({ try: () => new CloudEvent<D>(fields), catch: CloudEventError.of({ _tag: 'Malformed' }, CloudEvent.identifier) });
+    static readonly of = <D>(fields: ConstructorParameters<typeof CloudEvent>[0] & { readonly data?: Option.Option<D> }): Result.Result<CloudEvent<D>, CloudEventError> => Result.try({ try: () => new CloudEvent<D>(fields), catch: CloudEventError.from({ _tag: 'Malformed' }, CloudEvent.identifier) });
 
     static readonly fromAttributes = (record: Record.ReadonlyRecord<string, unknown>, data: Option.Option<unknown>): Result.Result<CloudEvent, Schema.SchemaError> => {
         const present = Record.filter(record, Predicate.isNotNullish);
@@ -133,11 +139,11 @@ class CloudEvent<T = unknown> extends Schema.Class<CloudEvent, { readonly brand:
             Match.value<unknown>(data).pipe(
                 Match.when(Predicate.isUint8Array, (bytes) => Result.succeed({ bytes, contentType: declared ?? 'application/octet-stream' })),
                 Match.when(
-                    () => MediaType.isAnyOf(['Json', 'Unspecified'])(this.mediaType),
+                    () => this.mediaType === 'Json' || this.mediaType === 'Unspecified',
                     (value) => Result.map(Schema.encodeUnknownResult(JsonText)(value), (json) => ({ bytes: encoder.encode(json), contentType: declared ?? 'application/json' })),
                 ),
                 Match.orElse((value) => Result.map(Schema.decodeUnknownResult(Schema.String)(value), (text) => ({ bytes: encoder.encode(text), contentType: declared }))),
-                Result.mapError(CloudEventError.of({ _tag: 'Malformed' }, 'data')),
+                Result.mapError(CloudEventError.from({ _tag: 'Malformed' }, 'data')),
             ),
         );
     }

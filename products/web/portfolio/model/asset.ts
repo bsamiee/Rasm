@@ -37,4 +37,4 @@ const Asset = Object.assign(kinds, { Id, Library, Sheet, Stored, limit, json: Sc
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Asset };
+export { Asset, type ImageAsset, type PdfAsset, type VideoAsset };

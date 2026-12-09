@@ -6,7 +6,7 @@ import { layerNodeHttpOptions } from '@effect/platform-node/NodeHttpClient';
 import { layer } from '@effect/platform-node/NodeServices';
 import { Presigned } from '@rasm/object-storage/presigned';
 import { outputPath } from '@rasm/testing/output-path';
-import { WebApp } from '@rasm/web-hosting/app';
+import { App } from '@rasm/web-hosting/app';
 import { Identity } from '@rasm/web-hosting/auth/identity';
 import { Cause, Effect, FileSystem, Function, Layer, Schedule, Schema } from 'effect';
 import { HttpBody, HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
@@ -89,7 +89,7 @@ const serve = Effect.gen(function* () {
     ]);
     const origin = `http://127.0.0.1:${port}`;
     const database = join(state, 'portfolio.sqlite');
-    const server = yield* ChildProcess.make(process.execPath, [join(bundle, WebApp.bundle.environment, `${WebApp.bundle.entry}.js`)], {
+    const server = yield* ChildProcess.make(process.execPath, [join(bundle, App.bundle.environment, `${App.bundle.entry}.js`)], {
         env: {
             PORT: `${port}`,
             DB: database,
@@ -104,9 +104,9 @@ const serve = Effect.gen(function* () {
         stdout: 'ignore',
         stderr: 'ignore',
     });
-    const probe = Effect.timeout(HttpClient.filterStatusOk(client).get(new URL(WebApp.probes.readiness, origin)), '1 second').pipe(Effect.retry({ schedule: Schedule.spaced('100 millis') }));
-    yield* Effect.raceFirst(probe, server.exitCode.pipe(Effect.flatMap((code) => new Cause.UnknownError(code, `${product} exits ${code} before it answers ${WebApp.probes.readiness}`)))).pipe(
-        Effect.timeoutOrElse({ duration: '20 seconds', orElse: () => new Cause.TimeoutError(`${product} answers no ${WebApp.probes.readiness} at ${origin} within 20 seconds`) }),
+    const probe = Effect.timeout(HttpClient.filterStatusOk(client).get(new URL(App.probes.readiness, origin)), '1 second').pipe(Effect.retry({ schedule: Schedule.spaced('100 millis') }));
+    yield* Effect.raceFirst(probe, server.exitCode.pipe(Effect.flatMap((code) => new Cause.UnknownError(code, `${product} exits ${code} before it answers ${App.probes.readiness}`)))).pipe(
+        Effect.timeoutOrElse({ duration: '20 seconds', orElse: () => new Cause.TimeoutError(`${product} answers no ${App.probes.readiness} at ${origin} within 20 seconds`) }),
     );
     const reset = Effect.gen(function* () {
         const held = yield* Effect.acquireDisposable(Effect.sync(() => new DatabaseSync(database, { timeout: 5000 })));

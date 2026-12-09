@@ -1,7 +1,7 @@
 {
     "name": "@rasm/schema-registry",
     "version": "0.1.0",
-    "description": "Confluent and Apicurio Schema Registry client, wire format, rule executors, and JSON, Protobuf, and Avro data contract codecs over Effect Schema",
+    "description": "Confluent and Apicurio Schema Registry client, framing, rule executors, and JSON, Protobuf, and Avro codecs over Effect Schema",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -18,12 +18,12 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./errors": "./errors.ts",
-        "./wire-format": "./wire-format.ts",
         "./client": "./client.ts",
+        "./errors": "./errors.ts",
+        "./formats/avro": "./formats/avro.ts",
         "./formats/json": "./formats/json.ts",
         "./formats/protobuf": "./formats/protobuf.ts",
-        "./formats/avro.node": "./formats/avro.node.ts",
+        "./framing": "./framing.ts",
         "./rules": "./rules.ts",
         "./package.json": "./package.json"
     },
@@ -32,19 +32,20 @@
             "#/*": "./dist/*.js"
         },
         "exports": {
-            "./errors": "./dist/errors.js",
-            "./wire-format": "./dist/wire-format.js",
             "./client": "./dist/client.js",
+            "./errors": "./dist/errors.js",
+            "./formats/avro": "./dist/formats/avro.js",
             "./formats/json": "./dist/formats/json.js",
             "./formats/protobuf": "./dist/formats/protobuf.js",
-            "./formats/avro.node": "./dist/formats/avro.node.js",
+            "./framing": "./dist/framing.js",
             "./rules": "./dist/rules.js",
             "./package.json": "./package.json"
         },
         "access": "public"
     },
     "dependencies": {
-        "@confluentinc/schemaregistry": "catalog:"
+        "@confluentinc/schemaregistry": "catalog:",
+        "@rasm/errors": "workspace:*"
     },
     "devDependencies": {
         "@bufbuild/protobuf": "catalog:",

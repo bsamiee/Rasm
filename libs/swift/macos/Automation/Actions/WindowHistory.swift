@@ -232,7 +232,7 @@ package struct WindowHistory: Sendable {
         target(for: change, of: window, from: before)?.frame
     }
 
-    mutating func record(_ pending: Placement, for window: CGWindowID, from before: CGRect, to after: CGRect) throws(ApplicationFailure) {
+    mutating func record(_ pending: Placement, for window: CGWindowID, from before: CGRect, to after: CGRect) throws(AutomationError) {
         let transition: Transition? =
             switch pending.transition {
                 case .stash(let stash): stash.accepting(after).map(Transition.stash)
@@ -240,7 +240,7 @@ package struct WindowHistory: Sendable {
                 case .place, .cycle, .undo: pending.transition
             }
         guard let transition, Self.isFrame(after) else {
-            throw ApplicationFailure(subject: "window \(window)", reason: .readBack(.rect(after)))
+            throw AutomationError(subject: "window \(window)", reason: .readBack(.rect(after)))
         }
         records[window, default: Record(frame: before)].apply(transition, from: before, to: after)
     }

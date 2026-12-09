@@ -36,6 +36,7 @@
     "dependencies": {
         "@quran.ws/tajwid-annotations": "catalog:",
         "@quran.ws/text": "catalog:",
+        "@rasm/errors": "workspace:*",
         "@rasm/format": "workspace:*",
         "@rasm/search": "workspace:*",
         "quran-meta": "catalog:"

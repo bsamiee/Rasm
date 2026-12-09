@@ -1,7 +1,8 @@
 import { Array, ByteSize, DateTime, Effect, FileSystem, Function, Match, Option, Path, PlatformError, Predicate, Result, Stream, Struct } from 'effect';
 import { Mime } from 'effect/http';
 import { fsStore, ObjectNotFoundError } from 'partial-content/fs';
-import { StorageError } from '#/errors';
+import { ObjectStorageError } from '#/errors';
+import { Provider } from '#/providers/provider';
 import { ObjectStorage } from '#/storage';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -10,21 +11,21 @@ const TEMPORARY = '.object-storage-tmp-';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const fail = StorageError.classify({ NotFound: 'NotFound', BadResource: 'InvalidKey', AlreadyExists: 'PreconditionFailed', PermissionDenied: 'AccessDenied' }, (cause) => ({
+const fail = ObjectStorageError.classify({ NotFound: 'NotFound', BadResource: 'InvalidKey', AlreadyExists: 'PreconditionFailed', PermissionDenied: 'AccessDenied' }, (cause) => ({
     code: PlatformError.isPlatformError(cause) ? cause.reason._tag : undefined,
     status: cause instanceof ObjectNotFoundError ? cause.status : undefined,
 }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Directory = ObjectStorage.layers(
+const Directory = Provider.layers(
     Effect.fnUntraced(function* ({ root }: { readonly root: string }) {
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
         const resolvedRoot = path.resolve(root);
         const objects = fsStore({ root: resolvedRoot, reservedPrefix: '' });
         const resolveKey = Effect.fnUntraced(
-            function* (key: string, operation: StorageError['operation']) {
-                const invalid = StorageError.of({ _tag: 'InvalidKey' }, operation, key);
+            function* (key: string, operation: ObjectStorageError['operation']) {
+                const invalid = ObjectStorageError.of({ _tag: 'InvalidKey' }, operation, key);
                 yield* Effect.when(invalid(), Effect.succeed(key.includes('\0') || key.includes('\\') || !key.split('/').every((segment) => segment.length > 0 && segment !== '.' && segment !== '..')));
                 const target = yield* path.resolveWithin(resolvedRoot, key).pipe(
                     Option.filter((candidate) => candidate !== resolvedRoot),
@@ -44,12 +45,12 @@ const Directory = ObjectStorage.layers(
             },
             (effect, key, operation) => Effect.catchTag(effect, 'PlatformError', fail(operation, key)),
         );
-        const describe = (key: string, operation: StorageError['operation']) =>
+        const describe = (key: string, operation: ObjectStorageError['operation']) =>
             Effect.tryPromise({ try: (signal) => objects.headObject(key, { signal }), catch: fail(operation, key) }).pipe(
                 Effect.map(({ contentLength, etag, lastModified }) => Option.some({ key, size: ByteSize.bytes(contentLength), contentType: Option.getOrUndefined(Mime.getType(key)), etag, lastModified: Option.fromUndefinedOr(lastModified).pipe(Option.flatMap(DateTime.make), Option.getOrUndefined) })),
-                Effect.catchReason('StorageError', 'NotFound', () => Effect.succeedNone),
+                Effect.catchReason('ObjectStorageError', 'NotFound', () => Effect.succeedNone),
             );
-        const store = Effect.fnUntraced(function* (target: string, { ifNoneMatch }: { readonly ifNoneMatch?: '*' | undefined }, fill: (temporary: string) => Effect.Effect<void, PlatformError.PlatformError | StorageError>) {
+        const store = Effect.fnUntraced(function* (target: string, { ifNoneMatch }: { readonly ifNoneMatch?: '*' | undefined }, fill: (temporary: string) => Effect.Effect<void, PlatformError.PlatformError | ObjectStorageError>) {
             const folder = path.dirname(target);
             yield* fs.makeDirectory(folder, { recursive: true }).pipe(Effect.catchReason('PlatformError', 'AlreadyExists', () => Effect.void));
             const temporary = yield* fs.makeTempFileScoped({ directory: folder, prefix: TEMPORARY });
@@ -76,15 +77,15 @@ const Directory = ObjectStorage.layers(
             head: (key) => resolveKey(key, 'head').pipe(Effect.andThen(describe(key, 'head'))),
             get: Effect.fnUntraced(function* (key, options) {
                 const target = yield* resolveKey(key, 'get');
-                const found = yield* describe(key, 'get').pipe(Effect.flatMap(Effect.fromOption(StorageError.of({ _tag: 'NotFound' }, 'get', key))));
-                const { info, range } = yield* ObjectStorage.resolveRead(found, options);
+                const found = yield* describe(key, 'get').pipe(Effect.flatMap(Effect.fromOption(ObjectStorageError.of({ _tag: 'NotFound' }, 'get', key))));
+                const { info, range } = yield* Provider.resolveRead(found, options);
                 return { info, stream: fs.stream(target, { offset: range.pipe(Option.map(Struct.get('start')), Option.getOrUndefined), bytesToRead: range.pipe(Option.as(info.size), Option.getOrUndefined) }).pipe(Stream.mapError(fail('get', key))) };
             }),
             put: Effect.fnUntraced(function* (key, stream, options) {
                 const target = yield* resolveKey(key, 'put');
-                yield* Effect.when(StorageError.of({ _tag: 'PreconditionFailed' }, 'put', key)(), describe(key, 'put').pipe(Effect.map((current) => ObjectStorage.preconditionFails(current, options))));
+                yield* Effect.when(ObjectStorageError.of({ _tag: 'PreconditionFailed' }, 'put', key)(), describe(key, 'put').pipe(Effect.map((current) => Provider.preconditionFails(current, options))));
                 yield* store(target, options, (temporary) => Stream.run(stream, fs.sink(temporary))).pipe(Effect.catchTag('PlatformError', fail('put', key)));
-                return yield* describe(key, 'put').pipe(Effect.flatMap(Effect.fromOption(StorageError.of({ _tag: 'Unavailable' }, 'put', key))));
+                return yield* describe(key, 'put').pipe(Effect.flatMap(Effect.fromOption(ObjectStorageError.of({ _tag: 'Unavailable' }, 'put', key))));
             }),
             delete: Effect.fnUntraced(function* (key) {
                 const target = yield* resolveKey(key, 'delete');
@@ -98,12 +99,12 @@ const Directory = ObjectStorage.layers(
             }),
             copy: Effect.fnUntraced(function* (sourceKey, destinationKey, options) {
                 const [source, destination] = yield* Effect.all([resolveKey(sourceKey, 'copy'), resolveKey(destinationKey, 'copy')]);
-                yield* describe(sourceKey, 'copy').pipe(Effect.flatMap(Effect.fromOption(StorageError.of({ _tag: 'NotFound' }, 'copy', sourceKey))));
+                yield* describe(sourceKey, 'copy').pipe(Effect.flatMap(Effect.fromOption(ObjectStorageError.of({ _tag: 'NotFound' }, 'copy', sourceKey))));
                 yield* store(destination, options, (temporary) => fs.copyFile(source, temporary)).pipe(Effect.catchTag('PlatformError', fail('copy', destinationKey)));
             }),
             list: (options) =>
                 walk([]).pipe(
-                    Effect.mapBoth({ onSuccess: (keys) => Stream.fromIterable(ObjectStorage.groupEntries(keys, options)), onFailure: fail('list', options.prefix) }),
+                    Effect.mapBoth({ onSuccess: (keys) => Stream.fromIterable(Provider.groupEntries(keys, options)), onFailure: fail('list', options.prefix) }),
                     Stream.unwrap,
                     Stream.filterMapEffect((entry) =>
                         Effect.succeed(entry).pipe(

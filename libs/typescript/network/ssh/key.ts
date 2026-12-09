@@ -1,5 +1,5 @@
 import { AlgorithmRegistry, getCrypto, parsePublicKey, SSH, SshCertificate, type SshCertificateType, type SshDigestAlgorithm, SshPrivateKey, SshPublicKey, SshReader } from '@peculiar/ssh';
-import { run } from '@rasm/process/run';
+import { run } from '@rasm/process/child/run';
 import { Array, DateTime, Duration, Effect, flow, Match, Option, Order, pipe, Predicate, Record, Redacted, Result, Schema, String } from 'effect';
 import { Digest, Mac, SecureRandom } from 'effect/crypto';
 import { Host } from 'effect/net';
@@ -28,7 +28,7 @@ const PublicKey = Schema.String.check(Schema.makeFilter((line) => Result.isSucce
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const keyError = (detail: string) => SshError.of({ _tag: 'Protocol', detail }, 'ssh-key');
+const keyError = (detail: string) => SshError.from({ _tag: 'Protocol', detail }, 'ssh-key');
 const tryKey = <A>(detail: string, task: () => Promise<A>) => Effect.tryPromise({ try: task, catch: keyError(detail) });
 
 const stripBase64Padding = (value: string) => value.replace(/[=]+$/u, '');
@@ -183,23 +183,23 @@ const SshKey = {
             readonly timeout?: Duration.Input | undefined;
         },
     ) {
-        const target = yield* Host.hostFromString(host).pipe(Effect.fromResult, Effect.mapError(SshError.of({ _tag: 'Protocol', detail: 'invalid host' }, host)));
-        const port = yield* Result.transposeMapOption(Option.fromUndefinedOr(options?.port), (value) => (Schema.is(Schema.Port)(value) && value > 0 ? Result.succeed(value) : Result.fail(SshError.of({ _tag: 'Protocol', detail: 'invalid port' }, host)()))).pipe(Effect.fromResult);
-        const timeout = yield* Result.transposeMapOption(Option.fromUndefinedOr(options?.timeout), (input) => Duration.fromInput(input).pipe(Option.filter(Duration.isPositive), Result.fromOption(SshError.of({ _tag: 'Protocol', detail: 'invalid timeout' }, host)))).pipe(Effect.fromResult);
+        const target = yield* Host.hostFromString(host).pipe(Effect.fromResult, Effect.mapError(SshError.from({ _tag: 'Protocol', detail: 'invalid host' }, host)));
+        const port = yield* Result.transposeMapOption(Option.fromUndefinedOr(options?.port), (value) => (Schema.is(Schema.Port)(value) && value > 0 ? Result.succeed(value) : Result.fail(SshError.of({ _tag: 'Protocol', detail: 'invalid port' }, host)))).pipe(Effect.fromResult);
+        const timeout = yield* Result.transposeMapOption(Option.fromUndefinedOr(options?.timeout), (input) => Duration.fromInput(input).pipe(Option.filter(Duration.isPositive), Result.fromOption(SshError.from({ _tag: 'Protocol', detail: 'invalid timeout' }, host)))).pipe(Effect.fromResult);
         const seconds = pipe(timeout, Option.filter(Duration.isFinite), Option.map(flow(Duration.toSeconds, Math.ceil, Order.clamp(Order.Number)({ minimum: 1, maximum: 2_147_483_647 }))));
         const types = options?.types === undefined ? [] : Array.dedupe(options.types);
         const args = Array.make('ssh-keyscan', '-q', ...Option.match(port, { onNone: () => [], onSome: (value) => ['-p', `${value}`] }), ...(types.length > 0 ? ['-t', types.join(',')] : []), ...Option.match(seconds, { onNone: () => [], onSome: (value) => ['-T', `${value}`] }), '--', Host.formatHost(target));
         const { stdout, stderr } = yield* run(args, { within: Option.getOrUndefined(timeout) }).pipe(
             Effect.catchTags({
-                ExitError: (exit) => SshError.of({ _tag: 'Unreachable', output: exit.stderr }, host)(exit),
-                TimeoutError: SshError.of({ _tag: 'Unreachable' }, host),
+                ExitError: (exit) => SshError.of({ _tag: 'Unreachable', output: exit.stderr }, host, exit),
+                TimeoutError: SshError.from({ _tag: 'Unreachable' }, host),
             }),
         );
         const keys = Array.fromIterable(String.linesIterator(stdout))
             .filter((line) => !line.trimStart().startsWith('#'))
             .map((line) => line.trim().split(/\s+/u).slice(1).join(' '))
             .filter((candidate) => Result.isSuccess(parseValidPublicKey(candidate)));
-        return Array.isArrayNonEmpty(keys) ? keys : yield* SshError.of({ _tag: 'Unreachable', output: String.hasNonWhitespace(stderr) ? stderr : 'no host keys returned' }, host)();
+        return Array.isArrayNonEmpty(keys) ? keys : yield* SshError.of({ _tag: 'Unreachable', output: String.hasNonWhitespace(stderr) ? stderr : 'no host keys returned' }, host);
     }),
 };
 

@@ -1,6 +1,6 @@
 import { findPackageJSON } from 'node:module';
 import { layer } from '@effect/platform-node/NodeServices';
-import { run } from '@rasm/process/run';
+import { run } from '@rasm/process/child/run';
 import { Array, Cause, Effect, FileSystem, Option, Path } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

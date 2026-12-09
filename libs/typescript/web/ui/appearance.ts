@@ -48,7 +48,7 @@ const cookies = Layer.effect(
 const shared = UiAtom.share(Atom.kvs({ runtime: Atom.runtime(cookies), key: NAME, schema: Preference, defaultValue: () => SYSTEM }), { name: NAME, schema: Preference });
 
 const Scheme = Html.component({
-    name: 'ColorScheme',
+    name: 'AppearanceScheme',
     props: Schema.Struct({ preference: Preference }),
     model: Schema.Null,
     message: Schema.Never,

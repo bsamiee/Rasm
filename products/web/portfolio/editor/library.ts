@@ -6,11 +6,11 @@ import type { Command, Renderer } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
 import { Button } from 'effect/ui/kit';
 import { FileText, Film } from 'lucide';
-import { Labels } from '#/media/labels';
-import { MediaFigure } from '#/media/media-figure';
+import { MediaFigure } from '#/media/figure';
 import { Asset } from '#/model/asset';
+import { Labels } from '#/model/labels';
 import { Placement } from '#/model/placement';
-import { Entry, Portfolio } from '#/model/portfolio';
+import { Portfolio } from '#/model/portfolio';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -22,7 +22,7 @@ const summary = Asset.matchOrElse({ pdf: ({ size, pages }) => [Labels.format.byt
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const EntryMenu = ActionMenu.of(Schema.toType(Entry));
+const EntryMenu = ActionMenu.of(Schema.toType(Portfolio.Entry));
 
 const Library = <Msg>(
     h: Html.H<Msg>,
@@ -34,7 +34,7 @@ const Library = <Msg>(
         readonly filesRef: Renderer.Ref<HTMLDivElement>;
         readonly detailRef: Renderer.Ref<HTMLHeadingElement>;
         readonly onChoose: (id: typeof Asset.Id.Type | null) => Msg;
-        readonly onPlace: (entryId: Entry['id'], assetId: typeof Asset.Id.Type) => Msg;
+        readonly onPlace: (entryId: (typeof Portfolio.Entry)['Type']['id'], assetId: typeof Asset.Id.Type) => Msg;
         readonly onUseHero: (placement: typeof Placement.Type) => Msg;
         readonly onDelete: (prompt: Command.ArgsOf<typeof Overlay.Confirm.args>, id: typeof Asset.Id.Type) => Msg;
     },

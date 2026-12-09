@@ -1,0 +1,91 @@
+{
+    "name": "@rasm/harfbuzz",
+    "version": "0.1.0",
+    "description": "HarfBuzz compiled to WebAssembly as the harfbuzzjs module, with the features its HB_TINY build leaves out restored, bindings for the HarfBuzz API harfbuzzjs leaves unexposed, a constants entry that instantiates no WebAssembly, and the subset module with growable memory, the color tables HB_TINY drops, and typed bindings for its inputs, sets, flags and plans",
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/bsamiee/Rasm.git",
+        "directory": "libs/typescript/typography/harfbuzz"
+    },
+    "files": [
+        "dist"
+    ],
+    "type": "module",
+    "sideEffects": [
+        "./dist/index.mjs"
+    ],
+    "exports": {
+        ".": {
+            "types": "./dist/index.d.mts",
+            "default": "./dist/index.mjs"
+        },
+        "./constants": {
+            "types": "./dist/constants.d.mts",
+            "default": "./dist/constants.mjs"
+        },
+        "./dist/*.wasm": "./dist/*.wasm",
+        "./subset": {
+            "types": "./dist/subset.d.mts",
+            "default": "./dist/subset.mjs"
+        },
+        "./package.json": "./package.json"
+    },
+    "publishConfig": {
+        "access": "public"
+    },
+    "devDependencies": {
+        "@types/emscripten": "catalog:",
+        "@types/node": "catalog:",
+        "tsdown": "catalog:",
+        "typescript": "catalog:"
+    },
+    "engines": {
+        "node": ">=27.0.0-0"
+    },
+    "nx": {
+        "targets": {
+            "codegen": {
+                "command": "bash codegen.sh",
+                "options": {
+                    "cwd": "{projectRoot}"
+                },
+                "cache": true,
+                "inputs": [
+                    "{projectRoot}/codegen.sh",
+                    "{projectRoot}/bindings.patch",
+                    "{projectRoot}/config-override.h",
+                    "{projectRoot}/config-override-subset.h",
+                    {
+                        "runtime": "em++ --version"
+                    },
+                    {
+                        "externalDependencies": [
+                            "@types/emscripten",
+                            "@types/node",
+                            "tsdown",
+                            "typescript"
+                        ]
+                    }
+                ],
+                "outputs": [
+                    "{projectRoot}/dist"
+                ],
+                "metadata": {
+                    "description": "Builds harfbuzzjs and its subset module with Emscripten, bindings.patch applied and config-override.h and config-override-subset.h appended to their own, in a checkout private to the run, and moves the result into dist"
+                }
+            },
+            "clean": {
+                "executor": "@rasm/nx:clean",
+                "options": {
+                    "patterns": [
+                        "..."
+                    ]
+                },
+                "metadata": {
+                    "description": "Removes the harfbuzzjs build"
+                }
+            }
+        }
+    }
+}

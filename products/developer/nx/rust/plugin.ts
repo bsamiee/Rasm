@@ -2,12 +2,10 @@ import { basename, dirname, join, posix, resolve } from 'node:path';
 import process from 'node:process';
 import { DependencyType, escapeGlob, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
 import { getNamedInputs, mergeTargetConfigurations, quoteShellArg } from '@nx/devkit/internal';
-import { paths } from '@rasm/nx/paths';
-import { createPlugin } from '@rasm/nx/plugin';
-import { run } from '@rasm/process/run';
+import { Plugin } from '@rasm/nx/plugin';
+import { paths } from '@rasm/nx/workspace/paths';
 import { Array, Cause, Config, Effect, Equal, FileSystem, Function, Graph, Option, Order, Predicate, Record, Result, Schema, SchemaGetter, Stream, String, Struct, UndefinedOr, flow } from 'effect';
-import { Toml } from 'effect/encoding';
-import type { cargo } from '#/executors/cargo/executor';
+import type { runCargo } from '#/executors/cargo/executor';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -100,7 +98,7 @@ const uplifts = ({ kind, crate_types }: { readonly kind: readonly string[]; read
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const plugin = createPlugin({
+const plugin = Plugin({
     module: import.meta.url,
     glob: `**/${MANIFEST}`,
     options: Schema.Struct({ moduleFilesEnvPrefix: Schema.optionalKey(Schema.NonEmptyString) }),
@@ -113,7 +111,7 @@ const plugin = createPlugin({
             Effect.fnUntraced(
                 function* ([first]: Array.NonEmptyReadonlyArray<string>) {
                     const { workspaceRoot, configFiles, options, executor, nxExecutor, targetName, isProject, relativize, glob } = context;
-                    const fs = yield* FileSystem.FileSystem;
+                    const [fs, { run }, { Toml }] = yield* Effect.all([FileSystem.FileSystem, Effect.promise(() => import('@rasm/process/child/run')), Effect.promise(() => import('effect/encoding'))]);
                     const { packages, metadata, target_directory, cwd } = yield* run(['cargo', 'metadata', '--format-version', '1', '--no-deps'], { cwd: join(workspaceRoot, posix.dirname(first)) }).pipe(
                         Effect.map(Struct.get('stdout')),
                         Effect.flatMap(Schema.decodeEffect(Metadata(Schema.String.pipe(Schema.decode({ decode: SchemaGetter.transform(relativize), encode: SchemaGetter.forbiddenEncoding }))))),
@@ -232,7 +230,7 @@ const plugin = createPlugin({
                         { concurrency: 'unbounded' },
                     );
                     const outputs = (products: readonly { readonly folder: readonly string[]; readonly file: string }[], name: string) => Array.cartesianWith(artifacts, products, (artifact, { folder, file }) => paths.fileset(posix.join(artifact, ...folder, name, file)));
-                    const cargoTarget = (help: string, cargoOptions: (typeof cargo)['options']['Encoded'], extra: Partial<TargetConfiguration> = {}): TargetConfiguration => ({
+                    const cargoTarget = (help: string, cargoOptions: (typeof runCargo)['options']['Encoded'], extra: Partial<TargetConfiguration> = {}): TargetConfiguration => ({
                         executor: executor('cargo'),
                         options: cargoOptions,
                         inputs: SOURCES,

@@ -22,7 +22,7 @@
     "exports": {
         ".": "./plugin.ts",
         "./executors.json": "./executors.json",
-        "./executors/*": "./executors/*/executor.ts",
+        "./executors/*/executor": "./executors/*/executor.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -32,7 +32,7 @@
         "exports": {
             ".": "./dist/plugin.js",
             "./executors.json": "./executors.json",
-            "./executors/*": "./dist/executors/*/executor.js",
+            "./executors/*/executor": "./dist/executors/*/executor.js",
             "./package.json": "./package.json"
         },
         "access": "public"
@@ -46,8 +46,7 @@
     },
     "devDependencies": {
         "@nx/devkit": "catalog:",
-        "@types/node": "catalog:",
-        "typescript": "catalog:"
+        "@types/node": "catalog:"
     },
     "peerDependencies": {
         "@nx/devkit": "catalog:peers"

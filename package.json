@@ -1,7 +1,7 @@
 {
     "name": "rasm",
     "private": true,
-    "description": "Rasm is a polyglot monorepo with macOS-first development and portable code and tooling for Linux and Windows.",
+    "description": "Polyglot monorepo for macOS-first development with portable code and tooling for Linux and Windows",
     "license": "MIT",
     "author": "Bardia Samiee",
     "repository": {
@@ -50,6 +50,7 @@
         "@rasm/process": "workspace:*",
         "@rasm/testing": "workspace:*",
         "@rasm/vite": "workspace:*",
+        "@rasm/web-extension": "workspace:*",
         "@types/css-tree": "catalog:",
         "@types/node": "catalog:",
         "@typescript/native": "catalog:",
@@ -80,6 +81,9 @@
         "typescript": "catalog:",
         "vite": "catalog:",
         "vitest": "catalog:"
+    },
+    "engines": {
+        "node": ">=27.0.0-0"
     },
     "nx": {
         "includedScripts": []

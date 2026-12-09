@@ -8,12 +8,27 @@
         "#/*": "./*.ts",
         "#/*.css": "./*.css"
     },
+    "exports": {
+        "./model/portfolio": "./model/portfolio.ts",
+        "./site/page": "./site/page.ts",
+        "./site/page.cases": "./site/page.cases.ts",
+        "./site/state": "./site/state.ts",
+        "./site/theme.css": "./site/theme.css",
+        "./theme.config": "./theme.config.ts",
+        "./package.json": "./package.json"
+    },
     "dependencies": {
+        "@6over3/zeroperl-ts": "catalog:",
         "@aws-sdk/client-s3": "catalog:",
+        "@effect/platform-browser": "catalog:",
         "@effect/platform-cloudflare": "catalog:",
         "@effect/platform-node": "catalog:",
         "@effect/sql-d1": "catalog:",
         "@effect/sql-sqlite-node": "catalog:",
+        "@jsquash/avif": "catalog:",
+        "@jsquash/jxl": "catalog:",
+        "@jsquash/webp": "catalog:",
+        "@rasm/color": "workspace:*",
         "@rasm/database": "workspace:*",
         "@rasm/format": "workspace:*",
         "@rasm/http": "workspace:*",
@@ -23,8 +38,10 @@
         "@rasm/web-hosting": "workspace:*",
         "@rasm/web-media": "workspace:*",
         "@rasm/web-ui": "workspace:*",
+        "@uswriting/exiftool": "catalog:",
         "effect": "catalog:",
         "lucide": "catalog:",
+        "mediabunny": "catalog:",
         "pdfjs-dist": "catalog:",
         "validator": "catalog:"
     },
@@ -32,20 +49,14 @@
         "@cloudflare/vite-plugin": "catalog:",
         "@cloudflare/workers-types": "catalog:",
         "@effect/ui-devtools": "catalog:",
-        "@effect/vitest": "catalog:",
-        "@rasm/color": "workspace:*",
         "@rasm/iconography": "workspace:*",
         "@rasm/nx": "workspace:*",
-        "@rasm/testing": "workspace:*",
         "@rasm/typography": "workspace:*",
         "@rasm/vite": "workspace:*",
         "@types/node": "catalog:",
         "@types/validator": "catalog:",
-        "@vitest/browser-playwright": "catalog:",
         "cf": "catalog:",
-        "mime-types": "catalog:",
         "miniflare": "catalog:",
-        "vite": "catalog:",
-        "vitest": "catalog:"
+        "vite": "catalog:"
     }
 }

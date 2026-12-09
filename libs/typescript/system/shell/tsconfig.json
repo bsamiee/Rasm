@@ -1,12 +1,12 @@
 {
     "extends": "../../../../tsconfig.base.json",
-    "compilerOptions": {
-        "types": ["node"]
-    },
-    "include": ["**/*.ts", "usage/*.json"],
+    "files": [],
     "references": [
         {
-            "path": "../process"
+            "path": "./tsconfig.lib.json"
+        },
+        {
+            "path": "./tsconfig.node.json"
         }
     ]
 }

@@ -48,10 +48,29 @@ struct InterfaceSnapshot: Encodable, Sendable {
         let control: Locator
     }
 
-    enum Condition: CaseTagged, Equatable, Sendable {
+    enum Condition: Encodable, Equatable, Sendable {
+        private enum CodingKeys: CodingKey {
+            case at, value, held
+        }
+
         case value(at: Locator, value: AttributeValue.Scalar)
         case documents(held: Bool)
         case modal(at: Locator?)
+
+        func encode(to encoder: any Encoder) throws {
+            switch self {
+                case .value(let at, let value):
+                    var fields = try encoder.encodeTag("value", keyedBy: CodingKeys.self)
+                    try fields.encode(at, forKey: .at)
+                    try fields.encode(value, forKey: .value)
+                case .documents(let held):
+                    var fields = try encoder.encodeTag("documents", keyedBy: CodingKeys.self)
+                    try fields.encode(held, forKey: .held)
+                case .modal(let at):
+                    var fields = try encoder.encodeTag("modal", keyedBy: CodingKeys.self)
+                    try fields.encodeIfPresent(at, forKey: .at)
+            }
+        }
     }
 
     let build: String?
@@ -82,9 +101,9 @@ struct InterfaceSnapshot: Encodable, Sendable {
         after last: Self?,
         at: Date,
         locator: (Int) -> Locator,
-    ) throws(ApplicationFailure) {
+    ) throws(AutomationError) {
         let remembered: [Control] = container.controls.filter { control in control.kind != .row && control.kind != .label }
-        let keyed: [String: Control] = try Dictionary(remembered.map { control throws(ApplicationFailure) -> (String, Control) in (try control.locator.text(), control) }) { first, _ in first }
+        let keyed: [String: Control] = try Dictionary(remembered.map { control throws(AutomationError) -> (String, Control) in (try control.locator.text(), control) }) { first, _ in first }
         self.build = build
         self.container = container.locator
         kind = container.kind

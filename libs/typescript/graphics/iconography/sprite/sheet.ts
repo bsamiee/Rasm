@@ -47,13 +47,13 @@ class SpriteSheet extends Schema.Class<SpriteSheet, { readonly brand: unique sym
     // --- [CONSTRUCTORS]
 
     static readonly build = Effect.fn('SpriteSheet.build')(function* (masters: Record.ReadonlyRecord<string, Master>, options?: { readonly prefix?: string; readonly optimize?: boolean }) {
-        const idPrefix = yield* Effect.fromOption(decodePrefix(options?.prefix ?? ''), IconographyError.of({ _tag: 'Attribute', name: 'id', value: options?.prefix ?? '' }, 'sprite'));
+        const idPrefix = yield* Effect.fromOption(decodePrefix(options?.prefix ?? ''), IconographyError.from({ _tag: 'Attribute', name: 'id', value: options?.prefix ?? '' }, 'sprite'));
         const sorted = Array.sortWith(Record.toEntries(masters), ([name]) => name, Order.String);
-        const entries = yield* Effect.fromOption(Option.liftPredicate(sorted, Array.isReadonlyArrayNonEmpty), IconographyError.of({ _tag: 'Missing', names: ['symbol'] }, 'sprite'));
+        const entries = yield* Effect.fromOption(Option.liftPredicate(sorted, Array.isReadonlyArrayNonEmpty), IconographyError.from({ _tag: 'Missing', names: ['symbol'] }, 'sprite'));
         const validated = yield* Effect.forEach(entries, ([name, master]) =>
             Option.match(decodeSymbolName(name), {
-                onNone: IconographyError.of({ _tag: 'Attribute', name: 'id', value: name }, name),
-                onSome: () => Option.match(decodeXmlId(`${idPrefix}${name}`), { onNone: IconographyError.of({ _tag: 'Attribute', name: 'id', value: `${idPrefix}${name}` }, name), onSome: (symbolId) => Effect.succeed({ name, symbolId, master }) }),
+                onNone: () => IconographyError.of({ _tag: 'Attribute', name: 'id', value: name }, name),
+                onSome: () => Option.match(decodeXmlId(`${idPrefix}${name}`), { onNone: () => IconographyError.of({ _tag: 'Attribute', name: 'id', value: `${idPrefix}${name}` }, name), onSome: (symbolId) => Effect.succeed({ name, symbolId, master }) }),
             }),
         );
         const symbolIds = validated.map(({ symbolId }) => symbolId);
@@ -123,13 +123,13 @@ class SpriteSheet extends Schema.Class<SpriteSheet, { readonly brand: unique sym
                         const defs: readonly (Xml.Element | string)[] = (defsScoped || retainedScoped) && Array.isReadonlyArrayNonEmpty(rewrittenDefs) ? [{ name: 'g', attributes: { id: hoistedGroup }, children: rewrittenDefs }] : rewrittenDefs;
                         return { namespaces, defs, symbol: { name: 'symbol', attributes: { id: symbolId, viewBox: master.viewBox.toViewBox(), ...attributes }, children: rewrittenRetained } satisfies Xml.Element };
                     },
-                    catch: IconographyError.of({ _tag: 'Malformed', format: 'css' }, name),
+                    catch: IconographyError.from({ _tag: 'Malformed', format: 'css' }, name),
                 });
             }),
         );
         const declarations = new Map([['', SVG_NS]]);
         yield* Array.findFirst(extracted.flatMap(Struct.get('namespaces')), ([, prefix, uri]) => declarations.getOrInsert(prefix, uri) !== uri).pipe(
-            Option.map(([subject, prefix]) => IconographyError.of({ _tag: 'Conflict', key: declarationName(prefix) }, subject)()),
+            Option.map(([subject, prefix]) => IconographyError.of({ _tag: 'Conflict', key: declarationName(prefix) }, subject)),
             Effect.transposeOption,
         );
         const defs = extracted.flatMap(Struct.get('defs'));

@@ -3,8 +3,7 @@
     "compilerOptions": {
         "types": ["node"]
     },
-    "include": ["**/*.ts"],
-    "exclude": ["analyzer/**", "dist"],
+    "include": ["*.ts", "executors/**/*.ts", "generators/**/*.ts"],
     "references": [
         {
             "path": "../../../../libs/typescript/system/process"

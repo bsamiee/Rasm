@@ -25,13 +25,13 @@
         "./frameworks/core-foundation": "./frameworks/core-foundation.ts",
         "./frameworks/keychain": "./frameworks/keychain.ts",
         "./frameworks/vision": "./frameworks/vision.ts",
-        "./frameworks/vision.pdf": "./frameworks/vision.pdf.ts",
+        "./frameworks/vision-recognizer": "./frameworks/vision-recognizer.ts",
         "./host": "./host.ts",
         "./launchd": "./launchd.ts",
-        "./notification": "./notification.ts",
+        "./notifications": "./notifications.ts",
         "./processes": "./processes.ts",
-        "./telemetry/log": "./telemetry/log.ts",
-        "./telemetry/statistics": "./telemetry/statistics.ts",
+        "./telemetry/kernel-statistics": "./telemetry/kernel-statistics.ts",
+        "./telemetry/unified-log": "./telemetry/unified-log.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -42,13 +42,13 @@
             "./frameworks/core-foundation": "./dist/frameworks/core-foundation.js",
             "./frameworks/keychain": "./dist/frameworks/keychain.js",
             "./frameworks/vision": "./dist/frameworks/vision.js",
-            "./frameworks/vision.pdf": "./dist/frameworks/vision.pdf.js",
+            "./frameworks/vision-recognizer": "./dist/frameworks/vision-recognizer.js",
             "./host": "./dist/host.js",
             "./launchd": "./dist/launchd.js",
-            "./notification": "./dist/notification.js",
+            "./notifications": "./dist/notifications.js",
             "./processes": "./dist/processes.js",
-            "./telemetry/log": "./dist/telemetry/log.js",
-            "./telemetry/statistics": "./dist/telemetry/statistics.js",
+            "./telemetry/kernel-statistics": "./dist/telemetry/kernel-statistics.js",
+            "./telemetry/unified-log": "./dist/telemetry/unified-log.js",
             "./package.json": "./package.json"
         },
         "access": "public"
@@ -57,20 +57,25 @@
         "@opentelemetry/semantic-conventions": "catalog:",
         "@rasm/format": "workspace:*",
         "@rasm/process": "workspace:*",
-        "@rasm/telemetry": "workspace:*",
         "@rasm/vector": "workspace:*"
     },
     "devDependencies": {
+        "@effect/platform-node": "catalog:",
         "@rasm/pdf": "workspace:*",
+        "@rasm/telemetry": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:"
     },
     "peerDependencies": {
         "@rasm/pdf": "workspace:^",
+        "@rasm/telemetry": "workspace:^",
         "effect": "catalog:peers"
     },
     "peerDependenciesMeta": {
         "@rasm/pdf": {
+            "optional": true
+        },
+        "@rasm/telemetry": {
             "optional": true
         }
     },
@@ -82,12 +87,13 @@
             "codegen": {
                 "executor": "nx:run-commands",
                 "options": {
-                    "command": "set -eu\nproduct=DocumentRecognition\ncache=\"$NX_WORKSPACE_ROOT/.cache\"\nmkdir -p \"$cache\"\nscratch=$(mktemp -d \"$cache/darwin-sdk.XXXXXXXX\")\ntrap 'rm -f \"$scratch/sdk\" \"$scratch/sdk.ts\" \"$scratch/lib$product.dylib\"; rmdir \"$scratch\"' EXIT\ntrap 'exit 130' INT\ntrap 'exit 143' TERM\nswift build --package-path \"$NX_WORKSPACE_ROOT\" --configuration release --product \"$product\" --force-resolved-versions --disable-index-store\nproducts=$(swift build --package-path \"$NX_WORKSPACE_ROOT\" --configuration release --show-bin-path)\nxcrun clang++ -std=c++2c -fno-exceptions -DOS_OBJECT_USE_OBJC=0 -Wall -Wextra -Werror -framework CoreFoundation -framework CoreGraphics -framework Foundation -framework IOKit -framework Security -framework Vision -L\"$products\" -l\"$product\" -Wl,-rpath,\"$products\" -o \"$scratch/sdk\" sdk.mm\n\"$scratch/sdk\" > \"$scratch/sdk.ts\"\ncp \"$products/lib$product.dylib\" \"$scratch/\"\nnode --eval 'process.argv.slice(1).forEach((file) => require(\"node:fs\").renameSync(file, require(\"node:path\").basename(file)))' \"$scratch/sdk.ts\" \"$scratch/lib$product.dylib\"",
+                    "command": "node codegen.ts",
                     "cwd": "{projectRoot}",
                     "parallel": false
                 },
                 "cache": true,
                 "inputs": [
+                    "{projectRoot}/codegen.ts",
                     "{projectRoot}/sdk.mm",
                     {
                         "input": "default",
@@ -98,6 +104,9 @@
                     },
                     "{workspaceRoot}/Package.swift",
                     "{workspaceRoot}/Package.resolved",
+                    {
+                        "runtime": "node --version"
+                    },
                     {
                         "runtime": "xcrun clang --version"
                     },
@@ -112,7 +121,10 @@
                     },
                     "platform",
                     {
-                        "externalDependencies": []
+                        "externalDependencies": [
+                            "@effect/platform-node",
+                            "effect"
+                        ]
                     }
                 ],
                 "outputs": [

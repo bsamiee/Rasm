@@ -1,18 +1,18 @@
 import { resolve } from 'node:path';
 import { joinPathFragments } from '@nx/devkit';
-import { versionActions } from '@rasm/nx/version-actions';
+import { NxError } from '@rasm/nx/errors';
+import { versionActions } from '@rasm/nx/release/version-actions';
 import detectIndent from 'detect-indent';
 import { detectNewlineGraceful } from 'detect-newline';
 import { Cause, Effect, Option, Predicate, Pull, Record, Schema, SemVer, String, Struct } from 'effect';
 import { applyEdits, modify } from 'jsonc-parser';
-import { ChromeError } from '#/errors';
 import { Listing } from '#/listing';
 import { Manifest } from '#/manifest';
 import { WebStore } from '#/web-store';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const ChromeVersionActions = versionActions({
+const ChromeVersionActions: versionActions['Class'] = versionActions({
     manifests: [Manifest.file],
     options: Schema.Struct(Struct.Record(['credential', 'publisher'], Schema.optionalKey(Schema.NonEmptyString))),
     decode: ({ text, file }) => Manifest.decode(text, file),
@@ -31,7 +31,7 @@ const ChromeVersionActions = versionActions({
         return yield* decode({ text: written, file: `${file} writing ${next}` }).pipe(
             Effect.filterOrFail(
                 ({ display }) => display === next,
-                ({ display }) => ChromeError.of({ _tag: 'Refused', answer: display }, `${file} writing ${next}`)(),
+                ({ display }) => NxError.of({ _tag: 'Refused', detail: display }, `${file} writing ${next}`),
             ),
             Effect.as(written),
         );

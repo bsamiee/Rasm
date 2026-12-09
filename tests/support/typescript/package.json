@@ -21,6 +21,7 @@
         "./path": "./path.ts",
         "./playwright": "./playwright.ts",
         "./server": "./server.ts",
+        "./vitest": "./vitest.ts",
         "./workspace": "./workspace.ts",
         "./package.json": "./package.json"
     },

@@ -1,7 +1,7 @@
-import { run } from '@rasm/process/run';
+import { NxError } from '@rasm/nx/errors';
+import { run } from '@rasm/process/child/run';
 import { Array, Cause, Data, Duration, Effect, Formatter, Option, Schema, String, Struct } from 'effect';
 import { HttpClient, HttpClientResponse } from 'effect/http';
-import { ChromeError } from '#/errors';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -41,7 +41,7 @@ const Answer = Schema.fromJsonString(
 class DevTools extends Data.Class<{ readonly id: number; readonly url: string }> {
     static readonly pattern = new URLPattern({ pathname: '/webstore/devconsole/:publisher{/:item([a-p]{32})}?{/edit/:tab}?' });
     static readonly modal = '[aria-modal=true]';
-    static readonly invoke = (...words: readonly [string, ...string[]]) => Effect.flatMap(run(['chrome-devtools', ...words, '--output-format', 'json']), ({ stdout }) => Schema.decodeEffect(Answer)(stdout).pipe(Effect.mapError(ChromeError.of({ _tag: 'Undecodable' }, `chrome-devtools ${words.join(' ')}`))));
+    static readonly invoke = (...words: readonly [string, ...string[]]) => Effect.flatMap(run(['chrome-devtools', ...words, '--output-format', 'json']), ({ stdout }) => Schema.decodeEffect(Answer)(stdout).pipe(Effect.mapError(NxError.from({ _tag: 'Undecodable' }, `chrome-devtools ${words.join(' ')}`))));
     static readonly connect = Effect.flatMap(run(['chrome-devtools', 'status']), ({ stdout }) => Effect.when(run(['chrome-devtools', 'start', '--autoConnect', '--categoryExtensions', '--experimentalIncludeAllPages', '--experimentalDevtools', '--workspace=/']), Effect.succeed(!stdout.includes('--auto-connect'))));
     static readonly flatten = (control: Control): Array.NonEmptyReadonlyArray<Control> => [control, ...(control.children ?? []).flatMap(DevTools.flatten)];
     static readonly #header = Schema.decodeUnknownOption(Schema.TemplateLiteralParser(['Status: ', Schema.String]));

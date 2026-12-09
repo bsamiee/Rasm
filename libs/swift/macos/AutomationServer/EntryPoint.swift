@@ -2,6 +2,7 @@ import AppKit
 package import Applications
 import Automation
 import CasePathsCore
+import Dispatch
 import Encoding
 package import Foundation
 import Launchd
@@ -145,7 +146,7 @@ package enum AutomationServer {
             let output = DispatchSerialQueue(label: "\(AutomationRequest.self).output")
             let served = await Result { () async throws(RPCFailure) in
                 try await RPCServer.serve(
-                    reading: JSONLines.bytes(FileHandle.standardInput.bytes).cancelOnGracefulShutdown(),
+                    reading: JSONLines.chunks(standardInputChunks(), maxBytes: .max).cancelOnGracefulShutdown(),
                     writing: { line in _ = try await withTaskExecutorPreference(output) { try FileDescriptor.standardOutput.writeAll(line) } },
                     onDrop: { failure in logger.debug("dropped", error: failure) },
                     { (request: AutomationRequest) in
@@ -194,6 +195,28 @@ package enum AutomationServer {
         } catch {
             logger.critical("failed", error: error)
             return EXIT_FAILURE
+        }
+    }
+
+    private static func standardInputChunks() -> AsyncThrowingStream<Data, any Error> {
+        AsyncThrowingStream { continuation in
+            let queue = DispatchQueue(label: "\(AutomationRequest.self).input")
+            let io = DispatchIO(type: .stream, fileDescriptor: FileDescriptor.standardInput.rawValue, queue: queue) { _ in }
+            io.setLimit(lowWater: 1)
+            io.setLimit(highWater: 64 << 10)
+            continuation.onTermination = { _ in io.close(flags: .stop) }
+            io.read(offset: 0, length: .max, queue: queue) { done, data, error in
+                if let data, !data.isEmpty { continuation.yield(Data(data)) }
+                if error != 0 {
+                    if error == Errno.canceled.rawValue {
+                        continuation.finish()
+                    } else {
+                        continuation.finish(throwing: Errno(rawValue: error))
+                    }
+                } else if done {
+                    continuation.finish()
+                }
+            }
         }
     }
 }

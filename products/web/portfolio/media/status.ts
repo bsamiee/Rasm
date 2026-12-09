@@ -9,7 +9,7 @@ const loading = <Msg>(h: Html.H<Msg>) => h.output.class('media-loading').childre
 const failure = <Msg>(h: Html.H<Msg>, { asset, message, onRetry }: { readonly asset: typeof Asset.Type; readonly message: string; readonly onRetry?: Msg | undefined }) =>
     h.output.class('media-failure').children(
         h.span(message),
-        onRetry === undefined ? undefined : Button(h, { onPress: onRetry }).class('button', 'button-outline').children('Try again'),
+        onRetry === undefined ? undefined : Button(h, { onPress: onRetry }).class('button', 'button-outline').children('Retry'),
         h.a
             .class('text-link')
             .attrs({ href: asset.href, rel: 'noreferrer', target: '_blank' })

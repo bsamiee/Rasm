@@ -1,8 +1,8 @@
 {
     "extends": "../../../tsconfig.base.json",
     "compilerOptions": {
-        "composite": false,
-        "noEmit": true,
+        "outDir": "${configDir}/.types",
+        "emitDeclarationOnly": true,
         "lib": ["esnext", "dom"],
         "module": "preserve",
         "types": ["vite/client"]
@@ -13,13 +13,10 @@
             "path": "../../../libs/typescript/web/ui"
         },
         {
-            "path": "../../../libs/typescript/web/media"
+            "path": "../../../libs/typescript/web/media/tsconfig.lib.json"
         },
         {
             "path": "../../../libs/typescript/web/hosting/tsconfig.lib.json"
-        },
-        {
-            "path": "../../../libs/typescript/observability/telemetry"
         },
         {
             "path": "../../../libs/typescript/documents/pdf/tsconfig.lib.json"
@@ -28,33 +25,12 @@
             "path": "../../../libs/typescript/data/object-storage/tsconfig.lib.json"
         },
         {
-            "path": "../../../libs/typescript/network/http"
-        },
-        {
             "path": "../../../libs/typescript/data/format"
-        },
-        {
-            "path": "../../../libs/typescript/developer/vite"
-        },
-        {
-            "path": "../../../libs/typescript/graphics/typography"
-        },
-        {
-            "path": "../../../tests/support/typescript"
-        },
-        {
-            "path": "../../../libs/typescript/developer/nx"
-        },
-        {
-            "path": "../../../libs/typescript/graphics/iconography"
-        },
-        {
-            "path": "../../../libs/typescript/graphics/color"
         }
     ],
     "nx": {
         "sync": {
-            "ignoredDependencies": ["@rasm/database"]
+            "ignoredDependencies": ["@rasm/color", "@rasm/database", "@rasm/http", "@rasm/iconography", "@rasm/nx", "@rasm/telemetry", "@rasm/typography", "@rasm/vite"]
         }
     }
 }

@@ -1,7 +1,7 @@
 import { getArrayCodec, getBitArrayDecoder, getConstantCodec, getHiddenPrefixCodec, getI32Codec, getStructCodec, getU8Codec, getU16Codec, getU32Codec, transformCodec } from '@solana/codecs';
 import { Array, Bytes, Effect, Match, Number, Option, Order, Schema, Struct } from 'effect';
 import { encode, hasPngSignature } from 'fast-png';
-import { readPng } from '#/containers/png';
+import { readPng } from '#/containers/read-png';
 import { IconographyError } from '#/errors';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -49,7 +49,7 @@ const channelWidth = Match.type<number>().pipe(
 
 const uniqueSizes = (subject: string) => (entries: readonly { readonly width: number; readonly height: number }[]) =>
     Array.findFirst(entries, ({ width, height }, index) => entries.findIndex((other) => other.width === width && other.height === height) !== index).pipe(
-        Option.map(({ width, height }) => IconographyError.of({ _tag: 'Conflict', key: `${width}x${height}` }, subject)()),
+        Option.map(({ width, height }) => IconographyError.of({ _tag: 'Conflict', key: `${width}x${height}` }, subject)),
         Effect.transposeOption,
     );
 
@@ -63,7 +63,7 @@ const Ico = {
                 readPng(png, subject).pipe(
                     Effect.filterOrFail(
                         ({ width, height }) => isDimension(width) && isDimension(height),
-                        ({ width, height }) => IconographyError.of({ _tag: 'Bounds', ...(isDimension(width) ? { quantity: 'height', received: height } : { quantity: 'width', received: width }), minimum: 1, maximum: span }, subject)(),
+                        ({ width, height }) => IconographyError.of({ _tag: 'Bounds', ...(isDimension(width) ? { quantity: 'height', received: height } : { quantity: 'width', received: width }), minimum: 1, maximum: span }, subject),
                     ),
                 ),
             { concurrency: 'unbounded' },
@@ -76,7 +76,7 @@ const Ico = {
         return Bytes.concat([new Uint8Array(directory), ...images]);
     }),
     decode: Effect.fn('Ico.decode')(function* (bytes: Uint8Array, subject: string = 'ico') {
-        const malformed = IconographyError.of({ _tag: 'Malformed', format: 'ico' }, subject);
+        const malformed = IconographyError.from({ _tag: 'Malformed', format: 'ico' }, subject);
         const [entries, end] = yield* Effect.try({ try: () => IcoDirectory.read(bytes, 0), catch: malformed });
         yield* Effect.when(
             malformed(),
@@ -95,7 +95,7 @@ const Ico = {
                           Effect.as({ width, height, png: data.slice() }),
                       )
                     : Effect.gen(function* () {
-                          const malformedBmp = IconographyError.of({ _tag: 'Malformed', format: 'bmp' }, subject);
+                          const malformedBmp = IconographyError.from({ _tag: 'Malformed', format: 'bmp' }, subject);
                           const { headerSize, rawHeight, bpp, compression, colorsUsed } = yield* Effect.try({ try: () => DibHeader.decode(data), catch: malformedBmp }).pipe(
                               Effect.filterOrFail(
                                   (header) => header.headerSize >= DibHeader.fixedSize && header.planes === 1 && header.width === width && Math.abs(header.rawHeight) === 2 * height,
@@ -105,7 +105,7 @@ const Ico = {
                           const bits = yield* channelWidth(bpp).pipe(
                               Option.filter(() => compression === 0),
                               Option.match({
-                                  onNone: IconographyError.of({ _tag: 'Unsupported', format: 'bmp', variant: compression === 0 ? `${bpp} bpp` : `compression ${compression}` }, subject),
+                                  onNone: () => IconographyError.of({ _tag: 'Unsupported', format: 'bmp', variant: compression === 0 ? `${bpp} bpp` : `compression ${compression}` }, subject),
                                   onSome: Effect.succeed,
                               }),
                           );

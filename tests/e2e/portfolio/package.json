@@ -1,29 +1,57 @@
 {
-    "name": "@rasm/test-portfolio",
+    "name": "@rasm/e2e-portfolio",
     "private": true,
-    "description": "@rasm/portfolio suites in Chromium against its built Node bundle, covering site, accessibility, and owner editor",
+    "description": "@rasm/portfolio suites in Chromium and Firefox against its built Node bundle, covering site, accessibility, and owner editor",
     "type": "module",
     "imports": {
         "#/*": "./*.ts"
     },
-    "exports": {
-        "./rendering": "./rendering.ts",
-        "./served": "./served.ts"
-    },
     "devDependencies": {
         "@axe-core/playwright": "catalog:",
         "@effect/platform-node": "catalog:",
+        "@effect/vitest": "catalog:",
         "@playwright/test": "catalog:",
         "@rasm/object-storage": "workspace:*",
         "@rasm/testing": "workspace:*",
         "@rasm/web-hosting": "workspace:*",
         "@types/node": "catalog:",
+        "@types/selenium-webdriver": "catalog:",
         "effect": "catalog:",
-        "miniflare": "catalog:"
+        "miniflare": "catalog:",
+        "selenium-webdriver": "catalog:",
+        "vite": "catalog:",
+        "vitest": "catalog:"
     },
     "nx": {
+        "metadata": {
+            "host": "browser"
+        },
         "implicitDependencies": [
             "@rasm/portfolio"
-        ]
+        ],
+        "targets": {
+            "test--vitest": {
+                "dependsOn": [
+                    "...",
+                    {
+                        "projects": [
+                            "@rasm/portfolio"
+                        ],
+                        "target": "build--vite"
+                    }
+                ]
+            },
+            "test--playwright": {
+                "dependsOn": [
+                    "...",
+                    {
+                        "projects": [
+                            "@rasm/portfolio"
+                        ],
+                        "target": "build--vite"
+                    }
+                ]
+            }
+        }
     }
 }

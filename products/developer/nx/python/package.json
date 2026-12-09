@@ -14,9 +14,6 @@
     ],
     "type": "module",
     "sideEffects": false,
-    "imports": {
-        "#/*": "./*.ts"
-    },
     "exports": {
         ".": "./plugin.ts",
         "./version-actions": "./version-actions.ts",
@@ -35,13 +32,11 @@
         "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",
         "@renovatebot/pep440": "catalog:",
-        "effect": "catalog:",
-        "which": "catalog:"
+        "effect": "catalog:"
     },
     "devDependencies": {
         "@nx/devkit": "catalog:",
-        "@types/node": "catalog:",
-        "@types/which": "catalog:"
+        "@types/node": "catalog:"
     },
     "peerDependencies": {
         "@nx/devkit": "catalog:peers"

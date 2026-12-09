@@ -1,4 +1,4 @@
-import type { Data } from 'effect';
+import { Data } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -12,6 +12,10 @@ type Message = Data.TaggedEnum<{
     Close: { readonly key: string };
 }>;
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+const Message = Data.taggedEnum<Message>();
+
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export type { Message };
+export { Message };

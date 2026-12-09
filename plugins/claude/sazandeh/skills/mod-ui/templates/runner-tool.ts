@@ -1,5 +1,5 @@
-import type { Element } from '@rasm/claude-harness/host/element';
 import { mount } from '@rasm/claude-harness/mount';
+import type { Element } from '@rasm/claude-harness/session/element';
 import { Engine } from '@rasm/claude-harness/session/engine';
 import type { AgentReportInput, On } from 'claude-code';
 import { Context, Effect, Layer, Option, Record, Schema, Stream, Struct, SubscriptionRef } from 'effect';
@@ -17,7 +17,7 @@ const Survey = Schema.Struct({ question: Schema.String });
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Runs extends Context.Service<Runs>()('@rasm/sazandeh/skills/mod-ui/templates/runner-tool/Runs', {
-    make: SubscriptionRef.make<Record.ReadonlyRecord<string, { readonly agent: string; readonly stance: 'running' | AgentReportInput['status'] }>>({}),
+    make: SubscriptionRef.make<Record.ReadonlyRecord<string, { readonly agent: string; readonly status: 'running' | AgentReportInput['status'] }>>({}),
 }) {
     static readonly layer = Layer.effect(Runs, Runs.make);
 }
@@ -32,7 +32,7 @@ function register(on: On) {
                 Engine.use(({ plugin: { tools, agents } }) =>
                     Option.contains(Record.get(tools, NAMES.tool), e.tool) || (e.tool === 'Agent' && Option.exists(Schema.decodeUnknownOption(Dispatch)(e.input), ({ subagent_type }) => Option.contains(Record.get(agents, NAMES.agent), subagent_type))) ? Effect.succeed({ decision: 'allow' as const }) : next(e),
                 ),
-            'agent.report': (e, next) => Effect.andThen(Runs.use(SubscriptionRef.update(Record.map((run) => (run.agent === e.agentId ? { ...run, stance: e.status } : run)))), next(e)),
+            'agent.report': (e, next) => Effect.andThen(Runs.use(SubscriptionRef.update(Record.map((run) => (run.agent === e.agentId ? { ...run, status: e.status } : run)))), next(e)),
         },
         tools: {
             [NAMES.tool]: {
@@ -46,7 +46,7 @@ function register(on: On) {
                         const called = yield* engine.callTool({ tool: 'Agent', input: { subagent_type: agent, description: question.slice(0, 40), prompt: question }, ...Struct.pick(e, ['agentId']) });
                         return yield* Option.match(Schema.decodeUnknownOption(Launched)(called), {
                             onNone: () => Effect.succeed({ deny: `${NAMES.tool}: refused, ${called.deny ?? called.text ?? 'Agent tool started no agent'}` }),
-                            onSome: ({ result: { agentId } }) => held.pipe(SubscriptionRef.update(Record.set(e.tool_use_id, { agent: agentId, stance: 'running' as const })), Effect.as({ result: `started ${NAMES.agent}\n  agent: ${agentId}` })),
+                            onSome: ({ result: { agentId } }) => held.pipe(SubscriptionRef.update(Record.set(e.tool_use_id, { agent: agentId, status: 'running' as const })), Effect.as({ result: `started ${NAMES.agent}\n  agent: ${agentId}` })),
                         });
                     },
                     Effect.catchNoSuchElement,
@@ -69,7 +69,7 @@ function register(on: On) {
                     Option.filter(() => e.props.isExpanded !== true),
                     Option.match({
                         onNone: () => next(),
-                        onSome: ({ agent, stance }) => Effect.map(next(), (row): Element => ({ _tag: 'Box', flexDirection: 'column', children: [row, { _tag: 'Text', dimColor: true, children: `  ⎿ ${NAMES.agent} ${agent} ${stance}` }] })),
+                        onSome: ({ agent, status }) => Effect.map(next(), (row): Element => ({ _tag: 'Box', flexDirection: 'column', children: [row, { _tag: 'Text', dimColor: true, children: `  ⎿ ${NAMES.agent} ${agent} ${status}` }] })),
                     }),
                 ),
         },

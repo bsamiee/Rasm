@@ -46,7 +46,7 @@ class Renderer extends Context.Service<Renderer>()('@rasm/web-hosting/html/rende
                     readTemplate: (templatePath) => {
                         const stripped = String.replace(/^\/+/u, '')(templatePath);
                         const normalized = stripped === '' || stripped.endsWith('/') ? `${stripped}index.html` : stripped;
-                        return Effect.fromOption(path.resolveWithin(resolvedRoot, normalized), HostingError.of({ _tag: 'Unavailable' }, templatePath)).pipe(Effect.flatMap(fs.readFileString), Effect.catchTag('PlatformError', HostingError.of({ _tag: 'Unavailable' }, templatePath)));
+                        return Effect.fromOption(path.resolveWithin(resolvedRoot, normalized), HostingError.from({ _tag: 'Unavailable' }, templatePath)).pipe(Effect.flatMap(fs.readFileString), Effect.catchTag('PlatformError', HostingError.from({ _tag: 'Unavailable' }, templatePath)));
                     },
                 });
             }),
@@ -55,12 +55,12 @@ class Renderer extends Context.Service<Renderer>()('@rasm/web-hosting/html/rende
         Renderer.layer({
             ...options,
             readTemplate: (path) =>
-                Effect.tryPromise({ try: (signal: AbortSignal) => assets.fetch(new Request(new URL(path, 'http://localhost'), { signal })), catch: HostingError.of({ _tag: 'Unavailable' }, path) }).pipe(
+                Effect.tryPromise({ try: (signal: AbortSignal) => assets.fetch(new Request(new URL(path, 'http://localhost'), { signal })), catch: HostingError.from({ _tag: 'Unavailable' }, path) }).pipe(
                     Effect.filterOrElse(
                         ({ ok }) => ok,
-                        (response) => Effect.promise(() => response.body?.cancel().catch(Function.constVoid) ?? Promise.resolve()).pipe(Effect.andThen(HostingError.of({ _tag: 'Unavailable', status: response.status }, path)())),
+                        (response) => Effect.promise(() => response.body?.cancel().catch(Function.constVoid) ?? Promise.resolve()).pipe(Effect.andThen(HostingError.of({ _tag: 'Unavailable', status: response.status }, path))),
                     ),
-                    Effect.flatMap((response) => Effect.tryPromise({ try: () => response.text(), catch: HostingError.of({ _tag: 'Unavailable' }, path) })),
+                    Effect.flatMap((response) => Effect.tryPromise({ try: () => response.text(), catch: HostingError.from({ _tag: 'Unavailable' }, path) })),
                 ),
         });
 
@@ -89,7 +89,7 @@ class Renderer extends Context.Service<Renderer>()('@rasm/web-hosting/html/rende
         const html = yield* Effect.try({
             try: () =>
                 HtmlServer.document(Option.isNone(nonces.script) && placeholder !== undefined && placeholder !== '' ? template.replaceAll(new RegExp(`\\s+nonce=(["'])${RegExp.escape(placeholder)}\\1`, 'giu'), '') : template, rendered, { nonce: Option.getOrUndefined(nonces.script), noncePlaceholder: placeholder }),
-            catch: HostingError.of({ _tag: 'Failed' }, component.definition.name),
+            catch: HostingError.from({ _tag: 'Invalid' }, component.definition.name),
         });
         return HttpServerResponse.text(html, {
             status: options.status ?? HttpStatus.fromLiteral('OK'),

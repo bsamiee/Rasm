@@ -1,6 +1,6 @@
 import { mount } from '@rasm/claude-harness/mount';
 import { Engine } from '@rasm/claude-harness/session/engine';
-import { HandlesApi } from '@rasm/mcp/server/handles';
+import { HandlesApi } from '@rasm/mcp/protocol/handles-api';
 import type { On, ToolMcpServer } from 'claude-code';
 import { Array, Context, Data, Duration, Effect, Equal, FiberMap, Formatter, Function, HashMap, HashSet, Layer, Match, Option, Predicate, Record, Ref, Result, Schema, Stream, Struct, SynchronizedRef } from 'effect';
 import { HttpClient, HttpClientRequest, HttpStatus } from 'effect/http';
@@ -89,13 +89,17 @@ class Bindings extends Context.Service<Bindings>()('@rasm/risman/hooks/register/
                     server.pipe(
                         Option.filter(({ type }) => type === 'http'),
                         Option.flatMapNullishOr(({ origin }) => origin),
-                        Option.filter((origin) => {
-                            const { hostname } = new URL(origin);
-                            return Result.match(Host.hostFromString(hostname), {
-                                onFailure: () => hostname === NetAddress.formatUrlHost(NetAddress.ipv6Loopback),
-                                onSuccess: (parsed) => (Host.isDomainName(parsed) ? Host.toRelative(parsed) === 'localhost' : NetAddress.isIpAddress(parsed) && NetAddress.isLoopback(parsed)),
-                            });
-                        }),
+                        Option.filter((origin) =>
+                            Option.liftPredicate(origin, (value) => URL.canParse(value)).pipe(
+                                Option.map((value) => new URL(value).hostname),
+                                Option.exists((hostname) =>
+                                    Result.match(Host.hostFromString(hostname), {
+                                        onFailure: () => hostname === NetAddress.formatUrlHost(NetAddress.ipv6Loopback),
+                                        onSuccess: (parsed) => (Host.isDomainName(parsed) ? Host.toRelative(parsed) === 'localhost' : NetAddress.isIpAddress(parsed) && NetAddress.isLoopback(parsed)),
+                                    }),
+                                ),
+                            ),
+                        ),
                         Option.match({ onNone: () => Record.remove(known, tool), onSome: (origin) => Record.set(known, tool, origin) }),
                     ),
                 ),

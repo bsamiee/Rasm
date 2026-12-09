@@ -1,7 +1,7 @@
 {
     "name": "@rasm/chat",
     "version": "0.1.0",
-    "description": "Operational chat runtime, multi-tenant routing, AI agent bridge, and platform machinery over effect/chat",
+    "description": "Chat dispatch, multi-tenant routing, AI agent integration, and platform adapters over effect/chat",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -18,16 +18,17 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./bridge": "./bridge.ts",
+        "./agent": "./agent.ts",
         "./errors": "./errors.ts",
+        "./follow-up": "./follow-up.ts",
         "./ingress": "./ingress.ts",
-        "./routing": "./routing.ts",
-        "./threads": "./threads.ts",
         "./platforms/discord": "./platforms/discord.ts",
         "./platforms/slack": "./platforms/slack.ts",
         "./platforms/teams": "./platforms/teams.ts",
         "./platforms/telegram": "./platforms/telegram.ts",
         "./platforms/whatsapp": "./platforms/whatsapp.ts",
+        "./tenant-router": "./tenant-router.ts",
+        "./thread-runner": "./thread-runner.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -35,22 +36,24 @@
             "#/*": "./dist/*.js"
         },
         "exports": {
-            "./bridge": "./dist/bridge.js",
+            "./agent": "./dist/agent.js",
             "./errors": "./dist/errors.js",
+            "./follow-up": "./dist/follow-up.js",
             "./ingress": "./dist/ingress.js",
-            "./routing": "./dist/routing.js",
-            "./threads": "./dist/threads.js",
             "./platforms/discord": "./dist/platforms/discord.js",
             "./platforms/slack": "./dist/platforms/slack.js",
             "./platforms/teams": "./dist/platforms/teams.js",
             "./platforms/telegram": "./dist/platforms/telegram.js",
             "./platforms/whatsapp": "./dist/platforms/whatsapp.js",
+            "./tenant-router": "./dist/tenant-router.js",
+            "./thread-runner": "./dist/thread-runner.js",
             "./package.json": "./package.json"
         },
         "access": "public"
     },
     "dependencies": {
         "@opentelemetry/semantic-conventions": "catalog:",
+        "@rasm/errors": "workspace:*",
         "@rasm/http": "workspace:*",
         "@rasm/telemetry": "workspace:*",
         "@rasm/webhooks": "workspace:*"

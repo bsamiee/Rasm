@@ -1,28 +1,32 @@
-import { ErrorReporter, type LogLevel, Record, Schema, String, Struct } from 'effect';
+import { ReasonError } from '@rasm/errors/reason';
+import { ErrorReporter, Schema } from 'effect';
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-class QuranError extends Schema.TaggedError<QuranError, { readonly brand: unique symbol }>()('QuranError', {
-    reason: Schema.TaggedUnion({
+class QuranError extends Schema.TaggedError<QuranError, { readonly brand: unique symbol }>()(
+    'QuranError',
+    ReasonError.fields({
         Unreadable: {},
-        Mismatched: { expected: Schema.String },
+        Mismatched: { expected: Schema.String, actual: Schema.String },
     }),
-    subject: Schema.String,
-    cause: Schema.optionalKey(Schema.Defect()),
-    message: Schema.String,
-}) {
+) {
     // --- [CONSTRUCTORS]
 
-    static readonly of = (reason: QuranError['reason'], subject: string) => (cause?: unknown) => QuranError.make({ reason, subject, ...(cause === undefined ? {} : { cause }), message: [subject, String.toLowerCase(reason._tag), ...Record.values(Struct.omit(reason, ['_tag']))].join(' ') });
-    static readonly unreadable = (subject: string) => QuranError.of({ _tag: 'Unreadable' }, subject);
-    static readonly mismatched = (subject: string, expected: string) => QuranError.of({ _tag: 'Mismatched', expected }, subject)();
+    static readonly of = (reason: QuranError['reason'], subject: string, cause?: unknown) => QuranError.make(ReasonError.input(reason, subject, cause));
+    static readonly from = (reason: QuranError['reason'], subject: string) => (cause?: unknown) => QuranError.of(reason, subject, cause);
 
     // --- [REPORTING]
 
-    override readonly [ErrorReporter.severity]: LogLevel.Severity = this.reason._tag === 'Unreadable' ? 'Warn' : 'Info';
+    override get [ErrorReporter.severity]() {
+        return this.reason._tag === 'Unreadable' ? ('Warn' as const) : ('Info' as const);
+    }
+
+    override get [ErrorReporter.ignore]() {
+        return this[ErrorReporter.severity] === 'Info';
+    }
 
     override get [ErrorReporter.attributes]() {
-        return { subject: this.subject, reason: this.reason._tag, ...Struct.omit(this.reason, ['_tag']) };
+        return ReasonError.attributes(this);
     }
 }
 

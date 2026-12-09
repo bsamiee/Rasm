@@ -54,12 +54,14 @@ struct Cause: Encodable, Sendable {
             let info = (error as NSError).userInfo
             let grouped = info[NSMultipleUnderlyingErrorsKey] as? [any Error] ?? []
             let primary = (info[NSUnderlyingErrorKey] as? any Error).map(Reason.init(failing:))
-            let available = Self.maxReasons - (primary == nil ? 0 : 1)
-            let members = grouped.prefix(available).map(Reason.init(failing:))
-            (reasons, truncated) =
-                grouped.isEmpty
-                ? ([.fail(error)], false)
-                : (primary.map { [$0] + members } ?? members, grouped.count > available)
+            if grouped.isEmpty {
+                (reasons, truncated) = ([.fail(error)], false)
+            } else {
+                let available = Self.maxReasons - 1 - (primary == nil ? 0 : 1)
+                let members = grouped.prefix(available).map(Reason.init(failing:))
+                reasons = [.fail(error)] + (primary.map { [$0] } ?? []) + members
+                truncated = (1 + (primary == nil ? 0 : 1) + grouped.count) > Self.maxReasons
+            }
         }
         var fields = encoder.container(keyedBy: CodingKeys.self)
         try fields.encode("Cause", forKey: .tag)

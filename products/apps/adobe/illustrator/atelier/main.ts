@@ -15,7 +15,11 @@ UxpPlugin.serve({
     layer: UxpPlugin.dial({
         application: Illustrator.application,
         group: UxpPeer.Evaluate.merge(UxpPeer.Render, InterfaceDescription.Rpcs),
-        handlers: Layer.mergeAll(UxpPeer.Evaluate.toLayer({ evaluate: ({ code }) => Effect.map(Illustrator.execute(code), (result) => ({ result })) }), UxpPeer.Render.toLayer({ render: ({ target }) => UxpHost.renderFile((file) => render(target, file)) }), described.handlers),
+        handlers: Layer.mergeAll(
+            UxpPeer.Evaluate.layer(Illustrator.execute),
+            UxpPeer.Render.layer((target) => UxpHost.renderFile((file) => render(target, file))),
+            described.handlers,
+        ),
         events: described.pointer,
         dialogs: Illustrator.suppressDialogs,
     }).pipe(Layer.provide(Illustrator.layer)),

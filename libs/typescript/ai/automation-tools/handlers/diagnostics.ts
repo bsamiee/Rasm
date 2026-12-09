@@ -1,11 +1,11 @@
 import { pathToFileURL } from 'node:url';
-import { AutomationClient } from '@rasm/macos-automation/client';
+import { AutomationClient } from '@rasm/macos-automation/client.node';
+import { Cli } from '@rasm/mcp/cli.node';
 import { Server } from '@rasm/mcp/server';
-import { Cli } from '@rasm/mcp/server/cli';
 import { Array, Context, Effect, Option, Schema, Struct, SubscriptionRef, UndefinedOr } from 'effect';
 import type { Tool } from 'effect/ai';
-import { Tools } from '#/definitions';
-import { Target } from '#/handle/target';
+import { Target } from '#/target';
+import { Tools } from '#/tools';
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

@@ -1,10 +1,10 @@
 import { extname } from 'node:path';
-import { versionActions } from '@rasm/nx/version-actions';
-import { run } from '@rasm/process/run';
+import { versionActions } from '@rasm/nx/release/version-actions';
+import { run } from '@rasm/process/child/run';
 import { Array, Cause, Effect, Formatter, Function, Option, Predicate, Schema, SemVer, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import { HttpClient, HttpClientResponse } from 'effect/http';
-import { analyzer } from '#/analyzer';
+import { Analyzer } from '#/analyzer';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -28,7 +28,7 @@ const describeCause = (cause: unknown): string => (Error.isError(cause) ? cause.
 
 const runWithInput = (argv: Array.NonEmptyReadonlyArray<string>, input: string) => Effect.map(run(argv, { stdin: Stream.encodeText(Stream.make(input)) }), Struct.get('stdout'));
 
-const invokeVersion = (text: string, args: readonly string[]) => Effect.flatMap(analyzer(), (core) => runWithInput([core, 'version', ...args], text)).pipe(Effect.flatMap(Schema.decodeEffect(ProjectVersion)));
+const invokeVersion = (text: string, args: readonly string[]) => Effect.flatMap(Analyzer(), (core) => runWithInput([core, 'version', ...args], text)).pipe(Effect.flatMap(Schema.decodeEffect(ProjectVersion)));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

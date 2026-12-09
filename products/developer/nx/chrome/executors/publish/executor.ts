@@ -1,6 +1,6 @@
 import { join, posix } from 'node:path';
 import { executor } from '@rasm/nx/executor';
-import { releaseTag } from '@rasm/nx/release-tag';
+import { releaseTag } from '@rasm/nx/release/tag';
 import { Cause, Console, Effect, FileSystem, Option, Pull, Schema } from 'effect';
 import { Listing } from '#/listing';
 import { Manifest } from '#/manifest';
@@ -8,9 +8,9 @@ import { WebStore } from '#/web-store';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const publishExtension = executor(
+const publish = executor(
     Schema.Struct({
-        dryRun: Schema.Boolean.annotate({ description: 'Prints gate decisions and planned upload without uploading or submitting, default from NX_DRY_RUN' }).pipe(Schema.optionalKey),
+        dryRun: executor.dryRun,
         credential: Schema.String.annotate({ description: 'Environment variable holding the Chrome Web Store OAuth access token', default: WebStore.environment.credential }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(WebStore.environment.credential))),
         publisher: Schema.String.annotate({ description: 'Environment variable holding the Chrome Web Store publisher ID', default: WebStore.environment.publisher }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(WebStore.environment.publisher))),
         deployTarget: Schema.String.annotate({ description: 'Target that creates store.json and its item ID when absent', default: 'deploy' }).pipe(Schema.withDecodingDefaultKey(Effect.succeed('deploy'))),
@@ -47,4 +47,4 @@ const publishExtension = executor(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { publishExtension };
+export { publish };

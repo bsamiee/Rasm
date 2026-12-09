@@ -223,7 +223,7 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                 const called = call('signingInformation', functions.SecCodeCopySigningInformation, target);
                 const held = yield* code(target, 'signingInformation');
                 const signed = yield* cf.checkStatus(called, ({ result }) => functions.SecCodeCopySigningInformation(held, mask(SIGNING_INFO_FLAGS, kinds), result)).pipe(Effect.flatMap((information) => cf.readDictionary(information, sdk.strings.SecCodeCopySigningInformation, called)));
-                const numbers = yield* Schema.decodeEffect(SigningNumbers)(signed);
+                const numbers = yield* Schema.decodeEffect(SigningNumbers)(signed).pipe(Effect.mapError((cause): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'InvalidData', ...called, description: cause.message, cause })));
                 const algorithm = (value: number) => Ffi.decodeEnum(sdk.enumerations.SecCSDigestAlgorithm, value, called);
                 return {
                     ...signed,

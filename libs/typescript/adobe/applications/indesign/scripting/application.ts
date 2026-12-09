@@ -1,7 +1,8 @@
 import { Declaration } from '@rasm/object-model/declaration';
-import { HostError } from '@rasm/object-model/errors';
+import { ObjectModelError } from '@rasm/object-model/errors';
 import { Specifier } from '@rasm/object-model/specifier';
-import { Unmatched } from '@rasm/search/errors';
+import { SearchError } from '@rasm/search/errors';
+import { UxpHost } from '@rasm/uxp/host';
 import indesign, {
     type AnySwatch,
     type Application,
@@ -38,8 +39,8 @@ import indesign, {
 } from 'adobe:indesign';
 import { Array, Context, Deferred, Effect, Equal, Function, flow, MutableHashSet, Option, Predicate, PubSub, Record, Result, Schema, Struct } from 'effect';
 import { readModel } from '#/scripting/model.node' with { type: 'macro' };
-import { runInUndoStep } from '#/scripting/undo.shared';
-import type { FindChangeMode } from '#/search/records.shared';
+import { runInUndoStep } from '#/scripting/undo';
+import type { FindChangeMode } from '#/search/mode';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -77,14 +78,10 @@ type Owned = Owns<
     } & Readonly<Record<`change${typeof FindChangeMode.Type}`, InDesignDOMObject<unknown> & Pick<Document, `${'find' | 'change'}${typeof FindChangeMode.Type}`>>>
 >;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-const DeclarationJson = Schema.fromJsonString(Declaration.Model);
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class InDesign extends Context.Service<InDesign>()('@rasm/indesign/scripting/application/InDesign', {
-    make: Effect.zipWith(Schema.decodeEffect(DeclarationJson)(readModel()).pipe(Effect.orDie), PubSub.unbounded<readonly [Listened, Event]>(), (declared, hub) => {
+    make: Effect.zipWith(Schema.decodeEffect(Declaration.ModelJson)(readModel()).pipe(Effect.orDie), PubSub.unbounded<readonly [Listened, Event]>(), (declared, hub) => {
         const inherit: <T extends object>(prototype: T) => T = Object.create;
         const attached = MutableHashSet.empty<Listened>();
         return Object.assign(inherit(indesign), {
@@ -166,13 +163,13 @@ class InDesign extends Context.Service<InDesign>()('@rasm/indesign/scripting/app
         const open = app.documents.everyItem().getElements();
         return Option.filter(Array.head(open), () => open.length === 1).pipe(
             Option.orElse(() => Option.flatMap(Option.liftThrowable((): unknown => app.activeWindow.parent)(), Option.liftPredicate(InDesign.document))),
-            Effect.fromOption(() => Unmatched.of({ subject: 'document', candidates: Array.map(open, (each) => each.toSpecifier()) })),
+            Effect.fromOption(() => SearchError.of({ subject: 'document', candidates: Array.map(open, (each) => each.toSpecifier()) })),
         );
     });
-    static readonly selection = InDesign.use(({ app }) => Effect.try({ try: () => (app.windows.length === 0 ? [] : app.selection), catch: HostError.refused('selection') }).pipe(Effect.flatMap((selected) => Unmatched.single(selected, { subject: 'selection', names: (item) => [item.toSpecifier()] }))));
+    static readonly selection = InDesign.use(({ app }) => Effect.try({ try: () => (app.windows.length === 0 ? [] : app.selection), catch: ObjectModelError.refused('selection') }).pipe(Effect.flatMap((selected) => SearchError.single(selected, { subject: 'selection', names: (item) => [item.toSpecifier()] }))));
     static readonly textOf = (found: unknown) => {
         const target: unknown = InDesign.text(found) || InDesign.textDefault(found) || !InDesign.textContainer(found) ? found : found.texts.item(0);
-        return InDesign.text(target) || InDesign.textDefault(target) ? Effect.succeed(target) : Unmatched.of({ subject: 'text', query: Option.map(Option.liftPredicate(found, InDesign.domObject), (each) => each.toSpecifier()) });
+        return InDesign.text(target) || InDesign.textDefault(target) ? Effect.succeed(target) : SearchError.of({ subject: 'text', query: Option.map(Option.liftPredicate(found, InDesign.domObject), (each) => each.toSpecifier()) });
     };
     static readonly resolve = Effect.fn('resolve')(function* (specifier: Specifier) {
         const host = yield* InDesign;
@@ -185,9 +182,9 @@ class InDesign extends Context.Service<InDesign>()('@rasm/indesign/scripting/app
         const listResolved = flow(resolvePath, Option.toArray, Array.flatMap(Array.ensure));
         return yield* Option.match(resolvePath(specifier.path), {
             onSome: (resolved) => Effect.succeed(specifier.root || Option.isSome(specifier.selector) || specifier.isProperty ? resolved : Array.ensure(resolved)),
-            onNone: (): Effect.Effect<readonly InDesignDOMObject<unknown>[], Unmatched> => {
+            onNone: (): Effect.Effect<readonly InDesignDOMObject<unknown>[], SearchError> => {
                 if (specifier.end !== undefined) {
-                    return Unmatched.of({ subject: 'range', query });
+                    return SearchError.of({ subject: 'range', query });
                 }
                 const container = Array.head(listResolved(specifier.parent));
                 const fields = Option.match(container, { onNone: Array.empty, onSome: (at) => Record.toEntries(host.declaration(at.constructorName).fields) });
@@ -197,17 +194,17 @@ class InDesign extends Context.Service<InDesign>()('@rasm/indesign/scripting/app
                         const held = Array.filterMap(fields, ([field, { collection }]) => (Option.isSome(collection) ? Result.succeed(read(field)) : Result.failVoid)).filter(InDesign.collection);
                         const collections = Array.flatMapNullishOr(held, (items) => items.everyItem());
                         return Array.findFirst(collections, (every) => (every.toSpecifier() === specifier.path ? Option.some(every.getElements()) : Option.none())).pipe(
-                            Effect.fromOption(() => Unmatched.of({ subject: 'object', query, candidates: specifier.isProperty ? [] : Array.map(collections, (every) => every.toSpecifier()) })),
+                            Effect.fromOption(() => SearchError.of({ subject: 'object', query, candidates: specifier.isProperty ? [] : Array.map(collections, (every) => every.toSpecifier()) })),
                         );
                     },
                     onSome: (selector) => {
                         const siblings = listResolved(specifier.withoutSelector);
                         const sibling = Option.map(Array.head(siblings), (each) => each.constructorName);
                         return Specifier.Selector.match(selector, {
-                            Index: () => Unmatched.of({ subject: Array.isReadonlyArrayNonEmpty(siblings) ? `object among indexes 0 to ${siblings.length - 1}` : 'object', query }),
+                            Index: () => SearchError.of({ subject: Array.isReadonlyArrayNonEmpty(siblings) ? `object among indexes 0 to ${siblings.length - 1}` : 'object', query }),
                             Key: () => {
                                 const related = fields.flatMap(([field, { array }]) => (Option.isSome(sibling) && Equal.equals(array, sibling) ? Array.ensure<unknown>(read(field)) : [])).filter(InDesign.named);
-                                return Unmatched.of({ subject: 'object', query, candidates: Array.dedupe(Array.map([...siblings, ...related.filter((each) => Option.contains(specifier.name, each.name))], (each) => each.toSpecifier())) });
+                                return SearchError.of({ subject: 'object', query, candidates: Array.dedupe(Array.map([...siblings, ...related.filter((each) => Option.contains(specifier.name, each.name))], (each) => each.toSpecifier())) });
                             },
                         });
                     },
@@ -217,24 +214,25 @@ class InDesign extends Context.Service<InDesign>()('@rasm/indesign/scripting/app
     });
     static readonly locate = Effect.fnUntraced(function* (specifier: Specifier) {
         const found = yield* InDesign.resolve(specifier);
-        return InDesign.domObject(found) ? found : yield* Unmatched.of({ subject: 'object', query: Option.some(specifier.path) });
+        return InDesign.domObject(found) ? found : yield* SearchError.of({ subject: 'object', query: Option.some(specifier.path) });
     });
     static readonly referenceUnsafe = (object: InDesignDOMObject<unknown>) => {
         const valid = object.isValid;
         const name: unknown = valid && InDesign.named(object) ? object.name : undefined;
         return Specifier.Reference.make({ type: object.constructorName, specifier: object.toSpecifier(), name: Option.liftPredicate(name, Predicate.isString), valid });
     };
-    static readonly reference = (object: InDesignDOMObject<unknown>) => Effect.try({ try: () => InDesign.referenceUnsafe(object), catch: HostError.refused('object reference') });
+    static readonly reference = (object: InDesignDOMObject<unknown>) => Effect.try({ try: () => InDesign.referenceUnsafe(object), catch: ObjectModelError.refused('object reference') });
     static readonly collect = (items: Owned['everyItem']) => ({ type: items.constructorName, length: items.length, specifier: Option.map(Option.fromNullishOr(items.everyItem()), (every) => every.toSpecifier()) });
 
     // --- [UNDO]
 
-    static readonly commit = <A, E, R>(label: string, body: Effect.Effect<A, E, R>): Effect.Effect<A, E | HostError, R | InDesign> =>
+    static readonly suppressDialogs = InDesign.use(({ app, MeasurementUnits, UserInteractionLevels }) => UxpHost.preserve(app.scriptPreferences, { enableRedraw: false, measurementUnit: MeasurementUnits.POINTS, userInteractionLevel: UserInteractionLevels.NEVER_INTERACT }));
+    static readonly commit = <A, E, R>(label: string, body: Effect.Effect<A, E, R>): Effect.Effect<A, E | ObjectModelError, R | InDesign> =>
         Effect.gen(function* () {
             const host = yield* InDesign;
             const { app, SaveOptions } = host;
-            const [opened, outcome, sync] = [app.documents.everyItem().id, yield* Deferred.make<A, E | HostError>(), Effect.runSyncWith(yield* Effect.context<R>())];
-            yield* Effect.try({ try: () => runInUndoStep(host, () => sync(body.pipe(Deferred.into(outcome), Effect.andThen(Deferred.await(outcome)))), label), catch: HostError.refused(label) }).pipe(Effect.catch((error) => Deferred.fail(outcome, error)));
+            const [opened, outcome, sync] = [app.documents.everyItem().id, yield* Deferred.make<A, E | ObjectModelError>(), Effect.runSyncWith(yield* Effect.context<R>())];
+            yield* Effect.try({ try: () => runInUndoStep(host, () => sync(body.pipe(Deferred.into(outcome), Effect.andThen(Deferred.await(outcome)))), label), catch: ObjectModelError.refused(label) }).pipe(Effect.catch((error) => Deferred.fail(outcome, error)));
             return yield* Deferred.await(outcome).pipe(Effect.onError(() => Effect.forEach(Array.difference(app.documents.everyItem().id, opened), (id) => Effect.sync(() => app.documents.itemByID(id).close(SaveOptions.NO)), { discard: true })));
         });
 }

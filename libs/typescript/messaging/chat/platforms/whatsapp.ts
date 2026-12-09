@@ -1,8 +1,8 @@
 import { WhatsAppChat, type WhatsAppUpdate } from '@effect/chat-whatsapp';
 import { DateTime, Duration, Effect, Match, Option, Predicate, Schema } from 'effect';
 import { Chat, type ChatAdapter, type ChatError, ChatThread } from 'effect/chat';
-import { ChatRuntimeError } from '#/errors';
-import { BackingStore } from '#/store';
+import { ChatDispatchError } from '#/errors';
+import { BackingStore } from '#/platforms/backing-store';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -45,8 +45,8 @@ const WhatsApp = {
                     clear,
                     sendOrTemplate: Effect.fnUntraced(function* (thread: ChatThread.ChatThread, content: Parameters<ChatAdapter.Ops['post']>[1], fallbackTemplate?: WhatsAppChat.Template) {
                         const [chat, whatsApp] = yield* Effect.all([Chat.Chat, WhatsAppChat.WhatsAppChat]);
-                        const sendFallback = (cause?: ChatError.ChatError): Effect.Effect<{ readonly posted: ChatAdapter.Posted; readonly transport: 'template' }, ChatError.ChatError | ChatRuntimeError> =>
-                            fallbackTemplate === undefined ? ChatRuntimeError.of({ _tag: 'WindowExpired', thread }, 'whatsapp')(cause) : Effect.map(whatsApp.sendTemplate(thread, fallbackTemplate), (posted) => ({ posted, transport: 'template' as const }));
+                        const sendFallback = (cause?: ChatError.ChatError): Effect.Effect<{ readonly posted: ChatAdapter.Posted; readonly transport: 'template' }, ChatError.ChatError | ChatDispatchError> =>
+                            fallbackTemplate === undefined ? ChatDispatchError.of({ _tag: 'WindowExpired', thread }, 'whatsapp', cause) : Effect.map(whatsApp.sendTemplate(thread, fallbackTemplate), (posted) => ({ posted, transport: 'template' as const }));
                         return yield* enforceLocalWindow && !(yield* isOpen(thread))
                             ? sendFallback()
                             : chat.post(thread, content).pipe(

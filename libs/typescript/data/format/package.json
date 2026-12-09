@@ -14,16 +14,22 @@
     ],
     "type": "module",
     "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "exports": {
-        "./format": "./format.ts",
         "./digits": "./digits.ts",
+        "./format": "./format.ts",
         "./locale": "./locale.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
+        "imports": {
+            "#/*": "./dist/*.js"
+        },
         "exports": {
-            "./format": "./dist/format.js",
             "./digits": "./dist/digits.js",
+            "./format": "./dist/format.js",
             "./locale": "./dist/locale.js",
             "./package.json": "./package.json"
         },

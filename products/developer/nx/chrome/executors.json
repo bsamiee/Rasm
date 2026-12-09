@@ -1,17 +1,17 @@
 {
     "executors": {
         "deploy": {
-            "implementation": "./dist/executors/deploy/executor#deployExtension",
+            "implementation": "./dist/executors/deploy/executor#deploy",
             "schema": "./executors/deploy/schema.json",
             "description": "Brings the Chrome Web Store item of a packed extension to what store.json, PRIVACY.md, and store images state"
         },
         "install": {
-            "implementation": "./dist/executors/install/executor#installExtension",
+            "implementation": "./dist/executors/install/executor#install",
             "schema": "./executors/install/schema.json",
             "description": "Installs an unpacked Chrome extension build into the running Chrome via chrome-devtools and reloads it"
         },
         "publish": {
-            "implementation": "./dist/executors/publish/executor#publishExtension",
+            "implementation": "./dist/executors/publish/executor#publish",
             "schema": "./executors/publish/schema.json",
             "description": "Uploads packed Chrome extension archives to the Chrome Web Store API after gating on HEAD tag and credentials, then submits them for review"
         }

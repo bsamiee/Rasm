@@ -1,7 +1,7 @@
 {
     "name": "@rasm/vite",
     "version": "0.1.0",
-    "description": "Vite builds of Chrome extensions and Node single executables, emitting source files as assets, and failing the build on every Rolldown warning",
+    "description": "Vite builds of Node single executables, build-time macros, emitting source files as assets, and failing the build on every Rolldown warning",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -19,8 +19,8 @@
     },
     "exports": {
         "./checks": "./checks.ts",
-        "./chrome-extension": "./chrome-extension.ts",
         "./emit-files": "./emit-files.ts",
+        "./macros": "./macros.ts",
         "./single-executable": "./single-executable.ts",
         "./package.json": "./package.json"
     },
@@ -30,17 +30,19 @@
         },
         "exports": {
             "./checks": "./dist/checks.js",
-            "./chrome-extension": "./dist/chrome-extension.js",
             "./emit-files": "./dist/emit-files.js",
+            "./macros": "./dist/macros.js",
             "./single-executable": "./dist/single-executable.js",
             "./package.json": "./package.json"
         },
         "access": "public"
     },
+    "dependencies": {
+        "unplugin-macros": "catalog:"
+    },
     "devDependencies": {
         "@effect/platform-node": "catalog:",
         "@rasm/http": "workspace:*",
-        "@rasm/iconography": "workspace:*",
         "@rasm/process": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
@@ -49,7 +51,6 @@
     "peerDependencies": {
         "@effect/platform-node": "catalog:peers",
         "@rasm/http": "workspace:^",
-        "@rasm/iconography": "workspace:^",
         "@rasm/process": "workspace:^",
         "effect": "catalog:peers",
         "vite": "catalog:peers"
@@ -59,9 +60,6 @@
             "optional": true
         },
         "@rasm/http": {
-            "optional": true
-        },
-        "@rasm/iconography": {
             "optional": true
         },
         "@rasm/process": {

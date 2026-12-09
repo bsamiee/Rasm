@@ -5,13 +5,12 @@ import { Scheme } from '@rasm/webhooks/signing/scheme';
 import { type ShardState, ShardStateStore } from 'dfx/DiscordGateway/Shard/StateStore';
 import { DiscordREST } from 'dfx/DiscordREST';
 import { GatewayCloseCodes, InteractionCallbackTypes, InteractionTypes, make } from 'dfx/types';
-import { type ByteSize, Context, type Duration, Effect, Function, Layer, Option, type Redacted, Ref, Schema } from 'effect';
+import { type ByteSize, Cause, Context, type Duration, Effect, Function, Layer, Option, type Redacted, Ref, Schema } from 'effect';
 import { Chat, type ChatInteraction } from 'effect/chat';
 import type { Signature } from 'effect/crypto';
 import { HttpClient, type HttpClientError, type HttpClientRequest, HttpClientResponse, HttpRouter, HttpServerResponse } from 'effect/http';
 import type { Persistence } from 'effect/persistence';
-import type { ChatRuntimeError } from '#/errors';
-import { BackingStore } from '#/store';
+import { BackingStore } from '#/platforms/backing-store';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -52,8 +51,8 @@ const captureHttp = HttpClient.makeWith(
 
 const warnStoreFailure =
     <A>(op: string, fallback: A) =>
-    (effect: Effect.Effect<A, ChatRuntimeError>) =>
-        Effect.catch(effect, (error) => Effect.logWarning(`Discord shard state ${op} failed`, error).pipe(Effect.as(fallback)));
+    (effect: Effect.Effect<A, Persistence.PersistenceError | Schema.SchemaError>) =>
+        Effect.catch(effect, (error) => Effect.logWarning(`Discord shard state ${op} failed`, Cause.fail(error)).pipe(Effect.as(fallback)));
 
 const interactionsHandler = ({
     publicKey,

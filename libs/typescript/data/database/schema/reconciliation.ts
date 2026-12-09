@@ -1,4 +1,4 @@
-import { Array, type Cause, Duration, Effect, Equal, Filter, Function, Graph, HashSet, Option, Order, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Duration, Effect, Equal, Filter, Function, Graph, HashSet, Option, Order, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { Digest } from 'effect/crypto';
 import { SqlClient, type SqlError, SqlSchema, type Statement } from 'effect/sql';
 import type { Catalog } from '#/catalog';
@@ -304,7 +304,7 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
     readonly created: ReturnType<typeof orderCreated>;
     readonly matched: readonly MatchedTable<L>[];
     readonly removed: readonly string[];
-    readonly populated: Effect.Effect<readonly string[], SqlError.SqlError | Schema.SchemaError | Cause.NoSuchElementError>;
+    readonly populated: Effect.Effect<readonly string[], SqlError.SqlError>;
     readonly #sql: SqlClient.SqlClient;
     readonly #engine: Dialect;
     readonly #undeclaredTables: readonly L[];
@@ -328,7 +328,7 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
         this.#undeclaredTables = observed.filter(({ name }) => !accountedTables.has(name));
         this.populated = Effect.filter(
             matched.filter(({ required }) => Array.isReadonlyArrayNonEmpty(required)).map(({ live }) => live.name),
-            (name) => Effect.map(Reconciliation.#isPopulated(name), Struct.get('populated')),
+            (name) => Effect.map(Reconciliation.#isPopulated(name).pipe(Effect.catchTag(['SchemaError', 'NoSuchElementError'], Effect.die)), Struct.get('populated')),
         ).pipe(Effect.provideService(SqlClient.SqlClient, sql));
         this.#byLiveName = new Map(matched.map((entry) => [entry.live.name, entry]));
     }

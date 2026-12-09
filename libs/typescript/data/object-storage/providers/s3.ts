@@ -19,7 +19,9 @@ import { Upload } from '@aws-sdk/lib-storage';
 import { Array, ByteSize, Config, DateTime, Effect, Function, Option, Predicate, Redacted, Stream, Struct, UndefinedOr } from 'effect';
 import { isSha256Base64 } from 'partial-content';
 import { s3Store } from 'partial-content/s3';
-import { StorageError } from '#/errors';
+import { ObjectStorageError } from '#/errors';
+import { Provider } from '#/providers/provider';
+import { SigV4 } from '#/providers/sigv4';
 import { ObjectStorage } from '#/storage';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -28,7 +30,7 @@ const S3_BATCH_LIMIT = 1000;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const fail = StorageError.classify(
+const fail = ObjectStorageError.classify(
     {
         NoSuchBucket: 'Unavailable',
         KeyTooLongError: 'InvalidKey',
@@ -67,7 +69,7 @@ const objectInfo = (key: string, data: Partial<HeadObjectOutput & _Object>) => (
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const layers = ObjectStorage.layers(
+const layers = Provider.layers(
     Effect.fnUntraced(function* ({ bucket, forcePathStyle = true, ...config }: Config.Success<typeof ObjectStorage.awsEnvConfig> & { readonly bucket: string; readonly forcePathStyle?: boolean }) {
         const client = yield* Effect.acquireRelease(
             Effect.sync(
@@ -89,25 +91,25 @@ const layers = ObjectStorage.layers(
             ),
             (opened) => Effect.sync(() => opened.destroy()),
         );
-        const send = <Input extends ServiceInputTypes, Output extends ServiceOutputTypes>(operation: StorageError['operation'], command: $Command<Input, Output, S3ClientResolvedConfig, ServiceInputTypes, ServiceOutputTypes>, key?: string) =>
+        const send = <Input extends ServiceInputTypes, Output extends ServiceOutputTypes>(operation: ObjectStorageError['operation'], command: $Command<Input, Output, S3ClientResolvedConfig, ServiceInputTypes, ServiceOutputTypes>, key?: string) =>
             Effect.tryPromise({ try: (abortSignal) => client.send(command, { abortSignal }), catch: fail(operation, key) });
         const head = (key: string) =>
             send('head', new HeadObjectCommand({ Bucket: bucket, Key: key, ChecksumMode: 'ENABLED' }), key).pipe(
                 Effect.map((result) => Option.some(objectInfo(key, result))),
-                Effect.catchReason('StorageError', 'NotFound', () => Effect.succeedNone),
+                Effect.catchReason('ObjectStorageError', 'NotFound', () => Effect.succeedNone),
             );
         return yield* ObjectStorage.make({
             objects: s3Store({ client, bucket, reservedPrefix: '' }),
-            ...ObjectStorage.sigV4(bucket, config),
+            ...SigV4.make(bucket, config),
             head,
             get: Effect.fnUntraced(function* (key, { range, ifMatch }) {
                 const result = yield* send('get', new GetObjectCommand({ Bucket: bucket, Key: key, ChecksumMode: 'ENABLED', Range: UndefinedOr.map(range, ({ start, end }) => `bytes=${start}-${end ?? ''}`), IfMatch: ifMatch }), key);
-                yield* Effect.when(StorageError.of({ _tag: 'Unavailable' }, 'get', key)(), Effect.succeed(result.Body === undefined && (result.ContentLength ?? 0) > 0));
+                yield* Effect.when(ObjectStorageError.of({ _tag: 'Unavailable' }, 'get', key)(), Effect.succeed(result.Body === undefined && (result.ContentLength ?? 0) > 0));
                 return {
                     info: objectInfo(key, { ...result, ...(result.ContentRange !== undefined && { ChecksumSHA256: undefined }) }),
                     stream: Option.match(Option.fromUndefinedOr(result.Body), {
                         onNone: () => Stream.empty,
-                        onSome: (body) => Stream.fromReadableStream<Uint8Array, StorageError>({ evaluate: () => body.transformToWebStream(), onError: fail('get', key) }),
+                        onSome: (body: { readonly transformToWebStream: () => ReadableStream<Uint8Array> }) => Stream.fromReadableStream<Uint8Array, ObjectStorageError>({ evaluate: () => body.transformToWebStream(), onError: fail('get', key) }),
                     }),
                 };
             }),
@@ -133,7 +135,7 @@ const layers = ObjectStorage.layers(
                         }).done(),
                     catch: fail('put', key),
                 });
-                return yield* head(key).pipe(Effect.flatMap(Effect.fromOption(StorageError.of({ _tag: 'Unavailable' }, 'put', key))));
+                return yield* head(key).pipe(Effect.flatMap(Effect.fromOption(ObjectStorageError.of({ _tag: 'Unavailable' }, 'put', key))));
             }),
             delete: (key) => send('delete', new DeleteObjectCommand({ Bucket: bucket, Key: key }), key),
             deleteMany: (keys) =>
@@ -162,7 +164,7 @@ const layers = ObjectStorage.layers(
                     Stream.map((page) => [...(page.Contents ?? []).flatMap((item) => (item.Key === undefined ? [] : [objectInfo(item.Key, item)])), ...(page.CommonPrefixes ?? []).map(Struct.get('Prefix')).filter(Predicate.isNotUndefined)]),
                     Stream.flattenIterable,
                 ),
-            abortUpload: (key, UploadId) => send('abort', new AbortMultipartUploadCommand({ Bucket: bucket, Key: key, UploadId }), key).pipe(Effect.catchReason('StorageError', 'NotFound', () => Effect.void)),
+            abortUpload: (key, UploadId) => send('abort', new AbortMultipartUploadCommand({ Bucket: bucket, Key: key, UploadId }), key).pipe(Effect.catchReason('ObjectStorageError', 'NotFound', () => Effect.void)),
         });
     }),
 );

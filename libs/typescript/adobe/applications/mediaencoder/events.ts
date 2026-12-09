@@ -1,4 +1,4 @@
-import { HostError } from '@rasm/object-model/errors';
+import { ObjectModelError } from '@rasm/object-model/errors';
 import { HostObject } from '@rasm/object-model/host-object';
 import { Array, Effect, Exit, Option, Predicate, Schema, Stream, Struct } from 'effect';
 import { MediaEncoder } from '#/scripting/application';
@@ -15,9 +15,9 @@ const listen = (select: (service: MediaEncoder['Service']) => readonly [() => un
         MediaEncoder.use(
             Effect.fnUntraced(function* (service) {
                 const [instance, names] = select(service);
-                const emitter = yield* Effect.try({ try: instance, catch: HostError.refused(`event source of ${names.join(', ')}`) }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Emitter)));
+                const emitter = yield* Effect.try({ try: instance, catch: ObjectModelError.refused(`event source of ${names.join(', ')}`) }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Emitter)));
                 yield* Effect.forEach(names, (name) => {
-                    const refused = HostError.refused(`subscribeToEvent ${name}`);
+                    const refused = ObjectModelError.refused(`subscribeToEvent ${name}`);
                     return Effect.try({ try: (): unknown => emitter.subscribeToEvent(name), catch: refused }).pipe(
                         Effect.filterOrFail(
                             (subscribed) => subscribed === true,

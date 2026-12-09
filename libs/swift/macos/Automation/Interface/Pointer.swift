@@ -10,9 +10,26 @@ import Synchronization
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Pointer: Encodable, Equatable, Sendable {
-    enum Cursor: CaseTagged, Equatable, Sendable {
+    enum Cursor: Encodable, Equatable, Sendable {
+        private enum CodingKeys: CodingKey {
+            case name, digest, hotSpot, size
+        }
+
         case system(name: String)
         case custom(digest: String, hotSpot: CGPoint, size: CGSize)
+
+        func encode(to encoder: any Encoder) throws {
+            switch self {
+                case .system(let name):
+                    var fields = try encoder.encodeTag("system", keyedBy: CodingKeys.self)
+                    try fields.encode(name, forKey: .name)
+                case .custom(let digest, let hotSpot, let size):
+                    var fields = try encoder.encodeTag("custom", keyedBy: CodingKeys.self)
+                    try fields.encode(digest, forKey: .digest)
+                    try fields.encode(hotSpot, forKey: .hotSpot)
+                    try fields.encode(size, forKey: .size)
+            }
+        }
     }
 
     private struct Catalog {
@@ -29,14 +46,14 @@ struct Pointer: Encodable, Equatable, Sendable {
 extension Pointer {
     private static let catalog: Mutex<Catalog> = Mutex(Catalog())
 
-    init?(of application: NSRunningApplication, windows: [InstanceState.Window]) throws(ApplicationFailure) {
+    init?(of application: NSRunningApplication, windows: [InstanceState.Window]) throws(AutomationError) {
         let cursor: Cursor? = application.isActive ? try Self.cursor(over: windows) : nil
         let draggingFrame: CGRect? = windows.first { row in row.layer == CGWindowLevelForKey(.draggingWindow) && row.onScreen }?.frame
         guard cursor != nil || draggingFrame != nil else { return nil }
         self.init(cursor: cursor, draggingFrame: draggingFrame)
     }
 
-    private static func cursor(over windows: [InstanceState.Window]) throws(ApplicationFailure) -> Cursor? {
+    private static func cursor(over windows: [InstanceState.Window]) throws(AutomationError) -> Cursor? {
         let connection: SLSConnectionID = SLSMainConnectionID()
         var screen: CGPoint = .zero
         guard unsafe SLSGetCurrentCursorLocation(connection, &screen) == .success else { return nil }

@@ -6,7 +6,7 @@
             "path": "./tsconfig.extendscript.json"
         },
         {
-            "path": "./tsconfig.node.json"
+            "path": "./tsconfig.lib.json"
         }
     ]
 }

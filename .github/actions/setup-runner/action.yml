@@ -44,8 +44,8 @@ runs:
               SAVE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
               CONTAINER_TOOLS: ${{ case(job.container.id != '', format('{0}/mise', runner.tool_cache), '') }}
               ANALYZERS: |-
-                  products/developer/nx/swift/analyzer/dist/out/Products/Release/nx-swift-analyzer
-                  products/developer/nx/swift/analyzer/dist/out/Products/Release/nx-swift-analyzer.hash
+                  products/developer/nx/swift/analyzer/.build/out/Products/Release/nx-swift-analyzer
+                  products/developer/nx/swift/analyzer/.build/out/Products/Release/nx-swift-analyzer.hash
                   products/developer/nx/dotnet/analyzer/dist
           run: |-
               [[ -f ".config/mise/config.${MISE_ENV_NAME}.toml" ]] || { printf '::error title=Unknown mise environment::.config/mise/config.%s.toml does not exist, set mise-env to an existing environment\n' "${MISE_ENV_NAME}"; exit 1; }

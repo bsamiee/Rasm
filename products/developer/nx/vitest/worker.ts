@@ -42,7 +42,7 @@ const handle = Effect.fnUntraced(function* ({ entry, pluginName }: { readonly en
         try: () =>
             retryOnRequireEsmRace(() =>
                 require('vitest/node').resolveConfig(
-                    { config: entry, watch: false },
+                    { config: entry, configLoader: 'native', watch: false },
                     {
                         logLevel: 'silent',
                         plugins: [
@@ -68,7 +68,7 @@ const handle = Effect.fnUntraced(function* ({ entry, pluginName }: { readonly en
     const parents = new Map(declared.filter(({ hidden }) => hidden === true).map(({ viteConfig, projectConfig }) => [viteConfig, projectConfig.name]));
     const keyed: Record.ReadonlyRecord<string, unknown> = Predicate.isObject(outputFile) ? outputFile : {};
     return {
-        loaded: Array.dedupe([...resolved.configFileDependencies, ...declared.flatMap(({ viteConfig }) => viteConfig.configFileDependencies)]),
+        loaded: resolved.configFileDependencies,
         suite: {
             attachmentsDir,
             reports: reporters
@@ -88,8 +88,8 @@ const handle = Effect.fnUntraced(function* ({ entry, pluginName }: { readonly en
                     const { name, setupFiles, globalSetup, browser, benchmark } = projectConfig;
                     return {
                         project: parents.get(viteConfig) ?? name,
-                        base: projectConfig.root,
-                        benchBase: Option.match(Schema.decodeOption(ProjectDir)(projectConfig), { onNone: () => projectConfig.root, onSome: ({ dir }) => resolve(projectConfig.root, dir) }),
+                        base: Option.match(Schema.decodeOption(ProjectDir)(projectConfig), { onNone: () => projectConfig.root, onSome: ({ dir }) => resolve(projectConfig.root, dir) }),
+                        loaded: viteConfig.configFileDependencies,
                         setup: [...setupFiles, ...Array.ensure(globalSetup)],
                         written: browser.enabled ? Array.filter([browser.screenshotDirectory, browser.trace.mode === 'off' || browser.trace.mode === 'retain-on-failure' ? undefined : browser.trace.tracesDir], Predicate.isNotNullish) : [],
                         providers: browser.enabled ? Array.fromNullishOr(browser.provider?.name) : [],

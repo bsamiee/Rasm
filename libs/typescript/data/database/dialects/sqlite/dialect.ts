@@ -2,7 +2,7 @@ import { Array, Context, Effect, Equal, Filter, Formatter, Function, Graph, Hash
 import { SqlClient, SqlSchema, type Statement } from 'effect/sql';
 import { type ColumnConstraint, type ForeignKeyTableConstraint, parseStmt, type TableConstraint, tokenize, tokenName, traverse } from 'sqlite3-parser';
 import type { Catalog } from '#/catalog';
-import { Engine } from '#/dialects/engine';
+import { Engine } from '#/engine';
 import { ReconciliationError } from '#/errors';
 import type { Column } from '#/schema/column';
 import { Reconciliation } from '#/schema/reconciliation';
@@ -103,6 +103,7 @@ const unpreservedTableColumns = Match.type<TableConstraint>().pipe(
         ForeignKeyTableConstraint: (constraint) => (unpreservedForeignKey(constraint) ? constraint.columns.map(({ colName }) => colName.text.toLowerCase()) : []),
     }),
 );
+
 // --- [DIALECT]
 
 const inlineComment = ((sql, _, identity) => ({ inline: sql.literal(` /* ${Formatter.formatJson(identity).replaceAll('*/', String.raw`*\/`)} */`) }) as const) satisfies Engine['Service']['comment'];
@@ -133,6 +134,7 @@ const baseDialect: Omit<Engine['Service'], 'transformQueryNames' | 'plan' | 'ful
     comment: inlineComment,
     transactional: true,
 };
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const sqliteDialect = <const F extends boolean = true>(
@@ -235,7 +237,7 @@ const sqliteDialect = <const F extends boolean = true>(
         ...ddl,
         transformQueryNames,
         plan: Effect.fnUntraced(function* (sql: SqlClient.SqlClient, catalog: Catalog) {
-            const [{ observed }, compiled] = yield* Effect.all([observeSchema(reserved).pipe(Effect.provideService(SqlClient.SqlClient, sql)), Reconciliation.ddl(sql, ddl, catalog)], { concurrency: 'unbounded' });
+            const [{ observed }, compiled] = yield* Effect.all([observeSchema(reserved).pipe(Effect.catchTag(['SchemaError', 'NoSuchElementError'], Effect.die), Effect.provideService(SqlClient.SqlClient, sql)), Reconciliation.ddl(sql, ddl, catalog)], { concurrency: 'unbounded' });
             const resolved = compiled.diff(
                 observed.tables.map(({ columns, ...table }) => {
                     const parsed = parseStmt(table.sql);

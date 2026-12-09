@@ -1,24 +1,12 @@
 {
     "extends": "../../../../tsconfig.base.json",
-    "compilerOptions": {
-        "types": ["node"]
-    },
-    "include": ["**/*.ts"],
+    "files": [],
     "references": [
         {
-            "path": "../../data/format"
+            "path": "./tsconfig.lib.json"
         },
         {
-            "path": "../../documents/pdf"
-        },
-        {
-            "path": "../../graphics/vector"
-        },
-        {
-            "path": "../../observability/telemetry"
-        },
-        {
-            "path": "../../system/process"
+            "path": "./tsconfig.node.json"
         }
     ]
 }

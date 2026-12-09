@@ -1,14 +1,17 @@
 import { Locale } from '@rasm/format/locale';
-import { Array, DateTime, Effect, Optic, Option, pipe, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, Stream, String, Struct } from 'effect';
+import { Array, Bytes, DateTime, Effect, Optic, Option, pipe, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
-import type { DocumentPermission, PDFDocument, PDFObject } from 'mupdf';
+import type { DocumentPermission, PDFDocument } from 'mupdf';
 import { Standard } from '#/conformance/standard';
 import { PdfError } from '#/errors';
+import { PdfObject } from '#/pdf-object';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const ENGINE = { _tag: 'Engine', engine: 'mupdf' } as const satisfies PdfError['reason'];
-const MALFORMED = PdfError.of({ _tag: 'Malformed' }, 'XMP metadata');
+const MALFORMED = PdfError.from({ _tag: 'Malformed' }, 'XMP metadata');
+
+const encodeXmp = (events: readonly Xml.Event[]) => Stream.fromIterable(events).pipe(Stream.pipeThroughChannel(Xml.encode()), Stream.mkUint8Array, Effect.mapError(MALFORMED));
 const NAMESPACES = {
     x: 'adobe:ns:meta/',
     rdf: 'http://www.w3.org/1999/02/22-rdf-syntax-ns#',
@@ -30,8 +33,8 @@ const ZONES: Record.ReadonlyRecord<string, number> = { '+': 1, '-': -1, Z: 0 };
 const PERMISSIONS = { print: true, copy: true, edit: true, annotate: true, form: true, accessibility: true, assemble: true, 'print-hq': true } as const satisfies Record<DocumentPermission, true>;
 const CONTAINERS = { Alt: { 'xml:lang': 'x-default' }, Seq: {}, Bag: {} } as const satisfies Record<string, Record.ReadonlyRecord<string, string>>;
 const ENTRIES = {
-    Text: { read: (value: PDFObject) => Option.liftPredicate(value, (entry) => entry.isString()).pipe(Option.map((entry) => entry.asString())), write: (document: PDFDocument, value: string) => document.newString(value) },
-    Name: { read: (value: PDFObject) => Option.liftPredicate(value, (entry) => entry.isName()).pipe(Option.map((entry) => entry.asName())), write: (document: PDFDocument, value: string) => document.newName(value) },
+    Text: { read: PdfObject.text, write: (document: PDFDocument, value: string) => document.newString(value) },
+    Name: { read: PdfObject.named, write: (document: PDFDocument, value: string) => document.newName(value) },
 } as const;
 const FIELDS = {
     Title: { prefix: 'dc', name: 'title', container: Option.some('Alt'), entry: 'Text' },
@@ -58,7 +61,7 @@ const PdfDate = Schema.String.pipe(
                     Option.all({ local: DateTime.make(Record.map(Record.filter(parts, Predicate.isNotUndefined), Number)), sign: Record.get(ZONES, zone) }).pipe(Option.map(({ local, sign }) => DateTime.subtract(local, { minutes: sign * (Number(zoneHour) * 60 + Number(zoneMinute)) }))),
                 ),
                 Effect.fromOption,
-                Effect.mapError(() => new SchemaIssue.InvalidValue({ expected: 'an ISO 32000-2 date' }, text, options)),
+                Effect.mapError(() => new SchemaIssue.InvalidValue({ expected: 'ISO 32000-2 date' }, text, options)),
             ),
         ),
         encode: SchemaGetter.transform((instant) => `D:${seconds(instant).replaceAll(/[-:T]/gu, '')}`),
@@ -122,22 +125,11 @@ class Changes extends Schema.Opaque<Changes>()(
     }),
 ) {}
 
-const Format = Schema.TemplateLiteralParser([Schema.Literal('PDF '), Schema.Finite]);
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const edit = (subject: string, apply: () => void) => Effect.try({ try: apply, catch: PdfError.of(ENGINE, subject) });
+const edit = (subject: string, apply: () => void) => Effect.try({ try: apply, catch: PdfError.from(ENGINE, subject) });
 
-const held = (owner: PDFObject, key: string, make: () => PDFObject): PDFObject =>
-    Option.liftPredicate(owner.get(key), (value) => !value.isNull()).pipe(
-        Option.getOrElse(() => {
-            const made = make();
-            owner.put(key, made);
-            return made;
-        }),
-    );
-
-const mirrored = (standard: typeof Standard.Type) => ({ A: false, X: true, UA: false, E: true, VT: false } as const satisfies Record<(typeof Standard.facts)[typeof standard]['family'], boolean>)[Standard.facts[standard].family];
+const mirrored = (standard: Standard) => ({ A: false, X: true, UA: false, E: true, VT: false } as const satisfies Record<(typeof Standard.facts)[typeof standard]['family'], boolean>)[Standard.facts[standard].family];
 
 const lenient = (codec: typeof Entries, raw: Record.ReadonlyRecord<string, string>) => Schema.decodeEffect(codec)(Record.filter(raw, (value, key) => Option.isSome(Schema.decodeOption(codec)({ [key]: value })))).pipe(Effect.orDie);
 
@@ -277,7 +269,7 @@ const current = Effect.fnUntraced(function* (document: PDFDocument) {
                 entries: Record.getSomes(Record.map(FIELDS, ({ entry }, key) => ENTRIES[entry].read(trailer.get('Info', key)))),
             };
         },
-        catch: PdfError.of(ENGINE, 'document information'),
+        catch: PdfError.from(ENGINE, 'document information'),
     });
     const packet = yield* stored.pipe(
         Option.map((bytes) => Stream.make(bytes).pipe(Stream.pipeThroughChannel(Xml.decode({ namespaces: 'strict' })), Stream.runCollect, Effect.flatMap(unpacked))),
@@ -320,14 +312,12 @@ const read = Effect.fn('Metadata.read')(function* (document: PDFDocument) {
     const facts = yield* Effect.try({
         try: () => {
             const catalog = document.getTrailer().get('Root');
-            const intents = catalog.get('OutputIntents');
             return {
-                format: document.getMetaData('format'),
+                version: document.getVersion() / 10,
                 language: ENTRIES.Text.read(catalog.get('Lang')).pipe(Option.flatMap(Option.liftThrowable((tag: string) => new Intl.Locale(tag)))),
                 displayTitle: catalog.get('ViewerPreferences', 'DisplayDocTitle').asBoolean(),
-                outputIntents: Array.allocate(intents.length)
-                    .keys()
-                    .map((index) => intents.get(index).resolve())
+                outputIntents: PdfObject.elements(catalog.get('OutputIntents'))
+                    .map((intent) => intent.resolve())
                     .flatMap((intent) =>
                         ENTRIES.Name.read(intent.get('S')).pipe(
                             Option.map((subtype) =>
@@ -342,8 +332,7 @@ const read = Effect.fn('Metadata.read')(function* (document: PDFDocument) {
                             ),
                             Option.toArray,
                         ),
-                    )
-                    .toArray(),
+                    ),
                 encryption: Option.liftPredicate(document.getTrailer().get('Encrypt'), (encrypt) => !encrypt.isNull()).pipe(Option.flatMap(() => Option.fromUndefinedOr(document.getMetaData('encryption')))),
                 permissions: new Set(Struct.keys(PERMISSIONS).filter((permission) => document.hasPermission(permission))),
                 repaired: document.wasRepaired(),
@@ -351,10 +340,9 @@ const read = Effect.fn('Metadata.read')(function* (document: PDFDocument) {
                 pages: document.countPages(),
             };
         },
-        catch: PdfError.of(ENGINE, 'metadata'),
+        catch: PdfError.from(ENGINE, 'metadata'),
     });
-    const [, version] = yield* Schema.decodeUnknownEffect(Format)(facts.format).pipe(Effect.mapError(PdfError.of(ENGINE, 'document format')));
-    return Properties.make({ ...Struct.omit(facts, ['format']), info, version, claims: identifications(described).map(({ standard }) => standard) });
+    return Properties.make({ ...facts, info, claims: identifications(described).map(({ standard }) => standard) });
 });
 
 const write = Effect.fn('Metadata.write')(function* (document: PDFDocument, { info, language, claims, displayTitle }: Changes) {
@@ -370,7 +358,7 @@ const write = Effect.fn('Metadata.write')(function* (document: PDFDocument, { in
             Option.fromUndefinedOr(displayTitle).pipe(
                 Option.map((shown) =>
                     edit('viewer preferences', () => {
-                        held(document.getTrailer().get('Root'), 'ViewerPreferences', () => document.newDictionary()).put('DisplayDocTitle', shown);
+                        PdfObject.ensure(document.getTrailer().get('Root'), 'ViewerPreferences', () => document.newDictionary()).put('DisplayDocTitle', shown);
                     }),
                 ),
             ),
@@ -398,7 +386,7 @@ const write = Effect.fn('Metadata.write')(function* (document: PDFDocument, { in
             Array.match([...rows(entries).map(({ key, value, field }) => [key, ENTRIES[field.entry].write(document, value)] as const), ...claimed.filter(({ mirror }) => mirror).flatMap(({ claim }) => Record.toEntries(claim.properties).map(([key, value]) => [key, document.newString(value)] as const))], {
                 onEmpty: () => undefined,
                 onNonEmpty: (placed) => {
-                    const dictionary = held(trailer, 'Info', () => document.addObject(document.newDictionary()));
+                    const dictionary = PdfObject.ensure(trailer, 'Info', () => document.addObject(document.newDictionary()));
                     placed.forEach(([key, value]) => {
                         dictionary.put(key, value);
                     });
@@ -406,7 +394,7 @@ const write = Effect.fn('Metadata.write')(function* (document: PDFDocument, { in
             });
         });
         const { prolog, root, epilog } = yield* Option.match(packet, { onNone: () => unpacked(FRESH).pipe(Effect.mapError(MALFORMED)), onSome: Effect.succeed });
-        const { optic, rdf } = yield* Effect.fromOption(located(root)).pipe(Effect.mapError(MALFORMED));
+        const { optic, rdf } = yield* Effect.fromOption(located(root), () => PdfError.of({ _tag: 'Malformed' }, 'XMP metadata'));
         const prepared = Array.match(Optic.getAll(rdf, DESCRIPTIONS), {
             onEmpty: () => {
                 const { prefix, declarations } = binding(bindings(rdf.namespaces), NAMESPACES.rdf, 'rdf');
@@ -499,9 +487,8 @@ const write = Effect.fn('Metadata.write')(function* (document: PDFDocument, { in
             },
             [...withdrawn.map(({ namespace }) => strike(namespace, Option.none())), ...Option.toArray(schemas).map(() => strike(NAMESPACES.pdfaExtension, Option.some('schemas')))].reduce<Array.NonEmptyReadonlyArray<Xml.Element>>((descriptions, cut) => Array.map(descriptions, cut), prepared.described),
         );
-        const encoded = (padding: string) => Stream.fromIterable<Xml.Event>([...prolog, ...Xml.toEvents(optic.replace(DESCRIPTIONS.replace(edited, prepared.rdf), root)), { _tag: 'Text', text: padding }, ...epilog]).pipe(Stream.pipeThroughChannel(Xml.encode()), Stream.mkArrayBuffer, Effect.mapError(MALFORMED));
-        const measured = yield* encoded('');
-        const bytes = yield* encoded(' '.repeat(Math.max(0, size - measured.byteLength)));
+        const [body, tail] = yield* Effect.all([encodeXmp([...prolog, ...Xml.toEvents(optic.replace(DESCRIPTIONS.replace(edited, prepared.rdf), root))]), encodeXmp(epilog)]);
+        const bytes = Bytes.concat([body, new TextEncoder().encode(' '.repeat(Math.max(0, size - body.byteLength - tail.byteLength))), tail]);
         yield* edit('XMP metadata', () => {
             const catalog = document.getTrailer().get('Root');
             Option.match(

@@ -56,16 +56,26 @@ class Format extends Data.Class<{
     readonly relativeTimeFormat?: Intl.RelativeTimeFormatOptions;
     readonly dateTimeFormat?: Intl.DateTimeFormatOptions;
 }> {
-    readonly number = (amount: Amount, options: Intl.NumberFormatOptions = {}) => this.#number(options).format(toNumeric(amount));
-    readonly count = (amount: Amount, noun: Partial<Record.ReadonlyRecord<Intl.LDMLPluralRule, string>> & { readonly other: string }) => `${this.number(amount)} ${noun[FORMATTERS.plural(this.locales, this.#number({}).resolvedOptions()).select(Number(toNumeric(amount)))] ?? noun.other}`;
-    readonly numeral = (value: number | bigint, total: number | bigint = value) =>
-        FORMATTERS.number(this.locales, {
+    // --- [OPERATIONS]
+
+    number(amount: Amount, options: Intl.NumberFormatOptions = {}) {
+        return this.#number(options).format(toNumeric(amount));
+    }
+
+    count(amount: Amount, noun: Partial<Record.ReadonlyRecord<Intl.LDMLPluralRule, string>> & { readonly other: string }) {
+        return `${this.number(amount)} ${noun[FORMATTERS.plural(this.locales, this.#number({}).resolvedOptions()).select(Number(toNumeric(amount)))] ?? noun.other}`;
+    }
+
+    numeral(value: number | bigint, total: number | bigint = value) {
+        return FORMATTERS.number(this.locales, {
             useGrouping: false,
             minimumIntegerDigits: FORMATTERS.number(this.locales, { useGrouping: false })
                 .formatToParts(total)
                 .find(({ type }) => type === 'integer')?.value.length,
         }).format(value);
-    readonly bytes = (size: ByteSize.ByteSize) => {
+    }
+
+    bytes(size: ByteSize.ByteSize) {
         const exponent = Number(
             this.#number({ notation: 'engineering', numberingSystem: 'latn' })
                 .formatToParts(size)
@@ -73,10 +83,14 @@ class Format extends Data.Class<{
         );
         const reached = Array.take(['byte', 'kilobyte', 'megabyte', 'gigabyte', 'terabyte', 'petabyte'], exponent / 3 + 1);
         return this.number(BigDecimal.make(size, (reached.length - 1) * 3), { style: 'unit', unit: reached.at(-1), unitDisplay: 'narrow' });
-    };
-    readonly list = (items: Iterable<string>, type = this.listFormat?.type) => FORMATTERS.list(this.locales, { ...this.listFormat, type }).format(items);
-    readonly duration = (elapsed: Duration.Input | Temporal.Duration): string =>
-        Match.value(elapsed).pipe(
+    }
+
+    list(items: Iterable<string>, type = this.listFormat?.type) {
+        return FORMATTERS.list(this.locales, { ...this.listFormat, type }).format(items);
+    }
+
+    duration(elapsed: Duration.Input | Temporal.Duration): string {
+        return Match.value(elapsed).pipe(
             Match.when(
                 (value: Duration.Input | Temporal.Duration): value is Temporal.Duration => Predicate.hasProperty(value, 'blank') && !value.blank,
                 (span) => FORMATTERS.duration(this.locales, this.durationFormat).format(span),
@@ -90,14 +104,22 @@ class Format extends Data.Class<{
                 );
             }),
         );
-    readonly relative = (offset: Duration.Input) => {
+    }
+
+    relative(offset: Duration.Input) {
         const millis = Duration.toMillis(offset);
         const nearest = roundToUnit(millis);
         const { unit, count } = roundToUnit(nearest.count * nearest.size);
         return Number.isFinite(millis) ? FORMATTERS.relativeTime(this.locales, this.relativeTimeFormat).format(count, unit) : this.number(millis);
-    };
-    readonly date = (start: Instant, end = start) => FORMATTERS.dateTime(this.locales, this.dateTimeFormat).formatRange(toFormattable(start), toFormattable(end));
-    readonly displayName = (code: string, type: Intl.DisplayNamesType) => Result.try(() => FORMATTERS.displayNames(this.locales, { type, fallback: 'none' }).of(code)).pipe(Result.getOrUndefined, Option.fromUndefinedOr);
+    }
+
+    date(start: Instant, end = start) {
+        return FORMATTERS.dateTime(this.locales, this.dateTimeFormat).formatRange(toFormattable(start), toFormattable(end));
+    }
+
+    displayName(code: string, type: Intl.DisplayNamesType) {
+        return Result.try(() => FORMATTERS.displayNames(this.locales, { type, fallback: 'none' }).of(code)).pipe(Result.getOrUndefined, Option.fromUndefinedOr);
+    }
 
     #number(options: Intl.NumberFormatOptions) {
         return FORMATTERS.number(this.locales, { maximumFractionDigits: 2, maximumSignificantDigits: 3, roundingPriority: 'morePrecision', signDisplay: 'negative', ...this.numberFormat, ...options });

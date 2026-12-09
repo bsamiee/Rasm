@@ -1,6 +1,6 @@
+import { NxError } from '@rasm/nx/errors';
 import { Array, Config, Data, Effect, Function, Option, Predicate, Schedule, Schema, Struct } from 'effect';
 import { HttpClient, type HttpClientError, HttpClientRequest, HttpClientResponse } from 'effect/http';
-import { ChromeError } from '#/errors';
 import { Manifest } from '#/manifest';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -31,7 +31,7 @@ class Status extends Schema.Class<Status, { readonly brand: unique symbol }>('St
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class WebStore extends Data.Class<{ readonly client: HttpClient.HttpClient.With<HttpClientError.HttpClientError | ChromeError>; readonly publisher: string }> {
+class WebStore extends Data.Class<{ readonly client: HttpClient.HttpClient.With<HttpClientError.HttpClientError | NxError>; readonly publisher: string }> {
     static readonly dashboard = 'https://chrome.google.com/webstore/devconsole';
     static readonly environment = { credential: 'CHROME_WEB_STORE_TOKEN', publisher: 'CHROME_WEB_STORE_PUBLISHER' } as const;
     static readonly connect = Effect.fnUntraced(function* (names: { readonly credential: string; readonly publisher: string }) {
@@ -44,7 +44,7 @@ class WebStore extends Data.Class<{ readonly client: HttpClient.HttpClient.With<
                     client: client.pipe(
                         HttpClient.mapRequest(Function.flow(HttpClientRequest.prependUrl('https://chromewebstore.googleapis.com'), HttpClientRequest.bearerToken(token))),
                         HttpClient.filterStatusOk,
-                        HttpClient.transformResponse(Effect.catchReason('HttpClientError', 'StatusCodeError', ({ response }, error) => Effect.flatMap(response.text, (answer) => ChromeError.of({ _tag: 'Refused', answer }, response.request.url)(error)))),
+                        HttpClient.transformResponse(Effect.catchReason('HttpClientError', 'StatusCodeError', ({ response }, error) => Effect.flatMap(response.text, (answer) => Effect.fail(NxError.of({ _tag: 'Refused', detail: answer }, response.request.url, error))))),
                     ),
                 }),
         );
@@ -74,7 +74,7 @@ class WebStore extends Data.Class<{ readonly client: HttpClient.HttpClient.With<
             ),
             Effect.filterOrFail(
                 (state) => state === 'SUCCEEDED',
-                (state) => ChromeError.of({ _tag: 'Refused', answer: state ?? 'UNKNOWN' }, `${archive} upload`)(),
+                (state) => NxError.of({ _tag: 'Refused', detail: state ?? 'UNKNOWN' }, `${archive} upload`),
             ),
         );
     }

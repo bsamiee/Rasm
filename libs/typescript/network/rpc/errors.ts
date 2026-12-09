@@ -1,27 +1,22 @@
-import { Problem } from '@rasm/http/problem';
-import { Duration, Effect, ErrorReporter, Function, Option, pipe, Record, Schema, String, Struct } from 'effect';
-import { Headers, HttpServerRespondable, HttpServerResponse, HttpStatus } from 'effect/http';
+import { ReasonError } from '@rasm/errors/reason';
+import { ErrorReporter, type LogLevel, Record, Schema, String } from 'effect';
+import { HttpStatus } from 'effect/http';
 import type { OpenRpc } from 'effect/rpc';
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-class RpcError
-    extends Schema.TaggedError<RpcError, { readonly brand: unique symbol }>()('RpcError', {
-        reason: Schema.TaggedUnion({
-            Unauthorized: { detail: Schema.optionalKey(Schema.String) },
-            Forbidden: { detail: Schema.optionalKey(Schema.String) },
-            NotFound: { resource: Schema.optionalKey(Schema.String) },
-            InvalidArgument: { detail: Schema.String },
-            DeadlineExceeded: { duration: Schema.Duration },
-            RateLimited: { retryAfter: Schema.Duration },
-            Unavailable: { detail: Schema.optionalKey(Schema.String), retryAfter: Schema.optionalKey(Schema.Duration) },
-        }),
-        code: Schema.Int,
-        subject: Schema.String,
-        message: Schema.String,
-    })
-    implements HttpServerRespondable.Respondable
-{
+class RpcError extends Schema.TaggedError<RpcError, { readonly brand: unique symbol }>()('RpcError', {
+    ...ReasonError.schemaFields({
+        Unauthorized: { detail: Schema.optionalKey(Schema.String) },
+        Forbidden: { detail: Schema.optionalKey(Schema.String) },
+        NotFound: { resource: Schema.optionalKey(Schema.String) },
+        InvalidArgument: { detail: Schema.String },
+        DeadlineExceeded: { duration: Schema.Duration },
+        RateLimited: { retryAfter: Schema.Duration },
+        Unavailable: { detail: Schema.optionalKey(Schema.String), retryAfter: Schema.optionalKey(Schema.Duration) },
+    }),
+    code: Schema.Int,
+}) {
     // --- [DESCRIPTORS]
 
     static readonly #byReason = {
@@ -38,13 +33,9 @@ class RpcError
 
     // --- [CONSTRUCTORS]
 
-    static readonly of = (reason: RpcError['reason'], subject: string): RpcError =>
-        RpcError.make({
-            reason,
-            code: RpcError.#byReason[reason._tag].code,
-            subject,
-            message: [subject, String.noCase(reason._tag), ...Record.collect(Struct.omit(reason, ['_tag']), (field, value) => [String.noCase(field), Duration.isDuration(value) ? Duration.format(value) : value].join(' '))].join(' '),
-        });
+    static readonly of = (reason: RpcError['reason'], subject: string): RpcError => RpcError.make({ ...ReasonError.schemaInput(reason, subject), code: RpcError.#byReason[reason._tag].code });
+
+    static readonly from = (reason: RpcError['reason'], subject: string) => () => RpcError.of(reason, subject);
 
     // --- [REPORTING]
 
@@ -52,34 +43,18 @@ class RpcError
         return this.status < 500;
     }
 
-    override get [ErrorReporter.severity](): 'Error' | 'Warn' {
+    override get [ErrorReporter.severity](): LogLevel.Severity {
         return this.status >= 500 ? 'Error' : 'Warn';
     }
 
-    override get [ErrorReporter.attributes](): Record.ReadonlyRecord<string, unknown> {
-        return { reason: this.reason._tag, subject: this.subject, code: this.code };
+    override get [ErrorReporter.attributes]() {
+        return { ...ReasonError.attributes(this), code: this.code };
     }
 
     // --- [HTTP]
 
     get status(): number {
         return HttpStatus.fromLiteral(RpcError.#byReason[this.reason._tag].status);
-    }
-
-    [HttpServerRespondable.symbol](): Effect.Effect<HttpServerResponse.HttpServerResponse> {
-        const response = Problem.blank(RpcError.#byReason[this.reason._tag].status, {
-            ...Option.fromUndefinedOr(RpcError.fields.reason.matchOrElse(this.reason, { Unauthorized: Struct.get('detail'), Forbidden: Struct.get('detail'), InvalidArgument: Struct.get('detail'), Unavailable: Struct.get('detail') }, Function.constUndefined)).pipe(
-                Option.map((detail) => ({ detail })),
-                Option.getOrUndefined,
-            ),
-        });
-        return pipe(
-            RpcError.fields.reason.matchOrElse(this.reason, { RateLimited: Struct.get('retryAfter'), Unavailable: Struct.get('retryAfter') }, Function.constUndefined),
-            Option.fromUndefinedOr,
-            Option.filter(Duration.isFinite),
-            Option.match({ onNone: () => response, onSome: (delay) => HttpServerResponse.setHeader(response, 'retry-after', pipe(delay, Headers.retryAfterDuration, Headers.formatRetryAfter)) }),
-            Effect.succeed,
-        );
     }
 }
 

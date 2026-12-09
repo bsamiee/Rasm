@@ -3,7 +3,7 @@ import { constants } from 'node:os';
 import { dirname, extname, isAbsolute, join } from 'node:path';
 import process from 'node:process';
 import { Format } from '@rasm/format/format';
-import { Array, Cause, ConfigProvider, Context, Duration, Effect, Exit, FileSystem, flow, Function, Layer, Match, Option, PlatformError, Predicate, Record, Result, Schema, String, Struct } from 'effect';
+import { Array, ConfigProvider, Context, Duration, Effect, Exit, FileSystem, flow, Function, Layer, Match, Option, PlatformError, Predicate, Record, Result, Schema, String, Struct } from 'effect';
 import { Host } from 'effect/net';
 import { Ffi } from '#/ffi';
 import { CoreFoundation } from '#/frameworks/core-foundation';
@@ -48,15 +48,18 @@ class Agent extends Schema.Opaque<Agent>()(
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Job extends Context.Service<Job>()('@rasm/darwin/launchd/Job', {
+class Launchd extends Context.Service<Launchd>()('@rasm/darwin/launchd', {
     make: Effect.gen(function* () {
         const [{ ffi, functions, failPosix }, cf, files] = yield* Effect.all([Ffi, CoreFoundation, FileSystem.FileSystem]);
+        const failInvalid = ({ method, pathOrDescriptor, description, cause }: { readonly method: string; readonly pathOrDescriptor: string; readonly description: string; readonly cause?: unknown }): PlatformError.PlatformError =>
+            PlatformError.systemError({ _tag: 'InvalidData', module: Launchd.key, method, pathOrDescriptor, description, ...(cause === undefined ? {} : { cause }) });
+        const failNotFound = (method: string, pathOrDescriptor: string, description: string): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'NotFound', module: Launchd.key, method, pathOrDescriptor, description });
         const activateSocket = (name: string) =>
             Effect.fromResult(
                 Result.liftPredicate(
                     name,
                     (held) => !held.includes('\0'),
-                    (): PlatformError.PlatformError => PlatformError.badArgument({ module: Job.key, method: 'activateSocket', description: 'socket name contains NUL byte' }),
+                    (): PlatformError.PlatformError => PlatformError.badArgument({ module: Launchd.key, method: 'activateSocket', description: 'socket name contains NUL byte' }),
                 ),
             ).pipe(
                 Effect.flatMap((held) =>
@@ -72,7 +75,7 @@ class Job extends Context.Service<Job>()('@rasm/darwin/launchd/Job', {
                         return Effect.succeed(Option.liftPredicate(sockets, () => code === 0)).pipe(
                             Effect.filterOrFail(
                                 () => code === 0 || code === constants.errno.ESRCH,
-                                (): PlatformError.PlatformError => failPosix({ module: Job.key, method: 'activateSocket', syscall: functions.launch_activate_socket.name, pathOrDescriptor: held }, code),
+                                (): PlatformError.PlatformError => failPosix({ module: Launchd.key, method: 'activateSocket', syscall: functions.launch_activate_socket.name, pathOrDescriptor: held }, code),
                             ),
                         );
                     }),
@@ -99,7 +102,11 @@ class Job extends Context.Service<Job>()('@rasm/darwin/launchd/Job', {
                 return yield* Effect.filterMapEffect(
                     Array.flatten(entries),
                     Effect.fnUntraced(function* (plist: string) {
-                        const agent = yield* files.readFile(plist).pipe(Effect.flatMap(cf.decodePropertyList), Effect.flatMap(Schema.decodeUnknownEffect(Agent)));
+                        const agent = yield* files.readFile(plist).pipe(
+                            Effect.flatMap(cf.decodePropertyList),
+                            Effect.flatMap(Schema.decodeUnknownEffect(Agent)),
+                            Effect.mapError((cause) => (PlatformError.isPlatformError(cause) ? cause : failInvalid({ method: 'make', pathOrDescriptor: plist, description: cause.message, cause }))),
+                        );
                         const candidates = yield* Option.firstSomeOf([
                             agent.bundleProgram.pipe(
                                 Option.filter(String.isNonEmpty),
@@ -116,7 +123,7 @@ class Job extends Context.Service<Job>()('@rasm/darwin/launchd/Job', {
                             ),
                         ]).pipe(
                             Effect.fromOption,
-                            Effect.mapError(() => new Cause.NoSuchElementError(`${plist} names no program`)),
+                            Effect.mapError(() => failInvalid({ method: 'make', pathOrDescriptor: plist, description: `${plist} names no program` })),
                         );
                         const installed = yield* Effect.findFirstFilter(candidates, (candidate) =>
                             files.realPath(candidate).pipe(Effect.map(Result.succeed), Effect.catchReasons('PlatformError', { NotFound: () => Effect.succeed(Result.failVoid), BadResource: () => Effect.succeed(Result.failVoid), PermissionDenied: () => Effect.succeed(Result.failVoid) })),
@@ -126,22 +133,22 @@ class Job extends Context.Service<Job>()('@rasm/darwin/launchd/Job', {
                 ).pipe(
                     Effect.filterOrFail(
                         (found) => found.length < 2,
-                        (found) => new Cause.UnknownError(found, `launchd jobs ${new Format({}).list(Array.map(found, Struct.get('plist')))} each run ${execPath}`),
+                        (found) => failInvalid({ method: 'make', pathOrDescriptor: execPath, description: `launchd jobs ${new Format({}).list(Array.map(found, Struct.get('plist')))} each run ${execPath}`, cause: found }),
                     ),
                     Effect.map((found) => Result.fromOption(Array.head(found), Function.constVoid)),
                 );
             }),
         );
-        const { bundle, agent } = yield* Effect.fromOption(job, () => new Cause.NoSuchElementError(`no launchd job in a bundle enclosing ${execPath} runs it`));
-        const contents = yield* cf.readBundle(bundle).pipe(Effect.flatMap(Effect.fromOption(() => new Cause.NoSuchElementError(`${bundle}: no bundle info`))));
-        const info = yield* Schema.decodeUnknownEffect(Info)(contents.info);
+        const { bundle, agent } = yield* Effect.fromOption(job, () => failNotFound('make', execPath, `no launchd job in a bundle enclosing ${execPath} runs it`));
+        const contents = yield* cf.readBundle(bundle).pipe(Effect.flatMap(Effect.fromOption(() => failNotFound('make', bundle, `${bundle}: no bundle info`))));
+        const info = yield* Schema.decodeUnknownEffect(Info)(contents.info).pipe(Effect.mapError((cause) => failInvalid({ method: 'make', pathOrDescriptor: bundle, description: cause.message, cause })));
         const sockets = Option.match(agent.sockets, { onNone: () => [], onSome: (groups) => Array.flatten(Record.values(groups)) });
         return {
             ...info,
             label: agent.label,
-            executable: yield* Effect.fromOption(contents.executable, () => new Cause.NoSuchElementError(`${bundle}: no bundle executable`)),
+            executable: yield* Effect.fromOption(contents.executable, () => failNotFound('make', bundle, `${bundle}: no bundle executable`)),
             address: yield* Array.findFirst(sockets, (entry) => Option.all({ host: entry.host, port: Option.filter(entry.port, (port) => Predicate.isNumber(port) || /^(?:0|[1-9]\d*)$/u.test(port)).pipe(Option.map(Number)) })).pipe(
-                Option.map((input) => Effect.fromResult(Host.hostPortFromInput(input))),
+                Option.map((input) => Effect.fromResult(Host.hostPortFromInput(input)).pipe(Effect.mapError((cause) => failInvalid({ method: 'make', pathOrDescriptor: bundle, description: cause.message, cause })))),
                 Effect.transposeOption,
             ),
             socketPaths: Array.getSomes(Array.map(sockets, Struct.get('path'))),
@@ -200,4 +207,4 @@ class Job extends Context.Service<Job>()('@rasm/darwin/launchd/Job', {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Job };
+export { Launchd };

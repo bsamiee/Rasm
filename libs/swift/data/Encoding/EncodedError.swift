@@ -2,9 +2,8 @@ package import Foundation
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-private enum CodingKeys: String, CodingKey {
-    case tag = "_tag"
-    case name, message, recoverySuggestion, cause, causes, causesTruncated
+private enum CodingKeys: CodingKey {
+    case name, message, recoverySuggestion, cause
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -75,27 +74,19 @@ package struct EncodedError: Encodable, Sendable {
     // --- [ENCODING]
 
     package func encode(to encoder: any Encoder) throws {
-        let causes = ErrorCauses(error, stoppingAt: { $0 is Unmatched })
+        let causes = ErrorCauses(error, stoppingAt: { $0 is SearchError })
         let nodes = causes.nodes
-        if let miss = nodes.last?.original as? Unmatched {
-            var fields = encoder.container(keyedBy: CodingKeys.self)
-            try fields.encode(String(describing: Unmatched.self), forKey: .tag)
-            try fields.encode(nodes[0].bridged.localizedDescription, forKey: .message)
-            try miss.encode(to: encoder)
+        if let miss = nodes.last?.original as? SearchError {
+            try miss.encode(to: encoder, message: nodes[0].bridged.localizedDescription)
         } else {
-            if !causes.isComplete {
-                var fields = encoder.container(keyedBy: CodingKeys.self)
-                try fields.encode(true, forKey: .causesTruncated)
-            }
-            try Self.encode(nodes.startIndex, in: nodes, to: encoder)
+            try Self.encode(nodes.startIndex, in: nodes, depth: 0, to: encoder)
         }
     }
 
-    private static func encode(_ index: Int, in nodes: [ErrorCauses.Node], to encoder: any Encoder) throws {
+    private static func encode(_ index: Int, in nodes: [ErrorCauses.Node], depth: Int, to encoder: any Encoder) throws {
         let node = nodes[index]
         var fields = encoder.container(keyedBy: CodingKeys.self)
         if let failure = node.original as? any ModuleError {
-            try fields.encode(String(describing: type(of: failure)), forKey: .tag)
             try fields.encodeIfPresent(failure.recoverySuggestion, forKey: .recoverySuggestion)
             try failure.encode(to: encoder)
         } else {
@@ -103,12 +94,8 @@ package struct EncodedError: Encodable, Sendable {
             try fields.encode(node.bridged.localizedDescription, forKey: .message)
             try fields.encodeIfPresent(node.bridged.localizedRecoverySuggestion, forKey: .recoverySuggestion)
         }
-        switch node.children.count {
-            case 0: break
-            case 1: try Self.encode(node.children.lowerBound, in: nodes, to: fields.superEncoder(forKey: .cause))
-            default:
-                var children = fields.nestedUnkeyedContainer(forKey: .causes)
-                for child in node.children { try Self.encode(child, in: nodes, to: children.superEncoder()) }
+        if depth < 2, let child = node.children.first {
+            try Self.encode(child, in: nodes, depth: depth + 1, to: fields.superEncoder(forKey: .cause))
         }
     }
 }

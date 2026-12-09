@@ -20,14 +20,14 @@
     "exports": {
         "./errors": "./errors.ts",
         "./presigned": "./presigned.ts",
+        "./providers/azure.node": "./providers/azure.node.ts",
+        "./providers/directory": "./providers/directory.ts",
+        "./providers/gcs.node": "./providers/gcs.node.ts",
+        "./providers/memory": "./providers/memory.ts",
+        "./providers/r2": "./providers/r2.ts",
+        "./providers/s3": "./providers/s3.ts",
         "./storage": "./storage.ts",
-        "./s3": "./providers/s3.ts",
-        "./r2": "./providers/r2.ts",
-        "./directory": "./providers/directory.ts",
-        "./memory": "./providers/memory.ts",
-        "./gcs": "./providers/gcs.ts",
-        "./azure": "./providers/azure.ts",
-        "./upload": "./upload.ts",
+        "./upload-object": "./upload-object.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -37,14 +37,14 @@
         "exports": {
             "./errors": "./dist/errors.js",
             "./presigned": "./dist/presigned.js",
+            "./providers/azure.node": "./dist/providers/azure.node.js",
+            "./providers/directory": "./dist/providers/directory.js",
+            "./providers/gcs.node": "./dist/providers/gcs.node.js",
+            "./providers/memory": "./dist/providers/memory.js",
+            "./providers/r2": "./dist/providers/r2.js",
+            "./providers/s3": "./dist/providers/s3.js",
             "./storage": "./dist/storage.js",
-            "./s3": "./dist/providers/s3.js",
-            "./r2": "./dist/providers/r2.js",
-            "./directory": "./dist/providers/directory.js",
-            "./memory": "./dist/providers/memory.js",
-            "./gcs": "./dist/providers/gcs.js",
-            "./azure": "./dist/providers/azure.js",
-            "./upload": "./dist/upload.js",
+            "./upload-object": "./dist/upload-object.js",
             "./package.json": "./package.json"
         },
         "access": "public"

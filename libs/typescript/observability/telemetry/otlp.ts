@@ -19,8 +19,8 @@ const layerFromConfig = ({ level, filter, sinks, runtimeMetrics, ...otlp }: Omit
             (yield* Effect.all([
                 Config.Boolean('OTEL_SDK_DISABLED').pipe(Config.withDefault(false)),
                 Config.Array(Schema.Trim, 'OTEL_METRICS_EXPORTER').pipe(Config.withDefault([])),
-                Config.URL('OTEL_EXPORTER_OTLP_ENDPOINT').pipe(
-                    Config.orElse(() => Config.URL('OTEL_EXPORTER_OTLP_METRICS_ENDPOINT')),
+                Config.URL('OTEL_EXPORTER_OTLP_METRICS_ENDPOINT').pipe(
+                    Config.orElse(() => Config.URL('OTEL_EXPORTER_OTLP_ENDPOINT')),
                     Config.option,
                 ),
             ]).pipe(

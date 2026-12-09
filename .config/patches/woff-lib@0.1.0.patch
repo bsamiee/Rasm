@@ -1,3 +1,14 @@
+diff --git a/dist/decode.d.ts b/dist/decode.d.ts
+index be3689c..b85f2ac 100644
+--- a/dist/decode.d.ts
++++ b/dist/decode.d.ts
+@@ -1,3 +1,3 @@
+-export { woffDecode } from './woff/decode';
+-export { woff2Decode } from './woff2/decode/decode';
++export { woffDecode } from './woff/decode.js';
++export { woff2Decode } from './woff2/decode/decode.js';
+ //# sourceMappingURL=decode.d.ts.map
+\ No newline at end of file
 diff --git a/dist/encode.cjs b/dist/encode.cjs
 index 9316a31..6d657a9 100644
 --- a/dist/encode.cjs
@@ -36,6 +47,17 @@ index 9316a31..6d657a9 100644
  	return output.getBytes();
  }
  exports.woff2Encode = woff2Encode;
+diff --git a/dist/encode.d.ts b/dist/encode.d.ts
+index 962b49b..9803dcb 100644
+--- a/dist/encode.d.ts
++++ b/dist/encode.d.ts
+@@ -1,3 +1,3 @@
+-export { woffEncode, type WoffEncodeOptions } from './woff/encode';
+-export { woff2Encode, type Woff2EncodeOptions } from './woff2/encode/encode';
++export { woffEncode, type WoffEncodeOptions } from './woff/encode.js';
++export { woff2Encode, type Woff2EncodeOptions } from './woff2/encode/encode.js';
+ //# sourceMappingURL=encode.d.ts.map
+\ No newline at end of file
 diff --git a/dist/encode.js b/dist/encode.js
 index 4047a00..e07b926 100644
 --- a/dist/encode.js
@@ -112,6 +134,21 @@ index 7b15734..ec6a7c0 100644
  	return output.getBytes();
  }
  exports.woff2Decode = woff2Decode;
+diff --git a/dist/index.d.ts b/dist/index.d.ts
+index 287b250..72d64d5 100644
+--- a/dist/index.d.ts
++++ b/dist/index.d.ts
+@@ -1,5 +1,5 @@
+-export { woffDecode } from './woff/decode';
+-export { woffEncode, type WoffEncodeOptions } from './woff/encode';
+-export { woff2Decode } from './woff2/decode/decode';
+-export { woff2Encode, type Woff2EncodeOptions } from './woff2/encode/encode';
++export { woffDecode } from './woff/decode.js';
++export { woffEncode, type WoffEncodeOptions } from './woff/encode.js';
++export { woff2Decode } from './woff2/decode/decode.js';
++export { woff2Encode, type Woff2EncodeOptions } from './woff2/encode/encode.js';
+ //# sourceMappingURL=index.d.ts.map
+\ No newline at end of file
 diff --git a/dist/index.js b/dist/index.js
 index a805c2b..fc6c12d 100644
 --- a/dist/index.js
@@ -150,6 +187,85 @@ index a805c2b..fc6c12d 100644
  	return output.getBytes();
  }
  export { woff2Decode, woff2Encode, woffDecode, woffEncode };
+diff --git a/dist/shared/variable-length.d.ts b/dist/shared/variable-length.d.ts
+index 4dc3c99..3d7e47b 100644
+--- a/dist/shared/variable-length.d.ts
++++ b/dist/shared/variable-length.d.ts
+@@ -1,4 +1,4 @@
+-import type { ReadBuffer } from '../woff2/decode/buffer';
++import type { ReadBuffer } from '../woff2/decode/buffer.js';
+ export declare function read255UShort(buf: ReadBuffer): number | null;
+ export declare function readBase128(buf: ReadBuffer): number | null;
+ export declare function sizeBase128(value: number): number;
+diff --git a/dist/woff/index.d.ts b/dist/woff/index.d.ts
+index 8e32725..a4acdc2 100644
+--- a/dist/woff/index.d.ts
++++ b/dist/woff/index.d.ts
+@@ -1,3 +1,3 @@
+-export { woffDecode } from './decode';
+-export { woffEncode, type WoffEncodeOptions } from './encode';
++export { woffDecode } from './decode.js';
++export { woffEncode, type WoffEncodeOptions } from './encode.js';
+ //# sourceMappingURL=index.d.ts.map
+\ No newline at end of file
+diff --git a/dist/woff-decode.d.ts b/dist/woff-decode.d.ts
+index ec29dde..416c66b 100644
+--- a/dist/woff-decode.d.ts
++++ b/dist/woff-decode.d.ts
+@@ -1,2 +1,2 @@
+-export { woffDecode } from './woff/decode';
++export { woffDecode } from './woff/decode.js';
+ //# sourceMappingURL=woff-decode.d.ts.map
+\ No newline at end of file
+diff --git a/dist/woff-encode.d.ts b/dist/woff-encode.d.ts
+index eaed4b2..6969aa4 100644
+--- a/dist/woff-encode.d.ts
++++ b/dist/woff-encode.d.ts
+@@ -1,2 +1,2 @@
+-export { woffEncode, type WoffEncodeOptions } from './woff/encode';
++export { woffEncode, type WoffEncodeOptions } from './woff/encode.js';
+ //# sourceMappingURL=woff-encode.d.ts.map
+\ No newline at end of file
+diff --git a/dist/woff2/encode/transform-glyf.d.ts b/dist/woff2/encode/transform-glyf.d.ts
+index cbebe2d..73ca660 100644
+--- a/dist/woff2/encode/transform-glyf.d.ts
++++ b/dist/woff2/encode/transform-glyf.d.ts
+@@ -1,4 +1,4 @@
+-import { SfntFont, GlyphInfo } from './sfnt';
++import { SfntFont, GlyphInfo } from './sfnt.js';
+ export interface TransformedGlyf {
+     data: Uint8Array;
+     origLength: number;
+diff --git a/dist/woff2/encode/transform-hmtx.d.ts b/dist/woff2/encode/transform-hmtx.d.ts
+index 61931b5..9ea3372 100644
+--- a/dist/woff2/encode/transform-hmtx.d.ts
++++ b/dist/woff2/encode/transform-hmtx.d.ts
+@@ -1,4 +1,4 @@
+-import { SfntFont, GlyphInfo } from './sfnt';
++import { SfntFont, GlyphInfo } from './sfnt.js';
+ export interface TransformedHmtx {
+     data: Uint8Array;
+ }
+diff --git a/dist/woff2/index.d.ts b/dist/woff2/index.d.ts
+index ffe4abb..bbe79bf 100644
+--- a/dist/woff2/index.d.ts
++++ b/dist/woff2/index.d.ts
+@@ -1,3 +1,3 @@
+-export { woff2Decode } from './decode/decode';
+-export { woff2Encode, type Woff2EncodeOptions } from './encode/encode';
++export { woff2Decode } from './decode/decode.js';
++export { woff2Encode, type Woff2EncodeOptions } from './encode/encode.js';
+ //# sourceMappingURL=index.d.ts.map
+\ No newline at end of file
+diff --git a/dist/woff2-decode.d.ts b/dist/woff2-decode.d.ts
+index aac67b8..2434253 100644
+--- a/dist/woff2-decode.d.ts
++++ b/dist/woff2-decode.d.ts
+@@ -1,2 +1,2 @@
+-export { woff2Decode } from './woff2/decode/decode';
++export { woff2Decode } from './woff2/decode/decode.js';
+ //# sourceMappingURL=woff2-decode.d.ts.map
+\ No newline at end of file
 diff --git a/dist/woff2-encode.cjs b/dist/woff2-encode.cjs
 index ddfdcd8..f19fd0f 100644
 --- a/dist/woff2-encode.cjs
@@ -188,6 +304,15 @@ index ddfdcd8..f19fd0f 100644
  	return output.getBytes();
  }
  exports.woff2Encode = woff2Encode;
+diff --git a/dist/woff2-encode.d.ts b/dist/woff2-encode.d.ts
+index fbcada3..9e7766b 100644
+--- a/dist/woff2-encode.d.ts
++++ b/dist/woff2-encode.d.ts
+@@ -1,2 +1,2 @@
+-export { woff2Encode, type Woff2EncodeOptions } from './woff2/encode/encode';
++export { woff2Encode, type Woff2EncodeOptions } from './woff2/encode/encode.js';
+ //# sourceMappingURL=woff2-encode.d.ts.map
+\ No newline at end of file
 diff --git a/dist/woff2-encode.js b/dist/woff2-encode.js
 index 44abe93..36ffcf0 100644
 --- a/dist/woff2-encode.js

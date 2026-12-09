@@ -1,14 +1,11 @@
 import { basename, join, posix, resolve } from 'node:path';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
-import { paths } from '@rasm/nx/paths';
-import { createPlugin } from '@rasm/nx/plugin';
-import { run } from '@rasm/process/run';
+import { NxError } from '@rasm/nx/errors';
+import { Plugin } from '@rasm/nx/plugin';
+import { paths } from '@rasm/nx/workspace/paths';
 import { inc, major, minor, minSatisfying, RANGE_PATTERN } from '@renovatebot/pep440';
 import { Array, Config, Effect, FileSystem, Function, Glob, Graph, identity, Option, Order, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
-import { Ini, Toml } from 'effect/encoding';
-import which from 'which';
-import { PythonError } from '#/errors';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -97,14 +94,14 @@ const buildDependencyGraph = (resolution: Metadata['resolution'], follow: Predic
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const plugin = createPlugin({
+const plugin = Plugin({
     module: import.meta.url,
     glob: '**/uv.lock',
     options: Options,
     technology: 'python',
     versionActions: true,
     nodes: Effect.fnUntraced(function* (missed, context) {
-        const fs = yield* FileSystem.FileSystem;
+        const [fs, { run }, { Ini, Toml }] = yield* Effect.all([FileSystem.FileSystem, Effect.promise(() => import('@rasm/process/child/run')), Effect.promise(() => import('effect/encoding'))]);
         const stated = yield* Config.option(Config.String('PIXI_WORKSPACE_MANIFEST').pipe(Config.orElse(() => Config.String('PIXI_PROJECT_MANIFEST')))).pipe(Effect.map(Option.filter(String.isNonEmpty)), Effect.map(Option.map((manifest) => context.relativize(resolve(context.workspaceRoot, manifest)))));
         const candidates = Option.match(stated, {
             onNone: () => [
@@ -113,13 +110,7 @@ const plugin = createPlugin({
             ],
             onSome: (manifest) => [{ lock: posix.join(posix.dirname(manifest), 'pixi.lock'), manifests: Array.make(manifest) }],
         });
-        const { installed, probed } = yield* Effect.all(
-            {
-                installed: Effect.promise(() => which('uv', { nothrow: true })),
-                probed: context.glob(candidates.flatMap(({ lock, manifests }) => [lock, ...manifests]).map(escapeGlob)),
-            },
-            { concurrency: 'unbounded' },
-        );
+        const probed = yield* context.glob(candidates.flatMap(({ lock, manifests }) => [lock, ...manifests]).map(escapeGlob));
         const found = new Set(probed.flat());
         const pixi = Array.findFirst(candidates, ({ lock }) => found.has(lock)).pipe(Option.map(({ lock, manifests }) => ({ lock, manifest: manifests.find((at) => found.has(at)) ?? manifests[0] })));
         const configRoots = context.configFiles.map(posix.dirname);
@@ -166,7 +157,7 @@ const plugin = createPlugin({
                                 Effect.mapBoth({ onFailure: (cause) => ({ at, cause }), onSuccess: (table) => [at, table] as const }),
                             ),
                         { concurrency: 'unbounded' },
-                    ).pipe(Effect.mapError((failures) => PythonError.of({ _tag: 'Undecodable', files: Array.map(failures, Struct.get('at')) }, lock)(failures.map(Struct.get('cause'))))),
+                    ).pipe(Effect.mapError((failures) => NxError.of({ _tag: 'Undecodable', files: Array.map(failures, Struct.get('at')) }, lock, failures.map(Struct.get('cause'))))),
                 );
                 const read = (file: string, keys: readonly string[]) => keys.reduce<unknown>((table, key) => (Predicate.hasProperty(table, key) ? table[key] : undefined), tables.get(file));
                 const project = (id: string) =>
@@ -509,8 +500,8 @@ const plugin = createPlugin({
                     Result.map(({ sources, warnings }) => ({
                         projects: Record.fromEntries(planned.filter((member) => member.lock === lock).map((member) => [member.root, member.define(members, hits)] as const)),
                         sources,
-                        installed: Array.fromNullishOr(installed),
-                        environment: ['PATH', 'PIXI_WORKSPACE_MANIFEST', 'PIXI_PROJECT_MANIFEST'],
+                        executables: ['uv'],
+                        environment: ['PIXI_WORKSPACE_MANIFEST', 'PIXI_PROJECT_MANIFEST'],
                         warnings,
                     })),
                     Effect.fromResult,

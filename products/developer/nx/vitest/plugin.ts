@@ -1,10 +1,15 @@
+import { existsSync } from 'node:fs';
 import { isAbsolute, join, posix } from 'node:path';
 import { escapeGlob, normalizePath, readJsonFile } from '@nx/devkit';
 import { buildPackageJsonPatterns, findProjectForPath, type PackageJson } from '@nx/devkit/internal';
-import { paths } from '@rasm/nx/paths';
-import { createPlugin } from '@rasm/nx/plugin';
-import { evaluate } from '@rasm/nx/worker';
+import { Plugin } from '@rasm/nx/plugin';
+import { evaluate } from '@rasm/nx/worker/evaluate';
+import { paths } from '@rasm/nx/workspace/paths';
 import { Array, Cause, Effect, Equal, FileSystem, HashMap, HashSet, Option, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const PLAYWRIGHT_CONFIG_FILES = ['playwright.config.ts', 'playwright.config.mts', 'playwright.config.cts', 'playwright.config.js', 'playwright.config.mjs', 'playwright.config.cjs'] as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -21,7 +26,7 @@ const Reply = Schema.Struct({
                 Schema.Struct({
                     project: Schema.String,
                     base: Schema.String,
-                    benchBase: Schema.String,
+                    loaded: Schema.Array(Schema.String),
                     setup: Schema.Array(Schema.String),
                     written: Schema.Array(Schema.String),
                     providers: Schema.Array(Schema.String),
@@ -38,13 +43,13 @@ const Reply = Schema.Struct({
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const plugin = createPlugin({
+const plugin = Plugin({
     module: import.meta.url,
     glob: '**/{vite,vitest}.config.{js,mjs,ts,cjs,mts,cts}',
     technology: 'vitest',
     options: Options,
     nodes:
-        (_missed, { workspaceRoot, configFiles, pluginName, options, exec, executor, targetName, targetGlob, isProject, input, relativize, resolveOutput, glob, platformInput }) =>
+        (_missed, { workspaceRoot, configFiles, pluginName, options, exec, executor, targetGlob, isProject, input, relativize, resolveOutput, glob, platformInput }) =>
         (file) => {
             const folder = posix.dirname(file);
             const isVitestFile = posix.parse(file).name === 'vitest.config';
@@ -67,11 +72,11 @@ const plugin = createPlugin({
                                   const [ups, down] = Array.span(posix.normalize(normalizePath(pattern)).split('/'), (part) => part === '..');
                                   return isAbsolute(pattern) ? Option.liftPredicate(relativize(pattern), paths.isContained) : Option.map(Option.liftPredicate(posix.join(home, ...ups), paths.isContained), (base) => posix.join(escapeGlob(base), ...down));
                               };
-                              const projects = yield* Effect.forEach(suite.listed || isProject(folder) ? suite.projects : [], ({ base, benchBase, ...project }) => {
+                              const projects = yield* Effect.forEach(suite.listed || isProject(folder) ? suite.projects : [], ({ base, loaded, ...project }) => {
                                   const home = relativize(base);
                                   const folders = suite.listed ? paths.ancestors(posix.join(home, 'package.json')) : [folder];
                                   return Effect.fromOption(Array.findFirst(folders, isProject), () => new Cause.UnknownError(base, `${file} declares a project under ${home}, which no project root holds`)).pipe(
-                                      Effect.map((root) => ({ ...project, root, home, benchHome: relativize(benchBase), folders, setup: project.setup.map(relativize) })),
+                                      Effect.map((root) => ({ ...project, root, home, loaded: loaded.map(relativize), folders, setup: project.setup.map(relativize) })),
                                   );
                               });
                               const grouped = Array.groupBy(projects, Struct.get('root'));
@@ -83,15 +88,16 @@ const plugin = createPlugin({
                                       root,
                                       group,
                                       setup,
-                                      loadedConfigFiles: Array.dedupe([...evaluated.loaded.filter((at) => (findProjectForPath(at, roots) ?? root) === root), ...setup]),
+                                      loadedConfigFiles: Array.dedupe([...evaluated.loaded.filter((at) => (findProjectForPath(at, roots) ?? root) === root), ...group.flatMap(Struct.get('loaded')).filter((at) => (findProjectForPath(at, roots) ?? root) === root), ...setup]),
                                       benches: Array.dedupe(
-                                          group.map(({ project, benchHome, benchmark }) => {
+                                          group.map(({ project, home, benchmark }) => {
                                               const [kept, negated] = Array.partition([...benchmark.include, ...benchmark.includeSource], (raw) => (raw.startsWith('!') ? Result.fail(raw.slice(1)) : Result.succeed(raw)));
                                               return {
                                                   project,
-                                                  home: benchHome,
-                                                  positive: Array.dedupe(kept.flatMap((raw) => Option.toArray(scope(benchHome, raw)))),
-                                                  exclude: Array.dedupe([...negated.flatMap((raw) => Option.toArray(scope(benchHome, raw))), ...benchmark.exclude.flatMap((pattern) => (pattern.startsWith('**/') ? [pattern] : Option.toArray(scope(benchHome, pattern))))]),
+                                                  home,
+                                                  rawPatterns: Array.dedupe(kept),
+                                                  positive: Array.dedupe(kept.flatMap((raw) => Option.toArray(scope(home, raw)))),
+                                                  exclude: Array.dedupe([...negated.flatMap((raw) => Option.toArray(scope(home, raw))), ...benchmark.exclude.flatMap((pattern) => (pattern.startsWith('**/') ? [pattern] : Option.toArray(scope(home, pattern))))]),
                                               };
                                           }),
                                       ),
@@ -143,10 +149,11 @@ const plugin = createPlugin({
                                           jsonCache: sharedJsonCache,
                                       });
                                       const providers = Array.dedupe(group.flatMap(Struct.get('providers')));
+                                      const hasSiblingPlaywright = PLAYWRIGHT_CONFIG_FILES.some((name) => existsSync(join(workspaceRoot, root, name)));
                                       const sharedInputs = Array.dedupe([
                                           'default',
                                           ...group
-                                              .flatMap(({ home, benchHome }) => [home, benchHome])
+                                              .map(Struct.get('home'))
                                               .filter((home) => home !== root && paths.isContained(home))
                                               .map((home) => paths.fileset(home, '**/*')),
                                           ...triggers.map((trigger) => posix.join('{workspaceRoot}', trigger)),
@@ -167,6 +174,7 @@ const plugin = createPlugin({
                                               targets: [
                                                   {
                                                       verb: 'test',
+                                                      ...(hasSiblingPlaywright && { tool: 'vitest' }),
                                                       target: {
                                                           executor: executor(providers.length > 0 ? 'browser' : 'test'),
                                                           options: {
@@ -176,7 +184,7 @@ const plugin = createPlugin({
                                                           },
                                                           dependsOn: [...configInput.dependsOn],
                                                           cache: true,
-                                                          inputs: sharedInputs,
+                                                          inputs: Array.dedupe([...sharedInputs, ...benches.flatMap(Struct.get('positive')).map((at) => `!${posix.join('{workspaceRoot}', at)}`)]),
                                                           outputs: written.filter((at) => Array.isReadonlyArrayEmpty(Array.intersection(written, paths.ancestors(at)))).map((at) => paths.fileset(at)),
                                                           metadata: { help: { command: `${exec()} vitest run --help`, example: { args: ['--reporter', 'verbose'] } } },
                                                       },
@@ -195,7 +203,7 @@ const plugin = createPlugin({
                                                                         benchmark: true,
                                                                         ...(attachmentsDir !== undefined && { attachmentsDir }),
                                                                     },
-                                                                    dependsOn: Array.dedupe([...configInput.dependsOn, `^${targetName('build')}`]),
+                                                                    dependsOn: Array.dedupe([...configInput.dependsOn, `^${targetGlob('build')}`]),
                                                                     cache: false,
                                                                     parallelism: false,
                                                                     inputs: Array.dedupe([...sharedInputs, ...benched.flatMap(Struct.get('positive')).map((at) => posix.join('{workspaceRoot}', at))]),
@@ -236,10 +244,29 @@ const plugin = createPlugin({
                                       ...baseSources,
                                       ...evaluatedSuites.flatMap(Struct.get('tsconfigs')).map(escapeGlob),
                                       ...paths.WORKSPACE_MANIFESTS,
+                                      ...prepared.map(({ root }) => posix.join(escapeGlob(root), 'playwright.config.{js,mjs,ts,cjs,mts,cts}')),
                                       ...(suite.listed ? buildPackageJsonPatterns(workspaceRoot, (at) => readJsonFile<PackageJson>(join(workspaceRoot, at))).positive : []),
                                       ...[...paths.ancestors(file), ...projects.flatMap(Struct.get('folders'))].flatMap((at) => [escapeGlob(posix.join(at, 'package.json')), escapeGlob(posix.join(at, 'project.json'))]),
                                   ]),
-                                  listings: Array.dedupe(prepared.flatMap(({ benches }) => benches.flatMap(Struct.get('positive')))),
+                                  listings: Array.dedupe(
+                                      suite.listed
+                                          ? Record.collect(
+                                                Array.groupBy(prepared.flatMap(Struct.get('benches')), ({ home }) => (home === '.' ? '.' : (home.split('/')[0] ?? home))),
+                                                (prefix, entries) =>
+                                                    entries.length >= 2
+                                                        ? [
+                                                              ...entries.flatMap(({ home, rawPatterns }) =>
+                                                                  rawPatterns.flatMap((raw) => {
+                                                                      const normalized = normalizePath(raw);
+                                                                      return !isAbsolute(raw) && !posix.normalize(normalized).startsWith('..') ? [posix.join(escapeGlob(prefix), normalized.startsWith('**/') ? normalized : posix.join('**', normalized))] : Option.toArray(scope(home, raw));
+                                                                  }),
+                                                              ),
+                                                              posix.join(escapeGlob(prefix), '**/vitest.config.{js,mjs,ts,cjs,mts,cts}'),
+                                                          ]
+                                                        : entries.flatMap(Struct.get('positive')),
+                                            ).flat()
+                                          : prepared.flatMap(({ benches }) => benches.flatMap(Struct.get('positive'))),
+                                  ),
                                   environment: ['NODE_ENV'],
                               };
                           }),

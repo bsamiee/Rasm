@@ -1,4 +1,4 @@
-import { Array, Cache, Cause, Combiner, Context, Duration, Effect, Equal, Exit, FileSystem, flow, Match, Option, pipe, Record, Schema, Struct, Tuple } from 'effect';
+import { Array, Cache, Combiner, Context, Duration, Effect, Equal, Exit, FileSystem, flow, Match, Option, pipe, Record, Schema, Struct, Tuple } from 'effect';
 import { ChildProcessSpawner, type CommandLine } from 'effect/process';
 import { createSourceIndex, type DblQuoted, ErrorCode, ParseError, ShSyntaxError, type Word, type WordPart } from 'sh-syntax';
 import type { Processor } from 'sh-syntax/sync';
@@ -6,13 +6,13 @@ import { analyze } from '#/analysis/analyze';
 import { ShellError } from '#/errors';
 import { Scope } from '#/evaluation/scope';
 import { Carapace } from '#/programs/carapace';
+import { chunks } from '#/programs/catalog/chunks';
 import { signatures } from '#/programs/signatures';
 import { Usage } from '#/programs/usage';
 import { Dialect } from '#/syntax/dialect';
-import { Editor } from '#/syntax/edit';
+import { Editor } from '#/syntax/editor';
 import { Script } from '#/syntax/script';
 import { Tree } from '#/syntax/tree';
-import { chunks } from '#/usage/chunks';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -50,12 +50,12 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
                 try: () => facts.processor(source, { variant: dialect.variant }),
                 catch: (cause) =>
                     Match.value(cause).pipe(
-                        Match.when(Match.instanceOf(ParseError), (error) => ShellError.of({ _tag: 'Syntax', offset: Option.map(Option.fromUndefinedOr(error.pos), ({ offset }) => createSourceIndex(source)(offset)), incomplete: error.incomplete }, dialect.binary)(error)),
+                        Match.when(Match.instanceOf(ParseError), (error) => ShellError.of({ _tag: 'Syntax', offset: Option.map(Option.fromUndefinedOr(error.pos), ({ offset }) => createSourceIndex(source)(offset)), incomplete: error.incomplete }, dialect.binary, error)),
                         Match.when(
                             (error: unknown) => error instanceof ShSyntaxError && error.code === ErrorCode.Language,
-                            (error) => ShellError.of({ _tag: 'Dialect' }, dialect.binary)(error),
+                            (error) => ShellError.of({ _tag: 'Dialect' }, dialect.binary, error),
                         ),
-                        Match.orElse((error) => ShellError.of({ _tag: 'Host' }, dialect.binary)(error)),
+                        Match.orElse((error) => ShellError.of({ _tag: 'Host' }, dialect.binary, error)),
                     ),
             });
         const detect = flow(Dialect.probe(parse), Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
@@ -68,7 +68,7 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
                     const top = new Map(words.flatMap((word) => split(facts.processor, word, word)));
                     return new Map([...top, ...words.flatMap((word) => dialect.exposed((top.get(word) ?? word).parts)).flatMap(({ quoted }) => split(facts.processor, quoted, { type: 'Word', start: quoted.start, end: quoted.end, parts: quoted.parts }))]);
                 },
-                catch: ShellError.of({ _tag: 'Host' }, dialect.binary),
+                catch: ShellError.from({ _tag: 'Host' }, dialect.binary),
             });
             const invocations = yield* Effect.cachedWithTTL(
                 Effect.suspend(() =>
@@ -78,12 +78,12 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
                         probe: (shell, environment) => Cache.get(dialects, { shell, environment }).pipe(Effect.option),
                         read: (path) =>
                             fs.readFileString(path).pipe(
-                                Effect.map(Option.liftPredicate((body: string) => !body.includes('\0'))),
+                                Effect.map((body) => (body.includes('\0') ? analyze.Reading.Opaque() : analyze.Reading.Text({ text: body }))),
                                 Effect.catchReason(
                                     'PlatformError',
                                     'NotFound',
-                                    () => new Cause.NoSuchElementError(path),
-                                    () => Effect.succeedNone,
+                                    () => Effect.succeed(analyze.Reading.Missing()),
+                                    () => Effect.succeed(analyze.Reading.Opaque()),
                                 ),
                             ),
                         directory: (path) =>

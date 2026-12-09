@@ -53,4 +53,4 @@ rule:
 transform:
     KEPT: { replace: { source: $$OP, replace: '^!==?$', by: every repeat } }
     KEEPS: { replace: { source: $KEPT, replace: '^===?$', by: one of each value } }
-message: '`$FILTER` keeps $KEEPS by an index scan per element and miscounts every `NaN`, use `Set` or `Array.dedupe` for distinct values and `Array.groupBy` keys with at least two elements for repeats'
+message: '`$FILTER` keeps $KEEPS by an index scan per element and miscounts every `NaN`, use `Set` or `Array.dedupe` for distinct values and `Array.groupBy` keys with at least 2 elements for repeats'

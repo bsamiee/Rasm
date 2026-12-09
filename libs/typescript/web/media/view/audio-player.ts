@@ -3,7 +3,7 @@ import { Array, Duration, Function, Number, Option, Schema, Stream, Struct } fro
 import { Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlMount } from 'effect/ui/html';
 import { MediaAsset } from '#/asset';
-import { Load } from '#/view/load';
+import { Load } from '#/view/media-load';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

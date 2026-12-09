@@ -1,4 +1,4 @@
-import type { TypeScriptDeclarations } from '@rasm/object-model/typescript-declarations';
+import type { TypeScriptDeclarations } from '@rasm/object-model/typescript-declarations.node';
 import base from '@rasm/uxp/tsconfig.base.json' with { type: 'json' };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------

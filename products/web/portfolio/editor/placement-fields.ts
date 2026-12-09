@@ -4,17 +4,17 @@ import { Array, Match, Option, Record, Schema, String, Struct } from 'effect';
 import type { View } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
 import { Button, Field, Input, Slider } from 'effect/ui/kit';
-import { Labels } from '#/media/labels';
 import { Asset } from '#/model/asset';
+import { Labels } from '#/model/labels';
 import { Placement } from '#/model/placement';
-import type { Composition } from '#/model/portfolio';
+import type { Portfolio } from '#/model/portfolio';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const roles = [
     { value: 'drawing', label: 'Drawing (full sheet)' },
     { value: 'photograph', label: 'Photograph' },
-] as const satisfies Array.NonEmptyReadonlyArray<{ readonly value: Extract<Composition['items'][number], { readonly kind: 'image' }>['role']; readonly label: string }>;
+] as const satisfies Array.NonEmptyReadonlyArray<{ readonly value: Extract<(typeof Portfolio.Composition)['Type']['items'][number], { readonly kind: 'image' }>['role']; readonly label: string }>;
 
 const framings = [
     { value: 'contain', label: 'Fit whole image', framing: { mode: 'contain' } },
@@ -39,9 +39,9 @@ const PlacementFields = <Msg, R = never>(
     h: Html.H<Msg>,
     options: {
         readonly prefix: string;
-        readonly value: Composition['items'][number];
+        readonly value: (typeof Portfolio.Composition)['Type']['items'][number];
         readonly assets: typeof Asset.Library.Service;
-        readonly onChange: (value: Composition['items'][number]) => Msg;
+        readonly onChange: (value: (typeof Portfolio.Composition)['Type']['items'][number]) => Msg;
         readonly children?: View.Content<Msg, R>;
     },
 ) => {

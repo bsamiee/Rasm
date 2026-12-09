@@ -81,7 +81,7 @@ const Harmony = Schema.TaggedUnion({
     Complementary: {},
     Triadic: {},
     Analogous: { angle: Spread },
-    Split: { angle: Spread },
+    SplitComplementary: { angle: Spread },
 });
 
 class Swatch extends Schema.Opaque<Swatch>()(Schema.Struct({ name: Schema.String, value: Value, kind: Kind.pipe(Schema.withConstructorDefault(Effect.succeed<typeof Kind.Type>('process'))) })) {}
@@ -119,14 +119,14 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
 
     // --- [CONSTRUCTORS]
 
-    static readonly harmony = (seed: Color, rule: typeof Harmony.Type): Palette =>
+    static readonly fromHarmony = (seed: Color, rule: typeof Harmony.Type): Palette =>
         Palette.make({
             name: rule._tag,
             swatches: Harmony.match(rule, {
                 Complementary: () => regular(2),
                 Triadic: () => regular(3),
                 Analogous: ({ angle }) => [-angle, 0, angle],
-                Split: ({ angle }) => [0, TURN / 2 - angle, TURN / 2 + angle],
+                SplitComplementary: ({ angle }) => [0, TURN / 2 - angle, TURN / 2 + angle],
             }).map((rotation) => Swatch.make({ name: DEGREES.format(rotation), value: { _tag: 'Color', color: seed.withOklch({ hue: (hue) => hue + rotation }).to(seed.space) } })),
         });
 
@@ -135,7 +135,7 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
             const points = Record.values(Array.groupBy(raster.toPlain(), ({ coords }) => coords.join(',')))
                 .map((group) => ({ weight: Number.sumAll(group.map(({ alpha }) => alpha ?? 1)), lab: to(Array.headNonEmpty(group), spaces.OKLab).coords.map((coord) => coord ?? 0) }))
                 .filter(({ weight }) => weight > 0);
-            const present = yield* Array.match(points, { onEmpty: () => Result.fail(ColorError.of({ _tag: 'Range', expected: 1, received: 0 }, 'pixels')()), onNonEmpty: Result.succeed });
+            const present = yield* Array.match(points, { onEmpty: () => Result.fail(ColorError.of({ _tag: 'Range', expected: 1, received: 0 }, 'pixels')), onNonEmpty: Result.succeed });
             const heaviest = Array.max(
                 present,
                 Order.mapInput(Number.Order, ({ weight }) => weight),
@@ -189,37 +189,34 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
 
     // --- [DECODERS]
 
-    static readonly fromAse = (bytes: Uint8Array) => {
-        const fail = ColorError.of({ _tag: 'Codec' }, 'ase');
-        return Result.gen(function* () {
-            const blocks = yield* Result.try({ try: () => ASE.file.decode(bytes), catch: fail });
-            const swatch = (body: ReadonlyUint8Array) => Result.try({ try: () => ASE_SWATCH.decode(body), catch: fail });
+    static readonly fromAse = (bytes: Uint8Array) =>
+        Result.gen(function* () {
+            const blocks = yield* Result.try({ try: () => ASE.file.decode(bytes), catch: aseFail });
             const entries = yield* Result.all(
                 Array.chop(blocks, (pending) => {
                     const { type, body } = Array.headNonEmpty(pending);
                     const rest = Array.tailNonEmpty(pending);
                     return Match.value(type).pipe(
-                        Match.when(ASE.block.color, () => [Result.map(swatch(body), (found) => ({ swatches: [found], groups: Array.empty<Group>() })), rest] as const),
+                        Match.when(ASE.block.color, () => [Result.map(aseSwatch(body), (found) => ({ swatches: [found], groups: Array.empty<Group>() })), rest] as const),
                         Match.when(ASE.block.open, () => {
                             const [members, [close, ...after]] = Array.span(rest, (block) => block.type === ASE.block.color);
                             return [
                                 Result.gen(function* () {
-                                    yield* Result.liftPredicate(close?.type, (closing) => closing === ASE.block.close, fail);
-                                    return { swatches: Array.empty<Swatch>(), groups: [Group.make({ name: yield* Result.try({ try: () => ASE.group.decode(body), catch: fail }), swatches: yield* Result.all(members.map((member) => swatch(member.body))) })] };
+                                    yield* Result.liftPredicate(close?.type, (closing) => closing === ASE.block.close, aseFail);
+                                    return { swatches: Array.empty<Swatch>(), groups: [Group.make({ name: yield* Result.try({ try: () => ASE.group.decode(body), catch: aseFail }), swatches: yield* Result.all(members.map((member) => aseSwatch(member.body))) })] };
                                 }),
                                 after,
                             ] as const;
                         }),
-                        Match.orElse(() => [Result.fail(fail()), []] as const),
+                        Match.orElse(() => [Result.fail(aseFail()), []] as const),
                     );
                 }),
             );
             return Palette.make({ swatches: entries.flatMap(Struct.get('swatches')), groups: entries.flatMap(Struct.get('groups')) });
         });
-    };
 
     static readonly fromAco = (bytes: Uint8Array) => {
-        const fail = ColorError.of({ _tag: 'Codec' }, 'aco');
+        const fail = ColorError.from({ _tag: 'Codec' }, 'aco');
         return Result.gen(function* () {
             const named = yield* Result.orElse(Result.try({ try: () => ACO.v2.decode(bytes), catch: fail }), () =>
                 Result.try({
@@ -244,7 +241,7 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
 
     static readonly fromDtcg = (json: string, extensionKey?: string) =>
         Result.gen(function* () {
-            const document = yield* Result.mapError(Schema.decodeResult(Document)(json), ColorError.of({ _tag: 'Codec' }, 'dtcg'));
+            const document = yield* Result.mapError(Schema.decodeResult(Document)(json), ColorError.from({ _tag: 'Codec' }, 'dtcg'));
             const type = typed(document, undefined);
             const index = new Map(leaves('', document, type).map((leaf) => [leaf.name, leaf] as const));
             const resolved = (leaf: Leaf, seen: ReadonlySet<string>): Result.Result<Leaf, ColorError> =>
@@ -255,7 +252,7 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
                         onSome: ({ token, path }) =>
                             Option.fromUndefinedOr(index.get(path)).pipe(
                                 Option.filter(() => !seen.has(path)),
-                                Result.fromOption(ColorError.of({ _tag: 'Codec' }, leaf.name)),
+                                Result.fromOption(ColorError.from({ _tag: 'Codec' }, leaf.name)),
                                 Result.flatMap((target) => resolved(target, seen.union(new Set([path])))),
                                 Result.map((found) => ({ ...leaf, value: { ...token, $value: Predicate.isReadonlyObject(found.value) ? found.value['$value'] : undefined }, type: leaf.type ?? found.type })),
                             ),
@@ -263,7 +260,7 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
                 );
             const token = (leaf: Leaf) =>
                 Result.flatMap(resolved(leaf, new Set()), ({ name, value, type: concrete }) => {
-                    const fail = ColorError.of({ _tag: 'Codec' }, name);
+                    const fail = ColorError.from({ _tag: 'Codec' }, name);
                     return Match.value({ record: Predicate.isReadonlyObject(value), type: concrete }).pipe(
                         Match.when({ record: true, type: 'color' }, () =>
                             Result.gen(function* () {
@@ -307,7 +304,7 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
                         ...this.groups.flatMap((group) => [{ type: ASE.block.open, body: ASE.group.encode(group.name) }, ...group.swatches.map((swatch) => ({ type: ASE.block.color, body: ASE_SWATCH.encode(swatch) })), { type: ASE.block.close, body: new Uint8Array(0) }]),
                     ]),
                 ),
-            catch: ColorError.of({ _tag: 'Codec' }, this.name ?? 'ase'),
+            catch: ColorError.from({ _tag: 'Codec' }, this.name ?? 'ase'),
         });
     }
 
@@ -328,11 +325,11 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
         );
         return Result.try({
             try: () => Bytes.concat([new Uint8Array(ACO.v1.encode(entries)), ...(version === 1 ? [] : [new Uint8Array(ACO.v2.encode(entries.map((entry, index) => ({ entry, name: swatches[index]?.name ?? '' }))))])]),
-            catch: ColorError.of({ _tag: 'Codec' }, this.name ?? 'aco'),
+            catch: ColorError.from({ _tag: 'Codec' }, this.name ?? 'aco'),
         });
     }
 
-    toDtcg({ space, extensionKey }: { readonly space?: number; readonly extensionKey?: string } = {}) {
+    toDtcg({ indent, extensionKey }: { readonly indent?: number; readonly extensionKey?: string } = {}) {
         const tokens = (swatches: readonly Swatch[]) =>
             Record.fromIterableWith(swatches, ({ name, value, kind }) => {
                 const { color, device } = Value.match(value, {
@@ -353,8 +350,8 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
         return Result.liftPredicate(
             { ...(this.name === undefined ? {} : { $description: this.name }), ...tokens(this.swatches), ...Record.fromIterableWith(this.groups, (group) => [group.name, { $type: 'color', ...tokens(group.swatches) }] as const) },
             () => [[...this.swatches, ...this.groups].map(({ name }) => name), ...this.groups.map((group) => group.swatches.map(({ name }) => name))].every((names) => names.every((name) => String.isNonEmpty(name) && !name.startsWith('$')) && new Set(names).size === names.length),
-            () => ColorError.of({ _tag: 'Codec' }, this.name ?? 'dtcg')(),
-        ).pipe(Result.map((document) => Formatter.formatJson(document, { space })));
+            () => ColorError.of({ _tag: 'Codec' }, this.name ?? 'dtcg'),
+        ).pipe(Result.map((document) => Formatter.formatJson(document, { space: indent })));
     }
 }
 
@@ -430,7 +427,7 @@ const ASE_SWATCH = combineCodec(
                     transformDecoder(ASE.model, (model) =>
                         Option.getOrThrowWith(
                             Array.findFirst(Record.values(ASE.models), (row) => row.model === model),
-                            ColorError.of({ _tag: 'Codec' }, model),
+                            ColorError.from({ _tag: 'Codec' }, model),
                         ),
                     ),
                 )
@@ -492,6 +489,10 @@ const ACO = {
 const DTCG = Record.fromIterableWith([spaces.sRGB, spaces.sRGB_Linear, spaces.HSL, spaces.HWB, spaces.Lab, spaces.LCH, spaces.OKLab, spaces.OKLCH, spaces.P3, spaces.A98RGB, spaces.ProPhoto, spaces.REC_2020, spaces.XYZ_D65, spaces.XYZ_D50], (space) => [space.cssId, space] as const);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const aseFail = (cause?: unknown) => (Schema.is(ColorError)(cause) ? cause : ColorError.of({ _tag: 'Codec' }, 'ase', cause));
+
+const aseSwatch = (body: ReadonlyUint8Array) => Result.try({ try: () => ASE_SWATCH.decode(body), catch: aseFail });
 
 const regular = (sides: number) => Array.makeBy(sides, (side) => (TURN * side) / sides);
 

@@ -3,9 +3,6 @@ import Foundation
 // --- [MODELS] --------------------------------------------------------------------------
 
 package enum JSONValue: Codable, Hashable, Sendable {
-    private static let encoder = JSONEncoder()
-    private static let decoder = JSONDecoder()
-
     case null
     case bool(Bool)
     case integer(Int64)
@@ -49,6 +46,4 @@ package enum JSONValue: Codable, Hashable, Sendable {
             case .object(let fields): try container.encode(fields)
         }
     }
-
-    package func decode<Value: Decodable>(_: Value.Type = Value.self) throws -> Value { try Self.decoder.decode(Value.self, from: Self.encoder.encode(self)) }
 }

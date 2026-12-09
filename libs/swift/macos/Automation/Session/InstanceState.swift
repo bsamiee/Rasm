@@ -4,7 +4,7 @@ import AsyncAlgorithms
 package import CasePaths
 import CasePathsCore
 import Diagnostics
-package import Encoding
+import Encoding
 import Processes
 import Subprocess
 import System
@@ -12,10 +12,14 @@ import System
 // --- [MODELS] --------------------------------------------------------------------------
 
 @CasePathable
-package enum InstanceState: CaseTagged, Equatable, Sendable {
+package enum InstanceState: Encodable, Equatable, Sendable {
     package struct Activity: Equatable, Sendable {
         @CasePathable
-        enum Status: CaseTagged, Equatable, Sendable {
+        enum Status: Encodable, Equatable, Sendable {
+            private enum CodingKeys: CodingKey {
+                case thread
+            }
+
             case launching
             case responding
             case unresponsive(thread: MainThread.Status)
@@ -26,13 +30,25 @@ package enum InstanceState: CaseTagged, Equatable, Sendable {
                     case .responding, .unresponsive(.sleeping), .unresponsive(.stopped), .unresponsive(.traced): true
                 }
             }
+
+            func encode(to encoder: any Encoder) throws {
+                switch self {
+                    case .launching:
+                        try encoder.encodeTag("launching")
+                    case .responding:
+                        try encoder.encodeTag("responding")
+                    case .unresponsive(let thread):
+                        var fields = try encoder.encodeTag("unresponsive", keyedBy: CodingKeys.self)
+                        try fields.encode(thread, forKey: .thread)
+                }
+            }
         }
 
         let status: Status
         let active: Bool
         var windows: [Window]
         let usage: Result<ResourceUsage.Interval, Errno>?
-        var statusItems: Result<Int, ApplicationFailure>?
+        var statusItems: Result<Int, AutomationError>?
 
         var prompting: [Window] { windows.filter(\.prompting) }
 
@@ -69,9 +85,27 @@ package enum InstanceState: CaseTagged, Equatable, Sendable {
         let report: Result<DiagnosticReport, DiagnosticFailure>?
     }
 
+    private enum CodingKeys: CodingKey {
+        case failure, termination
+    }
+
     case running(Activity)
-    case failed(failure: ApplicationFailure)
+    case failed(failure: AutomationError)
     case exited(termination: Termination)
+
+    package func encode(to encoder: any Encoder) throws {
+        switch self {
+            case .running(let activity):
+                try encoder.encodeTag("running")
+                try activity.encode(to: encoder)
+            case .failed(let failure):
+                var fields = try encoder.encodeTag("failed", keyedBy: CodingKeys.self)
+                try fields.encode(failure, forKey: .failure)
+            case .exited(let termination):
+                var fields = try encoder.encodeTag("exited", keyedBy: CodingKeys.self)
+                try fields.encode(termination, forKey: .termination)
+        }
+    }
 }
 
 extension InstanceState.Window {
@@ -94,17 +128,17 @@ extension InstanceState.Window {
         )
     }
 
-    static func listed(_ option: CGWindowListOption, relativeTo window: CGWindowID = kCGNullWindowID) throws(ApplicationFailure) -> [Self] {
+    static func listed(_ option: CGWindowListOption, relativeTo window: CGWindowID = kCGNullWindowID) throws(AutomationError) -> [Self] {
         if option == .optionIncludingWindow, window == kCGNullWindowID { return [] }
-        guard let rows = CGWindowListCopyWindowInfo(option, window) as? [[String: Any]] else { throw ApplicationFailure(.invalidConnection, subject: "window list") }
+        guard let rows = CGWindowListCopyWindowInfo(option, window) as? [[String: Any]] else { throw AutomationError(.invalidConnection, subject: "window list") }
         return rows.compactMap(Self.init(row:))
     }
 
-    static func described(_ number: CGWindowID) throws(ApplicationFailure) -> Self? {
+    static func described(_ number: CGWindowID) throws(AutomationError) -> Self? {
         try all(.optionAll).first { row in row.number == number }
     }
 
-    static func all(_ option: CGWindowListOption, relativeTo window: CGWindowID = kCGNullWindowID, of owner: pid_t? = nil, remote: Bool = false) throws(ApplicationFailure) -> [Self] {
+    static func all(_ option: CGWindowListOption, relativeTo window: CGWindowID = kCGNullWindowID, of owner: pid_t? = nil, remote: Bool = false) throws(AutomationError) -> [Self] {
         let listing: [Self] = try listed(option, relativeTo: window).filter { row in row.layer >= 0 && !row.frame.isEmpty }
         let rows: [Self] = listing.filter { row in owner.map { owner in row.owner == owner } ?? true }
         guard remote, !rows.isEmpty else { return rows }
@@ -117,7 +151,7 @@ extension InstanceState.Window {
             candidates = byFrame.values.filter { group in Set(group.map(\.owner)).count > 1 }.flatMap(\.self)
         }
         guard !candidates.isEmpty else { return rows }
-        let pairs: [(pid_t, pid_t)?] = try Set(candidates.map(\.owner)).map { (server: pid_t) throws(ApplicationFailure) -> (pid_t, pid_t)? in
+        let pairs: [(pid_t, pid_t)?] = try Set(candidates.map(\.owner)).map { (server: pid_t) throws(AutomationError) -> (pid_t, pid_t)? in
             try responsibleProcess(of: server).flatMap { (responsible: pid_t) -> (pid_t, pid_t)? in responsible == server ? nil : (server, responsible) }
         }
         let servers: [pid_t: pid_t] = Dictionary(uniqueKeysWithValues: pairs.compactMap(\.self))
@@ -147,14 +181,14 @@ extension InstanceState.Activity {
         return windows.filter { row in row.layer == menuLevel && NSRunningApplication(processIdentifier: row.owner) != nil }
     }
 
-    static func statusItems(hostedIn windows: [InstanceState.Window]) throws(ApplicationFailure) -> [pid_t: Int] {
-        let counts: [[pid_t: Int]] = try statusBars(in: windows).map { bar throws(ApplicationFailure) -> [pid_t: Int] in
-            do throws(ApplicationFailure) {
-                let shown: [AXUIElement] = try AXUIElementCreateApplication(bar.owner).elements(.windows).filter { (window: AXUIElement) throws(ApplicationFailure) -> Bool in
+    static func statusItems(hostedIn windows: [InstanceState.Window]) throws(AutomationError) -> [pid_t: Int] {
+        let counts: [[pid_t: Int]] = try statusBars(in: windows).map { bar throws(AutomationError) -> [pid_t: Int] in
+            do throws(AutomationError) {
+                let shown: [AXUIElement] = try AXUIElementCreateApplication(bar.owner).elements(.windows).filter { (window: AXUIElement) throws(AutomationError) -> Bool in
                     try window.window == bar.number
                 }
-                let items: [AXUIElement] = Array(try shown.map { window throws(ApplicationFailure) -> [AXUIElement] in try window.elements(.children) }.joined())
-                let owners: [pid_t?] = try items.map { item throws(ApplicationFailure) -> pid_t? in try (item.elements(.children).first ?? item).process }
+                let items: [AXUIElement] = Array(try shown.map { window throws(AutomationError) -> [AXUIElement] in try window.elements(.children) }.joined())
+                let owners: [pid_t?] = try items.map { item throws(AutomationError) -> pid_t? in try (item.elements(.children).first ?? item).process }
                 return Dictionary(owners.compactMap(\.self).map { owner in (owner, 1) }, uniquingKeysWith: +)
             } catch  where error.reason.is(\.notOpen) {
                 return [:]
@@ -178,8 +212,8 @@ extension InstanceState.Termination: Encodable {
                 case .exited(.signaled(let signal), let detail): (.signal, .signal, signal, detail)
                 case .unobserved(.exited(let status)?): (.status, .status, status, [])
                 case .unobserved(.signaled(let signal)?): (.signal, .signal, signal, [])
-                case .statusWithheld(let detail): (.unread, .failure, ApplicationFailure(subject: "Exit status", reason: .system(.permissionDenied)), detail)
-                case .unobserved(nil): (.unread, .failure, ApplicationFailure(subject: "Exit status", reason: .system(.noSuchProcess)), [])
+                case .statusWithheld(let detail): (.unread, .failure, AutomationError(subject: "Exit status", reason: .system(.permissionDenied)), detail)
+                case .unobserved(nil): (.unread, .failure, AutomationError(subject: "Exit status", reason: .system(.noSuchProcess)), [])
             }
         try fields.encode(tag.stringValue, forKey: .tag)
         try fields.encode(value, forKey: field)
@@ -228,7 +262,7 @@ extension Instance {
                 terminating.yield(nil)
             }
             terminating.onTermination = { (_: AsyncStream<InstanceState?>.Continuation.Termination) -> Void in observation.invalidate() }
-            return .failed(failure: ApplicationFailure(subject: subject, reason: .system(error)))
+            return .failed(failure: AutomationError(subject: subject, reason: .system(error)))
         }
         let lived = merge(cut, terminated).prefix { (state: InstanceState?) -> Bool in state != nil }.compactMap(\.self)
         let exits = ended.flatMap { (exit: ProcessExit?) -> AsyncStream<Result<ProcessExit, Errno>> in

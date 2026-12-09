@@ -1,6 +1,7 @@
-import { Array, Cause, Effect, Match, Number, Option, Record, Schema } from 'effect';
+import { Array, Cause, Effect, HashSet, Match, Number, Option, Record, Schema } from 'effect';
 import type { PDFDocument, PDFObject } from 'mupdf';
 import { PdfError } from '#/errors';
+import { PdfObject } from '#/pdf-object';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -28,40 +29,15 @@ const Entry = Schema.Union([Label, Member, Nested]).pipe(Schema.toTaggedUnion('_
 
 const read = (document: PDFDocument, ...path: readonly string[]): PDFObject => document.getTrailer().get('Root', 'OCProperties', ...path);
 
-const elements = (array: PDFObject): readonly PDFObject[] =>
-    Array.allocate(array.length)
-        .keys()
-        .map((index) => array.get(index))
-        .toArray();
-
-const numbers = (array: PDFObject): readonly number[] => elements(array).map((item) => item.asIndirect());
-
-const text = (value: PDFObject): Option.Option<string> =>
-    Option.map(
-        Option.liftPredicate(value, (candidate) => candidate.isString()),
-        (string) => string.asString(),
-    );
-
-const held = (owner: PDFObject, key: string, make: () => PDFObject): PDFObject =>
-    Option.liftPredicate(owner.get(key), (value) => !value.isNull()).pipe(
-        Option.getOrElse(() => {
-            const made = make();
-            owner.put(key, made);
-            return made;
-        }),
-    );
+const numbers = (array: PDFObject): readonly number[] => PdfObject.elements(array).map((item) => item.asIndirect());
 
 const choices = (document: PDFDocument): readonly { readonly number: number; readonly dictionary: PDFObject }[] => [
     ...[read(document, 'D')].filter((dictionary) => dictionary.isDictionary()).map((dictionary) => ({ number: -1, dictionary })),
-    ...elements(read(document, 'Configs')).map((dictionary, number) => ({ number, dictionary })),
+    ...PdfObject.elements(read(document, 'Configs')).map((dictionary, number) => ({ number, dictionary })),
 ];
 
 const pick = <A>(items: readonly A[], index: number, kind: string): Effect.Effect<A, Cause.NoSuchElementError> =>
-    Array.get(items, index).pipe(
-        Option.filter(() => Number.Number.isInteger(index)),
-        Effect.fromOption,
-        Effect.mapError(() => new Cause.NoSuchElementError(`${kind} ${index} outside a list of ${items.length}`)),
-    );
+    Effect.fromOption(Array.get(items, index).pipe(Option.filter(() => Number.Number.isInteger(index))), () => new Cause.NoSuchElementError(items.length === 0 ? `${kind} ${index} absent` : `${kind} ${index} outside 0..${items.length - 1}`));
 
 const layer = (document: PDFDocument, groups: readonly PDFObject[], group: PDFObject): Option.Option<number> => {
     const loaded = document.countLayers();
@@ -70,11 +46,11 @@ const layer = (document: PDFDocument, groups: readonly PDFObject[], group: PDFOb
 
 const place = (defaults: PDFObject, group: PDFObject, visible: boolean): void => {
     Array.forEach(Record.toEntries(STATES), ([key, state]) => {
-        defaults.put(key, [...elements(defaults.get(key)).filter((other) => other.asIndirect() !== group.asIndirect()), ...(state === visible ? [group] : [])]);
+        defaults.put(key, [...PdfObject.elements(defaults.get(key)).filter((other) => other.asIndirect() !== group.asIndirect()), ...(state === visible ? [group] : [])]);
     });
 };
 
-const entries = (items: readonly PDFObject[], scope: { readonly groups: readonly number[]; readonly locked: readonly number[]; readonly radios: readonly (readonly number[])[]; readonly seen: ReadonlySet<number> }): readonly Entry[] =>
+const entries = (items: readonly PDFObject[], scope: { readonly groups: readonly number[]; readonly locked: readonly number[]; readonly radios: readonly (readonly number[])[]; readonly seen: HashSet.HashSet<number> }): readonly Entry[] =>
     items.flatMap((item): readonly Entry[] =>
         Match.value(item).pipe(
             Match.when(
@@ -82,11 +58,11 @@ const entries = (items: readonly PDFObject[], scope: { readonly groups: readonly
                 (label) => [Label.make({ text: label.asString() })],
             ),
             Match.when(
-                (candidate: PDFObject) => candidate.isArray() && !scope.seen.has(candidate.asIndirect()),
+                (candidate: PDFObject) => candidate.isArray() && !HashSet.has(scope.seen, candidate.asIndirect()),
                 (array) => {
-                    const members = elements(array);
-                    const label = Option.flatMap(Array.head(members), text);
-                    return [Nested.make({ label, entries: entries(Option.isSome(label) ? members.slice(1) : members, { ...scope, seen: array.isIndirect() ? new Set([...scope.seen, array.asIndirect()]) : scope.seen }) })];
+                    const members = PdfObject.elements(array);
+                    const label = Option.flatMap(Array.head(members), PdfObject.text);
+                    return [Nested.make({ label, entries: entries(Option.isSome(label) ? members.slice(1) : members, { ...scope, seen: array.isIndirect() ? HashSet.add(scope.seen, array.asIndirect()) : scope.seen }) })];
                 },
             ),
             Match.orElse((group) =>
@@ -107,19 +83,19 @@ const OptionalContent = {
     Entry,
     configurations: Effect.fn('OptionalContent.configurations')(function* (document: PDFDocument) {
         return yield* Effect.try({
-            try: () => choices(document).map(({ dictionary }) => Configuration.make({ name: text(dictionary.get('Name')), creator: text(dictionary.get('Creator')) })),
-            catch: PdfError.of(ENGINE, 'optional content configurations'),
+            try: () => choices(document).map(({ dictionary }) => Configuration.make({ name: PdfObject.text(dictionary.get('Name')), creator: PdfObject.text(dictionary.get('Creator')) })),
+            catch: PdfError.from(ENGINE, 'optional content configurations'),
         });
     }),
     select: Effect.fn('OptionalContent.select')(function* (document: PDFDocument, configuration: number) {
         const subject = `optional content configuration ${configuration}`;
-        const { number } = yield* pick(yield* Effect.try({ try: () => choices(document), catch: PdfError.of(ENGINE, subject) }), configuration, 'optional content configuration');
-        yield* Effect.try({ try: () => document.selectLayerConfig(number), catch: PdfError.of(ENGINE, subject) });
+        const { number } = yield* pick(yield* Effect.try({ try: () => choices(document), catch: PdfError.from(ENGINE, subject) }), configuration, 'optional content configuration');
+        yield* Effect.try({ try: () => document.selectLayerConfig(number), catch: PdfError.from(ENGINE, subject) });
     }),
     groups: Effect.fn('OptionalContent.groups')(function* (document: PDFDocument) {
         return yield* Effect.try({
             try: () => {
-                const groups = elements(read(document, 'OCGs'));
+                const groups = PdfObject.elements(read(document, 'OCGs'));
                 return groups.map((group, index) =>
                     Group.make({
                         index,
@@ -128,54 +104,50 @@ const OptionalContent = {
                     }),
                 );
             },
-            catch: PdfError.of(ENGINE, 'optional content groups'),
+            catch: PdfError.from(ENGINE, 'optional content groups'),
         });
     }),
     panel: Effect.fn('OptionalContent.panel')(function* (document: PDFDocument, configuration: number = 0) {
         const subject = `optional content configuration ${configuration} panel`;
-        const { dictionary } = yield* pick(yield* Effect.try({ try: () => choices(document), catch: PdfError.of(ENGINE, subject) }), configuration, 'optional content configuration');
+        const { dictionary } = yield* pick(yield* Effect.try({ try: () => choices(document), catch: PdfError.from(ENGINE, subject) }), configuration, 'optional content configuration');
         return yield* Effect.try({
             try: () => {
-                const inherited = (key: string) =>
-                    Option.getOrElse(
-                        Option.liftPredicate(dictionary.get(key), (value) => !value.isNull()),
-                        () => read(document, 'D', key),
-                    );
-                return entries(elements(inherited('Order')), { groups: numbers(read(document, 'OCGs')), locked: numbers(dictionary.get('Locked')), radios: elements(inherited('RBGroups')).map(numbers), seen: new Set() });
+                const inherited = (key: string) => Option.getOrElse(PdfObject.present(dictionary.get(key)), () => read(document, 'D', key));
+                return entries(PdfObject.elements(inherited('Order')), { groups: numbers(read(document, 'OCGs')), locked: numbers(dictionary.get('Locked')), radios: PdfObject.elements(inherited('RBGroups')).map(numbers), seen: HashSet.empty() });
             },
-            catch: PdfError.of(ENGINE, subject),
+            catch: PdfError.from(ENGINE, subject),
         });
     }),
     setVisible: Effect.fn('OptionalContent.setVisible')(function* (document: PDFDocument, group: number, visible: boolean) {
         const subject = `optional content group ${group}`;
-        const groups = yield* Effect.try({ try: () => elements(read(document, 'OCGs')), catch: PdfError.of(ENGINE, subject) });
+        const groups = yield* Effect.try({ try: () => PdfObject.elements(read(document, 'OCGs')), catch: PdfError.from(ENGINE, subject) });
         const target = yield* pick(groups, group, 'optional content group');
-        const loaded = yield* Effect.try({ try: () => layer(document, groups, target), catch: PdfError.of(ENGINE, subject) }).pipe(Effect.flatMap((found) => Effect.fromOption(found).pipe(Effect.mapError(PdfError.of({ _tag: 'Unsupported', engine: 'mupdf' }, `${subject} render state`)))));
+        const loaded = yield* Effect.try({ try: () => layer(document, groups, target), catch: PdfError.from(ENGINE, subject) }).pipe(Effect.flatMap((found) => Effect.fromOption(found, () => PdfError.of({ _tag: 'Unsupported', engine: 'mupdf' }, `${subject} render state`))));
         yield* Effect.try({
             try: () => {
                 document.setLayerVisible(loaded, visible);
                 place(
-                    held(read(document), 'D', () => document.newDictionary()),
+                    PdfObject.ensure(read(document), 'D', () => document.newDictionary()),
                     target,
                     visible,
                 );
             },
-            catch: PdfError.of(ENGINE, subject),
+            catch: PdfError.from(ENGINE, subject),
         });
     }),
     create: Effect.fn('OptionalContent.create')(function* (document: PDFDocument, { name, intent, visible }: Definition) {
         return yield* Effect.try({
             try: () => {
-                const properties = held(document.getTrailer().get('Root'), 'OCProperties', () => document.newDictionary());
+                const properties = PdfObject.ensure(document.getTrailer().get('Root'), 'OCProperties', () => document.newDictionary());
                 const group = document.addObject({ Type: 'OCG', ...(intent === undefined ? {} : { Intent: intent }) });
                 group.put('Name', document.newString(name));
-                const defaults = held(properties, 'D', () => document.newDictionary());
-                held(properties, 'OCGs', () => document.newArray()).push(group);
+                const defaults = PdfObject.ensure(properties, 'D', () => document.newDictionary());
+                PdfObject.ensure(properties, 'OCGs', () => document.newArray()).push(group);
                 place(defaults, group, visible);
-                held(defaults, 'Order', () => document.newArray()).push(group);
+                PdfObject.ensure(defaults, 'Order', () => document.newArray()).push(group);
                 return group;
             },
-            catch: PdfError.of(ENGINE, `optional content group ${name}`),
+            catch: PdfError.from(ENGINE, `optional content group ${name}`),
         });
     }),
     flatten: Effect.fn('OptionalContent.flatten')(function* (document: PDFDocument) {
@@ -188,7 +160,7 @@ const OptionalContent = {
                     .forEach((loaded) => document.setLayerVisible(loaded, true));
                 return { groups } as const;
             },
-            catch: PdfError.of(ENGINE, 'optional content'),
+            catch: PdfError.from(ENGINE, 'optional content'),
         });
     }),
 } as const;

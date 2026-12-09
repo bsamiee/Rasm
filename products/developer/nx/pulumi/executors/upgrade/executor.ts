@@ -1,7 +1,7 @@
 import { join, posix } from 'node:path';
 import { executor } from '@rasm/nx/executor';
-import { newest } from '@rasm/nx/newest';
-import { run } from '@rasm/process/run';
+import { selectNewest } from '@rasm/nx/release/select-newest';
+import { run } from '@rasm/process/child/run';
 import { Array, Cause, Console, DateTime, Effect, FileSystem, Record, Result, Schema, SemVer, String, Struct } from 'effect';
 import { HttpClient, HttpClientResponse } from 'effect/http';
 import { applyEdits, modify } from 'jsonc-parser';
@@ -9,7 +9,7 @@ import { applyEdits, modify } from 'jsonc-parser';
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Options = Schema.Struct({
-    dryRun: Schema.Boolean.annotate({ description: 'Default from NX_DRY_RUN' }).pipe(Schema.optionalKey),
+    dryRun: executor.dryRun,
 }).annotate({
     description: 'Moves nx.metadata.pulumi package versions and asset URLs with digests to the newest GitHub release, and Terraform provider versions to the newest their registry lists, prereleases counting unless they name a commit build or predate the pinned release',
 });
@@ -41,7 +41,7 @@ const Pages = Listing.pipe(Schema.fromJsonString, Schema.Array);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const upgradePulumi = executor(Options, function* ({ dryRun }, { project, root }) {
+const upgrade = executor(Options, function* ({ dryRun }, { project, root }) {
     const [fs, http] = yield* Effect.all([FileSystem.FileSystem, Effect.map(HttpClient.HttpClient, HttpClient.filterStatusOk)]);
     const file = posix.join(project.data.root, 'package.json');
     const { nx } = yield* fs.readFileString(join(root, file)).pipe(Effect.flatMap((text) => Schema.decodeEffect(ManifestMetadata)(text).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} does not decode`)))));
@@ -82,7 +82,7 @@ const upgradePulumi = executor(Options, function* ({ dryRun }, { project, root }
     const moves = pins.flatMap(({ path, subject, from, current, edits }) => {
         const versions = (listings[subject] ?? []).flatMap(Struct.get('versions'));
         const releases = Array.filterMap(versions, (release) => Result.map(SemVer.parse(release.version), (version) => ({ version, published: release.discovered, edits: edits(release.version, release.assets) }))).filter((release) => release.edits.length > 0);
-        return Array.fromOption(newest(current, releases)).map((to) => ({ path, subject, from, ...to }));
+        return Array.fromOption(selectNewest(current, releases)).map((to) => ({ path, subject, from, ...to }));
     });
     yield* Effect.forEach(moves, ({ path, subject, from, version, published }) => Console.log([path.join('.'), subject, from, '->', SemVer.format(version), ...Array.fromNullishOr(published).map((at) => `published ${DateTime.formatIso(at)}`), 'in', file].join(' ')), { discard: true });
     yield* fs.readFileString(join(root, file)).pipe(
@@ -99,4 +99,4 @@ const upgradePulumi = executor(Options, function* ({ dryRun }, { project, root }
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { upgradePulumi };
+export { upgrade };

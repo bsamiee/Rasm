@@ -18,7 +18,7 @@ package struct AppleEventFailure: ModuleError, Equatable {
         case undeclared
         case osa(Status)
         case foundation(NSError)
-        case unmatched(Unmatched)
+        case unmatched(SearchError)
         case encodingFailed
         case activating
         case notPermitted(Status, settings: URL)

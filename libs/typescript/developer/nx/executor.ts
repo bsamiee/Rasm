@@ -1,7 +1,10 @@
+import { resolve } from 'node:path';
 import type { ExecutorContext, ProjectGraphProjectNode, TaskGraph } from '@nx/devkit';
 import { type BatchExecutorTaskResult, createTaskId } from '@nx/devkit/internal';
-import { Array, Cause, Config, ConfigProvider, Console, Effect, type Layer, Pull, Record, Schema, Stream, String } from 'effect';
-import { runtime } from '#/runtime';
+import { run } from '@rasm/process/child/run';
+import { Array, Cause, Config, ConfigProvider, Console, Effect, Function, type Layer, Predicate, Pull, Record, Schema, SchemaTransformation, Stream, String } from 'effect';
+import { CommandLine } from 'effect/process';
+import { Runtime } from '#/runtime';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -16,30 +19,50 @@ class Run extends Schema.Opaque<Run>()(
     }),
 ) {}
 
+class Command extends Schema.Opaque<Command>()(
+    Schema.Struct({
+        command: Schema.NonEmptyArray(Schema.String),
+        cwd: Schema.optionalKey(Schema.String),
+        env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+        forwardAllArgs: Schema.optionalKey(Schema.Boolean),
+    }),
+) {
+    static readonly Entry = Schema.Union([Schema.NonEmptyArray(Schema.String), Command]).pipe(Schema.decodeTo(Command, SchemaTransformation.transform({ decode: (entry) => (Predicate.hasProperty(entry, 'command') ? entry : { command: entry }), encode: Function.identity })));
+    static readonly run = (stated: Command, options: { readonly root: string; readonly cwd: string; readonly env?: Record.ReadonlyRecord<string, string> | undefined; readonly dryRun: boolean; readonly __unparsed__: readonly string[] }) => {
+        const argv = (stated.forwardAllArgs ?? true) ? Array.appendAll(stated.command, options.__unparsed__) : stated.command;
+        return options.dryRun ? Console.log(`would run: ${CommandLine.display(argv)}`) : run(argv, { cwd: resolve(options.root, stated.cwd ?? options.cwd), env: { ...options.env, ...stated.env }, stdout: 'inherit', stderr: 'inherit' });
+    };
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const defaulted = <S extends Schema.Top>(schema: S, fallback: S['Type'], description?: string) => schema.pipe(Schema.withDecodingDefaultKey(Effect.succeed(fallback))).annotate(description === undefined ? { default: fallback } : { description, default: fallback });
 
 const decodeOptions = <S extends ExecutorOptions>(options: S) =>
     Effect.fnUntraced(function* (raw: unknown) {
-        const [stated, run] = yield* Effect.all([Schema.decodeUnknownEffect(options)(raw), Schema.decodeUnknownEffect(Run)(raw)]);
-        return { ...stated, dryRun: run.dryRun, __unparsed__: run.__unparsed__.filter((word) => !('dryRun' in options.fields && /^--(?:no-)?dry-?run(?:=|$)/iu.test(word))) };
+        const [stated, base] = yield* Effect.all([Schema.decodeUnknownEffect(options)(raw), Schema.decodeUnknownEffect(Run)(raw)]);
+        return { ...stated, dryRun: base.dryRun, __unparsed__: base.__unparsed__.filter((word) => !('dryRun' in options.fields && /^--(?:no-)?dry-?run(?:=|$)/iu.test(word))) };
     });
 
-const batch = <S extends ExecutorOptions>(options: S, body: (tasks: readonly { readonly id: string; readonly options: S['Type'] & Run; readonly project: ProjectGraphProjectNode }[], context: ExecutorContext) => Stream.Stream<BatchExecutorTaskResult, Error | readonly Error[], Layer.Success<typeof runtime.layer>>) => {
+const batch = <S extends ExecutorOptions>(
+    options: S,
+    body: (tasks: readonly { readonly id: string; readonly target: string; readonly options: S['Type'] & Run; readonly project: ProjectGraphProjectNode }[], context: ExecutorContext) => Stream.Stream<BatchExecutorTaskResult, Error | readonly Error[], Layer.Success<typeof Runtime.layer>>,
+) => {
     const decode = decodeOptions(options);
     return Object.assign(
         (...call: readonly [raw: unknown, context: ExecutorContext] | readonly [graph: TaskGraph, raw: Record.ReadonlyRecord<string, unknown>, overrides: unknown, context: ExecutorContext]) => {
-            const alone = call.length === 2;
-            const context = alone ? call[1] : call[3];
+            const singleTask = call.length === 2;
+            const context = singleTask ? call[1] : call[3];
             const { projectName = '', targetName = '', configurationName, projectGraph } = context;
-            const stated = alone ? [[createTaskId(projectName, targetName, configurationName), projectName, call[0]] as const] : Record.values(call[0].tasks).map(({ id, target }) => [id, target.project, call[1][id]] as const);
-            return Effect.forEach(stated, ([id, name, raw]) => Effect.map(Effect.all([decode(raw), Effect.fromNullishOr(projectGraph.nodes[name])]), ([decoded, project]) => ({ id, options: decoded, project })))
+            const stated = singleTask ? [[createTaskId(projectName, targetName, configurationName), projectName, targetName, call[0]] as const] : Record.values(call[0].tasks).map(({ id, target }) => [id, target.project, target.target, call[1][id]] as const);
+            return Effect.forEach(stated, ([id, name, target, raw]) => Effect.map(Effect.all([decode(raw), Effect.fromNullishOr(projectGraph.nodes[name])]), ([decoded, project]) => ({ id, target, options: decoded, project })))
                 .pipe(
                     Effect.map((tasks) => body(tasks, context)),
                     Stream.unwrap,
-                    Stream.tap(({ result }) => Effect.when(Console.log(result.terminalOutput), Effect.succeed(alone && String.isNonEmpty(result.terminalOutput)))),
+                    Stream.tap(({ result }) => Effect.when(Console.log(result.terminalOutput), Effect.succeed(singleTask && String.isNonEmpty(result.terminalOutput)))),
                     Stream.map(({ task, result }) => ({ task, result, success: result.success })),
-                    Stream.mapError(runtime.normalizeError),
-                    Stream.provide(runtime.layer),
+                    Stream.mapError(Runtime.normalizeError),
+                    Stream.provide(Runtime.layer),
                     Stream.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv()),
                     Stream.toReadableStream(),
                 )
@@ -61,7 +84,7 @@ const executor = Object.assign(
                 readonly files: Effect.Effect<readonly string[], Cause.NoSuchElementError>;
                 readonly outputs: (target: string) => Effect.Effect<readonly string[], Cause.NoSuchElementError>;
             },
-        ) => Effect.fn.Return<unknown, Error | readonly Error[] | Cause.Done<string>, runtime['Services']>,
+        ) => Effect.fn.Return<unknown, Error | readonly Error[] | Cause.Done<string>, Runtime['Services']>,
     ) => {
         const [decode, operate] = [decodeOptions(options), Effect.fnUntraced(body)];
         return Object.assign(
@@ -85,12 +108,20 @@ const executor = Object.assign(
                     yield* Pull.catchDone(operate(decoded, { ...context, project, files: outputs(target), outputs }), Console.log);
                     return { success: true };
                 },
-                (effect) => runtime(effect),
+                (effect) => Runtime(effect),
             ),
             { options },
         );
     },
-    { batch },
+    {
+        batch,
+        Command,
+        dryRun: Schema.Boolean.annotate({ description: 'Default from NX_DRY_RUN' }).pipe(Schema.optionalKey),
+        cwd: defaulted(Schema.String, '.', 'Working directory relative to the workspace root'),
+        outputs: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Paths declared as task outputs via {options.outputs.<n>}' }),
+        env: Schema.Record(Schema.String, Schema.String).annotate({ description: 'Environment variables supplied to the commands' }).pipe(Schema.optionalKey),
+        defaulted,
+    },
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

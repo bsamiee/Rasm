@@ -1,6 +1,6 @@
 import type { Project, premierepro, Sequence } from '@adobe/premierepro';
 import { Containment } from '@rasm/object-model/containment';
-import { HostError } from '@rasm/object-model/errors';
+import { ObjectModelError } from '@rasm/object-model/errors';
 import { UxpHost } from '@rasm/uxp/host';
 import { Array, Context, Effect, Layer, Option, Predicate, Schema } from 'effect';
 
@@ -11,14 +11,14 @@ const Guided = Schema.Struct({ guid: Schema.Unknown });
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Premiere extends Context.Service<Premiere, premierepro>()('@rasm/premierepro/scripting/application/Premiere') {
-    static readonly layer = Layer.effect(Premiere)(UxpHost.require('premierepro', Module));
+class PremierePro extends Context.Service<PremierePro, premierepro>()('@rasm/premierepro/scripting/application/PremierePro') {
+    static readonly layer = Layer.effect(PremierePro)(UxpHost.require('premierepro', Module));
     static readonly snapshot = Effect.gen(function* () {
-        const { Project: projects } = yield* Premiere;
-        const project = Option.fromNullishOr(yield* Effect.tryPromise({ try: () => projects.getActiveProject(), catch: HostError.refused('active project') }));
+        const { Project: projects } = yield* PremierePro;
+        const project = Option.fromNullishOr(yield* Effect.tryPromise({ try: () => projects.getActiveProject(), catch: ObjectModelError.refused('active project') }));
         const sequences = yield* Option.match(project, {
             onNone: () => Effect.succeed(Array.empty<Sequence>()),
-            onSome: (open) => Effect.tryPromise({ try: () => open.getSequences(), catch: HostError.refused(`sequences of project ${open.name}`) }),
+            onSome: (open) => Effect.tryPromise({ try: () => open.getSequences(), catch: ObjectModelError.refused(`sequences of project ${open.name}`) }),
         });
         const containment = new Containment(
             { project: Option.getOrUndefined(project) },
@@ -29,9 +29,9 @@ class Premiere extends Context.Service<Premiere, premierepro>()('@rasm/premierep
         );
         return { containment, sequences };
     });
-    static readonly execute = (code: string) => Effect.flatMap(Premiere.snapshot, ({ containment }) => UxpHost.execute(containment, code));
+    static readonly execute = (code: string) => Effect.flatMap(PremierePro.snapshot, ({ containment }) => UxpHost.execute(containment, code));
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Premiere };
+export { PremierePro };

@@ -1,6 +1,6 @@
-import { HostError } from '@rasm/object-model/errors';
+import { ObjectModelError } from '@rasm/object-model/errors';
 import { Specifier } from '@rasm/object-model/specifier';
-import { Unmatched } from '@rasm/search/errors';
+import { SearchError } from '@rasm/search/errors';
 import type { File } from 'adobe:uxp';
 import { Array, Effect, Option, Schema } from 'effect';
 import { Illustrator } from '#/scripting/application';
@@ -15,11 +15,11 @@ const Bounds = Schema.Union([Schema.Struct({ bounds: Rect }).pipe(Schema.encodeK
 const render = Effect.fnUntraced(function* (target: Specifier, written: File) {
     const { containment, ImageCaptureOptions } = yield* Illustrator;
     const [found, first] = yield* Effect.all([containment.resolve(target), containment.resolve(Specifier.make({ steps: Array.take(target.steps, 1) }))]);
-    const unmatched = () => Unmatched.of({ subject: 'document, artboard, or page item', query: Option.some(target.path) });
+    const unmatched = () => SearchError.of({ subject: 'document, artboard, or page item', query: Option.some(target.path) });
     const [document, { bounds }] = yield* Effect.all([Effect.fromOption(Schema.decodeUnknownOption(Illustrator.Document)(first), unmatched), Effect.fromOption(Schema.decodeUnknownOption(Bounds)(found), unmatched)]);
     yield* Effect.try({
         try: () => document.imageCapture(written, bounds, new ImageCaptureOptions({ resolution: 72, transparency: true, antiAliasing: true })),
-        catch: HostError.refused(`imageCapture of ${bounds.join(' ')} to ${written.nativePath}`),
+        catch: ObjectModelError.refused(`imageCapture of ${bounds.join(' ')} to ${written.nativePath}`),
     });
 });
 

@@ -2,16 +2,16 @@ import AppKit
 import CasePaths
 import CasePathsCore
 import CoreGraphics
-package import Encoding
+import Encoding
 import Foundation
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-package struct ActionStep: TaggedDecoding, Sendable, CustomStringConvertible {
+package struct ActionStep: Decodable, Sendable, CustomStringConvertible {
     static let once = Input.Schedule(count: 1, every: nil, jitter: .zero)
     static let everyEdge: Set<Input.Edge> = Set(Input.Edge.allCases)
 
-    package enum Tag: String, Decodable, Sendable {
+    private enum Tag: String, Decodable, Sendable {
         case key, pointer, press, hold
     }
 
@@ -51,12 +51,12 @@ package struct ActionStep: TaggedDecoding, Sendable, CustomStringConvertible {
                 self = .text(text)
                 return
             }
-            let bounds: [Int] = try value.decode([Int].self)
-            let end: (partialValue: Int, overflow: Bool)? = bounds.count == 2 ? bounds[0].addingReportingOverflow(bounds[1]) : nil
-            guard let end, !end.overflow, bounds.allSatisfy({ bound in bound >= 0 }) else {
-                throw DecodingError.dataCorruptedError(in: value, debugDescription: "\(bounds) is not text or [location, length] within \(Int.max)")
+            let span: Control.TextRange = try value.decode(Control.TextRange.self)
+            let end: (partialValue: Int, overflow: Bool) = span.location.addingReportingOverflow(span.length)
+            guard !end.overflow, span.location >= 0, span.length >= 0 else {
+                throw DecodingError.dataCorruptedError(in: value, debugDescription: "\(span) is not text or {location, length} within \(Int.max)")
             }
-            self = .characters(bounds[0]..<end.partialValue)
+            self = .characters(span.location..<end.partialValue)
         }
 
         var description: String {
@@ -121,7 +121,7 @@ package struct ActionStep: TaggedDecoding, Sendable, CustomStringConvertible {
 
         struct Attempt: Encodable, Equatable, Sendable {
             let route: InputRoute.Kind
-            let failure: ApplicationFailure
+            let failure: AutomationError
         }
 
         struct PopUp: Encodable, Equatable, Sendable {
@@ -173,7 +173,7 @@ package struct ActionStep: TaggedDecoding, Sendable, CustomStringConvertible {
         var resolved: Resolved?
         var evidence: Evidence?
         var openedContainer: Int?
-        var restored: ApplicationFailure?
+        var restored: AutomationError?
     }
 
     enum Scrolling {
@@ -232,7 +232,7 @@ package struct ActionStep: TaggedDecoding, Sendable, CustomStringConvertible {
     typealias Read = (element: Element, handles: [AXUIElement])
     typealias InputEnvironment = (
         layout: @Sendable (Character, Set<Modifier>) -> [Stroke]?,
-        frame: @Sendable (SIMD2<Double>?) throws(ApplicationFailure) -> Duration,
+        frame: @Sendable (SIMD2<Double>?) throws(AutomationError) -> Duration,
         doubleClick: Duration,
         keyRepeat: (delay: Duration, interval: Duration)?,
     )
@@ -274,8 +274,8 @@ extension ActionStep {
         self.init(action: .arrange(ref: ref, change: change, motion: motion), from: .accessibility)
     }
 
-    package init(tag: Tag, from decoder: any Decoder) throws {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
+    package init(from decoder: any Decoder) throws {
+        let (tag, fields) = try decoder.decodeTag(Tag.self, keyedBy: CodingKeys.self)
         let longest = Int(Duration.seconds(120) / .milliseconds(1))
         let pacing = { () throws -> (hold: Duration, schedule: Input.Schedule, edges: Set<Input.Edge>, rules: [Rule]) in
             let hold: Duration = try fields.decodeIfPresent(Milliseconds.self, forKey: .hold)?.duration ?? .zero

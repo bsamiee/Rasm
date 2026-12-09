@@ -2,23 +2,24 @@ import { Action } from '@rasm/macos-automation/action';
 import type { Event } from '@rasm/macos-automation/application/event';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import type { Capture } from '@rasm/macos-automation/capture';
-import { AutomationClient } from '@rasm/macos-automation/client';
+import { AutomationClient } from '@rasm/macos-automation/client.node';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { Element } from '@rasm/macos-automation/interface/element';
-import { InterfaceMap } from '@rasm/macos-automation/interface/map';
+import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
+import { ToolCall } from '@rasm/mcp/protocol/tool-call';
 import { Server } from '@rasm/mcp/server';
-import { ToolCall } from '@rasm/mcp/server/tool-call';
-import { Array, Cause, Data, Effect, Equal, Function, HashSet, Match, Option, Predicate, Ref, Result, Schema, Stream, Struct, UndefinedOr } from 'effect';
+import { Array, Data, Effect, Equal, Function, HashSet, Match, Option, Predicate, Ref, Result, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import type { Tool } from 'effect/ai';
-import { Tools } from '#/definitions';
+import { AutomationToolsError } from '#/errors';
 import { InterfaceIndex } from '#/handle/interface-index';
-import { Target } from '#/handle/target';
 import { View } from '#/handlers/view';
+import { Target } from '#/target';
+import { Tools } from '#/tools';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Current = Effect.Success<typeof Target.current>;
-type Sample = (typeof Action.Input.Type)['pointer'];
+type Sample = (typeof Action.PointerInput.Type)['pointer'];
 type Delivered = (typeof Action.Outcome.Type)['outcomes'][number];
 type Contact = Data.TaggedEnum<{ Key: Pick<typeof Action.Step.cases.key.Type, 'key' | 'text'>; Button: { readonly button: NonNullable<(typeof Action.Step.cases.pointer.Type)['button']> }; Wheel: object }>;
 
@@ -170,7 +171,9 @@ const Act = {
                         Stream.mapEffect(
                             Effect.fnUntraced(function* (group) {
                                 const { operation, step } = Array.headNonEmpty(group);
-                                const drawn = yield* Option.map(operation, (payload) => linked(target.row).pipe(Effect.flatMap(Option.match({ onNone: () => new Cause.NoSuchElementError(`linked source of ${target.row.name}`), onSome: (from) => from.operate(payload) })), Effect.result)).pipe(Effect.transposeOption);
+                                const drawn = yield* Option.map(operation, (payload) => linked(target.row).pipe(Effect.flatMap(Option.match({ onNone: () => AutomationToolsError.of({ _tag: 'Unsupported', capability: 'linkedSource' }, target.row.name), onSome: (from) => from.operate(payload) })), Effect.result)).pipe(
+                                    Effect.transposeOption,
+                                );
                                 const source = Option.filter(Option.firstSomeOf([Option.map(View.front(state), (number): Capture['source'] => ({ _tag: 'windows', numbers: [number] })), Option.map(targetRef(step), (ref): Capture['source'] => ({ _tag: 'element', ref }))]), () => recording);
                                 const delivered = yield* Effect.when(
                                     server.act({ instance: live.instance, steps: Array.map(group, (each) => each.step), ...Option.match(source, { onNone: () => ({}), onSome: (from) => ({ record: { source: from, longestSide: Option.some(side), keyFrameLimit: Tools.frames } }) }) }),
@@ -191,9 +194,7 @@ const Act = {
                     const next = { state: Option.match(last, { onNone: () => state, onSome: (held) => held.state }), rest: left };
                     const more = Option.liftPredicate(next, () => Array.isReadonlyArrayNonEmpty(left) && Array.isReadonlyArrayEmpty(unsent) && !sent.some(({ outcomes }) => outcomes.some(ends)));
                     const responding = Instance.State.matchOrElse(next.state, { running: ({ status }) => status._tag === 'responding' }, Function.constFalse);
-                    if (Option.isSome(more) && responding) {
-                        yield* Effect.ignore(InterfaceIndex.read(target));
-                    }
+                    yield* InterfaceIndex.read(target).pipe(Effect.ignore, Effect.when(Effect.succeed(Option.isSome(more) && responding)));
                     return [[...sent.map((each) => Result.succeed(each)), ...unsent], more] as const;
                 }),
             ),

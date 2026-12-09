@@ -23,6 +23,7 @@ type Spec<A, P, E> = {
     readonly content: Component.Mountable<P, E, Requirements>;
     readonly props: (layer: { readonly ground: Ground }) => P;
     readonly settle: (event: E) => Option.Option<A>;
+    readonly close?: (() => Effect.Effect<Option.Option<A>>) | undefined;
 };
 
 type Entry = {
@@ -31,6 +32,7 @@ type Entry = {
     readonly placement: (typeof Placement)['Type'];
     readonly frame: Spec<unknown, unknown, unknown>['frame'];
     readonly done: Deferred.Deferred<unknown>;
+    readonly close: Option.Option<() => Effect.Effect<Option.Option<unknown>>>;
     readonly draw: (h: OpenTui.H<(typeof Message)['Type']>, ground: Ground) => View.Child<(typeof Message)['Type'], Requirements>;
 };
 
@@ -58,7 +60,9 @@ const Placement = Schema.TaggedUnion({
     Anchored: { anchor: Rect, align: Align },
 });
 
-const Message = UiSchema.TaggedEnum({ Settled: { id: Schema.Int, value: Schema.Unknown }, Measured: { id: Schema.Int, size: Size } });
+const Outcome = Schema.TaggedUnion({ Answered: { id: Schema.Int, value: Schema.Unknown }, Dismissed: { id: Schema.Int } });
+
+const Message = UiSchema.TaggedEnum({ Settled: { id: Schema.Int, value: Schema.Unknown }, Dismissed: { id: Schema.Int }, Measured: { id: Schema.Int, size: Size } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -103,13 +107,12 @@ const resizes = (node: BoxRenderable) =>
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Settle extends Command.Service<Settle>()('@rasm/tui/Overlay/Settle', { args: { id: Schema.Int, value: Schema.Unknown } }) {}
-
 class Overlay extends Context.Service<
     Overlay,
     {
         readonly open: <A, P, E>(spec: Spec<A, P, E>) => Effect.Effect<A>;
         readonly settle: (id: number, value: unknown) => Effect.Effect<void>;
+        readonly close: (id: number) => Effect.Effect<boolean>;
     }
 >()('@rasm/tui/overlay') {
     // --- [SCHEMAS]
@@ -119,8 +122,6 @@ class Overlay extends Context.Service<
     static readonly Placement = Placement;
 
     static readonly Rect = Rect;
-
-    static readonly Settle = Settle;
 
     // --- [STATE]
 
@@ -151,8 +152,11 @@ class Overlay extends Context.Service<
         Settle.toLayer(
             Overlay.useSync(
                 (overlay) =>
-                    ({ id, value }: { readonly id: number; readonly value: unknown }) =>
-                        overlay.settle(id, value),
+                    ({ outcome }: { readonly outcome: (typeof Outcome)['Type'] }) =>
+                        Outcome.match(outcome, {
+                            Answered: ({ id, value }) => overlay.settle(id, value),
+                            Dismissed: ({ id }) => Effect.asVoid(overlay.close(id)),
+                        }),
             ),
         ).pipe(
             Layer.provideMerge(
@@ -168,6 +172,12 @@ class Overlay extends Context.Service<
                             registry.update(Overlay.stack, change);
                             keymap.scopes(registry.get(Overlay.stack).map(({ id, kind }) => ({ scope: id, blocks: Kind.guards.Modal(kind) })));
                         };
+                        const finish = (id: number, value: unknown) =>
+                            Array.findFirst(registry.get(Overlay.stack), (held) => held.id === id).pipe(
+                                Option.map(({ done }) => Deferred.succeed(done, value)),
+                                Effect.transposeOption,
+                                Effect.asVoid,
+                            );
                         registry.set(Overlay.viewport, Option.some(size));
                         yield* Effect.acquireRelease(
                             Effect.sync(() =>
@@ -178,7 +188,7 @@ class Overlay extends Context.Service<
                             (detach) => Effect.sync(detach),
                         );
                         return Overlay.of({
-                            open: Effect.fnUntraced(function* <A, P, E>({ result, content, props, settle, kind = Kind.cases.Modal.make({}), placement = Placement.cases.Center.make({}), frame }: Spec<A, P, E>) {
+                            open: Effect.fnUntraced(function* <A, P, E>({ result, content, props, settle, close, kind = Kind.cases.Modal.make({}), placement = Placement.cases.Center.make({}), frame }: Spec<A, P, E>) {
                                 const id = yield* Ref.getAndUpdate(counter, Number.increment);
                                 const done = yield* Deferred.make<unknown>();
                                 const scoped = Component.provide(content, Layer.succeed(KeyMap.Scope, Option.some(id)));
@@ -188,6 +198,7 @@ class Overlay extends Context.Service<
                                     placement,
                                     frame,
                                     done,
+                                    close: Option.fromUndefinedOr(close),
                                     draw: (h, ground) =>
                                         scoped(h, {
                                             key: String(id),
@@ -224,11 +235,21 @@ class Overlay extends Context.Service<
                                 );
                                 return yield* Deferred.await(done).pipe(Effect.flatMap(Schema.decodeUnknownEffect(result)), Effect.orDie);
                             }, Effect.scoped),
-                            settle: (id, value) =>
+                            settle: finish,
+                            close: (id) =>
                                 Array.findFirst(registry.get(Overlay.stack), (held) => held.id === id).pipe(
-                                    Option.map(({ done }) => Deferred.succeed(done, value)),
-                                    Effect.transposeOption,
-                                    Effect.asVoid,
+                                    Option.flatMap(({ close }) => close),
+                                    Option.match({
+                                        onNone: () => Effect.succeed(false),
+                                        onSome: (request) =>
+                                            Effect.flatMap(
+                                                request(),
+                                                Option.match({
+                                                    onNone: () => Effect.succeed(false),
+                                                    onSome: (value) => Effect.as(finish(id, value), true),
+                                                }),
+                                            ),
+                                    }),
                                 ),
                         });
                     }),
@@ -267,19 +288,24 @@ class Overlay extends Context.Service<
                                 Option.getOrElse(() => true),
                             );
                         const reclaim = (target: Renderable | null, previous: Renderable | null) => {
-                            if (target !== null && keymap.live(Option.some(id)) && beneath(target)) {
-                                Option.fromNullishOr(previous).pipe(
-                                    Option.filter((held) => !held.isDestroyed && !beneath(held)),
-                                    Option.match({
-                                        onNone: () => {
-                                            target.blur();
-                                        },
-                                        onSome: (held) => {
-                                            held.focus();
-                                        },
-                                    }),
-                                );
-                            }
+                            Option.fromNullishOr(target).pipe(
+                                Option.filter((held) => keymap.live(Option.some(id)) && beneath(held)),
+                                Option.match({
+                                    onNone: Function.constVoid,
+                                    onSome: (held) =>
+                                        Option.fromNullishOr(previous).pipe(
+                                            Option.filter((prior) => !prior.isDestroyed && !beneath(prior)),
+                                            Option.match({
+                                                onNone: () => {
+                                                    held.blur();
+                                                },
+                                                onSome: (prior) => {
+                                                    prior.focus();
+                                                },
+                                            }),
+                                        ),
+                                }),
+                            );
                         };
                         node.ctx.on(CliRenderEvents.FOCUSED_RENDERABLE, reclaim);
                         reclaim(node.ctx.currentFocusedRenderable, null);
@@ -331,14 +357,15 @@ class Overlay extends Context.Service<
         init: () => ({ sizes: {} }),
         update: ($, message) =>
             Message.match(message, {
-                Settled: ({ id, value }) => $.run(Settle.make({ id, value })),
+                Settled: ({ id, value }) => $.run(Settle.make({ outcome: Outcome.cases.Answered.make({ id, value }) })),
+                Dismissed: ({ id }) => $.run(Settle.make({ outcome: Outcome.cases.Dismissed.make({ id }) })),
                 Measured: ({ id, size }) => $.evolve({ sizes: Record.filter(Record.set($.model.sizes, String(id), size), (_, key) => $.reads.layers.some((held) => String(held.id) === key)) }),
             }),
         view: (h, model) => {
             const { theme, layers, viewport, insets } = h.reads;
             const first = Array.findFirstIndex(layers, ({ kind }) => Kind.guards.Modal(kind));
             const edge = theme.space('inset');
-            return h.box.style({ position: 'absolute', top: 0, left: 0 }).children(
+            return h.box.style({ position: 'absolute', top: 0, left: 0, ...Option.getOrUndefined(viewport) }).children(
                 Option.match(viewport, {
                     onNone: () => [],
                     onSome: (bounds) => {
@@ -360,6 +387,21 @@ class Overlay extends Context.Service<
                                     ...Overlay.#place({ placement: entry.placement, viewport: bounds, area, size: Option.getOrElse(Record.get(model.sizes, String(entry.id)), () => ({ width: 0, height: 0 })), edge }),
                                 })
                                 .children(frame);
+                            const backdrop = (paint: boolean) =>
+                                h.box
+                                    .style({
+                                        position: 'absolute',
+                                        top: 0,
+                                        left: 0,
+                                        ...bounds,
+                                        ...(paint
+                                            ? theme.scrim().pipe(
+                                                  Option.filter(() => Option.contains(first, index)),
+                                                  Option.match({ onNone: () => ({}), onSome: (backgroundColor) => ({ backgroundColor }) }),
+                                              )
+                                            : {}),
+                                    })
+                                    .on('mousedown', () => Message.Dismissed({ id: entry.id }), { preventDefault: true });
                             return Kind.match(entry.kind, {
                                 Modal: () =>
                                     h.box
@@ -376,13 +418,13 @@ class Overlay extends Context.Service<
                                             paddingTop: edge.y + insets.top,
                                             paddingBottom: edge.y + insets.bottom,
                                             ...flow(entry.placement),
-                                            ...theme.scrim().pipe(
-                                                Option.filter(() => Option.contains(first, index)),
-                                                Option.match({ onNone: () => ({}), onSome: (backgroundColor) => ({ backgroundColor }) }),
-                                            ),
                                         })
-                                        .children(Placement.match(entry.placement, { Center: () => frame, Edge: () => frame, Anchored: () => placed })),
-                                Popover: () => placed,
+                                        .children(backdrop(true), Placement.match(entry.placement, { Center: () => frame, Edge: () => frame, Anchored: () => placed })),
+                                Popover: () =>
+                                    h.box
+                                        .key(String(entry.id))
+                                        .style({ position: 'absolute', top: 0, left: 0, ...bounds })
+                                        .children(backdrop(false), placed),
                                 Notification: () => placed,
                             });
                         });
@@ -392,6 +434,8 @@ class Overlay extends Context.Service<
         },
     });
 }
+
+class Settle extends Command.Service<Settle>()('@rasm/tui/Overlay/Settle', { args: { outcome: Outcome } }) {}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

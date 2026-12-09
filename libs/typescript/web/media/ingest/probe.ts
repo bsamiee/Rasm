@@ -1,10 +1,10 @@
 import { Array, ByteSize, Duration, Effect, Function, Match, Number, Option, Order, Predicate, Result, Schema, Stream, type Types } from 'effect';
 import { ALL_FORMATS, AudioSampleSink, BlobSource, CanvasSink, Input, type InputTrack } from 'mediabunny';
 import { MediaAsset } from '#/asset';
-import { Rendition } from '#/asset/rendition';
 import { MediaError } from '#/errors';
+import { encodePlaceholder } from '#/ingest/encode-placeholder';
 import { Encoder } from '#/ingest/encoder';
-import { encodePlaceholder } from '#/ingest/placeholder';
+import { Rendition } from '#/rendition';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -22,7 +22,7 @@ const ranged = ({ transfer }: VideoColorSpaceInit) =>
 const pictured = Effect.fnUntraced(function* (source: ImageBitmap, { ladder, concurrency, subject, original }: { readonly ladder: typeof Rendition.Ladder.Type; readonly concurrency: Types.Concurrency; readonly subject: string; readonly original: Option.Option<{ readonly mime: string; readonly size: number }> }) {
     const scale = Math.min(1, 100 / Math.max(source.width, source.height));
     const sample = new OffscreenCanvas(Math.max(1, Math.round(source.width * scale)), Math.max(1, Math.round(source.height * scale)));
-    const context = yield* Effect.mapError(Effect.fromNullishOr(sample.getContext('2d', { colorSpace: 'display-p3' })), MediaError.of({ _tag: 'Unsupported' }, subject));
+    const context = yield* Effect.mapError(Effect.fromNullishOr(sample.getContext('2d', { colorSpace: 'display-p3' })), MediaError.from({ _tag: 'Unsupported' }, subject));
     context.imageSmoothingQuality = 'high';
     context.drawImage(source, 0, 0, sample.width, sample.height);
     const placeholder = yield* Effect.fromResult(encodePlaceholder(context.getImageData(0, 0, sample.width, sample.height)));
@@ -48,7 +48,7 @@ const pictured = Effect.fnUntraced(function* (source: ImageBitmap, { ladder, con
 });
 
 const probe = Effect.fn('probe')(function* (file: File, { ladder, concurrency, buckets }: { readonly ladder: typeof Rendition.Ladder.Type; readonly concurrency: Types.Concurrency; readonly buckets: number }) {
-    const unreadable = MediaError.of({ _tag: 'Unreadable' }, file.name);
+    const unreadable = MediaError.from({ _tag: 'Unreadable' }, file.name);
     const read = <A>(step: () => Promise<A>) => Effect.tryPromise({ try: step, catch: unreadable });
     const timed = Effect.fnUntraced(function* <T extends InputTrack>(primary: (input: Input) => Promise<T | null>) {
         const input = yield* Effect.acquireDisposable(Effect.sync(() => new Input({ source: new BlobSource(file), formats: ALL_FORMATS })));
@@ -99,17 +99,20 @@ const probe = Effect.fn('probe')(function* (file: File, { ladder, concurrency, b
                 );
                 const { placeholder, encoded } = yield* pictured(source, { ladder, concurrency, subject: file.name, original: Option.some({ mime, size: file.size }) });
                 return {
-                    asset: MediaAsset.cases.image.make({
-                        mime,
-                        width: source.width,
-                        height: source.height,
-                        ...dynamicRange.pipe(
-                            Option.map((range) => ({ dynamicRange: range })),
-                            Option.getOrUndefined,
-                        ),
-                        placeholder,
-                        renditions: encoded.map(({ rendition }) => rendition),
-                    }),
+                    asset: yield* Effect.mapError(
+                        MediaAsset.cases.image.makeEffect({
+                            mime,
+                            width: source.width,
+                            height: source.height,
+                            ...dynamicRange.pipe(
+                                Option.map((range) => ({ dynamicRange: range })),
+                                Option.getOrUndefined,
+                            ),
+                            placeholder,
+                            renditions: encoded.map(({ rendition }) => rendition),
+                        }),
+                        unreadable,
+                    ),
                     encoded,
                 };
             }),
@@ -190,7 +193,7 @@ const probe = Effect.fn('probe')(function* (file: File, { ladder, concurrency, b
                 return { asset: yield* Effect.mapError(MediaAsset.cases.audio.makeEffect({ mime, ...fields, peaks: Option.getOrElse(peaks, () => new Uint8Array()) }), unreadable), encoded: [] };
             }),
         ),
-        Match.orElse(() => MediaError.of({ _tag: 'Unsupported' }, file.name)()),
+        Match.orElse(() => MediaError.of({ _tag: 'Unsupported' }, file.name)),
     );
 }, Effect.scoped);
 

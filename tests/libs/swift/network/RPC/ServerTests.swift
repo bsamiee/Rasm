@@ -42,8 +42,8 @@ private struct Session {
                 { (request: Request) async throws -> RPCServer.Response in
                     switch request {
                         case .add(let left, let right): return .value(left - right)
-                        case .find(let name): throw Unmatched(subject: "application", query: name, candidates: ["Finder"])
-                        case .wrapped(let name): throw Wrapped(cause: Wrapped(cause: Unmatched(subject: "application", query: name, candidates: ["Finder"])))
+                        case .find(let name): throw SearchError(subject: "application", query: name, candidates: ["Finder"])
+                        case .wrapped(let name): throw Wrapped(cause: Wrapped(cause: SearchError(subject: "application", query: name, candidates: ["Finder"])))
                         case .unreadable: throw Wrapped(cause: Errno.noSuchFileOrDirectory)
                         case .count(let limit): return .stream([any Encodable & Sendable](Array(1...limit)).async)
                         case .buffered(let limit):
@@ -134,10 +134,10 @@ struct ServerTests {
     }
 
     @Test(arguments: [("find", ""), ("wrapped", "wrapped wrapped ")])
-    func encodesAThrownUnmatchedUnderAnyWrapperAsAFailCauseHoldingItsFieldsAndTheThrownMessage(method: String, wrappers: String) async throws {
+    func encodesAThrownSearchErrorUnderAnyWrapperAsAFailCauseHoldingItsFieldsAndTheThrownMessage(method: String, wrappers: String) async throws {
         var session = Session()
         let failed = try await session.failure(2, method, ["name": .string("Xcode")])
-        let message = wrappers + Unmatched(subject: "application", query: "Xcode", candidates: ["Finder"]).localizedDescription
+        let message = wrappers + SearchError(subject: "application", query: "Xcode", candidates: ["Finder"]).localizedDescription
         expectNoDifference(failed.id, .integer(2))
         expectNoDifference(
             failed.reasons,
@@ -145,12 +145,25 @@ struct ServerTests {
                 [
                     "_tag": .string("Fail"),
                     "error": .object([
-                        "_tag": .string("Unmatched"), "message": .string(message), "subject": .string("application"), "query": .string("Xcode"), "candidates": .array([.string("Finder")]),
+                        "_tag": .string("SearchError"), "reason": .object(["_tag": .string("Missing")]), "message": .string(message), "subject": .string("application"),
+                        "query": .string("Xcode"), "candidates": .array([.string("Finder")]),
                     ]),
                 ]
             ],
         )
         expectNoDifference(failed.rest, [])
+    }
+
+    @Test(arguments: [nil, JSONValue.null])
+    func decodesZeroArgumentCallsWithAbsentOrNullParams(params: JSONValue?) async throws {
+        var session = Session()
+        var fields: [String: JSONValue] = ["jsonrpc": .string("2.0"), "id": .integer(15), "method": .string("unreadable")]
+        if let params { fields["params"] = params }
+        try session.send(.object(fields))
+        let failed = cause(of: try await session.reply())
+        expectNoDifference(failed.id, .integer(15))
+        expectNoDifference(failed.reasons.map { reason in reason["_tag"] }, [.string("Fail")])
+        _ = try await session.closed()
     }
 
     @Test

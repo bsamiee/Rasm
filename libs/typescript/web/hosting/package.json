@@ -22,23 +22,23 @@
         "./auth/current-user": "./auth/current-user.ts",
         "./auth/identity": "./auth/identity.ts",
         "./auth/session": "./auth/session.ts",
-        "./cloudflare/config": "./cloudflare/config.ts",
-        "./cloudflare/deploy.node": "./cloudflare/deploy.node.ts",
-        "./cloudflare/kv": "./cloudflare/kv.ts",
-        "./cloudflare/r2-credentials.node": "./cloudflare/r2-credentials.node.ts",
         "./cloudflare/worker": "./cloudflare/worker.ts",
+        "./cloudflare/worker-config.node": "./cloudflare/worker-config.node.ts",
+        "./cloudflare/workers-kv": "./cloudflare/workers-kv.ts",
+        "./deploy/cloudflare.node": "./deploy/cloudflare.node.ts",
+        "./deploy/container.node": "./deploy/container.node.ts",
+        "./deploy/r2-credentials.node": "./deploy/r2-credentials.node.ts",
         "./errors": "./errors.ts",
         "./html/hydrate": "./html/hydrate.ts",
         "./html/renderer": "./html/renderer.ts",
         "./mount": "./mount.ts",
-        "./node/container": "./node/container.ts",
         "./server": {
-            "workerd": "./cloudflare/serve.ts",
-            "default": "./node/serve.ts"
+            "workerd": "./server/worker.ts",
+            "default": "./server/node.ts"
         },
-        "./vite/asset-headers": "./vite/asset-headers.ts",
-        "./vite/node": "./vite/node.ts",
-        "./vite/site-assets": "./vite/site-assets.ts",
+        "./vite/asset-headers.node": "./vite/asset-headers.node.ts",
+        "./vite/node-server.node": "./vite/node-server.node.ts",
+        "./vite/site-assets.node": "./vite/site-assets.node.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -50,29 +50,30 @@
             "./auth/current-user": "./dist/auth/current-user.js",
             "./auth/identity": "./dist/auth/identity.js",
             "./auth/session": "./dist/auth/session.js",
-            "./cloudflare/config": "./dist/cloudflare/config.js",
-            "./cloudflare/deploy.node": "./dist/cloudflare/deploy.node.js",
-            "./cloudflare/kv": "./dist/cloudflare/kv.js",
-            "./cloudflare/r2-credentials.node": "./dist/cloudflare/r2-credentials.node.js",
             "./cloudflare/worker": "./dist/cloudflare/worker.js",
+            "./cloudflare/worker-config.node": "./dist/cloudflare/worker-config.node.js",
+            "./cloudflare/workers-kv": "./dist/cloudflare/workers-kv.js",
+            "./deploy/cloudflare.node": "./dist/deploy/cloudflare.node.js",
+            "./deploy/container.node": "./dist/deploy/container.node.js",
+            "./deploy/r2-credentials.node": "./dist/deploy/r2-credentials.node.js",
             "./errors": "./dist/errors.js",
             "./html/hydrate": "./dist/html/hydrate.js",
             "./html/renderer": "./dist/html/renderer.js",
             "./mount": "./dist/mount.js",
-            "./node/container": "./dist/node/container.js",
             "./server": {
-                "workerd": "./dist/cloudflare/serve.js",
-                "default": "./dist/node/serve.js"
+                "workerd": "./dist/server/worker.js",
+                "default": "./dist/server/node.js"
             },
-            "./vite/asset-headers": "./dist/vite/asset-headers.js",
-            "./vite/node": "./dist/vite/node.js",
-            "./vite/site-assets": "./dist/vite/site-assets.js",
+            "./vite/asset-headers.node": "./dist/vite/asset-headers.node.js",
+            "./vite/node-server.node": "./dist/vite/node-server.node.js",
+            "./vite/site-assets.node": "./dist/vite/site-assets.node.js",
             "./package.json": "./package.json"
         },
         "access": "public"
     },
     "dependencies": {
         "@opentelemetry/semantic-conventions": "catalog:",
+        "@rasm/errors": "workspace:*",
         "@rasm/http": "workspace:*"
     },
     "devDependencies": {
@@ -87,12 +88,10 @@
         "@rasm/iconography": "workspace:*",
         "@rasm/object-storage": "workspace:*",
         "@rasm/telemetry": "workspace:*",
-        "@types/mime-types": "catalog:",
         "@types/node": "catalog:",
         "@types/web-app-manifest": "catalog:",
         "cf": "catalog:",
         "effect": "catalog:",
-        "mime-types": "catalog:",
         "miniflare": "catalog:",
         "vite": "catalog:"
     },
@@ -110,7 +109,6 @@
         "@types/web-app-manifest": "catalog:peers",
         "cf": "catalog:peers",
         "effect": "catalog:peers",
-        "mime-types": "catalog:peers",
         "miniflare": "catalog:peers",
         "vite": "catalog:peers"
     },
@@ -149,9 +147,6 @@
             "optional": true
         },
         "cf": {
-            "optional": true
-        },
-        "mime-types": {
             "optional": true
         },
         "miniflare": {

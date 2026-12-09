@@ -11,38 +11,44 @@ class Query extends Data.Class<{
 }> {
     // --- [INTL]
 
-    static readonly #intl = Function.memoize(({ locales, sensitivity = 'base' }: Query) => ({
-        collator: new Intl.Collator(locales, { usage: 'search', sensitivity, ignorePunctuation: true }),
-        words: new Intl.Segmenter(locales, { granularity: 'word' }),
-        graphemes: new Intl.Segmenter(locales, { granularity: 'grapheme' }),
-        fuzzy: new UFuzzy({
-            intraMode: 1,
-            unicode: true,
-            interSplit: String.raw`[^\p{L}\p{Nd}']+`,
-            interBound: String.raw`[^\p{L}\p{Nd}]`,
-            intraSplit: String.raw`\p{Ll}\p{Lu}`,
-            intraBound: String.raw`\p{L}\p{Nd}|\p{Nd}\p{L}|\p{Ll}\p{Lu}`,
-            intraChars: String.raw`[\p{L}\p{Nd}']`,
-            toLower: (text) => text.toLowerCase(),
-            compare: new Intl.Collator(locales, { usage: 'sort', sensitivity, numeric: true }).compare,
-        }),
-    }));
+    static readonly #intl = Function.memoize(({ locales, sensitivity = 'base' }: Query) => {
+        const collator = new Intl.Collator(locales, { usage: 'search', sensitivity, ignorePunctuation: true });
+        return {
+            equivalence: Equivalence.make<string>((left, right) => collator.compare(left, right) === 0),
+            words: new Intl.Segmenter(locales, { granularity: 'word' }),
+            graphemes: new Intl.Segmenter(locales, { granularity: 'grapheme' }),
+            fuzzy: new UFuzzy({
+                intraMode: 1,
+                unicode: true,
+                interSplit: String.raw`[^\p{L}\p{Nd}']+`,
+                interBound: String.raw`[^\p{L}\p{Nd}]`,
+                intraSplit: String.raw`\p{Ll}\p{Lu}`,
+                intraBound: String.raw`\p{L}\p{Nd}|\p{Nd}\p{L}|\p{Ll}\p{Lu}`,
+                intraChars: String.raw`[\p{L}\p{Nd}']`,
+                toLower: (text) => text.toLowerCase(),
+                compare: new Intl.Collator(locales, { usage: 'sort', sensitivity, numeric: true }).compare,
+            }),
+        };
+    });
     static readonly #fold = (text: string): string => Digits.fold(text.normalize('NFKD').replaceAll(/\p{M}/gu, ''));
     static readonly default = new Query({});
 
     // --- [OPERATIONS]
 
-    readonly equivalence = Equivalence.make<string>((left, right) => Query.#intl(this).collator.compare(left, right) === 0);
-    readonly #words = (text: string): readonly string[] =>
-        Iterator.from(Query.#intl(this).words.segment(text))
-            .filter(({ isWordLike }) => isWordLike === true)
-            .map(({ segment }) => segment)
-            .toArray();
-    readonly containsWords = (phrase: string): Predicate.Predicate<string> => {
+    get equivalence() {
+        return Query.#intl(this).equivalence;
+    }
+
+    #words(text: string): readonly string[] {
+        return [...Query.#intl(this).words.segment(text)].filter(({ isWordLike }) => isWordLike === true).map(({ segment }) => segment);
+    }
+
+    containsWords(phrase: string): Predicate.Predicate<string> {
         const wanted = this.#words(phrase);
         return (text) => Array.isReadonlyArrayNonEmpty(wanted) && (this.equivalence(text, phrase) || Array.containsWith(Equivalence.Array(this.equivalence))(Array.window(this.#words(text), wanted.length), wanted));
-    };
-    readonly index = <A>(candidates: readonly A[], names: (candidate: A) => readonly string[]) => {
+    }
+
+    index<A>(candidates: readonly A[], names: (candidate: A) => readonly string[]) {
         const { fuzzy, graphemes } = Query.#intl(this);
         const entries = candidates.flatMap((item, owner) => names(item).map((name) => ({ owner, item, name })));
         const haystack = entries.map(({ name }) => Query.#fold(name));
@@ -53,22 +59,17 @@ class Query extends Data.Class<{
             const [filtered, info] = permuted;
             const [, ranked, sorted] = info === null && Array.isReadonlyArrayNonEmpty(filtered ?? []) ? search(0) : permuted;
             const hits = [...(ranked === null ? [] : sorted.map((position) => ({ ...Array.getUnsafe(entries, Array.getUnsafe(ranked.idx, position)), ranges: Array.getUnsafe(ranked.ranges, position) }))), ...(filtered ?? []).map((hit) => ({ ...Array.getUnsafe(entries, hit), ranges: Array.empty<number>() }))];
-            return Map.groupBy(hits, ({ owner }) => owner)
-                .values()
-                .flatMap(Array.take(1))
-                .toArray();
+            return [...Map.groupBy(hits, ({ owner }) => owner).values()].flatMap(Array.take(1));
         };
         return {
             rank: (query: string): readonly A[] => (query.trim() === '' ? candidates : found(query).map(({ item }) => item)),
             matches: (query: string) =>
                 found(query).map(({ item, name, ranges }) => {
-                    const units = Iterator.from(graphemes.segment(name))
-                        .flatMap((cluster) =>
-                            Query.#fold(cluster.segment)
-                                .split('')
-                                .map(() => cluster),
-                        )
-                        .toArray();
+                    const units = [...graphemes.segment(name)].flatMap((cluster) =>
+                        Query.#fold(cluster.segment)
+                            .split('')
+                            .map(() => cluster),
+                    );
                     const spans = Array.chunksOf(ranges, 2).flatMap(([from, to = 0]) =>
                         Array.get(units, from).pipe(
                             Option.zipWith(Array.get(units, to - 1), (first, last) => [first.index, last.index + last.segment.length] as const),
@@ -87,7 +88,7 @@ class Query extends Data.Class<{
                     };
                 }),
         };
-    };
+    }
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

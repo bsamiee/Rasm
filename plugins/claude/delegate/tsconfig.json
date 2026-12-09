@@ -4,10 +4,8 @@
         "noEmit": true,
         "types": ["node"]
     },
+    "include": ["hooks/**/*", "vite.config.ts"],
     "references": [
-        {
-            "path": "../../../libs/typescript/developer/vite"
-        },
         {
             "path": "../../../libs/typescript/system/shell"
         },

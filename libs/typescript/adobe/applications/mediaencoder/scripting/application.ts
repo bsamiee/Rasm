@@ -1,15 +1,15 @@
 import { Containment } from '@rasm/object-model/containment';
 import { HostObject } from '@rasm/object-model/host-object';
 import { UxpHost } from '@rasm/uxp/host';
-import { Array, Context, Effect, Function, Layer, Option, Predicate, Schema, Struct } from 'effect';
+import { Array, Context, Effect, Function, Layer, Option, Schema, Struct } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Module = Schema.Struct({
-    RenderQueue: HostObject({ getInstance: HostObject.Callable, getJob: HostObject.Callable, getJobGroup: HostObject.Callable, RENDER_QUEUE_STATUS_CHANGED: Schema.String, NEXT_JOB_ENCODING_EVENT: Schema.String, MEDIA_ITEM_CREATED_EVENT: Schema.String, ENCODE_COMPLETE_EVENT: Schema.String }, Predicate.isFunction),
-    WatchFolder: HostObject({ getInstance: HostObject.Callable, WATCH_FOLDER_ENCODER_STATUS_CHANGED: Schema.String }, Predicate.isFunction),
-    ProgressCategoryContainer: HostObject({ getContainer: HostObject.Callable }, Predicate.isFunction),
-    PresetManager: HostObject({ getFormatNameList: HostObject.Callable, getPresetsForFormat: HostObject.Callable }, Predicate.isFunction),
+    RenderQueue: HostObject.callable({ getInstance: HostObject.Callable, getJob: HostObject.Callable, getJobGroup: HostObject.Callable, RENDER_QUEUE_STATUS_CHANGED: Schema.String, NEXT_JOB_ENCODING_EVENT: Schema.String, MEDIA_ITEM_CREATED_EVENT: Schema.String, ENCODE_COMPLETE_EVENT: Schema.String }),
+    WatchFolder: HostObject.callable({ getInstance: HostObject.Callable, WATCH_FOLDER_ENCODER_STATUS_CHANGED: Schema.String }),
+    ProgressCategoryContainer: HostObject.callable({ getContainer: HostObject.Callable }),
+    PresetManager: HostObject.callable({ getFormatNameList: HostObject.Callable, getPresetsForFormat: HostObject.Callable }),
 });
 const Container = HostObject({ getAllProgressCategories: HostObject.Callable });
 const Formats = Schema.Array(Schema.String);

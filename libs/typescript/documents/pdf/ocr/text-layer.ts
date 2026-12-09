@@ -9,6 +9,7 @@ import { Document } from '#/document';
 import { PdfError } from '#/errors';
 import { Recognition } from '#/ocr/recognition';
 import { Recognizer } from '#/ocr/recognizer';
+import { PdfObject } from '#/pdf-object';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -57,22 +58,6 @@ class Options extends Schema.Opaque<Options>()(Schema.Struct({ recognition: Reco
 
 const number = (value: number): string => DIGITS.format(value);
 
-const items = (value: PDFObject): readonly PDFObject[] =>
-    value.isArray()
-        ? Array.allocate(value.length)
-              .keys()
-              .map((index) => value.get(index))
-              .toArray()
-        : [value].filter((single) => !single.isNull());
-
-const entries = (dictionary: PDFObject): readonly (readonly [string, PDFObject])[] => {
-    const held: (readonly [string, PDFObject])[] = [];
-    dictionary.forEach((value, key) => {
-        held.push([`${key}`, value]);
-    });
-    return held;
-};
-
 const nested = (holder: PDFObject, key: string): PDFObject =>
     Option.getOrElse(
         Option.liftPredicate(holder.getInheritable(key), (found) => found.isDictionary()),
@@ -88,7 +73,7 @@ const write = Effect.fn('TextLayer.write')(function* (document: PDFDocument, ind
     const { recognition, resolution, box } = yield* Schema.decodeEffect(Options)(options);
     const mupdf = yield* Document.mupdf;
     const page = yield* Document.page(document, index);
-    const found = (yield* Text.extract({ document, index })).words().flatMap(({ characters }) => characters.map(({ quad }) => quad.bounds()));
+    const found = (yield* Text.extract({ document, index })).words().flatMap(({ characters }) => characters.map(({ quad }) => quad.bounds));
     const { minX, minY } = Document.box.get(page.getBounds(box));
     const scale = Length.to({ _tag: 'Absolute', value: 1 / resolution, unit: 'in' }, 'pt');
     const [a, b, c, d, e, f] = mupdf.Matrix.invert(page.getTransform());
@@ -97,7 +82,7 @@ const write = Effect.fn('TextLayer.write')(function* (document: PDFDocument, ind
         .map(({ words }) =>
             words.flatMap(({ text, quad }) => {
                 const corners = Record.map(Struct.pick(quad, Struct.keys(Quad.fields)), ({ x, y }) => Point.of(minX + x * scale, minY + y * scale));
-                const bounds = Quad.make(corners).bounds();
+                const { bounds } = Quad.make(corners);
                 return found.some((other) => Option.exists(bounds.intersect(other), ({ area }) => area > 0)) || bounds.isEmpty
                     ? []
                     : Array.match(Array.sortWith(Recognition.graphemes(text), Struct.get('slot'), Order.Number).map(Struct.get('text')), {
@@ -112,11 +97,11 @@ const write = Effect.fn('TextLayer.write')(function* (document: PDFDocument, ind
         Effect.gen(function* () {
             const wanted = new Set(lines.flatMap((line) => [...line.flatMap(Struct.get('glyphs')), ...(line.length > 1 ? [SPACE] : [])]));
             const fonts = Array.dedupeWith(
-                Document.indices(document).flatMap((at) => entries(document.findPage(at).getInheritable('Resources').get('Font')).map(([, font]) => font)),
+                Document.indices(document).flatMap((at) => PdfObject.entries(document.findPage(at).getInheritable('Resources').get('Font')).map(([, font]) => font)),
                 same,
             ).flatMap((font) => {
-                const [start, ...names] = items(font.get('Encoding', 'Differences'));
-                const shared = new Set(entries(font.get('CharProcs')).map(([, procedure]) => procedure.asIndirect())).size === 1;
+                const [start, ...names] = PdfObject.items(font.get('Encoding', 'Differences'));
+                const shared = new Set(PdfObject.entries(font.get('CharProcs')).map(([, procedure]) => procedure.asIndirect())).size === 1;
                 const zero = Option.exists(Option.fromUndefinedOr(start), (first) => first.isNumber() && first.asNumber() === 0);
                 return Option.all(names.map((name) => (name.isName() ? Schema.decodeOption(GlyphName)(name.asName()) : Option.none()))).pipe(
                     Option.filter((glyphs) => Array.isReadonlyArrayNonEmpty(glyphs) && shared && zero),
@@ -125,7 +110,7 @@ const write = Effect.fn('TextLayer.write')(function* (document: PDFDocument, ind
                 );
             });
             const known = new Set(fonts.flatMap(Struct.get('glyphs')));
-            const missing = [...wanted].filter((glyph) => !known.has(glyph));
+            const missing = wanted.difference(known).values().toArray();
             const partial = Array.last(fonts).pipe(Option.filter(({ glyphs }) => glyphs.length < CODES && Array.isReadonlyArrayNonEmpty(missing)));
             const [extending, rest] = Array.splitAt(missing, Option.match(partial, { onNone: () => 0, onSome: ({ glyphs }) => CODES - glyphs.length }));
             const changed = yield* Effect.forEach(
@@ -144,7 +129,7 @@ const write = Effect.fn('TextLayer.write')(function* (document: PDFDocument, ind
                         onEmpty: (): readonly { readonly font: PDFObject; readonly glyphs: readonly string[] }[] => [],
                         onNonEmpty: (fresh) => {
                             const procedure = Array.head(fonts).pipe(
-                                Option.flatMap(({ font }) => Array.head(entries(font.get('CharProcs')))),
+                                Option.flatMap(({ font }) => Array.head(PdfObject.entries(font.get('CharProcs')))),
                                 Option.match({ onNone: () => document.addStream(`${UNIT} 0 d0`, {}), onSome: ([, stream]) => stream }),
                             );
                             return fresh.map(({ font, glyphs: allocated, names }) => {
@@ -208,7 +193,7 @@ const write = Effect.fn('TextLayer.write')(function* (document: PDFDocument, ind
                         },
                     });
                     const dictionary = nested(nested(page.getObject(), 'Resources'), 'Font');
-                    const present = entries(dictionary);
+                    const present = PdfObject.entries(dictionary);
                     const [kept, fresh] = Array.partition(
                         [...fonts.filter(({ font }) => !written.some((entry) => same(entry.font, font))), ...written].filter((entry) => entry.glyphs.some((glyph) => wanted.has(glyph))),
                         (entry) =>
@@ -231,10 +216,11 @@ const write = Effect.fn('TextLayer.write')(function* (document: PDFDocument, ind
                         ].flatMap((entry) => entry.glyphs.map((glyph, code) => [glyph, { resource: entry.resource, code }] as const)),
                     );
                 },
-                catch: PdfError.of(ENGINE, 'glyphless font'),
+                catch: PdfError.from(ENGINE, 'glyphless font'),
             });
             const run = (texts: Array.NonEmptyReadonlyArray<string>, size: number) =>
                 Effect.forEach(texts, (text) => Effect.fromNullishOr(glyphs.get(text))).pipe(
+                    Effect.orDie,
                     Effect.map((resolved) => Array.groupWith(resolved, (next, head) => next.resource === head.resource).map((group) => `/${Array.headNonEmpty(group).resource} ${number(size)} Tf <${group.map(({ code }) => code.toString(16).padStart(HEX, '0')).join('')}> Tj`)),
                 );
             const content = yield* Effect.forEach(
@@ -262,9 +248,9 @@ const write = Effect.fn('TextLayer.write')(function* (document: PDFDocument, ind
             );
             yield* Effect.try({
                 try: () => {
-                    page.getObject().put('Contents', [document.addStream('q', {}), ...items(page.getObject().get('Contents')), document.addStream('Q', {}), document.addStream(['q', '3 Tr', 'BT', ...content.flat(), 'ET', 'Q'].join('\n'), {})]);
+                    page.getObject().put('Contents', [document.addStream('q', {}), ...PdfObject.items(page.getObject().get('Contents')), document.addStream('Q', {}), document.addStream(['q', '3 Tr', 'BT', ...content.flat(), 'ET', 'Q'].join('\n'), {})]);
                 },
-                catch: PdfError.of(ENGINE, `page ${index + 1} text layer`),
+                catch: PdfError.from(ENGINE, `page ${index + 1} text layer`),
             });
         }),
         Effect.succeed(words > 0),

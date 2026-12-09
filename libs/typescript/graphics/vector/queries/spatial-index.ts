@@ -37,7 +37,7 @@ class SpatialIndex {
     static readonly fromBuffer = (buffer: ArrayBufferLike, byteOffset = 0): Result.Result<SpatialIndex, VectorError> =>
         Result.liftPredicate(byteOffset, (offset) => isNatural(offset) && offset <= buffer.byteLength, Function.identity).pipe(
             Result.flatMap((offset) => Result.try(() => new SpatialIndex(offset === buffer.byteLength ? undefined : Flatbush.from(buffer, offset)))),
-            Result.mapError(VectorError.of('Corrupt', 'spatial index buffer')),
+            Result.mapError(VectorError.from({ _tag: 'Corrupt' }, 'spatial index buffer')),
         );
 
     // --- [PROPERTIES]

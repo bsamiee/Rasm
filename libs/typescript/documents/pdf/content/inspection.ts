@@ -1,8 +1,10 @@
 import { Box } from '@rasm/vector/primitives/box';
+import { Length } from '@rasm/vector/primitives/length';
 import { Array, Cause, Data, Effect, Filter, HashSet, Match, Option, Order, Predicate, Record, Schema, String, Struct } from 'effect';
 import type { BlendMode, ColorSpace, ColorSpaceType, Image, Matrix, PDFAnnotationType, PDFDocument, PDFObject, PDFPage, Rect } from 'mupdf';
 import { Document } from '#/document';
 import { PdfError } from '#/errors';
+import { PdfObject } from '#/pdf-object';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -16,7 +18,7 @@ type Mark = Data.TaggedEnum<{
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const SUBSET = /^[A-Z]{6}\+/u;
-const POINTS_PER_INCH = 72;
+const POINTS_PER_INCH = Length.to({ _tag: 'Absolute', value: 1, unit: 'in' }, 'pt');
 const UNIT: Rect = [0, 0, 1, 1];
 const PROGRAMS = [['CharProcs'], ['FontDescriptor', 'FontFile'], ['FontDescriptor', 'FontFile2'], ['FontDescriptor', 'FontFile3']] as const;
 const DEVICE = {
@@ -105,8 +107,6 @@ const Source = Schema.TaggedUnion({
     Inline: {},
 });
 
-const XObjectImage = Schema.Literal('Image');
-
 const Subtype = Schema.Literals(['Type1', 'MMType1', 'TrueType', 'Type3', 'CIDFontType0', 'CIDFontType2']);
 
 const OverprintMode = Schema.Literals([0, 1]);
@@ -144,7 +144,7 @@ class Inventory extends Schema.Class<Inventory, { readonly brand: unique symbol 
         groups: Schema.Array(TransparencyGroup),
     }),
     overprint: Schema.Struct({ fill: Schema.Boolean, stroke: Schema.Boolean, modes: Schema.ReadonlySet(OverprintMode) }),
-    strokes: Schema.Array(Schema.Struct({ width: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)), bounds: Box })),
+    strokes: Schema.Array(Schema.Struct({ width: Box.Extent, bounds: Box })),
     painted: Schema.Option(Box),
 }) {
     hairlines(width: number): Inventory['strokes'] {
@@ -159,20 +159,6 @@ class Inventory extends Schema.Class<Inventory, { readonly brand: unique symbol 
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const members = (dictionary: PDFObject): readonly (readonly [string, PDFObject])[] => {
-    const found: (readonly [string, PDFObject])[] = [];
-    dictionary.forEach((value, key) => {
-        found.push([`${key}`, value]);
-    });
-    return found;
-};
-
-const names = (array: PDFObject): readonly string[] =>
-    Array.allocate(array.length)
-        .keys()
-        .map((index) => array.get(index).asName())
-        .toArray();
 
 const expansion = ([a, b, c, d]: Matrix): number => Math.sqrt(Math.abs(a * d - b * c));
 
@@ -198,7 +184,7 @@ const picture = (image: Image, colorSpace: Option.Option<typeof Space.Type>): Im
     mask: image.getImageMask(),
 });
 
-const isImage = (xobject: PDFObject): boolean => xobject.isStream() && Schema.is(XObjectImage)(xobject.get('Subtype').asName());
+const isImage = (xobject: PDFObject): boolean => xobject.isStream() && xobject.get('Subtype').asName() === 'Image';
 
 const colorants = (space: PDFObject): readonly string[] =>
     Option.match(
@@ -208,7 +194,7 @@ const colorants = (space: PDFObject): readonly string[] =>
             onSome: (array) =>
                 Match.value(array.get(0).asName()).pipe(
                     Match.when('Separation', () => [array.get(1).asName()]),
-                    Match.when('DeviceN', () => Array.difference(names(array.get(1)), names(array.get(4, 'Process', 'Components')))),
+                    Match.when('DeviceN', () => Array.difference(PdfObject.names(array.get(1)), PdfObject.names(array.get(4, 'Process', 'Components')))),
                     Match.when('Indexed', () => colorants(array.get(1))),
                     Match.orElse(() => []),
                 ),
@@ -219,9 +205,9 @@ const isSpot = Predicate.not(Schema.is(Schema.Literals(['Cyan', 'Magenta', 'Yell
 
 const reach = (held: HashSet.HashSet<number>, resources: PDFObject): readonly [HashSet.HashSet<number>, readonly PDFObject[]] => {
     const [visited, nested] = Array.mapAccum(
-        [...members(resources.get('XObject')), ...members(resources.get('Pattern')), ...members(resources.get('Font'))]
+        [...PdfObject.entries(resources.get('XObject')), ...PdfObject.entries(resources.get('Pattern')), ...PdfObject.entries(resources.get('Font'))]
             .map(([, owner]) => owner)
-            .concat(members(resources.get('ExtGState')).map(([, graphics]) => graphics.get('SMask', 'G')))
+            .concat(PdfObject.entries(resources.get('ExtGState')).map(([, graphics]) => graphics.get('SMask', 'G')))
             .filter((owner) => !owner.isNull() && !owner.get('Resources').isNull()),
         held,
         (seen, owner): readonly [HashSet.HashSet<number>, readonly PDFObject[]] => (owner.isIndirect() && HashSet.has(seen, owner.asIndirect()) ? [seen, []] : reach(owner.isIndirect() ? HashSet.add(seen, owner.asIndirect()) : seen, owner.get('Resources'))),
@@ -229,14 +215,14 @@ const reach = (held: HashSet.HashSet<number>, resources: PDFObject): readonly [H
     return [visited, [resources, ...nested.flat()]];
 };
 
-const facts = (page: PDFPage) => {
-    const [a, b] = page.getTransform();
+const readPageFacts = (loaded: PDFPage) => {
+    const [a, b] = loaded.getTransform();
     return {
-        boundaries: Document.boundaries(page),
-        declared: new Set(Document.Boundary.literals.filter((boundary) => !page.getObject().getInheritable(boundary).isNull())),
+        boundaries: Document.boundaries(loaded),
+        declared: new Set(Document.Boundary.literals.filter((boundary) => !loaded.getObject().getInheritable(boundary).isNull())),
         rotation: ((Math.round((Math.atan2(b, a) * 180) / Math.PI) % 360) + 360) % 360,
-        label: page.getLabel(),
-        annotations: page.getAnnotations().map((annotation) => ({
+        label: loaded.getLabel(),
+        annotations: loaded.getAnnotations().map((annotation) => ({
             type: annotation.getType(),
             bounds: Document.box.get(annotation.getBounds()),
             contents: Option.liftPredicate(annotation.getContents(), String.isNonEmpty),
@@ -248,16 +234,16 @@ const facts = (page: PDFPage) => {
 const page = Effect.fn('Inspection.page')(function* (document: PDFDocument, index: number) {
     const subject = `page ${index + 1}`;
     const loaded = yield* Document.page(document, index);
-    const read = yield* Effect.try({ try: () => facts(loaded), catch: PdfError.of({ _tag: 'Engine', engine: 'mupdf' }, subject) });
-    return yield* Schema.decodeUnknownEffect(PageFacts)(read).pipe(Effect.mapError(PdfError.of({ _tag: 'Malformed' }, subject)));
+    const read = yield* Effect.try({ try: () => readPageFacts(loaded), catch: PdfError.from({ _tag: 'Engine', engine: 'mupdf' }, subject) });
+    return yield* Schema.decodeUnknownEffect(PageFacts)(read).pipe(Effect.mapError(PdfError.from({ _tag: 'Malformed' }, subject)));
 }, Effect.scoped);
 
 const inventory = Effect.fn('Inspection.inventory')(function* (document: PDFDocument, index: number) {
     const subject = `page ${index + 1}`;
-    const engine = PdfError.of({ _tag: 'Engine', engine: 'mupdf' }, subject);
+    const engine = PdfError.from({ _tag: 'Engine', engine: 'mupdf' }, subject);
     const mupdf = yield* Document.mupdf;
     const loaded = yield* Document.page(document, index);
-    const read = yield* Effect.try({ try: () => facts(loaded), catch: engine });
+    const read = yield* Effect.try({ try: () => readPageFacts(loaded), catch: engine });
     const marks: Mark[] = [];
     const clips: Option.Option<Box>[] = [Option.some(read.boundaries.MediaBox)];
     const tiles: Rect[] = [];
@@ -353,7 +339,7 @@ const inventory = Effect.fn('Inspection.inventory')(function* (document: PDFDocu
         try: () => {
             const [, scopes] = reach(HashSet.empty(), loaded.getObject().getInheritable('Resources'));
             const states = scopes
-                .flatMap((scope) => members(scope.get('ExtGState')))
+                .flatMap((scope) => PdfObject.entries(scope.get('ExtGState')))
                 .map(([, graphics]) => ({
                     stroke: graphics.get('OP').asBoolean(),
                     fill: Option.liftPredicate(graphics.get('op'), (op) => !op.isNull())
@@ -364,7 +350,7 @@ const inventory = Effect.fn('Inspection.inventory')(function* (document: PDFDocu
             return {
                 fonts: Array.dedupe(
                     scopes
-                        .flatMap((scope) => members(scope.get('Font')))
+                        .flatMap((scope) => PdfObject.entries(scope.get('Font')))
                         .map(([resource, font]) =>
                             Option.liftPredicate(font.get('DescendantFonts', 0), (descendant) => !descendant.isNull()).pipe(
                                 Option.getOrElse(() => font),
@@ -382,10 +368,10 @@ const inventory = Effect.fn('Inspection.inventory')(function* (document: PDFDocu
                 spots: new Set(
                     scopes
                         .flatMap((scope) => [
-                            ...members(scope.get('ColorSpace')).map(([, space]) => space),
-                            ...members(scope.get('XObject')).map(([, xobject]) => xobject.get('ColorSpace')),
-                            ...members(scope.get('Shading')).map(([, shading]) => shading.get('ColorSpace')),
-                            ...members(scope.get('Pattern')).map(([, pattern]) => pattern.get('Shading', 'ColorSpace')),
+                            ...PdfObject.entries(scope.get('ColorSpace')).map(([, space]) => space),
+                            ...PdfObject.entries(scope.get('XObject')).map(([, xobject]) => xobject.get('ColorSpace')),
+                            ...PdfObject.entries(scope.get('Shading')).map(([, shading]) => shading.get('ColorSpace')),
+                            ...PdfObject.entries(scope.get('Pattern')).map(([, pattern]) => pattern.get('Shading', 'ColorSpace')),
                         ])
                         .flatMap(colorants)
                         .filter(isSpot),
@@ -397,11 +383,11 @@ const inventory = Effect.fn('Inspection.inventory')(function* (document: PDFDocu
                 },
                 xobjects: Array.dedupeWith(
                     scopes
-                        .flatMap((scope) => members(scope.get('XObject')))
+                        .flatMap((scope) => PdfObject.entries(scope.get('XObject')))
                         .filter(([, xobject]) => isImage(xobject))
                         .map(([resource, xobject]) => {
                             const filter = xobject.get('Filter');
-                            return { xobject, width: xobject.get('Width').asNumber(), height: xobject.get('Height').asNumber(), source: { _tag: 'XObject', object: xobject.asIndirect(), resource, filters: filter.isName() ? [filter.asName()] : names(filter) } };
+                            return { xobject, width: xobject.get('Width').asNumber(), height: xobject.get('Height').asNumber(), source: { _tag: 'XObject', object: xobject.asIndirect(), resource, filters: filter.isName() ? [filter.asName()] : PdfObject.names(filter) } };
                         }),
                     (left, right) => left.source.object === right.source.object,
                 ),
@@ -411,15 +397,15 @@ const inventory = Effect.fn('Inspection.inventory')(function* (document: PDFDocu
     });
     const sources = new Map(
         yield* Effect.forEach(
-            resources.xobjects.filter(({ width, height, source }) => source.filters.includes('JPXDecode') || placed.some(({ facts: painted }) => painted.width === width && painted.height === height)),
+            resources.xobjects.filter(({ width, height, source }) => source.filters.includes('JPXDecode') || placed.some(({ facts }) => facts.width === width && facts.height === height)),
             ({ xobject, source }) => Document.acquire(() => document.loadImage(xobject), `${subject} image ${source.object}`).pipe(Effect.map(({ pointer }) => [pointer, source] as const)),
         ),
     );
     return yield* Schema.decodeUnknownEffect(Inventory)({
         ...read,
         ...Struct.omit(resources, ['xobjects']),
-        images: placed.map(({ image, facts: painted, resolution }) => ({ ...painted, resolution, source: sources.get(image.pointer) ?? { _tag: 'Inline' } })),
-        colorSpaces: Array.dedupe(Array.getSomes([...paints.map(({ space }) => space), ...placed.map(({ facts: painted }) => painted.colorSpace)])),
+        images: placed.map(({ image, facts, resolution }) => ({ ...facts, resolution, source: sources.get(image.pointer) ?? { _tag: 'Inline' } })),
+        colorSpaces: Array.dedupe(Array.getSomes([...paints.map(({ space }) => space), ...placed.map(({ facts }) => facts.colorSpace)])),
         transparency: {
             softMask: marks.some(Mark.$is('Mask')),
             blendModes: new Set(groups.map(({ blend }) => blend).filter((blend) => blend !== mupdf.Device.BLEND_NORMAL)),
@@ -433,7 +419,7 @@ const inventory = Effect.fn('Inspection.inventory')(function* (document: PDFDocu
             ),
         ),
         painted: Box.unionAll([...paints, ...placed].map(({ bounds }) => bounds)),
-    }).pipe(Effect.mapError(PdfError.of({ _tag: 'Malformed' }, subject)));
+    }).pipe(Effect.mapError(PdfError.from({ _tag: 'Malformed' }, subject)));
 }, Effect.scoped);
 
 const images = Effect.fn('Inspection.images')(function* (document: PDFDocument, index: number) {
@@ -449,7 +435,7 @@ const images = Effect.fn('Inspection.images')(function* (document: PDFDocument, 
         (source) =>
             Effect.gen(function* () {
                 const subject = `image ${source.object}`;
-                const engine = PdfError.of({ _tag: 'Engine', engine: 'mupdf' }, subject);
+                const engine = PdfError.from({ _tag: 'Engine', engine: 'mupdf' }, subject);
                 const xobject = yield* Effect.try({ try: () => document.newIndirect(source.object), catch: engine });
                 const image = yield* Document.acquire(() => document.loadImage(xobject), subject);
                 const read = yield* Effect.try({ try: () => picture(image, family(mupdf, image.getColorSpace())), catch: engine });
@@ -458,16 +444,16 @@ const images = Effect.fn('Inspection.images')(function* (document: PDFDocument, 
                     Option.map((media) => Document.acquire(() => xobject.readRawStream(), `${subject} stream`).pipe(Effect.map((raw) => ({ media, bytes: raw.asUint8Array().slice() })))),
                     Effect.transposeOption,
                 );
-                return { source, facts: yield* Schema.decodeEffect(ImageFacts)(read).pipe(Effect.mapError(PdfError.of({ _tag: 'Malformed' }, subject))), original };
+                return { source, facts: yield* Schema.decodeEffect(ImageFacts)(read).pipe(Effect.mapError(PdfError.from({ _tag: 'Malformed' }, subject))), original };
             }),
     );
 }, Effect.scoped);
 
 const pixmap = Effect.fn('Inspection.pixmap')(function* (document: PDFDocument, object: number) {
     const subject = `image ${object}`;
-    const engine = PdfError.of({ _tag: 'Engine', engine: 'mupdf' }, subject);
+    const engine = PdfError.from({ _tag: 'Engine', engine: 'mupdf' }, subject);
     const xobject = yield* Effect.try({ try: () => document.newIndirect(object), catch: engine });
-    yield* Effect.when(new Cause.NoSuchElementError(`object ${object} holds no image XObject`), Effect.try({ try: () => !isImage(xobject), catch: engine }));
+    yield* Effect.when(new Cause.NoSuchElementError(`object ${object} is not image XObject`), Effect.try({ try: () => !isImage(xobject), catch: engine }));
     const image = yield* Document.acquire(() => document.loadImage(xobject), subject);
     return yield* Document.acquire(() => image.toPixmap(), `${subject} pixmap`);
 });

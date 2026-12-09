@@ -43,7 +43,7 @@ class Pigment extends Schema.Class<Pigment, { readonly brand: unique symbol }>('
                 absorption: { ...masstone, values: Array.zipWith(masstone.values, scatter, (value, side) => ratio(value) * side) },
                 scattering: { ...masstone, values: scatter },
             }),
-            ColorError.of({ _tag: 'Domain' }, 'calibrate'),
+            ColorError.from({ _tag: 'Domain' }, 'pigment'),
         );
     };
 
@@ -88,9 +88,9 @@ class Pigment extends Schema.Class<Pigment, { readonly brand: unique symbol }>('
                 { initialValues: shares(seed), minValues: seed.map(Function.constant(0)) },
             );
             const concentrations = shares(parameterValues);
-            const color = Pigment.mix(yield* Result.fromOption(mixed(concentrations), ColorError.of({ _tag: 'Domain' }, 'recipe'))).color(viewing);
+            const color = Pigment.mix(yield* Result.fromOption(mixed(concentrations), ColorError.from({ _tag: 'Domain' }, 'recipe'))).color(viewing);
             const residual = color.deltaE(objective, 'OK');
-            return residual > Color.jnd ? yield* Result.fail(ColorError.of({ _tag: 'Unsolved', residual }, 'recipe')()) : { concentrations, color, distance: color.deltaE(objective) };
+            return residual > Color.jnd ? yield* Result.fail(ColorError.of({ _tag: 'Unsolved', residual }, 'recipe')) : { concentrations, color, distance: color.deltaE(objective) };
         });
 
     // --- [MEASUREMENTS]

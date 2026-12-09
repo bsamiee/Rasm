@@ -16,7 +16,7 @@ class Extension<
 
     static readonly DistributedTracing = new Extension({
         schema: Schema.Struct({
-            traceparent: Schema.String.check(Schema.makeFilter((traceparent) => Option.isSome(HttpTraceContext.w3c(Headers.fromInput({ traceparent }))), { expected: 'a W3C traceparent' })),
+            traceparent: Schema.String.check(Schema.makeFilter((traceparent) => Option.isSome(HttpTraceContext.w3c(Headers.fromInput({ traceparent }))), { expected: 'W3C traceparent' })),
             tracestate: Schema.optionalKey(CloudEvent.String),
         }),
     });
@@ -33,7 +33,7 @@ class Extension<
     // --- [OPERATIONS]
 
     read(event: CloudEvent): Result.Result<S['Type'], CloudEventError> {
-        return Result.mapError(Schema.decodeResult(this.schema)(event.extensions), CloudEventError.of({ _tag: 'Malformed' }, Struct.keys(this.schema.fields).join(',')));
+        return Result.mapError(Schema.decodeResult(this.schema)(event.extensions), CloudEventError.from({ _tag: 'Malformed' }, Struct.keys(this.schema.fields).join(',')));
     }
 
     readOptional(event: CloudEvent): Result.Result<Option.Option<S['Type']>, CloudEventError> {
@@ -41,7 +41,7 @@ class Extension<
     }
 
     encode(values: unknown): Result.Result<CloudEvent['extensions'], CloudEventError> {
-        return Result.mapError(Schema.encodeUnknownResult(this.schema)(values), CloudEventError.of({ _tag: 'Malformed' }, Struct.keys(this.schema.fields).join(',')));
+        return Result.mapError(Schema.encodeUnknownResult(this.schema)(values), CloudEventError.from({ _tag: 'Malformed' }, Struct.keys(this.schema.fields).join(',')));
     }
 
     write(values: S['Type']): <T>(event: CloudEvent<T>) => Result.Result<CloudEvent<T>, CloudEventError> {

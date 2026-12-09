@@ -7,7 +7,12 @@
     "useDaemonProcess": false,
     "analytics": false,
     "plugins": [
-        "@rasm/nx-workspace",
+        {
+            "plugin": "@rasm/nx-workspace",
+            "options": {
+                "conformanceInputs": ["{workspaceRoot}/docs/TypeScript.md", "{workspaceRoot}/docs/typescript/*.md"]
+            }
+        },
         {
             "plugin": "@rasm/nx-python",
             "exclude": [".config/mise/locks/**"],
@@ -75,7 +80,7 @@
                 "outputPath": ".artifacts/pnpm/{projectName}",
                 "compiler": "@typescript/native",
                 "patches": ["@effect/tsgo"],
-                "oxlintConfig": ".config/oxlintrc.json",
+                "oxlintConfig": ".config/oxlint.config.ts",
                 "knipConfig": ".config/knip.config.ts",
                 "supported": {
                     "@typescript/native": { "package": "@effect/tsgo", "file": "lib/upstream.json", "path": ["components", "typescript"] },
@@ -120,6 +125,8 @@
     "namedInputs": {
         "default": ["{projectRoot}/**/*", "!{projectRoot}/README.md"],
         "production": ["default", "!{projectRoot}/**/*.{spec,test,bench,media}.*", "!{projectRoot}/**/__snapshots__/**"],
+        "manifest": [{ "json": "{projectRoot}/package.json", "fields": ["name", "type", "exports", "imports", "main", "module", "types", "typings", "typesVersions"] }],
+        "version": [{ "json": "{projectRoot}/package.json", "fields": ["version"] }],
         "platform": [{ "runtime": "node -p process.platform+process.arch" }]
     },
     "targetDefaults": {
@@ -137,6 +144,14 @@
             {
                 "filter": { "plugin": "@rasm/nx-cpp", "projects": ["tag:release"] },
                 "outputs": ["...", "{options.outputs.0}.dSYM"]
+            }
+        ],
+        "bench": [
+            {
+                "filter": { "executor": "@rasm/nx-vitest:bench" },
+                "options": {
+                    "__unparsed__": ["--experimental.viteModuleRunner=false"]
+                }
             }
         ],
         "{test,install}": [
@@ -182,8 +197,9 @@
                     "layers": {
                         "libs": { "dependsOn": [".config/cmake/ports", "libs", "tests/support"] },
                         "tools": { "dependsOn": ["libs"] },
-                        "products": { "dependsOn": ["libs", "tests/support"], "scoped": true },
-                        "plugins": { "dependsOn": ["libs", "tests/support"], "scoped": true }
+                        "products": { "dependsOn": ["libs"], "scoped": true },
+                        "plugins": { "dependsOn": ["libs"], "scoped": true },
+                        "infra": { "dependsOn": ["libs"] }
                     }
                 }
             }

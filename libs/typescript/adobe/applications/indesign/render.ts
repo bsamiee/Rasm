@@ -1,6 +1,6 @@
-import { HostError } from '@rasm/object-model/errors';
+import { ObjectModelError } from '@rasm/object-model/errors';
 import type { Specifier } from '@rasm/object-model/specifier';
-import { Unmatched } from '@rasm/search/errors';
+import { SearchError } from '@rasm/search/errors';
 import { UxpHost } from '@rasm/uxp/host';
 import type { Document, Page, PageItem, Spread } from 'adobe:indesign';
 import { Effect, Match, Number, Option } from 'effect';
@@ -13,7 +13,7 @@ const render = Effect.fn('render')(function* (target: Specifier, path: string) {
     const found = yield* Effect.filterOrFail(
         InDesign.resolve(target),
         (value): value is Document | Page | Spread | PageItem => InDesign.document(value) || (InDesign.page(value) && InDesign.spread(value.parent)) || InDesign.spread(value) || InDesign.item(value),
-        () => Unmatched.of({ subject: 'document, document page, spread, or page item', query: Option.some(target.path) }),
+        () => SearchError.of({ subject: 'document, document page, spread, or page item', query: Option.some(target.path) }),
     );
     const { source, range } = Match.value(found).pipe(
         Match.when(InDesign.document, (each) => ({ source: each, range: { pageString: '+1', exportingSpread: true } })),
@@ -21,7 +21,7 @@ const render = Effect.fn('render')(function* (target: Specifier, path: string) {
         Match.when(InDesign.spread, (each) => ({ source: each.parent, range: { pageString: `+${each.pages.firstItem().documentOffset + 1}`, exportingSpread: true } })),
         Match.orElse((each) => ({ source: each, range: {} })),
     );
-    const refused = HostError.refused(`PNG export of ${found.toSpecifier()}`);
+    const refused = ObjectModelError.refused(`PNG export of ${found.toSpecifier()}`);
     yield* UxpHost.preserve(app.pngExportPreferences, {
         pngColorSpace: PNGColorSpaceEnum.RGB,
         pngQuality: PNGQualityEnum.MAXIMUM,

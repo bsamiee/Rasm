@@ -1,9 +1,11 @@
-import { ErrorReporter, type LogLevel, Record, Schema, String, Struct } from 'effect';
+import { ReasonError } from '@rasm/errors/reason';
+import { ErrorReporter, Schema } from 'effect';
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-class ColorError extends Schema.TaggedError<ColorError, { readonly brand: unique symbol }>()('ColorError', {
-    reason: Schema.TaggedUnion({
+class ColorError extends Schema.TaggedError<ColorError, { readonly brand: unique symbol }>()(
+    'ColorError',
+    ReasonError.fields({
         Parse: {},
         Profile: {},
         Transform: {},
@@ -12,20 +14,25 @@ class ColorError extends Schema.TaggedError<ColorError, { readonly brand: unique
         Unsolved: { residual: Schema.Finite },
         Codec: {},
     }),
-    subject: Schema.String,
-    cause: Schema.optionalKey(Schema.Defect()),
-    message: Schema.String,
-}) {
+) {
     // --- [CONSTRUCTORS]
 
-    static readonly of = (reason: ColorError['reason'], subject: string) => (cause?: unknown) => ColorError.make({ reason, subject, ...(cause === undefined ? {} : { cause }), message: [subject, String.toLowerCase(reason._tag), ...Record.values(Struct.omit(reason, ['_tag']))].join(' ') });
+    static readonly of = (reason: ColorError['reason'], subject: string, cause?: unknown) => ColorError.make(ReasonError.input(reason, subject, cause));
+
+    static readonly from = (reason: ColorError['reason'], subject: string) => (cause?: unknown) => ColorError.of(reason, subject, cause);
 
     // --- [REPORTING]
 
-    override readonly [ErrorReporter.severity]: LogLevel.Severity = ColorError.fields.reason.isAnyOf(['Profile', 'Transform'])(this.reason) ? 'Warn' : 'Info';
+    override get [ErrorReporter.severity]() {
+        return ColorError.fields.reason.isAnyOf(['Profile', 'Transform'])(this.reason) ? ('Warn' as const) : ('Info' as const);
+    }
+
+    override get [ErrorReporter.ignore]() {
+        return this[ErrorReporter.severity] === 'Info';
+    }
 
     override get [ErrorReporter.attributes]() {
-        return { subject: this.subject, reason: this.reason._tag, ...Struct.omit(this.reason, ['_tag']) };
+        return ReasonError.attributes(this);
     }
 }
 

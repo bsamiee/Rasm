@@ -1,9 +1,9 @@
 import { Array, Number, Option, Result, Schema, Struct } from 'effect';
 import { type CpNode, findMats, getAllVertices, getBranches, getMatCurveToNext, type MatOptions } from 'flo-mat';
 import { VectorError } from '#/errors';
-import { Region } from '#/painting/region';
 import { Path } from '#/path';
 import { Point } from '#/primitives/point';
+import { Region } from '#/region';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -40,14 +40,18 @@ class MedialAxis extends Schema.Class<MedialAxis, { readonly brand: unique symbo
     static readonly of = (region: Region, options: MatOptions = {}): Result.Result<MedialAxis, VectorError> =>
         Result.gen(function* () {
             const decoded = yield* Schema.decodeResult(Options)(options);
-            const mats = findMats(region.resolved().path.toBeziers(), decoded);
-            const disks = yield* Result.all(mats.flatMap((mat) => getAllVertices(mat.cpNode)).map(disk));
-            const branches = yield* Result.all(
-                mats
-                    .flatMap((mat) => getBranches(mat.cpNode))
-                    .filter(Array.isArrayNonEmpty)
-                    .map((nodes) => Result.map(Result.all([...nodes, Array.lastNonEmpty(nodes).next].map(disk)), (along) => ({ path: Path.fromBeziers([nodes.flatMap(getMatCurveToNext)], false), disks: along }))),
-            );
+            const computed = yield* Result.try(() => {
+                const mats = findMats(region.resolve().path.toBeziers(), decoded);
+                return {
+                    vertices: mats.flatMap((mat) => getAllVertices(mat.cpNode)),
+                    branches: mats
+                        .flatMap((mat) => getBranches(mat.cpNode))
+                        .filter(Array.isArrayNonEmpty)
+                        .map((nodes) => ({ nodes, curves: [nodes.flatMap(getMatCurveToNext)] })),
+                };
+            });
+            const disks = yield* Result.all(computed.vertices.map(disk));
+            const branches = yield* Result.all(computed.branches.map(({ nodes, curves }) => Result.map(Result.all([...nodes, Array.lastNonEmpty(nodes).next].map(disk)), (along) => ({ path: Path.fromBeziers(curves, false), disks: along }))));
             return MedialAxis.make({
                 region,
                 options: decoded,
@@ -59,11 +63,11 @@ class MedialAxis extends Schema.Class<MedialAxis, { readonly brand: unique symbo
                     onNonEmpty: (radii) => Option.some({ min: Array.min(radii, Number.Order), max: Array.max(radii, Number.Order), mean: Number.sumAll(radii) / radii.length }),
                 }),
             });
-        }).pipe(Result.mapError(VectorError.of('Refused', 'medial axis')));
+        }).pipe(Result.mapError(VectorError.from({ _tag: 'Refused' }, 'medial axis')));
 
     // --- [OPERATIONS]
 
-    scaled(scale: number): Result.Result<MedialAxis, VectorError> {
+    pruneScaleAxis(scale: number): Result.Result<MedialAxis, VectorError> {
         return MedialAxis.of(this.region, { ...this.options, applySat: true, satScale: scale });
     }
 }

@@ -1,34 +1,61 @@
-import { ErrorReporter, Formatter, type LogLevel, Option, Predicate, Schema, String, Struct } from 'effect';
+import { ReasonError } from '@rasm/errors/reason';
+import { ErrorReporter, type LogLevel, Option, Record, Schema, Struct } from 'effect';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const cases = {
+    Invalid: {},
+    Refused: {},
+    Unavailable: {},
+    Cancelled: {},
+    Thrown: { line: Schema.OptionFromOptionalKey(Schema.Int) },
+} as const;
+const SEVERITY = {
+    Invalid: 'Info',
+    Refused: 'Info',
+    Unavailable: 'Warn',
+    Cancelled: 'Info',
+    Thrown: 'Info',
+} as const satisfies Record<keyof typeof cases, LogLevel.Severity>;
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-class HostError extends Schema.TaggedError<HostError, { readonly brand: unique symbol }>()('HostError', {
-    reason: Schema.TaggedUnion({
-        Refused: {},
-        Unavailable: {},
-        Cancelled: {},
-        Thrown: { line: Schema.OptionFromOptionalKey(Schema.Int) },
-    }),
-    subject: Schema.String,
+class ObjectModelError extends Schema.TaggedError<ObjectModelError, { readonly brand: unique symbol }>()('ObjectModelError', {
+    ...ReasonError.fields(cases),
     number: Schema.OptionFromOptionalKey(Schema.Int),
-    cause: Schema.optionalKey(Schema.Defect()),
-    message: Schema.String,
 }) {
-    static readonly of = (reason: HostError['reason'], subject: string) => (cause?: unknown) => {
-        const number = HostError.#numbered(cause).pipe(Option.map(Struct.get('number')));
-        const detail = HostError.fields.reason.matchOrElse(reason, { Thrown: ({ line }) => Option.match(line, { onNone: () => subject, onSome: (at) => `line ${at}: ${subject}` }) }, ({ _tag }) => {
-            const heading = `${subject} ${String.toLowerCase(_tag)}`;
-            return cause === undefined ? heading : `${heading}: ${!Predicate.isError(cause) && HostError.#described(cause) ? cause.message : Formatter.format(cause)}`;
-        });
-        return HostError.make({ reason, subject, number, ...(cause === undefined ? {} : { cause }), message: Option.match(number, { onNone: () => detail, onSome: (code) => `${detail} (error ${code})` }) });
-    };
-    static readonly refused = (subject: string) => HostError.of({ _tag: 'Refused' }, subject);
-    static readonly thrown = (subject: string, line: Option.Option<number>) => HostError.of({ _tag: 'Thrown', line }, subject);
+    // --- [CONSTRUCTORS]
+
     static readonly #numbered = Schema.decodeUnknownOption(Schema.Struct({ number: Schema.Int }));
-    static readonly #described = Schema.is(Schema.Struct({ message: Schema.String.check(Schema.makeFilter(String.hasNonWhitespace)) }));
-    override readonly [ErrorReporter.severity]: LogLevel.Severity = HostError.fields.reason.matchOrElse(this.reason, { Unavailable: (): LogLevel.Severity => 'Warn' }, (): LogLevel.Severity => 'Info');
+    static readonly of = (reason: ObjectModelError['reason'], subject: string) => (cause?: unknown) => {
+        const number = ObjectModelError.#numbered(cause).pipe(Option.map(Struct.get('number')));
+        const base = ReasonError.input(reason, subject, cause);
+        return ObjectModelError.make({
+            ...base,
+            number,
+            message: Option.match(number, { onNone: () => base.message, onSome: (code) => `${base.message} (error ${code})` }),
+        });
+    };
+    static readonly invalid = (subject: string) => ObjectModelError.of({ _tag: 'Invalid' }, subject);
+    static readonly refused = (subject: string) => ObjectModelError.of({ _tag: 'Refused' }, subject);
+    static readonly unavailable = (subject: string) => ObjectModelError.of({ _tag: 'Unavailable' }, subject);
+    static readonly thrown = (subject: string, line: Option.Option<number>) => ObjectModelError.of({ _tag: 'Thrown', line }, subject);
+
+    // --- [REPORTING]
+
+    override get [ErrorReporter.severity](): LogLevel.Severity {
+        return SEVERITY[this.reason._tag];
+    }
+
+    override get [ErrorReporter.ignore](): boolean {
+        return this[ErrorReporter.severity] === 'Info';
+    }
+
+    override get [ErrorReporter.attributes]() {
+        return { ...ReasonError.attributes(this), ...Record.getSomes({ number: this.number }) };
+    }
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { HostError };
+export { ObjectModelError };

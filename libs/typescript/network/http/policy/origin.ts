@@ -27,18 +27,18 @@ class OriginPolicy extends Schema.Class<OriginPolicy, { readonly brand: unique s
 
     // --- [RULES]
 
-    crossOrigin(): Effect.Effect<void, HttpSecurityError, HttpServerRequest.HttpServerRequest> {
+    checkCrossOrigin(): Effect.Effect<void, HttpSecurityError, HttpServerRequest.HttpServerRequest> {
         return Effect.flatMap(metadata, ({ method, target, origin, 'sec-fetch-site': site }) => {
             const allowed = (HttpMethod.isHttpMethod(method) && this.safeMethods.includes(method)) || Option.exists(origin, (value) => this.#trusted.has(canonical(value))) || Option.match(site, { onSome: (value) => this.#sites[value], onNone: () => !Option.exists(origin, (value) => canonical(value) !== target) });
             return HttpSecurityError.of({ _tag: 'Origin', ...Record.getSomes({ origin, site }) }, target).pipe(Effect.when(Effect.succeed(!allowed)), Effect.asVoid);
         });
     }
 
-    upgrade(): Effect.Effect<void, HttpSecurityError, HttpServerRequest.HttpServerRequest> {
+    checkUpgrade(): Effect.Effect<void, HttpSecurityError, HttpServerRequest.HttpServerRequest> {
         return Effect.flatMap(metadata, ({ target, origin }) => HttpSecurityError.of({ _tag: 'Origin', ...Record.getSomes({ origin }) }, target).pipe(Effect.when(Effect.succeed(!Option.exists(origin, (value) => this.#trusted.has(canonical(value)) || canonical(value) === target))), Effect.asVoid));
     }
 
-    authority(): Effect.Effect<void, HttpSecurityError, HttpServerRequest.HttpServerRequest> {
+    checkAuthority(): Effect.Effect<void, HttpSecurityError, HttpServerRequest.HttpServerRequest> {
         return Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) => {
             const allowed = this.#hosts === undefined || Option.exists(HttpServerRequest.toURL(request), ({ host, hostname }) => this.#hosts?.has(host) === true || this.#hosts?.has(hostname) === true);
             return HttpSecurityError.of({ _tag: 'Authority', ...Record.getSomes({ authority: Option.fromUndefinedOr(request.headers['host']) }) }, request.originalUrl).pipe(Effect.when(Effect.succeed(!allowed)), Effect.asVoid);

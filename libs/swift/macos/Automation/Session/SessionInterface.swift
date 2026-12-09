@@ -30,7 +30,7 @@ extension ApplicationSession {
         case expanded
     }
 
-    func read(_ element: AXUIElement) throws(ApplicationFailure) -> (answer: AXError, element: Element) {
+    func read(_ element: AXUIElement) throws(AutomationError) -> (answer: AXError, element: Element) {
         let id = intern(element)
         let asked: ContinuousClock.Instant = .now
         let (answer, read) = try element.element(id, interning: intern)
@@ -43,7 +43,7 @@ extension ApplicationSession {
         return (answer, shown)
     }
 
-    func readAvailable(_ element: AXUIElement) throws(ApplicationFailure) -> Element? {
+    func readAvailable(_ element: AXUIElement) throws(AutomationError) -> Element? {
         let (answer, read) = try read(element)
         switch answer {
             case .success: return read
@@ -52,7 +52,7 @@ extension ApplicationSession {
         }
     }
 
-    func application() throws(ApplicationFailure) -> Element {
+    func application() throws(AutomationError) -> Element {
         let (answer, app) = try read(applicationElement)
         guard answer == .success else { throw applicationElement.failure(answer, reading: NSAccessibility.Attribute.windows.rawValue) }
         guard let listed = app.values[.windows]?.list, !notifiedWindows.isEmpty else { return app }
@@ -62,7 +62,7 @@ extension ApplicationSession {
         return shown
     }
 
-    private func walk(_ starts: [(id: Int, reach: Reach, depth: Int)], page: AccessibilitySnapshot.Page?) throws(ApplicationFailure) -> (elements: [Int: Element], truncated: [Int]) {
+    private func walk(_ starts: [(id: Int, reach: Reach, depth: Int)], page: AccessibilitySnapshot.Page?) throws(AutomationError) -> (elements: [Int: Element], truncated: [Int]) {
         let top: Int = intern(applicationElement)
         var elements: [Int: Element] = [:]
         var pending: [(id: Int, parent: Int?, reach: Reach, depth: Int)] = starts.reversed().map { start in (start.id, nil, start.reach, start.depth) }
@@ -101,7 +101,7 @@ extension ApplicationSession {
         menus: Bool = false,
         page: AccessibilitySnapshot.Page? = nil,
         reaching target: Int? = nil,
-    ) throws(ApplicationFailure) -> AccessibilitySnapshot {
+    ) throws(AutomationError) -> AccessibilitySnapshot {
         let windows: [Int] = app.values[.windows]?.elements ?? []
         let bars: [Int] = [NSAccessibility.Attribute.menuBar, .extrasMenuBar].compactMap { attribute in app.values[attribute]?.element }.filter { bar in menus || full.contains(bar) }
         let targets: [Int] = [page?.collection, target].compactMap(\.self)
@@ -123,13 +123,13 @@ extension ApplicationSession {
         let described: Set<CGWindowID> = read.described
         let hollow: [CGWindowID: Int] = read.opaqueContainers(excluding: described)
         let served: [(id: Int, host: Int?)] = try read.windows.filter { row in row.remote != nil && !described.contains(row.number) }.map {
-            (row: InstanceState.Window) throws(ApplicationFailure) -> (id: Int, host: Int?)? in
-            let server: pid_t? = try row.remote.flatMap { (remote: CGWindowID) throws(ApplicationFailure) -> pid_t? in
+            (row: InstanceState.Window) throws(AutomationError) -> (id: Int, host: Int?)? in
+            let server: pid_t? = try row.remote.flatMap { (remote: CGWindowID) throws(AutomationError) -> pid_t? in
                 try InstanceState.Window.all(.optionIncludingWindow, relativeTo: remote).first?.owner
             }
             let listed: [AXUIElement] =
-                try server.map { (owner: pid_t) throws(ApplicationFailure) -> [AXUIElement] in
-                    do throws(ApplicationFailure) {
+                try server.map { (owner: pid_t) throws(AutomationError) -> [AXUIElement] in
+                    do throws(AutomationError) {
                         return try AXUIElementCreateApplication(owner).elements(.windows)
                     } catch  where error.reason.is(\.notOpen) || error.reason == .system(.noSuchProcess) {
                         return []
@@ -161,7 +161,7 @@ extension ApplicationSession {
         return read
     }
 
-    private func page(_ collection: Int, of element: AXUIElement, role: NSAccessibility.Role, root: Int, window: Range<Int>) throws(ApplicationFailure) -> InterfaceTree {
+    private func page(_ collection: Int, of element: AXUIElement, role: NSAccessibility.Role, root: Int, window: Range<Int>) throws(AutomationError) -> InterfaceTree {
         switch role {
             case .list:
                 let children: [Int] = try element.elements(.children).map { (child: AXUIElement) -> Int in intern(child) }
@@ -178,7 +178,7 @@ extension ApplicationSession {
 
     // --- [CHANGES]
 
-    func merged(_ snapshot: AccessibilitySnapshot) throws(ApplicationFailure) -> InterfaceTree {
+    func merged(_ snapshot: AccessibilitySnapshot) throws(AutomationError) -> InterfaceTree {
         scrolled.subtract(snapshot.full)
         let read = InterfaceTree(snapshot, sequence: sequence, ref: intern)
         for control in read.containers.flatMap(\.controls) {
@@ -208,7 +208,7 @@ extension ApplicationSession {
             let element: AXUIElement? = field.flatMap { field in located[field.ref].flatMap { id in handles[id] } }
             guard let field, let element else { continue }
             let writable: Bool
-            do throws(ApplicationFailure) { writable = try element.settable(.value) } catch  where error.reason.is(\.notOpen) { continue }
+            do throws(AutomationError) { writable = try element.settable(.value) } catch  where error.reason.is(\.notOpen) { continue }
             guard !writable else { continue }
             entered[container.ref] = InstanceEvent.Answer(ref: field.ref, label: field.label?.text)
         }
@@ -231,7 +231,7 @@ extension ApplicationSession {
         return InterfaceTree(sequence: sequence, containers: read.containers + open.values.filter { container in container.kind == .menu && !existing.contains(container.ref) }, located: read.located)
     }
 
-    func observe(_ container: Container, opener: (control: Control, container: Int)?) throws(ApplicationFailure) {
+    func observe(_ container: Container, opener: (control: Control, container: Int)?) throws(AutomationError) {
         guard let observation = try InterfaceSnapshot(container, in: open, build: build, opener: opener, after: sent[container.ref], at: .now, locator: { ref in locators[ref] }) else { return }
         sent[container.ref] = observation
         send(.observation(SessionSnapshot(instance: instance.process, identifier: instance.application.bundleIdentifier, language: language.minimalIdentifier, observation: observation)))
@@ -260,15 +260,15 @@ extension ApplicationSession {
 
     // --- [INTERFACE]
 
-    package func interface(_ scope: InterfaceTree.ReadScope, known: InterfaceTree.CachedContainers? = nil) async throws(ApplicationFailure) -> InterfaceTree {
+    package func interface(_ scope: InterfaceTree.ReadScope, known: InterfaceTree.CachedContainers? = nil) async throws(AutomationError) -> InterfaceTree {
         while !closed, !Self.stepping, steps.running > 0 { await withCheckedContinuation { waiter in steps.waiting.append(waiter) } }
-        guard !closed else { throw ApplicationFailure(subject: instance.application.name, reason: .system(.noSuchProcess)) }
+        guard !closed else { throw AutomationError(subject: instance.application.name, reason: .system(.noSuchProcess)) }
         setActive()
         update()
         return try await tree(scope, known: try shifted() ? nil : known)
     }
 
-    private func tree(_ scope: InterfaceTree.ReadScope, known: InterfaceTree.CachedContainers?) async throws(ApplicationFailure) -> InterfaceTree {
+    private func tree(_ scope: InterfaceTree.ReadScope, known: InterfaceTree.CachedContainers?) async throws(AutomationError) -> InterfaceTree {
         switch scope {
             case .application:
                 let verified: Set<String> = known?.build == build ? known?.containers ?? [] : []
@@ -305,20 +305,20 @@ extension ApplicationSession {
                 let barAttributes: [NSAccessibility.Attribute] = [.verticalScrollBar, .horizontalScrollBar]
                 let barIDs: [Int] = ancestors.flatMap { node in barAttributes.compactMap { attribute in node.values[attribute]?.element } }
                 let bars: [AXUIElement] = barIDs.compactMap { id in handles[id] }
-                let positions: [(bar: AXUIElement, value: AttributeValue.Scalar?)] = try bars.map { (bar: AXUIElement) throws(ApplicationFailure) in
+                let positions: [(bar: AXUIElement, value: AttributeValue.Scalar?)] = try bars.map { (bar: AXUIElement) throws(AutomationError) in
                     (bar, try bar.value(.value)?.scalar)
                 }
                 let tree: InterfaceTree = try page(collection, of: element, role: held.control.role, root: root, window: from..<from + count)
                 locate(tree)
                 for (bar, value) in positions {
-                    let restored: Result<Void, ApplicationFailure> = Result { () throws(ApplicationFailure) in
+                    let restored: Result<Void, AutomationError> = Result { () throws(AutomationError) in
                         let now: AttributeValue.Scalar? = try bar.value(.value)?.scalar
                         guard let value, let boxed = value.accessibility, now != value else { return }
                         let subject = "scroll position of \(bar.name)"
                         let written: AXError = AXUIElementSetAttributeValue(bar, NSAccessibility.Attribute.value.rawValue as CFString, boxed as CFTypeRef)
-                        guard written == .success else { throw ApplicationFailure(written, subject: subject, process: bar.process, call: .action) }
+                        guard written == .success else { throw AutomationError(written, subject: subject, process: bar.process, call: .action) }
                         let after: AttributeValue.Scalar? = try bar.value(.value)?.scalar
-                        guard after == value else { throw ApplicationFailure(subject: subject, reason: .readBack(after)) }
+                        guard after == value else { throw AutomationError(subject: subject, reason: .readBack(after)) }
                     }
                     if case .failure(let failure) = restored { send(.failure(failure)) }
                 }
@@ -330,7 +330,7 @@ extension ApplicationSession {
                 guard let id = located[ref], let element = handles[id], let scope, let root = root(of: scope.locator) else { throw stale(ref) }
                 var read = try snapshot(of: try application(), full: [root], reaching: id)
                 let record: Element? = read.elements.first { record in record.id == id }
-                read.runs[id] = try record.map { (record: Element) throws(ApplicationFailure) in try element.runs(of: record, interning: intern) } ?? []
+                read.runs[id] = try record.map { (record: Element) throws(AutomationError) in try element.runs(of: record, interning: intern) } ?? []
                 let tree = InterfaceTree(read, sequence: sequence, ref: intern)
                 return InterfaceTree(sequence: sequence, containers: tree.containers.filter { container in container.ref == scope.container }, located: tree.located)
             case .menus:
@@ -338,12 +338,12 @@ extension ApplicationSession {
         }
     }
 
-    private func level(of ref: Int) throws(ApplicationFailure) -> InterfaceTree {
+    private func level(of ref: Int) throws(AutomationError) -> InterfaceTree {
         guard let item = located[ref].flatMap({ id in handles[id] }), let opener = controls[ref], let opens = opener.control.opens else { throw stale(ref) }
         let (answer, itemElement) = try read(item)
         guard answer == .success else { throw item.failure(answer, reading: "attributes") }
         let children: [Int] = itemElement.values[.children]?.elements ?? []
-        let held: [Int] = try children.filter { (child: Int) throws(ApplicationFailure) -> Bool in
+        let held: [Int] = try children.filter { (child: Int) throws(AutomationError) -> Bool in
             let role: NSAccessibility.Role? = try handles[child]?.role
             return role == .menu
         }
@@ -370,7 +370,7 @@ extension ApplicationSession {
 
     // --- [MENUS]
 
-    func track(_ menu: AXUIElement, openedBy control: Control? = nil) throws(ApplicationFailure) {
+    func track(_ menu: AXUIElement, openedBy control: Control? = nil) throws(AutomationError) {
         guard let head = try readAvailable(menu) else { return }
         guard head.role == .menu, let frame = head.frame, !frame.isEmpty else { return }
         let row: InstanceState.Window? = try InstanceState.Window.all(.optionOnScreenOnly, of: instance.process.pid, remote: true)
@@ -414,23 +414,23 @@ extension ApplicationSession {
         by opening: NSAccessibility.Action? = nil,
         keeping: Bool = false,
         clock: some Clock<Duration> = SuspendingClock(),
-        _ body: ([Container]) async throws(ApplicationFailure) -> Value,
-    ) async throws(ApplicationFailure) -> (value: Value, activation: ActivationState?, restored: ApplicationFailure?) {
+        _ body: ([Container]) async throws(AutomationError) -> Value,
+    ) async throws(AutomationError) -> (value: Value, activation: ActivationState?, restored: AutomationError?) {
         guard let ref else { return (try await body([]), nil, nil) }
         let process: pid_t = instance.process.pid
         let front: NSRunningApplication? = try WindowServerConnection.frontProcess().flatMap(NSRunningApplication.init(processIdentifier:))
         var levels: [(container: Container?, activation: ActivationState?, keeping: Bool)] = []
-        let value: Result<Value, ApplicationFailure> = await Result { () async throws(ApplicationFailure) -> Value in
+        let value: Result<Value, AutomationError> = await Result { () async throws(AutomationError) -> Value in
             while let level = try await self.popUp(toward: ref, by: opening, keeping: keeping, past: levels.count, clock: clock) { levels.append(level) }
             return try await body(levels.compactMap(\.container))
         }
         let kept: Bool = value.is(\.success) && levels.contains(where: \.keeping)
         let keptMenu: Bool = kept && levels.last?.container?.kind == .menu
         let opened: Int? = keptMenu ? nil : levels.first { level in level.container?.kind == .menu && level.activation != nil }?.container?.ref
-        let closed: Result<Void, ApplicationFailure> = await withTaskCancellationShield { await Result { () async throws(ApplicationFailure) in try await self.cancel(opened, clock: clock) } }
+        let closed: Result<Void, AutomationError> = await withTaskCancellationShield { await Result { () async throws(AutomationError) in try await self.cancel(opened, clock: clock) } }
         let standing: Bool = kept || levels.contains { level in level.container.map { container in container.kind != .menu } == true }
-        let restoring: Result<Bool?, ApplicationFailure> = await withTaskCancellationShield {
-            await Result { () async throws(ApplicationFailure) -> Bool? in
+        let restoring: Result<Bool?, AutomationError> = await withTaskCancellationShield {
+            await Result { () async throws(AutomationError) -> Bool? in
                 let fronted: pid_t? = try WindowServerConnection.frontProcess()
                 guard !standing, let front, front.processIdentifier != process, fronted == process else { return nil }
                 let activations = await self.messages()
@@ -439,12 +439,12 @@ extension ApplicationSession {
                 return receded != nil
             }
         }
-        let (back, unrestored): (Bool?, ApplicationFailure?) =
+        let (back, unrestored): (Bool?, AutomationError?) =
             switch restoring {
                 case .success(let back): (back, nil)
                 case .failure(let failure): (false, failure)
             }
-        let unclosed: ApplicationFailure? =
+        let unclosed: AutomationError? =
             switch closed {
                 case .success: nil
                 case .failure(let failure): failure
@@ -461,12 +461,12 @@ extension ApplicationSession {
     nonisolated func presenting<Value>(
         _ refs: ArraySlice<Int>,
         clock: some Clock<Duration> = SuspendingClock(),
-        _ body: ([Container]) async throws(ApplicationFailure) -> Value,
-    ) async throws(ApplicationFailure) -> (value: Value, activation: ActivationState?, restored: ApplicationFailure?) {
+        _ body: ([Container]) async throws(AutomationError) -> Value,
+    ) async throws(AutomationError) -> (value: Value, activation: ActivationState?, restored: AutomationError?) {
         guard let ref = refs.first else { return (try await body([]), nil, nil) }
         let reached = try await presenting(ref, clock: clock) {
-            (outer: [Container]) async throws(ApplicationFailure) -> (value: Value, activation: ActivationState?, restored: ApplicationFailure?) in
-            try await presenting(refs.dropFirst(), clock: clock) { (inner: [Container]) async throws(ApplicationFailure) -> Value in try await body(outer + inner) }
+            (outer: [Container]) async throws(AutomationError) -> (value: Value, activation: ActivationState?, restored: AutomationError?) in
+            try await presenting(refs.dropFirst(), clock: clock) { (inner: [Container]) async throws(AutomationError) -> Value in try await body(outer + inner) }
         }
         return (reached.value.value, reached.activation ?? reached.value.activation, reached.value.restored ?? reached.restored)
     }
@@ -477,7 +477,7 @@ extension ApplicationSession {
         keeping: Bool,
         past count: Int,
         clock: some Clock<Duration>,
-    ) async throws(ApplicationFailure) -> (container: Container?, activation: ActivationState?, keeping: Bool)? {
+    ) async throws(AutomationError) -> (container: Container?, activation: ActivationState?, keeping: Bool)? {
         guard locators.indices.contains(ref) else { throw stale(ref) }
         let openers: [(control: Control, action: NSAccessibility.Action)] = Array(openers(along: locators[ref].steps, by: opening))
         guard openers.indices.contains(count) else { return nil }
@@ -496,37 +496,37 @@ extension ApplicationSession {
         for standing in anchored where try usable(standing) { return (standing, nil, kept) }
         let action: NSAccessibility.Action = !terminal && !shown.actions.contains(requested) && shown.actions.contains(.showMenu) ? .showMenu : requested
         let subject: String = "\(action.rawValue) on \(element.name)"
-        guard action != .showMenu || shown.actions.contains(.showMenu) else { throw ApplicationFailure(subject: subject, reason: .refused) }
+        guard action != .showMenu || shown.actions.contains(.showMenu) else { throw AutomationError(subject: subject, reason: .refused) }
         let process: pid_t = instance.process.pid
-        if shown.frame?.isEmpty != false, extra { throw ApplicationFailure(subject: "frame of \(element.name)", reason: .absent) }
+        if shown.frame?.isEmpty != false, extra { throw AutomationError(subject: "frame of \(element.name)", reason: .absent) }
         if native, opener.role == .menuBarItem {
             let owner: NSRunningApplication? = NSWorkspace.shared.menuBarOwningApplication
-            guard owner?.processIdentifier == process else { throw ApplicationFailure(subject: subject, reason: .frontElsewhere(owner?.localizedName)) }
+            guard owner?.processIdentifier == process else { throw AutomationError(subject: subject, reason: .frontElsewhere(owner?.localizedName)) }
         }
         let events = messages(replaying: false)
         let before: Set<CGWindowID> = try Set(InstanceState.Window.all([.optionOnScreenOnly, .excludeDesktopElements], of: process).map(\.number))
         let existing: Set<Int> = Set(open.values.filter { held in held.kind != .menu || !held.locator.steps.dropLast().elementsEqual(opener.locator.steps) }.map(\.ref))
         let collapsed: Bool = shown.flag(.expanded) == false
-        let (replies, reply) = AsyncStream<Result<AXError, ApplicationFailure>>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let (replies, reply) = AsyncStream<Result<AXError, AutomationError>>.makeStream(bufferingPolicy: .bufferingNewest(1))
         pressing(opener.ref)
         defer { pressing(nil) }
         let hold = try await ForegroundGrant.shared.holding(
             excluding: { application in application.processIdentifier == process },
-            { () async throws(ApplicationFailure) -> (readback: Opening?, pressed: Task<Result<AXError, ApplicationFailure>, Never>) in
-                let pressed: Task<Result<AXError, ApplicationFailure>, Never> = Task(executorPreference: Self.actions) {
-                    let answer = Result { () throws(ApplicationFailure) -> AXError in try Self.press(element, action: action) }
+            { () async throws(AutomationError) -> (readback: Opening?, pressed: Task<Result<AXError, AutomationError>, Never>) in
+                let pressed: Task<Result<AXError, AutomationError>, Never> = Task(executorPreference: Self.actions) {
+                    let answer = Result { () throws(AutomationError) -> AXError in try Self.press(element, action: action) }
                     reply.yield(answer)
                     reply.finish()
                     return answer
                 }
-                let readback: Opening? = try await Task.withTimeout(messagingTimeout, clock: clock) { () async throws(ApplicationFailure) -> Opening in
-                    let states = events.filter { message in message.is(\.state) }.map { _ in Result<AXError, ApplicationFailure>?.none }
-                    for await wake in chain([Result<AXError, ApplicationFailure>?.none].async, merge(states, replies.map(Optional.some))) {
+                let readback: Opening? = try await Task.withTimeout(messagingTimeout, clock: clock) { () async throws(AutomationError) -> Opening in
+                    let states = events.filter { message in message.is(\.state) }.map { _ in Result<AXError, AutomationError>?.none }
+                    for await wake in chain([Result<AXError, AutomationError>?.none].async, merge(states, replies.map(Optional.some))) {
                         _ = try wake?.get()
                         guard let read = try await self.opening(of: opener, after: existing, windows: before, collapsed: collapsed) else { continue }
                         return read
                     }
-                    throw ApplicationFailure(subject: subject, reason: Task.isCancelled ? .cancelled : .system(.noSuchProcess))
+                    throw AutomationError(subject: subject, reason: Task.isCancelled ? .cancelled : .system(.noSuchProcess))
                 }
                 return (readback, pressed)
             },
@@ -539,11 +539,11 @@ extension ApplicationSession {
             case .expanded: return (nil, activation, kept)
             case .none:
                 let replied: AXError = try await pressed.value.get()
-                throw replied == .cannotComplete ? ApplicationFailure(replied, subject: subject, process: process, call: .action) : ApplicationFailure(subject: subject, reason: .noChangeSeen)
+                throw replied == .cannotComplete ? AutomationError(replied, subject: subject, process: process, call: .action) : AutomationError(subject: subject, reason: .noChangeSeen)
         }
     }
 
-    private func opening(of opener: Control, after existing: Set<Int>, windows: Set<CGWindowID>, collapsed: Bool) throws(ApplicationFailure) -> Opening? {
+    private func opening(of opener: Control, after existing: Set<Int>, windows: Set<CGWindowID>, collapsed: Bool) throws(AutomationError) -> Opening? {
         guard let element = located[opener.ref].flatMap({ id in handles[id] }) else { return nil }
         let (answer, shown) = try read(element)
         if answer == .apiDisabled { throw element.failure(answer, reading: "attributes") }
@@ -552,7 +552,7 @@ extension ApplicationSession {
         let linked = Set(shown.values[.linkedUIElements]?.elements ?? [])
         for id in children {
             guard let child = handles[id] else { continue }
-            do throws(ApplicationFailure) {
+            do throws(AutomationError) {
                 try track(child, openedBy: opener)
             } catch  where error.reason == .unanswered {}
         }
@@ -563,7 +563,7 @@ extension ApplicationSession {
             return addressed || children.contains(id) || linked.contains(id)
         }
         for scope in attached where try usable(scope) { return .container(scope) }
-        let appeared: [Container] = try fresh.filter { (held: Container) throws(ApplicationFailure) -> Bool in
+        let appeared: [Container] = try fresh.filter { (held: Container) throws(AutomationError) -> Bool in
             guard held.parent == nil, openedBy[held.ref]?.control.ref == opener.ref, held.window.map({ number in !windows.contains(number) }) == true else { return false }
             return try usable(held)
         }
@@ -574,7 +574,7 @@ extension ApplicationSession {
         return .expanded
     }
 
-    private func usable(_ container: Container) throws(ApplicationFailure) -> Bool {
+    private func usable(_ container: Container) throws(AutomationError) -> Bool {
         guard !container.opaque, !container.closed, !container.controls.isEmpty || !container.text.isEmpty,
             let element = located[container.ref].flatMap({ id in handles[id] })
         else { return false }
@@ -597,21 +597,21 @@ extension ApplicationSession {
         }
     }
 
-    private func cancel(_ level: Int?, clock: some Clock<Duration>) async throws(ApplicationFailure) {
+    private func cancel(_ level: Int?, clock: some Clock<Duration>) async throws(AutomationError) {
         guard let level, open[level] != nil, let element = located[level].flatMap({ id in handles[id] }) else { return }
         let events = messages()
         let answer = AXUIElementPerformAction(element, NSAccessibility.Action.cancel.rawValue as CFString)
         guard try await next({ change in change[case: \.closed]?.container == level ? () : nil }, in: events, clock: clock) != nil else {
             let subject = "\(NSAccessibility.Action.cancel.rawValue) on \(element.name)"
             throw answer == .success
-                ? ApplicationFailure(subject: subject, reason: .noChangeSeen)
-                : ApplicationFailure(answer, subject: subject, process: instance.process.pid)
+                ? AutomationError(subject: subject, reason: .noChangeSeen)
+                : AutomationError(answer, subject: subject, process: instance.process.pid)
         }
     }
 
     // --- [RESOLUTION]
 
-    func resolve(_ ref: Int) async throws(ApplicationFailure) -> AXUIElement {
+    func resolve(_ ref: Int) async throws(AutomationError) -> AXUIElement {
         guard locators.indices.contains(ref) else { throw stale(ref) }
         let live = { () -> AXUIElement? in self.located[ref].flatMap { id in self.handles[id] } }
         let steps: [Locator.Step] = locators[ref].steps
@@ -634,29 +634,29 @@ extension ApplicationSession {
             let fetched: AXUIElement? = try list.elements(.rows, in: index..<index + 1).first
             let scrolling: NSAccessibility.Action = .scrollToVisibleAction
             let shown: AXError? = fetched.map { row in AXUIElementPerformAction(row, scrolling.rawValue as CFString) }
-            if let fetched, let shown, shown != .success { throw ApplicationFailure(shown, subject: "\(scrolling.rawValue) on \(fetched.name)", process: fetched.process, call: .action) }
+            if let fetched, let shown, shown != .success { throw AutomationError(shown, subject: "\(scrolling.rawValue) on \(fetched.name)", process: fetched.process, call: .action) }
             if shown == .success { _ = try await interface(.container(ref: row.container)) }
         }
         guard let element = live() else { throw stale(ref) }
         return element
     }
 
-    func frame(of ref: Int) async throws(ApplicationFailure) -> (window: CGWindowID?, frame: CGRect) {
+    func frame(of ref: Int) async throws(AutomationError) -> (window: CGWindowID?, frame: CGRect) {
         if let shown = drawn[ref] {
             guard rows.contains(where: { row in row.number == shown.window }) else { throw stale(ref) }
             return (shown.window, shown.frame)
         }
         let element = try await resolve(ref)
-        guard let frame = try element.frame else { throw ApplicationFailure(subject: "frame of \(element.name)", reason: .absent) }
+        guard let frame = try element.frame else { throw AutomationError(subject: "frame of \(element.name)", reason: .absent) }
         return (open[controls[ref]?.container ?? ref]?.window, frame)
     }
 
-    private func stale(_ ref: Int) -> ApplicationFailure {
+    private func stale(_ ref: Int) -> AutomationError {
         let steps: [Locator.Step] = locators.indices.contains(ref) ? locators[ref].steps : []
         let reached: Container? = open.values.lazy.filter { container in steps.starts(with: container.locator.steps) }.max { first, second in first.locator.steps.count < second.locator.steps.count }
         let control: Control? = controls[ref]?.control
         let role: String = control.flatMap { control in control.role.description(with: control.subrole) } ?? "reference"
         let subject: String = (control?.label?.text ?? open[ref]?.title).map { label in "\(role) \(String(reflecting: label))" } ?? role
-        return ApplicationFailure(subject: subject, reason: .notOpen(nearest: reached?.controls.compactMap(\.label?.text) ?? []))
+        return AutomationError(subject: subject, reason: .notOpen(nearest: reached?.controls.compactMap(\.label?.text) ?? []))
     }
 }

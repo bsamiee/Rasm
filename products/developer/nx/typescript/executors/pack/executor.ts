@@ -2,12 +2,12 @@ import { join, resolve } from 'node:path';
 import { detectPackageManager } from '@nx/devkit';
 import { interpolate } from '@nx/devkit/internal';
 import { executor } from '@rasm/nx/executor';
-import { run } from '@rasm/process/run';
+import { run } from '@rasm/process/child/run';
 import { Effect, FileSystem, Option, Schema, String } from 'effect';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const packTypescript = executor(
+const pack = executor(
     Schema.Struct({
         outputPath: Schema.optionalKey(Schema.String).annotate({ description: 'Workspace-relative output folder holding the packed tarball, interpolated with {projectName} and {projectRoot}' }),
     }).annotate({
@@ -36,4 +36,4 @@ const packTypescript = executor(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { packTypescript };
+export { pack };

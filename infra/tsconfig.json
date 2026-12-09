@@ -8,7 +8,7 @@
     "exclude": ["sdks"],
     "references": [
         {
-            "path": "../tests/support/typescript"
+            "path": "../libs/typescript/data/errors"
         },
         {
             "path": "../libs/typescript/system/process"

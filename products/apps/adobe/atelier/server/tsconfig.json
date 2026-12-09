@@ -2,7 +2,7 @@
     "extends": "../../../../../tsconfig.base.json",
     "compilerOptions": {
         "noEmit": true,
-        "types": ["node"]
+        "types": ["node", "indesign-uxp-types/with-protocol", "photoshop/with-protocol"]
     },
     "include": ["**/*", "package.json"],
     "references": [

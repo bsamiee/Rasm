@@ -1,9 +1,9 @@
-import { Recognizer } from '#/ocr/recognizer';
+import { PaddleEngine } from '#/ocr/paddle-engine';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const RecognizerPaddle = Recognizer.layerPaddle(() => import('ppu-paddle-ocr'));
+const Paddle = { layer: PaddleEngine.layer(() => import('ppu-paddle-ocr')) } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { RecognizerPaddle };
+export { Paddle };

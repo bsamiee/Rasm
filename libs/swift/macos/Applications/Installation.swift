@@ -433,7 +433,7 @@ extension Installation {
         guard !matched.isEmpty else {
             throw ApplicationsFailure(
                 subject: subject,
-                reason: .unmatched(Unmatched(subject: "application opening \(subject)", query: nil, candidates: listing.installations.map(\.name))),
+                reason: .unmatched(SearchError(subject: "application opening \(subject)", query: nil, candidates: listing.installations.map(\.name))),
             )
         }
         return Listing(installations: matched, unreadable: listing.unreadable)

@@ -5,13 +5,16 @@
         "lib": ["esnext", "webworker"]
     },
     "include": ["**/*.ts"],
-    "exclude": ["dist", "**/*.shared.ts", "**/*.node.ts"],
+    "exclude": ["dist", "errors.ts", "plugin/mod.ts", "**/*.node.ts"],
     "references": [
+        {
+            "path": "../../system/shell/tsconfig.lib.json"
+        },
         {
             "path": "../../system/process"
         },
         {
-            "path": "../../system/shell"
+            "path": "../../data/errors"
         },
         {
             "path": "./tsconfig.shared.json"

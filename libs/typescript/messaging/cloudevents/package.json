@@ -18,15 +18,17 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./bindings/http": "./bindings/http.ts",
+        "./bindings/protocol": "./bindings/protocol.ts",
+        "./bindings/websocket": "./bindings/websocket.ts",
+        "./catalog": "./catalog.ts",
         "./errors": "./errors.ts",
         "./event": "./event.ts",
         "./extension": "./extension.ts",
-        "./catalog": "./catalog.ts",
-        "./format/event": "./format/event.ts",
-        "./format/avro": "./format/avro.ts",
-        "./binding/protocol": "./binding/protocol.ts",
-        "./binding/http": "./binding/http.ts",
-        "./binding/websocket": "./binding/websocket.ts",
+        "./format": "./format.ts",
+        "./formats/avro": "./formats/avro.ts",
+        "./formats/json": "./formats/json.ts",
+        "./formats/protobuf": "./formats/protobuf.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -34,21 +36,24 @@
             "#/*": "./dist/*.js"
         },
         "exports": {
+            "./bindings/http": "./dist/bindings/http.js",
+            "./bindings/protocol": "./dist/bindings/protocol.js",
+            "./bindings/websocket": "./dist/bindings/websocket.js",
+            "./catalog": "./dist/catalog.js",
             "./errors": "./dist/errors.js",
             "./event": "./dist/event.js",
             "./extension": "./dist/extension.js",
-            "./catalog": "./dist/catalog.js",
-            "./format/event": "./dist/format/event.js",
-            "./format/avro": "./dist/format/avro.js",
-            "./binding/protocol": "./dist/binding/protocol.js",
-            "./binding/http": "./dist/binding/http.js",
-            "./binding/websocket": "./dist/binding/websocket.js",
+            "./format": "./dist/format.js",
+            "./formats/avro": "./dist/formats/avro.js",
+            "./formats/json": "./dist/formats/json.js",
+            "./formats/protobuf": "./dist/formats/protobuf.js",
             "./package.json": "./package.json"
         },
         "access": "public"
     },
     "dependencies": {
         "@opentelemetry/semantic-conventions": "catalog:",
+        "@rasm/errors": "workspace:*",
         "@rasm/http": "workspace:*",
         "whatwg-mimetype": "catalog:"
     },

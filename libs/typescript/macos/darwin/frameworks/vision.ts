@@ -2,7 +2,7 @@ import { Format } from '@rasm/format/format';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Quad } from '@rasm/vector/primitives/quad';
-import { Array, Context, Effect, Equal, Equivalence, Formatter, Layer, Match, Option, PlatformError, Predicate, Record, Schema, SchemaTransformation } from 'effect';
+import { Array, Context, Effect, Equal, Equivalence, Layer, Option, PlatformError, Predicate, Record, Schema, SchemaTransformation } from 'effect';
 import { Ffi } from '#/ffi';
 import { CoreFoundation } from '#/frameworks/core-foundation';
 import { sdk } from '#/sdk';
@@ -13,6 +13,7 @@ type Image = { readonly data: Uint8ClampedArray; readonly width: number; readonl
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+const MODULE = '@rasm/darwin/frameworks/vision';
 const CORNERS = { upperLeft: 'topLeft', upperRight: 'topRight', lowerLeft: 'bottomLeft', lowerRight: 'bottomRight' } as const satisfies Record<keyof typeof Quad.fields, keyof typeof sdk.strings.VNRectangleObservation>;
 const WORD = /\S+/gu;
 const SCRIPT = Equivalence.mapInput(Equal.asEquivalence(), (locale: Intl.Locale) => {
@@ -49,22 +50,34 @@ const Cell = Schema.Struct({
     lines: Schema.Array(Line),
 });
 
+const Block = Schema.TaggedUnion({
+    title: { lines: Schema.Array(Line) },
+    paragraph: { lines: Schema.Array(Line) },
+    list: { items: Line.pipe(Schema.Array, Schema.Array) },
+    table: { cells: Schema.Array(Cell) },
+});
+
 const Answer = Schema.fromJsonString(
-    Schema.TaggedUnion({
-        Success: {
-            success: Schema.Struct({
-                blocks: Schema.Array(Schema.TaggedUnion({ title: { lines: Schema.Array(Line) }, paragraph: { lines: Schema.Array(Line) }, list: { items: Line.pipe(Schema.Array, Schema.Array) }, table: { cells: Schema.Array(Cell) } })),
+    Schema.Union([
+        Schema.Struct({
+            $error: Schema.TaggedStruct('DocumentRecognitionFailure', {
+                subject: Schema.String,
+                reason: Schema.Literals(['malformed', 'unsupported', 'vision']),
+                values: Schema.Array(Schema.String),
+                message: Schema.String,
+                recoverySuggestion: Schema.optionalKey(Schema.String),
+                cause: Schema.optionalKey(Schema.Unknown),
             }),
-        },
-        Failure: { failure: Schema.Struct({ subject: Schema.String, reason: Schema.Literals(['malformed', 'unsupported', 'vision']), values: Schema.Array(Schema.String) }) },
-    }),
+        }),
+        Schema.Struct({ blocks: Schema.Array(Block) }),
+    ]),
 );
 
 const Request = Schema.fromJsonString(Schema.Struct({ languages: Schema.Array(Schema.String), words: Schema.Array(Schema.String) }));
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Vision extends Context.Service<Vision>()('@rasm/darwin/frameworks/vision', {
+class Vision extends Context.Service<Vision>()(MODULE, {
     make: Effect.gen(function* () {
         const [{ ffi, functions, symbols, send }, cf] = yield* Effect.all([Ffi, CoreFoundation]);
         const point = Ffi.decodeStruct(sdk.structs.CGPoint.fields);
@@ -76,15 +89,14 @@ class Vision extends Context.Service<Vision>()('@rasm/darwin/frameworks/vision',
                 .toArray();
         const scope = Effect.fnUntraced(function* (method: string) {
             const stack = yield* Ffi.scopedStack;
-            const refused = (description: string): PlatformError.PlatformError => PlatformError.badArgument({ module: Vision.key, method, description });
-            const failed = (syscall: string, description = 'returned a null reference'): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'Unknown', module: Vision.key, method, syscall, description });
-            const adopt = (syscall: string, ref: bigint) => Effect.fromOption(cf.adopt(stack, ref), () => failed(syscall));
+            const refused = (description: string): PlatformError.PlatformError => PlatformError.badArgument({ module: MODULE, method, description });
+            const adopt = (syscall: string, ref: bigint) => cf.adoptOrFail(stack, ref, { module: MODULE, method, syscall });
             const space = yield* adopt('CGColorSpaceCreateWithName', functions.CGColorSpaceCreateWithName(ffi.getUint64(symbols.kCGColorSpaceSRGB())));
             const channels = Number(functions.CGColorSpaceGetNumberOfComponents(space)) + 1;
             return {
                 stack,
                 refused,
-                failed,
+                failed: (syscall: string, description = 'returned a null reference'): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'Unknown', module: MODULE, method, syscall, description }),
                 adopt,
                 create: (value: Parameters<CoreFoundation['Service']['createValue']>[0]) => Effect.fromResult(cf.createValue(value, stack)),
                 picture: Effect.fnUntraced(function* (image: Image) {
@@ -172,18 +184,9 @@ class Vision extends Context.Service<Vision>()('@rasm/darwin/frameworks/vision',
                 const answer = yield* adopt('rasm_recognize_document', functions.rasm_recognize_document(yield* picture(image), request)).pipe(
                     Effect.flatMap((held) => Effect.fromOption(Option.filter(cf.readValue(held), Predicate.isString), () => failed('rasm_recognize_document', 'returned no string'))),
                     Effect.flatMap(Schema.decodeEffect(Answer)),
-                    Effect.mapError((cause): PlatformError.PlatformError => (Schema.isSchemaError(cause) ? PlatformError.systemError({ _tag: 'InvalidData', module: Vision.key, method: 'recognizeDocument', syscall: 'rasm_recognize_document', description: cause.message, cause }) : cause)),
+                    Effect.mapError((cause): PlatformError.PlatformError => (Schema.isSchemaError(cause) ? PlatformError.systemError({ _tag: 'InvalidData', module: MODULE, method: 'recognizeDocument', syscall: 'rasm_recognize_document', description: cause.message, cause }) : cause)),
                 );
-                return yield* Match.valueTags(answer, {
-                    Success: ({ success }) => Effect.succeed(success),
-                    Failure: ({ failure }) =>
-                        Effect.fail(
-                            Match.value(failure).pipe(
-                                Match.when({ reason: 'unsupported' }, (held) => refused(Formatter.format(held))),
-                                Match.orElse((held) => failed('rasm_recognize_document', Formatter.format(held))),
-                            ),
-                        ),
-                });
+                return '$error' in answer ? yield* answer.$error.reason === 'unsupported' ? refused(answer.$error.message) : failed('rasm_recognize_document', answer.$error.message) : answer;
             }, Effect.scoped),
         };
     }),

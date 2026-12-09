@@ -1,116 +1,210 @@
-import { Unmatched } from '@rasm/search/errors';
-import { Effect, Result, Schema, SchemaGetter, SchemaIssue, SchemaTransformation, String } from 'effect';
+import { ReasonError } from '@rasm/errors/reason';
+import { SearchError } from '@rasm/search/errors';
+import { Array, Data, Effect, ErrorReporter, Formatter, type LogLevel, Option, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, SchemaTransformation, String } from 'effect';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [CONSTANTS] -----------------------------------------------------------------------
 
-const Reason = Schema.Literals([
-    'privacy',
-    'alreadyRunning',
-    'outsideClaim',
-    'unanswered',
-    'unansweredMayHaveRun',
-    'notOpen',
-    'disabled',
-    'secureField',
-    'readBack',
-    'noChangeSeen',
-    'refused',
-    'undelivered',
-    'systemShortcut',
-    'frontElsewhere',
-    'keyFocusElsewhere',
-    'covered',
-    'closedToCapture',
-    'invalidValue',
-    'pastReplyDeadline',
-    'frontListHeld',
-    'outsideWindow',
-    'absent',
-    'noBackingStore',
-    'spansDisplays',
-    'outsideDisplays',
-    'noEncoder',
-    'notOnConsole',
-    'screenLocked',
-    'displayAsleep',
-    'accessibility',
-    'windowServer',
-    'event',
-    'process',
-    'attempts',
-    'system',
-    'foundation',
-    'cancelled',
-    'unmatched',
-]);
-const moduleFields = { subject: Schema.String, reason: Schema.String, values: Schema.Array(Schema.String) };
-const statedFields = { ...moduleFields, reason: Reason };
-const stated = (subject: string, reason: string, values: readonly string[]) => [subject, String.noCase()(reason), values.join(', ')].filter(String.isNonEmpty).join(' ');
-const ModuleThrown: Schema.Codec<Error, { readonly _tag?: string; readonly subject: string; readonly reason: string; readonly values: readonly string[] }> = Schema.Struct({
-    _tag: Schema.optionalKey(Schema.String),
-    ...moduleFields,
-}).pipe(
-    Schema.decodeTo(Schema.instanceOf(Error), {
-        decode: SchemaGetter.transform(({ _tag, subject, reason, values }) => {
-            const error = new Error(stated(subject, reason, values));
-            if (_tag !== undefined) {
-                error.name = _tag;
-            }
-            return error;
-        }),
-        encode: SchemaGetter.forbiddenEncoding,
-    }),
-);
+const ACTIONABLE = ['NotOpen', 'Absent', 'Undelivered', 'NoChangeSeen', 'UnansweredMayHaveRun', 'NoBackingStore', 'FrontElsewhere', 'AlreadyRunning', 'Cancelled', 'Ended'] as const;
+const cases = {
+    NotOpen: {},
+    Absent: {},
+    Undelivered: {},
+    NoChangeSeen: {},
+    UnansweredMayHaveRun: {},
+    NoBackingStore: {},
+    FrontElsewhere: {},
+    AlreadyRunning: {},
+    Cancelled: {},
+    Ended: {},
+    Reported: { code: Schema.String, module: Schema.optionalKey(Schema.String) },
+} as const;
+const SEVERITY = {
+    NotOpen: 'Info',
+    Absent: 'Info',
+    NoChangeSeen: 'Info',
+    AlreadyRunning: 'Info',
+    Cancelled: 'Info',
+    Undelivered: 'Warn',
+    UnansweredMayHaveRun: 'Warn',
+    NoBackingStore: 'Warn',
+    FrontElsewhere: 'Warn',
+    Reported: 'Warn',
+    Ended: 'Error',
+} as const satisfies Record<keyof typeof cases, LogLevel.Severity>;
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-class ApplicationFailure extends Schema.TaggedError<ApplicationFailure, { readonly brand: unique symbol }>()('ApplicationFailure', {
-    ...statedFields,
-    message: Schema.String,
+class ForeignError extends Data.Error<{ readonly message: string; readonly recoverySuggestion?: string | undefined; readonly cause?: unknown }> {
+    override readonly name = 'ForeignError';
+}
+
+class AutomationError extends Schema.TaggedError<AutomationError, { readonly brand: unique symbol }>()('AutomationError', {
+    ...ReasonError.fields(cases),
+    values: Schema.Array(Schema.String),
+    recoverySuggestion: Schema.optionalKey(Schema.String),
 }) {
-    static readonly Reason = Reason;
-    static readonly of = (reason: typeof Reason.Type, subject: string, values: readonly string[] = []) => ApplicationFailure.make({ subject, reason, values, message: stated(subject, reason, values) });
-    static readonly Stated: Schema.Codec<ApplicationFailure, { readonly subject: string; readonly reason: typeof Reason.Type; readonly values: readonly string[] }> = Schema.Struct(statedFields).pipe(
-        Schema.decodeTo(Schema.instanceOf(ApplicationFailure), SchemaTransformation.transform({ decode: ({ reason, subject, values }) => ApplicationFailure.of(reason, subject, values), encode: ({ reason, subject, values }) => ({ reason, subject, values }) })),
-    );
-    static readonly Module: Schema.Codec<string, unknown> = Schema.Struct(moduleFields).pipe(Schema.decodeTo(Schema.String, { decode: SchemaGetter.transform(({ reason, subject, values }) => stated(subject, reason, values)), encode: SchemaGetter.forbiddenEncoding }));
-    static readonly #applicationThrown: Schema.Codec<ApplicationFailure, { readonly _tag?: 'ApplicationFailure'; readonly subject: string; readonly reason: typeof Reason.Type; readonly values: readonly string[] }> = Schema.Struct({
-        _tag: Schema.optionalKey(Schema.Literal('ApplicationFailure')),
-        ...statedFields,
+    // --- [CONSTRUCTORS]
+
+    static readonly of = (
+        reason: AutomationError['reason'],
+        subject: string,
+        options?: {
+            readonly values?: readonly string[];
+            readonly recoverySuggestion?: string;
+            readonly cause?: unknown;
+            readonly message?: string;
+        },
+    ) =>
+        AutomationError.make({
+            reason,
+            subject,
+            values: options?.values ?? [],
+            ...(options?.recoverySuggestion === undefined ? {} : { recoverySuggestion: options.recoverySuggestion }),
+            ...(options?.cause === undefined ? {} : { cause: options.cause }),
+            message: options?.message ?? [ReasonError.format(reason, subject), ...(options?.values !== undefined && Array.isReadonlyArrayNonEmpty(options.values) ? [`(${options.values.join(', ')})`] : [])].join(' '),
+        });
+    static readonly from = (reason: AutomationError['reason'], subject: string) => (cause?: unknown) => AutomationError.of(reason, subject, { cause });
+
+    // --- [SCHEMAS]
+
+    static readonly Stated: Schema.Codec<
+        AutomationError,
+        {
+            readonly _tag?: string;
+            readonly subject: string;
+            readonly reason: string;
+            readonly values: readonly string[];
+            readonly message: string;
+            readonly recoverySuggestion?: string;
+            readonly cause?: unknown;
+        }
+    > = Schema.Struct({
+        _tag: Schema.optionalKey(Schema.String),
+        subject: Schema.String,
+        reason: Schema.String,
+        values: Schema.Array(Schema.String),
+        message: Schema.String,
+        recoverySuggestion: Schema.optionalKey(Schema.String),
+        cause: Schema.optionalKey(Schema.suspend((): Schema.Codec<unknown> => AutomationError.Thrown)),
     }).pipe(
         Schema.decodeTo(
-            Schema.instanceOf(ApplicationFailure),
+            Schema.instanceOf(AutomationError),
             SchemaTransformation.transform({
-                decode: ({ reason, subject, values }) => ApplicationFailure.of(reason, subject, values),
-                encode: ({ reason, subject, values }) => ({ _tag: 'ApplicationFailure' as const, reason, subject, values }),
+                decode: ({ _tag, subject, reason, values, message, recoverySuggestion, cause }) =>
+                    AutomationError.of(
+                        Option.match(_tag === undefined || _tag === 'AutomationError' ? Array.findFirst(ACTIONABLE, (held) => held === String.capitalize(reason)) : Option.none(), {
+                            onSome: (matched) => ({ _tag: matched }),
+                            onNone: () => ({ _tag: 'Reported', code: reason, ...(_tag !== undefined && _tag !== 'AutomationError' ? { module: _tag } : {}) }),
+                        }),
+                        subject,
+                        {
+                            values,
+                            message,
+                            ...(recoverySuggestion === undefined ? {} : { recoverySuggestion }),
+                            ...(cause === undefined ? {} : { cause }),
+                        },
+                    ),
+                encode: ({ reason, subject, values, message, recoverySuggestion, cause }) => ({
+                    _tag: reason._tag === 'Reported' && reason.module !== undefined ? reason.module : 'AutomationError',
+                    subject,
+                    reason: reason._tag === 'Reported' ? reason.code : String.uncapitalize(reason._tag),
+                    values,
+                    message,
+                    ...(recoverySuggestion === undefined ? {} : { recoverySuggestion }),
+                    ...(cause === undefined ? {} : { cause: normalizeCause(cause) }),
+                }),
             }),
         ),
     );
-    static readonly Thrown: Schema.Codec<Unmatched | ApplicationFailure | Error, unknown> = Schema.Union([Unmatched, ApplicationFailure.#applicationThrown, ModuleThrown, Schema.ErrorInstance()]);
-    static readonly read = <A extends Schema.Top>(value: A): Schema.Codec<Result.Result<A['Type'], typeof ApplicationFailure.Thrown.Type>, unknown, A['DecodingServices'], A['EncodingServices']> & { readonly success: A } => {
-        const wire = Schema.Result(value, ApplicationFailure.Thrown);
-        const result = Schema.toType(wire);
+    static readonly Foreign: Schema.Codec<
+        Error,
+        {
+            readonly name: string;
+            readonly message: string;
+            readonly recoverySuggestion?: string;
+            readonly cause?: unknown;
+        }
+    > = Schema.Struct({
+        name: Schema.String,
+        message: Schema.String,
+        recoverySuggestion: Schema.optionalKey(Schema.String),
+        cause: Schema.optionalKey(Schema.suspend((): Schema.Codec<unknown> => AutomationError.Thrown)),
+    }).pipe(
+        Schema.decodeTo(
+            Schema.ErrorInstance(),
+            SchemaTransformation.transform<
+                Error,
+                {
+                    readonly name: string;
+                    readonly message: string;
+                    readonly recoverySuggestion?: string;
+                    readonly cause?: unknown;
+                }
+            >({
+                decode: (input) => makeForeignError(input),
+                encode: (error) => ({
+                    name: error.name,
+                    message: error.message,
+                    ...(error instanceof ForeignError && error.recoverySuggestion !== undefined ? { recoverySuggestion: error.recoverySuggestion } : {}),
+                    ...(error.cause === undefined ? {} : { cause: normalizeCause(error.cause) }),
+                }),
+            }),
+        ),
+    );
+    static readonly Thrown: Schema.Codec<SearchError | AutomationError | Error, unknown> = Schema.Union([SearchError, AutomationError.Stated, AutomationError.Foreign]);
+    static readonly Result = <A extends Schema.Top>(value: A): Schema.Codec<Result.Result<A['Type'], typeof AutomationError.Thrown.Type>, unknown, A['DecodingServices'], A['EncodingServices']> & { readonly success: A } => {
+        const result = Schema.toType(Schema.Result(value, AutomationError.Thrown));
         return Object.assign(
             Schema.Union([
-                Schema.Struct({ failure: ApplicationFailure.Thrown }).pipe(
+                Schema.Unknown.pipe(
+                    Schema.refine((input): input is { readonly $error: unknown } => Predicate.isObject(input) && Record.keys(input).length === 1 && '$error' in input, { expected: 'single-key $error envelope' }),
+                    Schema.decodeTo(Schema.Struct({ $error: AutomationError.Thrown })),
                     Schema.decodeTo(result, {
-                        decode: SchemaGetter.transform(({ failure }) => Result.fail(failure)),
-                        encode: SchemaGetter.transformEffect((held, options) => Result.match(held, { onFailure: (failure) => Effect.succeed({ failure }), onSuccess: () => Effect.fail(new SchemaIssue.InvalidValue({ message: 'expected a failure' }, held, options)) })),
+                        decode: SchemaGetter.transform(({ $error }) => Result.fail($error)),
+                        encode: SchemaGetter.transformEffect((held, options) => Result.match(held, { onFailure: ($error) => Effect.succeed({ $error }), onSuccess: () => Effect.fail(new SchemaIssue.InvalidValue({ message: 'failure result' }, held, options)) })),
                     }),
                 ),
-                wire.pipe(Schema.decodeTo(result, { decode: SchemaGetter.passthrough(), encode: SchemaGetter.forbiddenEncoding })),
                 value.pipe(
                     Schema.decodeTo(result, {
                         decode: SchemaGetter.transform(Result.succeed),
-                        encode: SchemaGetter.transformEffect((held, options) => Result.match(held, { onSuccess: Effect.succeed, onFailure: () => Effect.fail(new SchemaIssue.InvalidValue({ message: 'expected a success' }, held, options)) })),
+                        encode: SchemaGetter.transformEffect((held, options) => Result.match(held, { onSuccess: Effect.succeed, onFailure: () => Effect.fail(new SchemaIssue.InvalidValue({ message: 'success result' }, held, options)) })),
                     }),
                 ),
             ]),
             { success: value },
         );
     };
+
+    // --- [REPORTING]
+
+    override get [ErrorReporter.severity](): LogLevel.Severity {
+        return SEVERITY[this.reason._tag];
+    }
+
+    override get [ErrorReporter.ignore](): boolean {
+        return this[ErrorReporter.severity] === 'Info';
+    }
+
+    override get [ErrorReporter.attributes]() {
+        return ReasonError.attributes(this);
+    }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const makeForeignError = ({ name, message, recoverySuggestion, cause }: { readonly name: string; readonly message: string; readonly recoverySuggestion?: string; readonly cause?: unknown }): ForeignError =>
+    Object.defineProperty(
+        new ForeignError({
+            message,
+            ...(recoverySuggestion === undefined ? {} : { recoverySuggestion }),
+            ...(cause === undefined ? {} : { cause }),
+        }),
+        'name',
+        { value: name, configurable: true, writable: true },
+    );
+
+const normalizeCause = (cause: unknown): Error => (Error.isError(cause) ? cause : makeForeignError({ name: 'Defect', message: Formatter.format(cause) }));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ApplicationFailure };
+export { AutomationError };

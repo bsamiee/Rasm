@@ -5,15 +5,15 @@ import { Command, UiSchema } from 'effect/ui';
 import { Api } from '#/model/api';
 import { Asset } from '#/model/asset';
 import type { Placement } from '#/model/placement';
-import { Composition, Entry, Portfolio } from '#/model/portfolio';
+import { Portfolio } from '#/model/portfolio';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const RequestError = Schema.TaggedUnion({
     SchemaError: { issue: Schema.declare(SchemaIssue.isIssue, { expected: 'SchemaIssue' }) },
-    PlacementConflict: { placements: Schema.Array(Api.PlacementConflict.fields.placements.value) },
-    PreconditionFailed: { revision: Api.PreconditionFailed.fields.revision },
-    UploadRefused: { message: Schema.String },
+    PlacementConflictError: { placements: Schema.Array(Api.PlacementConflictError.fields.placements.value) },
+    PreconditionFailedError: { revision: Api.PreconditionFailedError.fields.revision },
+    UploadRefusedError: { message: Schema.String },
     Unauthorized: {},
     Forbidden: {},
     NotFound: {},
@@ -31,15 +31,15 @@ const EntryField = Schema.Literals(['title', 'year', 'location', 'description', 
 const ProfileField = Schema.Literals(['name', 'introduction', 'email']);
 
 const Workspace = Schema.TaggedUnion({
-    Entries: { last: Schema.NullOr(Entry.fields.id) },
-    Entry: { entry: Entry.fields.id, composition: Schema.NullOr(Composition.fields.id) },
-    Place: { entry: Entry.fields.id, asset: Schema.NullOr(Asset.Id) },
+    Entries: { last: Schema.NullOr(Portfolio.Entry.fields.id) },
+    Entry: { entry: Portfolio.Entry.fields.id, composition: Schema.NullOr(Portfolio.Composition.fields.id) },
+    Place: { entry: Portfolio.Entry.fields.id, asset: Schema.NullOr(Asset.Id) },
 });
 
 const UploadDestination = Schema.TaggedUnion({
     Library: {},
     Hero: {},
-    Entry: { id: Entry.fields.id },
+    Entry: { id: Portfolio.Entry.fields.id },
 });
 
 const PickedFile = Schema.declare((input): input is File => input instanceof File);
@@ -49,17 +49,20 @@ const UploadStatus = Schema.TaggedUnion({
     Reading: {},
     Uploading: { asset: Asset.Id, uploaded: Schema.ByteSize, total: Schema.ByteSize },
     Saving: { asset: Asset.Id },
-    Done: { asset: Asset.Id, compositions: Schema.Array(Composition.fields.id) },
+    Done: { asset: Asset.Id, compositions: Schema.Array(Portfolio.Composition.fields.id) },
     Failed: { message: Schema.String, asset: Schema.NullOr(Asset.Id) },
 });
 
 class UploadItem extends Schema.Opaque<UploadItem>()(Schema.Struct({ id: Schema.String, file: PickedFile, destination: UploadDestination, status: UploadStatus })) {}
 
+const portfolioCodec: Schema.Codec<Portfolio> = Schema.toType(Portfolio);
+const assetsCodec: Schema.Codec<typeof Asset.Library.schema.Type> = Schema.toType(Asset.Library.schema);
+
 class Draft extends Schema.Opaque<Draft>()(
     Schema.Struct({
-        portfolio: Schema.toType(Portfolio),
-        saved: Schema.toType(Portfolio),
-        assets: Schema.toType(Asset.Library.schema),
+        portfolio: portfolioCodec,
+        saved: portfolioCodec,
+        assets: assetsCodec,
         revision: Schema.Natural,
     }),
 ) {}
@@ -69,8 +72,8 @@ const DraftLoad = Remote({ draft: Draft });
 const RecoveryLoad = Remote({ uploads: Schema.Array(Api.Recovery) });
 
 const SaveDraftOutcome = UiSchema.TaggedEnum({
-    Saved: { portfolio: Schema.toType(Portfolio), assets: Schema.toType(Asset.Library.schema), revision: Schema.Natural, publish: Schema.Boolean },
-    Failed: { error: RequestError, portfolio: Schema.toType(Portfolio) },
+    Saved: { portfolio: portfolioCodec, assets: assetsCodec, revision: Schema.Natural, publish: Schema.Boolean },
+    Failed: { error: RequestError, portfolio: portfolioCodec },
 });
 
 const DeleteAssetOutcome = Schema.TaggedUnion({
@@ -95,9 +98,9 @@ const request = <A, B>(run: (api: Effect.Success<typeof client>) => Effect.Effec
                 failed(
                     Match.value(error).pipe(
                         Match.tag('SchemaError', ({ issue }) => RequestError.cases.SchemaError.make({ issue })),
-                        Match.tag('PlacementConflict', ({ placements }) => RequestError.cases.PlacementConflict.make({ placements })),
-                        Match.tag('PreconditionFailed', ({ revision }) => RequestError.cases.PreconditionFailed.make({ revision })),
-                        Match.tag('UploadRefused', ({ message }) => RequestError.cases.UploadRefused.make({ message })),
+                        Match.tag('PlacementConflictError', ({ placements }) => RequestError.cases.PlacementConflictError.make({ placements })),
+                        Match.tag('PreconditionFailedError', ({ revision }) => RequestError.cases.PreconditionFailedError.make({ revision })),
+                        Match.tag('UploadRefusedError', ({ message }) => RequestError.cases.UploadRefusedError.make({ message })),
                         Match.orElse(({ _tag }) => ({ _tag })),
                     ),
                 ),
@@ -151,7 +154,7 @@ const updatePortfolio =
     (update: (portfolio: Portfolio) => Portfolio) =>
     (draft: Draft): Draft => ({ ...draft, portfolio: update(draft.portfolio) });
 
-const updateEntry = (id: Entry['id'], update: (entry: Entry) => Entry) =>
+const updateEntry = (id: (typeof Portfolio.Entry)['Type']['id'], update: (entry: (typeof Portfolio.Entry)['Type']) => (typeof Portfolio.Entry)['Type']) =>
     updatePortfolio(
         Optic.id<Portfolio>()
             .key('entries')

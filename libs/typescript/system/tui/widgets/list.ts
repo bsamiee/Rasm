@@ -175,7 +175,7 @@ const component = OpenTui.component({
                               h.box
                                   .key(title)
                                   .style({ flexGrow: grow, flexBasis: 0 })
-                                  .children(Array.get(entry.item.cells ?? [], column).pipe(Option.match({ onNone: () => label(entry, style), onSome: (cell) => h.text.style({ ...style, wrapMode: 'none', truncate: true }).children(cell) }))),
+                                  .children(Array.get(entry.item.cells ?? [], column).pipe(Option.match({ onNone: () => (column === 0 ? label(entry, style) : null), onSome: (cell) => h.text.style({ ...style, wrapMode: 'none', truncate: true }).children(cell) }))),
                           ),
                 );
         });

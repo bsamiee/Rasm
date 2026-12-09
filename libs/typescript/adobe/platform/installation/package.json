@@ -9,10 +9,10 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./preferences": "./preferences.node.ts",
-        "./registry": "./registry.node.ts",
+        "./preferences-folder": "./preferences-folder.ts",
+        "./product-registry": "./product-registry.ts",
         "./shortcut-notation": "./shortcut-notation.ts",
-        "./tool-catalog": "./tool-catalog.node.ts",
+        "./tool-catalog": "./tool-catalog.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {

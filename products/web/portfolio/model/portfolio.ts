@@ -39,6 +39,7 @@ const uniqueIds = Schema.makeFilter(({ entries = [] }: { readonly entries?: read
         Result.map(Result.liftPredicate(Record.keys(Record.filter(Array.groupBy(values, Struct.get('id')), Predicate.not(Predicate.isTupleOf(1)))), Array.isReadonlyArrayNonEmpty, Function.constVoid), (repeated) => ({ path, issue: `IDs repeat: ${repeated.join(', ')}` })),
     ),
 );
+const compact = <A, E>(schema: Schema.Codec<A, E>): Schema.Codec<A, E> => schema;
 class Portfolio extends Schema.Opaque<Portfolio>()(
     Schema.Struct({
         name: Prose,
@@ -48,6 +49,20 @@ class Portfolio extends Schema.Opaque<Portfolio>()(
         entries: defaulted(Schema.Array(Entry), []),
     }).check(uniqueIds),
 ) {
+    static readonly Composition = Composition;
+    static readonly Entry = Entry;
+    static readonly Stored = class Stored extends Schema.Opaque<Stored>()(Schema.toEncoded(Portfolio).check(uniqueIds).pipe(compact)) {};
+    static readonly Data = class Data extends Schema.Opaque<Data>()(
+        Schema.Struct({ portfolio: Schema.Unknown, assets: Asset.Library.schema }).pipe(
+            Schema.decodeTo(Schema.Struct({ portfolio: Schema.toType(Portfolio), assets: Schema.toType(Asset.Library.schema) }), {
+                decode: SchemaGetter.transformEffect(({ portfolio, assets }, options) =>
+                    SchemaParser.decodeUnknownEffect(Portfolio)(portfolio, options).pipe(Effect.provideService(Asset.Library, assets), Effect.mapBoth({ onFailure: (issue) => new SchemaIssue.Pointer(['portfolio'], issue), onSuccess: (resolved) => ({ portfolio: resolved, assets }) })),
+                ),
+                encode: SchemaGetter.transformEffect(({ portfolio, assets }, options) => Effect.map(SchemaParser.encodeEffect(Portfolio)(portfolio, options), (stored) => ({ portfolio: stored, assets }))),
+            }),
+            compact,
+        ),
+    ) {};
     static readonly assetIds = (portfolio: Portfolio) =>
         new Set(
             [...Array.fromNullishOr(portfolio.hero), ...portfolio.entries.flatMap((entry) => [...Array.fromNullishOr(entry.cover), ...entry.compositions.flatMap(Struct.get('items'))])].flatMap((placement) => [
@@ -56,18 +71,7 @@ class Portfolio extends Schema.Opaque<Portfolio>()(
             ]),
         );
 }
-class StoredPortfolio extends Schema.Opaque<StoredPortfolio>()(Schema.toEncoded(Portfolio).check(uniqueIds)) {}
-class PortfolioData extends Schema.Opaque<PortfolioData>()(
-    Schema.Struct({ portfolio: Schema.Unknown, assets: Asset.Library.schema }).pipe(
-        Schema.decodeTo(Schema.Struct({ portfolio: Schema.toType(Portfolio), assets: Schema.toType(Asset.Library.schema) }), {
-            decode: SchemaGetter.transformEffect(({ portfolio, assets }, options) =>
-                SchemaParser.decodeUnknownEffect(Portfolio)(portfolio, options).pipe(Effect.provideService(Asset.Library, assets), Effect.mapBoth({ onFailure: (issue) => new SchemaIssue.Pointer(['portfolio'], issue), onSuccess: (resolved) => ({ portfolio: resolved, assets }) })),
-            ),
-            encode: SchemaGetter.transformEffect(({ portfolio, assets }, options) => Effect.map(SchemaParser.encodeEffect(Portfolio)(portfolio, options), (stored) => ({ portfolio: stored, assets }))),
-        }),
-    ),
-) {}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Composition, Entry, Portfolio, PortfolioData, StoredPortfolio };
+export { Portfolio };

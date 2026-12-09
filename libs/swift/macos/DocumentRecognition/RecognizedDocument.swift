@@ -11,11 +11,32 @@ import struct os.OSAllocatedUnfairLock
 struct RecognizedDocument: Encodable, Sendable {
     // --- [WIRE]
 
-    enum Block: CaseTagged, Sendable {
+    enum Block: Encodable, Sendable {
+        private enum CodingKeys: CodingKey {
+            case lines, items, cells
+        }
+
         case title(lines: [Line])
         case paragraph(lines: [Line])
         case list(items: [[Line]])
         case table(cells: [Cell])
+
+        func encode(to encoder: any Encoder) throws {
+            switch self {
+                case .title(let lines):
+                    var fields = try encoder.encodeTag("title", keyedBy: CodingKeys.self)
+                    try fields.encode(lines, forKey: .lines)
+                case .paragraph(let lines):
+                    var fields = try encoder.encodeTag("paragraph", keyedBy: CodingKeys.self)
+                    try fields.encode(lines, forKey: .lines)
+                case .list(let items):
+                    var fields = try encoder.encodeTag("list", keyedBy: CodingKeys.self)
+                    try fields.encode(items, forKey: .items)
+                case .table(let cells):
+                    var fields = try encoder.encodeTag("table", keyedBy: CodingKeys.self)
+                    try fields.encode(cells, forKey: .cells)
+            }
+        }
     }
 
     struct Quad: Encodable, Sendable {
@@ -171,9 +192,7 @@ public func recognizeDocument(_ image: UnsafeRawPointer, _ options: UnsafePointe
         let outcome: Result<RecognizedDocument, DocumentRecognitionFailure> = await Result { () async throws(DocumentRecognitionFailure) -> RecognizedDocument in
             try await RecognizedDocument(recognizing: picture, options: request)
         }
-        let encoder = JSONEncoder()
-        encoder.nonConformingFloatEncodingStrategy = .convertToString(positiveInfinity: "Infinity", negativeInfinity: "-Infinity", nan: "NaN")
-        let encoded: Data? = try? encoder.encode(EncodedResult(outcome))
+        let encoded: Data? = try? JSONEncoder().encode(FiniteFloatEncoder(EncodedResult(outcome)))
         answer.withLock { held in held = encoded }
         done.signal()
     }

@@ -1,7 +1,7 @@
 {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$schema": "https://json-schema.org/draft-07/schema#",
     "version": 2,
-    "description": "Writes into each shared scheme building package targets alone the library and executable targets of its packages, and into its default test plan the test targets no other plan lists",
+    "description": "Writes into each shared scheme building package targets only the library and executable targets of its packages, and into its default test plan the test targets no other plan lists",
     "type": "object",
     "properties": {}
 }

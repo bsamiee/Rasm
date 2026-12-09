@@ -1,43 +1,46 @@
-import { ErrorReporter, type LogLevel, Record, Schema, String, Struct } from 'effect';
+import { ReasonError } from '@rasm/errors/reason';
+import { ErrorReporter, type LogLevel, Schema } from 'effect';
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-class HostingError extends Schema.TaggedError<HostingError, { readonly brand: unique symbol }>()('HostingError', {
-    reason: Schema.TaggedUnion({
+class HostingError extends Schema.TaggedError<HostingError, { readonly brand: unique symbol }>()(
+    'HostingError',
+    ReasonError.fields({
         Unavailable: { status: Schema.optionalKey(Schema.Int) },
         Unconfigured: {},
         Missing: {},
         Invalid: {},
         Unsupported: { fields: Schema.NonEmptyArray(Schema.String) },
         Limited: {},
-        Failed: {},
     }),
-    subject: Schema.String,
-    cause: Schema.optionalKey(Schema.Defect()),
-    message: Schema.String,
-}) {
+) {
     // --- [CONSTRUCTORS]
 
-    static readonly of = (reason: HostingError['reason'], subject: string) => (cause?: unknown) => HostingError.make({ reason, subject, ...(cause === undefined ? {} : { cause }), message: [subject, String.noCase(reason._tag), ...Record.values(Struct.omit(reason, ['_tag'])).flat()].join(' ') });
+    static readonly of = (reason: HostingError['reason'], subject: string, cause?: unknown) => HostingError.make(ReasonError.input(reason, subject, cause));
+
+    static readonly from = (reason: HostingError['reason'], subject: string) => (cause?: unknown) => HostingError.of(reason, subject, cause);
 
     // --- [REPORTING]
 
     static readonly #severities = {
-        Unavailable: 'Warn',
+        Unavailable: 'Error',
         Unconfigured: 'Error',
-        Missing: 'Error',
-        Invalid: 'Error',
-        Unsupported: 'Error',
-        Limited: 'Info',
-        Failed: 'Error',
+        Missing: 'Warn',
+        Invalid: 'Warn',
+        Unsupported: 'Warn',
+        Limited: 'Warn',
     } as const satisfies Record<HostingError['reason']['_tag'], LogLevel.Severity>;
 
-    override get [ErrorReporter.severity]() {
+    override get [ErrorReporter.severity](): LogLevel.Severity {
         return HostingError.#severities[this.reason._tag];
     }
 
+    override get [ErrorReporter.ignore](): boolean {
+        return this.reason._tag === 'Limited';
+    }
+
     override get [ErrorReporter.attributes]() {
-        return { reason: this.reason._tag, subject: this.subject };
+        return ReasonError.attributes(this);
     }
 }
 

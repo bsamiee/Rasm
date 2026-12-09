@@ -38,7 +38,7 @@ const classifyEvent = Match.type<unknown>().pipe(
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const cargo = executor.batch(
+const runCargo = executor.batch(
     Schema.Struct({
         cwd: Schema.String.annotate({ description: 'Cargo workspace root, relative to the Nx workspace root' }),
         commands: Schema.NonEmptyArray(
@@ -56,7 +56,7 @@ const cargo = executor.batch(
             .pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
         batchGroup: Schema.optionalKey(Schema.String).annotate({ description: 'Batched tasks with different group keys run in separate Cargo processes, preventing unintended feature unification' }),
         moduleFilesEnvPrefix: Schema.optionalKey(Schema.String).annotate({ description: 'Environment variable prefix under which each project receives a SHA-256 digest of its sorted .rs files' }),
-        outputs: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Paths declared as task outputs via {options.outputs.<n>}' }),
+        outputs: executor.outputs,
     }).annotate({
         description: 'Runs Cargo commands, batching tasks with matching invocations into one process and attributing compiler and nextest events per crate',
     }),
@@ -144,4 +144,4 @@ const cargo = executor.batch(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { cargo };
+export { runCargo };

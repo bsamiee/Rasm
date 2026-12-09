@@ -1,0 +1,13 @@
+{
+    "extends": "../../../../tsconfig.base.json",
+    "compilerOptions": {
+        "lib": ["esnext", "dom"]
+    },
+    "include": ["**/*.ts"],
+    "exclude": ["dist", "**/*.node.ts"],
+    "references": [
+        {
+            "path": "../../data/errors"
+        }
+    ]
+}

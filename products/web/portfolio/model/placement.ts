@@ -38,7 +38,13 @@ const placements = Schema.Union([
         poster: Schema.optionalKey(Schema.Struct({ assetId: reference('image') }).pipe(Schema.decodeTo(Schema.toType(Asset.cases.image), SchemaTransformation.transform({ decode: ({ assetId }) => assetId, encode: (assetId) => ({ assetId }) })))),
     }),
 ]);
-const Placement = Object.assign(placements, {
+type PlacementType = typeof placements.Type;
+
+const Placement: Schema.Codec<PlacementType, typeof placements.Encoded, typeof placements.DecodingServices> & {
+    readonly focus: typeof focus;
+    readonly fromAsset: (asset: PlacementType['asset']) => Array.NonEmptyReadonlyArray<PlacementType>;
+    readonly ratio: (placement: PlacementType) => number;
+} = Object.assign(placements, {
     focus,
     fromAsset: (asset: (typeof placements.Type)['asset']): Array.NonEmptyReadonlyArray<typeof placements.Type> =>
         Asset.match(asset, {

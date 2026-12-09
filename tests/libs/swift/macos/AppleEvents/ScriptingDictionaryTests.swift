@@ -81,6 +81,11 @@ private struct Row: Decodable {
     let enumerators: [Self]?
 }
 
+private struct Listing: Decodable {
+    let command: [Row]
+    let `class`: [Row]
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 private func desiredClass(_ value: AppleEventValue, in dictionary: ScriptingDictionary) throws -> String? {
@@ -104,9 +109,9 @@ struct ScriptingDictionaryTests {
 
     @Test
     func listsVisibleTermsAlone() throws {
-        let listing = try JSONDecoder().decode([String: JSONValue].self, from: JSONEncoder().encode(dictionary))
-        expectNoDifference(try listing["command"]?.decode([Row].self).map(\.name), ["open", "do script"])
-        expectNoDifference(try listing["class"]?.decode([Row].self).map(\.name), ["application", "item", "document", "page"])
+        let listing = try JSONDecoder().decode(Listing.self, from: JSONEncoder().encode(dictionary))
+        expectNoDifference(listing.command.map(\.name), ["open", "do script"])
+        expectNoDifference(listing.class.map(\.name), ["application", "item", "document", "page"])
     }
 
     @Test
@@ -147,8 +152,8 @@ struct ScriptingDictionaryTests {
 
     @Test
     func listsTheEnumeratorsOfAParameterByTypeNameThenDeclarationOrder() throws {
-        let listing = try JSONDecoder().decode([String: JSONValue].self, from: JSONEncoder().encode(dictionary))
-        let script = try listing["command"]?.decode([Row].self).first { command in command.name == "do script" }
+        let listing = try JSONDecoder().decode(Listing.self, from: JSONEncoder().encode(dictionary))
+        let script = listing.command.first { command in command.name == "do script" }
         let language = script?.parameters?.first { parameter in parameter.name == "language" }
         expectNoDifference(language?.enumerators?.map(\.name), ["yes", "no", "javascript", "uxpscript"])
     }

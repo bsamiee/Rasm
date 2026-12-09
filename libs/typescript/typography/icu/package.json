@@ -1,0 +1,65 @@
+{
+    "name": "@rasm/icu",
+    "version": "0.1.0",
+    "description": "ICU4X compiled to WebAssembly as the icu module, with the Unicode properties, segmenters breaking lines by Unicode 17 rules, locale fallback, exemplar characters, and case mapping over data baked into the module, and the Burmese, Khmer, Lao, and Thai segmentation dictionaries in a blob the dictionaries module reads on first import",
+    "license": "Unicode-3.0",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/bsamiee/Rasm.git",
+        "directory": "libs/typescript/typography/icu"
+    },
+    "files": [
+        "dist"
+    ],
+    "type": "module",
+    "sideEffects": [
+        "./dist/lib/diplomat-wasm.mjs",
+        "./dist/dictionaries.mjs"
+    ],
+    "exports": {
+        ".": {
+            "types": "./dist/lib/index.d.mts",
+            "default": "./dist/lib/index.mjs"
+        },
+        "./dictionaries": {
+            "types": "./dist/dictionaries.d.mts",
+            "default": "./dist/dictionaries.mjs"
+        },
+        "./dist/*.json": "./dist/*.json",
+        "./dist/*.wasm": "./dist/*.wasm",
+        "./package.json": "./package.json"
+    },
+    "publishConfig": {
+        "access": "public"
+    },
+    "engines": {
+        "node": ">=27.0.0-0"
+    },
+    "nx": {
+        "targets": {
+            "codegen": {
+                "command": "bash codegen.sh",
+                "options": {
+                    "cwd": "{projectRoot}"
+                },
+                "cache": true,
+                "inputs": [
+                    "{projectRoot}/codegen.sh",
+                    "{projectRoot}/bindings.yml",
+                    {
+                        "runtime": "icu4x-datagen --version"
+                    },
+                    {
+                        "runtime": "rustc -vV"
+                    }
+                ],
+                "outputs": [
+                    "{projectRoot}/dist"
+                ],
+                "metadata": {
+                    "description": "Bakes ICU4X data with icu4x-datagen without the Southeast Asian segmentation models, exports the Burmese, Khmer, Lao, and Thai dictionaries with the segmenter rules their provider constructors read as a blob, lists the locales holding word break overrides, and builds icu_capi at the datagen version, its line segmenter constructors rewritten by bindings.yml onto the Unicode 17 line breaking ICU4X keeps behind its unstable feature, to WebAssembly over the baked data with the flags of ICU4X release-opt-size profile and a buffer provider, in a temporary folder private to the run, then moves into dist the module, the blob with a module reading it into a data provider, the list, and the crate JavaScript bindings, rewritten by bindings.yml and by comparing to 1 each return of a function its C header declares bool, as diplomat passes the WebAssembly i32 through where its declarations promise a boolean"
+                }
+            }
+        }
+    }
+}

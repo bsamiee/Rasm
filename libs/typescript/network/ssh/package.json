@@ -43,6 +43,7 @@
         "@effect/platform-node": "catalog:",
         "@opentelemetry/semantic-conventions": "catalog:",
         "@peculiar/ssh": "catalog:",
+        "@rasm/errors": "workspace:*",
         "@rasm/process": "workspace:*",
         "ssh-config": "catalog:"
     },

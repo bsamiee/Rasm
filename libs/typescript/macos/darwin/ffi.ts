@@ -5,7 +5,7 @@ import { constants, endianness } from 'node:os';
 import { dirname, isAbsolute, join, relative } from 'node:path';
 import { getSystemErrorMap } from 'node:util';
 import { Format } from '@rasm/format/format';
-import { systemError } from '@rasm/process/errno';
+import { systemError } from '@rasm/process/posix/errno';
 import { Context, Effect, Function, Layer, Option, PlatformError, Record, Struct } from 'effect';
 import { sdk } from '#/sdk';
 

@@ -4,6 +4,7 @@ severity: error
 rule:
     kind: call_expression
     all:
-        - has: { field: function, kind: member_expression, all: [{ has: { field: object, regex: '^sql$' } }, { has: { field: property, regex: '^unsafe$' } }] }
+        - has: { field: function, kind: member_expression, has: { field: property, regex: '^unsafe$' } }
         - has: { field: type_arguments, kind: type_arguments, pattern: $TYPE }
+        - inside: { kind: program, stopBy: end, matches: { typescript-module-importer: { module: { regex: '^(effect/sql|@effect/sql-|@rasm/database)' } } } }
 message: '`$TYPE` asserts a row shape the client never checks, decode untyped `execute` rows with a `Result` schema through `SqlSchema.findAll`, `findOne`, `findOneOption`, or `findNonEmpty`'

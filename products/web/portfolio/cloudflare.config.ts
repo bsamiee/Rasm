@@ -1,4 +1,4 @@
-import { cloudflareConfig } from '@rasm/web-hosting/cloudflare/config';
+import { cloudflareConfig } from '@rasm/web-hosting/cloudflare/worker-config.node';
 import hosting from '#/hosting.config';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

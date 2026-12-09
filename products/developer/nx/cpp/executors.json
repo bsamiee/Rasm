@@ -1,7 +1,7 @@
 {
     "executors": {
         "cmake": {
-            "implementation": "./dist/executors/cmake/executor#cmake",
+            "implementation": "./dist/executors/cmake/executor#runCmake",
             "schema": "./executors/cmake/schema.json",
             "description": "Configures CMake presets, records File API replies, optionally builds project targets, applies exported clang-tidy fixes, and runs follow-up commands"
         }

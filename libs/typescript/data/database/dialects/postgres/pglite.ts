@@ -3,8 +3,12 @@ import { type QueryOptions, types } from '@electric-sql/pglite';
 import { pg_trgm } from '@electric-sql/pglite/contrib/pg_trgm';
 import { unaccent } from '@electric-sql/pglite/contrib/unaccent';
 import { DateTime, Function, Match, Number, Option, Predicate, Record, Schema } from 'effect';
-import { Engine } from '#/dialects/engine';
 import { postgresDialect } from '#/dialects/postgres/dialect';
+import { Engine } from '#/engine';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const timestamptz = /^(?<year>\d{4,})-(?<month>\d{2})-(?<day>\d{2}) (?<hour>\d{2}):(?<minute>\d{2}):(?<second>\d{2})(?:\.(?<millisecond>\d{1,3})\d*)?(?<sign>[+-])(?<offsetHours>\d{2})(?::(?<offsetMinutes>\d{2})(?::(?<offsetSeconds>\d{2}))?)?(?<era> BC)?$/u;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -23,9 +27,8 @@ const Timestamptz = Schema.Struct({
     era: Schema.optional(Schema.Literal(' BC')),
 });
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-const timestamptz = /^(?<year>\d{4,})-(?<month>\d{2})-(?<day>\d{2}) (?<hour>\d{2}):(?<minute>\d{2}):(?<second>\d{2})(?:\.(?<millisecond>\d{1,3})\d*)?(?<sign>[+-])(?<offsetHours>\d{2})(?::(?<offsetMinutes>\d{2})(?::(?<offsetSeconds>\d{2}))?)?(?<era> BC)?$/u;
 const parsers = {
     [types.BOOL]: (value: string) => (value === 't' ? 1 : 0),
     [types.INT8]: types.types.bigint.parse,

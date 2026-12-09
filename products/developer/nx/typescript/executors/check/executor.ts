@@ -1,8 +1,8 @@
 import { availableParallelism } from 'node:os';
 import { resolve } from 'node:path';
 import { executor } from '@rasm/nx/executor';
-import { evaluate } from '@rasm/nx/worker';
-import { run } from '@rasm/process/run';
+import { evaluate } from '@rasm/nx/worker/evaluate';
+import { run } from '@rasm/process/child/run';
 import { Array, Clock, Effect, Option, Predicate, Record, Schema, Stream, String, Struct } from 'effect';
 import { npmRunPathEnv } from 'npm-run-path';
 
@@ -61,7 +61,7 @@ const runCaptured = (argv: Array.NonEmptyReadonlyArray<string>, cwd: string) =>
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const checkTypescript = executor.batch(CheckOptions, (tasks, context) =>
+const check = executor.batch(CheckOptions, (tasks, context) =>
     Effect.gen(function* () {
         const linted = tasks.filter(({ options }) => options.oxlint !== undefined);
         const [checked, batches] = yield* Effect.all(
@@ -90,12 +90,22 @@ const checkTypescript = executor.batch(CheckOptions, (tasks, context) =>
                         task: {
                             taskGraph: {
                                 roots: linted.map(Struct.get('id')),
-                                tasks: Record.fromIterableWith(linted, ({ id, project }) => [id, { id, target: { project: project.name, target: context.targetName ?? 'check' }, projectRoot: project.data.root, overrides: {}, outputs: [], parallelism: true, cache: true }]),
+                                tasks: Record.fromIterableWith(linted, ({ id, target, project }) => [id, { id, target: { project: project.name, target }, projectRoot: project.data.root, overrides: {}, outputs: [], parallelism: true, cache: true }]),
                                 dependencies: Record.fromIterableWith(linted, ({ id }) => [id, []]),
                                 continuousDependencies: Record.fromIterableWith(linted, ({ id }) => [id, []]),
                             },
                             inputs: Record.fromIterableWith(linted, ({ id, options }) => [id, { ...options.oxlint, ...(options.__unparsed__.length > 0 && { __unparsed__: [...options.__unparsed__] }) }]),
-                            context,
+                            context: {
+                                root: context.root,
+                                cwd: context.cwd,
+                                isVerbose: context.isVerbose,
+                                projectGraph: { nodes: {}, dependencies: {} },
+                                projectsConfigurations: {
+                                    version: context.projectsConfigurations.version,
+                                    projects: Record.fromIterableWith(linted, ({ project }) => [project.name, { root: project.data.root }]),
+                                },
+                                nxJsonConfiguration: {},
+                            },
                         },
                     }),
                     Effect.succeed(Array.isReadonlyArrayNonEmpty(linted)),
@@ -121,4 +131,4 @@ const checkTypescript = executor.batch(CheckOptions, (tasks, context) =>
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { checkTypescript };
+export { check };

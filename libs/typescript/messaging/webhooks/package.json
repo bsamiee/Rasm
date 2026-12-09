@@ -18,12 +18,8 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./errors": "./errors.ts",
-        "./signing/scheme": "./signing/scheme.ts",
-        "./signing/twilio": "./signing/twilio.ts",
         "./endpoint": "./endpoint.ts",
-        "./receiver": "./receiver.ts",
-        "./sender": "./sender.ts",
+        "./errors": "./errors.ts",
         "./providers/cloudevents": "./providers/cloudevents.ts",
         "./providers/discord": "./providers/discord.ts",
         "./providers/doppler": "./providers/doppler.ts",
@@ -33,6 +29,10 @@
         "./providers/stripe": "./providers/stripe.ts",
         "./providers/tailscale": "./providers/tailscale.ts",
         "./providers/vercel": "./providers/vercel.ts",
+        "./receiver": "./receiver.ts",
+        "./sender": "./sender.ts",
+        "./signing/scheme": "./signing/scheme.ts",
+        "./signing/twilio": "./signing/twilio.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -40,12 +40,8 @@
             "#/*": "./dist/*.js"
         },
         "exports": {
-            "./errors": "./dist/errors.js",
-            "./signing/scheme": "./dist/signing/scheme.js",
-            "./signing/twilio": "./dist/signing/twilio.js",
             "./endpoint": "./dist/endpoint.js",
-            "./receiver": "./dist/receiver.js",
-            "./sender": "./dist/sender.js",
+            "./errors": "./dist/errors.js",
             "./providers/cloudevents": "./dist/providers/cloudevents.js",
             "./providers/discord": "./dist/providers/discord.js",
             "./providers/doppler": "./dist/providers/doppler.js",
@@ -55,6 +51,10 @@
             "./providers/stripe": "./dist/providers/stripe.js",
             "./providers/tailscale": "./dist/providers/tailscale.js",
             "./providers/vercel": "./dist/providers/vercel.js",
+            "./receiver": "./dist/receiver.js",
+            "./sender": "./dist/sender.js",
+            "./signing/scheme": "./dist/signing/scheme.js",
+            "./signing/twilio": "./dist/signing/twilio.js",
             "./package.json": "./package.json"
         },
         "access": "public"
@@ -62,6 +62,7 @@
     "dependencies": {
         "@opentelemetry/semantic-conventions": "catalog:",
         "@rasm/cloudevents": "workspace:*",
+        "@rasm/errors": "workspace:*",
         "@rasm/http": "workspace:*",
         "@rasm/telemetry": "workspace:*",
         "whatwg-mimetype": "catalog:"

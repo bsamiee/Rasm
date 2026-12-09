@@ -1,4 +1,5 @@
-import { ErrorReporter, type LogLevel, Option, Record, Schema, String, Struct } from 'effect';
+import { ReasonError } from '@rasm/errors/reason';
+import { ErrorReporter, Option, Schema, Struct } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -7,8 +8,9 @@ const CodecRange = Schema.Struct({ context: Schema.Struct({ codecDescription: Sc
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-class IconographyError extends Schema.TaggedError<IconographyError, { readonly brand: unique symbol }>()('IconographyError', {
-    reason: Schema.TaggedUnion({
+class IconographyError extends Schema.TaggedError<IconographyError, { readonly brand: unique symbol }>()(
+    'IconographyError',
+    ReasonError.fields({
         Malformed: { format: Format },
         Attribute: { name: Schema.NonEmptyString, value: Schema.optionalKey(Schema.String) },
         Missing: { names: Schema.NonEmptyArray(Schema.String) },
@@ -18,13 +20,12 @@ class IconographyError extends Schema.TaggedError<IconographyError, { readonly b
         Render: {},
         Optimize: {},
     }),
-    subject: Schema.String,
-    cause: Schema.optionalKey(Schema.Defect()),
-    message: Schema.String,
-}) {
+) {
     // --- [CONSTRUCTORS]
 
-    static readonly of = (reason: IconographyError['reason'], subject: string) => (cause?: unknown) => IconographyError.make({ reason, subject, ...(cause === undefined ? {} : { cause }), message: [subject, String.toLowerCase(reason._tag), ...Record.values(Struct.omit(reason, ['_tag']))].join(' ') });
+    static readonly of = (reason: IconographyError['reason'], subject: string, cause?: unknown) => IconographyError.make(ReasonError.input(reason, subject, cause));
+
+    static readonly from = (reason: IconographyError['reason'], subject: string) => (cause?: unknown) => IconographyError.of(reason, subject, cause);
 
     static readonly range = (format: typeof Format.Type, subject: string) => (cause: unknown) =>
         IconographyError.of(
@@ -33,13 +34,21 @@ class IconographyError extends Schema.TaggedError<IconographyError, { readonly b
                 onSome: ({ context: { codecDescription, min, max, value } }) => ({ _tag: 'Bounds', quantity: codecDescription, received: Number(value), minimum: Number(min), maximum: Number(max) }) as const,
             }),
             subject,
-        )(cause);
+            cause,
+        );
 
     // --- [REPORTING]
 
-    override readonly [ErrorReporter.severity]: LogLevel.Severity = this.reason._tag === 'Render' || this.reason._tag === 'Optimize' ? 'Warn' : 'Info';
-    override get [ErrorReporter.attributes](): Record.ReadonlyRecord<string, unknown> {
-        return { subject: this.subject, reason: this.reason._tag, ...Struct.omit(this.reason, ['_tag']) };
+    override get [ErrorReporter.severity]() {
+        return IconographyError.fields.reason.isAnyOf(['Render', 'Optimize'])(this.reason) ? ('Warn' as const) : ('Info' as const);
+    }
+
+    override get [ErrorReporter.ignore]() {
+        return this[ErrorReporter.severity] === 'Info';
+    }
+
+    override get [ErrorReporter.attributes]() {
+        return ReasonError.attributes(this);
     }
 }
 

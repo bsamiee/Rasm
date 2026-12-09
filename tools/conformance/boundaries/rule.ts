@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import { createConformanceRule } from '@nx/conformance';
 import type boundaries from '@nx/conformance/enforce-project-boundaries';
-import { paths } from '@rasm/nx/paths';
+import { paths } from '@rasm/nx/workspace/paths';
 import { Array, Option, Record, Struct } from 'effect';
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -41,7 +41,7 @@ const rule = createConformanceRule<{ readonly layers: Record.ReadonlyRecord<stri
             ...context,
             projectGraph: { nodes: Record.map(classified, Struct.get('node')), dependencies: Record.map(dependencies, (edges, from) => (Record.has(constraints, from) ? edges : [])), ...(externalNodes !== undefined && { externalNodes }) },
             ruleOptions: { depConstraints: Array.dedupe(Record.values(constraints)) },
-        });
+        }).then((result) => ({ ...result, severity: 'high' }));
     },
 });
 

@@ -30,10 +30,10 @@ package struct Instance: Hashable, Sendable {
             usage: Result<ResourceUsage, Errno>? = nil,
             powerAssertions: Result<[String: [String]], HostFailure>? = nil,
             listeningPorts: Result<[in_port_t], Errno>? = nil,
-        ) throws(ApplicationFailure) {
+        ) throws(AutomationError) {
             let subject: String = "process \(instance.process.pid)"
-            guard let url = instance.url else { throw ApplicationFailure(subject: "bundle path of \(subject)", reason: .absent) }
-            guard let identifier = instance.application.bundleIdentifier else { throw ApplicationFailure(subject: "bundle identifier of \(subject)", reason: .absent) }
+            guard let url = instance.url else { throw AutomationError(subject: "bundle path of \(subject)", reason: .absent) }
+            guard let identifier = instance.application.bundleIdentifier else { throw AutomationError(subject: "bundle identifier of \(subject)", reason: .absent) }
             self.instance = instance
             self.identifier = identifier
             self.url = url
@@ -67,9 +67,9 @@ package struct Instance: Hashable, Sendable {
 }
 
 extension Instance {
-    package init(_ application: NSRunningApplication) throws(ApplicationFailure) {
-        guard !application.isTerminated else { throw ApplicationFailure(subject: application.name, reason: .system(.noSuchProcess)) }
-        do throws(Errno) { process = try ProcessInstance(of: application.processIdentifier) } catch { throw ApplicationFailure(subject: application.name, reason: .system(error)) }
+    package init(_ application: NSRunningApplication) throws(AutomationError) {
+        guard !application.isTerminated else { throw AutomationError(subject: application.name, reason: .system(.noSuchProcess)) }
+        do throws(Errno) { process = try ProcessInstance(of: application.processIdentifier) } catch { throw AutomationError(subject: application.name, reason: .system(error)) }
         self.application = application
     }
 
@@ -87,11 +87,11 @@ extension NSRunningApplication {
 }
 
 extension NSWorkspace {
-    func instances(of matching: (NSRunningApplication) -> Bool) throws(ApplicationFailure) -> [Instance] {
+    func instances(of matching: (NSRunningApplication) -> Bool) throws(AutomationError) -> [Instance] {
         try runningApplications
-            .map { application throws(ApplicationFailure) -> Instance? in
+            .map { application throws(AutomationError) -> Instance? in
                 guard matching(application) else { return nil }
-                do throws(ApplicationFailure) {
+                do throws(AutomationError) {
                     return try Instance(application)
                 } catch  where error.reason == .system(.noSuchProcess) {
                     return nil

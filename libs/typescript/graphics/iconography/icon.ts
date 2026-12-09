@@ -1,7 +1,7 @@
 import { Array, Effect, FileSystem, Order, Path, Record, Result, Schema, Struct } from 'effect';
 import { IconographyError } from '#/errors';
-import { MasterFile } from '#/source/file';
 import { Master } from '#/source/master';
+import { MasterFile } from '#/source/master-file';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -34,7 +34,7 @@ class Icon extends Schema.Class<Icon, { readonly brand: unique symbol }>('Icon')
     });
 
     static readonly fromDirectory = Effect.fn('Icon.fromDirectory')(function* (directory: string, stem: string) {
-        const files = yield* Effect.fromOption(Record.get(yield* Icon.files(directory), stem), IconographyError.of({ _tag: 'Missing', names: [stem] }, directory));
+        const files = yield* Effect.fromOption(Record.get(yield* Icon.files(directory), stem), IconographyError.from({ _tag: 'Missing', names: [stem] }, directory));
         return yield* Icon.fromFiles(...files);
     });
 

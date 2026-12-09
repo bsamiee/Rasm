@@ -1,6 +1,6 @@
 import { basename } from 'node:path';
-import { versionActions } from '@rasm/nx/version-actions';
-import { run } from '@rasm/process/run';
+import { versionActions } from '@rasm/nx/release/version-actions';
+import { run } from '@rasm/process/child/run';
 import { Array, Cause, Effect, flow, Function, Match, Option, Predicate, Result, Schema, SemVer, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import { HttpClient, HttpClientResponse } from 'effect/http';
@@ -43,7 +43,7 @@ const latestSemver = (versions: readonly string[], logText: string) =>
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const DotnetVersionActions = versionActions({
+const DotnetVersionActions: versionActions['Class'] = versionActions({
     options: ManifestOptions,
     manifests: (_, { manifests }) => manifests,
     decode: Effect.fnUntraced(function* ({ text, file }) {

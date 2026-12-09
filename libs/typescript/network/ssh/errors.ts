@@ -1,58 +1,20 @@
-import { Array, Cause, ErrorReporter, Filter, Function, type LogLevel, Match, PlatformError, Record, Result, Schema, String, Struct } from 'effect';
-import { Socket } from 'effect/socket';
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const sftpStatuses = {
-    ok: { code: 0 },
-    eof: { code: 1, tag: 'UnexpectedEof' },
-    noSuchFile: { code: 2, tag: 'NotFound' },
-    permissionDenied: { code: 3, tag: 'PermissionDenied' },
-    failure: { code: 4 },
-    badMessage: { code: 5, tag: 'InvalidData' },
-    connectionLost: { code: 7, tag: 'UnexpectedEof' },
-    opUnsupported: { code: 8 },
-    invalidHandle: { code: 9, tag: 'BadResource' },
-    noSuchPath: { code: 10, tag: 'NotFound' },
-    alreadyExists: { code: 11, tag: 'AlreadyExists' },
-    writeProtect: { code: 12, tag: 'PermissionDenied' },
-    lockConflict: { code: 17, tag: 'Busy' },
-    dirNotEmpty: { code: 18, tag: 'DirectoryNotEmpty' },
-    notDirectory: { code: 19, tag: 'BadResource' },
-    invalidFilename: { code: 20, tag: 'InvalidData' },
-    linkLoop: { code: 21, tag: 'BadResource' },
-    cannotDelete: { code: 22, tag: 'PermissionDenied' },
-    invalidParameter: { code: 23 },
-    fileIsDirectory: { code: 24, tag: 'BadResource' },
-    byteRangeLockConflict: { code: 25, tag: 'Busy' },
-    byteRangeLockRefused: { code: 26, tag: 'PermissionDenied' },
-    deletePending: { code: 27, tag: 'Busy' },
-    fileCorrupt: { code: 28, tag: 'InvalidData' },
-    ownerInvalid: { code: 29, tag: 'InvalidData' },
-    groupInvalid: { code: 30, tag: 'InvalidData' },
-} as const satisfies Record.ReadonlyRecord<string, { readonly code: number; readonly tag?: PlatformError.SystemErrorTag }>;
-const sftpTags = new Map<number, PlatformError.SystemErrorTag>(Array.filterMap(Record.values(sftpStatuses), (row) => ('tag' in row ? Result.succeed([row.code, row.tag] as const) : Result.failVoid)));
+import { ReasonError } from '@rasm/errors/reason';
+import { ErrorReporter, Function, type LogLevel, Schema, String } from 'effect';
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-class SshError extends Schema.TaggedError<SshError, { readonly brand: unique symbol }>()('SshError', {
-    reason: Schema.TaggedUnion({
+class SshError extends Schema.TaggedError<SshError, { readonly brand: unique symbol }>()(
+    'SshError',
+    ReasonError.fields({
         Unreachable: { output: Schema.optionalKey(Schema.NonEmptyString.check(Schema.isTrimmed())) },
         Refused: { detail: Schema.String },
         Protocol: { detail: Schema.String },
         Sftp: { code: Schema.Natural, detail: Schema.String },
     }),
-    subject: Schema.String,
-    cause: Schema.optionalKey(Schema.Defect()),
-    message: Schema.String,
-}) {
-    // --- [CONSTANTS]
-
-    static readonly sftpStatus = Record.map(sftpStatuses, Struct.get('code'));
-
+) {
     // --- [CONSTRUCTORS]
 
-    static readonly of = (reason: SshError['reason'], subject: string) => (cause?: unknown) => {
+    static readonly of = (reason: SshError['reason'], subject: string, cause?: unknown) => {
         const normalized: SshError['reason'] = SshError.fields.reason.matchOrElse(
             reason,
             {
@@ -60,54 +22,25 @@ class SshError extends Schema.TaggedError<SshError, { readonly brand: unique sym
             },
             Function.identity,
         );
-        const parts = SshError.fields.reason.match(normalized, {
-            Unreachable: ({ output }) => Array.fromNullishOr(output),
-            Refused: ({ detail }) => [detail],
-            Protocol: ({ detail }) => [detail],
-            Sftp: ({ code, detail }) => [`${code}`, detail],
-        });
-        return SshError.make({
-            reason: normalized,
-            subject,
-            ...(cause === undefined ? {} : { cause }),
-            message: [subject, String.toLowerCase(normalized._tag), ...parts].map(String.trim).filter(String.isNonEmpty).join(' '),
-        });
+        return SshError.make(ReasonError.input(normalized, subject, cause));
     };
+
+    static readonly from = (reason: SshError['reason'], subject: string) => (cause?: unknown) => SshError.of(reason, subject, cause);
 
     // --- [REPORTING]
 
-    override readonly [ErrorReporter.severity]: LogLevel.Severity = SshError.fields.reason.isAnyOf(['Unreachable', 'Protocol'])(this.reason) ? 'Warn' : 'Info';
+    override get [ErrorReporter.severity](): LogLevel.Severity {
+        return SshError.fields.reason.isAnyOf(['Unreachable', 'Protocol'])(this.reason) ? 'Warn' : 'Info';
+    }
 
-    // --- [CONVERSIONS]
+    override get [ErrorReporter.ignore](): boolean {
+        return this[ErrorReporter.severity] === 'Info';
+    }
 
-    toPlatformError(module: string, method: string, pathOrDescriptor?: string | number): PlatformError.PlatformError {
-        const system = (_tag: PlatformError.SystemErrorTag) =>
-            PlatformError.systemError({
-                _tag,
-                module,
-                method,
-                description: this.message,
-                ...(pathOrDescriptor === undefined ? {} : { pathOrDescriptor }),
-                cause: this,
-            });
-        return SshError.fields.reason.match(this.reason, {
-            Unreachable: () => system(unreachableSystemTag(this.cause)),
-            Refused: () => system('PermissionDenied'),
-            Protocol: () => system('InvalidData'),
-            Sftp: ({ code }) => (code === sftpStatuses.invalidParameter.code ? PlatformError.badArgument({ module, method, description: this.message, cause: this }) : system(sftpTags.get(code) ?? 'Unknown')),
-        });
+    override get [ErrorReporter.attributes]() {
+        return ReasonError.attributes(this);
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const unreachableSystemTag = Match.type<unknown>().pipe(
-    Match.withReturnType<PlatformError.SystemErrorTag>(),
-    Match.when(Cause.isTimeoutError, () => 'TimedOut'),
-    Match.whenFilter(Filter.compose(Filter.fromPredicate(Socket.isSocketError), Filter.reason('SocketError', 'SocketOpenError')), ({ kind }) => (kind === 'Timeout' ? 'TimedOut' : 'Unknown')),
-    Match.whenFilter(Filter.compose(Filter.fromPredicate(Socket.isSocketError), Filter.reason('SocketError', 'SocketCloseError')), () => 'UnexpectedEof'),
-    Match.orElse(() => 'Unknown'),
-);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

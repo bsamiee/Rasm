@@ -7,9 +7,6 @@
         },
         {
             "path": "./tsconfig.extendscript.json"
-        },
-        {
-            "path": "./tsconfig.node.json"
         }
     ]
 }

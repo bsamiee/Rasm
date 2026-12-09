@@ -42,15 +42,15 @@ def triggers: {
     ],
     ts: [
         "\\.([cm]?[jt]s|css|html|svg)$",
-        "(^|/)(package\\.json|pnpm-(lock|workspace)\\.yaml|tsconfig.*\\.json|\\.ox(lint|fmt)rc\\.json)$",
-        "^\\.config/(knip|jscpd|oxlintrc|stylelint|mise/(config|mise)\\.ci-ts)",
+        "(^|/)(package\\.json|pnpm-(lock|workspace)\\.yaml|tsconfig.*\\.json|\\.oxfmtrc\\.json)$",
+        "^\\.config/(knip|jscpd|oxlint|stylelint|mise/(config|mise)\\.ci-ts)",
         "^(infra|plugins|(products|tests/products)/developer/nx/(typescript|vite|vitest|playwright|chrome|uxp|claude-code|docker|pulumi|blender|unreal|workspace|graph))/",
         "^products/developer/nx/[^/]+/(executors|generators)(\\.json|/)"
     ],
     browser: [
         "playwright\\.config\\.",
         "\\.media\\.ts$",
-        "^(tests/(e2e|products/apps/chrome|libs/typescript/web|products/web)|products/(web|apps/chrome|developer/nx/(playwright|chrome|vite|vitest))|libs/typescript/(web|graphics|developer/vite))/",
+        "^(tests/(e2e|products/apps/chrome|libs/typescript/web|products/web)|products/(web|apps/chrome|developer/nx/(playwright|chrome|vite|vitest))|libs/typescript/(data/errors|web|graphics|typography|developer/vite))/",
         "^\\.config/mise/(config|mise)\\.ci-browser"
     ],
     apple: [
@@ -58,7 +58,7 @@ def triggers: {
         "(^|/)(Package\\.resolved|Info\\.plist)$",
         "\\.(xcodeproj|xcworkspace|xcconfig|xctestplan|xcscheme|entitlements|icon|xcassets)(/|$)",
         "^\\.config/(xcode/|swift(lint\\.yml|-format\\.json)$|mise/(config|mise)\\.ci-apple)",
-        "^((products|tests/products)/developer/nx/swift|(libs|tests/libs)/swift|libs/typescript/(macos|ai|adobe|developer/vite|observability|network/rpc|data/search|graphics/(harfbuzz|icu))|tests/libs/typescript/(macos|adobe)|products/(macos|apps/adobe))/"
+        "^((products|tests/products)/developer/nx/swift|(libs|tests/libs)/swift|libs/typescript/(macos|ai|adobe|developer/vite|observability|network/rpc|data/(errors|search)|typography)|tests/libs/typescript/(macos|adobe)|products/(macos|apps/adobe))/"
     ],
     unreal: ["\\.(uproject|uplugin)$", "^products/developer/nx/unreal/", "^\\.config/mise/(config|mise)\\.ci-unreal"]
 };

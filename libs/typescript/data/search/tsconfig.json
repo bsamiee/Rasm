@@ -3,6 +3,9 @@
     "include": ["**/*.ts"],
     "references": [
         {
+            "path": "../errors"
+        },
+        {
             "path": "../format"
         }
     ]

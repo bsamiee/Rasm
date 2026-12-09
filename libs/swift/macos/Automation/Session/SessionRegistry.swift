@@ -25,13 +25,13 @@ package actor SessionRegistry {
     private var held: [ProcessInstance: ApplicationSession] = [:]
     private var reporting: Task<Void, Never>?
     private let followers: Mutex<[UUID: AsyncStream<ApplicationSession>.Continuation]?> = Mutex([:])
-    private let windowServer: Result<WindowServerConnection, ApplicationFailure>
-    private let staleTableRemoval: ApplicationFailure?
+    private let windowServer: Result<WindowServerConnection, AutomationError>
+    private let staleTableRemoval: AutomationError?
 
     package init() {
         let timed: AXError = AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), Float(messagingTimeout / .seconds(1)))
-        windowServer = Result { () throws(ApplicationFailure) in
-            guard timed == .success else { throw ApplicationFailure(timed, subject: "system-wide AX messaging timeout", process: nil) }
+        windowServer = Result { () throws(AutomationError) in
+            guard timed == .success else { throw AutomationError(timed, subject: "system-wide AX messaging timeout", process: nil) }
             return try WindowServerConnection()
         }
         do {
@@ -40,11 +40,11 @@ package actor SessionRegistry {
             for table in tables where ProcessInstance(rawValue: table.lastPathComponent)?.hasExited != false { try FileManager.default.removeItem(at: table) }
             staleTableRemoval = nil
         } catch {
-            staleTableRemoval = ApplicationFailure(subject: ApplicationSession.tables.path(percentEncoded: false), cause: error)
+            staleTableRemoval = AutomationError(subject: ApplicationSession.tables.path(percentEncoded: false), cause: error)
         }
     }
 
-    nonisolated func notices(of notifications: Set<WindowNotification>, from owner: pid_t? = nil) -> AsyncStream<Result<WindowServerConnection.Notice, ApplicationFailure>> {
+    nonisolated func notices(of notifications: Set<WindowNotification>, from owner: pid_t? = nil) -> AsyncStream<Result<WindowServerConnection.Notice, AutomationError>> {
         switch windowServer {
             case .success(let connection): connection.notices(of: notifications, from: owner)
             case .failure(let failure):
@@ -57,24 +57,24 @@ package actor SessionRegistry {
 
     // --- [SESSIONS]
 
-    func instance(_ process: ProcessInstance, matching: @Sendable () -> NSPredicate) throws(ApplicationFailure) -> Instance {
+    func instance(_ process: ProcessInstance, matching: @Sendable () -> NSPredicate) throws(AutomationError) -> Instance {
         let running: Instance?
-        do throws(ApplicationFailure) {
+        do throws(AutomationError) {
             running =
                 if let session = held[process] {
                     session.instance
                 } else {
-                    try NSRunningApplication(processIdentifier: process.pid).map { application throws(ApplicationFailure) in try Instance(application) }
+                    try NSRunningApplication(processIdentifier: process.pid).map { application throws(AutomationError) in try Instance(application) }
                 }
         } catch  where error.reason == .system(.noSuchProcess) {
             running = nil
         }
         guard let found = running, found.process == process, !found.application.isTerminated else {
-            throw ApplicationFailure(subject: "process \(process.pid)", reason: .absent)
+            throw AutomationError(subject: "process \(process.pid)", reason: .absent)
         }
         let application: NSRunningApplication = found.application
         guard Installation.matches(matching(), bundleIdentifier: application.bundleIdentifier, displayName: application.localizedName, bundle: application.bundleURL) else {
-            throw ApplicationFailure(subject: application.name, reason: .outsideClaim)
+            throw AutomationError(subject: application.name, reason: .outsideClaim)
         }
         return found
     }
@@ -91,7 +91,7 @@ package actor SessionRegistry {
         return started
     }
 
-    package func resolve(_ process: ProcessInstance, matching: @Sendable () -> NSPredicate) async throws(ApplicationFailure) -> ApplicationSession {
+    package func resolve(_ process: ProcessInstance, matching: @Sendable () -> NSPredicate) async throws(AutomationError) -> ApplicationSession {
         await session(for: try instance(process, matching: matching))
     }
 
@@ -161,7 +161,7 @@ package actor SessionRegistry {
         limit: Int,
         find: String?,
         matching: @escaping @Sendable () -> NSPredicate,
-    ) async throws(ApplicationFailure) -> DiagnosticsReport {
+    ) async throws(AutomationError) -> DiagnosticsReport {
         let predicate = matching()
         let running: Instance? = if let process = application?.instance { try await instance(process, matching: matching) } else { nil }
         let bundle: Bundle?
@@ -170,7 +170,7 @@ package actor SessionRegistry {
                 do throws(ApplicationsFailure) {
                     bundle = Bundle(url: try Installation(at: application.url, matching: predicate).url)
                 } catch {
-                    throw ApplicationFailure(error)
+                    throw AutomationError(error)
                 }
             } else {
                 bundle = Bundle.main
@@ -198,7 +198,7 @@ package actor SessionRegistry {
                     case (let process?, _, _): .process(process)
                     case (nil, nil, _): try .process(ProcessInstance.current())
                     case (nil, _?, let executable?): .executable(executable)
-                    case (nil, let application?, nil): throw ApplicationFailure(subject: application.url.path(percentEncoded: false), reason: .absent)
+                    case (nil, let application?, nil): throw AutomationError(subject: application.url.path(percentEncoded: false), reason: .absent)
                 }
             return try await LogEntry.history(of: source, since: earliest ?? .distantPast, limit: limit, containing: find)
         }
@@ -239,7 +239,7 @@ package actor SessionRegistry {
     }
 
     private enum Change: Sendable {
-        case listed(Result<OrderedDictionary<Instance, InstanceState>, ApplicationFailure>)
+        case listed(Result<OrderedDictionary<Instance, InstanceState>, AutomationError>)
         case watched(instance: Instance, state: TrackedState)
         case released(Instance)
     }
@@ -268,12 +268,12 @@ package actor SessionRegistry {
     package nonisolated func states(
         of matching: @escaping @Sendable (NSRunningApplication) -> Bool,
         following updates: some AsyncSequence<Update, Never> & Sendable,
-    ) -> some AsyncSequence<Result<OrderedDictionary<Instance, TrackedState>, ApplicationFailure>, Never> & Sendable {
-        let (output, delivery) = AsyncStream<Result<OrderedDictionary<Instance, TrackedState>, ApplicationFailure>>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    ) -> some AsyncSequence<Result<OrderedDictionary<Instance, TrackedState>, AutomationError>, Never> & Sendable {
+        let (output, delivery) = AsyncStream<Result<OrderedDictionary<Instance, TrackedState>, AutomationError>>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let (recounts, recount) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let (relists, relist) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let (geometryEvents, geometryEvent) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        let (noticeFailures, noticeFailure) = AsyncStream<ApplicationFailure>.makeStream()
+        let (noticeFailures, noticeFailure) = AsyncStream<AutomationError>.makeStream()
         let observations: [NSKeyValueObservation] = [
             NSWorkspace.shared.observe(\.runningApplications, options: [.initial]) { _, _ in recount.yield() },
             NSWorkspace.shared.observe(\.frontmostApplication) { _, _ in relist.yield() },
@@ -296,33 +296,33 @@ package actor SessionRegistry {
         let debouncedGeometry = Task {
             for await _ in geometryEvents.debounce(for: .milliseconds(100)) { relist.yield() }
         }
-        let bars: Result<[InstanceState.Window], ApplicationFailure> = Result { () throws(ApplicationFailure) in try InstanceState.Activity.statusBars(in: InstanceState.Window.all(.optionAll)) }
-        let hosts: [Result<AXNotificationObserver, ApplicationFailure>] = Set((bars[case: \.success] ?? []).map(\.owner)).map { host in
-            Result { () throws(ApplicationFailure) -> AXNotificationObserver in
+        let bars: Result<[InstanceState.Window], AutomationError> = Result { () throws(AutomationError) in try InstanceState.Activity.statusBars(in: InstanceState.Window.all(.optionAll)) }
+        let hosts: [Result<AXNotificationObserver, AutomationError>] = Set((bars[case: \.success] ?? []).map(\.owner)).map { host in
+            Result { () throws(AutomationError) -> AXNotificationObserver in
                 let observer = try AXNotificationObserver(process: host) { _, _, _ in recount.yield() }
                 let application: AXUIElement = AXUIElementCreateApplication(host)
                 let refused: AXError? = [NSAccessibility.Notification.layoutChanged, .uiElementDestroyed]
                     .map { notification in observer.addNotification(notification, for: application) }
                     .first { registered in registered != .success }
                 guard let refused else { return observer }
-                throw ApplicationFailure(refused, subject: "status item notifications of \(NSRunningApplication(processIdentifier: host)?.localizedName ?? "menu bar")", process: host)
+                throw AutomationError(refused, subject: "status item notifications of \(NSRunningApplication(processIdentifier: host)?.localizedName ?? "menu bar")", process: host)
             }
         }
         let activeObservers: [AXNotificationObserver] = hosts.compactMap { host in host[case: \.success] }
-        let refused: [ApplicationFailure] = hosts.compactMap { host in host[case: \.failure] } + [bars[case: \.failure], staleTableRemoval].compactMap(\.self)
-        let refusals = refused.map(Result<Bool, ApplicationFailure>.failure).async
-        let recounted = chain(refusals, recounts.map { () -> Result<Bool, ApplicationFailure> in .success(true) })
-        let triggers = merge(recounted, relists.map { () -> Result<Bool, ApplicationFailure> in .success(false) }, noticeFailures.map(Result<Bool, ApplicationFailure>.failure))
-        let counted: (counts: Result<[pid_t: Int], ApplicationFailure>, change: Change) = (.success([:]), .listed(.success([:])))
+        let refused: [AutomationError] = hosts.compactMap { host in host[case: \.failure] } + [bars[case: \.failure], staleTableRemoval].compactMap(\.self)
+        let refusals = refused.map(Result<Bool, AutomationError>.failure).async
+        let recounted = chain(refusals, recounts.map { () -> Result<Bool, AutomationError> in .success(true) })
+        let triggers = merge(recounted, relists.map { () -> Result<Bool, AutomationError> in .success(false) }, noticeFailures.map(Result<Bool, AutomationError>.failure))
+        let counted: (counts: Result<[pid_t: Int], AutomationError>, change: Change) = (.success([:]), .listed(.success([:])))
         let listed = triggers.reductions(into: counted) { held, trigger in
             guard case .success(let recount) = trigger else {
                 held.change = .listed(trigger.map { _ in [:] })
                 return
             }
-            let listing: Result<[InstanceState.Window], ApplicationFailure> = Result { () throws(ApplicationFailure) in try InstanceState.Window.all(.optionAll) }
-            if recount { held.counts = Result { () throws(ApplicationFailure) in try InstanceState.Activity.statusItems(hostedIn: listing.get()) } }
-            let counts: Result<[pid_t: Int], ApplicationFailure> = held.counts
-            let running: Result<(instances: [Instance], windows: [pid_t: [InstanceState.Window]]), ApplicationFailure> = Result { () throws(ApplicationFailure) in
+            let listing: Result<[InstanceState.Window], AutomationError> = Result { () throws(AutomationError) in try InstanceState.Window.all(.optionAll) }
+            if recount { held.counts = Result { () throws(AutomationError) in try InstanceState.Activity.statusItems(hostedIn: listing.get()) } }
+            let counts: Result<[pid_t: Int], AutomationError> = held.counts
+            let running: Result<(instances: [Instance], windows: [pid_t: [InstanceState.Window]]), AutomationError> = Result { () throws(AutomationError) in
                 let instances: [Instance] = try NSWorkspace.shared.instances { application in application.activationPolicy != .prohibited && matching(application) }
                 let windows: [InstanceState.Window] = try InstanceState.Window.querySpaces(of: listing.get())
                 return (instances, Dictionary(grouping: windows, by: \.owner))
@@ -331,12 +331,12 @@ package actor SessionRegistry {
                 running.map { listed in
                     OrderedDictionary(
                         uniqueKeysWithValues: listed.instances.map { instance in
-                            let read = Result { () throws(ApplicationFailure) -> InstanceState.Activity in
+                            let read = Result { () throws(AutomationError) -> InstanceState.Activity in
                                 let serial: ProcessSerialNumber? = ProcessSerialNumber(process: instance.process.pid)
-                                let pending: Duration? = try serial.flatMap { serial throws(ApplicationFailure) -> Duration? in try serial.pendingEventAge() }
+                                let pending: Duration? = try serial.flatMap { serial throws(AutomationError) -> Duration? in try serial.pendingEventAge() }
                                 let thread: MainThread.Status?
                                 do throws(Errno) { thread = try pending.map { _ throws(Errno) -> MainThread.Status in try MainThread(of: instance.process).state } } catch {
-                                    throw ApplicationFailure(subject: instance.application.name, reason: .system(error))
+                                    throw AutomationError(subject: instance.application.name, reason: .system(error))
                                 }
                                 let status: InstanceState.Activity.Status =
                                     switch (thread, instance.application.isFinishedLaunching) {
@@ -368,7 +368,7 @@ package actor SessionRegistry {
             guard let message = update.message else { return .released(update.instance) }
             return message[case: \.state].map { state in .watched(instance: update.instance, state: TrackedState(state: state, language: update.language)) }
         }
-        let seed: (listed: Result<OrderedDictionary<Instance, InstanceState>, ApplicationFailure>, watched: OrderedDictionary<Instance, TrackedState>) = (.success([:]), [:])
+        let seed: (listed: Result<OrderedDictionary<Instance, InstanceState>, AutomationError>, watched: OrderedDictionary<Instance, TrackedState>) = (.success([:]), [:])
         let held = merge(listed, activeUpdates).reductions(into: seed) { held, change in
             switch change {
                 case .listed(let listing):
@@ -410,7 +410,7 @@ package actor SessionRegistry {
 
     package nonisolated func reports(
         from updates: some AsyncSequence<Update, Never> & Sendable
-    ) -> some AsyncSequence<(events: [Result<InstanceEvent, ApplicationFailure>], observations: [ApplicationSession.SessionSnapshot]), Never> & Sendable {
+    ) -> some AsyncSequence<(events: [Result<InstanceEvent, AutomationError>], observations: [ApplicationSession.SessionSnapshot]), Never> & Sendable {
         let held = OSAllocatedUnfairLock<[ApplicationSession.Message]>(initialState: [])
         let (pulls, pull) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let holding = Task {
@@ -430,7 +430,7 @@ package actor SessionRegistry {
         }
         pull.onTermination = { _ in holding.cancel() }
         return pulls.map { _ in held.withLock { held in exchange(&held, with: []) } }.filter { batch in !batch.isEmpty }.map { batch in
-            let events: [Result<InstanceEvent, ApplicationFailure>] = batch.compactMap { message in
+            let events: [Result<InstanceEvent, AutomationError>] = batch.compactMap { message in
                 switch message {
                     case .event(let event): .success(event)
                     case .failure(let failure): .failure(failure)
@@ -443,22 +443,22 @@ package actor SessionRegistry {
 }
 
 extension LoginSession {
-    package static func changes(from sessions: SessionRegistry) -> some AsyncSequence<Result<Self, ApplicationFailure>, Never> & Sendable {
+    package static func changes(from sessions: SessionRegistry) -> some AsyncSequence<Result<Self, AutomationError>, Never> & Sendable {
         let secureNotices: Set<WindowNotification> = [.secureInputEnabled, .secureInputDisabled]
-        let secureInput: AsyncStream<Result<WindowServerConnection.Notice, ApplicationFailure>> = sessions.notices(of: secureNotices)
-        let sessionChanges = Self.changes().map { session in Result<Self, ApplicationFailure>.success(session) }
+        let secureInput: AsyncStream<Result<WindowServerConnection.Notice, AutomationError>> = sessions.notices(of: secureNotices)
+        let sessionChanges = Self.changes().map { session in Result<Self, AutomationError>.success(session) }
         let secureChanges = secureInput.map { delivered in delivered.map { _ in Self.current() } }
         return merge(sessionChanges, secureChanges).removeDuplicates()
     }
 
-    package static func require(_ subject: String) throws(ApplicationFailure) {
-        let reason: ApplicationFailure.Reason? =
+    package static func require(_ subject: String) throws(AutomationError) {
+        let reason: AutomationError.Reason? =
             switch current().availability {
                 case .available: nil
                 case .notOnConsole: .notOnConsole
                 case .screenLocked: .screenLocked
                 case .displayAsleep: .displayAsleep
             }
-        if let reason { throw ApplicationFailure(subject: subject, reason: reason) }
+        if let reason { throw AutomationError(subject: subject, reason: reason) }
     }
 }

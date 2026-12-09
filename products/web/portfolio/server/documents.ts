@@ -1,4 +1,4 @@
-import { Engine } from '@rasm/database/dialects/engine';
+import { Engine } from '@rasm/database/engine';
 import { ResponsePolicy } from '@rasm/http/policy/response';
 import { ObjectStorage } from '@rasm/object-storage/storage';
 import { Identity } from '@rasm/web-hosting/auth/identity';
@@ -11,13 +11,13 @@ import { AtomRegistry } from 'effect/reactivity';
 import { SqlClient, SqlSchema } from 'effect/sql';
 import { Api } from '#/model/api';
 import { Asset } from '#/model/asset';
-import { PortfolioData } from '#/model/portfolio';
-import { PortfolioCatalog } from '#/server/catalog';
-import { Site } from '#/site/site';
+import { Portfolio } from '#/model/portfolio';
+import { Tables } from '#/server/tables';
+import { Site } from '#/site/page';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const { documents, generatedPaths, references, unavailable } = PortfolioCatalog;
+const { documents, generatedPaths, guardStorage, references } = Tables;
 const TREE_SEGMENT = /\.(?<key>[^.[]+)|\[(?<index>\d+)\]/gu;
 const SITE_CSP = {
     'default-src': ["'self'"],
@@ -36,7 +36,7 @@ const SITE_CSP = {
 // --- [MODELS] --------------------------------------------------------------------------
 
 const TreePath = Schema.String.pipe(
-    Schema.decodeTo(Api.PlacementConflict.fields.placements.value.fields.path, {
+    Schema.decodeTo(Api.PlacementConflictError.fields.placements.value.fields.path, {
         decode: SchemaGetter.transform((fullkey) =>
             fullkey
                 .matchAll(TREE_SEGMENT)
@@ -64,17 +64,17 @@ const findDocument = SqlSchema.findOne({
 const readDocument = Effect.fn('readDocument')(
     function* (state: Parameters<typeof findDocument>[0]) {
         const { revision, data } = yield* findDocument(state);
-        return { revision, data: yield* Schema.decodeEffect(PortfolioData)({ portfolio: data.portfolio, assets: Record.map(data.assets, Api.locate) }) };
+        return { revision, data: yield* Schema.decodeEffect(Portfolio.Data)({ portfolio: data.portfolio, assets: Record.map(data.assets, Api.locate) }) };
     },
     Effect.catchTag('NoSuchElementError', Effect.die),
-    Effect.catchTag(['SqlError', 'SchemaError'], unavailable),
+    guardStorage,
 );
 const storeDraft = SqlSchema.findOne({
     Request: Schema.Struct({ body: documents.schema.fields.body, publish: Schema.Boolean, revision: documents.schema.fields.revision }),
     Result: Schema.Struct({
         revision: documents.schema.fields.revision,
         stored: Schema.BooleanFromBit,
-        unplaced: Schema.Struct({ path: TreePath, assetId: Api.PlacementConflict.fields.placements.value.fields.assetId }).pipe(Schema.Array, Schema.fromJsonString),
+        unplaced: Schema.Struct({ path: TreePath, assetId: Api.PlacementConflictError.fields.placements.value.fields.assetId }).pipe(Schema.Array, Schema.fromJsonString),
     }),
     execute: ({ body, publish, revision }) =>
         SqlClient.SqlClient.use((sql) => {
@@ -103,12 +103,12 @@ const writeDocument = Effect.fn('writeDocument')(
         const stored = yield* storeDraft(request);
         return yield* Match.value(stored).pipe(
             Match.when({ stored: true }, ({ revision }) => Effect.succeed(HttpApiSchema.withHeaders({ body: undefined, headers: { 'draft-etag': revision } }))),
-            Match.when({ revision: request.revision }, ({ revision, unplaced }) => (Array.isReadonlyArrayNonEmpty(unplaced) ? Api.PlacementConflict.make({ placements: unplaced }) : Api.PreconditionFailed.make({ revision }))),
-            Match.orElse(({ revision }) => Api.PreconditionFailed.make({ revision })),
+            Match.when({ revision: request.revision }, ({ revision, unplaced }) => (Array.isReadonlyArrayNonEmpty(unplaced) ? Api.PlacementConflictError.of(unplaced) : Api.PreconditionFailedError.of(revision))),
+            Match.orElse(({ revision }) => Api.PreconditionFailedError.of(revision)),
         );
     },
     Effect.catchTag('NoSuchElementError', Effect.die),
-    Effect.catchTag(['SqlError', 'SchemaError'], unavailable),
+    guardStorage,
 );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -124,35 +124,32 @@ const Documents = {
     page: HttpRouter.add(
         'GET',
         '/',
-        Effect.fn('page')(
-            function* () {
-                const [{ data }, session] = yield* Effect.all([readDocument('published'), Identity.session], { concurrency: 'unbounded' });
-                const request = yield* HttpServerRequest.HttpServerRequest;
-                const responses = yield* Option.liftPredicate(session, () => import.meta.env.PROD).pipe(
-                    Option.map((held) =>
-                        held === 'allowed'
-                            ? Effect.map(
-                                  ObjectStorage.use(({ endpoint }) => endpoint),
-                                  ({ origin }) => ResponsePolicy.make({ contentSecurity: ResponsePolicy.mergeContentSecurity(SITE_CSP, { 'connect-src': [origin] }) }),
-                              )
-                            : Effect.succeed(ResponsePolicy.make({ contentSecurity: SITE_CSP })),
+        Effect.fn('page')(function* () {
+            const [{ data }, session] = yield* Effect.all([readDocument('published'), Identity.session], { concurrency: 'unbounded' });
+            const request = yield* HttpServerRequest.HttpServerRequest;
+            const responses = yield* Option.liftPredicate(session, () => import.meta.env.PROD).pipe(
+                Option.map((held) =>
+                    held === 'allowed'
+                        ? Effect.map(
+                              ObjectStorage.use(({ endpoint }) => endpoint),
+                              ({ origin }) => ResponsePolicy.make({ contentSecurity: ResponsePolicy.mergeContentSecurity(SITE_CSP, { 'connect-src': [origin] }) }),
+                          )
+                        : Effect.succeed(ResponsePolicy.make({ contentSecurity: SITE_CSP })),
+                ),
+                Effect.transposeOption,
+            );
+            return yield* Renderer.render(
+                Site,
+                { published: data, session },
+                {
+                    includeProps: true,
+                    ...responses.pipe(
+                        Option.map((policy) => ({ responses: policy })),
+                        Option.getOrUndefined,
                     ),
-                    Effect.transposeOption,
-                );
-                return yield* Renderer.render(
-                    Site,
-                    { published: data, session },
-                    {
-                        includeProps: true,
-                        ...responses.pipe(
-                            Option.map((policy) => ({ responses: policy })),
-                            Option.getOrUndefined,
-                        ),
-                    },
-                ).pipe(Effect.provide(AtomRegistry.layerOptions({ initialValues: [Appearance.initial(request)] })));
-            },
-            Effect.catchTag('StorageError', unavailable),
-        ),
+                },
+            ).pipe(Effect.provide(AtomRegistry.layerOptions({ initialValues: [Appearance.initial(request)] })));
+        }, guardStorage),
     ),
 } as const;
 

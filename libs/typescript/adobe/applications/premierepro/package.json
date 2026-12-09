@@ -9,10 +9,10 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./scripting/application": "./scripting/application.ts",
-        "./scripting/declarations.node": "./scripting/declarations.node.ts",
         "./events": "./events.ts",
         "./render": "./render.ts",
+        "./scripting/application": "./scripting/application.ts",
+        "./scripting/declarations": "./scripting/declarations.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {

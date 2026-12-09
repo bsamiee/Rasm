@@ -40,7 +40,7 @@ const decoder = new TextDecoder('utf-8', { fatal: true });
 
 const Settings = Schema.Struct({
     tolerance: Schema.Duration.check(Schema.makeIsGreaterThanOrEqualTo({ order: Duration.Order })(Duration.zero)),
-    contentType: Schema.String.check(Schema.makeFilter((value) => MIMEType.parse(value) !== null, { expected: 'an RFC 9110 media type' })),
+    contentType: Schema.String.check(Schema.makeFilter((value) => MIMEType.parse(value) !== null, { expected: 'RFC 9110 media type' })),
 });
 
 class Endpoint<out P extends Protocol = Protocol, S extends Schema.Top = Schema.Top> extends Data.Class<EndpointFields<P, S>> {
@@ -113,7 +113,7 @@ class Endpoint<out P extends Protocol = Protocol, S extends Schema.Top = Schema.
         );
     }
 
-    jsonSchema(options?: Schema.ToJsonSchemaOptions) {
+    toJsonSchema(options?: Schema.ToJsonSchemaOptions) {
         return Schema.toJsonSchemaDocument(this.payload, options);
     }
 }

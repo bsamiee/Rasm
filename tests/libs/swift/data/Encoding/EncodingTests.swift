@@ -27,15 +27,53 @@ private enum Role: String, Sendable {
     case button = "AXButton"
 }
 
-private enum Event: CaseTagged {
+private enum Event: Encodable {
+    private enum CodingKeys: CodingKey {
+        case window, title
+    }
+
     case opened(Numbered)
     case moved(window: Int, title: String?)
     case closed
+
+    func encode(to encoder: any Encoder) throws {
+        switch self {
+            case .opened(let numbered):
+                try encoder.encodeTag("opened")
+                try numbered.encode(to: encoder)
+            case .moved(let window, let title):
+                var fields = try encoder.encodeTag("moved", keyedBy: CodingKeys.self)
+                try fields.encode(window, forKey: .window)
+                try fields.encodeIfPresent(title, forKey: .title)
+            case .closed:
+                try encoder.encodeTag("closed")
+        }
+    }
 }
 
-private enum Phase: CaseLabeled {
-    case idle
-    case waiting(seconds: Int)
+private struct NonFiniteSample: Encodable {
+    let double: Double
+    let float: Float
+    let nested: [Double]
+    let at: Date
+}
+
+private struct SampleFailure: ModuleError {
+    enum Reason: Sendable {
+        case failed(Int)
+    }
+
+    let subject: String
+    let reason: Reason
+}
+
+private struct ChainedError: CustomNSError, LocalizedError {
+    let label: String
+    let underlying: (any Error)?
+
+    var errorDescription: String? { label }
+
+    var errorUserInfo: [String: Any] { underlying.map { error in [NSUnderlyingErrorKey: error] } ?? [:] }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -127,8 +165,37 @@ struct CaseEncodingTests {
     }
 
     @Test
-    func writesEachCaseAsItsLabel() throws {
-        expectNoDifference(String(data: try JSONEncoder().encode([Phase.idle, Phase.waiting(seconds: 2)]), encoding: .utf8), #"["idle","waiting"]"#)
+    func encodesResultsAsBareSuccessOrDollarError() throws {
+        let encoder = JSONLines.encoder(sortedKeys: true)
+        let ok = try encoder.encode(EncodedResult(Result<Numbered, SampleFailure>.success(Numbered(number: 4))))
+        expectNoDifference(String(data: ok, encoding: .utf8), #"{"number":4}"#)
+        let failed = try encoder.encode(EncodedResult(Result<Numbered, SampleFailure>.failure(SampleFailure(subject: "item", reason: .failed(2)))))
+        expectNoDifference(
+            String(data: failed, encoding: .utf8),
+            #"{"$error":{"_tag":"SampleFailure","message":"item failed 2","reason":"failed","subject":"item","values":["2"]}}"#,
+        )
+    }
+
+    @Test
+    func capsEncodedErrorCausesAtDepthTwo() throws {
+        let deep = ChainedError(label: "d0", underlying: ChainedError(label: "d1", underlying: ChainedError(label: "d2", underlying: ChainedError(label: "d3", underlying: nil))))
+        let decoded = try JSONDecoder().decode(
+            JSONValue.self,
+            from: JSONLines.encoder(sortedKeys: true).encode(EncodedError(error: deep)),
+        )
+        let expected: JSONValue = .object([
+            "name": .string(String(reflecting: ChainedError.self)),
+            "message": .string("d0"),
+            "cause": .object([
+                "name": .string(String(reflecting: ChainedError.self)),
+                "message": .string("d1"),
+                "cause": .object([
+                    "name": .string(String(reflecting: ChainedError.self)),
+                    "message": .string("d2"),
+                ]),
+            ]),
+        ])
+        expectNoDifference(decoded, expected)
     }
 }
 
@@ -137,13 +204,22 @@ struct JSONLinesTests {
     @Test(arguments: [("{}\n\n[1]\n\"tail\"", ["{}", "", "[1]", "\"tail\""]), ("{}\n", ["{}"]), ("", [])] as [(String, [String?])])
     func splitsAtNewlines(text: String, expected: [String?]) async throws {
         var lines: [String?] = []
-        for try await line in JSONLines.bytes(Data(text.utf8).async) { lines.append(String(data: line, encoding: .utf8)) }
+        for try await line in JSONLines.chunks([Data(text.utf8)].async) { lines.append(String(data: line, encoding: .utf8)) }
         expectNoDifference(lines, expected)
     }
 
     @Test
     func writesOneSortedLineWithFractionalSecondDates() throws {
-        let line = try JSONLines.encode(Stamp(path: "a/b", at: Date(timeIntervalSince1970: 0.25)))
+        let line = try JSONLines.encode(Stamp(path: "a/b", at: Date(timeIntervalSince1970: 0.25)), using: JSONLines.encoder(sortedKeys: true))
         expectNoDifference(String(data: line, encoding: .utf8), "{\"at\":\"1970-01-01T00:00:00.250Z\",\"path\":\"a/b\"}\n")
+    }
+
+    @Test
+    func coercesNonFiniteFloatsAndDoublesToZero() throws {
+        let line = try JSONLines.encode(
+            NonFiniteSample(double: .infinity, float: .nan, nested: [-.infinity, 1.5], at: Date(timeIntervalSince1970: 0)),
+            using: JSONLines.encoder(sortedKeys: true),
+        )
+        expectNoDifference(String(data: line, encoding: .utf8), "{\"at\":\"1970-01-01T00:00:00.000Z\",\"double\":0,\"float\":0,\"nested\":[0,1.5]}\n")
     }
 }

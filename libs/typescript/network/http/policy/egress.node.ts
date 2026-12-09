@@ -31,7 +31,7 @@ const NodeEgress = {
                                             .pipe(
                                                 Effect.flatMap((addresses) =>
                                                     Array.match(
-                                                        addresses.filter((address) => egress.admits(address)),
+                                                        addresses.filter((address) => egress.allows(address)),
                                                         { onEmpty: () => HttpSecurityError.of({ _tag: 'Address', address: addresses.map(NetAddress.formatIp).join(' ') }, hostname), onNonEmpty: Effect.succeed },
                                                     ),
                                                 ),

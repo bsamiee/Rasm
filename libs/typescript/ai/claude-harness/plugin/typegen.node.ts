@@ -1,11 +1,12 @@
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
-import { systemError } from '@rasm/process/errno';
-import { spawn } from '@rasm/process/spawn';
+import { spawn } from '@rasm/process/child/spawn';
+import { systemError } from '@rasm/process/posix/errno';
 import { ProcessTree } from '@rasm/process/tree';
-import { Cause, Config, Effect, Fiber, FileSystem, Function, HashSet, Latch, Option, Path, Record, Result, Schema, Stream } from 'effect';
+import { Config, Effect, Fiber, FileSystem, Function, HashSet, Option, Path, Record, Result, Schema, Stream } from 'effect';
 import { type ChildProcessSpawner, CommandLine } from 'effect/process';
-import { Mod } from '#/plugin/mod.shared';
+import { HarnessError } from '#/errors';
+import { Mod } from '#/plugin/mod';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -23,7 +24,7 @@ const Trusted = Schema.fromJsonString(Schema.Struct({ projects: Schema.Record(Sc
 
 const main = Effect.gen(function* () {
     const [fs, path, root] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Config.String('NX_WORKSPACE_ROOT')]);
-    const terminal = yield* Effect.fromOption(Record.get(TERMINAL, process.platform), () => new Cause.NoSuchElementError(`unsupported platform: ${process.platform}`));
+    const terminal = yield* Effect.fromOption(Record.get(TERMINAL, process.platform), () => HarnessError.of({ _tag: 'Unconfigured' }, `platform ${process.platform}`));
     const folder = yield* fs.makeTempDirectoryScoped({ prefix: 'claude-code-typegen-' }).pipe(Effect.flatMap(fs.realPath));
     const mod = path.join(folder, 'mod');
     const trusted = yield* Schema.encodeEffect(Trusted)({ projects: { [folder]: { hasTrustDialogAccepted: true } } }).pipe(Effect.orDie);
@@ -38,12 +39,12 @@ const main = Effect.gen(function* () {
         { discard: true },
     );
     const declarations = Record.mapKeys(DECLARATIONS, (laid) => path.join(Mod.types, laid, 'index.d.ts'));
-    const watching = yield* Latch.make();
+    const ready = Promise.withResolvers<void>();
     const watcher = yield* fs
         .watch(mod, {
             recursive: true,
             onReady: () => {
-                Latch.openUnsafe(watching);
+                ready.resolve();
             },
         })
         .pipe(
@@ -53,7 +54,7 @@ const main = Effect.gen(function* () {
             Stream.runHead,
             Effect.forkScoped,
         );
-    yield* watching.await;
+    yield* Effect.promise(() => ready.promise);
     const argv = yield* Effect.fromResult(terminal(['claude', '--plugin-dir', mod, '--strict-mcp-config', '--setting-sources', '']));
     const session = yield* Effect.acquireRelease(
         spawn(argv, { cwd: folder, env: { CLAUDE_CONFIG_DIR: folder }, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', detached: false }),
@@ -72,7 +73,7 @@ const main = Effect.gen(function* () {
         }, Effect.orDie),
     );
     const written = yield* watcher.pipe(Fiber.join, Effect.raceFirst(Effect.as(session.exitStatus, Option.none())));
-    yield* Effect.fromOption(written, () => new Cause.NoSuchElementError(`session ended before writing: ${Record.keys(declarations).join(', ')}`));
+    yield* Effect.fromOption(written, () => HarnessError.of({ _tag: 'Failed', event: 'typegen' }, Record.keys(declarations).join(', ')));
     const into = path.join(root, '.artifacts', 'claude-code');
     yield* fs.makeDirectory(into, { recursive: true });
     yield* Effect.forEach(Record.toEntries(declarations), ([laid, file]) => fs.copyFile(path.join(mod, laid), path.join(into, file)), { discard: true });

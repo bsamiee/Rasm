@@ -4,7 +4,7 @@ import { inv, multiplyMatrices, solve } from 'colorjs.io/src/util.js';
 import { filterDeficiencyDeuter, filterDeficiencyProt } from 'culori/fn';
 import { Array, Function, Number, Option, Order, Record, Schema, Struct } from 'effect';
 import { Color } from '#/color';
-import type { Raster } from '#/image/raster';
+import { Raster } from '#/image/raster';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -59,18 +59,31 @@ const Condition = Schema.TaggedUnion({
     Monochromacy: {},
 });
 
+function simulate(deficiency: Deficiency, input: Color): Color;
+function simulate(deficiency: Deficiency, input: Raster): Raster;
+function simulate(deficiency: Deficiency, input: Color | Raster): Color | Raster {
+    const { space, map } = operator(deficiency);
+    const transform = (plain: PlainColorObject): PlainColorObject => {
+        const [first = 0, second = 0, third = 0] = map(to(plain, space).coords.map((coord) => coord ?? 0));
+        return to({ space, coords: [first, second, third], alpha: plain.alpha }, plain.space);
+    };
+    return Schema.is(Raster)(input) ? input.map(input.space, transform) : Color.fromPlain(transform(input.toPlain()));
+}
+
 const Deficiency = Object.assign(Condition, {
     Severity,
-    simulate: (deficiency: Deficiency, color: Color): Color => Color.fromPlain(simulated(deficiency)(color.toPlain())),
-    filter: (deficiency: Deficiency, raster: Raster): Raster => raster.map(raster.space, simulated(deficiency)),
+    simulate,
     daltonize: (deficiency: Deficiency, color: Color): Color => {
         const linear = color.to(spaces.sRGB_Linear);
         const error = Array.zipWith(linear.coords, Deficiency.simulate(deficiency, linear).coords, (held, seen) => (held ?? 0) - (seen ?? 0));
         const [r = 0, g = 0, b = 0] = Array.zipWith(linear.coords, multiplyMatrices(REDISTRIBUTION, error), (held, shift) => (held ?? 0) + shift);
         return Color.of(spaces.sRGB_Linear, [r, g, b], color.alpha).to(color.space);
     },
-    confusable: (a: Color, b: Color, { deficiencies = Cone.literals.map((cone) => Condition.cases.Dichromacy.make({ cone })), distance = { method: 'OK', minimum: Color.jnd } }: { readonly deficiencies?: readonly Deficiency[]; readonly distance?: { readonly method: Methods; readonly minimum: number } } = {}): boolean =>
-        deficiencies.some((deficiency) => Deficiency.simulate(deficiency, a).deltaE(Deficiency.simulate(deficiency, b), distance.method) < distance.minimum),
+    isConfusable: (
+        a: Color,
+        b: Color,
+        { deficiencies = Cone.literals.map((cone) => Condition.cases.Dichromacy.make({ cone })), distance = { method: 'OK', minimum: Color.jnd } }: { readonly deficiencies?: readonly Deficiency[]; readonly distance?: { readonly method: Methods; readonly minimum: number } } = {},
+    ): boolean => deficiencies.some((deficiency) => Deficiency.simulate(deficiency, a).deltaE(Deficiency.simulate(deficiency, b), distance.method) < distance.minimum),
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -114,14 +127,6 @@ const operator = Condition.match({
         }),
     Monochromacy: () => ({ space: spaces.XYZ_D65, map: ([, luminance = 0]: number[]) => spaces.XYZ_D65.white.map((channel) => channel * luminance) }),
 });
-
-const simulated = (deficiency: Deficiency) => {
-    const { space, map } = operator(deficiency);
-    return (plain: PlainColorObject): PlainColorObject => {
-        const [first = 0, second = 0, third = 0] = map(to(plain, space).coords.map((coord) => coord ?? 0));
-        return to({ space, coords: [first, second, third], alpha: plain.alpha }, plain.space);
-    };
-};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

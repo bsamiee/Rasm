@@ -1,13 +1,13 @@
-import { METRIC_MESSAGING_CLIENT_OPERATION_DURATION, METRIC_MESSAGING_CLIENT_SENT_MESSAGES } from '@opentelemetry/semantic-conventions/incubating';
-import { HttpBinding } from '@rasm/cloudevents/binding/http';
+import { ATTR_MESSAGING_OPERATION_NAME, ATTR_MESSAGING_SYSTEM_NAME, METRIC_MESSAGING_CLIENT_OPERATION_DURATION, METRIC_MESSAGING_CLIENT_SENT_MESSAGES } from '@opentelemetry/semantic-conventions/incubating';
+import { HttpBinding } from '@rasm/cloudevents/bindings/http';
 import type { HttpSecurityError } from '@rasm/http/errors';
 import { Egress } from '@rasm/http/policy/egress';
+import { OperationMetrics } from '@rasm/telemetry/metrics/operation';
 import { type Array, Cause, Context, Duration, Effect, Option, Predicate, type Record, type Result, Schedule, Schema, type Types } from 'effect';
 import { type CryptoError, SecureRandom } from 'effect/crypto';
 import { Base64 } from 'effect/encoding';
 import { type Headers, HttpBody, HttpClient, HttpClientError, HttpClientRequest, type HttpClientResponse, type HttpMethod } from 'effect/http';
 import type { CircuitBreaker } from 'effect/persistence';
-import { Delivery } from '#/delivery';
 import type { Endpoint } from '#/endpoint';
 import { WebhookError } from '#/errors';
 
@@ -82,11 +82,10 @@ const Broadcast = Schema.Struct({ concurrency: Schema.Int.check(Schema.isGreater
 class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never, RLoad = never, ESign = never, ERetry = never, RRetry = never, EBreaker = never> {
     // --- [METRICS]
 
-    static readonly delivery = Delivery.make({
-        operation: 'send',
-        span: 'Webhook.deliver',
-        count: { name: METRIC_MESSAGING_CLIENT_SENT_MESSAGES, description: 'Number of webhook deliveries attempted' },
-        duration: { name: METRIC_MESSAGING_CLIENT_OPERATION_DURATION, description: 'Duration of webhook delivery operations in seconds' },
+    static readonly metrics = OperationMetrics.make({
+        duration: { name: METRIC_MESSAGING_CLIENT_OPERATION_DURATION },
+        count: { name: METRIC_MESSAGING_CLIENT_SENT_MESSAGES },
+        attributes: { [ATTR_MESSAGING_SYSTEM_NAME]: 'webhook', [ATTR_MESSAGING_OPERATION_NAME]: 'send' },
     });
 
     // --- [CONSTRUCTORS]
@@ -156,7 +155,7 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
         return this.#config.sign(request, id);
     }
 
-    request(url: string | URL, delivery: DeliveryInput<S['Type']>) {
+    buildRequest(url: string | URL, delivery: DeliveryInput<S['Type']>) {
         return Effect.gen({ self: this }, function* () {
             return yield* this.sign(this.#post(url, yield* this.endpoint.encode(delivery.event)), delivery.id ?? (yield* this.endpoint.generateId()));
         });
@@ -176,23 +175,25 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
             ),
         );
         return Effect.flatMap(Schema.decodeEffect(Overrides)(overrides ?? {}), ({ timeout = this.#config.timeout }) =>
-            Sender.delivery.measure(
-                Effect.gen({ self: this }, function* () {
-                    const { guard, limit } = this.#config;
-                    const egress = overrides?.egress ?? this.#config.egress;
-                    const client = yield* this.#client(egress);
-                    const id = delivery.id ?? (yield* this.endpoint.generateId());
-                    const outgoing = this.#post(url, yield* this.endpoint.encode(delivery.event));
-                    const attempt = HttpClient.makeWith(
-                        Effect.fnUntraced({ self: this }, function* (request: Effect.Effect<HttpClientRequest.HttpClientRequest>) {
-                            return yield* client.execute(yield* this.sign(yield* request, id));
-                        }),
-                        Effect.succeed,
-                    );
-                    const limited = limit((egress.redirects > 0 ? HttpClient.followRedirects(attempt, egress.redirects) : attempt).pipe(HttpClient.timeout(timeout), HttpClient.filterStatusOk));
-                    return yield* Option.match(retry, { onNone: () => guard(limited, outgoing), onSome: (retrying) => guard(HttpClient.retryTransient(limited, { retryOn: 'errors-only', schedule: retrying }), outgoing) });
-                }),
-            ),
+            Sender.metrics
+                .measure(
+                    Effect.gen({ self: this }, function* () {
+                        const { guard, limit } = this.#config;
+                        const egress = overrides?.egress ?? this.#config.egress;
+                        const client = yield* this.#client(egress);
+                        const id = delivery.id ?? (yield* this.endpoint.generateId());
+                        const outgoing = this.#post(url, yield* this.endpoint.encode(delivery.event));
+                        const attempt = HttpClient.makeWith(
+                            Effect.fnUntraced({ self: this }, function* (request: Effect.Effect<HttpClientRequest.HttpClientRequest>) {
+                                return yield* client.execute(yield* this.sign(yield* request, id));
+                            }),
+                            Effect.succeed,
+                        );
+                        const limited = limit((egress.redirects > 0 ? HttpClient.followRedirects(attempt, egress.redirects) : attempt).pipe(HttpClient.timeout(timeout), HttpClient.filterStatusOk));
+                        return yield* Option.match(retry, { onNone: () => guard(limited, outgoing), onSome: (retrying) => guard(HttpClient.retryTransient(limited, { retryOn: 'errors-only', schedule: retrying }), outgoing) });
+                    }),
+                )
+                .pipe(Effect.withSpan('Webhook.deliver', { attributes: Sender.metrics.attributes }, { captureStackTrace: false })),
         );
     }
 
@@ -205,20 +206,20 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
             const requestOrigin = yield* Effect.fromOption(Option.fromUndefinedOr(origin), () => new Cause.IllegalArgumentError('origin: abuse protection preflight requires an origin'));
             const validation = yield* Schema.encodeEffect(HttpBinding.ValidationRequest)({ 'webhook-request-origin': requestOrigin, 'webhook-request-rate': rate, 'webhook-request-callback': callback?.href }).pipe(Effect.orDie);
             const response = yield* (yield* this.#client(options?.egress)).pipe(HttpClient.timeout(timeout), HttpClient.filterStatusOk).execute(HttpClientRequest.options(url, { headers: validation }));
-            const disallowedRate = WebhookError.of({ _tag: 'DisallowedRate' }, 'webhook-allowed-rate');
+            const disallowedRate = WebhookError.from({ _tag: 'DisallowedRate' }, 'webhook-allowed-rate');
             const allowance = yield* Schema.decodeUnknownEffect(HttpBinding.ValidationResponse)(response.headers).pipe(Effect.mapError(disallowedRate));
             const answeredOrigin = Option.fromUndefinedOr(allowance['webhook-allowed-origin']);
             const allowedRate = Option.fromUndefinedOr(allowance['webhook-allowed-rate']);
             const allow = Option.fromUndefinedOr(allowance.allow);
             yield* allow.pipe(
                 Option.filter((methods) => !methods.includes('POST')),
-                Option.map((methods) => WebhookError.of({ _tag: 'DisallowedMethod', allow: methods }, 'allow')()),
+                Option.map((methods) => WebhookError.of({ _tag: 'DisallowedMethod', allow: methods }, 'allow')),
                 Effect.transposeOption,
             );
             const allowedOrigin = yield* answeredOrigin.pipe(
                 Option.filter((allowed) => allowed === '*' || Option.contains(Schema.decodeOption(HttpBinding.Origin)(allowed), requestOrigin)),
                 Option.map((allowed) => (allowed === '*' ? allowed : requestOrigin)),
-                Effect.fromOption(WebhookError.of({ _tag: 'DisallowedOrigin', origin: answeredOrigin }, 'webhook-allowed-origin')),
+                Effect.fromOption(WebhookError.from({ _tag: 'DisallowedOrigin', origin: answeredOrigin }, 'webhook-allowed-origin')),
             );
             yield* Effect.when(disallowedRate(), Effect.succeed(Option.isNone(allowedRate) && rate !== undefined));
             return { allowedOrigin, allowedRate: Option.filter(allowedRate, Predicate.isNumber), allow };

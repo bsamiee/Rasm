@@ -34,7 +34,7 @@ class Ocio extends Schema.Class<Ocio, { readonly brand: unique symbol }>('Ocio')
 
     static readonly config = ({ looks, ...options }: { readonly looks: typeof Looks.Type } & NonNullable<Parameters<typeof config>[0]>): Result.Result<Ocio, ColorError> =>
         Result.gen(function* () {
-            const named = yield* Schema.decodeResult(Looks)(looks).pipe(Result.mapError(ColorError.of({ _tag: 'Domain' }, 'looks')));
+            const named = yield* Schema.decodeResult(Looks)(looks).pipe(Result.mapError(ColorError.from({ _tag: 'Domain' }, 'looks')));
             const document = parseDocument(config(options));
             const express = Function.memoize((space: ColorSpace): Result.Result<{ readonly name: string; readonly entry: Option.Option<Node>; readonly files: readonly Cube[] }, ColorError> =>
                 Option.match(native(space), {
@@ -43,7 +43,7 @@ class Ocio extends Schema.Class<Ocio, { readonly brand: unique symbol }>('Ocio')
                         Result.gen(function* () {
                             const [input, [ancestor, id]] = yield* Result.fromOption(
                                 Option.all([Option.liftPredicate(space, isRgb), Array.findFirst(space.bases, (base) => Option.flatMap(Option.liftPredicate(base, isRgb), (rgb) => Option.map(native(rgb), (found) => [rgb, found] as const)))]),
-                                ColorError.of({ _tag: 'Domain' }, space.id),
+                                ColorError.from({ _tag: 'Domain' }, space.id),
                             );
                             const [forward, inverse] = yield* Result.all([Lut.of(Function.identity, { input, output: ancestor, shaper: true }), Lut.of(Function.identity, { input: ancestor, output: input, shaper: true })]);
                             const [into, from] = [written(forward), written(inverse)];
@@ -65,7 +65,7 @@ class Ocio extends Schema.Class<Ocio, { readonly brand: unique symbol }>('Ocio')
                 }),
             );
             const held = yield* Result.all(Array.dedupe(Record.values(named).flatMap(({ input, output }) => [input, output])).map(express));
-            const listed = yield* Schema.decodeUnknownResult(Schema.instanceOf(YAMLSeq))(document.get('colorspaces')).pipe(Result.mapError(ColorError.of({ _tag: 'Codec' }, 'colorspaces')));
+            const listed = yield* Schema.decodeUnknownResult(Schema.instanceOf(YAMLSeq))(document.get('colorspaces')).pipe(Result.mapError(ColorError.from({ _tag: 'Codec' }, 'colorspaces')));
             listed.push(...held.flatMap(({ entry }) => Option.toArray(entry)));
             const added = yield* Result.all(
                 Record.collect(named, (name, lut) =>

@@ -1,9 +1,8 @@
 {
     "extends": "../../platform/uxp/tsconfig.base.json",
     "compilerOptions": {
-        "paths": {
-            "adobe:photoshop": ["${configDir}/node_modules/@types/photoshop/index.d.ts"]
-        }
+        "emitDeclarationOnly": true,
+        "types": ["node", "@adobe-uxp-types/uxp/with-protocol", "photoshop/with-protocol"]
     },
     "include": ["**/*.ts"],
     "exclude": ["dist", "**/*.node.ts"],
@@ -12,13 +11,13 @@
             "path": "../../platform/uxp/tsconfig.lib.json"
         },
         {
-            "path": "../../platform/object-model/tsconfig.lib.json"
-        },
-        {
             "path": "../../../data/search"
         },
         {
-            "path": "../../../macos/automation"
+            "path": "../../platform/object-model/tsconfig.lib.json"
+        },
+        {
+            "path": "../../../macos/automation/tsconfig.lib.json"
         }
     ],
     "nx": {

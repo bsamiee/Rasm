@@ -1,4 +1,4 @@
-import { Array, Boolean, Bytes, Cause, Context, Deferred, Duration, Effect, Fiber, Function, Layer, Match, MutableRef, Option, Predicate, Queue, Ref, Result, Schedule, Schema, Scope, Stdio, Stream, String, Struct, TxRef } from 'effect';
+import { Array, Boolean, Bytes, Cause, Context, Deferred, Duration, Effect, Fiber, Function, Layer, Match, MutableRef, Option, PlatformError, Predicate, Queue, Ref, Result, Schedule, Schema, Scope, Stdio, Stream, String, Struct, TxRef } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
 import { RpcClient } from 'effect/rpc';
 import { Socket } from 'effect/socket';
@@ -85,7 +85,15 @@ const openProcess = Effect.fnUntraced(function* <E, R>(spawn: Effect.Effect<Hand
             Effect.flatMap(
                 Option.match({
                     onSome: (cause) => cause.pipe(Cause.squash, Effect.succeed<unknown>),
-                    onNone: () => Deferred.poll(closed).pipe(Effect.flatMap(Option.match({ onSome: Effect.flip, onNone: () => Effect.succeed<unknown>(new Cause.NoSuchElementError('subprocess stdin closed')) }))),
+                    onNone: () =>
+                        Deferred.poll(closed).pipe(
+                            Effect.flatMap(
+                                Option.match({
+                                    onSome: Effect.flip,
+                                    onNone: () => Effect.succeed<unknown>(PlatformError.systemError({ _tag: 'WriteZero', module: 'ChildProcessSpawner', method: 'stdin', syscall: 'write', description: 'broken pipe: subprocess stdin closed' })),
+                                }),
+                            ),
+                        ),
                 }),
             ),
             Effect.flatMap((cause) => Socket.SocketError.make({ reason: Socket.SocketWriteError.make({ cause }) })),

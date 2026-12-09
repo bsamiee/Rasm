@@ -1,16 +1,13 @@
+import { ExtensionError } from '@rasm/web-extension/errors';
 import { Zoom } from '@rasm/web-extension/zoom';
 import { Encoder } from '@rasm/web-media/ingest/encoder';
 import { Array, Clock, type Data, Effect, Function, Match, Option, Record, SynchronizedRef } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { delMany, entries, keys, set } from 'idb-keyval';
-import { open } from '#/content-script?injection';
 import type manifest from '#/manifest.json';
-import type { Message } from '#/message';
+import { Message } from '#/message';
+import { open } from '#/overlay/open?injection';
 import { Tabs } from '#/tabs';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Opened = Data.TaggedEnum.Value<Message, 'Opened'>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -18,21 +15,21 @@ const DIRECTIONS = { 'cycle-forward': 1, 'cycle-backward': -1 } as const satisfi
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-const opening = SynchronizedRef.makeUnsafe(Option.none<Opened>());
+const opening = SynchronizedRef.makeUnsafe(Option.none<Data.TaggedEnum.Value<Message, 'Opened'>>());
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [TABS]
 
 const current = Effect.map(
-    Effect.promise(() => browser.tabs.query({ active: true, lastFocusedWindow: true, windowType: 'normal' })),
+    ExtensionError.call('active tab', () => browser.tabs.query({ active: true, lastFocusedWindow: true, windowType: 'normal' }), { _tag: 'Unreadable' }),
     ([tab]) => tab,
 );
 
 const visit = Effect.gen(function* () {
     const visited = yield* current;
     const now = yield* Clock.currentTimeMillis;
-    yield* Effect.promise(() => browser.storage.session.set(Record.fromIterableWith(Array.fromNullishOr(visited), ({ id }) => [`${id}`, now])));
+    yield* ExtensionError.call('tab visit time', () => browser.storage.session.set(Record.fromIterableWith(Array.fromNullishOr(visited), ({ id }) => [`${id}`, now])));
 });
 
 const go = Effect.fnUntraced(function* (host: number, by: number) {
@@ -47,16 +44,19 @@ const capture = Effect.fnUntraced(function* ({ status, windowId }: chrome.tabs.T
     if (status !== 'complete') {
         return;
     }
-    const [copy, { state }, tabs, pages] = yield* Effect.promise(() =>
-        Promise.all([
-            browser.tabs
-                .captureVisibleTab(windowId, { format: 'jpeg', quality: 80 })
-                .then(fetch)
-                .then((response) => response.blob()),
-            browser.windows.get(windowId),
-            browser.tabs.query({}),
-            browser.runtime.getContexts({ contextTypes: [browser.runtime.ContextType.TAB], windowIds: [windowId] }),
-        ]),
+    const [copy, { state }, tabs, pages] = yield* ExtensionError.call(
+        'tab capture',
+        () =>
+            Promise.all([
+                browser.tabs
+                    .captureVisibleTab(windowId, { format: 'jpeg', quality: 80 })
+                    .then(fetch)
+                    .then((response) => response.blob()),
+                browser.windows.get(windowId),
+                browser.tabs.query({}),
+                browser.runtime.getContexts({ contextTypes: [browser.runtime.ContextType.TAB], windowIds: [windowId] }),
+            ]),
+        { _tag: 'Unreadable' },
     );
     const url = tabs.find((tab) => tab.active && tab.windowId === windowId && tab.status === 'complete' && state !== 'minimized' && !pages.some(({ tabId }) => tabId === tab.id))?.url;
     if (url === undefined) {
@@ -66,20 +66,20 @@ const capture = Effect.fnUntraced(function* ({ status, windowId }: chrome.tabs.T
         Effect.flatMap((source) => Encoder.encode(source, { width: 512, mime: 'image/webp', quality: 0.8, subject: url })),
         Effect.scoped,
     );
-    yield* Effect.promise(() => set(url, blob));
-    const stored = yield* Effect.promise(() => keys<string>());
-    yield* Effect.promise(() => delMany([...new Set(stored).difference(new Set(tabs.map((tab) => tab.url)))]));
+    yield* ExtensionError.call('thumbnail cache write', () => set(url, blob));
+    const stored = yield* ExtensionError.call('thumbnail cache keys', () => keys<string>(), { _tag: 'Unreadable' });
+    yield* ExtensionError.call('thumbnail cache prune', () => delMany([...new Set(stored).difference(new Set(tabs.map((tab) => tab.url)))]));
 });
 
 const survey = (windows: chrome.tabs.QueryInfo) =>
     Effect.flatMap(
-        Effect.promise(() => browser.tabs.query({ ...windows, active: true })),
+        ExtensionError.call('active window tabs', () => browser.tabs.query({ ...windows, active: true }), { _tag: 'Unreadable' }),
         Effect.forEach((tab) => Effect.ignoreCause(capture(tab), { log: 'Warn' }), { concurrency: 'unbounded', discard: true }),
     );
 
 // --- [SESSION]
 
-const close = (host: number, key: string) => Effect.ignoreCause(Effect.promise(() => browser.tabs.sendMessage<Message>(host, { _tag: 'Close', key })));
+const close = (host: number, key: string) => Effect.ignoreCause(ExtensionError.call('close message', () => browser.tabs.sendMessage<Message>(host, Message.Close({ key }))));
 
 const release = (key: string) =>
     SynchronizedRef.updateEffect(
@@ -118,10 +118,10 @@ const pressed = (by: number, held: boolean, tab: chrome.tabs.Tab | undefined): v
                     if (Option.isSome(pending) && pending.value.host === host) {
                         return [Effect.void, Option.some({ ...pending.value, by: pending.value.by + by })] as const;
                     }
-                    const opened: Opened = { _tag: 'Opened', key: SecureRandom.uuidV4Unsafe(), host, by, held };
+                    const opened = Message.Opened({ key: SecureRandom.uuidV7Unsafe(), host, by, held });
                     yield* Effect.forkDetach(
-                        Effect.promise(() => browser.tabs.getZoom(host)).pipe(
-                            Effect.flatMap((zoom) => Effect.promise(() => browser.scripting.executeScript({ target: { tabId: host, allFrames: true }, func: open, args: [opened.key, held, zoom], injectImmediately: true }))),
+                        ExtensionError.call('tab zoom', () => browser.tabs.getZoom(host), { _tag: 'Unreadable' }).pipe(
+                            Effect.flatMap((zoom) => ExtensionError.call('switcher overlay injection', () => browser.scripting.executeScript({ target: { tabId: host, allFrames: true }, func: open, args: [opened.key, held, zoom], injectImmediately: true }))),
                             Effect.ignoreCause,
                             Effect.andThen(release(opened.key)),
                         ),
@@ -129,11 +129,9 @@ const pressed = (by: number, held: boolean, tab: chrome.tabs.Tab | undefined): v
                     );
                     const [stepped, focused] = yield* Effect.all(
                         [
-                            Effect.promise(() =>
-                                browser.runtime
-                                    .sendMessage<Message, unknown>({ _tag: 'Step', by })
-                                    .then((answer) => answer === true)
-                                    .catch(Function.constFalse),
+                            ExtensionError.call('step message', () => browser.runtime.sendMessage<Message, unknown>(Message.Step({ by }))).pipe(
+                                Effect.map((answer) => answer === true),
+                                Effect.orElseSucceed(Function.constFalse),
                             ),
                             current,
                         ],
@@ -185,7 +183,7 @@ browser.runtime.onMessage.addListener((message: Message, { tab }) => {
                         SynchronizedRef.modifyEffect((pending) => {
                             const asked = Option.filter(pending, (one) => one.key === key);
                             return asked.pipe(
-                                Option.map((opened) => Effect.ignoreCause(Effect.promise(() => browser.runtime.sendMessage<Message>(opened)))),
+                                Option.map((opened) => Effect.ignoreCause(ExtensionError.call('opened message', () => browser.runtime.sendMessage<Message>(opened)))),
                                 Effect.transposeOption,
                                 Effect.as([asked, Option.filter(pending, (one) => one.key !== key)] as const),
                             );
@@ -195,8 +193,8 @@ browser.runtime.onMessage.addListener((message: Message, { tab }) => {
                                 onNone: () => close(tabId, key),
                                 onSome: () =>
                                     Effect.flatMap(
-                                        Effect.promise(() => entries<string, Blob>()),
-                                        (images) => Effect.promise(() => browser.runtime.sendMessage<Message>({ _tag: 'Thumbnails', key, images: new Map(images) })),
+                                        ExtensionError.call('thumbnail cache entries', () => entries<string, Blob>(), { _tag: 'Unreadable' }),
+                                        (images) => ExtensionError.call('thumbnails message', () => browser.runtime.sendMessage<Message>(Message.Thumbnails({ key, images: new Map(images) }))),
                                     ),
                             }),
                         ),
@@ -231,12 +229,15 @@ browser.tabs.onUpdated.addListener((_tabId, { status, url }, tab) => {
 browser.tabs.onZoomChange.addListener(Zoom.forward);
 
 browser.tabs.onRemoved.addListener((tabId) => {
-    run(Effect.promise(() => browser.storage.session.remove(`${tabId}`)));
+    run(ExtensionError.call('tab visit removal', () => browser.storage.session.remove(`${tabId}`)));
 });
 
 browser.runtime.onExtensionLoaded.addListener(({ reason }) => {
     run(survey({ windowType: 'normal' }));
     if (reason === 'install') {
-        Effect.promise(() => browser.tabs.create({ url: 'chrome://extensions/shortcuts' })).pipe(Effect.when(Effect.promise(() => browser.commands.getAll()).pipe(Effect.map((commands) => commands.some(({ name = '', shortcut }) => shortcut === '' && Record.has<string, number>(DIRECTIONS, name))))), run);
+        ExtensionError.call('shortcuts page', () => browser.tabs.create({ url: 'chrome://extensions/shortcuts' })).pipe(
+            Effect.when(ExtensionError.call('extension commands', () => browser.commands.getAll(), { _tag: 'Unreadable' }).pipe(Effect.map((commands) => commands.some(({ name = '', shortcut }) => shortcut === '' && Record.has<string, number>(DIRECTIONS, name))))),
+            run,
+        );
     }
 });

@@ -99,27 +99,38 @@
         "access": "public"
     },
     "dependencies": {
-        "@rasm/color": "workspace:*",
         "@rasm/format": "workspace:*",
         "@rasm/iconography": "workspace:*",
-        "@rasm/typography": "workspace:*",
         "@use-gesture/vanilla": "catalog:",
-        "lucide": "catalog:",
         "motion-dom": "catalog:",
         "postcss": "catalog:",
         "postcss-custom-media": "catalog:",
         "utopia-core": "catalog:"
     },
     "devDependencies": {
+        "@rasm/color": "workspace:*",
+        "@rasm/typography": "workspace:*",
         "effect": "catalog:",
-        "lightningcss": "catalog:",
+        "lucide": "catalog:",
         "vite": "catalog:"
     },
     "peerDependencies": {
+        "@rasm/color": "workspace:^",
+        "@rasm/typography": "workspace:^",
         "effect": "catalog:peers",
+        "lucide": "catalog:peers",
         "vite": "catalog:peers"
     },
     "peerDependenciesMeta": {
+        "@rasm/color": {
+            "optional": true
+        },
+        "@rasm/typography": {
+            "optional": true
+        },
+        "lucide": {
+            "optional": true
+        },
         "vite": {
             "optional": true
         }

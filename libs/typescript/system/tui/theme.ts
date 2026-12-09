@@ -94,8 +94,8 @@ class Theme extends Data.Class<{ readonly scheme: ColorScheme; readonly mode: Th
             Match.when({ ansi256: true }, () => 8 as const),
             Match.orElse(() => 4 as const),
         );
-        const colors = yield* Effect.promise(() => renderer.getPalette({ size: depth === 24 ? 0 : 2 ** depth }));
-        const terminal = yield* Effect.when(Schema.decodeEffect(Terminal)({ depth, reported: colors.palette }), Effect.succeed(canColor)).pipe(Effect.orDie);
+        const colors = yield* Effect.promise(() => renderer.getPalette({ size: depth === 24 ? 1 : 2 ** depth }));
+        const terminal = yield* Effect.when(Schema.decodeEffect(Terminal)({ depth, reported: depth === 24 ? [] : colors.palette }), Effect.succeed(canColor)).pipe(Effect.orDie);
         const aspect = Option.fromNullishOr(renderer.resolution).pipe(
             Option.map(({ width, height }) => height / renderer.height / (width / renderer.width)),
             Option.getOrUndefined,

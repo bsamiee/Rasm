@@ -1,7 +1,7 @@
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { executor } from '@rasm/nx/executor';
-import { run } from '@rasm/process/run';
+import { run } from '@rasm/process/child/run';
 import { Array, Effect, Equal, FileSystem, Function, Graph, Option, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 
@@ -16,11 +16,11 @@ const Outcomes = Schema.fromJsonString(
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const buildDotnet = executor.batch(
+const build = executor.batch(
     Schema.Struct({
         project: Schema.String.annotate({ description: 'Project file, relative to the workspace root' }),
         command: Schema.NonEmptyArray(Schema.String).annotate({ description: 'Arguments of dotnet, its verb first' }),
-        outputs: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Paths the target outputs name as {options.outputs.<n>}' }),
+        outputs: executor.outputs,
         solution: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)).annotate({
             description: 'Configuration|Platform of each project file the build reaches, passed as CurrentSolutionConfigurationContents',
         }),
@@ -104,4 +104,4 @@ const buildDotnet = executor.batch(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { buildDotnet };
+export { build };

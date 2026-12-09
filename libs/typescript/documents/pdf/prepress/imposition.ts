@@ -6,12 +6,12 @@ import { Array, Effect, Match, Number, Option, Order, Record, Result, Schema, St
 import { find, type PaperSize } from 'papersizes-guide';
 import { get_custom_dimensions, get_service, type GetBindingTypesArgs, type GetCustomDimensionsArgs, type GetDimensionsArgs, type GetDimensionsResult, type GetInkTypesArgs, type GetPaperTypesArgs, type GetSizesArgs } from 'printing-services';
 import { PdfError } from '#/errors';
+import { Libpdf } from '#/libpdf';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Size = Box['size'];
 type ServiceId = Parameters<typeof get_service>[0];
-type Stack = { readonly extent: Size; readonly layers: number; readonly panels: readonly { readonly column: number; readonly row: number; readonly x: number; readonly y: number; readonly z: number; readonly mirrored: boolean; readonly inverted: boolean }[] };
+type Stack = { readonly extent: typeof Box.Size.Type; readonly layers: number; readonly panels: readonly { readonly column: number; readonly row: number; readonly x: number; readonly y: number; readonly z: number; readonly mirrored: boolean; readonly inverted: boolean }[] };
 type Slot = Omit<Cell, 'page'> & { readonly offset: number };
 type Placement = { readonly page: number; readonly clip: Box; readonly matrix: Transform };
 
@@ -22,15 +22,14 @@ const AXES = {
     Vertical: { position: 'x', extent: 'width', flip: 'mirrored' },
     Horizontal: { position: 'y', extent: 'height', flip: 'inverted' },
 } as const;
-const LARGEST = Struct.makeReducer<Size>({ width: Number.ReducerMax, height: Number.ReducerMax });
+const LARGEST = Struct.makeReducer<typeof Box.Size.Type>({ width: Number.ReducerMax, height: Number.ReducerMax });
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Measure = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 const Count = Schema.Int.check(Schema.isGreaterThan(0));
-const Folds = Count.check(Schema.makeFilter((count: number) => Number.Number.isInteger(Math.log2(count)), { expected: 'a power of two, as each fold halves the sheet' }));
+const Folds = Count.check(Schema.makeFilter((count: number) => Number.Number.isInteger(Math.log2(count)), { expected: 'power of 2' }));
 
-class Spacing extends Schema.Opaque<Spacing>()(Schema.Struct({ bleed: Measure, gutter: Measure, margin: Measure })) {}
+class Spacing extends Schema.Opaque<Spacing>()(Schema.Struct({ bleed: Box.Extent, gutter: Box.Extent, margin: Box.Extent })) {}
 
 class Fit extends Schema.Opaque<Fit>()(Schema.Struct({ columns: Count, rows: Count, rotated: Schema.Boolean, waste: Schema.Finite })) {}
 
@@ -43,9 +42,9 @@ class Cell extends Schema.Opaque<Cell>()(Schema.Struct({ page: Schema.Option(Sch
 class Plan extends Schema.Opaque<Plan>()(Schema.Struct({ signatures: Count, perSignature: Count, blanks: Schema.Int, order: Cell.pipe(Schema.Array, Schema.Array) })) {}
 
 const Scheme = Schema.TaggedUnion({
-    StepAndRepeat: { page: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)), layout: Fit },
+    StepAndRepeat: { page: Schema.Natural, layout: Fit },
     NUp: { layout: Fit, folding: Folding },
-    Booklet: { creep: Measure },
+    Booklet: { creep: Box.Extent },
 });
 
 class Job extends Schema.Opaque<Job>()(Schema.Struct({ sheet: Box.Size, scheme: Scheme, spacing: Spacing })) {}
@@ -53,8 +52,6 @@ class Job extends Schema.Opaque<Job>()(Schema.Struct({ sheet: Box.Size, scheme: 
 const Signature = Schema.Struct({ columns: Folds.check(Schema.isGreaterThanOrEqualTo(2)), rows: Folds });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const libpdf = Effect.tryPromise({ try: () => import('@libpdf/core'), catch: PdfError.of({ _tag: 'Unavailable' }, '@libpdf/core') });
 
 const quarter = (turns: number): Transform => {
     const angle = (turns * Math.PI) / 2;
@@ -64,7 +61,7 @@ const quarter = (turns: number): Transform => {
 
 const fits = ({ sheet, spacing }: Pick<Job, 'sheet' | 'spacing'>) => Schema.decodeEffect(Schema.Struct({ width: Schema.Finite.check(Schema.isLessThanOrEqualTo(sheet.width - 2 * spacing.margin)), height: Schema.Finite.check(Schema.isLessThanOrEqualTo(sheet.height - 2 * spacing.margin)) }));
 
-const grid = (job: Pick<Job, 'sheet' | 'spacing'>, layout: Fit, slot: Size): Effect.Effect<(column: number, row: number) => Box, Schema.SchemaError> => {
+const grid = (job: Pick<Job, 'sheet' | 'spacing'>, layout: Fit, slot: typeof Box.Size.Type): Effect.Effect<(column: number, row: number) => Box, Schema.SchemaError> => {
     const { bleed, gutter } = job.spacing;
     const pitch = { width: slot.width + 2 * bleed + gutter, height: slot.height + 2 * bleed + gutter };
     const extent = { width: layout.columns * pitch.width - gutter, height: layout.rows * pitch.height - gutter };
@@ -106,7 +103,7 @@ const FOLDINGS = {
         ),
 } as const satisfies Record<typeof Folding.Type, (layout: Fit) => Result.Result<readonly Slot[], Schema.SchemaError>>;
 
-const fit = (trim: Size, sheet: Size, { rotate = true, ...spacing }: Spacing & { readonly rotate?: boolean }): Result.Result<Fit, Schema.SchemaError> =>
+const fit = (trim: typeof Box.Size.Type, sheet: typeof Box.Size.Type, { rotate = true, ...spacing }: Spacing & { readonly rotate?: boolean }): Result.Result<Fit, Schema.SchemaError> =>
     Schema.decodeResult(Spacing)(spacing).pipe(
         Result.flatMap(({ bleed, gutter, margin }) => {
             const across = (along: number, extent: number) => Math.floor((extent - 2 * margin + gutter) / (along + 2 * bleed + gutter));
@@ -140,22 +137,17 @@ const plan = (pages: number, layout: Fit, folding: typeof Folding.Type): Result.
 
 const impose = Effect.fn('Imposition.impose')(function* (bytes: Uint8Array, job: Job) {
     const { sheet, scheme, spacing } = yield* Schema.decodeEffect(Job)(job);
-    const { PDF, ops } = yield* libpdf;
-    const source = yield* Effect.tryPromise({ try: () => PDF.load(bytes), catch: PdfError.of({ _tag: 'Malformed' }, 'imposition source') }).pipe(
-        Effect.filterOrFail(
-            (document) => !document.isEncrypted || document.isAuthenticated,
-            () => PdfError.of({ _tag: 'PasswordRequired' }, 'imposition source')(),
-        ),
-    );
+    const { PDF, ops } = yield* Libpdf.engine;
+    const source = yield* Libpdf.load(bytes, 'imposition source');
     const pages = yield* Effect.try({
         try: () =>
             source.getPages().map((page) => {
                 const { x, y, width, height } = page.getTrimBox();
                 return { trim: Box.fromBounds({ minX: x, minY: y, maxX: x + width, maxY: y + height }), turns: (4 - page.rotation / 90) % 4 };
             }),
-        catch: PdfError.of({ _tag: 'Malformed' }, 'imposition source pages'),
+        catch: PdfError.from({ _tag: 'Malformed' }, 'imposition source pages'),
     });
-    const span = (turns: number, used: readonly (typeof pages)[number][]): Size => LARGEST.combineAll(used.map((geometry) => quarter(geometry.turns + turns).applyBox(geometry.trim).size));
+    const span = (turns: number, used: readonly (typeof pages)[number][]): typeof Box.Size.Type => LARGEST.combineAll(used.map((geometry) => quarter(geometry.turns + turns).applyBox(geometry.trim).size));
     const at = (page: number, turns: number, { target, clip }: { readonly target: Box; readonly clip: Box }): Option.Option<Placement> =>
         Option.map(Array.get(pages, page), ({ trim, turns: own }) => {
             const turn = quarter(own + turns);
@@ -203,7 +195,7 @@ const impose = Effect.fn('Imposition.impose')(function* (bytes: Uint8Array, job:
     const output = PDF.create();
     const forms = new Map<number, PDFEmbeddedPage>(
         yield* Effect.forEach(Array.dedupe(sheets.flatMap((placements) => placements.map(Struct.get('page')))), (page) =>
-            Effect.tryPromise({ try: () => output.embedPage(source, page), catch: PdfError.of({ _tag: 'Engine', engine: 'libpdf' }, `page ${page + 1} embedding`) }).pipe(Effect.map((form) => [page, form] as const)),
+            Effect.tryPromise({ try: () => output.embedPage(source, page), catch: PdfError.from({ _tag: 'Engine', engine: 'libpdf' }, `page ${page + 1} embedding`) }).pipe(Effect.map((form) => [page, form] as const)),
         ),
     );
     yield* Effect.try({
@@ -217,9 +209,9 @@ const impose = Effect.fn('Imposition.impose')(function* (bytes: Uint8Array, job:
                 );
             });
         },
-        catch: PdfError.of({ _tag: 'Engine', engine: 'libpdf' }, 'sheet drawing'),
+        catch: PdfError.from({ _tag: 'Engine', engine: 'libpdf' }, 'sheet drawing'),
     });
-    return yield* Effect.tryPromise({ try: () => output.save(), catch: PdfError.of({ _tag: 'Engine', engine: 'libpdf' }, 'imposed document write') });
+    return yield* Libpdf.save(output, 'imposed document write');
 });
 
 const cover = (request: ({ readonly _tag: 'Service'; readonly service: ServiceId } & Omit<GetDimensionsArgs, 'numbers'>) | ({ readonly _tag: 'Custom' } & Omit<GetCustomDimensionsArgs, 'numbers'>)): Result.Result<GetDimensionsResult<number>, PdfError> =>
@@ -229,7 +221,7 @@ const cover = (request: ({ readonly _tag: 'Service'; readonly service: ServiceId
                 Service: ({ service, ...book }) => get_service(service).get_dimensions({ ...book, numbers: 'number' }),
                 Custom: (book) => get_custom_dimensions({ ...book, numbers: 'number' }),
             }),
-        catch: PdfError.of({ _tag: 'Engine', engine: 'printing-services' }, 'book cover'),
+        catch: PdfError.from({ _tag: 'Engine', engine: 'printing-services' }, 'book cover'),
     });
 
 const services = (service: ServiceId, query: Omit<GetSizesArgs, 'numbers'> & GetBindingTypesArgs & GetPaperTypesArgs & GetInkTypesArgs = {}) => {
@@ -238,13 +230,13 @@ const services = (service: ServiceId, query: Omit<GetSizesArgs, 'numbers'> & Get
 };
 
 const paper = {
-    find: (size: Size, tolerance: number): Option.Option<{ readonly size: PaperSize; readonly deviation: number; readonly rotated: boolean }> =>
+    find: (size: typeof Box.Size.Type, tolerance: number): Option.Option<{ readonly size: PaperSize; readonly deviation: number; readonly rotated: boolean }> =>
         Option.liftThrowable(find)(size.width, size.height, { unit: 'pt', limit: 1 }).pipe(
             Option.flatMap(Array.head),
             Option.map(({ size: format, diffMm, rotated }) => ({ size: format, deviation: Length.to({ _tag: 'Absolute', value: diffMm, unit: 'mm' }, 'pt'), rotated })),
             Option.filter(({ deviation }) => deviation <= tolerance),
         ),
-    weight: (size: Size, grammage: number): number => (Length.to({ _tag: 'Absolute', value: size.width, unit: 'pt' }, 'cm') / CENTIMETERS_PER_METER) * (Length.to({ _tag: 'Absolute', value: size.height, unit: 'pt' }, 'cm') / CENTIMETERS_PER_METER) * grammage,
+    weight: (size: typeof Box.Size.Type, grammage: number): number => (Length.to({ _tag: 'Absolute', value: size.width, unit: 'pt' }, 'cm') / CENTIMETERS_PER_METER) * (Length.to({ _tag: 'Absolute', value: size.height, unit: 'pt' }, 'cm') / CENTIMETERS_PER_METER) * grammage,
 } as const;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

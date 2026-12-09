@@ -1,0 +1,18 @@
+{
+    "extends": "../../../../tsconfig.base.json",
+    "compilerOptions": {
+        "noEmit": true,
+        "lib": ["esnext", "dom"],
+        "module": "preserve",
+        "types": ["vite/client"]
+    },
+    "include": ["page.browser.test.ts"],
+    "references": [
+        {
+            "path": "../../../../products/web/portfolio"
+        },
+        {
+            "path": "../../../support/typescript"
+        }
+    ]
+}

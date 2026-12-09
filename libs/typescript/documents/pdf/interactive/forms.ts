@@ -4,6 +4,8 @@ import { Array, Cause, Data, Effect, Number, Option, Record, Schema, SchemaIssue
 import type { PDFDocument, PDFObject, PDFWidget } from 'mupdf';
 import { Document } from '#/document';
 import { PdfError } from '#/errors';
+import { Libpdf } from '#/libpdf';
+import { PdfObject } from '#/pdf-object';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -20,9 +22,9 @@ type FieldSpec = Data.TaggedEnum<{
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Widget extends Schema.Opaque<Widget>()(Schema.Struct({ page: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)), bounds: Box })) {}
+class Widget extends Schema.Opaque<Widget>()(Schema.Struct({ page: Schema.Natural, bounds: Box })) {}
 
-const Item = Schema.Struct({ value: Schema.String, label: Schema.String });
+class Item extends Schema.Opaque<Item>()(Schema.Struct({ value: Schema.String, label: Schema.String })) {}
 
 const Common = { name: Schema.String, label: Schema.String, widgets: Schema.NonEmptyArray(Widget), readOnly: Schema.Boolean, required: Schema.Boolean };
 
@@ -40,29 +42,16 @@ const FieldSpec = Data.taggedEnum<FieldSpec>();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const libpdf = Effect.tryPromise({ try: () => import('@libpdf/core'), catch: PdfError.of({ _tag: 'Unavailable' }, '@libpdf/core') });
-
 const absent = (name: string) => new Cause.NoSuchElementError(`field ${name} absent from the form`);
 
-const states = (widget: PDFWidget): readonly string[] => {
-    const found: string[] = [];
-    widget
-        .getObject()
-        .get('AP', 'N')
-        .forEach((_, state) => {
-            found.push(`${state}`);
-        });
-    return found.filter((state) => state !== 'Off');
-};
+const states = (widget: PDFWidget): readonly string[] =>
+    PdfObject.entries(widget.getObject().get('AP', 'N'))
+        .map(([state]) => state)
+        .filter((state) => state !== 'Off');
 
 const values = (widget: PDFWidget): readonly string[] => {
     const value = widget.getObject().getInheritable('V');
-    return value.isString()
-        ? [value.asString()]
-        : Array.allocate(value.length)
-              .keys()
-              .map((index) => value.get(index).asString())
-              .toArray();
+    return value.isString() ? [value.asString()] : PdfObject.elements(value).map((entry) => entry.asString());
 };
 
 const choices = (widget: PDFWidget) => Array.zipWith(widget.getOptions(true), widget.getOptions(false), (value, label) => ({ value, label }));
@@ -131,13 +120,13 @@ const collect = Effect.fnUntraced(function* (document: PDFDocument) {
                         Option.toArray,
                     );
                 }),
-        catch: PdfError.of({ _tag: 'Engine', engine: 'mupdf' }, 'form fields'),
+        catch: PdfError.from({ _tag: 'Engine', engine: 'mupdf' }, 'form fields'),
     });
     return yield* Effect.forEach(read, ({ widgets, facts }) =>
         Schema.decodeUnknownEffect(Field)(facts).pipe(
             Effect.mapBoth({
                 onSuccess: (field) => ({ field, widgets }),
-                onFailure: PdfError.of({ _tag: 'Malformed' }, `field ${facts.name}`),
+                onFailure: PdfError.from({ _tag: 'Malformed' }, `field ${facts.name}`),
             }),
         ),
     );
@@ -154,15 +143,17 @@ const Forms = {
     fill: Effect.fn('Forms.fill')(function* (document: PDFDocument, entries: Readonly<Record<string, string | boolean | readonly string[]>>) {
         const held = yield* collect(document);
         const writes = yield* Effect.forEach(Record.toEntries(entries), ([name, value]) =>
-            Effect.fromOption(Array.findFirst(held, ({ field }) => field.name === name)).pipe(
-                Effect.mapError(() => absent(name)),
-                Effect.flatMap(({ field, widgets }): Effect.Effect<Effect.Effect<void, PdfError | Cause.NoSuchElementError>, Schema.SchemaError> => {
+            Effect.fromOption(
+                Array.findFirst(held, ({ field }) => field.name === name),
+                () => absent(name),
+            ).pipe(
+                Effect.flatMap(({ field, widgets }): Effect.Effect<Effect.Effect<void, PdfError>, Schema.SchemaError> => {
                     const lead = Array.headNonEmpty(widgets);
-                    const refused = PdfError.of({ _tag: 'Engine', engine: 'mupdf' }, `field ${name}`);
+                    const refused = PdfError.from({ _tag: 'Engine', engine: 'mupdf' }, `field ${name}`);
                     const decode = <A>(schema: Schema.Decoder<A>) => Schema.decodeEffect(schema)(value).pipe(Effect.mapError(({ issue }) => new Schema.SchemaError(new SchemaIssue.Pointer([name], issue))));
                     const engage = (call: () => number) =>
                         Effect.try({ try: call, catch: refused }).pipe(
-                            Effect.filterOrFail(Boolean, () => refused()),
+                            Effect.filterOrFail(Boolean, () => PdfError.of({ _tag: 'Engine', engine: 'mupdf' }, `field ${name}`)),
                             Effect.asVoid,
                         );
                     return Field.matchOrElse(
@@ -182,6 +173,7 @@ const Forms = {
                                 decode(Schema.Literals(options)).pipe(
                                     Effect.map((option) =>
                                         Effect.fromOption(Array.findFirst(widgets, (widget) => states(widget).includes(option))).pipe(
+                                            Effect.orDie,
                                             Effect.flatMap((widget) => engage(() => widget.toggle()).pipe(Effect.when(Effect.succeed(!Option.contains(selected, option))))),
                                             Effect.asVoid,
                                         ),
@@ -212,7 +204,7 @@ const Forms = {
                                     : decode(item).pipe(Effect.map((choice) => engage(() => lead.setChoiceValue(choice))));
                             },
                         },
-                        () => decode(Schema.Never).pipe(Effect.as(Effect.void)),
+                        () => decode(Schema.Never.annotate({ expected: 'fillable form field' })).pipe(Effect.as(Effect.void)),
                     );
                 }),
             ),
@@ -230,7 +222,8 @@ const Forms = {
                             held.filter(({ field }) => field.name === name || field.name.startsWith(`${name}.`)),
                             Array.isReadonlyArrayNonEmpty,
                         ),
-                    ).pipe(Effect.mapError(() => absent(name))),
+                        () => absent(name),
+                    ),
                 ).pipe(Effect.map(Array.flatten)),
         });
         yield* Effect.try({
@@ -241,16 +234,15 @@ const Forms = {
                 });
                 document.resetForm(selection, false);
             },
-            catch: PdfError.of({ _tag: 'Engine', engine: 'mupdf' }, 'form reset'),
+            catch: PdfError.from({ _tag: 'Engine', engine: 'mupdf' }, 'form reset'),
         });
     }, Effect.scoped),
-    flatten: (document: PDFDocument): Effect.Effect<void, PdfError> => Effect.try({ try: () => document.bake(false, true), catch: PdfError.of({ _tag: 'Engine', engine: 'mupdf' }, 'form flatten') }),
+    flatten: (document: PDFDocument): Effect.Effect<void, PdfError> => Effect.try({ try: () => document.bake(false, true), catch: PdfError.from({ _tag: 'Engine', engine: 'mupdf' }, 'form flatten') }),
     create: Effect.fn('Forms.create')(function* (bytes: Uint8Array, specs: Array.NonEmptyReadonlyArray<FieldSpec>) {
         const mupdf = yield* Document.mupdf;
         const source = yield* Document.open(bytes);
-        const { PDF } = yield* libpdf;
-        const target = yield* Effect.tryPromise({ try: () => PDF.load(bytes), catch: PdfError.of({ _tag: 'Malformed' }, 'document') });
-        const form = yield* Effect.try({ try: () => target.getOrCreateForm(), catch: PdfError.of({ _tag: 'Engine', engine: 'libpdf' }, 'form') });
+        const target = yield* Libpdf.load(bytes);
+        const form = yield* Effect.try({ try: () => target.getOrCreateForm(), catch: PdfError.from({ _tag: 'Engine', engine: 'libpdf' }, 'form') });
         const { isAppendOnly } = form.properties;
         yield* Effect.forEach(
             specs,
@@ -265,20 +257,20 @@ const Forms = {
                             ListBox: ({ _tag, name, widgets, ...options }) => ({ field: form.createListbox(name, options), widgets }),
                             Signature: ({ _tag, name, ...options }) => ({ field: form.createSignatureField(name, options), widgets: [] }),
                         }),
-                    catch: PdfError.of({ _tag: 'Engine', engine: 'libpdf' }, `field ${spec.name}`),
+                    catch: PdfError.from({ _tag: 'Engine', engine: 'libpdf' }, `field ${spec.name}`),
                 }).pipe(
                     Effect.flatMap(({ field, widgets }) =>
                         Effect.forEach(
                             widgets,
                             Effect.fnUntraced(function* ({ page, bounds, ...placement }: Widget & { readonly option?: string }) {
                                 const loaded = yield* Document.page(source, page);
-                                const drawn = yield* Effect.fromNullishOr(target.getPage(page));
+                                const drawn = yield* Effect.fromNullishOr(target.getPage(page)).pipe(Effect.mapError(PdfError.from({ _tag: 'Engine', engine: 'libpdf' }, `page ${page + 1}`)));
                                 yield* Effect.try({
                                     try: () => {
                                         const { x, y, width, height } = Document.box.get(mupdf.Rect.transform(Document.box.set(bounds), mupdf.Matrix.invert(loaded.getTransform())));
                                         drawn.drawField(field, { ...placement, x, y, width, height });
                                     },
-                                    catch: PdfError.of({ _tag: 'Engine', engine: 'libpdf' }, `field ${spec.name} widget on page ${page + 1}`),
+                                    catch: PdfError.from({ _tag: 'Engine', engine: 'libpdf' }, `field ${spec.name} widget on page ${page + 1}`),
                                 });
                             }),
                             { discard: true },
@@ -287,7 +279,7 @@ const Forms = {
                 ),
             { discard: true },
         );
-        return yield* Effect.tryPromise({ try: () => target.save({ incremental: isAppendOnly }), catch: PdfError.of({ _tag: 'Engine', engine: 'libpdf' }, 'document write') });
+        return yield* Libpdf.save(target, 'document write', { incremental: isAppendOnly });
     }, Effect.scoped),
 } as const;
 

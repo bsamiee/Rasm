@@ -1,4 +1,4 @@
-import { Array, Cause, Context, Effect, Function, Layer, Logger, Match, Option, Result, Schema, type SchemaAST } from 'effect';
+import { Array, Cause, Context, Effect, Function, Layer, Logger, Match, Option, Predicate, Record, Result, Schema, type SchemaAST } from 'effect';
 import { HttpRouter, HttpServerResponse } from 'effect/http';
 import { OpenRpc, Rpc, RpcClient, RpcGroup, RpcSerialization, RpcServer } from 'effect/rpc';
 import { Socket } from 'effect/socket';
@@ -26,14 +26,18 @@ const DISCOVER_RPC = Rpc.make('rpc.discover', {
     success: Schema.Json,
 });
 const DISCOVER_GROUP = RpcGroup.make(DISCOVER_RPC);
-const UnknownJsonString = Schema.fromJsonString(Schema.Unknown);
-const JsonFromString = Schema.fromJsonString(Schema.Json);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const assertValid = (ok: boolean, message: () => string): void => {
-    Result.getOrThrow(ok ? Result.void : Result.fail(new Cause.IllegalArgumentError(message())));
-};
+const normalizeJson = (value: unknown): unknown =>
+    Match.value(value).pipe(
+        Match.when(globalThis.Array.isArray, (items) => items.map((item) => (item === undefined ? null : normalizeJson(item)))),
+        Match.when(
+            (entry: unknown): entry is Record.ReadonlyRecord<string, unknown> => Predicate.isReadonlyObject(entry),
+            (record) => Record.fromEntries(Array.filterMap(Record.toEntries(record), ([key, entry]) => (entry === undefined ? Result.failVoid : Result.succeed([key, normalizeJson(entry)] as const)))),
+        ),
+        Match.orElse(Function.identity),
+    );
 
 const hasRpcError = (node: SchemaAST.AST, seen: ReadonlySet<SchemaAST.AST> = new Set()): boolean =>
     node === RpcError.ast ||
@@ -95,21 +99,20 @@ class Endpoint<Rpcs extends Rpc.Any> {
 
     // --- [SERVERS]
 
-    #serveWithProtocol<Transport>(transportLayer: Layer.Layer<RpcServer.Protocol, never, Transport | RpcSerialization.RpcSerialization>, serverOptions?: BaseServerOptions): Layer.Layer<never, never, Transport | Rpc.ToHandler<Rpcs> | Rpc.Middleware<Rpcs> | Rpc.ServicesServer<Rpcs>> {
+    #serveWithProtocol<Transport>(transportLayer: Layer.Layer<RpcServer.Protocol, never, Transport | RpcSerialization.RpcSerialization>, serverOptions?: BaseServerOptions): Layer.Layer<never, Cause.IllegalArgumentError, Transport | Rpc.ToHandler<Rpcs> | Rpc.Middleware<Rpcs> | Rpc.ServicesServer<Rpcs>> {
         const { discoverMethod = false, onInvalidRequest = this.#onInvalidRequest, ...rest } = serverOptions ?? {};
-        assertValid(!(discoverMethod && this.group.requests.has(DISCOVER_RPC._tag)), () => `RpcGroup already defines ${DISCOVER_RPC._tag}`);
         const protocolLayer = transportLayer.pipe(Layer.provide(this.#serialization));
         const runOptions = { ...rest, onInvalidRequest };
         const discoverLayer = DISCOVER_GROUP.toLayer(
             Effect.sync(() => this.openRpc()).pipe(
-                Effect.flatMap(Schema.encodeEffect(UnknownJsonString)),
-                Effect.flatMap(Schema.decodeEffect(JsonFromString)),
+                Effect.map(normalizeJson),
+                Effect.flatMap(Schema.decodeUnknownEffect(Schema.Json)),
                 Effect.orDie,
                 Effect.map((doc) => ({ [DISCOVER_RPC._tag]: Function.constant(Effect.succeed(doc)) })),
             ),
         );
         const serverLayer = discoverMethod ? RpcServer.make(this.group.merge(DISCOVER_GROUP), runOptions).pipe(Effect.forkScoped, Layer.effectDiscard, Layer.provide(discoverLayer)) : RpcServer.make(this.group, runOptions).pipe(Effect.forkScoped, Layer.effectDiscard);
-        return Layer.provide(serverLayer, protocolLayer);
+        return discoverMethod && this.group.requests.has(DISCOVER_RPC._tag) ? Effect.fail(new Cause.IllegalArgumentError(`RpcGroup already defines ${DISCOVER_RPC._tag}`)).pipe(Layer.effectDiscard) : Layer.provide(serverLayer, protocolLayer);
     }
 
     serveHttp(
@@ -119,15 +122,20 @@ class Endpoint<Rpcs extends Rpc.Any> {
         },
     ) {
         const { path, protocol = 'http', streamBufferSize, discoveryPath, ...rest } = serverOptions;
-        assertValid(discoveryPath === undefined || protocol !== 'websocket' || discoveryPath !== path, () => `discoveryPath "${path}" collides with WebSocket GET route "${path}"`);
         const transport = protocol === 'websocket' ? RpcServer.layerProtocolWebsocket({ path }) : RpcServer.layerProtocolHttp({ path, streamBufferSize });
         const rpcLayer = this.#serveWithProtocol(transport, rest);
-        return discoveryPath === undefined
-            ? rpcLayer
-            : Layer.merge(
-                  rpcLayer,
-                  Layer.suspend(() => HttpRouter.add('GET', discoveryPath, HttpServerResponse.jsonUnsafe(this.openRpc()))),
-              );
+        return Option.fromUndefinedOr(discoveryPath).pipe(
+            Option.match({
+                onNone: () => rpcLayer,
+                onSome: (mount) =>
+                    protocol === 'websocket' && mount === path
+                        ? Effect.fail(new Cause.IllegalArgumentError(`discoveryPath "${path}" collides with WebSocket GET route "${path}"`)).pipe(Layer.effectDiscard)
+                        : Layer.merge(
+                              rpcLayer,
+                              Layer.suspend(() => HttpRouter.add('GET', mount, HttpServerResponse.jsonUnsafe(this.openRpc()))),
+                          ),
+            }),
+        );
     }
 
     serveSocket(serverOptions?: BaseServerOptions) {

@@ -22,12 +22,12 @@
         "./event-source": "./event-source.ts",
         "./message/cache-control": "./message/cache-control.ts",
         "./message/content": "./message/content.ts",
+        "./message/problem": "./message/problem.ts",
         "./message/signature": "./message/signature.ts",
         "./policy/egress": "./policy/egress.ts",
         "./policy/egress.node": "./policy/egress.node.ts",
         "./policy/origin": "./policy/origin.ts",
         "./policy/response": "./policy/response.ts",
-        "./problem": "./problem.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -39,17 +39,18 @@
             "./event-source": "./dist/event-source.js",
             "./message/cache-control": "./dist/message/cache-control.js",
             "./message/content": "./dist/message/content.js",
+            "./message/problem": "./dist/message/problem.js",
             "./message/signature": "./dist/message/signature.js",
             "./policy/egress": "./dist/policy/egress.js",
             "./policy/egress.node": "./dist/policy/egress.node.js",
             "./policy/origin": "./dist/policy/origin.js",
             "./policy/response": "./dist/policy/response.js",
-            "./problem": "./dist/problem.js",
             "./package.json": "./package.json"
         },
         "access": "public"
     },
     "dependencies": {
+        "@rasm/errors": "workspace:*",
         "http-message-sig": "catalog:",
         "ipaddr.js": "catalog:",
         "statuses": "catalog:",

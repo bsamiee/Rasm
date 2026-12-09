@@ -1,4 +1,4 @@
-import { encode } from '@rasm/object-model/encoding';
+import { encode } from '@rasm/object-model/encode.es5';
 import type { Schema } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -105,13 +105,15 @@ const ExtendScriptHost = {
             if (tag === 'IllegalArgument' && typeof message === 'string') {
                 return stringify({ _tag: 'IllegalArgument', message });
             }
-            if (tag === 'Unmatched') {
+            if (tag === 'SearchError') {
+                const reason = read(error, 'reason');
+                const kind = read(reason, '_tag');
                 const subject = read(error, 'subject');
                 const listed = read(error, 'candidates');
                 const query = read(error, 'query');
                 const candidates = isArray(listed) ? listed.filter((candidate): candidate is string => typeof candidate === 'string') : [];
-                if (typeof subject === 'string' && isArray(listed) && candidates.length === listed.length && (query === undefined || typeof query === 'string')) {
-                    return stringify(encode({ _tag: 'Unmatched', subject, query, candidates }));
+                if ((reason === undefined || kind === 'Missing' || kind === 'Ambiguous') && typeof subject === 'string' && isArray(listed) && candidates.length === listed.length && (query === undefined || typeof query === 'string')) {
+                    return stringify(encode({ _tag: 'SearchError', reason: { _tag: kind === 'Ambiguous' ? 'Ambiguous' : 'Missing' }, subject, query, candidates }));
                 }
             }
             const number = read(error, 'number');

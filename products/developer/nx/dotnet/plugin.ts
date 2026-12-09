@@ -4,12 +4,10 @@ import { platform } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { DependencyType, escapeGlob, normalizePath, type ProjectGraphExternalNode, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
 import { isCI, quoteShellArg } from '@nx/devkit/internal';
-import { paths } from '@rasm/nx/paths';
-import { createPlugin } from '@rasm/nx/plugin';
-import { run } from '@rasm/process/run';
+import { Plugin } from '@rasm/nx/plugin';
+import { paths } from '@rasm/nx/workspace/paths';
 import { Array, Cause, Config, Duration, Effect, FileSystem, Function, Graph, Option, Predicate, Record, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 import { CommandLine } from 'effect/process';
-import which from 'which';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -69,7 +67,7 @@ const reach = <N, E>(graph: Graph.DirectedGraph<N, E>, index: number) => graph.p
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const plugin = createPlugin({
+const plugin = Plugin({
     module: import.meta.url,
     glob: `**/*{${[...PROJECTS, '.slnx', '.sln'].join(',')}}`,
     options: Options,
@@ -78,7 +76,7 @@ const plugin = createPlugin({
     dependencies: true,
     nodes: Effect.fnUntraced(function* (_missed, context) {
         const { options, workspaceRoot } = context;
-        const fs = yield* FileSystem.FileSystem;
+        const [fs, { default: which }, { run }] = yield* Effect.all([FileSystem.FileSystem, Effect.promise(() => import('which')), Effect.promise(() => import('@rasm/process/child/run'))]);
         const publish = `${CommandLine.display(['dotnet', 'publish', context.relativize(SOURCE), '--output', context.relativize(dirname(ANALYZER))])} builds it`;
         const [dotnet, hasAnalyzer, editable] = yield* Effect.all(
             [
@@ -106,7 +104,7 @@ const plugin = createPlugin({
                             Effect.andThen(Effect.logWarning(error.message)),
                         ),
                         Effect.succeed(context.configFiles.some((file) => PROJECTS.includes(posix.extname(file).toLowerCase()))),
-                    ).pipe(Effect.as(Record.fromIterableWith(context.configFiles, (file) => [file, () => ({ sources: [escapeGlob(file), escapeGlob(context.relativize(ANALYZER))], environment: ['PATH', 'NX_DOTNET_REQUIRE_PROJECT_GRAPH'] })])));
+                    ).pipe(Effect.as(Record.fromIterableWith(context.configFiles, (file) => [file, () => ({ sources: [escapeGlob(file), escapeGlob(context.relativize(ANALYZER))], executables: ['dotnet'], environment: ['NX_DOTNET_REQUIRE_PROJECT_GRAPH'] })])));
                 },
                 onSuccess: Effect.fnUntraced(function* (host) {
                     const sourceDir = dirname(SOURCE);
@@ -172,11 +170,16 @@ const plugin = createPlugin({
                     const absent = probed.filter((at) => !tracked.has(at));
                     const stamps = {
                         installed: Array.dedupe([ANALYZER, CHECKSUM, host, realHost, ...Option.getOrElse(sources, Array.empty).map((at) => join(sourceDir, at))]),
-                        environment: Array.dedupe(['PATH', 'DOTNET_ROOT', 'DOTNET_MULTILEVEL_LOOKUP', 'NX_DOTNET_REQUIRE_PROJECT_GRAPH', ...report.variables]),
+                        executables: ['dotnet'],
+                        environment: Array.dedupe(['DOTNET_ROOT', 'DOTNET_MULTILEVEL_LOOKUP', 'NX_DOTNET_REQUIRE_PROJECT_GRAPH', ...report.variables]),
                     };
-                    const stamped = (files: readonly string[]) => ({
+                    const stamped = (atRoot: string, files: readonly string[]) => ({
                         ...stamps,
-                        sources: Array.dedupe(['**/{*.props,*.targets,global.json,nuget.config,NuGet.config,NuGet.Config}', ...[...files, ...absent].map(escapeGlob), ...(editable && paths.isContained(folder) ? [posix.join(escapeGlob(folder), '**/*.cs')] : [])]),
+                        sources: Array.dedupe([
+                            ...paths.ancestorsOrSelf(atRoot).map((at) => posix.join(escapeGlob(at), '{*.props,*.targets,global.json,nuget.config,NuGet.config,NuGet.Config}')),
+                            ...[...files, ...absent].map(escapeGlob),
+                            ...(editable && paths.isContained(folder) ? [posix.join(escapeGlob(folder), '**/*.cs')] : []),
+                        ]),
                     });
                     return {
                         ...Record.fromIterableWith(report.failures, ({ file, message }) => [file, () => Effect.fail(new Cause.UnknownError(file, message))] as const),
@@ -211,7 +214,7 @@ const plugin = createPlugin({
                                         ],
                                     },
                                 },
-                                ...stamped([file, ...members, ...inputs, ...upgrade]),
+                                ...stamped(root, [file, ...members, ...inputs, ...upgrade]),
                             };
                         }),
                         ...Record.fromIterableWith(nodes, (node) => [
@@ -435,7 +438,7 @@ const plugin = createPlugin({
                                         ...node.packages.filter(({ direct }) => direct).map((reference): RawProjectGraphDependency => ({ source: node.root, target: formatExternalName(reference), type: DependencyType.implicit })),
                                         ...node.packages.flatMap((reference) => Array.flatMapNullishOr(reference.dependencies, (id) => locked[id]).map((target): RawProjectGraphDependency => ({ source: formatExternalName(reference), target, type: DependencyType.static }))),
                                     ],
-                                    ...stamped([node.file, ...report.evaluated, ...node.locks, ...closure.map(Struct.get('file'))]),
+                                    ...stamped(node.root, [node.file, ...report.evaluated, ...node.locks, ...closure.map(Struct.get('file'))]),
                                     ...(listings.length > 0 && { listings }),
                                     installed: Array.dedupe([...stamps.installed, ...node.restored.map((at) => resolve(workspaceRoot, at))]),
                                 };

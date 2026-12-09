@@ -18,11 +18,11 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./errno": "./errno.ts",
+        "./child/run": "./child/run.ts",
+        "./child/spawn": "./child/spawn.ts",
         "./errors": "./errors.ts",
-        "./run": "./run.ts",
-        "./signal": "./signal.ts",
-        "./spawn": "./spawn.ts",
+        "./posix/errno": "./posix/errno.ts",
+        "./posix/signal": "./posix/signal.ts",
         "./tree": "./tree.ts",
         "./package.json": "./package.json"
     },
@@ -31,11 +31,11 @@
             "#/*": "./dist/*.js"
         },
         "exports": {
-            "./errno": "./dist/errno.js",
+            "./child/run": "./dist/child/run.js",
+            "./child/spawn": "./dist/child/spawn.js",
             "./errors": "./dist/errors.js",
-            "./run": "./dist/run.js",
-            "./signal": "./dist/signal.js",
-            "./spawn": "./dist/spawn.js",
+            "./posix/errno": "./dist/posix/errno.js",
+            "./posix/signal": "./dist/posix/signal.js",
             "./tree": "./dist/tree.js",
             "./package.json": "./package.json"
         },

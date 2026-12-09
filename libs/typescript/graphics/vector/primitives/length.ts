@@ -23,7 +23,7 @@ const Length = Object.assign(Cases, {
             SchemaTransformation.transformEffect({
                 decode: (text, options) =>
                     Option.match(Option.fromNullishOr(GRAMMAR.exec(text)), {
-                        onNone: () => Effect.fail(new SchemaIssue.InvalidValue({ message: 'CSS absolute length or percentage' }, text, options)),
+                        onNone: () => Effect.fail(new SchemaIssue.InvalidValue({ expected: 'CSS absolute length or percentage' }, text, options)),
                         onSome: ([, value, unit = 'px', percentage]) =>
                             SchemaParser.decodeUnknownEffect(Cases)(percentage === undefined ? { _tag: 'Absolute', value: Number(value), unit: Option.getOrUndefined(Array.findFirst(Unit.literals, (literal) => literal.toLowerCase() === unit.toLowerCase())) } : { _tag: 'Percentage', value: Number(value) }, options),
                     }),

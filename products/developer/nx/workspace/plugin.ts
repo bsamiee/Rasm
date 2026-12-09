@@ -1,10 +1,11 @@
-import { posix } from 'node:path';
+import { join, posix } from 'node:path';
 import { execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
-import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
-import { paths } from '@rasm/nx/paths';
-import { createPlugin } from '@rasm/nx/plugin';
-import { Array, Cause, Config, Console, Effect, Option, Order, Predicate, Record, Schema, String, UndefinedOr } from 'effect';
+import { escapeGlob, normalizePath, type TargetConfiguration } from '@nx/devkit';
+import { Plugin } from '@rasm/nx/plugin';
+import { paths } from '@rasm/nx/workspace/paths';
+import { readTsconfigEmit } from '@rasm/nx/workspace/tsconfig';
+import { Array, Cause, Config, Console, Effect, Option, Order, Predicate, Record, Result, Schema, String, UndefinedOr } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -16,15 +17,28 @@ const MISE_LAYOUTS = [
 const MISERC = ['.miserc.toml', '.config/miserc.toml'] as const;
 const ROOT_GLOBS = [`{${MISE_LAYOUTS.map(({ config }) => config).join(',')}}`, `{${MISE_LAYOUTS.map(({ config }) => posix.join(posix.dirname(config), 'mise.*.lock')).join(',')}}`, '{.config/hk.pkl,hk.pkl}', '{.github/workflows/*,**/action.{yml,yaml}}'];
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+class ConformanceRule extends Schema.Opaque<ConformanceRule>()(Schema.Struct({ rule: Schema.NonEmptyString })) {}
+
+class NxConformance extends Schema.Opaque<NxConformance>()(
+    Schema.Struct({
+        conformance: Schema.optionalKey(Schema.Struct({ rules: Schema.Array(ConformanceRule) })),
+    }),
+) {}
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const plugin = createPlugin({
+const plugin = Plugin({
     module: import.meta.url,
     glob: '**/{package,project}.json',
-    options: Schema.Struct({}),
-    nodes: Effect.fnUntraced(function* (missed, { configFiles, glob, isProject, unregistered, executor, nxExecutor, targetName, toolTarget, toolGlob, upgrade, readDeclaredTargets }) {
+    options: Schema.Struct({
+        conformanceInputs: Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey),
+    }),
+    nodes: Effect.fnUntraced(function* (missed, { configFiles, glob, isProject, options, unregistered, executor, nxExecutor, targetName, targetGlob, toolTarget, toolGlob, upgrade, readJson, readProjectName, readDeclaredTargets, workspaceRoot }) {
         const rootFile = ['package.json', 'project.json'].find((candidate) => configFiles.includes(candidate));
-        const [miseFiles = [], lockFiles = [], hkFiles = [], actions = []] = Option.getOrElse(yield* Effect.when(glob(ROOT_GLOBS), Effect.succeed(rootFile !== undefined && missed.includes(rootFile))), () => []);
+        const rootMissed = rootFile !== undefined && missed.includes(rootFile);
+        const [miseFiles = [], lockFiles = [], hkFiles = [], actions = []] = Option.getOrElse(yield* Effect.when(glob(ROOT_GLOBS), Effect.succeed(rootMissed)), () => []);
         const mise = UndefinedOr.map(
             MISE_LAYOUTS.find(({ config }) => miseFiles.includes(config)),
             (layout) => ({ ...layout, dir: posix.dirname(layout.config), stem: posix.basename(layout.config, '.toml') }),
@@ -42,6 +56,27 @@ const plugin = createPlugin({
         );
         const envFlags = [[], ...environments.map((environment) => ['--env', environment])];
         const technologies = [...(mise === undefined ? [] : ['mise']), ...(actions.length > 0 ? ['github-actions'] : [])];
+        const conformanceManifest = rootFile !== undefined && rootMissed ? paths.findManifest('@nx/conformance', join(workspaceRoot, rootFile)) : undefined;
+        const conformanceRules =
+            rootMissed && conformanceManifest !== undefined
+                ? readJson('nx.json', NxConformance).pipe(
+                      Option.flatMap(({ conformance }) => Option.fromUndefinedOr(conformance?.rules)),
+                      Option.getOrElse(Array.empty),
+                  )
+                : [];
+        const ruleRoots = Array.dedupe(
+            Array.filterMap(conformanceRules, ({ rule }) => {
+                const normalized = paths.normalizeRoot(normalizePath(rule));
+                return paths.isContained(normalized)
+                    ? Option.match(
+                          Array.findFirst(paths.ancestorsOrSelf(normalized), (folder) => folder !== '.' && isProject(folder)),
+                          { onNone: () => Result.failVoid, onSome: Result.succeed },
+                      )
+                    : Result.failVoid;
+            }),
+        ).map((ruleRoot) => ({ root: ruleRoot, project: readProjectName(ruleRoot), ts: readTsconfigEmit(workspaceRoot, ruleRoot) }));
+        const ruleProjects = Array.dedupe(ruleRoots.map(({ project }) => project));
+        const emittingRuleProjects = Array.dedupe(ruleRoots.filter(({ root, ts }) => ts.emitting || targetName('build') in readDeclaredTargets(root)).map(({ project }) => project));
         return (file: string) => {
             const root = posix.dirname(file);
             const bridged = Record.filter(readDeclaredTargets(root), (target, name): target is TargetConfiguration => Option.isSome(toolTarget(name)) && Predicate.isObject(target) && (target['executor'] !== undefined || target['command'] !== undefined || target['inputs'] !== undefined));
@@ -123,10 +158,38 @@ const plugin = createPlugin({
                                             }),
                                         ]
                                       : []),
+                                  ...(conformanceRules.length > 0 && conformanceManifest !== undefined
+                                      ? [
+                                            {
+                                                verb: 'check',
+                                                tool: 'conformance',
+                                                target: {
+                                                    executor: executor('conformance'),
+                                                    ...(emittingRuleProjects.length > 0 && { dependsOn: [{ projects: emittingRuleProjects, target: targetGlob('build') }] }),
+                                                    options: {},
+                                                    cache: false,
+                                                    parallelism: true,
+                                                    inputs: [
+                                                        '{workspaceRoot}/nx.json',
+                                                        '{workspaceRoot}/**/{package,project,tsconfig*,executors,generators}.json',
+                                                        '{workspaceRoot}/**/{executors,generators}/**/schema.json',
+                                                        '{workspaceRoot}/**/.gitignore',
+                                                        ...ruleProjects.map((project) => ({ input: 'default' as const, projects: [project] })),
+                                                        ...(options.conformanceInputs ?? []),
+                                                    ],
+                                                    metadata: {
+                                                        description: 'Checks workspace conformance rules against the project graph',
+                                                        help: { command: 'nx conformance:check --help', example: {} },
+                                                    },
+                                                } satisfies TargetConfiguration,
+                                            },
+                                        ]
+                                      : []),
                               ],
                           },
                       },
-                      sources: [escapeGlob(file), ...ROOT_GLOBS],
+                      sources: Array.dedupe([escapeGlob(file), 'nx.json', ...ROOT_GLOBS, ...ruleRoots.flatMap(({ ts }) => ts.sources)]),
+                      installed: Array.dedupe([...Array.fromNullishOr(conformanceManifest), ...ruleRoots.flatMap(({ ts }) => ts.installed)]),
                   }
                 : { ...(isProject(root) && !Record.isEmptyRecord(bridged) && { projects: { [root]: { targets: bridged } } }), ...unregistered(root) };
         };
@@ -141,7 +204,7 @@ const plugin = createPlugin({
                 { discard: true },
             );
             yield* Effect.when(
-                Effect.tryPromise({ try: () => import('@rasm/process/run'), catch: (cause) => new Cause.UnknownError(cause, 'Failed to load @rasm/process/run') }).pipe(
+                Effect.tryPromise({ try: () => import('@rasm/process/child/run'), catch: (cause) => new Cause.UnknownError(cause, 'Failed to load @rasm/process/child/run') }).pipe(
                     Effect.flatMap(({ run }) => run([execPath, fileURLToPath(import.meta.resolve('nx/bin/nx')), 'reset'], { cwd: workspaceRoot, stdout: 'inherit', stderr: 'inherit' })),
                 ),
                 Effect.succeed(results.some(({ status, task: { target, projectRoot } }) => status === 'success' && projectRoot === '.' && target.target === targetName('clean') && target.configuration === 'cache')),

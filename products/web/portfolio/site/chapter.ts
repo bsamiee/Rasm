@@ -6,18 +6,20 @@ import { Html, HtmlMount } from 'effect/ui/html';
 import { Button, DialogTrigger, Toolbar } from 'effect/ui/kit';
 import { ArrowLeft, ArrowRight, Grid2x2 } from 'lucide';
 import { CompositionGrid } from '#/media/composition-grid';
-import { Labels } from '#/media/labels';
-import { MediaFigure } from '#/media/media-figure';
-import { Composition, Entry } from '#/model/portfolio';
+import { MediaFigure } from '#/media/figure';
+import { Labels } from '#/model/labels';
+import { Portfolio } from '#/model/portfolio';
 import { SiteNavigation } from '#/site/navigation';
 import { SiteState } from '#/site/state';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+const entrySchema: Schema.Codec<typeof Portfolio.Entry.Type> = Schema.toType(Portfolio.Entry);
+
 class ChapterProps extends Schema.Opaque<ChapterProps>()(
     Schema.Struct({
-        entry: Schema.toType(Entry),
-        selected: Schema.optional(Composition.fields.id),
+        entry: entrySchema,
+        selected: Schema.optional(Portfolio.Composition.fields.id),
     }),
 ) {}
 
@@ -39,14 +41,14 @@ const ChapterMessage = UiSchema.TaggedEnum({
 });
 
 const ChapterEvents = UiSchema.TaggedEnum({
-    SelectedComposition: { project: Entry.fields.id, composition: Schema.optional(Composition.fields.id) },
+    SelectedComposition: { project: Portfolio.Entry.fields.id, composition: Schema.optional(Portfolio.Composition.fields.id) },
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const LazyOverview = Component.lazy('Overview', () => import('#/site/overview').then((module) => module.Overview));
 
-const slideOf = (entry: Entry, selected: Composition['id'] | undefined) => Array.findFirstIndex(entry.compositions, ({ id }) => id === selected).pipe(Option.getOrElse(() => 0));
+const slideOf = (entry: (typeof Portfolio.Entry)['Type'], selected: (typeof Portfolio.Composition)['Type']['id'] | undefined) => Array.findFirstIndex(entry.compositions, ({ id }) => id === selected).pipe(Option.getOrElse(() => 0));
 
 const selection = ({ entry }: ChapterProps, from: number, to: number) => (from === to ? [] : [ChapterEvents.SelectedComposition({ project: entry.id, composition: entry.compositions[to]?.id })]);
 

@@ -37,7 +37,7 @@ const Focus = Command.make('Field.focus', { args: { ref: Renderer.Ref, path: Pat
 
 const Field = Object.assign(
     Html.component({
-        name: 'Field',
+        name: 'FormField',
         props: Schema.Struct({
             label: Schema.String,
             description: Schema.optional(Schema.String),

@@ -1,7 +1,7 @@
 import { Array, type Cause, Context, Data, Duration, Effect, Equal, Filter, Formatter, Function, HashMap, HashSet, Option, Predicate, Record, RequestResolver, Result, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import { Reactivity } from 'effect/reactivity';
 import { SqlClient, type SqlConnection, type SqlError, SqlResolver, SqlSchema } from 'effect/sql';
-import { Engine } from '#/dialects/engine';
+import { Engine } from '#/engine';
 import { Column } from '#/schema/column';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -132,6 +132,7 @@ class Table<const Shape extends Fields = Fields, out Capabilities extends TableC
         const encoded = yield* Schema.encodeEffect(column.schema)(id);
         return yield* Engine.Tenant.use((tenant) => tenant(setting, encoded, effect));
     });
+
     // --- [INSTANCE]
 
     #spec: { readonly name: string; readonly options: TableOptions<Shape>; readonly rename: (name: string) => string } | undefined;

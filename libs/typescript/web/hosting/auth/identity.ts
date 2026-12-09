@@ -8,7 +8,7 @@ import { HttpApiError } from 'effect/http-api';
 import { Jwks, type JoseError, Jwt } from 'effect/jose';
 import { Head } from 'effect/ui';
 import { Html, HtmlHead, HtmlServer } from 'effect/ui/html';
-import type { WebApp } from '#/app';
+import type { App } from '#/app';
 import { CurrentUser } from '#/auth/current-user';
 import { Session } from '#/auth/session';
 import { HostingError } from '#/errors';
@@ -62,13 +62,13 @@ const ProviderJson = Schema.fromJsonString(Provider);
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/identity', {
-    make: Effect.fnUntraced(function* ({ allowedEmails }: NonNullable<WebApp['access']>, options?: { readonly development?: boolean }) {
+    make: Effect.fnUntraced(function* ({ allowedEmails }: NonNullable<App['access']>, options?: { readonly development?: boolean }) {
         const [configured, addresses] = yield* Effect.all([Config.option(Config.schema(ProviderJson, variables.provider)), Config.schema(Addresses, variables.allowed).pipe(Config.withDefault(allowedEmails))]);
         const allowed = new Set(addresses.map(String.toLowerCase));
         const htmlResponse = (status?: number) =>
             HtmlServer.renderToHtml(SignInPage, { addresses }).pipe(
                 Effect.map((rendered) =>
-                    ResponsePolicy.noStore(
+                    ResponsePolicy.withNoStore(
                         HttpServerResponse.text(HtmlServer.document('<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><!--app-html--></body></html>', rendered), {
                             contentType: 'text/html; charset=utf-8',
                             status,
@@ -77,12 +77,12 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
                 ),
             );
         const signInPost = Effect.gen(function* () {
-            yield* origins.crossOrigin();
+            yield* origins.checkCrossOrigin();
             const { email } = yield* HttpServerRequest.schemaBodyUrlParams(SignInForm);
             const encoded = yield* Effect.orDie(Schema.encodeEffect(UserJson)({ id: email, email: Option.some(email), name: Option.none() }));
             return HttpServerResponse.setCookieUnsafe(yield* redirectBack, DEVELOPMENT_COOKIE, encoded, { path: '/', httpOnly: true, sameSite: 'lax' });
         }).pipe(Effect.catchTag('SchemaError', () => htmlResponse(HttpStatus.fromLiteral('BadRequest'))));
-        yield* HostingError.of({ _tag: 'Unconfigured' }, 'Identity')().pipe(Effect.when(Effect.succeed(Option.isNone(configured) && options?.development !== true && allowed.size > 0)));
+        yield* HostingError.of({ _tag: 'Unconfigured' }, 'Identity').pipe(Effect.when(Effect.succeed(Option.isNone(configured) && options?.development !== true && allowed.size > 0)));
         const { read, routes } = yield* Option.match(configured, {
             onNone: () =>
                 Effect.succeed(
@@ -96,9 +96,9 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
                                       HttpRouter.route(
                                           method,
                                           Session.paths.signOut,
-                                          signOutOrigins.crossOrigin().pipe(
+                                          signOutOrigins.checkCrossOrigin().pipe(
                                               Effect.andThen(redirectBack),
-                                              Effect.map((response) => ResponsePolicy.clearSiteData(HttpServerResponse.expireCookieUnsafe(response, DEVELOPMENT_COOKIE, { path: '/' }))),
+                                              Effect.map((response) => ResponsePolicy.withClearSiteData(HttpServerResponse.expireCookieUnsafe(response, DEVELOPMENT_COOKIE, { path: '/' }))),
                                           ),
                                       ),
                                   ),
@@ -131,7 +131,7 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
                         routes: Layer.mergeAll(
                             HttpRouter.addAll([
                                 HttpRouter.route('GET', Session.paths.signIn, redirectBack),
-                                ...(['GET', 'POST'] as const).map((method) => HttpRouter.route(method, Session.paths.signOut, Effect.as(signOutOrigins.crossOrigin(), ResponsePolicy.clearSiteData(ResponsePolicy.noStore(HttpServerResponse.redirect(logout)))))),
+                                ...(['GET', 'POST'] as const).map((method) => HttpRouter.route(method, Session.paths.signOut, Effect.as(signOutOrigins.checkCrossOrigin(), ResponsePolicy.withClearSiteData(ResponsePolicy.withNoStore(HttpServerResponse.redirect(logout)))))),
                             ]),
                             Layer.effect(
                                 Headers.CurrentRedactedNames,
@@ -182,7 +182,7 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
 
     static readonly #middleware = <E extends HttpApiError.Unauthorized | HttpApiError.Forbidden | HttpApiError.ServiceUnavailable>(requirement: Effect.Effect<User, E, Identity | HttpServerRequest.HttpServerRequest>) =>
         Identity.useSync((identity) => {
-            const resolve = origins.crossOrigin().pipe(
+            const resolve = origins.checkCrossOrigin().pipe(
                 Effect.catchTag('HttpSecurityError', () => HttpApiError.Forbidden.make()),
                 Effect.andThen(requirement),
                 Effect.provideService(Identity, identity),
@@ -190,7 +190,7 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
             return <A, E2, R>(effect: Effect.Effect<A, E2, R>) =>
                 effect.pipe(
                     Effect.provideServiceEffect(CurrentUser, resolve),
-                    HttpEffect.withPreResponseHandler((_, response) => Effect.succeed(ResponsePolicy.noStore(response))),
+                    HttpEffect.withPreResponseHandler((_, response) => Effect.succeed(ResponsePolicy.withNoStore(response))),
                 );
         });
 
@@ -217,7 +217,7 @@ const redirectBack = HttpServerRequest.schemaSearchParams(Session.ReturnTo).pipe
             Option.filter(({ origin, pathname }) => origin === LOCAL_ORIGIN && !pathname.startsWith('//')),
             Option.match({ onNone: () => '/', onSome: ({ pathname, search, hash }) => `${pathname}${search}${hash}` }),
             HttpServerResponse.redirect,
-            ResponsePolicy.noStore,
+            ResponsePolicy.withNoStore,
         ),
     ),
 );

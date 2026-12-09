@@ -1,5 +1,5 @@
-import type { Element } from '@rasm/claude-harness/host/element';
 import { mount } from '@rasm/claude-harness/mount';
+import type { Element } from '@rasm/claude-harness/session/element';
 import type { On } from 'claude-code';
 import { Context, Data, Effect, Layer, Record, Stream, SubscriptionRef } from 'effect';
 
@@ -9,13 +9,15 @@ class Seen extends Data.Class<{ readonly tools: Record.ReadonlyRecord<string, nu
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Calls extends Context.Service<Calls, { readonly seen: SubscriptionRef.SubscriptionRef<Seen> }>()('@rasm/sazandeh/skills/mod-ui/templates/transcript/Calls') {
-    static readonly layer = new Seen({ tools: {}, turn: { calls: 0, refused: 0 } }).pipe(SubscriptionRef.make, Effect.bindTo('seen'), Layer.effect(Calls));
+class Calls extends Context.Service<Calls>()('@rasm/sazandeh/skills/mod-ui/templates/transcript/Calls', {
+    make: SubscriptionRef.make(new Seen({ tools: {}, turn: { calls: 0, refused: 0 } })),
+}) {
+    static readonly layer = Layer.effect(Calls, Calls.make);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const change = (update: (seen: Seen) => Seen) => Calls.use(({ seen }) => SubscriptionRef.update(seen, update));
+const change = (update: (seen: Seen) => Seen) => Calls.use(SubscriptionRef.update(update));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -42,7 +44,7 @@ function register(on: On) {
                 ),
         },
         render: {
-            state: Stream.unwrap(Calls.use(({ seen }) => Effect.succeed(seen.pipe(SubscriptionRef.changes)))),
+            state: Stream.unwrap(Calls.useSync(SubscriptionRef.changes)),
             ToolUse: (e, seen, next) => (e.props.isExpanded === true ? next() : Effect.map(next(), (row): Element => ({ _tag: 'Box', flexDirection: 'column', children: [row, { _tag: 'Text', dimColor: true, children: `  ⎿ ${e.props.tool} calls in this session: ${seen.tools[e.props.tool] ?? 0}` }] }))),
             TurnDuration: (_e, { turn }, next) => (turn.calls === 0 ? next() : Effect.map(next(), (row): Element => ({ _tag: 'Box', flexDirection: 'column', children: [row, { _tag: 'Text', dimColor: true, children: `  calls ${turn.calls} · refused ${turn.refused}` }] }))),
             CodeBlock: (e, _seen, next) =>

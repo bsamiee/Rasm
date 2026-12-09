@@ -1,19 +1,15 @@
 {
     "extends": "../../../../tsconfig.base.json",
-    "compilerOptions": {
-        "lib": ["esnext", "dom"],
-        "types": ["node"]
-    },
-    "include": ["**/*.ts"],
+    "files": [],
     "references": [
         {
-            "path": "../../developer/vite"
+            "path": "./tsconfig.lib.json"
         },
         {
-            "path": "../../graphics/color"
+            "path": "./tsconfig.worker.json"
         },
         {
-            "path": "../ui"
+            "path": "./tsconfig.node.json"
         }
     ]
 }

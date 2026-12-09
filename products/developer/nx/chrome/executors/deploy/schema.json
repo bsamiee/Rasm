@@ -5,7 +5,7 @@
     "properties": {
         "dryRun": {
             "type": "boolean",
-            "description": "Prints each change in place of making it, default from NX_DRY_RUN"
+            "description": "Default from NX_DRY_RUN"
         },
         "outputsOf": {
             "type": "string",

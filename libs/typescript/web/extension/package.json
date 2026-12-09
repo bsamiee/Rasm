@@ -1,7 +1,7 @@
 {
     "name": "@rasm/web-extension",
     "version": "0.1.0",
-    "description": "Browser extension content UI in a shadow root on the top layer, page zoom sync between service worker and content script, and page localization from extension messages",
+    "description": "Browser extension content UI in a shadow root on the top layer, page zoom sync between service worker and content script, page localization, and Vite MV3 bundling",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -19,8 +19,10 @@
     },
     "exports": {
         "./content-ui": "./content-ui.ts",
-        "./localization": "./localization.ts",
+        "./errors": "./errors.ts",
+        "./localize": "./localize.ts",
         "./shortcut": "./shortcut.ts",
+        "./vite.node": "./vite.node.ts",
         "./zoom": "./zoom.ts",
         "./package.json": "./package.json"
     },
@@ -30,19 +32,47 @@
         },
         "exports": {
             "./content-ui": "./dist/content-ui.js",
-            "./localization": "./dist/localization.js",
+            "./errors": "./dist/errors.js",
+            "./localize": "./dist/localize.js",
             "./shortcut": "./dist/shortcut.js",
+            "./vite.node": "./dist/vite.node.js",
             "./zoom": "./dist/zoom.js",
             "./package.json": "./package.json"
         },
         "access": "public"
     },
+    "dependencies": {
+        "@rasm/errors": "workspace:*"
+    },
     "devDependencies": {
+        "@effect/platform-node": "catalog:",
+        "@rasm/iconography": "workspace:*",
+        "@rasm/vite": "workspace:*",
         "@types/chrome": "catalog:",
-        "effect": "catalog:"
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "vite": "catalog:"
     },
     "peerDependencies": {
-        "effect": "catalog:peers"
+        "@effect/platform-node": "catalog:peers",
+        "@rasm/iconography": "workspace:^",
+        "@rasm/vite": "workspace:^",
+        "effect": "catalog:peers",
+        "vite": "catalog:peers"
+    },
+    "peerDependenciesMeta": {
+        "@effect/platform-node": {
+            "optional": true
+        },
+        "@rasm/iconography": {
+            "optional": true
+        },
+        "@rasm/vite": {
+            "optional": true
+        },
+        "vite": {
+            "optional": true
+        }
     },
     "engines": {
         "node": ">=27.0.0-0"

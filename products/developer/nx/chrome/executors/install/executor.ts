@@ -6,7 +6,7 @@ import { Manifest } from '#/manifest';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const installExtension = executor(
+const install = executor(
     Schema.Struct({}).annotate({
         description: 'Installs an unpacked Chrome extension build into the running Chrome via chrome-devtools and reloads it',
     }),
@@ -49,4 +49,4 @@ const installExtension = executor(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { installExtension };
+export { install };

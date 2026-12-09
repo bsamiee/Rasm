@@ -1,5 +1,6 @@
-import { run } from '@rasm/process/run';
+import { run } from '@rasm/process/child/run';
 import { Array, Effect, flow, Option, Order, pipe, Record, Schema, SchemaGetter, SchemaIssue, String, Struct } from 'effect';
+import { CommandLine } from 'effect/process';
 import { ShellError } from '#/errors';
 import { Usage } from '#/programs/usage';
 
@@ -55,10 +56,11 @@ class Carapace extends Schema.Opaque<Carapace>()(
     }).pipe(
         Effect.asSome,
         Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
-        Effect.mapError(ShellError.of({ _tag: 'Host' }, 'carapace --version --list')),
+        Effect.mapError(ShellError.from({ _tag: 'Host' }, CommandLine.display(['carapace', '--version', '--list']))),
     );
 
-    static readonly describe = (program: string) => Carapace.#run(program, 'export').pipe(Effect.flatMap(flow(String.trim, Option.liftPredicate(String.isNonEmpty), Option.map(Schema.decodeEffect(Export)), Effect.transposeOption)), Effect.mapError(ShellError.of({ _tag: 'Host' }, `carapace ${program} export`)));
+    static readonly describe = (program: string) =>
+        Carapace.#run(program, 'export').pipe(Effect.flatMap(flow(String.trim, Option.liftPredicate(String.isNonEmpty), Option.map(Schema.decodeEffect(Export)), Effect.transposeOption)), Effect.mapError(ShellError.from({ _tag: 'Host' }, CommandLine.display(['carapace', program, 'export']))));
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

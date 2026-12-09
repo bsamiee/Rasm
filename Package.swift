@@ -274,7 +274,8 @@ let tests: [Target] = [
     .testTarget(
         name: "AutomationTests",
         dependencies: [
-            "Applications", "Automation", "Encoding", "Processes", .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "CustomDump", package: "swift-custom-dump"),
+            "AppleEvents", "Applications", "Automation", "AutomationServer", "Diagnostics", "DocumentRecognition", "Encoding", "Host", "Processes", "RPC",
+            .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "CustomDump", package: "swift-custom-dump"),
             .product(name: "PropertyBased", package: "swift-property-based"), .product(name: "Subprocess", package: "swift-subprocess"),
         ],
         path: "tests/libs/swift/macos/Automation",

@@ -8,7 +8,7 @@ const RuleConfig = Schema.Record(Schema.String, Schema.Union([Schema.String, Sch
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class RuleExecutors extends Context.Service<RuleExecutors>()('@rasm/schema-registry/rules/RuleExecutors', {
+class Rules extends Context.Service<Rules>()('@rasm/schema-registry/rules', {
     make: Effect.fnUntraced(function* ({
         executors = [],
         encryption = [],
@@ -25,8 +25,8 @@ class RuleExecutors extends Context.Service<RuleExecutors>()('@rasm/schema-regis
         readonly ruleConfig?: typeof RuleConfig.Type;
     } = {}) {
         const clock = yield* Clock.Clock;
-        const configuration = SchemaRegistryError.of({ _tag: 'Configuration' }, RuleRegistry.name);
-        yield* Effect.forEach(kms, (driver) => Effect.try({ try: () => Option.getOrElse(Option.liftThrowable(getKmsDriver)(driver.PREFIX), () => driver.register()), catch: SchemaRegistryError.of({ _tag: 'Configuration' }, driver.PREFIX) }), { discard: true });
+        const configuration = SchemaRegistryError.from({ _tag: 'Configuration' }, RuleRegistry.name);
+        yield* Effect.forEach(kms, (driver) => Effect.try({ try: () => Option.getOrElse(Option.liftThrowable(getKmsDriver)(driver.PREFIX), () => driver.register()), catch: SchemaRegistryError.from({ _tag: 'Configuration' }, driver.PREFIX) }), { discard: true });
         const registry = yield* Effect.acquireRelease(
             Effect.try({
                 try: () => {
@@ -47,9 +47,9 @@ class RuleExecutors extends Context.Service<RuleExecutors>()('@rasm/schema-regis
         return { registry, ruleConfig: yield* Effect.orDie(Schema.encodeEffect(RuleConfig)(ruleConfig)) };
     }),
 }) {
-    static readonly layer = flow(RuleExecutors.make, Layer.effect(RuleExecutors));
+    static readonly layer = flow(Rules.make, Layer.effect(Rules));
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { RuleExecutors };
+export { Rules };

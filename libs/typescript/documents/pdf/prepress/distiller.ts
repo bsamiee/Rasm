@@ -8,8 +8,8 @@ import { Ghostscript } from '#/prepress/ghostscript';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const OUTPUT = 'distilled.pdf';
-const LEVELS = ['1b', '2b', '3b', 'x1a', 'x3', 'x4'] as const satisfies readonly (typeof Standard.Type)[];
-const FAMILIES: Partial<Record<(typeof Standard.facts)[typeof Standard.Type]['family'], { readonly device: string; readonly subtype: string; readonly info: typeof Metadata.Info.Type }>> = {
+const LEVELS = ['1b', '2b', '3b', 'x1a', 'x3', 'x4'] as const satisfies readonly Standard[];
+const FAMILIES: Partial<Record<(typeof Standard.facts)[Standard]['family'], { readonly device: string; readonly subtype: string; readonly info: typeof Metadata.Info.Type }>> = {
     A: { device: 'PDFA', subtype: 'GTS_PDFA1', info: {} },
     X: { device: 'PDFX', subtype: 'GTS_PDFX', info: { Trapped: 'False' } },
 };
@@ -70,7 +70,7 @@ class Parameters extends Schema.Opaque<Parameters>()(
         MonoImageResolution: Schema.optionalKey(Resolution),
         MonoImageDownsampleType: Schema.optionalKey(Downsample),
         MonoImageFilter: Schema.optionalKey(Name(['CCITTFaxEncode', 'FlateEncode', 'RunLengthEncode'])),
-    }).check(Schema.makeFilter(({ OutputIntent: intent, OutputICCProfile: profile }) => intent === undefined || profile === undefined || 'OutputICCProfile absent beside OutputIntent, as the intent DestOutputProfile is the output profile')),
+    }).check(Schema.makeFilter(({ OutputIntent: intent, OutputICCProfile: profile }) => intent === undefined || profile === undefined || 'OutputICCProfile or OutputIntent, not both')),
 ) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -86,7 +86,7 @@ const distill = Effect.fn('Distiller.distill')(function* (bytes: Uint8Array, par
             return !catalog.get('StructTreeRoot').isNull() || catalog.get('MarkInfo').get('Marked').asBoolean();
         }),
     );
-    yield* Effect.when(PdfError.of({ _tag: 'Unsupported', engine: 'ghostscript' }, 'tagged document')(), Effect.succeed(tagged));
+    yield* Effect.fail(PdfError.of({ _tag: 'Unsupported', engine: 'ghostscript' }, 'tagged document')).pipe(Effect.when(Effect.succeed(tagged)));
     const target = yield* Option.fromUndefinedOr(intent).pipe(
         Option.map((wanted) => {
             const { family, part } = Standard.facts[wanted.standard];
@@ -104,7 +104,7 @@ const distill = Effect.fn('Distiller.distill')(function* (bytes: Uint8Array, par
         output: OUTPUT,
         parameters: { ...distiller, ...Option.match(target, { onNone: () => ({}), onSome: ({ device, part, wanted }) => ({ [device]: part, OutputICCProfile: { file: wanted.DestOutputProfile } }) }) },
     });
-    const written = yield* Effect.fromOption(Record.get(files, OUTPUT)).pipe(Effect.mapError(PdfError.of({ _tag: 'Engine', engine: 'ghostscript' }, 'distilled document')));
+    const written = yield* Effect.fromOption(Record.get(files, OUTPUT), () => PdfError.of({ _tag: 'Engine', engine: 'ghostscript' }, 'distilled document'));
     return yield* Option.match(target, {
         onNone: () => Effect.succeed(written),
         onSome: Effect.fnUntraced(function* ({ wanted: { standard, DestOutputProfile: profile, ...condition }, subtype, info }) {
@@ -118,7 +118,7 @@ const distill = Effect.fn('Distiller.distill')(function* (bytes: Uint8Array, par
                     });
                     document.getTrailer().get('Root').put('OutputIntents', [declared]);
                 },
-                catch: PdfError.of({ _tag: 'Engine', engine: 'mupdf' }, 'output intent'),
+                catch: PdfError.from({ _tag: 'Engine', engine: 'mupdf' }, 'output intent'),
             });
             yield* Metadata.write(document, { info, claims: [standard] });
             return yield* Document.save(document);

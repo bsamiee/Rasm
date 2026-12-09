@@ -1,5 +1,5 @@
 import { SlackChat, SlackWebApi } from '@effect/chat-slack';
-import { Array, Config, Effect, Layer, Option, Schema } from 'effect';
+import { Array, Cause, Config, Effect, Layer, Option, Schema } from 'effect';
 import { Chat, type ChatAdapter, type ChatError } from 'effect/chat';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -10,11 +10,11 @@ const cleanupAttachFailure = Effect.fn('Slack.cleanupAttachFailure')(function* (
     const [chat, api] = yield* Effect.all([Chat.Chat, SlackWebApi.SlackWebApi]);
     const messageDeleted = yield* chat.delete(failure.thread, failure.messageId).pipe(
         Effect.as(true),
-        Effect.catch((error) => Effect.logWarning('Slack orphan message cleanup failed', error).pipe(Effect.as(false))),
+        Effect.catch((error) => Effect.logWarning('Slack orphan message cleanup failed', Cause.fail(error)).pipe(Effect.as(false))),
     );
     const [deletedFileIds, failedFileIds] = yield* Effect.partition(failure.fileIds, (fileId) =>
         api.call('files.delete', { file: fileId }, { write: true }).pipe(
-            Effect.tapError((error) => Effect.logWarning('Slack orphan file cleanup failed', error)),
+            Effect.tapError((error) => Effect.logWarning('Slack orphan file cleanup failed', Cause.fail(error))),
             Effect.mapBoth({ onSuccess: () => fileId, onFailure: () => fileId }),
         ),
     );
@@ -25,7 +25,7 @@ const loadConfig = (prefix = 'slack') =>
     Config.all({
         botToken: Config.Redacted('botToken'),
         teamId: Config.String('teamId'),
-        signingSecret: Config.Redacted('signingSecret'),
+        signingSecret: Config.option(Config.Redacted('signingSecret')),
         appId: Config.String('appId'),
     }).pipe(Config.nested(prefix));
 

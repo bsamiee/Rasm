@@ -37,7 +37,7 @@ class Office extends Context.Service<Office, { readonly convert: (file: Source, 
                 );
                 return new Uint8Array(yield* response.arrayBuffer);
             },
-            (effect, { name }) => Effect.mapError(effect, (error) => PdfError.of(Office.#reason(error), name)(error)),
+            (effect, { name }) => Effect.mapError(effect, (error) => PdfError.of(Office.#reason(error), name, error)),
         );
 
     static readonly #formats = Conformance.match({

@@ -4,11 +4,10 @@ import { env } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { hashArray } from '@nx/devkit';
-import { paths } from '@rasm/nx/paths';
-import { Platform } from '@rasm/nx/platform';
-import { run } from '@rasm/process/run';
+import { paths } from '@rasm/nx/workspace/paths';
+import { Platform } from '@rasm/nx/workspace/platform';
+import { run } from '@rasm/process/child/run';
 import { Array, Cause, Data, Effect, FileSystem, identity, Match, Option, Order, type PlatformError, Predicate, Record, Schema, SchemaTransformation, String, Struct } from 'effect';
-import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -187,7 +186,7 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
     // --- [RECORDS]
 
     get records() {
-        return join(workspaceDataDirectoryForWorkspace(this.workspaceRoot), 'cpp', hashArray([this.tree]));
+        return join(paths.dataDirectory(this.workspaceRoot), 'cpp', hashArray([this.tree]));
     }
 
     prune(declared: ReadonlySet<string>) {

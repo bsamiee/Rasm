@@ -41,7 +41,7 @@ class SchemaRegistry extends Context.Service<SchemaRegistry>()('@rasm/schema-reg
     make: Effect.fnUntraced(function* (config: RegistryConfig) {
         const context = yield* Effect.context<never>();
         const http = yield* HttpClient.HttpClient;
-        const configuration = SchemaRegistryError.of({ _tag: 'Configuration' }, config.baseURLs[0]);
+        const configuration = SchemaRegistryError.from({ _tag: 'Configuration' }, config.baseURLs[0]);
         const encoded = yield* Effect.mapError(Schema.encodeEffect(RegistryConfig)(config), configuration);
         const client = yield* Effect.acquireRelease(
             Effect.try({

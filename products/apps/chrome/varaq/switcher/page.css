@@ -1,0 +1,297 @@
+@import '../theme/tokens.css';
+
+/* --- [PAGE] ------------------------------------------------------------------------- */
+
+:root {
+    --ring: light-dark(oklch(from var(--accent) min(l, 0.4) c h), oklch(from var(--accent) max(l, 0.7) c h));
+    --soft: oklch(from var(--ink) l c h / if(media(prefers-contrast: more): 1; else: 0.88));
+    --card-fill: if(media(prefers-contrast: more): Canvas; else: light-dark(oklch(100% 0 0deg), oklch(from var(--seed) 23% 0.03 h)));
+    --flip: 1;
+
+    overflow: clip;
+    color: var(--ink);
+    color-scheme: light dark;
+
+    &:dir(rtl) {
+        --flip: -1;
+    }
+}
+
+#cards,
+#none,
+#bar {
+    position: absolute;
+    inset-block-start: calc(var(--top) + var(--pad));
+    inset-inline: 0;
+    block-size: var(--card-block);
+    margin: auto;
+    font: 500 0.8125rem / 1.3 system-ui;
+}
+
+#cards {
+    pointer-events: none;
+    isolation: isolate;
+}
+
+#none {
+    align-content: center;
+    font-size: 1rem;
+    text-align: center;
+    pointer-events: none;
+}
+
+/* --- [CARD] ------------------------------------------------------------------------- */
+
+@property --tier {
+    inherits: true;
+    initial-value: 0;
+    syntax: '<integer>';
+}
+
+.card {
+    --count: sibling-count();
+    --flat: --flat();
+    --slot: calc(sibling-index() - 1 - clamp(0, var(--middle, 0) - round(down, var(--flat) / 2), var(--count) - var(--flat)));
+    --tier: calc(min(0, var(--slot)) + max(0, var(--slot) - var(--flat) + 1));
+    --scale: if(style(--tier: 0): 1; else: calc(var(--size) - 0.07 * (abs(var(--tier)) - 1)));
+    --move: 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
+
+    position: absolute;
+    inset: 0;
+    z-index: calc(var(--tiers) - abs(var(--tier)));
+    box-sizing: border-box;
+    display: if(style(abs(var(--tier)) > var(--tiers)): none; else: grid);
+    gap: 8px;
+    place-content: center;
+    justify-items: center;
+    inline-size: var(--card-inline);
+    padding-inline: 16px;
+    margin: auto;
+    text-align: center;
+    pointer-events: auto;
+    cursor: pointer;
+    background: var(--card-fill);
+    border: if(media(prefers-contrast: more) or media(forced-colors: active): 1px solid CanvasText; else: none);
+    border-radius: 18px;
+    corner-shape: squircle;
+    box-shadow: if(style(--tier: 0): none; else: 0 4px 16px var(--shadow));
+    transform: if(style(--tier: 0): none; else: perspective(var(--perspective)) rotateY(calc(-1 * var(--flip) * sign(var(--tier)) * var(--tilt))));
+    scale: var(--scale);
+    translate: calc(var(--flip) * ((var(--slot) - var(--tier) - (var(--flat) - 1) / 2) * var(--pitch) + sign(var(--tier)) * (var(--card-inline) / 2 + var(--stack) - (var(--tiers) - abs(var(--tier))) * var(--lean) - var(--near) * var(--scale))));
+    transition: if(media(prefers-reduced-motion: reduce): none; else: transform var(--move), scale var(--move), translate var(--move));
+
+    &[aria-selected='true'] {
+        outline: if(media(forced-colors: active): 4px solid Highlight; else: 2px solid var(--ring));
+    }
+
+    &:has(> .asleep:not([hidden])) {
+        align-content: start;
+        padding-block-start: 12px;
+
+        > :is(.shot, .shot:not([src]) + .icon) {
+            opacity: 0.5;
+            filter: saturate(0.35);
+        }
+    }
+}
+
+.shot {
+    position: absolute;
+    inset: 0;
+    place-self: stretch;
+    object-fit: cover;
+    object-position: top;
+    border-radius: inherit;
+    corner-shape: inherit;
+}
+
+.shot:not([src]),
+#cards:not(:empty) ~ #none {
+    display: none;
+}
+
+.icon {
+    inline-size: 32px;
+    block-size: 32px;
+}
+
+.title,
+.host,
+.group {
+    max-block-size: 2lh;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    overflow-wrap: anywhere;
+    unicode-bidi: plaintext;
+}
+
+.title,
+.asleep,
+.shot[src] + .icon {
+    color: var(--soft);
+    opacity: if(style(--tier: 0): 1; else: 0);
+}
+
+/* --- [MARKS] ------------------------------------------------------------------------ */
+
+.card::after,
+.shot[src] + .icon,
+:is(.group, .pin, .audio, .asleep) {
+    position: absolute;
+    inset: 8px;
+    box-sizing: border-box;
+    place-self: start end;
+    align-content: center;
+    min-inline-size: 24px;
+    block-size: 24px;
+    padding-inline: 8px;
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+    background: var(--card-fill);
+    border: inherit;
+    border-radius: 9px;
+    corner-shape: squircle;
+}
+
+.shot[src] + .icon {
+    place-self: end start;
+    inline-size: 26px;
+    block-size: 26px;
+    padding: 4px;
+}
+
+.group {
+    --tone: oklch(from var(--color, transparent) clamp(0.55, l, 0.78) min(c, 0.2) h);
+
+    justify-self: start;
+    max-inline-size: 70%;
+    color: contrast-color(var(--tone));
+    white-space: nowrap;
+    background: var(--tone);
+}
+
+.pin,
+.audio {
+    padding-inline: 0;
+    font-size: 0;
+}
+
+.pin:not([hidden]) + .audio {
+    inset-inline-end: 36px;
+}
+
+.asleep,
+.card::after {
+    inset: 10px;
+    align-self: end;
+}
+
+.card:not(:first-child, :last-child)::after {
+    justify-self: if(style(--tier < 0): start; else: end);
+    content: if(style(abs(var(--tier)) = var(--tiers)): '+' counter(beyond) / ''; else: none);
+    counter-set: beyond if(style(--tier < 0): calc(sibling-index() - 1); else: calc(var(--count) - sibling-index()));
+}
+
+/* --- [GLYPHS] ----------------------------------------------------------------------- */
+
+:is(.pin, .audio, #bar)::before {
+    display: inline-block;
+    inline-size: 15px;
+    block-size: 15px;
+    forced-color-adjust: preserve-parent-color;
+    content: '';
+    background: currentcolor;
+    mask: var(--glyph) center / contain no-repeat;
+}
+
+.pin {
+    --glyph: url('@material-symbols/svg-400/rounded/keep.svg');
+}
+
+.audio {
+    --glyph: url('@material-symbols/svg-400/rounded/volume_up.svg');
+}
+
+/* --- [BAR] -------------------------------------------------------------------------- */
+
+#bar,
+#caption {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    padding-inline: 18px 14px;
+}
+
+#bar {
+    --glyph: url('@material-symbols/svg-400/rounded/search.svg');
+
+    inset-block-start: var(--bar-top);
+    box-sizing: border-box;
+    inline-size: var(--bar-inline);
+    block-size: var(--bar-block);
+    font-size: 0.875rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--soft);
+    white-space: nowrap;
+}
+
+#bar:has(#query:read-only) > :not(#caption),
+#bar:has(#query:read-only)::before,
+#query:read-write ~ #caption,
+.shot[src] ~ .title {
+    opacity: 0;
+}
+
+#bar::before,
+#caption .icon {
+    flex: none;
+    inline-size: 22px;
+    block-size: 22px;
+}
+
+#query {
+    all: unset;
+    flex: 1;
+    min-inline-size: 0;
+    font-size: 1.1875rem;
+    font-weight: 400;
+    color: var(--ink);
+    caret-color: var(--ring);
+
+    &::placeholder {
+        color: var(--soft);
+    }
+}
+
+#caption {
+    position: absolute;
+    inset: 0;
+    margin: 0;
+
+    .title {
+        font-size: 1.0625rem;
+        color: var(--ink);
+    }
+
+    .host {
+        margin-inline-end: auto;
+        font-size: 1rem;
+        font-weight: 400;
+    }
+}
+
+kbd {
+    box-sizing: border-box;
+    flex: none;
+    align-content: center;
+    min-inline-size: 26px;
+    block-size: 26px;
+    padding-inline: 6px;
+    font: 500 0.8125rem / 1 system-ui;
+    text-align: center;
+    border: if(media(forced-colors: active): 1px solid CanvasText; else: none);
+    border-radius: 8px;
+    corner-shape: squircle;
+    box-shadow: inset 0 0 0 1px var(--line);
+}

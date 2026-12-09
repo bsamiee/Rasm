@@ -32,7 +32,7 @@ const run = Effect.fn('Ghostscript.run')(function* ({
     const subject = `ghostscript ${device}`;
     const chunks: Record<'stdout' | 'stderr', Uint8Array<ArrayBuffer>[]> = { stdout: [], stderr: [] };
     const module = MutableRef.make(Option.none<MainModule>());
-    const { main } = yield* Effect.tryPromise({ try: () => import('@u1f992/gs-wasm'), catch: PdfError.of({ _tag: 'Unavailable' }, '@u1f992/gs-wasm') });
+    const { main } = yield* Effect.tryPromise({ try: () => import('@u1f992/gs-wasm'), catch: PdfError.from({ _tag: 'Unavailable' }, '@u1f992/gs-wasm') });
     const supplied = Record.filterMap(parameters, (value) => (Predicate.hasProperty(value, 'file') ? Result.succeed(value.file) : Result.failVoid));
     const switches = Record.collect(parameters, (key, value: Parameter) =>
         Match.value(value).pipe(
@@ -59,11 +59,11 @@ const run = Effect.fn('Ghostscript.run')(function* ({
                 };
                 instance.setStdio(null, collect('stdout'), collect('stderr'));
             }),
-        catch: PdfError.of({ _tag: 'Engine', engine: 'ghostscript' }, subject),
+        catch: PdfError.from({ _tag: 'Engine', engine: 'ghostscript' }, subject),
     });
     const { stdout, stderr } = yield* Effect.all(Record.map(chunks, (parts) => Effect.promise(() => new Blob(parts).text())));
-    yield* Effect.when(PdfError.of({ _tag: 'Exit', engine: 'ghostscript', code }, subject)(stderr), Effect.succeed(code !== 0));
-    const gs = yield* module.pipe(MutableRef.get, Effect.fromOption, Effect.mapError(PdfError.of({ _tag: 'Engine', engine: 'ghostscript' }, subject)));
+    yield* Effect.fail(PdfError.of({ _tag: 'Exit', engine: 'ghostscript', code }, subject, stderr)).pipe(Effect.when(Effect.succeed(code !== 0)));
+    const gs = yield* Effect.fromOption(MutableRef.get(module), () => PdfError.of({ _tag: 'Engine', engine: 'ghostscript' }, subject));
     const written = yield* Schema.decodeUnknownEffect(Listing)(gs.FS.readdir(ROOT.output)).pipe(
         Effect.flatMap((names) => Effect.filter(names, (name) => Effect.map(Schema.decodeUnknownEffect(Entry)(gs.FS.stat(`${ROOT.output}/${name}`)), ({ mode }) => gs.FS.isFile(mode)))),
         Effect.orDie,

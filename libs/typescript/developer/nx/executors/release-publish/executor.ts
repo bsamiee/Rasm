@@ -2,8 +2,9 @@ import { join } from 'node:path';
 import { FsTree, quoteShellArg, runCommandsExecutor } from '@nx/devkit/internal';
 import { Array, Cause, Config, Console, Effect, FileSystem, Option, Record, Schema, SemVer, Struct } from 'effect';
 import { createReleaseGraph } from 'nx/src/command-line/release/utils/release-graph';
+import { NxError } from '#/errors';
 import { executor } from '#/executor';
-import { releaseTag } from '#/release-tag';
+import { releaseTag } from '#/release/tag';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -13,14 +14,12 @@ const substitute = (values: Record.ReadonlyRecord<string, string>) => (template:
 
 const releasePublish = executor(
     Schema.Struct({
-        dryRun: Schema.Boolean.annotate({ description: 'Prints gate decisions and expanded commands and runs preview without requiring a tag or credentials, default from NX_DRY_RUN' }).pipe(Schema.optionalKey),
+        dryRun: executor.dryRun.annotate({ description: 'Prints gate decisions and expanded commands and runs preview without requiring a tag or credentials, default from NX_DRY_RUN' }),
         commands: Schema.NonEmptyArray(Schema.String).annotate({ description: 'Shell commands run serially through nx:run-commands; tokens {args.file}, {args.version}, {args.tag}, {args.distTag}, and {args.scratch} substitute shell-quoted' }),
         preview: Schema.Array(Schema.String).annotate({ description: 'Shell commands run serially in dry-run mode' }).pipe(Schema.optionalKey),
-        credentials: Schema.Array(Schema.String)
-            .annotate({ description: 'Environment variables that must all be set and non-empty to publish, unset or empty skipping the publish', default: [] })
-            .pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
-        cwd: Schema.String.annotate({ description: 'Working directory relative to the workspace root', default: '.' }).pipe(Schema.withDecodingDefaultKey(Effect.succeed('.'))),
-        env: Schema.Record(Schema.String, Schema.String).annotate({ description: 'Environment variables supplied to the commands' }).pipe(Schema.optionalKey),
+        credentials: executor.defaulted(Schema.Array(Schema.String), [], 'Environment variables that must all be set and non-empty to publish, unset or empty skipping the publish'),
+        cwd: executor.cwd,
+        env: executor.env,
     }).annotate({
         hidden: true,
         description: 'Publishes release files after gating on HEAD tag, credentials, and registry version check, substituting shell-quoted tokens',
@@ -66,10 +65,14 @@ const releasePublish = executor(
             Effect.forEach(expand(commands), (line) => Console.log(`would run: ${line}`), { discard: true }),
             Effect.succeed(dryRun),
         );
-        return yield* Array.match(expand(dryRun ? (preview ?? []) : commands), {
-            onEmpty: () => Effect.succeed(true),
-            onNonEmpty: (list) => Effect.promise(() => runCommandsExecutor({ commands: list, cwd, ...(env !== undefined && { env: { ...env } }), parallel: false, __unparsed__: [...__unparsed__] }, context)).pipe(Effect.map(Struct.get('success'))),
-        });
+        const planned = expand(dryRun ? (preview ?? []) : commands);
+        yield* Effect.when(
+            Effect.tryPromise({
+                try: () => runCommandsExecutor({ commands: planned, cwd, ...(env !== undefined && { env: { ...env } }), parallel: false, __unparsed__: [...__unparsed__] }, context),
+                catch: NxError.from({ _tag: 'Refused', detail: 'release publish command failed' }, project.name),
+            }).pipe(Effect.filterOrFail(Struct.get('success'), () => NxError.of({ _tag: 'Refused', detail: 'release publish command failed' }, project.name))),
+            Effect.succeed(Array.isReadonlyArrayNonEmpty(planned)),
+        );
     },
 );
 

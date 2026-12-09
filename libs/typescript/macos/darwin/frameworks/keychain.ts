@@ -56,9 +56,9 @@ class Keychain extends Context.Service<Keychain>()('@rasm/darwin/frameworks/keyc
             );
         const decodeResult = (attributes: Attributes) => (found: bigint) => Option.map(cf.readValue(found), (value) => decodeItem(value, attributes.kSecClass));
         return {
-            copyMatching: (query: Attributes) =>
+            find: (query: Attributes) =>
                 encode(query).pipe(
-                    Effect.flatMap((encoded) => cf.checkStatus(call('copyMatching', functions.SecItemCopyMatching), ({ result }) => functions.SecItemCopyMatching(encoded, result))),
+                    Effect.flatMap((encoded) => cf.checkStatus(call('find', functions.SecItemCopyMatching), ({ result }) => functions.SecItemCopyMatching(encoded, result))),
                     Effect.map(decodeResult(query)),
                     Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
                     Effect.scoped,

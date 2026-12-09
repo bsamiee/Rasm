@@ -1,11 +1,11 @@
 import { JSON_TYPE, JsonDeserializer, type JsonSerdeConfig, JsonSerializer } from '@confluentinc/schemaregistry';
 import { Effect, identity, JsonSchema, Record, Result, Schema, Struct } from 'effect';
 import { SchemaRegistryError } from '#/errors';
-import { ConfluentSerde } from '#/formats/serde';
+import { ConfluentCodec } from '#/formats/confluent-codec';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type JsonOptions = ConfluentSerde & JsonSerdeConfig & Schema.ToJsonSchemaOptions & { readonly dialect?: keyof typeof dialects; readonly title?: string };
+type JsonOptions = ConfluentCodec & JsonSerdeConfig & Schema.ToJsonSchemaOptions & { readonly dialect?: keyof typeof dialects; readonly title?: string };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -28,13 +28,13 @@ const toJsonSchema = <S extends Schema.Top>(schema: S, options: JsonOptions = {}
     return { $schema: dialect.$schema, ...document.schema, ...Struct.pick(options, ['title']), ...(Record.isEmptyRecord(document.definitions) ? {} : { [dialect.definitions]: document.definitions }) };
 };
 
-const toSchemaInfo = <S extends Schema.Top>(schema: S, options: JsonOptions = {}) => Result.try({ try: () => toJsonSchema(schema, options), catch: SchemaRegistryError.fromForeign(JSON_TYPE) }).pipe(Result.flatMap((document) => ConfluentSerde.toSchemaInfo(JSON_TYPE)(document, options)));
+const toSchemaInfo = <S extends Schema.Top>(schema: S, options: JsonOptions = {}) => Result.try({ try: () => toJsonSchema(schema, options), catch: SchemaRegistryError.fromForeign(JSON_TYPE) }).pipe(Result.flatMap((document) => ConfluentCodec.toSchemaInfo(JSON_TYPE)(document, options)));
 
 const codec = <S extends Schema.Top>(schema: S, options: JsonOptions = {}) =>
     toSchemaInfo(schema, options).pipe(
         Effect.fromResult,
         Effect.flatMap((schemaInfo) =>
-            ConfluentSerde.codec({
+            ConfluentCodec.codec({
                 message: Schema.toCodecJson(schema),
                 schemaInfo,
                 Serializer: JsonSerializer,
@@ -44,7 +44,7 @@ const codec = <S extends Schema.Top>(schema: S, options: JsonOptions = {}) =>
         ),
     );
 
-const JsonContract = {
+const JsonFormat = {
     toJsonSchema,
     toSchemaInfo,
     codec,
@@ -52,4 +52,4 @@ const JsonContract = {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { JsonContract };
+export { JsonFormat };

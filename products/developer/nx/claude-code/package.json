@@ -21,17 +21,20 @@
     },
     "exports": {
         ".": "./plugin.ts",
-        "./version-actions": "./version-actions.ts",
         "./generators.json": "./generators.json",
-        "./generators/*": "./generators/*/generator.ts",
+        "./generators/*/generator": "./generators/*/generator.ts",
+        "./version-actions": "./version-actions.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
+        "imports": {
+            "#/*": "./dist/*.js"
+        },
         "exports": {
             ".": "./dist/plugin.js",
-            "./version-actions": "./dist/version-actions.js",
             "./generators.json": "./generators.json",
-            "./generators/*": "./dist/generators/*/generator.js",
+            "./generators/*/generator": "./dist/generators/*/generator.js",
+            "./version-actions": "./dist/version-actions.js",
             "./package.json": "./package.json"
         },
         "access": "public"
@@ -43,12 +46,10 @@
     },
     "devDependencies": {
         "@nx/devkit": "catalog:",
-        "@types/node": "catalog:",
-        "nx": "catalog:"
+        "@types/node": "catalog:"
     },
     "peerDependencies": {
-        "@nx/devkit": "catalog:peers",
-        "nx": "catalog:peers"
+        "@nx/devkit": "catalog:peers"
     },
     "engines": {
         "node": ">=27.0.0-0"

@@ -7,7 +7,7 @@ import { type Component, UiSchema, Validation } from 'effect/ui';
 import { KeyMap } from '#/keymap';
 import { Overlay } from '#/overlay';
 import { Theme } from '#/theme';
-import { Actions } from '#/widgets/actions';
+import { ActionRow } from '#/widgets/action-row';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -55,7 +55,18 @@ const make = <const F extends Record.ReadonlyRecord<string, Field>>(fields: F, o
     const validated = (form: (typeof validation.State)['Type']) =>
         validation.validate(
             form,
-            Record.intersection(form.values, fields, (text, { schema = Schema.String }) => Schema.decodeResult(schema)(text).pipe(Result.match({ onSuccess: () => [], onFailure: ({ issue }) => Array.map(issues(issue).issues, ({ message }) => message) }), AsyncResult.success)),
+            Record.intersection(form.values, fields, (text, { schema = Schema.String }) =>
+                AsyncResult.success(
+                    String.isEmpty(text)
+                        ? []
+                        : Schema.decodeResult(schema)(text).pipe(
+                              Result.match({
+                                  onSuccess: () => [],
+                                  onFailure: ({ issue }) => Array.map(issues(issue).issues, ({ message }) => message),
+                              }),
+                          ),
+                ),
+            ),
         );
     return OpenTui.component({
         name: 'Form',
@@ -143,7 +154,7 @@ const make = <const F extends Record.ReadonlyRecord<string, Field>>(fields: F, o
                             );
                     }),
                 ),
-                Actions(h, { props: { labels: [submit], selected: 0, focused: focus === Array.lastNonEmpty(stops), ground }, onEmit: () => Message.Submitted() }),
+                ActionRow(h, { props: { labels: [submit], selected: 0, focused: focus === Array.lastNonEmpty(stops), ground }, onEmit: () => Message.Submitted() }),
             );
         },
     });
@@ -161,7 +172,7 @@ const Form = {
         placement,
     }: Omit<Component.Props<ReturnType<typeof make<F>>>, 'ground'> & Validation.Options & { readonly fields: F; readonly title?: string | undefined; readonly placement?: (typeof Overlay.Placement)['Type'] | undefined }) => {
         const form = make(fields, { mode, errors });
-        return Overlay.use((overlay) => overlay.open({ frame: { title }, placement, content: form, props: ({ ground }) => ({ submit, initial, ground }), result: form.events, settle: Option.some })).pipe(
+        return Overlay.use((overlay) => overlay.open({ frame: { title }, placement, content: form, props: ({ ground }) => ({ submit, initial, ground }), result: form.events, settle: Option.some, close: () => Effect.succeedSome({ _tag: 'Cancelled' as const }) })).pipe(
             Effect.map((event) => Match.valueTags(event, { Submitted: ({ values }) => Option.some(values), Cancelled: () => Option.none() })),
         );
     },

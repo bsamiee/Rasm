@@ -1,10 +1,10 @@
 import { dirname, join, relative } from 'node:path';
 import { executor } from '@rasm/nx/executor';
-import { newest } from '@rasm/nx/newest';
-import { run } from '@rasm/process/run';
+import { selectNewest } from '@rasm/nx/release/select-newest';
+import { run } from '@rasm/process/child/run';
 import { Array, Cache, Cause, Console, DateTime, Effect, FileSystem, Option, Record, Result, Schema, SemVer, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
-import { runCommand } from '#/command';
+import { runSanitized } from '#/run-sanitized';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -27,9 +27,9 @@ class ContainerUpgrade extends Schema.Opaque<ContainerUpgrade>()(
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const upgradeSwift = executor(
+const upgrade = executor(
     Schema.Struct({
-        dryRun: Schema.Boolean.annotate({ description: 'Default from NX_DRY_RUN' }).pipe(Schema.optionalKey),
+        dryRun: executor.dryRun,
         packages: Schema.Array(Schema.String)
             .annotate({ description: 'Package folders, each passed as --package-path', default: [] })
             .pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
@@ -60,7 +60,7 @@ const upgradeSwift = executor(
             Effect.fnUntraced(function* ({ package: folder, url, from }) {
                 const tags = yield* Cache.get(tagCache, url);
                 const [file, stated] = [join(root, folder, 'Package.swift'), SemVer.format(from)];
-                return Option.match(newest(from, tags), {
+                return Option.match(selectNewest(from, tags), {
                     onNone: () => Result.failVoid,
                     onSome: (head) => Result.succeed({ ...head, file, url, from: stated, to: SemVer.format(head.version), bound: new RegExp(`(?<="${RegExp.escape(url)}"[^)]*?")${RegExp.escape(stated)}(?=")`, 'u') }),
                 });
@@ -83,7 +83,7 @@ const upgradeSwift = executor(
                 ),
             { discard: true },
         );
-        yield* Effect.forEach(packages, (folder) => runCommand(['swift', 'package', '--package-path', folder, 'update', ...(dryRun ? ['--dry-run'] : [])], { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }), { discard: true });
+        yield* Effect.forEach(packages, (folder) => runSanitized(['swift', 'package', '--package-path', folder, 'update', ...(dryRun ? ['--dry-run'] : [])], { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }), { discard: true });
         yield* Effect.forEach(
             containers,
             Effect.fnUntraced(function* ({ lock, cloned, seed, resolve }) {
@@ -93,7 +93,7 @@ const upgradeSwift = executor(
                     ? Console.log(`would clean: ${cloned}`).pipe(Effect.andThen(Effect.forEach(Array.fromNullishOr(seed), (held) => Console.log(`would link: ${lock} -> ${relative(dirname(lock), held)}`), { discard: true })), Effect.andThen(Console.log(`would run: ${CommandLine.display(resolve)}`)))
                     : Effect.forEach([join(root, cloned, 'workspace-state.json'), join(root, cloned, 'checkouts'), lockPath], (at) => fs.remove(at, { recursive: true, force: true }), { concurrency: 'unbounded', discard: true }).pipe(
                           Effect.andThen(Effect.forEach(seeded, (held) => fs.makeDirectory(dirname(lockPath), { recursive: true }).pipe(Effect.andThen(fs.symlink(relative(dirname(lock), held), lockPath))), { discard: true })),
-                          Effect.andThen(runCommand(resolve, { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' })),
+                          Effect.andThen(runSanitized(resolve, { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' })),
                       );
             }),
             { discard: true },
@@ -103,4 +103,4 @@ const upgradeSwift = executor(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { upgradeSwift };
+export { upgrade };

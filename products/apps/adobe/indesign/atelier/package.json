@@ -3,6 +3,9 @@
     "private": true,
     "description": "UXP plugin linking InDesign to Atelier's MCP server with document tools",
     "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "dependencies": {
         "@rasm/indesign": "workspace:*",
         "@rasm/macos-automation": "workspace:*",

@@ -1,15 +1,15 @@
 import { cloudflare } from '@cloudflare/vite-plugin';
 import { DevToolsVite } from '@effect/ui-devtools/node';
 import { readySignal } from '@rasm/nx/ready-signal';
-import { pdfjs } from '@rasm/pdf/viewer/vite';
+import { pdfViewerAssets } from '@rasm/pdf/viewer/vite.node';
 import { checks } from '@rasm/vite/checks';
-import { assetHeaders } from '@rasm/web-hosting/vite/asset-headers';
-import { nodeServer } from '@rasm/web-hosting/vite/node';
-import { siteAssets } from '@rasm/web-hosting/vite/site-assets';
-import { ingest } from '@rasm/web-media/ingest/vite';
+import { assetHeaders } from '@rasm/web-hosting/vite/asset-headers.node';
+import { nodeServer } from '@rasm/web-hosting/vite/node-server.node';
+import { siteAssets } from '@rasm/web-hosting/vite/site-assets.node';
+import { ingest } from '@rasm/web-media/ingest/vite.node';
 import { defineConfig, type PluginOption } from 'vite';
 import hosting from '#/hosting.config';
-import { Labels } from '#/media/labels';
+import { Labels } from '#/model/labels';
 import theme from '#/theme.config';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -22,5 +22,16 @@ const devTools: PluginOption = DevToolsVite.plugin({
 
 export default defineConfig({
     build: { target: 'esnext', sourcemap: true },
-    plugins: [checks(), theme.plugin(), devTools, pdfjs, ingest, readySignal(), siteAssets({ scheme: theme.color, fill: 'accent', background: 'canvas', icon: 'icons/mark.svg', manifest: { name: Labels.siteName } }), cloudflare({ types: { generate: false } }), assetHeaders(hosting), nodeServer('./server/main.ts')],
+    plugins: [
+        checks(),
+        theme.plugin(),
+        devTools,
+        pdfViewerAssets,
+        ingest,
+        readySignal(),
+        siteAssets({ scheme: theme.color, fill: 'accent', background: 'canvas', icon: 'icons/mark.svg', manifest: { name: Labels.siteName } }),
+        cloudflare({ types: { generate: false } }),
+        assetHeaders(hosting),
+        nodeServer('./server/main.ts'),
+    ],
 });

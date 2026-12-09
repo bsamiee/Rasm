@@ -1,18 +1,18 @@
-import { InterfaceMap } from '@rasm/macos-automation/interface/map';
+import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
+import { Cli } from '@rasm/mcp/cli.node';
 import { Server } from '@rasm/mcp/server';
-import { Cli } from '@rasm/mcp/server/cli';
 import { Context, Effect, Layer, Option } from 'effect';
 import { Toolkit } from 'effect/ai';
-import { Tools } from '#/definitions';
 import { InterfaceIndex } from '#/handle/interface-index';
 import { Notices } from '#/handle/notices';
-import { Target } from '#/handle/target';
 import { Act } from '#/handlers/act';
 import { Applications } from '#/handlers/applications';
 import { Diagnostics } from '#/handlers/diagnostics';
 import { ExecuteScript } from '#/handlers/execute-script';
 import { Inspect } from '#/handlers/inspect';
 import { View } from '#/handlers/view';
+import { Target } from '#/target';
+import { Tools } from '#/tools';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -38,9 +38,9 @@ const handlers = Effect.all({
     execute_script: bind(ExecuteScript.run),
     diagnostics: bind(Diagnostics.run),
 });
-const AutomationTools = Object.assign(tools, {
+const AutomationTools = {
     settings: [View.Side] as const,
-    layer: ({ descriptions = {}, ...seams }: { readonly descriptions?: Readonly<Partial<Record<Exclude<keyof typeof tools.tools, typeof Tools.execute_script.name>, string>>> } & { readonly [Name in keyof typeof SEAMS]?: Context.Service.Shape<(typeof SEAMS)[Name]> } = {}) => {
+    layer: ({ descriptions = {}, ...seams }: { readonly descriptions?: Readonly<Partial<Record<Exclude<keyof (typeof tools)['tools'], typeof Tools.execute_script.name>, string>>> } & { readonly [Name in keyof typeof SEAMS]?: Context.Service.Shape<(typeof SEAMS)[Name]> } = {}) => {
         const options = { descriptions: { ...descriptions, [Tools.execute_script.name]: (seams.script ?? ExecuteScript.Script.defaultValue()).description }, alwaysLoad: [Tools.applications.name, Tools.view.name, Tools.inspect.name, Tools.act.name] };
         return Layer.merge(seams.render === undefined ? Layer.provide(Server.toolkit(tools, options), tools.toLayer(handlers)) : Layer.provide(Server.toolkit(rendering, options), rendering.toLayer(handlers)), Notices.layer).pipe(
             Layer.provide(Target.layer),
@@ -57,7 +57,7 @@ const AutomationTools = Object.assign(tools, {
             Layer.provide(Layer.unwrap(Cli.useSync(({ state }) => InterfaceMap.layer(state)))),
         );
     },
-});
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -1,13 +1,13 @@
 import { join, posix } from 'node:path';
 import { escapeGlob } from '@nx/devkit';
-import { paths } from '@rasm/nx/paths';
-import { createPlugin } from '@rasm/nx/plugin';
+import { Plugin } from '@rasm/nx/plugin';
+import { paths } from '@rasm/nx/workspace/paths';
 import { Cause, Effect, FileSystem, Option, Schema } from 'effect';
+import { Manifest } from '#/manifest';
 import { Marketplace } from '#/marketplace';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const PluginManifest = Schema.fromJsonString(Schema.Struct({ name: Schema.NonEmptyString, version: Schema.optionalKey(Schema.NonEmptyString) }));
 const Options = Schema.Struct({
     outputPath: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('{projectRoot}'))),
     marketplace: Marketplace.Location,
@@ -15,9 +15,9 @@ const Options = Schema.Struct({
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const plugin = createPlugin({
+const plugin = Plugin({
     module: import.meta.url,
-    glob: '**/.claude-plugin/plugin.json',
+    glob: `**/${Manifest.file}`,
     options: Options,
     technology: 'claude-code',
     versionActions: true,
@@ -28,7 +28,7 @@ const plugin = createPlugin({
             const [packageFile, marketplace] = [posix.join(root, 'package.json'), paths.normalizeRoot(options.marketplace)];
             const [{ name, version }, listed] = yield* Effect.all([
                 fs.readFileString(join(workspaceRoot, file)).pipe(
-                    Effect.flatMap(Schema.decodeEffect(PluginManifest)),
+                    Effect.flatMap(Schema.decodeEffect(Manifest.Json)),
                     Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} does not decode`)),
                 ),
                 fs.exists(join(workspaceRoot, marketplace)),

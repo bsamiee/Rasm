@@ -1,13 +1,13 @@
 import { Array, Number } from 'effect';
 import type { Component } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
-import { MediaFigure } from '#/media/media-figure';
+import { MediaFigure } from '#/media/figure';
 import { Placement } from '#/model/placement';
-import type { Composition } from '#/model/portfolio';
+import type { Portfolio } from '#/model/portfolio';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const CompositionGrid = <Msg>(h: Html.H<Msg>, { composition, active, presentation, renderMedia }: Pick<Component.Props<typeof MediaFigure>, 'active' | 'presentation' | 'renderMedia'> & { readonly composition: Composition }) => {
+const CompositionGrid = <Msg>(h: Html.H<Msg>, { composition, active, presentation, renderMedia }: Pick<Component.Props<typeof MediaFigure>, 'active' | 'presentation' | 'renderMedia'> & { readonly composition: (typeof Portfolio.Composition)['Type'] }) => {
     const ratios = Array.map(composition.items, Placement.ratio);
     return h.div
         .class('composition')

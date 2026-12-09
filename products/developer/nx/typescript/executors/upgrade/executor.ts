@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { readJsonFile } from '@nx/devkit';
 import { getCatalogManager } from '@nx/devkit/internal';
 import { executor } from '@rasm/nx/executor';
-import { run } from '@rasm/process/run';
+import { run } from '@rasm/process/child/run';
 import { Array, Boolean, Cause, Console, DateTime, Effect, FileSystem, Filter, Match, Option, Order, Predicate, Record, Result, Schema, SemVer } from 'effect';
 import npa from 'npm-package-arg';
 import { fetchRegistryMetadata } from 'nx/src/utils/min-release-age/packument';
@@ -69,9 +69,9 @@ const ranked = Order.mapInput(Order.Tuple([SemVer.Order, Boolean.Order, DateTime
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const upgradeTypescript = executor(
+const upgrade = executor(
     Schema.Struct({
-        dryRun: Schema.Boolean.annotate({ description: 'Default from NX_DRY_RUN' }).pipe(Schema.optionalKey),
+        dryRun: executor.dryRun,
         lock: Schema.String.pipe(Schema.NonEmptyArray, Schema.Array).annotate({ description: 'Commands run in order from the workspace root once a pin moves' }),
         supported: Schema.Record(Schema.String, Schema.Struct({ package: Schema.String, file: Schema.String, path: Schema.Array(Schema.String) }))
             .annotate({ description: 'Pinned names limited to versions that a JSON file of an installed package, or of its optional dependency, holds as keys at path', default: {} })
@@ -154,4 +154,4 @@ const upgradeTypescript = executor(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { upgradeTypescript };
+export { upgrade };

@@ -1,0 +1,21 @@
+{
+    "name": "@rasm/test-portfolio",
+    "private": true,
+    "description": "@rasm/portfolio SSR, schema, accessibility, and browser interaction suites",
+    "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "devDependencies": {
+        "@effect/vitest": "catalog:",
+        "@rasm/portfolio": "workspace:*",
+        "@rasm/testing": "workspace:*",
+        "@types/node": "catalog:",
+        "@vitest/browser-playwright": "catalog:",
+        "axe-core": "catalog:",
+        "effect": "catalog:",
+        "html-validate": "catalog:",
+        "vite": "catalog:",
+        "vitest": "catalog:"
+    }
+}

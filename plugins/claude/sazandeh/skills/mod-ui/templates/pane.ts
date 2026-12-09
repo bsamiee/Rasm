@@ -1,42 +1,43 @@
-import type { Element } from '@rasm/claude-harness/host/element';
 import { mount } from '@rasm/claude-harness/mount';
+import type { Element } from '@rasm/claude-harness/session/element';
 import { Ui } from '@rasm/claude-harness/session/ui';
 import type { On } from 'claude-code';
-import { Context, Data, Duration, Effect, Layer, Option, Predicate, Record, Stream, SubscriptionRef } from 'effect';
+import { Context, Data, Duration, Effect, Layer, Option, Predicate, Record, Schema, Stream, SubscriptionRef } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Stance = (typeof STANCES)[number];
 type Drawn = Element<Calls | Ui>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const STANCES = ['running', 'refused', 'ended'] as const;
 const PANES = { list: 'calls', form: 'forget' } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Call extends Data.Class<{ readonly key: string; readonly tool: string; readonly agent: Option.Option<string>; readonly stance: Stance; readonly took: Option.Option<Duration.Duration> }> {}
-class Held extends Data.Class<{ readonly calls: readonly Call[]; readonly forgets: Stance; readonly tool: Option.Option<string> }> {
+const Status = Schema.Literals(['running', 'refused', 'ended']);
+class Call extends Data.Class<{ readonly key: string; readonly tool: string; readonly agent: Option.Option<string>; readonly status: (typeof Status)['Type']; readonly took: Option.Option<Duration.Duration> }> {}
+class Held extends Data.Class<{ readonly calls: readonly Call[]; readonly forgets: (typeof Status)['Type']; readonly tool: Option.Option<string> }> {
     get doomed() {
-        return this.calls.filter((call) => call.stance === this.forgets && Option.match(this.tool, { onNone: () => true, onSome: (named) => named === call.tool }));
+        return this.calls.filter((call) => call.status === this.forgets && Option.match(this.tool, { onNone: () => true, onSome: (named) => named === call.tool }));
     }
     get counts() {
-        return STANCES.map((stance) => [stance, this.calls.filter((call) => call.stance === stance)] as const).filter(([, calls]) => calls.length > 0);
+        return Status.literals.map((status) => [status, this.calls.filter((call) => call.status === status)] as const).filter(([, calls]) => calls.length > 0);
     }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Calls extends Context.Service<Calls, { readonly held: SubscriptionRef.SubscriptionRef<Held> }>()('@rasm/sazandeh/skills/mod-ui/templates/pane/Calls') {
-    static readonly layer = new Held({ calls: [], forgets: 'ended', tool: Option.none() }).pipe(SubscriptionRef.make, Effect.bindTo('held'), Layer.effect(Calls));
+class Calls extends Context.Service<Calls>()('@rasm/sazandeh/skills/mod-ui/templates/pane/Calls', {
+    make: SubscriptionRef.make(new Held({ calls: [], forgets: 'ended', tool: Option.none() })),
+}) {
+    static readonly layer = Layer.effect(Calls, Calls.make);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const change = (update: (held: Held) => Held) => Calls.use(({ held }) => SubscriptionRef.update(held, update));
+const change = (update: (held: Held) => Held) => Calls.use(SubscriptionRef.update(update));
 const close = Ui.use(({ panes }) => panes.close({ id: PANES.form }));
-const summary = (held: Held) => held.counts.map(([stance, calls]) => `${calls.length} ${stance}`).join(' · ');
+const summary = (held: Held) => held.counts.map(([status, calls]) => `${calls.length} ${status}`).join(' · ');
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -45,16 +46,16 @@ function register(on: On) {
         layer: Calls.layer,
         hooks: {
             'tool.call': (e, next) => {
-                const call = new Call({ key: e.tool_use_id, tool: e.tool, agent: Option.fromUndefinedOr(e.agentId), stance: 'running', took: Option.none() });
+                const call = new Call({ key: e.tool_use_id, tool: e.tool, agent: Option.fromUndefinedOr(e.agentId), status: 'running', took: Option.none() });
                 return change((held) => new Held({ ...held, calls: [...held.calls, call] })).pipe(
                     Effect.andThen(Effect.timed(next(e))),
-                    Effect.tap(([took, result]) => change((held) => new Held({ ...held, calls: held.calls.map((kept) => (kept.key === call.key ? new Call({ ...kept, stance: result.deny === undefined ? 'ended' : 'refused', took: Option.some(took) }) : kept)) }))),
+                    Effect.tap(([took, result]) => change((held) => new Held({ ...held, calls: held.calls.map((kept) => (kept.key === call.key ? new Call({ ...kept, status: result.deny === undefined ? 'ended' : 'refused', took: Option.some(took) }) : kept)) }))),
                     Effect.map(([, result]) => result),
                 );
             },
         },
         render: {
-            state: Stream.unwrap(Calls.use(({ held }) => Effect.succeed(held.pipe(SubscriptionRef.changes)))),
+            state: Stream.unwrap(Calls.useSync(SubscriptionRef.changes)),
             AbovePrompt: (e, held, next) =>
                 e.props.hasSurvey || held.calls.length === 0
                     ? next()
@@ -71,8 +72,8 @@ function register(on: On) {
                             flexDirection: 'column',
                             children: [
                                 { _tag: 'Text', dimColor: held.calls.length === 0 || e.props.placement !== 'widget', children: held.calls.length === 0 ? 'no tool call ran in this session yet' : summary(held) },
-                                ...(e.props.placement === 'widget' ? [] : held.counts).flatMap(([stance, calls]): readonly Drawn[] => [
-                                    { _tag: 'Text', weight: 'semibold', children: stance },
+                                ...(e.props.placement === 'widget' ? [] : held.counts).flatMap(([status, calls]): readonly Drawn[] => [
+                                    { _tag: 'Text', weight: 'semibold', children: status },
                                     ...calls.map((call): Drawn => ({
                                         _tag: 'Box',
                                         key: call.key,
@@ -98,7 +99,7 @@ function register(on: On) {
                             flexDirection: 'column',
                             children: [
                                 { _tag: 'Text', children: `forget ${held.forgets} calls of ${Option.getOrElse(held.tool, () => 'every tool')}` },
-                                { _tag: 'Select', key: 'stance', label: 'Stance', value: held.forgets, options: STANCES.map((stance) => ({ value: stance })), onSelect: (value) => change((kept) => new Held({ ...kept, forgets: STANCES.find((stance) => stance === value) ?? kept.forgets })) },
+                                { _tag: 'Select', key: 'status', label: 'Status', value: held.forgets, options: Status.literals.map((status) => ({ value: status })), onSelect: (value) => change((kept) => new Held({ ...kept, forgets: Option.getOrElse(Schema.decodeUnknownOption(Status)(value), () => kept.forgets) })) },
                                 { _tag: 'Input', key: 'tool', label: 'Tool', placeholder: 'every tool', onSubmit: (value) => change((kept) => new Held({ ...kept, tool: Option.liftPredicate(value.trim(), Predicate.isTruthy) })) },
                                 { _tag: 'Progress', label: 'Forgets', value: held.doomed.length, max: Math.max(held.calls.length, 1), valueText: `${held.doomed.length} of ${held.calls.length}` },
                                 {

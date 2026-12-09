@@ -19,7 +19,7 @@ import {
 } from '@solana/codecs';
 import { Array, Effect, Option, Result, Schema, Struct } from 'effect';
 import { hasPngSignature } from 'fast-png';
-import { readPng } from '#/containers/png';
+import { readPng } from '#/containers/read-png';
 import { IconographyError } from '#/errors';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -115,11 +115,11 @@ class Icns extends Schema.Class<Icns, { readonly brand: unique symbol }>('Icns')
     // --- [CONSTRUCTORS]
 
     static readonly decode = Effect.fn('Icns.decode')(function* (bytes: Uint8Array, subject: string = 'icns') {
-        const malformed = IconographyError.of({ _tag: 'Malformed', format: 'icns' }, subject);
+        const malformed = IconographyError.from({ _tag: 'Malformed', format: 'icns' }, subject);
         const chunks = yield* Effect.try({ try: () => IcnsFile.decode(bytes), catch: malformed });
         const toc = Array.head(chunks).pipe(Option.filter(({ tag }) => Schema.is(Toc)(tag)));
         const [versions, listed] = Array.partition(Array.drop(chunks, Option.isSome(toc) ? 1 : 0), (chunk) => (Schema.is(VersionTag)(chunk.tag) ? Result.succeed(chunk.payload) : Result.fail(chunk)));
-        yield* Effect.when(IconographyError.of({ _tag: 'Conflict', key: VersionTag.literal }, subject)(), Effect.succeed(versions.length > 1));
+        yield* Effect.when(IconographyError.of({ _tag: 'Conflict', key: VersionTag.literal }, subject), Effect.succeed(versions.length > 1));
         yield* Effect.when(
             malformed(),
             toc.pipe(
@@ -169,7 +169,7 @@ class Icns extends Schema.Class<Icns, { readonly brand: unique symbol }>('Icns')
 const verified = (icns: Icns, subject: string) => {
     const tags = icns.entries.map((entry) => chunkOf(entry).tag);
     return Array.findFirst(tags, (tag, index) => tags.indexOf(tag) !== index).pipe(
-        Option.map((tag) => IconographyError.of({ _tag: 'Conflict', key: tag }, subject)()),
+        Option.map((tag) => IconographyError.of({ _tag: 'Conflict', key: tag }, subject)),
         Effect.transposeOption,
         Effect.andThen(
             Effect.forEach(
@@ -179,7 +179,7 @@ const verified = (icns: Icns, subject: string) => {
                     return readPng(png, subject).pipe(
                         Effect.filterOrFail(
                             ({ width, height }) => width === pixels && height === pixels,
-                            ({ width, height }) => IconographyError.of({ _tag: 'Bounds', ...(width === pixels ? { quantity: 'height', received: height } : { quantity: 'width', received: width }), minimum: pixels, maximum: pixels }, `${subject} ${type}`)(),
+                            ({ width, height }) => IconographyError.of({ _tag: 'Bounds', ...(width === pixels ? { quantity: 'height', received: height } : { quantity: 'width', received: width }), minimum: pixels, maximum: pixels }, `${subject} ${type}`),
                         ),
                     );
                 },

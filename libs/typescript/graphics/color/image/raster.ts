@@ -33,8 +33,8 @@ const RGB_SPACES = Record.values(spaces).filter(Schema.is(Schema.instanceOf(RGBC
 const Rgb = Schema.Literals(['r', 'g', 'b']);
 const Rgba = Schema.Literals([...Rgb.literals, 'a']);
 const Pixels = Schema.Int.check(Schema.isGreaterThan(0));
-const Opaque = Schema.TemplateLiteralParser([Rgb, Rgb, Rgb]).pipe(Schema.refine((order): order is Permutation<typeof Rgb.Type> => Array.dedupe(order).length === order.length, { expected: 'a permutation of r, g and b' }));
-const Associated = Schema.TemplateLiteralParser([Rgba, Rgba, Rgba, Rgba]).pipe(Schema.refine((order): order is Permutation<typeof Rgba.Type> => Array.dedupe(order).length === order.length, { expected: 'a permutation of r, g, b and a' }));
+const Opaque = Schema.TemplateLiteralParser([Rgb, Rgb, Rgb]).pipe(Schema.refine((order): order is Permutation<typeof Rgb.Type> => Array.dedupe(order).length === order.length, { expected: 'permutation of r, g and b' }));
+const Associated = Schema.TemplateLiteralParser([Rgba, Rgba, Rgba, Rgba]).pipe(Schema.refine((order): order is Permutation<typeof Rgba.Type> => Array.dedupe(order).length === order.length, { expected: 'permutation of r, g, b and a' }));
 const Channels = Schema.TaggedUnion({ Opaque: { order: Opaque }, Straight: { order: Associated }, Premultiplied: { order: Associated } });
 
 class Raster extends Schema.Class<Raster, { readonly brand: unique symbol }>('Raster')(
@@ -55,8 +55,8 @@ class Raster extends Schema.Class<Raster, { readonly brand: unique symbol }>('Ra
     static readonly fromImageData = ({ width, height, data, colorSpace = spaces.sRGB.cssId }: { readonly width: number; readonly height: number; readonly data: Uint8ClampedArray | Float16Array; readonly colorSpace?: string }): Result.Result<Raster, ColorError> =>
         Result.fromOption(
             Array.findFirst(RGB_SPACES, (space) => space.cssId === colorSpace),
-            ColorError.of({ _tag: 'Parse' }, colorSpace),
-        ).pipe(Result.flatMap((space) => Result.try({ try: () => Raster.make({ width, height, space, channels: Channels.cases.Straight.make({ order: Rgba.literals }), data }), catch: ColorError.of({ _tag: 'Codec' }, 'ImageData') })));
+            ColorError.from({ _tag: 'Parse' }, colorSpace),
+        ).pipe(Result.flatMap((space) => Result.try({ try: () => Raster.make({ width, height, space, channels: Channels.cases.Straight.make({ order: Rgba.literals }), data }), catch: ColorError.from({ _tag: 'Codec' }, 'ImageData') })));
 
     // --- [SAMPLES]
 

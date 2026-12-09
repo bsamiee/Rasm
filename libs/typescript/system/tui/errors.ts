@@ -1,19 +1,33 @@
-import { ErrorReporter, type LogLevel, Schema, String } from 'effect';
+import { ReasonError } from '@rasm/errors/reason';
+import { ErrorReporter, Schema } from 'effect';
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-class TuiError extends Schema.TaggedError<TuiError, { readonly brand: unique symbol }>()('TuiError', {
-    reason: Schema.TaggedUnion({ Interactive: {}, Renderer: {} }),
-    subject: Schema.String,
-    cause: Schema.optionalKey(Schema.Defect()),
-    message: Schema.String,
-}) {
-    static readonly of = (reason: TuiError['reason'], subject: string) => (cause?: unknown) => TuiError.make({ reason, subject, ...(cause === undefined ? {} : { cause }), message: `${subject} ${String.noCase(reason._tag)}` });
+class TuiError extends Schema.TaggedError<TuiError, { readonly brand: unique symbol }>()(
+    'TuiError',
+    ReasonError.fields({
+        NotInteractive: {},
+        Unavailable: {},
+    }),
+) {
+    // --- [CONSTRUCTORS]
 
-    override readonly [ErrorReporter.severity]: LogLevel.Severity = 'Warn';
+    static readonly of = (reason: TuiError['reason'], subject: string, cause?: unknown) => TuiError.make(ReasonError.input(reason, subject, cause));
+
+    static readonly from = (reason: TuiError['reason'], subject: string) => (cause?: unknown) => TuiError.of(reason, subject, cause);
+
+    // --- [REPORTING]
+
+    override get [ErrorReporter.severity]() {
+        return 'Warn' as const;
+    }
+
+    override get [ErrorReporter.ignore]() {
+        return false;
+    }
 
     override get [ErrorReporter.attributes]() {
-        return { reason: this.reason._tag, subject: this.subject };
+        return ReasonError.attributes(this);
     }
 }
 

@@ -1,7 +1,7 @@
+import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
-import { run } from '@rasm/process/run';
+import { run } from '@rasm/process/child/run';
 import { Config, Console, Effect, FileSystem, Iterable, Option, Path, Schema, String } from 'effect';
-import { BlenderError } from '#/errors';
 import { Manifest } from '#/manifest';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -10,7 +10,7 @@ const Status = Schema.Literals(['Installed', 'Reinstalled']);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const installBlender = executor(
+const install = executor(
     Schema.Struct({
         blenderBin: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Path or executable name for Blender, defaulting to BLENDER_BIN or blender' })),
     }).annotate({
@@ -28,7 +28,7 @@ const installBlender = executor(
                 run([binary, '--command', 'extension', 'install-file', '--repo', 'user_default', '--enable', archive, ...__unparsed__]).pipe(
                     Effect.filterOrFail(
                         ({ stdout }) => Iterable.some(String.linesIterator(stdout), installed),
-                        ({ stdout }) => BlenderError.of({ _tag: 'Refused', output: String.trim(stdout) }, archive)(),
+                        ({ stdout }) => NxError.of({ _tag: 'Refused', detail: String.trim(stdout) }, archive),
                     ),
                     Effect.andThen(Console.log(`installed: ${archive} through ${binary} --command extension install-file`)),
                 ),
@@ -39,4 +39,4 @@ const installBlender = executor(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { installBlender };
+export { install };
