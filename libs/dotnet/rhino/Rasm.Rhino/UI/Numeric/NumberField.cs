@@ -86,11 +86,11 @@ public static class NumberFields {
 
     // --- [SCALARS]
 
-    public static IO<(NumericUpDownWithUnitParsing Control, Func<double, IO<Unit>> Show)> Scalar(NumberRange range, Func<Edit<double>, IO<Unit>> edited) =>
+    public static IO<(NumericUpDownWithUnitParsing Control, Func<Option<double>, IO<Unit>> Show)> Scalar(NumberRange range, Func<Edit<double>, IO<Unit>> edited) =>
         from field in use(() => Values.Fielded(new ScaledField(range)))
         from digits in Values.Digits(field)
         from show in Values.Bound(field, Values.Numeric(field), Values.Stepping, None, None, edited)
-        select (Control: (NumericUpDownWithUnitParsing)field, Show: (Func<double, IO<Unit>>)(value => show(Some(value))));
+        select (Control: (NumericUpDownWithUnitParsing)field, Show: show);
 
     // --- [DISTANCES]
 

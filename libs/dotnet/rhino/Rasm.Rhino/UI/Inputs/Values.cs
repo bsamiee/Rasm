@@ -258,23 +258,8 @@ public static class Values {
             Attached = Digits,
         };
 
-    public static ValueRow<Slider, double> Slider(Option<double> value, double low, double high, Option<int> decimals, Func<Edit<double>, IO<Unit>> edited) =>
-        new(static () => new Slider(new Eto.Forms.Panel(), usePercentageSign: false),
-            static (slider, _) => IO.pure(new Eto.Forms.BindableBinding<Slider, double?>(slider, Eto.Forms.Binding.Property(static (Slider held) => held.Value1))
-                .Convert(static held => Optional(held), static held => held.ToNullable())),
-            IO.pure(value), edited) {
-            Previewing = static _ => true,
-            Committing = Some<Func<Slider, HostEvent<Unit>>>(static slider =>
-                Subscriptions.Inline<PropertyChangedEventHandler, PropertyChangedEventArgs>(h => slider.PropertyChanged += h, h => slider.PropertyChanged -= h, static handler => handler.Invoke)
-                    .Choose(static args => Conversions.Present(args.PropertyName is "OnEndChanged", unit))),
-            Attached = slider => IO.lift(() => {
-                slider.SetMinMax(low, high);
-                decimals.Iter(places => slider.Decimals = places);
-            }),
-        };
-
     public static ValueRow<NumericUpDownWithUnitParsing, Length> Distance(Option<Length> value, Length low, Length high, Space space, Func<Edit<Length>, IO<Unit>> edited) =>
-        new(static () => Fielded(new NumericUpDownWithUnitParsing { UseDistanceDisplayMode = true }),
+        new(static () => Fielded(new NumericUpDownWithUnitParsing()),
             (field, scope) =>
                 from doc in scope.DocumentIO
                 from measured in NumberFields.Measured(field, doc, space)

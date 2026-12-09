@@ -7,7 +7,7 @@ namespace Rasm.Rhino.UI.Numeric;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record SliderRow(double Value, NumberRange Range, Func<Edit<double>, IO<Unit>> Edited) : IRow<SliderRow> {
+public sealed record SliderRow(Option<double> Value, NumberRange Range, Func<Edit<double>, IO<Unit>> Edited) : IRow<SliderRow> {
     private const int Ticks = 1000;
 
     public RowShape Shape { get; init; } = RowShape.Inline;
@@ -21,8 +21,8 @@ public sealed record SliderRow(double Value, NumberRange Range, Func<Edit<double
             from followed in track.Traverse(show => show(edit.Held)).As()
             select unit)
         from track in use(static () => new Slider { MinValue = 0, MaxValue = Ticks, SnapToTick = false })
-        from moved in Values.Bound(track, Ticked(track, first.Range), static _ => true, Some(Released(track)), Some(first.Value), edit =>
-            from shown in edit.Held.Traverse(field.Show).As()
+        from moved in Values.Bound(track, Ticked(track, first.Range), static _ => true, Some(Released(track)), first.Value, edit =>
+            from shown in field.Show(edit.Held)
             from sent in latest.Bind(current => current.Edited(edit))
             select unit)
         from kept in atomicIO(() => following.Value = Some(moved))
@@ -30,7 +30,7 @@ public sealed record SliderRow(double Value, NumberRange Range, Func<Edit<double
         select new RowCells(line,
             from current in latest
             from shown in field.Show(current.Value)
-            from placed in moved(Some(current.Value))
+            from placed in moved(current.Value)
             select unit);
 
     private static BindableBinding<Slider, Option<double>> Ticked(Slider track, NumberRange range) =>

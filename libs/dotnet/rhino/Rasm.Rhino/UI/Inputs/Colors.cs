@@ -173,7 +173,7 @@ public sealed record GradientRow(ColorRamp Ramp, Func<Edit<ColorRamp>, IO<Unit>>
             let chosen = strip.State.Chosen(row.Ramp)
             from enabled in IO.lift(() => { (swatch.Enabled, position.Control.Enabled) = (chosen.IsSome, chosen.IsSome); })
             from painted in colored(chosen.Map(static held => new Color4f(held.Held.Color)))
-            from placed in chosen.Traverse(held => position.Show(held.Held.Position)).As()
+            from placed in position.Show(chosen.Map(static held => held.Held.Position))
             select unit
         from dragged in Surfaces.Dragged(strip, at => RampShown.Position(at, strip.Width), edit => Positioned(latest, strip, edit) >> shown)
         from pressed in Subscriptions.On<MouseEventArgs>(h => strip.MouseDown += h, h => strip.MouseDown -= h).Attach(args =>

@@ -18,7 +18,7 @@ public sealed record PointRow(Option<Point3d> Value, Func<Edit<Point3d>, IO<Unit
         from first in latest
         from doc in scope.DocumentIO
         from fields in Seq(0, 1, 2).TraverseM(_ =>
-            from field in use(static () => Values.Fielded(new NumericUpDownWithUnitParsing { UseDistanceDisplayMode = true }))
+            from field in use(static () => Values.Fielded(new NumericUpDownWithUnitParsing()))
             from measured in NumberFields.Measured(field, doc, first.Space)
             from digits in Values.Digits(field)
             select field).As()
