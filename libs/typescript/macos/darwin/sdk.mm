@@ -46,6 +46,7 @@
 #include <cstdint>
 #include <format>
 #include <print>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -126,13 +127,9 @@ consteval auto cstring_size() noexcept -> std::size_t {
 }
 
 consteval auto split_section(const std::string_view location) noexcept -> Section_location {
-    const auto first = location.find(',');
-    if (first == std::string_view::npos) {
-        return {.segment = {}, .section = {}};
-    }
-    const auto second = location.find(',', first + 1);
-    const auto end = second == std::string_view::npos ? location.size() : second;
-    return {.segment = location.substr(0, first), .section = location.substr(first + 1, end - first - 1)};
+    const auto comma = std::ranges::find(location, ',');
+    const std::string_view rest{std::ranges::next(comma, 1, location.end()), location.end()};
+    return {.segment = std::string_view{location.begin(), comma}, .section = std::string_view{rest.begin(), std::ranges::find(rest, ',')}};
 }
 
 constexpr Section_location os_log_section = split_section(OS_LOG_STRING_SECTION);
@@ -157,27 +154,19 @@ auto number(const Value value) -> std::string {
 auto text(const std::string_view value) -> std::string { return std::format("{:?}", value); }
 
 auto text(const CFStringRef value) -> std::string {
-    if (value == nullptr) {
-        __builtin_verbose_trap("sdk", "CFStringRef is null");
+    std::string spelling(static_cast<std::size_t>(CFStringGetMaximumSizeForEncoding(CFStringGetLength(value), kCFStringEncodingUTF8)) + 1U, '\0');
+    if (CFStringGetCString(value, spelling.data(), static_cast<CFIndex>(spelling.size()), kCFStringEncodingUTF8) == 0U) {
+        __builtin_verbose_trap("sdk", "CFString holds no UTF-8 spelling");
     }
-    const CFIndex length = CFStringGetLength(value);
-    if (length < 0) {
-        __builtin_verbose_trap("sdk", "CFStringGetLength returned a negative length");
-    }
-    CFIndex used = 0;
-    const CFRange range = CFRangeMake(0, length);
-    if (CFStringGetBytes(value, range, kCFStringEncodingUTF8, 0, false, nullptr, 0, &used) != length || used < 0) {
-        __builtin_verbose_trap("sdk", "CFStringGetBytes holds no UTF-8 spelling of a key");
-    }
-    std::string spelling;
-    spelling.resize_and_overwrite(static_cast<std::size_t>(used), [value, range, length](char* const bytes, const std::size_t size) {
-        CFIndex written = 0;
-        if (CFStringGetBytes(value, range, kCFStringEncodingUTF8, 0, false, reinterpret_cast<UInt8*>(bytes), static_cast<CFIndex>(size), &written) != length || written < 0) {
-            __builtin_verbose_trap("sdk", "CFStringGetBytes failed to write UTF-8 key");
-        }
-        return static_cast<std::size_t>(written);
-    });
+    spelling.resize(spelling.find('\0'));
     return text(spelling);
+}
+
+template <typename Record>
+auto record_at(const std::span<const std::byte> bytes) -> Record {
+    std::array<std::byte, sizeof(Record)> held{};
+    std::ranges::copy(bytes.first(sizeof(Record)), held.begin());
+    return std::bit_cast<Record>(held);
 }
 
 auto image(const void* const address) -> std::string {
@@ -185,15 +174,33 @@ auto image(const void* const address) -> std::string {
     if (dladdr(address, &found) == 0 || found.dli_fbase == nullptr) {
         __builtin_verbose_trap("sdk", "dladdr finds no image holding a symbol");
     }
-    const auto* const header = static_cast<const mach_header_64*>(found.dli_fbase);
-    const auto* command = reinterpret_cast<const load_command*>(header + 1);
-    for (std::uint32_t index = 0; index < header->ncmds; ++index) {
-        if (command->cmd == LC_ID_DYLIB) {
-            return text(std::string_view{reinterpret_cast<const char*>(command) + reinterpret_cast<const dylib_command*>(command)->dylib.name.offset});
+    const auto* const base = static_cast<const std::byte*>(found.dli_fbase);
+#pragma clang unsafe_buffer_usage begin
+    const auto header = record_at<mach_header_64>(std::span{base, sizeof(mach_header_64)});
+    const std::span commands{base + sizeof(mach_header_64), header.sizeofcmds};
+#pragma clang unsafe_buffer_usage end
+    std::size_t offset = 0;
+    for (std::uint32_t index = 0; index < header.ncmds; ++index) {
+        const auto command = record_at<load_command>(commands.subspan(offset));
+        if (command.cmd == LC_ID_DYLIB) {
+            const auto name = commands.subspan(offset, command.cmdsize).subspan(record_at<dylib_command>(commands.subspan(offset)).dylib.name.offset);
+            return text(name
+                        | std::views::take_while([](const std::byte unit) { return unit != std::byte{}; })
+                        | std::views::transform([](const std::byte unit) { return static_cast<char>(unit); })
+                        | std::ranges::to<std::string>());
         }
-        command = reinterpret_cast<const load_command*>(reinterpret_cast<const std::byte*>(command) + command->cmdsize);
+        offset += command.cmdsize;
     }
     __builtin_verbose_trap("sdk", "image holding a symbol states no install name");
+}
+
+template <typename Symbol>
+auto image(Symbol* const symbol) -> std::string {
+    if constexpr (std::is_function_v<Symbol>) {
+        return image(reinterpret_cast<const void*>(symbol));
+    } else {
+        return image(static_cast<const void*>(symbol));
+    }
 }
 
 template <typename Result, typename... Parameters, std::convertible_to<std::string_view>... Entries>
@@ -231,11 +238,11 @@ auto os_log_descriptor() noexcept -> Os_log_descriptor {
     entry(#member, object(entry("offset", number(offsetof(record, member))), entry("size", number(cstring_size<decltype(std::declval<record>().member)>())), entry("type", text("cstring"))))
 #define CONSTANT(symbol) entry(#symbol, number(symbol))
 #define CASE(enumeration, name) entry(#name, number(enumeration##name))
-#define SYMBOL(symbol) entry(#symbol, image(reinterpret_cast<const void*>(&(symbol))))
+#define SYMBOL(symbol) entry(#symbol, image(&(symbol)))
 #define TEXT(symbol) entry(#symbol, text(symbol))
 #define PROPERTY(record, member) (static_cast<void>(sizeof(std::declval<record*>().member)), entry(#member, text(#member)))
 #define KEY(symbol, ...) entry(#symbol, object(entry("key", text(symbol)), GROUP(values, __VA_ARGS__)))
-#define FUNCTION(symbol) entry(#symbol, signature(&symbol, entry("image", image(reinterpret_cast<const void*>(&symbol))), entry("symbol", text(#symbol))))
+#define FUNCTION(symbol) entry(#symbol, signature(&(symbol), entry("image", image(&(symbol))), entry("symbol", text(#symbol))))
 #define METHOD(key, selector, type, ...) entry(key, object(__VA_OPT__(__VA_ARGS__, ) entry("selector", text(#selector)), entry("signature", signature(static_cast<type>(nullptr)))))
 #define CLASS_METHOD(receiver, selector) \
     METHOD(#receiver "." #selector, \
