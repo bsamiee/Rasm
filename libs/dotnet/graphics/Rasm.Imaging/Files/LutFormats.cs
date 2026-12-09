@@ -210,7 +210,7 @@ public sealed partial class LutFormat {
         from codes in Seq(OutputDepth.UInt12, OutputDepth.UInt16)
             .Choose(depth => depth.Levels.Map(levels => (depth.Bits, Codes: Quantized(Transposed(lattice.Data, lattice.Size, 1f), levels))))
             .Find(static held => Inferred(TensorPrimitives.Max(held.Codes)) == Some(held.Bits))
-        select Rows(Rows(new StringBuilder(), Quantized(Ramp(lattice.Size, 0f, 1f), mesh), lattice.Size), codes.Codes, 3).ToString();
+        select Rows(Rows(new StringBuilder(), Quantized(Generate.LinearSpacedMap(lattice.Size, 0d, 1d, static value => (float)value), mesh), lattice.Size), codes.Codes, 3).ToString();
 
     private static Fin<ColorTransform> ParseCsp(string text) =>
         from scan in Scan.Of(
@@ -246,7 +246,7 @@ public sealed partial class LutFormat {
             (Vector3 low, Vector3 high) = parts.Lattice.Match(static lattice => (lattice.DomainMinimum, lattice.DomainMaximum), static () => s_unitDomain);
             for (int channel = 0; channel < 3; channel++) {
                 (float[] inputs, float[] outputs) = (parts.Curve.Case, parts.Lattice.IsSome) switch {
-                    (Lut1D shaper, true) => (Ramp(shaper.Length, shaper.DomainMinimum[channel], shaper.DomainMaximum[channel]), Normalized(shaper.Channel(channel), low[channel], high[channel])),
+                    (Lut1D shaper, true) => (Generate.LinearSpacedMap(shaper.Length, shaper.DomainMinimum[channel], shaper.DomainMaximum[channel], static value => (float)value), Normalized(shaper.Channel(channel), low[channel], high[channel])),
                     (Lut1D curve, false) => ([curve.DomainMinimum[channel], curve.DomainMaximum[channel]], [0f, 1f]),
                     _ => ([low[channel], high[channel]], [0f, 1f]),
                 };
@@ -348,17 +348,9 @@ public sealed partial class LutFormat {
     }
 
     private static bool Ramped(ReadOnlySpan<float> mesh) {
-        bool ramped = mesh.Length > 3 && mesh[^1] >= mesh.Length - 1;
-        for (int at = 0; ramped && at < mesh.Length; at++)
-            ramped = float.Abs(mesh[at] - (at * mesh[^1] / (mesh.Length - 1))) <= 1f;
-        return ramped;
-    }
-
-    private static float[] Ramp(int length, float low, float high) {
-        float[] positions = GC.AllocateUninitializedArray<float>(length);
-        for (int entry = 0; entry < length; entry++)
-            positions[entry] = float.Lerp(low, high, (float)entry / (length - 1));
-        return positions;
+        float[] offsets = Generate.LinearSpacedMap(mesh.Length, 0d, mesh[^1], static value => (float)value);
+        TensorPrimitives.Subtract(mesh, offsets, offsets);
+        return mesh[^1] >= mesh.Length - 1 && TensorPrimitives.MaxMagnitude(offsets) <= 1f;
     }
 
     private static float[] Normalized(ReadOnlySpan<float> values, float low, float high) {
@@ -419,12 +411,7 @@ public sealed partial class LutFormat {
 
     private static float[] Transposed(ReadOnlySpan<float> values, int edge, float scale) {
         float[] reordered = GC.AllocateUninitializedArray<float>(values.Length);
-        ReadOnlySpan2D<float> source = values.AsSpan2D(values.Length / 3, 3);
-        Span2D<float> target = new(reordered, values.Length / 3, 3);
-        for (int blue = 0; blue < edge; blue++)
-            for (int green = 0; green < edge; green++)
-                for (int red = 0; red < edge; red++)
-                    source.GetRowSpan((((red * edge) + green) * edge) + blue).CopyTo(target.GetRowSpan((((blue * edge) + green) * edge) + red));
+        new ReadOnlyTensorSpan<float>(values, [edge, edge, edge, 3], [3, 3 * edge, 3 * edge * edge, 1]).FlattenTo(reordered);
         TensorPrimitives.Multiply(reordered, scale, reordered);
         return reordered;
     }

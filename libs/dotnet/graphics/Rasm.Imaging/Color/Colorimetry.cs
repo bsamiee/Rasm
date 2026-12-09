@@ -17,9 +17,7 @@ public static class StandardObserver {
     ];
 
     public static Arr<(float Wavelength, Vector3 Matching)> Matching(Gamut working) =>
-        Gamut.Columns(working.Configuration, ColourSpace.Xyz, working.Configuration, ColourSpace.RgbLinear) switch {
-            var matrix => working.Configuration.Xyz.Observer.Tabulated.Map(row => (row.Wavelength, Vector3.Transform(row.Matching, matrix))),
-        };
+        working.Configuration.Xyz.Observer.Tabulated.Map(row => (row.Wavelength, Vector3.Transform(row.Matching, working.FromXyz)));
 
     extension(Observer observer) {
         public Arr<(float Wavelength, Vector3 Matching)> Tabulated =>

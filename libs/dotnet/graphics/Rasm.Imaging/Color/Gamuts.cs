@@ -25,6 +25,7 @@ public sealed partial record Gamut : IConvertible<string> {
     private Gamut(RgbConfiguration rgb) {
         Configuration = new(rgb);
         ToXyz = Columns(Configuration, ColourSpace.RgbLinear, Configuration, ColourSpace.Xyz);
+        FromXyz = Columns(Configuration, ColourSpace.Xyz, Configuration, ColourSpace.RgbLinear);
         Luminance = new Configuration(rgb, new XyzConfiguration(rgb.WhitePoint)) switch {
             var own => Columns(own, ColourSpace.RgbLinear, own, ColourSpace.Xyz) switch { var native => new Vector3(native.M12, native.M22, native.M32) },
         };
@@ -37,6 +38,7 @@ public sealed partial record Gamut : IConvertible<string> {
 
     public Configuration Configuration { get; }
     public Matrix4x4 ToXyz { get; }
+    public Matrix4x4 FromXyz { get; }
     public Vector3 Luminance { get; }
 
     public bool Equals([NotNullWhen(true)] Gamut? other) => other is not null && _primaries == other._primaries;
@@ -132,7 +134,7 @@ public sealed partial record Gamut : IConvertible<string> {
         * Columns(
             new(xyzConfig: new(source, Configuration.Xyz.Observer, transform.IfNone(ChromaticAdaptation.Bradford))), ColourSpace.Xyz,
             new(xyzConfig: new(destination.IfNone(Configuration.Xyz.WhitePoint))), ColourSpace.Xyz)
-        * Columns(Configuration, ColourSpace.Xyz, Configuration, ColourSpace.RgbLinear);
+        * FromXyz;
 
     public Fin<Wacton.Unicolour.Temperature> Temperature(Vector3 rgb) =>
         new Unicolour(Configuration, ColourSpace.RgbLinear, rgb.X, rgb.Y, rgb.Z).Temperature switch {

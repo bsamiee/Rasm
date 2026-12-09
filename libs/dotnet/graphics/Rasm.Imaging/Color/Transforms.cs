@@ -16,10 +16,9 @@ public sealed class Lut1D {
     private readonly ReadOnlyMemory2D<float> _planes;
 
     private Lut1D(ReadOnlySpan<float> rows, Vector3 domainMinimum, Vector3 domainMaximum, bool halfDomain) {
-        Memory2D<float> planar = new(GC.AllocateUninitializedArray<float>(rows.Length), 3, rows.Length / 3);
-        for (int channel = 0; channel < planar.Height; channel++)
-            rows.AsSpan2D(planar.Width, planar.Height).GetColumn(channel).CopyTo(planar.Span.GetRowSpan(channel));
-        (_planes, DomainMinimum, DomainMaximum, HalfDomain) = (planar, domainMinimum, domainMaximum, halfDomain);
+        float[] planar = GC.AllocateUninitializedArray<float>(rows.Length);
+        new ReadOnlyTensorSpan<float>(rows, [3, rows.Length / 3], [1, 3]).FlattenTo(planar);
+        (_planes, DomainMinimum, DomainMaximum, HalfDomain) = (new ReadOnlyMemory2D<float>(planar, 3, rows.Length / 3), domainMinimum, domainMaximum, halfDomain);
     }
 
     public int Length => _planes.Width;

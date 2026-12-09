@@ -23,7 +23,6 @@ using SixLabors.ImageSharp.Metadata.Profiles.Exif;
 using SixLabors.ImageSharp.Metadata.Profiles.Icc;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
-using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Files;
 
@@ -127,7 +126,7 @@ public abstract partial record ImageFile {
             from accepted in IO.lift(Fault.Unless(
                 Exposure.ForAll(static stops => float.Abs(stops) < int.MaxValue) && FocalLength.ForAll(static focal => (double)focal.Millimeters is >= 0d and < int.MaxValue) && Aperture.ForAll(static stop => stop is >= 0f and < int.MaxValue),
                 ImagingReason.Range, (Exposure, FocalLength, Aperture)))
-            let native = Gamut.Columns(Gamut.Configuration, ColourSpace.Xyz, Gamut.Configuration, ColourSpace.RgbLinear)
+            let native = Gamut.FromXyz
             from written in Scanlines(stream, Frame, OutputDepth.Float32, alpha: false, metadata, [
                 (TiffTag.SUBFILETYPE, [0]),
                 (TiffTag.PHOTOMETRIC, [LinearRaw]),
