@@ -146,7 +146,10 @@ internal sealed class WidgetInstances<TState>(
     [SupportedOSPlatform("macos27.0")]
     private IO<Unit> Reconciled(SolutionData result, Option<DisplayRules> rules) =>
         from open in IO.lift(() => _scope.Value.Filter(_ => owner.State.CurrentId == result.Id))
-        from placed in open.Traverse(entered => Rows(result, rules).Bind(Placed).Map(_ => Redrawn()).Scoped(entered)).As()
+        from placed in open.Traverse(entered => (Rows(result, rules).Bind(Placed) >> IO.lift(() => {
+            owner.Attributes?.InvalidateLayout();
+            owner.OnLayoutChanged();
+        })).Scoped(entered)).As()
         select unit;
 
     private IO<Seq<Instance<TState>>> Rows(SolutionData result, Option<DisplayRules> rules) =>
@@ -177,12 +180,6 @@ internal sealed class WidgetInstances<TState>(
             definition,
             new WidgetHost.Overlay { Owner = Some(owner.InstanceId) })
         select (cell, widget);
-
-    private Unit Redrawn() {
-        owner.Attributes?.InvalidateLayout();
-        owner.OnLayoutChanged();
-        return unit;
-    }
 
     // --- [DECLARATIONS]
 
