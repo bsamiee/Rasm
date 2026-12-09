@@ -81,6 +81,7 @@
 
     <ItemGroup Label="Rhino for Mac" Condition="'$(TargetFramework)' != '' and '$(_RhinoBoot)' == ''">
         <Compile Include="$(MSBuildThisFileDirectory)Darwin.cs" Link="Host/Darwin.cs" />
+        <Compile Include="$(MSBuildThisFileDirectory)RhinoLease.cs" Link="Host/RhinoLease.cs" />
         <NxRuntimeInput Include="xcrun clang --version" Condition="'$(_IsHostTargetFramework)' == 'true'" /> <!-- Release whose sanitizer runtime and Main Thread Checker the host inserts -->
         <NxRuntimeInput Include="git hash-object --no-filters &quot;$(RhinoApplication)/Contents/Info.plist&quot;" Condition="'$(_IsHostTargetFramework)' == 'true' and Exists('$(RhinoApplication)/Contents/Info.plist')" />
     </ItemGroup>

@@ -17,7 +17,6 @@ public sealed class InstalledTests(ITestOutputHelper output) {
         deadline.CancelAfter(TimeSpan.FromMinutes(8));
         CancellationToken cancellation = deadline.Token;
         using Desktop desktop = new();
-        await desktop.PrepareAsync(cancellation);
 
         output.WriteLine(await desktop.RenderAsync("animated", darkroomFirst: false, job: null, cancellation));
         (string job, string copy) = VerifyExport(desktop.Root);

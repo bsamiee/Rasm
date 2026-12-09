@@ -5,6 +5,7 @@ using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading.Channels;
+using Rasm.Testing.Rhino;
 using Xunit;
 
 namespace Darkroom.Tests;
@@ -26,45 +27,36 @@ internal sealed class Desktop : IDisposable {
     private static readonly string s_application = Configured("RhinoApplication");
     private static readonly Version s_sdkBuild = Version.Parse(Configured("RhinoSdkBuild"));
     private static readonly string s_hostFamily = string.Create(CultureInfo.InvariantCulture, $"{s_sdkBuild.Major}.0");
-    private readonly FileStream _lease;
-    private readonly DirectoryInfo _scratch;
+    private readonly DirectoryInfo _scratch = Directory.CreateTempSubdirectory("rasm-darkroom-");
 
     public Desktop() {
-        _lease = new FileStream(Path.Combine(Path.GetTempPath(), "rasm-rhino-host.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         try {
-            AssertClosed();
-            _scratch = Directory.CreateTempSubdirectory("rasm-darkroom-");
+            string fixture = Path.Combine(Root, Path.GetFileName(typeof(Scene).Assembly.Location));
+            File.Copy(typeof(Scene).Assembly.Location, fixture);
+            File.WriteAllText(Path.Combine(Root, "RunScene.cs"), $$"""
+                // #! csharp
+                using System;
+                using System.IO;
+                using System.Reflection;
+                try {
+                    var assembly = Assembly.LoadFrom({{JsonSerializer.Serialize(fixture)}});
+                    var entry = assembly.GetType("{{typeof(Scene).FullName}}", true).GetMethod("{{nameof(Scene.Start)}}");
+                    ((Action)entry.CreateDelegate(typeof(Action)))();
+                } catch (Exception error) {
+                    var root = Environment.GetEnvironmentVariable("RASM_DARKROOM_TEST_ROOT");
+                    var mode = Environment.GetEnvironmentVariable("RASM_DARKROOM_TEST_MODE");
+                    File.WriteAllText(Path.Combine(root, mode + ".report"), error.ToString());
+                    Rhino.RhinoApp.Exit(false);
+                }
+                """);
         } catch {
-            _lease.Dispose();
+            _scratch.Delete(recursive: true);
             throw;
         }
     }
 
     public string Root => _scratch.FullName;
     public static string Workspace => Configured("RepositoryRoot");
-    private static string Executable => Path.Combine(s_application, "Contents", "MacOS", "Rhinoceros");
-
-    public Task PrepareAsync(CancellationToken cancellation) {
-        Assert.True(File.Exists(Executable), $"Rhino is not installed at {Executable}");
-        string fixture = Path.Combine(Root, Path.GetFileName(typeof(Scene).Assembly.Location));
-        File.Copy(typeof(Scene).Assembly.Location, fixture);
-        return File.WriteAllTextAsync(Path.Combine(Root, "RunScene.cs"), $$"""
-            // #! csharp
-            using System;
-            using System.IO;
-            using System.Reflection;
-            try {
-                var assembly = Assembly.LoadFrom({{JsonSerializer.Serialize(fixture)}});
-                var entry = assembly.GetType("{{typeof(Scene).FullName}}", true).GetMethod("{{nameof(Scene.Start)}}");
-                ((Action)entry.CreateDelegate(typeof(Action)))();
-            } catch (Exception error) {
-                var root = Environment.GetEnvironmentVariable("RASM_DARKROOM_TEST_ROOT");
-                var mode = Environment.GetEnvironmentVariable("RASM_DARKROOM_TEST_MODE");
-                File.WriteAllText(Path.Combine(root, mode + ".report"), error.ToString());
-                Rhino.RhinoApp.Exit(false);
-            }
-            """, cancellation);
-    }
 
     private static async Task<string[]> InstallAsync(string home, string support, Version hostBuild, CancellationToken cancellation) {
         Directory.CreateDirectory(support);
@@ -117,18 +109,11 @@ internal sealed class Desktop : IDisposable {
         }
     }
 
-    public void Dispose() {
-        try {
-            _scratch.Delete(recursive: true);
-        } finally {
-            _lease.Dispose();
-        }
-    }
+    public void Dispose() => _scratch.Delete(recursive: true);
 
     // --- [RUNS]
 
     public async Task<string> RenderAsync(string mode, bool darkroomFirst, string? job, CancellationToken cancellation) {
-        AssertClosed();
         ProcessStartInfo plist = StartInfo("/usr/bin/plutil", ["-extract", "CFBundleVersion", "raw", "-o", "-", Path.Combine(s_application, "Contents", "Info.plist")], Root);
         Version hostBuild = Version.Parse((await CheckedAsync(plist, cancellation).ConfigureAwait(false)).Trim());
         Assert.True(hostBuild.Major == s_sdkBuild.Major && hostBuild >= s_sdkBuild,
@@ -141,7 +126,8 @@ internal sealed class Desktop : IDisposable {
         string held = Path.Combine(home, "deferred");
         Directory.Move(Parent(second), held);
         string script = Path.Combine(Root, "RunScene.cs");
-        ProcessStartInfo start = Isolated(Executable, [
+        using RhinoLease lease = new(s_application);
+        ProcessStartInfo start = Isolated(lease.Executable, [
             "-nosplash", $"-runscript=_-ScriptEditor _Run \"{script}\"",
         ], home);
         start.Environment["RASM_DARKROOM_TEST_ROOT"] = Root;
@@ -303,16 +289,6 @@ internal sealed class Desktop : IDisposable {
         start.Environment["HOME"] = home;
         start.Environment["CFFIXED_USER_HOME"] = home;
         return start;
-    }
-
-    private static void AssertClosed() {
-        Process[] running = Process.GetProcessesByName("Rhinoceros");
-        try {
-            Assert.True(running.Length is 0, $"Rhino is already running (PID {string.Join(", ", running.Select(static process => process.Id))}). Desktop tests share one licensed session.");
-        } finally {
-            foreach (Process process in running)
-                process.Dispose();
-        }
     }
 
     private static string Distribution(string name, Version hostBuild) {
