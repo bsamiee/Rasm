@@ -183,7 +183,7 @@ jobs:
                   mise-env: ${{ matrix.mise }}
                   analyzers: ${{ matrix.dotnet == true || matrix.xcode == true }}
                   uv-cache: ${{ matrix.uv_cache == true }}
-                  metal: ${{ matrix.cmake == 'xcode' }}
+                  metal: ${{ matrix.cmake == 'xcode' || matrix.xcode == true }}
             - name: Import Apple Development certificate
               if: ${{ matrix.xcode == true && env.APPLE_SIGNING_ENABLED == 'true' }}
               uses: apple-actions/import-codesign-certs@288b8ec97b82c66b6f2a6baaf7acc8dfbcbe331c # v7.2.0
