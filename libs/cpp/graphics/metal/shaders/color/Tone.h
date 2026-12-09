@@ -1,8 +1,7 @@
 #pragma once
 
-#include <ShaderTypes.h>
-
-#include "Transfers.h"
+#include "metal/shaders/color/transfers.h"
+#include "metal/shaders/shared/shader_types.h"
 
 // --- [MODELS] --------------------------------------------------------------------------
 

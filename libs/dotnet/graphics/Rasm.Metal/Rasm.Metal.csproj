@@ -72,19 +72,19 @@
     </ItemGroup>
 
     <ItemGroup Label="Metal">
-        <MetalSource Include="$(MetalShaderRoot)/analysis/Sorting.metal;$(MetalShaderRoot)/analysis/Statistics.metal" />
-        <MetalSource Include="$(MetalShaderRoot)/color/Composite.metal;$(MetalShaderRoot)/color/Transforms.metal" />
-        <MetalSource Include="$(MetalShaderRoot)/finish/Quantization.metal" />
-        <MetalSource Include="$(MetalShaderRoot)/optics/Filtering.metal;$(MetalShaderRoot)/optics/Warping.metal" />
-        <MetalSource Include="$(MetalShaderRoot)/procedural/Procedural.metal" />
-        <MetalSource Include="$(MetalShaderRoot)/render/Positional.metal;$(MetalShaderRoot)/render/Present.metal" />
-        <MetalHeader Include="$(MetalShaderRoot)/analysis/Sorting.h;$(MetalShaderRoot)/analysis/Statistics.h" />
-        <MetalHeader Include="$(MetalShaderRoot)/color/Aces.h;$(MetalShaderRoot)/color/Blend.h;$(MetalShaderRoot)/color/Gamuts.h;$(MetalShaderRoot)/color/Grading.h;$(MetalShaderRoot)/color/Luts.h;$(MetalShaderRoot)/color/Tone.h;$(MetalShaderRoot)/color/Transfers.h" />
-        <MetalHeader Include="$(MetalShaderRoot)/finish/Dither.h;$(MetalShaderRoot)/finish/Television.h" />
-        <MetalHeader Include="$(MetalShaderRoot)/optics/Filtering.h;$(MetalShaderRoot)/optics/Maps.h" />
-        <MetalHeader Include="$(MetalShaderRoot)/render/Positional.h;$(MetalShaderRoot)/render/Present.h" />
-        <BindingHeader Include="$(_MetalShared)/*.h" MethodClassName="MetalTypes" IncludeDirectory="$(_MetalShared)" Access="Public" />
-        <BindingHeader Include="@(MetalHeader)" MethodClassName="InternalMetalTypes" Namespace="$(RootNamespace).Shaders" IncludeDirectory="$(_MetalShared)" Using="Rasm.Metal" />
+        <MetalSource Include="$(MetalIncludeRoot)metal/shaders/analysis/sorting.metal;$(MetalIncludeRoot)metal/shaders/analysis/statistics.metal" />
+        <MetalSource Include="$(MetalIncludeRoot)metal/shaders/color/composite.metal;$(MetalIncludeRoot)metal/shaders/color/transforms.metal" />
+        <MetalSource Include="$(MetalIncludeRoot)metal/shaders/finish/quantization.metal" />
+        <MetalSource Include="$(MetalIncludeRoot)metal/shaders/optics/filtering.metal;$(MetalIncludeRoot)metal/shaders/optics/warping.metal" />
+        <MetalSource Include="$(MetalIncludeRoot)metal/shaders/procedural/procedural.metal" />
+        <MetalSource Include="$(MetalIncludeRoot)metal/shaders/render/positional.metal;$(MetalIncludeRoot)metal/shaders/render/present.metal" />
+        <MetalHeader Include="$(MetalIncludeRoot)metal/shaders/analysis/sorting.h;$(MetalIncludeRoot)metal/shaders/analysis/statistics.h" />
+        <MetalHeader Include="$(MetalIncludeRoot)metal/shaders/color/aces.h;$(MetalIncludeRoot)metal/shaders/color/blend.h;$(MetalIncludeRoot)metal/shaders/color/gamuts.h;$(MetalIncludeRoot)metal/shaders/color/grading.h;$(MetalIncludeRoot)metal/shaders/color/luts.h;$(MetalIncludeRoot)metal/shaders/color/tone.h;$(MetalIncludeRoot)metal/shaders/color/transfers.h" />
+        <MetalHeader Include="$(MetalIncludeRoot)metal/shaders/finish/dither.h;$(MetalIncludeRoot)metal/shaders/finish/television.h" />
+        <MetalHeader Include="$(MetalIncludeRoot)metal/shaders/optics/filtering.h;$(MetalIncludeRoot)metal/shaders/optics/maps.h" />
+        <MetalHeader Include="$(MetalIncludeRoot)metal/shaders/render/positional.h;$(MetalIncludeRoot)metal/shaders/render/present.h" />
+        <BindingHeader Include="$(MetalIncludeRoot)metal/shaders/shared/*.h" MethodClassName="MetalTypes" IncludeDirectory="$(MetalIncludeRoot)" Access="Public" />
+        <BindingHeader Include="@(MetalHeader)" MethodClassName="InternalMetalTypes" Namespace="$(RootNamespace).Shaders" IncludeDirectory="$(MetalIncludeRoot)" Using="Rasm.Metal" />
     </ItemGroup>
 
     <ItemGroup Label="Native Library">
@@ -97,7 +97,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Package Files">
-        <None Include="@(BindingHeader->WithMetadataValue('MethodClassName', 'MetalTypes'))" Pack="true" PackagePath="Shaders/Shared/" />
+        <None Include="@(BindingHeader->WithMetadataValue('MethodClassName', 'MetalTypes'))" Pack="true" PackagePath="include/metal/shaders/shared/" />
         <None Include="$(RepositoryRoot).config/ClangSharp.targets" Pack="true" PackagePath="buildTransitive/ClangSharp.targets" />
     </ItemGroup>
 </Project>

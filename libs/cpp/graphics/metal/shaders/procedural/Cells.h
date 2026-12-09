@@ -1,9 +1,9 @@
 #pragma once
 
-#include <Fields.h>
-#include <Hash.h>
-#include <Noise.h>
-#include <ShaderTypes.h>
+#include "metal/shaders/shared/fields.h"
+#include "metal/shaders/shared/hash.h"
+#include "metal/shaders/shared/noise.h"
+#include "metal/shaders/shared/shader_types.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

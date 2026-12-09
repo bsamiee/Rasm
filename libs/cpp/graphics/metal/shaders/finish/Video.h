@@ -1,6 +1,6 @@
 #pragma once
 
-#include <Hash.h>
+#include "metal/shaders/shared/hash.h"
 
 // --- [MODELS] --------------------------------------------------------------------------
 

@@ -87,13 +87,13 @@
     </ItemGroup>
 
     <ItemGroup Label="Metal">
-        <MetalHeader Include="$(MetalShaderRoot)/analysis/StudioLighting.h" />
-        <MetalHeader Include="$(MetalShaderRoot)/finish/Film.h;$(MetalShaderRoot)/finish/Glitch.h;$(MetalShaderRoot)/finish/Video.h" />
-        <MetalHeader Include="$(MetalShaderRoot)/optics/Flares.h" />
-        <MetalHeader Include="$(MetalShaderRoot)/procedural/Atmosphere.h;$(MetalShaderRoot)/procedural/Cells.h;$(MetalShaderRoot)/procedural/Particles.h;$(MetalShaderRoot)/procedural/Patterns.h;$(MetalShaderRoot)/procedural/Shapes.h;$(MetalShaderRoot)/procedural/Textures.h" />
-        <MetalHeader Include="$(MetalShaderRoot)/render/Guides.h" />
+        <MetalHeader Include="$(MetalIncludeRoot)metal/shaders/analysis/studio_lighting.h" />
+        <MetalHeader Include="$(MetalIncludeRoot)metal/shaders/finish/film.h;$(MetalIncludeRoot)metal/shaders/finish/glitch.h;$(MetalIncludeRoot)metal/shaders/finish/video.h" />
+        <MetalHeader Include="$(MetalIncludeRoot)metal/shaders/optics/flares.h" />
+        <MetalHeader Include="$(MetalIncludeRoot)metal/shaders/procedural/atmosphere.h;$(MetalIncludeRoot)metal/shaders/procedural/cells.h;$(MetalIncludeRoot)metal/shaders/procedural/particles.h;$(MetalIncludeRoot)metal/shaders/procedural/patterns.h;$(MetalIncludeRoot)metal/shaders/procedural/shapes.h;$(MetalIncludeRoot)metal/shaders/procedural/textures.h" />
+        <MetalHeader Include="$(MetalIncludeRoot)metal/shaders/render/guides.h" />
         <MetalSource Include="@(MetalHeader->'%(RootDir)%(Directory)%(Filename).metal')" />
-        <BindingHeader Include="@(MetalHeader)" MethodClassName="MetalTypes" IncludeDirectory="$(_MetalShared)" Using="Rasm.Metal" />
+        <BindingHeader Include="@(MetalHeader)" MethodClassName="MetalTypes" IncludeDirectory="$(MetalIncludeRoot)" Using="Rasm.Metal" />
     </ItemGroup>
 
     <ItemGroup Label="Tables">

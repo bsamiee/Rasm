@@ -54,7 +54,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Bindings">
-        <BindingHeader Include="$(MetalShaderRoot)/shared/GradientNoise.h" MethodClassName="GradientNoise" Namespace="$(RootNamespace).Procedural" />
+        <BindingHeader Include="$(MetalIncludeRoot)metal/shaders/shared/gradient_noise.h" MethodClassName="GradientNoise" Namespace="$(RootNamespace).Procedural" />
     </ItemGroup>
 
     <ItemGroup Label="Tables">

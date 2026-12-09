@@ -1,10 +1,10 @@
-#include <Fields.h>
-#include <Hash.h>
-#include <Noise.h>
-#include <Sampling.h>
-#include <ShaderTypes.h>
-#include <finish/Television.h>
-#include <optics/Maps.h>
+#include "metal/shaders/finish/television.h"
+#include "metal/shaders/optics/maps.h"
+#include "metal/shaders/shared/fields.h"
+#include "metal/shaders/shared/hash.h"
+#include "metal/shaders/shared/noise.h"
+#include "metal/shaders/shared/sampling.h"
+#include "metal/shaders/shared/shader_types.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -1,6 +1,6 @@
 #pragma once
 
-#include <ShaderTypes.h>
+#include "metal/shaders/shared/shader_types.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

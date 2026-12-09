@@ -1,8 +1,8 @@
 #pragma once
 
-#include <Distortion.h>
-#include <Sampling.h>
-#include <ShaderTypes.h>
+#include "metal/shaders/shared/distortion.h"
+#include "metal/shaders/shared/sampling.h"
+#include "metal/shaders/shared/shader_types.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -1,10 +1,9 @@
-#include <Hash.h>
-#include <Iris.h>
-#include <Noise.h>
-#include <Sampling.h>
-#include <ShaderTypes.h>
-
-#include "Particles.h"
+#include "metal/shaders/procedural/particles.h"
+#include "metal/shaders/shared/hash.h"
+#include "metal/shaders/shared/iris.h"
+#include "metal/shaders/shared/noise.h"
+#include "metal/shaders/shared/sampling.h"
+#include "metal/shaders/shared/shader_types.h"
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

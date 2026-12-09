@@ -1,6 +1,5 @@
-#include <Hash.h>
-
-#include "Glitch.h"
+#include "metal/shaders/finish/glitch.h"
+#include "metal/shaders/shared/hash.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

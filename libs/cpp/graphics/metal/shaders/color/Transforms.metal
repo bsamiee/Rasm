@@ -1,10 +1,10 @@
-#include <ShaderTypes.h>
-#include <color/Aces.h>
-#include <color/Gamuts.h>
-#include <color/Grading.h>
-#include <color/Luts.h>
-#include <color/Tone.h>
-#include <color/Transfers.h>
+#include "metal/shaders/color/aces.h"
+#include "metal/shaders/color/gamuts.h"
+#include "metal/shaders/color/grading.h"
+#include "metal/shaders/color/luts.h"
+#include "metal/shaders/color/tone.h"
+#include "metal/shaders/color/transfers.h"
+#include "metal/shaders/shared/shader_types.h"
 
 #define STITCH_RGB(name, params) \
     [[stitchable]] auto name(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 { return float4(name##_applied(color.rgb, parameters_of<params>(step)), color.a); }

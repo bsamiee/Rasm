@@ -1,8 +1,7 @@
 #pragma once
 
-#include <ShaderTypes.h>
-
-#include "../color/Grading.h"
+#include "metal/shaders/color/grading.h"
+#include "metal/shaders/shared/shader_types.h"
 
 // --- [MODELS] --------------------------------------------------------------------------
 

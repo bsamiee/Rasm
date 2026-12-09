@@ -1,9 +1,8 @@
 #pragma once
 
-#include <Hash.h>
-#include <Noise.h>
-
-#include "../procedural/Particles.h"
+#include "metal/shaders/procedural/particles.h"
+#include "metal/shaders/shared/hash.h"
+#include "metal/shaders/shared/noise.h"
 
 // --- [MODELS] --------------------------------------------------------------------------
 

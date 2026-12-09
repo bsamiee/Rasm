@@ -1,8 +1,8 @@
 #pragma once
 
-#include <Iris.h>
-#include <Projections.h>
-#include <ShaderTypes.h>
+#include "metal/shaders/shared/iris.h"
+#include "metal/shaders/shared/projections.h"
+#include "metal/shaders/shared/shader_types.h"
 
 // --- [MODELS] --------------------------------------------------------------------------
 

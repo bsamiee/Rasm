@@ -1,7 +1,7 @@
-#include <Projections.h>
-#include <Sampling.h>
-#include <ShaderTypes.h>
-#include <optics/Maps.h>
+#include "metal/shaders/optics/maps.h"
+#include "metal/shaders/shared/projections.h"
+#include "metal/shaders/shared/sampling.h"
+#include "metal/shaders/shared/shader_types.h"
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

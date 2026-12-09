@@ -34,7 +34,7 @@
 
     <PropertyGroup Label="Apple Deployment">
         <XcodeConfigFile>$(RepositoryRoot).config/xcode.xcconfig</XcodeConfigFile>
-        <MetalShaderRoot>$(RepositoryRoot)libs/cpp/graphics/metal/shaders</MetalShaderRoot>
+        <MetalIncludeRoot>$(RepositoryRoot)libs/cpp/graphics/</MetalIncludeRoot>
     </PropertyGroup>
 
     <PropertyGroup Label="Compiler">

@@ -1,10 +1,9 @@
 #pragma once
 
-#include <Sampling.h>
-#include <ShaderTypes.h>
-
-#include "Tone.h"
-#include "Transfers.h"
+#include "metal/shaders/color/tone.h"
+#include "metal/shaders/color/transfers.h"
+#include "metal/shaders/shared/sampling.h"
+#include "metal/shaders/shared/shader_types.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

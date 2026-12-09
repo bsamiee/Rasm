@@ -1,5 +1,5 @@
-#include <finish/Television.h>
-#include <render/Positional.h>
+#include "metal/shaders/finish/television.h"
+#include "metal/shaders/render/positional.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

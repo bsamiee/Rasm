@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "Guides.h"
+#include "metal/shaders/render/guides.h"
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

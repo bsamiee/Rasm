@@ -1,8 +1,7 @@
-#include <Fields.h>
-#include <Hash.h>
-#include <Noise.h>
-
-#include "Film.h"
+#include "metal/shaders/finish/film.h"
+#include "metal/shaders/shared/fields.h"
+#include "metal/shaders/shared/hash.h"
+#include "metal/shaders/shared/noise.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

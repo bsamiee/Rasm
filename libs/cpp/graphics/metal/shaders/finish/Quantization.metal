@@ -1,6 +1,6 @@
-#include <ShaderTypes.h>
-#include <color/Tone.h>
-#include <finish/Dither.h>
+#include "metal/shaders/color/tone.h"
+#include "metal/shaders/finish/dither.h"
+#include "metal/shaders/shared/shader_types.h"
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

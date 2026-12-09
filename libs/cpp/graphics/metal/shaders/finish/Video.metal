@@ -1,7 +1,6 @@
-#include <Hash.h>
-#include <ShaderTypes.h>
-
-#include "Video.h"
+#include "metal/shaders/finish/video.h"
+#include "metal/shaders/shared/hash.h"
+#include "metal/shaders/shared/shader_types.h"
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

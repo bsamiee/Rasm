@@ -1,10 +1,9 @@
-#include <Fields.h>
-#include <Hash.h>
-#include <Noise.h>
-#include <Sampling.h>
-#include <ShaderTypes.h>
-
-#include "Patterns.h"
+#include "metal/shaders/procedural/patterns.h"
+#include "metal/shaders/shared/fields.h"
+#include "metal/shaders/shared/hash.h"
+#include "metal/shaders/shared/noise.h"
+#include "metal/shaders/shared/sampling.h"
+#include "metal/shaders/shared/shader_types.h"
 
 // --- [MODELS] --------------------------------------------------------------------------
 

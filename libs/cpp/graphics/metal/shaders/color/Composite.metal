@@ -1,6 +1,6 @@
-#include <Hash.h>
-#include <ShaderTypes.h>
-#include <color/Blend.h>
+#include "metal/shaders/color/blend.h"
+#include "metal/shaders/shared/hash.h"
+#include "metal/shaders/shared/shader_types.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

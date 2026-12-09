@@ -1,7 +1,7 @@
 #pragma once
 
-#include <Hash.h>
-#include <ShaderTypes.h>
+#include "metal/shaders/shared/hash.h"
+#include "metal/shaders/shared/shader_types.h"
 
 // --- [MODELS] --------------------------------------------------------------------------
 

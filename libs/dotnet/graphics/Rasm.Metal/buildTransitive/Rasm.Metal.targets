@@ -2,23 +2,22 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Metal">
-        <_MetalShared Condition="'$(MetalShaderRoot)' != ''">$(MetalShaderRoot)/shared</_MetalShared>
-        <_MetalShared Condition="'$(MetalShaderRoot)' == ''">$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', '..', 'Shaders', 'Shared'))</_MetalShared>
+        <_MetalIncludeRoot Condition="'$(MetalIncludeRoot)' != ''">$(MetalIncludeRoot)</_MetalIncludeRoot>
+        <_MetalIncludeRoot Condition="'$(MetalIncludeRoot)' == ''">$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', 'include'))</_MetalIncludeRoot>
+        <_MetalShared>$(_MetalIncludeRoot)metal/shaders/shared</_MetalShared>
         <_MetalLibrary>$(IntermediateOutputPath)$(AssemblyName).metallib</_MetalLibrary>
         <_MetalVersion>xcrun -sdk macosx metal --version | head -n 1</_MetalVersion>
         <_MetalVersionStamp>$(IntermediateOutputPath)metal.version</_MetalVersionStamp>
         <_DeveloperDir>$([System.Environment]::GetEnvironmentVariable('DEVELOPER_DIR'))</_DeveloperDir>
-        <_MetalIncludes>-I "$(_MetalShared)"</_MetalIncludes>
-        <_MetalIncludes Condition="'$(MetalShaderRoot)' != ''">$(_MetalIncludes) -I "$(MetalShaderRoot)"</_MetalIncludes>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Metal" Condition="'$(EmbedMetalLibrary)' == 'true'">
-        <MetalSource Include="**/*.metal" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" Condition="'$(EnableDefaultItems)' == 'true' and '$(MetalShaderRoot)' == ''" />
+        <MetalSource Include="**/*.metal" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" Condition="'$(EnableDefaultItems)' == 'true' and '$(MetalIncludeRoot)' == ''" />
         <Metal Remove="@(MetalSource)" />
         <MetalHeader Include="$(_MetalShared)/*.h" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" Condition="'@(MetalSource)' != ''" />
-        <MetalHeader Include="**/*.h" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" Condition="'@(MetalSource)' != '' and '$(MetalShaderRoot)' == ''" />
+        <MetalHeader Include="**/*.h" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" Condition="'@(MetalSource)' != '' and '$(MetalIncludeRoot)' == ''" />
         <EmbeddedResource Include="$(_MetalLibrary)" LogicalName="$(AssemblyName).metallib" WithCulture="false" Condition="'@(MetalSource)' != ''" />
         <FileWrites Include="$(_MetalLibrary);$(IntermediateOutputPath)metal.inputs;$(_MetalVersionStamp)" Condition="'@(MetalSource)' != ''" />
         <_MetalToolchainInput Include="$(MSBuildThisFileFullPath)" Condition="'@(MetalSource)' != ''" />
@@ -33,8 +32,8 @@
         <AssemblyAttribute Include="System.Runtime.Versioning.SupportedOSPlatformAttribute"><_Parameter1>macos$(SupportedOSPlatformVersion)</_Parameter1></AssemblyAttribute>
     </ItemGroup>
 
-    <ItemGroup Label="Metal Types" Condition="'$(EmbedMetalLibrary)' == 'true' and '$(EnableDefaultItems)' == 'true' and '$(MetalShaderRoot)' == ''">
-        <BindingHeader Include="**/*.h" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" MethodClassName="MetalTypes" IncludeDirectory="$(_MetalShared)" Using="Rasm.Metal" />
+    <ItemGroup Label="Metal Types" Condition="'$(EmbedMetalLibrary)' == 'true' and '$(EnableDefaultItems)' == 'true' and '$(MetalIncludeRoot)' == ''">
+        <BindingHeader Include="**/*.h" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" MethodClassName="MetalTypes" IncludeDirectory="$(_MetalIncludeRoot)" Using="Rasm.Metal" />
     </ItemGroup>
 
     <ItemGroup Label="Packed Types">
@@ -68,7 +67,7 @@
     </Target>
 
     <Target Name="CompileMetal" BeforeTargets="CoreCompile" DependsOnTargets="ListMetalInputs" Condition="'@(MetalSource)' != '' and '$(DesignTimeBuild)' != 'true'" Inputs="@(MetalSource);@(MetalHeader);$(IntermediateOutputPath)metal.inputs;$(MSBuildThisFileFullPath);$(XcodeConfigFile)" Outputs="$(_MetalLibrary)">
-        <Exec Command="xcrun -sdk macosx metal -std=metal4.1 -mmacosx-version-min=$(SupportedOSPlatformVersion) -fmetal-math-mode=safe -fmetal-math-fp32-functions=precise -Weverything -Wno-c++98-compat-pedantic -Wno-float-equal -Wno-padded -Werror -ferror-limit=0 $(_MetalIncludes) @(MetalSource->'&quot;%(FullPath)&quot;', ' ') -o &quot;$(_MetalLibrary)&quot;" LogStandardErrorAsError="true" />
+        <Exec Command="xcrun -sdk macosx metal -std=metal4.1 -mmacosx-version-min=$(SupportedOSPlatformVersion) -fmetal-math-mode=safe -fmetal-math-fp32-functions=precise -Weverything -Wno-c++98-compat-pedantic -Wno-float-equal -Wno-padded -Werror -ferror-limit=0 -I &quot;$(_MetalIncludeRoot)&quot; @(MetalSource->'&quot;%(FullPath)&quot;', ' ') -o &quot;$(_MetalLibrary)&quot;" LogStandardErrorAsError="true" />
     </Target>
 
     <!-- [IMPORTS] ─────────────────────────────────────────────────────────────────── -->

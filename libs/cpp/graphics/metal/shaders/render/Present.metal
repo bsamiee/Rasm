@@ -1,8 +1,7 @@
-#include <Sampling.h>
-
 #include <metal_stdlib>
 
-#include "Present.h"
+#include "metal/shaders/render/present.h"
+#include "metal/shaders/shared/sampling.h"
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

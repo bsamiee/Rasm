@@ -1,8 +1,8 @@
 #pragma once
 
-#include <GradientNoise.h>
-#include <Hash.h>
-#include <ShaderTypes.h>
+#include "metal/shaders/shared/gradient_noise.h"
+#include "metal/shaders/shared/hash.h"
+#include "metal/shaders/shared/shader_types.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -1,10 +1,10 @@
-#include <Iris.h>
-#include <Projections.h>
-#include <Sampling.h>
-#include <ShaderTypes.h>
-#include <optics/Filtering.h>
-
 #include <metal_stdlib>
+
+#include "metal/shaders/optics/filtering.h"
+#include "metal/shaders/shared/iris.h"
+#include "metal/shaders/shared/projections.h"
+#include "metal/shaders/shared/sampling.h"
+#include "metal/shaders/shared/shader_types.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

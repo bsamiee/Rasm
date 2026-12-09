@@ -1,12 +1,11 @@
-#include <Fields.h>
-#include <Hash.h>
-#include <Iris.h>
-#include <Noise.h>
-#include <Projections.h>
-#include <Sampling.h>
-#include <ShaderTypes.h>
-
-#include "Flares.h"
+#include "metal/shaders/optics/flares.h"
+#include "metal/shaders/shared/fields.h"
+#include "metal/shaders/shared/hash.h"
+#include "metal/shaders/shared/iris.h"
+#include "metal/shaders/shared/noise.h"
+#include "metal/shaders/shared/projections.h"
+#include "metal/shaders/shared/sampling.h"
+#include "metal/shaders/shared/shader_types.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

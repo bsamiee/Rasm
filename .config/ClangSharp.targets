@@ -83,7 +83,7 @@
             <_BindingArgument Include="@(_BindingSet->'--namespace%0A%(Namespace)%0A--method-class-name%0A%(Identity)')" KeepMetadata="MethodClassName" />
             <_BindingArgument Include="@(_BindingSet->HasMetadata('LibraryPath')->'--library-path%0A%(LibraryPath)')" KeepMetadata="MethodClassName" />
             <_BindingArgument Include="@(_BindingSet->'--with-access-specifier%0A*=%(Access)')" KeepMetadata="MethodClassName" />
-            <_BindingInput Include="%(_BindingSet.IncludeDirectory)/*.h" MethodClassName="%(_BindingSet.MethodClassName)" Condition="'%(_BindingSet.IncludeDirectory)' != ''" />
+            <_BindingInput Include="%(_BindingSet.IncludeDirectory)/**/*.h" MethodClassName="%(_BindingSet.MethodClassName)" Condition="'%(_BindingSet.IncludeDirectory)' != ''" />
             <_BindingDeclaration Include="@(BindingHeader);@(_BindingInput)" />
             <_BindingInput Include="@(_BindingSet->'$(IntermediateOutputPath)%(Identity).rsp')" KeepMetadata="MethodClassName" />
             <FileWrites Include="@(_BindingSet->'$(IntermediateOutputPath)%(Identity).rsp')" />
