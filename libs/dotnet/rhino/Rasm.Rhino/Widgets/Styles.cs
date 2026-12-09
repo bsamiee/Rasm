@@ -130,6 +130,21 @@ public abstract partial record WidgetPaint {
     public static implicit operator WidgetPaint(Unicolour color) => new Fixed(new ColorBinding.Set(color));
 
     public static WidgetPaint Of(Property<Unicolour> color) => new Hsv(color[0], color[1], color[2], color[3]);
+
+    // --- [MODIFIERS]
+
+    internal Fin<WidgetPaint> Modified(ColorModifier modifier) =>
+        Switch(
+            modifier,
+            @fixed: static (modifier, painted) => new Fixed(painted.Color.With(modifier)),
+            hsv: static (modifier, painted) => modifier is ColorModifier.Mix(var toward, var amount)
+                ? new Ramp(amount, [new GradientStop(0d, painted), new GradientStop(1d, toward)])
+                : Fault.Of(RhinoReason.Unsupported, (painted, modifier)),
+            ramp: static (modifier, painted) => painted.Stops
+                .Traverse(stop => stop.Color.Match<Fin<GradientStop>>(Left: binding => stop with { Color = binding.With(modifier) }, Right: hsv => Fault.Of(RhinoReason.Unsupported, (hsv, modifier))))
+                .As()
+                .Map(stops => (WidgetPaint)(painted with { Stops = stops })),
+            shifted: static (modifier, painted) => new Shifted(painted.By.Add(modifier)));
 }
 
 public sealed record GradientStop(Scalar Position, Either<ColorBinding, WidgetPaint.Hsv> Color) {
@@ -531,8 +546,8 @@ internal static class Styles {
                     @fixed: static (state, painted) => state.StyleEnvironment.Color(painted.Color, state.On, state.Floor, state.Opaque).Map(static color => new rasm_rhino_paint { color = color }),
                     hsv: static (state, painted) => new rasm_rhino_paint { color_components = state.List.Hued(painted) },
                     ramp: static (state, painted) => state.List.StopRows(painted.Stops, state.StyleEnvironment, state.On, state.Floor, state.Opaque).Map(stops => new rasm_rhino_paint { at = state.List.Lowered(painted.At), stops = stops }),
-                    shifted: static (state, painted) => state.List.Paint(
-                        state.Idle.Map(prior => prior is WidgetPaint.Fixed(var color) ? new WidgetPaint.Fixed(color.With(painted.By)) : prior), None, state.StyleEnvironment, state.On, state.Floor, state.Opaque)),
+                    shifted: static (state, painted) => state.Idle.Traverse(prior => painted.By.FoldM(prior, static (paint, modifier) => paint.Modified(modifier)).As()).As()
+                        .Bind(shifted => state.List.Paint(shifted, None, state.StyleEnvironment, state.On, state.Floor, state.Opaque))),
                 None: static () => new rasm_rhino_paint());
 
         private Fin<rasm_rhino_range> StopRows(Seq<GradientStop> stops, StyleEnvironment environment, Unicolour on, double floor, bool opaque) =>
