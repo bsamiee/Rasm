@@ -86,13 +86,11 @@ public sealed partial class UIReason : IFaultReason {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal static class TextInfoExtensions {
+internal static class Values {
     extension(TextInfo text) {
         internal string Listed(Seq<string> items) => string.Join($"{text.ListSeparator} ", items);
     }
-}
 
-internal static class TransformExtensions {
     extension(SKMatrix matrix) {
         internal Option<SKMatrix> Inverse => matrix.TryInvert(out SKMatrix inverted) ? Some(inverted) : None;
     }

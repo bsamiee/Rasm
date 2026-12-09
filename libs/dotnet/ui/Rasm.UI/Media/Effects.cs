@@ -303,26 +303,3 @@ public static class Blenders {
         return builder.Build();
     }
 }
-
-internal static class ColorSpaceExtensions {
-    extension(SKColorSpace target) {
-        internal SKColorFilter ColorMatrix(ReadOnlySpan<float> srgb) {
-            SKColorFilter matrix = SKColorFilter.CreateColorMatrix(srgb);
-            if (!target.GammaIsLinear) return matrix;
-            using (matrix) {
-                using SKColorFilter encoded = SKColorFilter.CreateLinearToSrgbGamma();
-                using SKColorFilter decoded = SKColorFilter.CreateSrgbToLinearGamma();
-                using SKColorFilter inner = SKColorFilter.CreateCompose(matrix, encoded);
-                return SKColorFilter.CreateCompose(decoded, inner);
-            }
-        }
-
-        internal SKColorFilter Tinted(SKColorF color, bool inverted) =>
-            target.ColorMatrix([
-                0f, 0f, 0f, 0f, color.Red,
-                0f, 0f, 0f, 0f, color.Green,
-                0f, 0f, 0f, 0f, color.Blue,
-                0f, 0f, 0f, inverted ? -color.Alpha : color.Alpha, inverted ? color.Alpha : 0f,
-            ]);
-    }
-}

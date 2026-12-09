@@ -111,7 +111,7 @@ public abstract partial record Selection {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class EditExtensions {
+public static class Edits {
     extension<TValue>(K<Edit, TValue> edit) {
         public Edit<TValue> As() => (Edit<TValue>)edit;
     }

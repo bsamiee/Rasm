@@ -208,7 +208,7 @@ public abstract partial record Trigger {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal static class KeyExtensions {
+internal static class Keys {
     extension(Seq<Key> path) {
         internal Option<int> Position(Key key) => Some(path.IndexOf(key)).Filter(static index => index >= 0);
     }

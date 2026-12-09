@@ -160,7 +160,7 @@ public sealed record RangePicker(Axis Axis, Seq<Preset<AxisRange>> Presets, Func
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal static class PresetExtensions {
+internal static class Preset {
     extension<T>(Seq<Preset<T>> presets) where T : notnull {
         internal Option<Preset<T>> Chosen(T value) => presets.Find(preset => preset.Value.Equals(value));
 
