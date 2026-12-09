@@ -91,10 +91,10 @@ typedef enum rasm_rhino_render_mesh_change : uint32_t {
 } rasm_rhino_render_mesh_change;
 
 typedef enum rasm_rhino_content_kind : uint32_t {
-    rasm_rhino_content_kind_unset,
-    rasm_rhino_content_kind_material,
-    rasm_rhino_content_kind_environment,
-    rasm_rhino_content_kind_texture,
+    rasm_rhino_content_kind_unset = 0U,
+    rasm_rhino_content_kind_material = 1U << 0U,
+    rasm_rhino_content_kind_environment = 1U << 1U,
+    rasm_rhino_content_kind_texture = 1U << 2U,
 } rasm_rhino_content_kind;
 
 // --- [MODELS] --------------------------------------------------------------------------

@@ -259,13 +259,7 @@ internal static unsafe class EventFields {
 
         public Seq<int> Layers => [.. new ReadOnlySpan<int>(raised.layers, (int)raised.layer_count)];
 
-        public RenderContentKind ContentKind =>
-            (rasm_rhino_content_kind)raised.value switch {
-                rasm_rhino_content_kind.unset => RenderContentKind.None,
-                rasm_rhino_content_kind.material => RenderContentKind.Material,
-                rasm_rhino_content_kind.environment => RenderContentKind.Environment,
-                rasm_rhino_content_kind.texture => RenderContentKind.Texture,
-            };
+        public RenderContentKind ContentKind => (RenderContentKind)raised.value;
 
         // --- [ANSWERS]
 
