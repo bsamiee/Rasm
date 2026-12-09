@@ -20,6 +20,15 @@ private struct TraceContextCarrier: Extractor {
     func extract(key: String, from carrier: [String: String]) -> String? { carrier[key] }
 }
 
+private struct ChunkValues: Encodable, Sendable {
+    let values: [any Encodable & Sendable]
+
+    func encode(to encoder: any Encoder) throws {
+        var listed = encoder.unkeyedContainer()
+        for value in values { try listed.encode(value) }
+    }
+}
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
 package enum RPCServer {
@@ -27,6 +36,7 @@ package enum RPCServer {
     package enum Response: Sendable {
         case value((any Encodable & Sendable)?)
         case stream(any AsyncSequence<any Encodable & Sendable, Never> & Sendable)
+        case chunks(any AsyncSequence<[any Encodable & Sendable], Never> & Sendable)
     }
 
     package static func serve<Request: Decodable & Sendable>(
@@ -154,7 +164,7 @@ private final class Runner<Request: Decodable & Sendable>: Sendable {
             }
         }
         switch (outcome, Task.isCancelled) {
-            case (.success(.stream), true): break
+            case (.success(.stream), true), (.success(.chunks), true): break
             case (_, true):
                 if state.withLock({ state in state.running[id]?.clientInterrupted == true }) {
                     await withTaskCancellationShield {
@@ -162,7 +172,8 @@ private final class Runner<Request: Decodable & Sendable>: Sendable {
                     }
                 }
             case (.success(.value(let value)), false): await send(id, answering: method) { try value.map { value in try encodeResult(id, value) } ?? encodeResult(id, JSONValue.null) }
-            case (.success(.stream(let chunks)), false): await stream(id, method: method, chunks: chunks, acks: acks)
+            case (.success(.stream(let values)), false): await stream(id, method: method, chunks: values, values: { value in [value] }, acks: acks)
+            case (.success(.chunks(let chunks)), false): await stream(id, method: method, chunks: chunks, values: { values in values }, acks: acks)
             case (.failure(let cause), false): await send(id, answering: method) { try encodeExit(id, cause) }
         }
     }
@@ -195,11 +206,19 @@ private final class Runner<Request: Decodable & Sendable>: Sendable {
         }
     }
 
-    private func stream(_ id: JSONValue, method: String, chunks: any AsyncSequence<any Encodable & Sendable, Never> & Sendable, acks: AsyncStream<Void>) async {
+    private func stream<Chunk: Sendable>(
+        _ id: JSONValue,
+        method: String,
+        chunks: some AsyncSequence<Chunk, Never> & Sendable,
+        values: @Sendable (Chunk) -> [any Encodable & Sendable],
+        acks: AsyncStream<Void>,
+    ) async {
         guard !Task.isCancelled, !state.withLock({ state in state.closed }) else { return }
         var acknowledgements = acks.makeAsyncIterator()
         let interrupted = await chunks.contains { chunk in
-            guard await send(id, answering: method, { try encodeResult(id, chunk, chunk: true) }) else { return true }
+            let held: [any Encodable & Sendable] = values(chunk)
+            guard !held.isEmpty else { return false }
+            guard await send(id, answering: method, { try encodeResult(id, ChunkValues(values: held), chunk: true) }) else { return true }
             return await acknowledgements.next() == nil || Task.isCancelled
         }
         if !interrupted, !Task.isCancelled { await send(id, answering: method) { try encodeResult(id, JSONValue.null) } }
@@ -221,9 +240,7 @@ private final class Runner<Request: Decodable & Sendable>: Sendable {
     }
 
     private func encodeResult(_ id: JSONValue, _ value: some Encodable & Sendable, chunk: Bool = false) throws -> Data {
-        try chunk
-            ? JSONLines.encode(Message<_, Never>(.result(id: id, value: [value], chunk: true)), using: encoder)
-            : JSONLines.encode(Message<_, Never>(.result(id: id, value: value, chunk: false)), using: encoder)
+        try JSONLines.encode(Message<_, Never>(.result(id: id, value: value, chunk: chunk)), using: encoder)
     }
 
     private func encodeExit(_ id: JSONValue, _ error: any Error) throws -> Data {

@@ -12,6 +12,8 @@ package import Processes
 import Synchronization
 import System
 
+import struct os.OSAllocatedUnfairLock
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
 package actor SessionRegistry {
@@ -406,18 +408,26 @@ package actor SessionRegistry {
         return output
     }
 
-    package nonisolated func events(from updates: some AsyncSequence<Update, Never> & Sendable) -> some AsyncSequence<Result<InstanceEvent, ApplicationFailure>, Never> & Sendable {
-        updates.compactMap { update in
-            switch update.message {
-                case .event(let event): .success(event)
-                case .failure(let failure): .failure(failure)
-                case .state, .observation, nil: nil
+    package nonisolated func reports(from updates: some AsyncSequence<Update, Never> & Sendable) -> some AsyncSequence<[ApplicationSession.Message], Never> & Sendable {
+        let held = OSAllocatedUnfairLock<[ApplicationSession.Message]>(initialState: [])
+        let (pulls, pull) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let holding = Task {
+            for await update in updates {
+                guard let message = update.message, !message.is(\.state) else { continue }
+                held.withLock { held in
+                    if let snapshot = message[case: \.observation] {
+                        held.removeAll { prior in
+                            prior[case: \.observation].map { prior in (prior.instance, prior.observation.container) == (snapshot.instance, snapshot.observation.container) } ?? false
+                        }
+                    }
+                    held.append(message)
+                }
+                pull.yield()
             }
+            pull.finish()
         }
-    }
-
-    package nonisolated func observations(from updates: some AsyncSequence<Update, Never> & Sendable) -> some AsyncSequence<ApplicationSession.SessionSnapshot, Never> & Sendable {
-        updates.compactMap { update in update.message?[case: \.observation] }
+        pull.onTermination = { _ in holding.cancel() }
+        return pulls.map { _ in held.withLock { held in exchange(&held, with: []) } }.filter { batch in !batch.isEmpty }
     }
 }
 

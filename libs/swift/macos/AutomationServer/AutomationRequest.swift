@@ -150,11 +150,11 @@ extension AutomationRequest {
             case .subscribe:
                 let claimed: @Sendable (NSRunningApplication) -> Bool = { application in claim.map { claim in claim.matches(application) } ?? true }
                 let listings = await Installation.search(predicate, in: FileManager.default.urls(for: .applicationDirectory, in: .allDomainsMask)).map { listing in
-                    Pushed.installations(ClaimedListing(listing))
+                    [Pushed.installations(ClaimedListing(listing))]
                 }
                 let followed = sessions.updates(for: claimed)
                 let portCache: Mutex<[ProcessInstance: PortCacheEntry]> = Mutex([:])
-                let instances = sessions.states(of: claimed, following: followed).map { states -> Pushed in
+                let instances = sessions.states(of: claimed, following: followed).map { states -> [Pushed] in
                     let snapshots = Result { () throws(ApplicationFailure) -> [Instance.Snapshot] in
                         let listed = try states.get()
                         let now: ContinuousClock.Instant = .now
@@ -187,18 +187,21 @@ extension AutomationRequest {
                             .filter { snapshot in snapshot[case: \.failure]?.reason != .absent }
                             .map { snapshot throws(ApplicationFailure) in try snapshot.get() }
                     }
-                    return Pushed.instances(read: EncodedResult(snapshots))
+                    return [Pushed.instances(read: EncodedResult(snapshots))]
                 }
-                let changes = sessions.events(from: followed).compactMap { event -> Pushed? in
-                    switch event.map(\.isPushed) {
-                        case .success(false): nil
-                        case .success(true), .failure: .changed(read: EncodedResult(event))
+                let reports = sessions.reports(from: followed).map { batch in
+                    batch.compactMap { message -> Pushed? in
+                        switch message {
+                            case .event(let event) where event.isPushed: .changed(read: EncodedResult(Result<InstanceEvent, ApplicationFailure>.success(event)))
+                            case .failure(let failure): .changed(read: EncodedResult(Result<InstanceEvent, ApplicationFailure>.failure(failure)))
+                            case .observation(let snapshot): .observed(snapshot)
+                            case .event, .state: nil
+                        }
                     }
                 }
-                let reads = sessions.observations(from: followed).map(Pushed.observed)
-                let loginSessions = LoginSession.changes(from: sessions).map { session in Pushed.session(read: EncodedResult(session)) }
-                let pushed = merge(merge(listings, instances, changes), merge(reads, loginSessions))
-                return .stream(pushed.map(\.self))
+                let loginSessions = LoginSession.changes(from: sessions).map { session in [Pushed.session(read: EncodedResult(session))] }
+                let pushed = merge(merge(listings, instances), merge(reports, loginSessions))
+                return .chunks(pushed.map { batch in batch as [any Encodable & Sendable] })
             case .installations(let name):
                 let named = NSPredicate(format: "%K CONTAINS[cd] %@ OR %K CONTAINS[cd] %@", NSMetadataItemDisplayNameKey, name, NSMetadataItemFSNameKey, name)
                 let matched = NSCompoundPredicate(andPredicateWithSubpredicates: [predicate, named])
