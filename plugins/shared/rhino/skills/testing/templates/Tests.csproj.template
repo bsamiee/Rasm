@@ -62,7 +62,6 @@
 
     <ItemGroup Label="Test Host" Condition="'$(_RhinoBoot)' == 'windows'">
         <Compile Remove="Darwin.cs" />
-        <Compile Remove="*.m" />
     </ItemGroup>
 
     <ItemGroup Label="Rhino">
@@ -129,9 +128,9 @@
         <None Include="$(IntermediateOutputPath)libbackground.dylib" Link="libbackground.dylib" CopyToOutputDirectory="PreserveNewest" Visible="false" />
     </ItemGroup>
 
-    <Target Name="BuildBackground" BeforeTargets="AssignTargetPaths" Inputs="Background.m;$(MSBuildProjectFullPath)" Outputs="$(IntermediateOutputPath)libbackground.dylib" Condition="'$(_IsHostTargetFramework)' == 'true' and '$(_RhinoBoot)' == '' and '$(DesignTimeBuild)' != 'true'">
+    <Target Name="BuildBackground" BeforeTargets="AssignTargetPaths" Inputs="background.m;$(MSBuildProjectFullPath)" Outputs="$(IntermediateOutputPath)libbackground.dylib" Condition="'$(_IsHostTargetFramework)' == 'true' and '$(_RhinoBoot)' == '' and '$(DesignTimeBuild)' != 'true'">
         <MakeDir Directories="$(IntermediateOutputPath)" />
-        <Exec Command="xcrun clang -dynamiclib -fobjc-arc -O2 -Wall -Werror -framework AppKit -framework ApplicationServices -o &quot;$(IntermediateOutputPath)libbackground.dylib&quot; Background.m" />
+        <Exec Command="xcrun clang -dynamiclib -fobjc-arc -O2 -Wall -Werror -framework AppKit -framework ApplicationServices -o &quot;$(IntermediateOutputPath)libbackground.dylib&quot; background.m" />
         <ItemGroup>
             <FileWrites Include="$(IntermediateOutputPath)libbackground.dylib" />
         </ItemGroup>

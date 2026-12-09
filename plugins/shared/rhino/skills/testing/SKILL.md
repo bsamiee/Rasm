@@ -18,7 +18,7 @@ Covers tests that load an installed Rhino into the test process and drive docume
 - [04]-[WINDOWS](templates/Windows.cs): Windows entry point booting `RhinoCore` through Rhino.Inside
 - [05]-[RHINOTESTS](templates/RhinoTests.cs): Grid property with its pinned fact, document round trip, and a test of mode `Interface` alone
 - [06]-[GRASSHOPPERTESTS](templates/GrasshopperTests.cs): Grasshopper 2 component solved headless with outputs and messages asserted
-- [07]-[BACKGROUND](templates/Background.m): Injected library keeping Rhino unfocused, refusing modal prompts, and redirecting preferences
+- [07]-[BACKGROUND](templates/background.m): Injected library keeping Rhino unfocused, refusing modal prompts, and redirecting preferences
 
 Templates test a placeholder project `Library` (`Slabs.Extrude`, `Slabs.Place`, `SlabVolumeComponent`), rename them to the code under test.
 
@@ -162,7 +162,9 @@ Rhino writes settings, logs, templates, and plug-in registration under its profi
 - The test launcher creates a scratch home and precreates `Library/Application Support`. Copy only `RegInfo.json`, `License Manager`, and `keypairs` from the licensed profile, not preferences or installed plug-ins
 - Set `HOME`, `CFFIXED_USER_HOME`, and the working directory before the resolver runs. Set the managed and native environment: .NET maintains a separate process environment cache on Unix
 - The dump-controller child uses its parent's scratch path. The parent deletes it after the child exits. The scratch environment stays in effect until each process exits
-- `cfprefsd` ignores the redirected home. `Background.m` diverts the Rhino preference domains, prohibits activation, and keeps document windows offscreen while preserving their display pipelines
+- `cfprefsd` ignores the redirected home, so `background.m` diverts the Rhino preference domains to the scratch profile
+- `rhino_test_install` takes the preferences and alerts paths before the resolver runs, prohibits activation, and moves document windows offscreen
+- Offscreen document windows keep their display pipelines
 - Refuse interactive modal prompts and record the reason in the scratch profile. During license refresh, allow the nonblocking native progress session to run without showing its window. Fail on any refused prompt
 - Test processes hold an exclusive file lease until the native host process exits. If an interactive Rhino already owns the same Cloud Zoo license, fail without closing it
 - The fixture waits up to two minutes for startup, or indefinitely with an attached debugger. A blocked native call can outlive the fixture wait. The hang-dump watchdog bounds that process when enabled
@@ -191,7 +193,7 @@ Template project holds every setting below:
 - `RhinoApplication` names `Rhino <major>.app` on macOS and `CoreDllPath` under `HKLM\SOFTWARE\McNeel\Rhinoceros\<major>.0\Install` on Windows
 - Target `FilterRhinoRuntimeAssets` drops copy-local assemblies Rhino includes when installed, so SDK-only builds succeed without Rhino
 - Target `ResolveRhinoApplication` runs before `ComputeRunArguments`, rejects missing Rhino or stale copies, and sets `RunCommand` and `DYLD_INSERT_LIBRARIES`
-- Target `BuildBackground` compiles `Background.m` into `$(IntermediateOutputPath)libbackground.dylib` and copies it to output via `None` on macOS
+- Target `BuildBackground` compiles `background.m` into `$(IntermediateOutputPath)libbackground.dylib` and copies it to output via `None` on macOS
 - Both frameworks build on every OS into one lock file, and locked restore passes on each OS
 - `ExcludeAssets="runtime"` keeps every Rhino assembly out of build output, a copied RhinoCommon loads beside Rhino's and breaks type identity
 

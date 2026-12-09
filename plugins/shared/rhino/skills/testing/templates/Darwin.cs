@@ -22,8 +22,10 @@ internal sealed partial class ScratchProfile : IDisposable {
     // --- [PROFILE]
 
     internal const string Root = "RHINO_TEST_SCRATCH";
+    internal const string Preferences = "RHINO_TEST_PREFERENCES";
+    internal const string Alerts = "RHINO_TEST_ALERTS";
 
-    private static readonly ImmutableArray<string> Variables = [Root, "HOME", "CFFIXED_USER_HOME", "RHINO_TEST_PREFERENCES", "RHINO_TEST_ALERTS"];
+    private static readonly ImmutableArray<string> Variables = [Root, "HOME", "CFFIXED_USER_HOME", Preferences, Alerts];
 
     private readonly DirectoryInfo home = Directory.CreateTempSubdirectory("rhino-test-");
 
@@ -78,12 +80,14 @@ public static partial class RhinoProcess {
 
         if (Environment.GetEnvironmentVariable(ScratchProfile.Root) is { } inherited) {
             Environment.CurrentDirectory = inherited;
+            InstallBackground();
             Resolver.Initialize(application);
             return null;
         }
 
         ScratchProfile profile = new(SdkBuild.Major);
         try {
+            InstallBackground();
             Resolver.Initialize(application);
             return profile;
         } catch {
@@ -107,19 +111,26 @@ public static partial class RhinoProcess {
         }
     }
 
-    static unsafe partial void RequestWindowedLicense() {
-        nint background = NativeLibrary.Load(Path.Combine(AppContext.BaseDirectory, "libbackground.dylib"));
+    private static void InstallBackground() => Install(Required(ScratchProfile.Preferences), Required(ScratchProfile.Alerts));
+
+    private static string Required(string variable) =>
+        Environment.GetEnvironmentVariable(variable) ?? throw new InvalidOperationException($"{variable} is unset for the background library.");
+
+    [LibraryImport("libbackground.dylib", EntryPoint = "rhino_test_install", StringMarshalling = StringMarshalling.Utf8)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial void Install(string preferences, string alerts);
+
+    [LibraryImport("libbackground.dylib", EntryPoint = "rhino_test_license_progress_set")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial void SetLicenseProgress(int active);
+
+    static partial void RequestWindowedLicense() {
+        SetLicenseProgress(1);
         try {
-            var progress = (delegate* unmanaged<int, void>)NativeLibrary.GetExport(background, "rhino_test_set_license_progress");
-            progress(1);
-            try {
-                if (!RhinoApp.RefreshRhinoLicense())
-                    throw new InvalidOperationException($"The embedded Rhino host could not refresh its {RhinoApp.NodeType} license.");
-            } finally {
-                progress(0);
-            }
+            if (!RhinoApp.RefreshRhinoLicense())
+                throw new InvalidOperationException($"The embedded Rhino host could not refresh its {RhinoApp.NodeType} license.");
         } finally {
-            NativeLibrary.Free(background);
+            SetLicenseProgress(0);
         }
     }
 
