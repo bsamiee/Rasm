@@ -140,6 +140,10 @@
         <InternalsVisibleTo Include="Rasm.Rhino.Modeling" />
     </ItemGroup>
 
+    <ItemGroup Label="Toolbar File Access">
+        <InternalsVisibleTo Include="Rasm.Rhino.Rui" />
+    </ItemGroup>
+
     <ItemGroup Label="Test Access">
         <InternalsVisibleTo Include="Rasm.Rhino.Tests" />
     </ItemGroup>

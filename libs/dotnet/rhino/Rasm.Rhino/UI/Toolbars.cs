@@ -38,7 +38,7 @@ public sealed partial class ToolbarSide {
     public static readonly ToolbarSide Right = new("Right", 59421u);
     public static readonly ToolbarSide Bottom = new("Bottom", 59422u);
 
-    public uint Site { get; }
+    internal uint Site { get; }
 }
 
 [SmartEnum]
@@ -137,7 +137,7 @@ public sealed record RuiFile {
 }
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
-public abstract partial record MenuEntry {
+internal abstract partial record MenuEntry {
     private MenuEntry(Guid id) => Id = id;
 
     public Guid Id { get; }
@@ -158,19 +158,19 @@ public static class Toolbars {
 
     // --- [IDENTIFIERS]
 
-    public static Guid GroupId(Guid file, ToolbarGroupRow group) => Uuid.NewNameBased(file, $"tool_bar_group/{group.Appearance.Name}");
+    internal static Guid GroupId(Guid file, ToolbarGroupRow group) => Uuid.NewNameBased(file, $"tool_bar_group/{group.Appearance.Name}");
 
-    public static Guid ExtensionsId(Guid file) => Uuid.NewNameBased(file, "extend_rhino_menus");
+    internal static Guid ExtensionsId(Guid file) => Uuid.NewNameBased(file, "extend_rhino_menus");
 
-    public static Guid MenuId(Guid file, Command<Macro>.Menu menu) => Uuid.NewNameBased(file, $"menu/{menu.Appearance.Name}");
+    internal static Guid MenuId(Guid file, Command<Macro>.Menu menu) => Uuid.NewNameBased(file, $"menu/{menu.Appearance.Name}");
 
-    public static Guid ItemId(Guid parent, string scope, int index) => Uuid.NewNameBased(parent, string.Create(CultureInfo.InvariantCulture, $"{scope}/{index}"));
+    internal static Guid ItemId(Guid parent, string scope, int index) => Uuid.NewNameBased(parent, string.Create(CultureInfo.InvariantCulture, $"{scope}/{index}"));
 
     // --- [MENUS]
 
-    public static Seq<MenuEntry> Entries(Guid file, MenuExtension extension) => Entries(ExtensionsId(file), extension.Text, extension.Groups, identity);
+    internal static Seq<MenuEntry> Entries(Guid file, MenuExtension extension) => Entries(ExtensionsId(file), extension.Text, extension.Groups, identity);
 
-    public static Seq<MenuEntry> Entries(Guid file, Command<Macro>.Menu menu) => Entries(MenuId(file, menu), "menu_item", menu.Groups, run => run.Within(menu.Enabled));
+    internal static Seq<MenuEntry> Entries(Guid file, Command<Macro>.Menu menu) => Entries(MenuId(file, menu), "menu_item", menu.Groups, run => run.Within(menu.Enabled));
 
     private static Seq<MenuEntry> Entries(Guid menu, string scope, Seq<Seq<Command<Macro>>> groups, Func<Command<Macro>.Run, Command<Macro>.Run> within) =>
         groups.Map(group => group.Bind(command => command.Switch(
