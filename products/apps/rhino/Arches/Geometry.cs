@@ -128,8 +128,12 @@ internal static class ArchGeometry {
         from left in Products.Each(soffits.Zip(backs[0]).Take(sides).Map(pair => Voussoir(tolerances, pair.First, pair.Second)))
         from right in Products.Each(left.Map(outline => Mirrored(arch.Frame.Plane, outline)))
         from crown in Products.Each(soffits.Zip(backs[1]).Skip(sides).Map(pair => CrownVoussoir(tolerances, arch.Frame.Plane, pair.First, pair.Second)))
-        from stones in Products.Each((left + crown + right.Rev()).Map(outline => Stone(arch, outline)))
-        from body in Products.Of(() => Gathered(stones))
+        from stones in Products.Each((left + crown + right.Rev()).Map(outline =>
+            SolidAssembly.ProfiledExtrusion(arch.Span.Frame, arch.Body.Depth, outline, [], cap: true).Bind(static extruded => Products.Of(() => extruded.ToBrep(splitKinkyFaces: true)))))
+        from body in Products.Of(() => stones.Tail.Fold(stones[0], static (whole, stone) => {
+            whole.Append(stone);
+            return whole;
+        }))
         select body;
 
     // --- [LINES]
@@ -175,15 +179,4 @@ internal static class ArchGeometry {
         select outline;
 
     private static IO<Curve> Bed(Point3d soffit, Point3d back) => Products.Of<Curve>(() => new LineCurve(soffit, back));
-
-    private static IO<Brep> Stone(ArchState arch, Curve outline) =>
-        from extruded in SolidAssembly.ProfiledExtrusion(arch.Span.Frame, arch.Body.Depth, outline, [], cap: true)
-        from stone in Products.Of(() => extruded.ToBrep(splitKinkyFaces: true))
-        select stone;
-
-    private static Brep Gathered(Seq<Brep> stones) =>
-        stones.Tail.Fold(stones[0], static (body, stone) => {
-            body.Append(stone);
-            return body;
-        });
 }

@@ -77,22 +77,19 @@ public static class SurfaceConstruction {
 
     public static IO<NurbsSurface> Hermite(HermiteGrid grid) =>
         from hermite in use(() => new HermiteSurface(grid.U.Values.Count, grid.V.Values.Count))
-        from filled in IO.lift(() => Filled(hermite, grid))
+        from filled in IO.lift(() => {
+            grid.U.Values.Iter(hermite.SetUParameterAt);
+            grid.V.Values.Iter(hermite.SetVParameterAt);
+            grid.Stations.Iter((index, station) => {
+                (int u, int v) = int.DivRem(index, grid.V.Values.Count);
+                hermite.SetPointAt(u, v, station.Point);
+                hermite.SetUTangentAt(u, v, station.UTangent);
+                hermite.SetVTangentAt(u, v, station.VTangent);
+                hermite.SetTwistAt(u, v, station.Twist);
+            });
+        })
         from surface in Products.Of(hermite.ToNurbsSurface)
         select surface;
-
-    private static Unit Filled(HermiteSurface hermite, HermiteGrid grid) {
-        grid.U.Values.Iter(hermite.SetUParameterAt);
-        grid.V.Values.Iter(hermite.SetVParameterAt);
-        grid.Stations.Iter((index, station) => {
-            (int u, int v) = int.DivRem(index, grid.V.Values.Count);
-            hermite.SetPointAt(u, v, station.Point);
-            hermite.SetUTangentAt(u, v, station.UTangent);
-            hermite.SetVTangentAt(u, v, station.VTangent);
-            hermite.SetTwistAt(u, v, station.Twist);
-        });
-        return unit;
-    }
 
     // --- [REFITTING]
 

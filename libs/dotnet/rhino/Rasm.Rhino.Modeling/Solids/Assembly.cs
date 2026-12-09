@@ -55,7 +55,10 @@ public static class SolidAssembly {
             of,
             trimmed: static (of, trimmed) =>
                 from surface in Picked(of.Surfaces, trimmed.Surface, of.At)
-                from added in Conversions.Required(of.Brep.Faces.Add(surface), of.At).Map(face => Oriented(face, trimmed.Reversed))
+                from added in Conversions.Required(of.Brep.Faces.Add(surface), of.At).Map(face => {
+                    face.OrientationIsReversed = trimmed.Reversed;
+                    return face;
+                })
                 from loops in Products.Each(toSeq(trimmed.Loops), (loop, _) => Conversions.Required(of.Brep.Loops.Add(loop.Type, added), of.At)
                     .Bind(Fin<Seq<(BrepTrim Trim, Option<IsoStatus> Iso)>> (held) => Products.Each(toSeq(loop.Trims), (trim, _) => Trimmed((of.Brep, Loop: held, of.Vertices, of.Edges, of.At), trim))))
                 select loops.Bind(static held => held),
@@ -81,11 +84,6 @@ public static class SolidAssembly {
 
     private static Fin<T> Picked<T>(Seq<T> rows, int index, int at) =>
         rows.At(index).ToFin(Fault.Of(RhinoReason.OutOfRange, (Type: typeof(T), Index: index, rows.Count), at));
-
-    private static BrepFace Oriented(BrepFace face, bool reversed) {
-        face.OrientationIsReversed = reversed;
-        return face;
-    }
 
     private static Unit Flagged(Brep brep, Seq<(BrepTrim Trim, Option<IsoStatus> Iso)> trims) {
         brep.SetTrimIsoFlags();

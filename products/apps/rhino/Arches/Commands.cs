@@ -32,11 +32,8 @@ internal static class ArchCommand {
 
     // --- [COMMANDS]
 
-    public static CommandDefinition<CommandInput.Run> Definition { get; } = new(nameof(Arch), new CommandInput.Run(static (doc, _, _) => Run(doc)));
-
-    private static IO<Unit> Run(RhinoDoc doc) =>
-        Tolerances.Read(doc, Space.Model).Bind(tolerances =>
-            Getters.Stages<ArchStage, Unit>(new ArchStage.Starting(ArchChoice.First(Arch.Items[0]), BothSides: false), (stage, transitions) => Prompt(doc, tolerances, stage, transitions)));
+    public static CommandDefinition<CommandInput.Run> Definition { get; } = new(nameof(Arch), new CommandInput.Run(static (doc, _, _) => Tolerances.Read(doc, Space.Model).Bind(tolerances =>
+        Getters.Stages<ArchStage, Unit>(new ArchStage.Starting(ArchChoice.First(Arch.Items[0]), BothSides: false), (stage, transitions) => Prompt(doc, tolerances, stage, transitions)))));
 
     // --- [STAGES]
 
@@ -46,7 +43,7 @@ internal static class ArchCommand {
                 Accept = at.Transitions.Accept,
                 Options = Seq(
                     OptionSpec.Of(nameof(ArchChoice.Type), OptionType.List(toSeq(Arch.Items), static type => type.Key), start.Choice.Type, type => at.Transitions.Replace(start with { Choice = ArchChoice.First(type) })),
-                    Toggle(at.Transitions, nameof(ArchStage.Starting.BothSides), LabelPair.NoYes, start.BothSides, both => start with { BothSides = both })),
+                    Toggle(at.Transitions, nameof(ArchStage.Starting.BothSides), start.BothSides, both => start with { BothSides = both })),
             }, pick => Conversions.Required(pick.Pick.View).Match(
                 Succ: view => at.Transitions.Advance(new ArchStage.Ending(start.Choice, start.BothSides, pick.Pick.Point, view.ConstructionPlane.Normal, Flip: false)),
                 Fail: at.Transitions.Retry)),
@@ -55,8 +52,8 @@ internal static class ArchCommand {
                     Accept = at.Transitions.Accept,
                     Configure = [getter => IO.lift(() => getter.SetBasePoint(end.Start, showDistanceInStatusBar: true))],
                     Options = Seq(
-                            Toggle(at.Transitions, nameof(ArchStage.Ending.BothSides), LabelPair.NoYes, end.BothSides, both => end with { BothSides = both }),
-                            Toggle(at.Transitions, nameof(ArchStage.Ending.Flip), LabelPair.NoYes, end.Flip, flip => end with { Flip = flip }))
+                            Toggle(at.Transitions, nameof(ArchStage.Ending.BothSides), end.BothSides, both => end with { BothSides = both }),
+                            Toggle(at.Transitions, nameof(ArchStage.Ending.Flip), end.Flip, flip => end with { Flip = flip }))
                         + Varied(at.Transitions, end, nameof(ArchChoice.Crown), end.Choice.Type.Crowns, static crowns => OptionType.List(crowns, static crown => crown.Key), static choice => choice.Crown, static (choice, crown) => ArchChoice.Validated(choice.Type, crown, choice.Lobes))
                         + Varied(at.Transitions, end, nameof(ArchChoice.Lobes), end.Choice.Type.Lobes, static counts => OptionType.Integer(counts.Head, counts.Last), static choice => choice.Lobes, static (choice, lobes) => ArchChoice.Validated(choice.Type, choice.Crown, lobes)),
                     Handlers = handlers,
@@ -83,8 +80,8 @@ internal static class ArchCommand {
 
     // --- [TRANSITIONS]
 
-    private static OptionSpec<StageStep<ArchStage, Unit>> Toggle(StageTransitions<ArchStage, Unit> transitions, string caption, LabelPair labels, bool initial, Func<bool, ArchStage> next) =>
-        OptionSpec.Of(caption, OptionType.Toggle(labels), initial, value => transitions.Replace(next(value)));
+    private static OptionSpec<StageStep<ArchStage, Unit>> Toggle(StageTransitions<ArchStage, Unit> transitions, string caption, bool initial, Func<bool, ArchStage> next) =>
+        OptionSpec.Of(caption, OptionType.Toggle(LabelPair.NoYes), initial, value => transitions.Replace(next(value)));
 
     private static Seq<OptionSpec<StageStep<ArchStage, Unit>>> Varied<T>(
         StageTransitions<ArchStage, Unit> transitions, ArchStage.Ending end, string caption, IterableNE<T> values, Func<Seq<T>, OptionType<T>> type, Func<ArchChoice, T> held, Func<ArchChoice, T, Fin<ArchChoice>> chosen) =>
