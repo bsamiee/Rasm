@@ -126,7 +126,7 @@ const NormalizedSlug = Schema.String.pipe(
 - Lift optionals and subtyping via `SchemaTransformation.bigDecimalFromString`, `optionFromOptionalKey()`, `optionFromNullOr()`, `passthroughSubtype`
 - Use `Schema.toCodecJson(S)` to produce a JSON-serializable codec and `Schema.toJsonSchemaDocument(S)` for Draft 2020-12 JSON Schema generation
 - Export third-party validation compatibility through `Schema.toStandardSchemaV1(S)` and `Schema.toStandardJSONSchemaV1(S)`
-- Decode boundaries once with `Schema.decodeUnknownEffect(S)` in effects or `Schema.decodeUnknownResult(S)` in pure code, omitting `decodeUnknownSync`
+- Decode boundaries once with `Schema.decodeUnknownEffect(S)` in effects, `decodeUnknownResult` in pure code, `decodeUnknownSync` at sync boundaries
 - Validate external host instances with `Schema.instanceOf(HostClass)` or `Schema.declare(isHostValue)` when values cross opaque platform boundaries
 
 ## [06]-[SCHEMA_COMPILATION]
