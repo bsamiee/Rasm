@@ -42,10 +42,6 @@ typedef struct CameraParameters {
     ProjectionParameters Lens;
 } CameraParameters;
 
-typedef struct FittedEdges {
-    ProjectionParameters Lens;
-} FittedEdges;
-
 #ifdef __METAL_VERSION__
 struct Window {
     float2 Center;

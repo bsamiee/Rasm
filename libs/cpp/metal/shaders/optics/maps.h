@@ -78,6 +78,10 @@ typedef struct ReprojectionMapParameters {
     TableTexture InputWindow;
 } ReprojectionMapParameters;
 
+typedef struct FittedEdges {
+    ProjectionParameters Lens;
+} FittedEdges;
+
 typedef struct DisplacementMapParameters {
     MapParameters Map;
     packed_float2 Center;
