@@ -1,0 +1,44 @@
+diff --git a/sources/ClangSharp.PInvokeGenerator/PInvokeGenerator.cs b/sources/ClangSharp.PInvokeGenerator/PInvokeGenerator.cs
+index 2796115..c5994a3 100644
+--- a/sources/ClangSharp.PInvokeGenerator/PInvokeGenerator.cs
++++ b/sources/ClangSharp.PInvokeGenerator/PInvokeGenerator.cs
+@@ -1117,7 +1117,7 @@ public sealed partial class PInvokeGenerator : IDisposable
+                         ? StripSuffix(name, text)
+                         : PrefixAndStrip(name, text);
+ 
+-                    return GuardLeadingDigit(strippedName);
++                    return EscapeName(GuardLeadingDigit(strippedName));
+                 }
+             }
+         }
+@@ -1135,7 +1135,7 @@ public sealed partial class PInvokeGenerator : IDisposable
+                 strippedName = PrefixAndStrip(strippedName, enumTypeName, trimChar: '_');
+             }
+ 
+-            return GuardLeadingDigit(strippedName);
++            return EscapeName(GuardLeadingDigit(strippedName));
+         }
+         return EscapeName(name);
+     }
+@@ -1143,7 +1143,7 @@ public sealed partial class PInvokeGenerator : IDisposable
+     private static string StripEnumMemberTypeName(string name, string enumTypeName)
+     {
+         var strippedName = PrefixAndStrip(name, enumTypeName, trimChar: '_');
+-        return GuardLeadingDigit(strippedName);
++        return EscapeName(GuardLeadingDigit(strippedName));
+     }
+ 
+     private static string GuardLeadingDigit(string name)
+@@ -2743,6 +2743,12 @@ public sealed partial class PInvokeGenerator : IDisposable
+                         break;
+                     }
+ 
++                    case CX_AttrKind_FlagEnum:
++                    {
++                        outputBuilder.WriteCustomAttribute("Flags");
++                        break;
++                    }
++
+                     case CX_AttrKind_Format:
+                     case CX_AttrKind_FormatArg:
+                     case CX_AttrKind_MSNoVTable:

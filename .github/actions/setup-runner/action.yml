@@ -84,7 +84,7 @@ runs:
               # Restoring beats a cold install for these environments alone, the rest install faster than their entry restores
               cache: ${{ runner.environment == 'github-hosted' && runner.os == 'macOS' && contains(fromJSON('["ci-derang", "ci-dotnet-macos"]'), inputs.mise-env) }}
               cache_save: ${{ steps.paths.outputs.save }}
-              cache_key: "{{cache_key_prefix}}-{{platform}}-{{mise_env}}-{{bootstrap_hash}}-${{ hashFiles('.config/mise.toml', '.config/mise.lock', '.config/mise.macos.toml', 'rust-toolchain.toml', format('.config/mise.{0}.*', inputs.mise-env)) }}"
+              cache_key: "{{cache_key_prefix}}-{{platform}}-{{mise_env}}-{{bootstrap_hash}}-${{ hashFiles('.config/mise.toml', '.config/mise.lock', '.config/ClangSharp.patch', '.config/mise.macos.toml', 'rust-toolchain.toml', format('.config/mise.{0}.*', inputs.mise-env)) }}"
               github_token: ${{ inputs.github-token }}
         - name: Install Xcode Metal toolchain when missing
           if: ${{ runner.os == 'macOS' && inputs.metal == 'true' }}

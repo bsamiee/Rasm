@@ -67,15 +67,16 @@ Header forms decide what each client reads:
 | [INDEX] | [FORM]                                                         | [RESULT]                                                            |
 | :-----: | :------------------------------------------------------------- | :------------------------------------------------------------------ |
 |  [01]   | `enum X : uint32_t`                                            | C# enum of `uint`, Swift struct of constants until API notes        |
-|  [02]   | `swift_name`, `swift_attr`, `enum_extensibility`, `flag_enum`  | ClangSharp warning each, so Swift forms go in API notes             |
-|  [03]   | `visibility`, `nonnull`, `warn_unused_result`, `[[nodiscard]]` | ClangSharp warning each                                             |
-|  [04]   | `CF_ENUM`, `CF_OPTIONS`                                        | ClangSharp failure, as Core Foundation headers need a hosted parse  |
-|  [05]   | `__counted_by` on a field                                      | ClangSharp failure, with a file written                             |
-|  [06]   | `long double`, `__int128`, vector, block                       | C# that fails to compile                                            |
-|  [07]   | Aggregate aligned past its fields                              | C# layout of smaller alignment                                      |
-|  [08]   | `#define X UINT32_C(4)`, `#define X 4`                         | Absent in Swift for the first, `Int32` for the second               |
-|  [09]   | `static const uint32_t X = 4`                                  | Constant of its type in C# and Swift                                |
-|  [10]   | Pointer to an incomplete `struct X`                            | Distinct C# type, one `OpaquePointer` type in Swift until API notes |
+|  [02]   | `enum __attribute__((flag_enum)) X : uint32_t`                 | C# `[Flags]` enum, Swift option set                                 |
+|  [03]   | `swift_name`, `swift_attr`, `enum_extensibility`               | ClangSharp warning each, so Swift forms go in API notes             |
+|  [04]   | `visibility`, `nonnull`, `warn_unused_result`, `[[nodiscard]]` | ClangSharp warning each                                             |
+|  [05]   | `CF_ENUM`, `CF_OPTIONS`                                        | ClangSharp failure, as Core Foundation headers need a hosted parse  |
+|  [06]   | `__counted_by` on a field                                      | ClangSharp failure, with a file written                             |
+|  [07]   | `long double`, `__int128`, vector, block                       | C# that fails to compile                                            |
+|  [08]   | Aggregate aligned past its fields                              | C# layout of smaller alignment                                      |
+|  [09]   | `#define X UINT32_C(4)`, `#define X 4`                         | Absent in Swift for the first, `Int32` for the second               |
+|  [10]   | `static const uint32_t X = 4`                                  | Constant of its type in C# and Swift                                |
+|  [11]   | Pointer to an incomplete `struct X`                            | Distinct C# type, one `OpaquePointer` type in Swift until API notes |
 
 - `visibility` stays inside a macro the library's build defines, and `nothrow`, `_Nullable`, `assume_nonnull`, and `deprecated` read in each client
 - C declarations take `nothrow` and C++ definitions `noexcept`, as a `noexcept` definition fails to compile against a declaration without `nothrow`

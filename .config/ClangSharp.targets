@@ -18,7 +18,7 @@
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Bindings" Condition="'@(BindingHeader)' != ''">
-        <NxRuntimeInput Include="mise current dotnet:ClangSharpPInvokeGenerator;clang++ -dumpversion" />
+        <NxRuntimeInput Include="mise current http:clangsharp;clang++ -dumpversion" />
         <Compile Include="$(MSBuildThisFileDirectory)ClangSharp.NativeLibrary.cs" Condition="'$(NativeMember)' != ''" />
         <_BindingToolchainInput Include="$(MSBuildThisFileFullPath)" />
         <_BindingToolchainInput Include="$(RepositoryRoot).config/mise.lock" Condition="Exists('$(RepositoryRoot).config/mise.lock')" />
