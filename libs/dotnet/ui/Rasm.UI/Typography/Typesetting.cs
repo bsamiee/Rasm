@@ -99,7 +99,7 @@ internal sealed class Typeset(Shaping shaping, View.Text text, TextStyle style, 
         }
     }
 
-    internal sealed record Line(Seq<(Run Run, float X)> Runs, int Start, int End, float Y) {
+    internal sealed record Line(Seq<(Run Run, float X)> Runs, int End, float Y) {
         internal float Width => Typesetting.Width(Runs.AsEnumerable().Select(static held => held.Run));
         internal (float Baseline, float Height) Metrics => Measure(Runs.AsEnumerable().Select(static held => held.Run));
 
@@ -372,7 +372,7 @@ internal static class Typesetting {
                 let left = origin + (source.BaseDirection is TextDirection.LTR ? runGroup.Second : extent - runGroup.Second - runGroup.First.Width)
                 from held in runGroup.First.Runs.Zip(runGroup.First.Runs.Scan(0f, static (sum, run) => sum + run.Width)).AsEnumerable()
                 select (held.First, left + (runGroup.First.Direction is TextDirection.LTR ? held.Second : runGroup.First.Width - held.Second - held.First.Width)));
-            return new Typeset.Line(placed, plan.Start, plan.End, top);
+            return new Typeset.Line(placed, plan.End, top);
         }
     }
 
