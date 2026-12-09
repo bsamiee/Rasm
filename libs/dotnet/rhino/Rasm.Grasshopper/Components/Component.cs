@@ -42,10 +42,8 @@ public interface IComponentDefinition<TSelf> where TSelf : Component<TSelf>, ICo
 public sealed record Modularity(string Category, Color Colour, bool Hidden);
 
 internal sealed record PortSide(Seq<IParameter> Saved, Func<ModularList> Parameters, Action<IParameter, Requirement, Option<Modularity>> Add, Action<IParameter> Remove, Func<IParameter, int> IndexOf) {
-    public string VisibleKey => IoKey(Parameters());
-
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_IoKey")]
-    private static extern string IoKey(ModularList list);
+    internal static extern string VisibleKey(ModularList list);
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -210,8 +208,8 @@ public sealed class Ports<TSelf> where TSelf : Component<TSelf>, IComponentDefin
     }
 
     internal Unit Restore(GrasshopperIO.IReader reader) =>
-        Seq(_inputs, _outputs).Filter(side => reader.HasItem(side.VisibleKey)).Iter(side =>
-            side.Saved.Zip(toSeq(reader.BooleanArray(side.VisibleKey))).Iter(saved => {
+        Seq(_inputs, _outputs).Filter(side => reader.HasItem(PortSide.VisibleKey(side.Parameters()))).Iter(side =>
+            side.Saved.Zip(toSeq(reader.BooleanArray(PortSide.VisibleKey(side.Parameters())))).Iter(saved => {
                 ModularList parameters = side.Parameters();
                 if (saved.Second) parameters.Show(parameters.IndexOf(saved.First));
                 else parameters.Hide(parameters.IndexOf(saved.First));
