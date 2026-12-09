@@ -106,7 +106,7 @@ public static partial class RhinoProcess {
         }
     }
 
-    [LibraryImport("libbackground.dylib", EntryPoint = "RasmRhinoSetLicenseProgress")]
+    [LibraryImport("libbackground.dylib", EntryPoint = "rasm_background_set_license_progress")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     private static partial void SetLicenseProgress(int enabled);
 

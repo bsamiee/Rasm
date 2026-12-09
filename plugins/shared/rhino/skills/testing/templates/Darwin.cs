@@ -110,7 +110,7 @@ public static partial class RhinoProcess {
     static unsafe partial void RequestWindowedLicense() {
         nint background = NativeLibrary.Load(Path.Combine(AppContext.BaseDirectory, "libbackground.dylib"));
         try {
-            var progress = (delegate* unmanaged<int, void>)NativeLibrary.GetExport(background, "RhinoTestSetLicenseProgress");
+            var progress = (delegate* unmanaged<int, void>)NativeLibrary.GetExport(background, "rhino_test_set_license_progress");
             progress(1);
             try {
                 if (!RhinoApp.RefreshRhinoLicense())

@@ -3,17 +3,17 @@
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-static IMP StandardUserDefaults;
-static IMP OrderWindow;
-static IMP SetActivationPolicy;
-static IMP DocumentClassForType;
-static IMP SetIsVisible;
-static IMP RunModalSession;
-static _Thread_local BOOL LicenseProgress;
+static IMP standard_user_defaults;
+static IMP order_window;
+static IMP set_activation_policy;
+static IMP document_class_for_type;
+static IMP set_is_visible;
+static IMP run_modal_session;
+static _Thread_local BOOL license_progress;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static CFStringRef Domain(void) {
+static CFStringRef preferences_domain(void) {
     static CFStringRef domain;
     const char* path = getenv("RHINO_TEST_PREFERENCES");
     if (domain == NULL && path != NULL) {
@@ -22,33 +22,33 @@ static CFStringRef Domain(void) {
     return domain;
 }
 
-static CFStringRef Redirected(CFStringRef app) {
-    return Domain() != NULL
+static CFStringRef redirected(CFStringRef app) {
+    return preferences_domain() != NULL
                    && (app == kCFPreferencesCurrentApplication
                        || (app != NULL && (CFEqual(app, (__bridge CFStringRef)NSProcessInfo.processInfo.processName) || CFStringHasPrefix(app, CFSTR("com.mcneel.rhinoceros")))))
-               ? Domain()
+               ? preferences_domain()
                : app;
 }
 
-static CFPropertyListRef CopyAppValue(CFStringRef key, CFStringRef app) { return CFPreferencesCopyAppValue(key, Redirected(app)); }
+static CFPropertyListRef copy_app_value(CFStringRef key, CFStringRef app) { return CFPreferencesCopyAppValue(key, redirected(app)); }
 
-static void SetAppValue(CFStringRef key, CFPropertyListRef value, CFStringRef app) { CFPreferencesSetAppValue(key, value, Redirected(app)); }
+static void set_app_value(CFStringRef key, CFPropertyListRef value, CFStringRef app) { CFPreferencesSetAppValue(key, value, redirected(app)); }
 
-static Boolean AppSynchronize(CFStringRef app) { return CFPreferencesAppSynchronize(Redirected(app)); }
+static Boolean app_synchronize(CFStringRef app) { return CFPreferencesAppSynchronize(redirected(app)); }
 
-static Boolean GetAppBooleanValue(CFStringRef key, CFStringRef app, Boolean* valid) { return CFPreferencesGetAppBooleanValue(key, Redirected(app), valid); }
+static Boolean get_app_boolean_value(CFStringRef key, CFStringRef app, Boolean* valid) { return CFPreferencesGetAppBooleanValue(key, redirected(app), valid); }
 
-static CFIndex GetAppIntegerValue(CFStringRef key, CFStringRef app, Boolean* valid) { return CFPreferencesGetAppIntegerValue(key, Redirected(app), valid); }
+static CFIndex get_app_integer_value(CFStringRef key, CFStringRef app, Boolean* valid) { return CFPreferencesGetAppIntegerValue(key, redirected(app), valid); }
 
-static CFPropertyListRef CopyValue(CFStringRef key, CFStringRef app, CFStringRef user, CFStringRef host) { return CFPreferencesCopyValue(key, Redirected(app), user, host); }
+static CFPropertyListRef copy_value(CFStringRef key, CFStringRef app, CFStringRef user, CFStringRef host) { return CFPreferencesCopyValue(key, redirected(app), user, host); }
 
-static void SetValue(CFStringRef key, CFPropertyListRef value, CFStringRef app, CFStringRef user, CFStringRef host) { CFPreferencesSetValue(key, value, Redirected(app), user, host); }
+static void set_value(CFStringRef key, CFPropertyListRef value, CFStringRef app, CFStringRef user, CFStringRef host) { CFPreferencesSetValue(key, value, redirected(app), user, host); }
 
-static Boolean Synchronize(CFStringRef app, CFStringRef user, CFStringRef host) { return CFPreferencesSynchronize(Redirected(app), user, host); }
+static Boolean synchronize(CFStringRef app, CFStringRef user, CFStringRef host) { return CFPreferencesSynchronize(redirected(app), user, host); }
 
-static CFArrayRef CopyKeyList(CFStringRef app, CFStringRef user, CFStringRef host) { return CFPreferencesCopyKeyList(Redirected(app), user, host); }
+static CFArrayRef copy_key_list(CFStringRef app, CFStringRef user, CFStringRef host) { return CFPreferencesCopyKeyList(redirected(app), user, host); }
 
-static OSStatus Untransformed(const ProcessSerialNumber* process, ProcessApplicationTransformState state) {
+static OSStatus untransformed(const ProcessSerialNumber* process, ProcessApplicationTransformState state) {
     if (state == kProcessTransformToBackgroundApplication) {
         return TransformProcessType(process, state);
     }
@@ -60,22 +60,22 @@ __attribute__((used, section("__DATA,__interpose"))) static struct {
     const void* replacement;
     const void* original;
 } Interposed[] = {
-    {(const void*)CopyAppValue, (const void*)CFPreferencesCopyAppValue},
-    {(const void*)SetAppValue, (const void*)CFPreferencesSetAppValue},
-    {(const void*)AppSynchronize, (const void*)CFPreferencesAppSynchronize},
-    {(const void*)GetAppBooleanValue, (const void*)CFPreferencesGetAppBooleanValue},
-    {(const void*)GetAppIntegerValue, (const void*)CFPreferencesGetAppIntegerValue},
-    {(const void*)CopyValue, (const void*)CFPreferencesCopyValue},
-    {(const void*)SetValue, (const void*)CFPreferencesSetValue},
-    {(const void*)Synchronize, (const void*)CFPreferencesSynchronize},
-    {(const void*)CopyKeyList, (const void*)CFPreferencesCopyKeyList},
-    {(const void*)Untransformed, (const void*)TransformProcessType},
+    {(const void*)copy_app_value, (const void*)CFPreferencesCopyAppValue},
+    {(const void*)set_app_value, (const void*)CFPreferencesSetAppValue},
+    {(const void*)app_synchronize, (const void*)CFPreferencesAppSynchronize},
+    {(const void*)get_app_boolean_value, (const void*)CFPreferencesGetAppBooleanValue},
+    {(const void*)get_app_integer_value, (const void*)CFPreferencesGetAppIntegerValue},
+    {(const void*)copy_value, (const void*)CFPreferencesCopyValue},
+    {(const void*)set_value, (const void*)CFPreferencesSetValue},
+    {(const void*)synchronize, (const void*)CFPreferencesSynchronize},
+    {(const void*)copy_key_list, (const void*)CFPreferencesCopyKeyList},
+    {(const void*)untransformed, (const void*)TransformProcessType},
 };
 
-static NSUserDefaults* Standard(id self, SEL _cmd) {
-    CFStringRef domain = Domain();
+static NSUserDefaults* standard(id self, SEL _cmd) {
+    CFStringRef domain = preferences_domain();
     if (domain == NULL) {
-        return ((NSUserDefaults * (*)(id, SEL)) StandardUserDefaults)(self, _cmd);
+        return ((NSUserDefaults * (*)(id, SEL)) standard_user_defaults)(self, _cmd);
     }
     static NSUserDefaults* defaults;
     static dispatch_once_t once;
@@ -85,7 +85,7 @@ static NSUserDefaults* Standard(id self, SEL _cmd) {
     return defaults;
 }
 
-static void Alert(NSString* line) {
+static void alert(NSString* line) {
     fprintf(stderr, "[background] %s\n", line.UTF8String);
     const char* path = getenv("RHINO_TEST_ALERTS");
     FILE* file = path == NULL ? NULL : fopen(path, "a");
@@ -96,13 +96,13 @@ static void Alert(NSString* line) {
     fclose(file);
 }
 
-static NSString* Texts(NSView* view) {
+static NSString* texts_of(NSView* view) {
     NSMutableArray<NSString*>* texts = [NSMutableArray array];
     if ([view isKindOfClass:[NSTextField class]] && ((NSTextField*)view).stringValue.length > 0) {
         [texts addObject:((NSTextField*)view).stringValue];
     }
     for (NSView* child in view.subviews) {
-        NSString* inner = Texts(child);
+        NSString* inner = texts_of(child);
         if (inner.length > 0) {
             [texts addObject:inner];
         }
@@ -110,69 +110,69 @@ static NSString* Texts(NSView* view) {
     return [texts componentsJoinedByString:@" | "];
 }
 
-static BOOL IsDocumentWindow(NSWindow* window) {
+static BOOL is_document_window(NSWindow* window) {
     const char* name = object_getClassName(window);
     return strncmp(name, "MRDocument", 10) == 0;
 }
 
-static void OrderOffscreen(NSWindow* self) {
+static void order_offscreen(NSWindow* self) {
     self.alphaValue = 0.0;
     self.ignoresMouseEvents = YES;
     [self setFrameOrigin:NSMakePoint(-100000.0, -100000.0)];
-    ((void (*)(id, SEL, NSWindowOrderingMode, NSInteger))OrderWindow)(self, @selector(orderWindow:relativeTo:), NSWindowBelow, 0);
+    ((void (*)(id, SEL, NSWindowOrderingMode, NSInteger))order_window)(self, @selector(orderWindow:relativeTo:), NSWindowBelow, 0);
 }
 
-static void Unordered(NSWindow* self, SEL _cmd, NSWindowOrderingMode place, NSInteger relativeTo) {
+static void unordered(NSWindow* self, SEL _cmd, NSWindowOrderingMode place, NSInteger relativeTo) {
     if (place == NSWindowOut) {
-        ((void (*)(id, SEL, NSWindowOrderingMode, NSInteger))OrderWindow)(self, _cmd, place, relativeTo);
-    } else if (IsDocumentWindow(self)) {
-        OrderOffscreen(self);
+        ((void (*)(id, SEL, NSWindowOrderingMode, NSInteger))order_window)(self, _cmd, place, relativeTo);
+    } else if (is_document_window(self)) {
+        order_offscreen(self);
     }
 }
 
-static void Unshown(NSWindow* self, SEL _cmd, ...) {
-    if (IsDocumentWindow(self)) {
-        OrderOffscreen(self);
+static void unshown(NSWindow* self, SEL _cmd, ...) {
+    if (is_document_window(self)) {
+        order_offscreen(self);
     }
 }
 
-static void Invisible(NSWindow* self, SEL _cmd, BOOL visible) {
+static void invisible(NSWindow* self, SEL _cmd, BOOL visible) {
     if (!visible) {
-        ((void (*)(id, SEL, BOOL))SetIsVisible)(self, _cmd, visible);
-    } else if (IsDocumentWindow(self)) {
-        OrderOffscreen(self);
+        ((void (*)(id, SEL, BOOL))set_is_visible)(self, _cmd, visible);
+    } else if (is_document_window(self)) {
+        order_offscreen(self);
     }
 }
 
-static BOOL Prohibited(NSApplication* self, SEL _cmd, NSApplicationActivationPolicy policy) {
-    return ((BOOL (*)(id, SEL, NSApplicationActivationPolicy))SetActivationPolicy)(self, _cmd, NSApplicationActivationPolicyProhibited);
+static BOOL prohibited(NSApplication* self, SEL _cmd, NSApplicationActivationPolicy policy) {
+    return ((BOOL (*)(id, SEL, NSApplicationActivationPolicy))set_activation_policy)(self, _cmd, NSApplicationActivationPolicyProhibited);
 }
 
-static void Inactive(id self, SEL _cmd, ...) {}
+static void inactive(id self, SEL _cmd, ...) {}
 
-static BOOL Unactivated(NSRunningApplication* self, SEL _cmd, NSApplicationActivationOptions options) { return NO; }
+static BOOL unactivated(NSRunningApplication* self, SEL _cmd, NSApplicationActivationOptions options) { return NO; }
 
-static NSModalResponse RefusedAlert(NSAlert* self, SEL _cmd) {
-    Alert([NSString stringWithFormat:@"alert refused: %@ | %@", self.messageText, self.informativeText]);
+static NSModalResponse refused_alert(NSAlert* self, SEL _cmd) {
+    alert([NSString stringWithFormat:@"alert refused: %@ | %@", self.messageText, self.informativeText]);
     return NSModalResponseAbort;
 }
 
-static NSModalResponse RefusedModal(id self, SEL _cmd, NSWindow* window) {
-    Alert([NSString stringWithFormat:@"modal window refused: %s '%@' %@", object_getClassName(window), window.title, Texts(window.contentView)]);
+static NSModalResponse refused_modal(id self, SEL _cmd, NSWindow* window) {
+    alert([NSString stringWithFormat:@"modal window refused: %s '%@' %@", object_getClassName(window), window.title, texts_of(window.contentView)]);
     return NSModalResponseAbort;
 }
 
-static void UnshownSession(NSApplication* self, SEL _cmd, NSWindow* window, NSWindow* relative) {
-    if (!LicenseProgress) {
-        Alert([NSString stringWithFormat:@"modal session refused: %s '%@' %@", object_getClassName(window), window.title, Texts(window.contentView)]);
+static void unshown_session(NSApplication* self, SEL _cmd, NSWindow* window, NSWindow* relative) {
+    if (!license_progress) {
+        alert([NSString stringWithFormat:@"modal session refused: %s '%@' %@", object_getClassName(window), window.title, texts_of(window.contentView)]);
     }
 }
 
-static NSModalResponse RestrictedSession(NSApplication* self, SEL _cmd, NSModalSession session) {
-    return LicenseProgress ? ((NSModalResponse (*)(id, SEL, NSModalSession))RunModalSession)(self, _cmd, session) : NSModalResponseAbort;
+static NSModalResponse restricted_session(NSApplication* self, SEL _cmd, NSModalSession session) {
+    return license_progress ? ((NSModalResponse (*)(id, SEL, NSModalSession))run_modal_session)(self, _cmd, session) : NSModalResponseAbort;
 }
 
-static Class DocumentClass(NSDocumentController* self, SEL _cmd, NSString* type) {
+static Class document_class(NSDocumentController* self, SEL _cmd, NSString* type) {
     static NSDictionary<NSString*, NSString*>* classes;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -185,29 +185,29 @@ static Class DocumentClass(NSDocumentController* self, SEL _cmd, NSString* type)
         }
         classes = table;
     });
-    return NSClassFromString(classes[type]) ?: ((Class (*)(id, SEL, NSString*))DocumentClassForType)(self, _cmd, type);
+    return NSClassFromString(classes[type]) ?: ((Class (*)(id, SEL, NSString*))document_class_for_type)(self, _cmd, type);
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-__attribute__((constructor)) static void Background(void) {
-    StandardUserDefaults = method_setImplementation(class_getClassMethod([NSUserDefaults class], @selector(standardUserDefaults)), (IMP)Standard);
-    OrderWindow = method_setImplementation(class_getInstanceMethod([NSWindow class], @selector(orderWindow:relativeTo:)), (IMP)Unordered);
-    method_setImplementation(class_getInstanceMethod([NSWindow class], @selector(orderFrontRegardless)), (IMP)Unshown);
-    method_setImplementation(class_getInstanceMethod([NSWindow class], @selector(makeKeyAndOrderFront:)), (IMP)Unshown);
-    SetIsVisible = method_setImplementation(class_getInstanceMethod([NSWindow class], @selector(setIsVisible:)), (IMP)Invisible);
-    SetActivationPolicy = method_setImplementation(class_getInstanceMethod([NSApplication class], @selector(setActivationPolicy:)), (IMP)Prohibited);
+__attribute__((constructor)) static void background(void) {
+    standard_user_defaults = method_setImplementation(class_getClassMethod([NSUserDefaults class], @selector(standardUserDefaults)), (IMP)standard);
+    order_window = method_setImplementation(class_getInstanceMethod([NSWindow class], @selector(orderWindow:relativeTo:)), (IMP)unordered);
+    method_setImplementation(class_getInstanceMethod([NSWindow class], @selector(orderFrontRegardless)), (IMP)unshown);
+    method_setImplementation(class_getInstanceMethod([NSWindow class], @selector(makeKeyAndOrderFront:)), (IMP)unshown);
+    set_is_visible = method_setImplementation(class_getInstanceMethod([NSWindow class], @selector(setIsVisible:)), (IMP)invisible);
+    set_activation_policy = method_setImplementation(class_getInstanceMethod([NSApplication class], @selector(setActivationPolicy:)), (IMP)prohibited);
     for (NSString* name in @[ @"activateIgnoringOtherApps:", @"activate", @"unhide:", @"unhideWithoutActivation" ]) {
-        method_setImplementation(class_getInstanceMethod([NSApplication class], NSSelectorFromString(name)), (IMP)Inactive);
+        method_setImplementation(class_getInstanceMethod([NSApplication class], NSSelectorFromString(name)), (IMP)inactive);
     }
-    method_setImplementation(class_getInstanceMethod([NSRunningApplication class], @selector(activateWithOptions:)), (IMP)Unactivated);
-    method_setImplementation(class_getInstanceMethod([NSAlert class], @selector(runModal)), (IMP)RefusedAlert);
-    method_setImplementation(class_getInstanceMethod([NSApplication class], @selector(runModalForWindow:)), (IMP)RefusedModal);
-    method_setImplementation(class_getInstanceMethod([NSApplication class], NSSelectorFromString(@"_orderFrontModalWindow:relativeToWindow:")), (IMP)UnshownSession);
-    RunModalSession = method_setImplementation(class_getInstanceMethod([NSApplication class], @selector(runModalSession:)), (IMP)RestrictedSession);
-    DocumentClassForType = method_setImplementation(class_getInstanceMethod([NSDocumentController class], @selector(documentClassForType:)), (IMP)DocumentClass);
+    method_setImplementation(class_getInstanceMethod([NSRunningApplication class], @selector(activateWithOptions:)), (IMP)unactivated);
+    method_setImplementation(class_getInstanceMethod([NSAlert class], @selector(runModal)), (IMP)refused_alert);
+    method_setImplementation(class_getInstanceMethod([NSApplication class], @selector(runModalForWindow:)), (IMP)refused_modal);
+    method_setImplementation(class_getInstanceMethod([NSApplication class], NSSelectorFromString(@"_orderFrontModalWindow:relativeToWindow:")), (IMP)unshown_session);
+    run_modal_session = method_setImplementation(class_getInstanceMethod([NSApplication class], @selector(runModalSession:)), (IMP)restricted_session);
+    document_class_for_type = method_setImplementation(class_getInstanceMethod([NSDocumentController class], @selector(documentClassForType:)), (IMP)document_class);
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-void RhinoTestSetLicenseProgress(int active) { LicenseProgress = active != 0; }
+void rhino_test_set_license_progress(int active) { license_progress = active != 0; }
