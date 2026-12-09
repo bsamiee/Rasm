@@ -111,9 +111,9 @@ auto replace_lights(CRhinoDisplayEngine& engine, std::span<const ON_Light> light
     }
 }
 
-auto read_depth(CRhinoDisplayPipeline& pipeline, rasm_rhino_viewport_rectangle region, std::span<float> pixels, std::optional<float&> min_depth, std::optional<float&> max_depth)
+auto read_depth(CRhinoDisplayPipeline& pipeline, int frame_height, rasm_rhino_viewport_rectangle region, std::span<float> pixels, std::optional<float&> min_depth, std::optional<float&> max_depth)
     -> std::expected<void, Refusal> {
-    if (region.width <= 0 || region.height <= 0) {
+    if (region.width <= 0 || region.height <= 0 || region.top < 0 || std::int64_t{region.top} + region.height > frame_height) {
         return std::unexpected{Refusal::invalid};
     }
     const auto width = static_cast<std::size_t>(region.width);
@@ -123,8 +123,12 @@ auto read_depth(CRhinoDisplayPipeline& pipeline, rasm_rhino_viewport_rectangle r
     }
     float low = 0.0F;
     float high = 0.0F;
-    const bool read = pipeline.GetDepthBuffer(pixels.data(), region.left, region.top, region.width, region.height, min_depth ? &low : nullptr, max_depth ? &high : nullptr);
+    const bool read =
+        pipeline.GetDepthBuffer(pixels.data(), region.left, frame_height - region.top - region.height, region.width, region.height, min_depth ? &low : nullptr, max_depth ? &high : nullptr);
     return require(read, Refusal::declined).transform([&] {
+        for (const std::size_t row : std::views::indices(height / 2U)) {
+            std::ranges::swap_ranges(pixels.subspan(row * width, width), pixels.subspan((height - 1U - row) * width, width));
+        }
         if (min_depth) {
             *min_depth = low;
         }
@@ -263,12 +267,12 @@ extern "C" rasm_rhino_status rasm_rhino_display_frame_pop(void* pipeline, rasm_r
     }));
 }
 
-extern "C" rasm_rhino_status
-rasm_rhino_display_depth_read(void* pipeline, rasm_rhino_viewport_rectangle region, float* pixels, size_t count, float* _Nullable min_depth, float* _Nullable max_depth) noexcept {
+extern "C" rasm_rhino_status rasm_rhino_display_depth_read(
+    void* pipeline, int32_t frame_height, rasm_rhino_viewport_rectangle region, float* pixels, size_t count, float* _Nullable min_depth, float* _Nullable max_depth) noexcept {
 #pragma clang unsafe_buffer_usage begin
     const std::span<float> buffer{pixels, count};
 #pragma clang unsafe_buffer_usage end
-    return status_of(read_depth(*static_cast<CRhinoDisplayPipeline*>(pipeline), region, buffer, borrowed(min_depth), borrowed(max_depth)));
+    return status_of(read_depth(*static_cast<CRhinoDisplayPipeline*>(pipeline), frame_height, region, buffer, borrowed(min_depth), borrowed(max_depth)));
 }
 
 }

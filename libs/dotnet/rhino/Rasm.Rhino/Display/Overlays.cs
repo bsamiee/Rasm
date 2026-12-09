@@ -2,7 +2,6 @@ using System.Drawing;
 using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
 using CommunityToolkit.HighPerformance;
-using CommunityToolkit.HighPerformance.Buffers;
 using Metal;
 using ObjCRuntime;
 using Rasm.Rhino.Document;
@@ -126,25 +125,12 @@ public sealed record Frame {
          select result).Bracket().OnUiThread();
 
     private static unsafe Fin<(Memory2D<float> Depth, float Min, float Max)> ReadDepth(Guid viewport, nint address, Size extent, Rectangle area) {
-        Rectangle translated = new(area.X, extent.Height - area.Bottom, area.Width, area.Height);
         float[] buffer = GC.AllocateUninitializedArray<float>(area.Width * area.Height);
         float[] bounds = new float[2];
         return Native.Invoke<Unit>(viewport, (_, _) => {
             fixed (float* pixels = buffer, extremes = bounds)
-                return NativeMethods.rasm_rhino_display_depth_read((void*)address, translated, pixels, (nuint)buffer.Length, extremes, extremes + 1);
-        }).Map(_ => {
-            Memory2D<float> depth = new(buffer, area.Height, area.Width);
-            Span2D<float> rows = depth.Span;
-            using SpanOwner<float> temporary = SpanOwner<float>.Allocate(area.Width);
-            for (int row = 0; row < rows.Height / 2; row++) {
-                Span<float> top = rows.GetRowSpan(row);
-                Span<float> bottom = rows.GetRowSpan(rows.Height - row - 1);
-                top.CopyTo(temporary.Span);
-                bottom.CopyTo(top);
-                temporary.Span.CopyTo(bottom);
-            }
-            return (Depth: depth, Min: bounds[0], Max: bounds[1]);
-        });
+                return NativeMethods.rasm_rhino_display_depth_read((void*)address, extent.Height, area, pixels, (nuint)buffer.Length, extremes, extremes + 1);
+        }).Map(_ => (Depth: new Memory2D<float>(buffer, area.Height, area.Width), Min: bounds[0], Max: bounds[1]));
     }
 
     // --- [PASSES]

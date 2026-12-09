@@ -78,7 +78,7 @@ rasm_rhino_display_frame_push(void* pipeline, const void* _Nullable projection, 
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_display_frame_pop(void* pipeline, rasm_rhino_prior_frame* prior);
 
 [[gnu::nothrow]] rasm_rhino_status
-rasm_rhino_display_depth_read(void* pipeline, rasm_rhino_viewport_rectangle region, float* pixels, size_t count, float* _Nullable min_depth, float* _Nullable max_depth);
+rasm_rhino_display_depth_read(void* pipeline, int32_t frame_height, rasm_rhino_viewport_rectangle region, float* pixels, size_t count, float* _Nullable min_depth, float* _Nullable max_depth);
 
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_display_bitmap_image_define(rasm_rhino_session* session, rasm_rhino_bitmap bitmap, rasm_rhino_handle* image);
 
