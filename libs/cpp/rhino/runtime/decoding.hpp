@@ -73,6 +73,11 @@ constexpr auto borrowed(Value* _Nullable found [[clang::lifetimebound]]) noexcep
     return found == nullptr ? std::nullopt : std::optional<Value&>{*found};
 }
 
+template <typename Given, std::invocable<Given&> Decode, typename Decoded = std::invoke_result_t<Decode&, Given&>, typename Value = Decoded::value_type>
+auto decode_optional(std::optional<Given&> given, Decode decode) -> std::expected<std::optional<Value>, typename Decoded::error_type> {
+    return given ? std::invoke(decode, *given).transform([](Value decoded) { return std::optional<Value>{std::move(decoded)}; }) : std::expected<std::optional<Value>, typename Decoded::error_type>{};
+}
+
 constexpr auto require(bool holds, Refusal refusal) noexcept -> std::expected<void, Refusal> { return holds ? std::expected<void, Refusal>{} : std::unexpected{refusal}; }
 
 // --- [ELEMENTS]

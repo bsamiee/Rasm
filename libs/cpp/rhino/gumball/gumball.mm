@@ -408,9 +408,8 @@ auto drag_gumball(CRhinoDoc& document, CRhinoGumballAppearance appearance, CRhin
 extern "C" rasm_rhino_status
 rasm_rhino_gumball_frame_read(uint32_t document, const rasm_rhino_uuid* _Nullable objects, size_t object_count, const rasm_rhino_plane* _Nullable plane, rasm_rhino_gumball_frame* frame) noexcept {
     return status_of(document_of(document).and_then([objects, object_count, plane](const CRhinoDoc& held) {
-        return build_from(std::bind_front(frame_for, std::cref(held)),
-                          elements_of(objects, object_count).and_then(std::bind_front(objects_of, std::cref(held))),
-                          plane == nullptr ? std::expected<std::optional<ON_Plane>, Refusal>{} : plane_of(*plane).transform([](const ON_Plane& decoded) { return std::optional{decoded}; }));
+        return build_from(
+            std::bind_front(frame_for, std::cref(held)), elements_of(objects, object_count).and_then(std::bind_front(objects_of, std::cref(held))), decode_optional(borrowed(plane), plane_of));
     }),
                      *frame);
 }

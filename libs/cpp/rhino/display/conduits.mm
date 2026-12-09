@@ -177,15 +177,16 @@ public:
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto lighting_of(const rasm_rhino_conduit& conduit) -> std::expected<std::optional<Lighting>, Refusal> {
-    return conduit.lights == nullptr ? std::expected<std::optional<Lighting>, Refusal>{std::nullopt}
-                                     : build_from(
-                                           [](const std::vector<ON_Light>& lights, ELightingScheme scheme) {
-                                               ON_ObjectArray<ON_Light> held{lights.size()};
-                                               held.Append(static_cast<int>(lights.size()), lights.data());
-                                               return std::optional<Lighting>{Lighting{.lights = std::move(held), .scheme = scheme}};
-                                           },
-                                           light_list_of(*static_cast<const ON_SimpleArray<ON_Geometry*>*>(conduit.lights)),
-                                           enumerator_of(static_cast<ELightingScheme>(conduit.lighting)));
+    return decode_optional(borrowed(static_cast<const ON_SimpleArray<ON_Geometry*>*>(conduit.lights)), [&conduit](const ON_SimpleArray<ON_Geometry*>& lights) {
+        return build_from(
+            [](const std::vector<ON_Light>& decoded, ELightingScheme scheme) {
+                ON_ObjectArray<ON_Light> held{decoded.size()};
+                held.Append(static_cast<int>(decoded.size()), decoded.data());
+                return Lighting{.lights = std::move(held), .scheme = scheme};
+            },
+            light_list_of(lights),
+            enumerator_of(static_cast<ELightingScheme>(conduit.lighting)));
+    });
 }
 
 auto space_of(rasm_rhino_active_space active_space) -> std::expected<ON::active_space, Refusal> {
