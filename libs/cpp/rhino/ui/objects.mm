@@ -13,7 +13,6 @@
 #import <objc/runtime.h>
 
 #include <algorithm>
-#include <array>
 #include <bit>
 #include <chrono>
 #include <cmath>
@@ -24,11 +23,11 @@
 #include <initializer_list>
 #include <iterator>
 #include <memory>
-#include <numeric>
 #include <optional>
 #include <ranges>
 #include <span>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -75,11 +74,6 @@ constexpr char command_class_key{};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-struct Key_binding {
-    SEL command;
-    Key key;
-};
-
 struct Key_commit {
     std::uint32_t part;
     std::uint32_t component;
@@ -104,6 +98,13 @@ auto owns(const display::Rows& rows, const Target& target, std::uint32_t part) -
 
 auto selection_of(const Target& target, std::optional<ON_4iRect> port) -> display::Selection { return {.port = target.cell ? port : std::nullopt, .parts = target.parts}; }
 
+auto choices_of(const display::List& list [[clang::lifetimebound]], std::uint32_t component) {
+    return display::indices_of(list.rows.parts) | std::views::filter([&list, component](std::uint32_t part) {
+               const rasm_rhino_input& input = list.rows.parts[part].input;
+               return input.kind == rasm_rhino_input_kind_choose && input.component == component;
+           });
+}
+
 auto stops_of(const Overlay& overlay, std::span<const Target> targets) -> std::vector<Part> {
     return targets
            | std::views::transform([&overlay](const Target& target) {
@@ -111,13 +112,10 @@ auto stops_of(const Overlay& overlay, std::span<const Target> targets) -> std::v
                  return display::indices_of(list == nullptr ? rasm_rhino_range{.first = 0U, .count = 0U} : target.parts)
                         | std::views::filter([list, &target](std::uint32_t part) {
                               const rasm_rhino_part& row = list->rows.parts[part];
+                              const auto chosen = [&list, &row](std::uint32_t choice) { return display::equal(list->values[row.input.component].current, list->rows.parts[choice].input.choice); };
                               return owns(list->rows, target, part) && row.input.kind != rasm_rhino_input_kind_passive && !magic_enum::enum_flags_test(row.flags, rasm_rhino_part_flags_disabled)
-                                     && (row.input.kind != rasm_rhino_input_kind_choose || display::equal(list->values[row.input.component].current, row.input.choice)
-                                         || std::ranges::none_of(display::indices_of(list->rows.parts), [&](std::uint32_t other) {
-                                                const rasm_rhino_input& input = list->rows.parts[other].input;
-                                                return input.kind == rasm_rhino_input_kind_choose && input.component == row.input.component
-                                                       && (other < part || display::equal(list->values[input.component].current, input.choice));
-                                            }));
+                                     && (row.input.kind != rasm_rhino_input_kind_choose || chosen(part)
+                                         || std::ranges::none_of(choices_of(*list, row.input.component), [part, &chosen](std::uint32_t other) { return other < part || chosen(other); }));
                           })
                         | std::views::transform([&target](std::uint32_t part) { return Part{.list = target.list, .part = part}; });
              })
@@ -125,22 +123,11 @@ auto stops_of(const Overlay& overlay, std::span<const Target> targets) -> std::v
            | std::ranges::to<std::vector>();
 }
 
-auto next_stop(std::span<const Part> stops, std::optional<Part> focused, bool forward) -> std::optional<Part> {
-    const auto at = std::ranges::find(stops, focused);
+template <typename Stop>
+auto next_of(const std::vector<Stop>& stops, std::type_identity_t<std::optional<Stop>> current, bool forward) -> std::optional<Stop> {
+    const auto at = std::ranges::find(stops, current);
     const std::ptrdiff_t next = at == stops.end() ? (forward ? 0 : std::ssize(stops) - 1) : std::distance(stops.begin(), at) + (forward ? 1 : -1);
     return next >= 0 && next < std::ssize(stops) ? std::optional{stops[static_cast<std::size_t>(next)]} : std::nullopt;
-}
-
-auto sibling_of(const display::List& list, std::uint32_t part, double steps) -> std::optional<std::uint32_t> {
-    const std::uint32_t component = list.rows.parts[part].input.component;
-    const std::vector<std::uint32_t> siblings = display::indices_of(list.rows.parts)
-                                                | std::views::filter([&](std::uint32_t other) {
-                                                      const rasm_rhino_input& input = list.rows.parts[other].input;
-                                                      return input.kind == rasm_rhino_input_kind_choose && input.component == component;
-                                                  })
-                                                | std::ranges::to<std::vector>();
-    const std::ptrdiff_t next = std::distance(siblings.begin(), std::ranges::find(siblings, part)) + static_cast<std::ptrdiff_t>(steps);
-    return next >= 0 && next < std::ssize(siblings) ? std::optional{siblings[static_cast<std::size_t>(next)]} : std::nullopt;
 }
 
 auto update_interaction(display::List& list, display::Clock::time_point now, auto change) -> void {
@@ -155,11 +142,8 @@ auto update_interaction(display::List& list, display::Clock::time_point now, aut
 // --- [POINTERS]
 
 auto center_of(const CRhinoViewport& viewport) -> std::optional<ON_2iPoint> {
-    int left = 0;
-    int right = 0;
-    int bottom = 0;
-    int top = 0;
-    return viewport.VP().GetScreenPort(&left, &right, &bottom, &top) ? std::optional{ON_2iPoint{std::midpoint(left, right), std::midpoint(top, bottom)}} : std::nullopt;
+    ON_4iRect port{};
+    return viewport.VP().GetScreenPort(&port.left, &port.right, &port.bottom, &port.top) ? std::optional{port.CenterPoint()} : std::nullopt;
 }
 
 auto cursor_of(rasm_rhino_input_kind kind, bool held) -> NSCursor* {
@@ -224,35 +208,31 @@ auto command_class() -> Class {
     return subclass;
 }
 
-auto key_of(NSEvent* event) -> std::optional<Key> {
-    if (event.type != NSEventTypeKeyDown) {
-        return std::nullopt;
-    }
-    NSResponder* const commands = [command_class() new];
+auto key_of(NSEvent* event) -> std::expected<Key, Refusal> {
+    NSResponder* const commands = event.type == NSEventTypeKeyDown ? [command_class() new] : nil;
     if (commands == nil) {
-        return std::nullopt;
+        return std::unexpected{Refusal::invalid};
     }
     [commands interpretKeyEvents:@[ event ]];
     SEL command = nullptr;
     [static_cast<NSValue*>(objc_getAssociatedObject(commands, &command_key)) getValue:static_cast<void*>(&command) size:sizeof(SEL)];
-    const std::array bindings{
-        Key_binding{.command = @selector(cancelOperation:), .key = Key::cancel},
-        Key_binding{.command = @selector(performClick:), .key = Key::press},
-        Key_binding{.command = @selector(insertNewline:), .key = Key::press},
-        Key_binding{.command = @selector(insertLineBreak:), .key = Key::press},
-        Key_binding{.command = @selector(insertTab:), .key = Key::forward},
-        Key_binding{.command = @selector(insertBacktab:), .key = Key::backward},
-        Key_binding{.command = @selector(moveRight:), .key = Key::increase},
-        Key_binding{.command = @selector(moveUp:), .key = Key::increase},
-        Key_binding{.command = @selector(moveRightAndModifySelection:), .key = Key::increase},
-        Key_binding{.command = @selector(moveUpAndModifySelection:), .key = Key::increase},
-        Key_binding{.command = @selector(moveLeft:), .key = Key::decrease},
-        Key_binding{.command = @selector(moveDown:), .key = Key::decrease},
-        Key_binding{.command = @selector(moveLeftAndModifySelection:), .key = Key::decrease},
-        Key_binding{.command = @selector(moveDownAndModifySelection:), .key = Key::decrease},
-    };
-    const auto bound = std::ranges::find(bindings, command, &Key_binding::command);
-    return bound == bindings.end() ? std::nullopt : std::optional{bound->key};
+    return Correspondence{
+        Row{.encoded = @selector(cancelOperation:), .decoded = Key::cancel},
+        Row{.encoded = @selector(performClick:), .decoded = Key::press},
+        Row{.encoded = @selector(insertNewline:), .decoded = Key::press},
+        Row{.encoded = @selector(insertLineBreak:), .decoded = Key::press},
+        Row{.encoded = @selector(insertTab:), .decoded = Key::forward},
+        Row{.encoded = @selector(insertBacktab:), .decoded = Key::backward},
+        Row{.encoded = @selector(moveRight:), .decoded = Key::increase},
+        Row{.encoded = @selector(moveUp:), .decoded = Key::increase},
+        Row{.encoded = @selector(moveRightAndModifySelection:), .decoded = Key::increase},
+        Row{.encoded = @selector(moveUpAndModifySelection:), .decoded = Key::increase},
+        Row{.encoded = @selector(moveLeft:), .decoded = Key::decrease},
+        Row{.encoded = @selector(moveDown:), .decoded = Key::decrease},
+        Row{.encoded = @selector(moveLeftAndModifySelection:), .decoded = Key::decrease},
+        Row{.encoded = @selector(moveDownAndModifySelection:), .decoded = Key::decrease},
+    }
+        .decode(command);
 }
 
 auto key_action_of(const display::List& list, std::uint32_t part, Key keyed, std::uint32_t modifiers) -> std::optional<Key_action> {
@@ -271,7 +251,7 @@ auto key_action_of(const display::List& list, std::uint32_t part, Key keyed, std
     case Key::increase:
     case Key::decrease:
         if (choosing) {
-            return sibling_of(list, part, steps)
+            return next_of(choices_of(list, row.input.component) | std::ranges::to<std::vector>(), part, keyed == Key::increase)
                 .transform([&list](std::uint32_t chosen) -> Key_action {
                     const rasm_rhino_input& input = list.rows.parts[chosen].input;
                     return Key_commit{.part = chosen, .component = input.component, .value = input.choice, .focuses = true};
@@ -540,7 +520,7 @@ auto Defined_user_interface_object<Base>::take(CRhinoDoc& document, Part part, C
 template <typename Base>
 auto Defined_user_interface_object<Base>::enter(CRhinoDoc& document, bool forward, display::Clock::time_point now) -> bool {
     const std::shared_ptr<Overlay> overlay = overlay_.lock();
-    const std::optional<Part> entry = overlay == nullptr ? std::nullopt : next_stop(stops_of(*overlay, targets()), std::nullopt, forward);
+    const std::optional<Part> entry = overlay == nullptr ? std::nullopt : next_of(stops_of(*overlay, targets()), std::nullopt, forward);
     if (entry) {
         take(document, *entry, CRhinoUserInterfaceObject::FocusReason::Navigation, now);
     }
@@ -817,7 +797,7 @@ auto Defined_user_interface_object<Base>::OnKeyDown(unsigned int key, unsigned i
     }
     const CRhinoMouseEventArgs mouse = mouse_at(view->ActiveViewport());
     const std::uint32_t held = input::modifiers();
-    const std::optional<Key> keyed = key_of(NSApp.currentEvent);
+    const std::expected<Key, Refusal> keyed = key_of(NSApp.currentEvent);
     const auto named = std::ranges::find_if(list->rows.keys, [key, held](const rasm_rhino_key_edit& row) { return row.key == key && row.modifiers == held; });
     if (named != list->rows.keys.end()) {
         raise(*overlay, mouse, focus->part.list, named->edit, {}, now);
@@ -831,7 +811,7 @@ auto Defined_user_interface_object<Base>::OnKeyDown(unsigned int key, unsigned i
         return escaped;
     }
     if (const bool forward = keyed == Key::forward; forward || keyed == Key::backward) {
-        if (const std::optional<Part> next = next_stop(stops_of(*overlay, targets()), focus->part, forward)) {
+        if (const std::optional<Part> next = next_of(stops_of(*overlay, targets()), focus->part, forward)) {
             take(*document, *next, CRhinoUserInterfaceObject::FocusReason::Navigation, now);
         } else if (!this->MoveKeyboardFocusToSibling(forward, document) && !enter_panels(*overlay, *document, forward, now)) {
             this->ReleaseKeyboardFocus(document);
@@ -840,7 +820,7 @@ auto Defined_user_interface_object<Base>::OnKeyDown(unsigned int key, unsigned i
     }
     const auto action_of = [&overlay, &keyed, held] {
         const std::shared_ptr<display::List> shown = overlay->focus ? overlay->list_of(overlay->focus->part.list) : nullptr;
-        return shown == nullptr ? std::nullopt : keyed.and_then([&](Key pressed) { return key_action_of(*shown, overlay->focus->part.part, pressed, held); });
+        return shown == nullptr ? std::nullopt : keyed.transform([&](Key pressed) { return key_action_of(*shown, overlay->focus->part.part, pressed, held); }).value_or(std::nullopt);
     };
     if (!action_of()) {
         return false;
@@ -881,7 +861,7 @@ auto Defined_user_interface_object<Base>::OnKeyboardFocusChanged(bool focused) -
         });
         return owned ? std::optional{focus.part} : std::nullopt;
     });
-    const std::optional<Part> entry = focused && !inside ? next_stop(stops_of(*overlay, held), std::nullopt, (input::modifiers() & NSEventModifierFlagShift) == 0U) : std::nullopt;
+    const std::optional<Part> entry = focused && !inside ? next_of(stops_of(*overlay, held), std::nullopt, (input::modifiers() & NSEventModifierFlagShift) == 0U) : std::nullopt;
     if (entry) {
         take(*document, *entry, CRhinoUserInterfaceObject::KeyboardFocusReason(), now);
     } else if (!focused && inside) {
@@ -1074,8 +1054,7 @@ auto raise(Overlay& overlay, const CRhinoMouseEventArgs& mouse, rasm_rhino_handl
 
 auto announce(const ON_wString& text) -> void {
     NSWindow* const window = NSApp.mainWindow;
-    NSString* const spoken =
-        text.IsEmpty() ? nil : [[NSString alloc] initWithBytes:text.Array() length:static_cast<NSUInteger>(text.Length()) * sizeof(wchar_t) encoding:NSUTF32LittleEndianStringEncoding];
+    NSString* const spoken = (__bridge_transfer NSString*)text.ToAppleCFString();
     if (window != nil && spoken != nil) {
         NSAccessibilityPostNotificationWithUserInfo(
             window,
@@ -1095,16 +1074,14 @@ extern "C" rasm_rhino_status rasm_rhino_ui_object_add(rasm_rhino_session* sessio
         std::erase_if(overlays, [](const std::weak_ptr<Overlay>& held) { return held.expired(); });
         const auto found = std::ranges::find_if(overlays, [&binding](const std::weak_ptr<Overlay>& held) {
             const std::shared_ptr<Overlay> other = held.lock();
-            return !ON_UuidIsNil(other->binding.owner) && ON_UuidCompare(other->binding.owner, binding.owner) == 0 && other->binding.document == binding.document
-                   && other->binding.viewport == binding.viewport;
+            return !ON_UuidIsNil(other->binding.owner) && other->binding.owner == binding.owner && other->binding.document == binding.document && other->binding.viewport == binding.viewport;
         });
         const std::shared_ptr<Overlay> shared = found != overlays.end() ? found->lock() : overlays.emplace_back(std::make_shared<Overlay>(state, binding)).lock();
         return shared->attach(list).and_then([&] {
-            return display::add_host(*state, [&](rasm_rhino_handle) { return std::expected<std::unique_ptr<display::Host>, Refusal>{std::make_unique<Attachment>(list, shared, display::Clock::now)}; })
-                .or_else([&](Refusal refusal) {
-                    shared->detach(list, now);
-                    return std::expected<rasm_rhino_handle, Refusal>{std::unexpected{refusal}};
-                });
+            return display::add_host(*state, [&](rasm_rhino_handle) { return std::make_unique<Attachment>(list, shared, display::Clock::now); }).transform_error([&](Refusal refusal) {
+                shared->detach(list, now);
+                return refusal;
+            });
         });
     });
     return status_of(added, *host);
