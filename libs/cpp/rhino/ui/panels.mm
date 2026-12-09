@@ -46,6 +46,7 @@ struct Row {
     rasm_rhino_handle list;
     rasm_rhino_scalar shown;
     std::vector<std::shared_ptr<CRhinoUserInterfaceControl>> controls;
+    std::shared_ptr<CRhinoUserInterfaceGrid> nested;
 };
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -91,8 +92,9 @@ public:
                                   return left.list == right.list && left.cell.panel == right.cell.panel && left.cell.row == right.cell.row;
                               })) {
             std::vector<std::shared_ptr<CRhinoUserInterfaceControl>> controls = run | std::views::transform([](const Panel_cell& held) { return held.child.control; }) | std::ranges::to<std::vector>();
-            if (std::cmp_greater(controls.size(), ColumnCount())) {
-                const auto nested = std::make_shared<CRhinoUserInterfaceGrid>(static_cast<int>(controls.size()) - 1);
+            const std::shared_ptr<CRhinoUserInterfaceGrid> nested =
+                std::cmp_greater(controls.size(), ColumnCount()) ? std::make_shared<CRhinoUserInterfaceGrid>(static_cast<int>(controls.size()) - 1) : nullptr;
+            if (nested != nullptr) {
                 for (const auto [column, field] : std::views::zip(std::views::iota(0), std::span{controls}.subspan(1U))) {
                     nested->SetColumnFlexibleWidth(column, 1.0);
                     nested->AddChild(field);
@@ -106,7 +108,7 @@ public:
             } else {
                 AddChild(controls.back());
             }
-            rows_.push_back(Row{.list = run.front().list, .shown = run.front().cell.shown, .controls = std::move(controls)});
+            rows_.push_back(Row{.list = run.front().list, .shown = run.front().cell.shown, .controls = std::move(controls), .nested = nested});
         }
     }
 
@@ -165,9 +167,15 @@ public:
         SetPadding(inset.x, inset.y, inset.x, inset.y);
         SetRowSpacing(gap);
         SetColumnSpacing(gap);
+        for (const Row& row : rows_ | std::views::filter([](const Row& held) { return held.nested != nullptr; })) {
+            row.nested->SetColumnSpacing(gap);
+        }
         const ON_4fRect rectangle = ComputedRect(&pipeline, false);
         display::shade(*state, pipeline, rectangle, look);
         CRhinoUserInterfaceGrid::Draw(pipeline);
+        if (IsBoundToActiveViewport()) {
+            footprints_.clear();
+        }
         footprints_.insert_or_assign(viewport->RuntimeSerialNumber(), display::pixels_of(rectangle));
     }
 
