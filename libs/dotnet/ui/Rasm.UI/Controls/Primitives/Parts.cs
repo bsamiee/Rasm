@@ -69,6 +69,10 @@ public abstract record Part {
 
         public Choice(Seq<Key> items, Option<Key> value, Func<Edit<Key>, IO<Unit>> edited) : this(items, new Selection.One(value), edit => edited(edit.Choose(static held => held.Lead))) { }
 
+        private readonly HashSet<Key> _members;
+
+        public Seq<Key> Items { get; init { field = value; _members = toHashSet(value); } } = Items;
+
         public Option<Func<Edit<Seq<Key>>, IO<Unit>>> Reorder { get; init; }
         public Option<Func<Seq<Key>, IO<Unit>>> Removed { get; init; }
         public Func<Seq<Key>, SKRect, Option<IO<Unit>>> Menu { get; init; } = static (_, _) => None;
@@ -92,12 +96,10 @@ public abstract record Part {
 
         public View Drawn(Func<Key, View> item, Func<Seq<View>, View> container) => Drawn(member => container(Items.Map(key => member(item(key), key))));
 
-        public View Drawn(Seq<Key> shown, Func<Key, View> item, Func<Seq<View>, View> container) {
-            HashSet<Key> enabled = toHashSet(Items);
-            return Drawn(member => container(shown.Map(key => member(item(key), key) switch {
-                var node => enabled.Contains(key) ? node : node.WithState(StyleState.Disabled),
+        public View Drawn(Seq<Key> shown, Func<Key, View> item, Func<Seq<View>, View> container) =>
+            Drawn(member => container(shown.Map(key => member(item(key), key) switch {
+                var node => _members.Contains(key) ? node : node.WithState(StyleState.Disabled),
             })));
-        }
 
         public View.Lazy Drawn(Func<Key, View> item, PhysicalAxis axis, Tracks across, HashSet<Key> realized) =>
             new(axis, across, Items) {
@@ -206,18 +208,13 @@ public abstract record Part {
         // --- [READS]
 
         private Option<Key> Item(Seq<Key> over, LayoutNode layout) =>
-            toHashSet(Items) switch {
-                var members => toSeq(SuperEnumerable.TraverseDepthFirst(layout, node => node.Children.Find(child => over.StartsWith(child.Path)).ToSeq())).Skip(1)
-                    .Choose(node => Tile(node, members)).Head,
-            };
+            toSeq(SuperEnumerable.TraverseDepthFirst(layout, node => node.Children.Find(child => over.StartsWith(child.Path)).ToSeq())).Skip(1).Choose(Tile).Head;
 
         private Seq<(Key Key, LayoutNode Layout)> Tiles(LayoutNode layout) =>
-            toHashSet(Items) switch {
-                var members => layout.Children.Bind(child => toSeq(SuperEnumerable.TraverseDepthFirst((Layout: child, Key: Tile(child, members)), held => held.Key.IsSome
+            layout.Children.Bind(child => toSeq(SuperEnumerable.TraverseDepthFirst((Layout: child, Key: Tile(child)), held => held.Key.IsSome
                     ? []
-                    : held.Layout.Children.Map(node => (Layout: node, Key: Tile(node, members))))))
-                    .Choose(static held => held.Key.Map(key => (Key: key, held.Layout))),
-            };
+                    : held.Layout.Children.Map(node => (Layout: node, Key: Tile(node))))))
+                .Choose(static held => held.Key.Map(key => (Key: key, held.Layout)));
 
         private Seq<Seq<Key>> Paths(LayoutNode layout, Seq<Key> keys) {
             HashMap<Key, Seq<Key>> tiles = toHashMap(Tiles(layout).Map(static tile => (tile.Key, tile.Layout.Path)));
@@ -246,7 +243,7 @@ public abstract record Part {
                 Some: lazy => Layouts.Visible(sight.Scene, sight.Layout, lazy),
                 None: () => Tiles(sight.Layout).Filter(tile => sight.Scene.Bounds(tile.Layout.Path).Exists(static bounds => !bounds.IsEmpty)).Map(static tile => tile.Key)));
 
-        private static Option<Key> Tile(LayoutNode layout, HashSet<Key> members) => layout.View.Key.Filter(members.Contains);
+        private Option<Key> Tile(LayoutNode layout) => layout.View.Key.Filter(_members.Contains);
     }
 
     public sealed record Viewport(PlotPlane Rest, Func<Edit<PlotPlane>, IO<Unit>> Edited) : Part {
