@@ -38,7 +38,7 @@ public static class ConstructionPlanes {
 
     public static NamedTable Table { get; } = new(nameof(ConstructionPlanes), StringComparer.OrdinalIgnoreCase) {
         Entries = static doc => IO.lift(() => Conversions.Rows(doc.NamedConstructionPlanes).Map(Entry).Strict()),
-        Rename = Rename,
+        Rename = NamedTable.Renaming(Renamed),
         Delete = static (doc, entry) => Written(doc, entry.Name, None, nameof(NamedTable.Delete)),
         Hold = static (doc, viewport) => Held(doc, new ViewportSet.One(ViewportTarget.Of(viewport))),
         TransformEntry = Some(Transform),
@@ -65,17 +65,11 @@ public static class ConstructionPlanes {
         from written in unless(prior.Map(Stated) == next.Map(Stated), Commits.Undoable(doc, $"{action} {name}", IO.pure(prior), row => Put(doc, name, row), next)).As()
         select NamedWrite.Undoable;
 
-    private static IO<NamedWrite> Rename(RhinoDoc doc, NamedEntry entry, StateName name) =>
-        from prior in Found(doc, entry.Name)
-        from next in Found(doc, entry.Name)
-        from named in IO.lift(() => { next.Name = name; })
-        from renamed in Commits.Undoable(doc, $"{nameof(Rename)} {entry.Name}", IO.pure((Row: prior, Left: (string)name)),
-            written => Put(doc, written.Row.Name, written.Row) >> unless(Table.Comparer.Equals(written.Row.Name, written.Left), Put(doc, written.Left, None)).As(),
-            (Row: next, Left: entry.Name))
-        select NamedWrite.Undoable;
-
     private static IO<Option<ConstructionPlane>> Stored(RhinoDoc doc, string name) =>
         IO.lift(() => Conversions.Present(doc.NamedConstructionPlanes.Find(name)).Map(index => doc.NamedConstructionPlanes[index]));
+
+    private static IO<Unit> Renamed(RhinoDoc doc, string from, string to) =>
+        Found(doc, from).Bind(plane => IO.lift(() => { plane.Name = to; }) >> Put(doc, to, plane) >> unless(Table.Comparer.Equals(from, to), Put(doc, from, None)).As());
 
     private static IO<Unit> Put(RhinoDoc doc, string name, Option<ConstructionPlane> row) =>
         row.Match(

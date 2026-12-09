@@ -274,10 +274,7 @@ public static class Snapshots {
             from name in IO.lift(static () => SnapshotName.Validated(Guid.NewGuid().ToString("D")))
             from saved in new SnapshotChange.Named(SnapshotOperation.Save, name).Run(doc)
             select new NamedWrite(new SnapshotChange.Named(SnapshotOperation.Restore, name).Run(doc), new SnapshotChange.Named(SnapshotOperation.Delete, name).Run(doc)),
-        Import = Some<Func<RhinoDoc, InputPath, Option<Seq<StateName>>, IO<NamedWrite>>>(static (doc, path, names) =>
-            from whole in IO.lift(() => Fault.Unless(names.IsNone, RhinoReason.Unsupported, names))
-            from imported in new SnapshotChange.Import(path).Run(doc)
-            select NamedWrite.Undoable),
+        Import = Some(NamedTable.Whole(static (doc, path) => new SnapshotChange.Import(path).Run(doc).Map(static _ => NamedWrite.Undoable))),
     };
 
     private static IO<Seq<NamedEntry>> Listed(RhinoDoc doc) =>
