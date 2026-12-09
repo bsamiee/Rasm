@@ -175,12 +175,14 @@
     // --- [METAL] -----------------------------------------------------------------------
 
     "metal-analyzer.compiler.extraFlags": ["--config", ".config/metal.cfg"],
+    "metal-analyzer.serverPath": ".cache/mise-vscode/metal-analyzer",
 
     // --- [MISE] ------------------------------------------------------------------------
 
     "mise.configureExtensionsSymLinksFolder": ".cache/mise-vscode",
     "mise.configureExtensionsUseSymLinks": true,
     "mise.customBinaryExtensions": [
+        { "binName": "metal-analyzer", "extensionId": "eugenebokhan.metal-analyzer", "toolSources": ["github:computer-graphics-tools/metal-analyzer"], "vscodeSetting": { "key": "metal-analyzer.serverPath" } },
         { "binName": "clangd", "extensionId": "llvm-vs-code-extensions.vscode-clangd", "toolSources": ["conda:clang-tools", "github:llvm/llvm-project"], "vscodeSetting": { "key": "clangd.path" } },
         { "extensionId": "ms-vscode.cmake-tools", "toolSources": ["cmake"], "vscodeSetting": { "key": "cmake.cmakePath" } }
     ],
