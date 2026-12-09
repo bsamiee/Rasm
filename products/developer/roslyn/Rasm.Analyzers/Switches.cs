@@ -9,7 +9,7 @@ namespace Rasm.Analyzers;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class CatchAllArmAnalyzer : DiagnosticAnalyzer {
+public sealed class CatchAllArmAnalyzer() : RasmAnalyzer(s_closed, s_covered, s_fallback) {
 
     // --- [RULES]
 
@@ -43,83 +43,77 @@ public sealed class CatchAllArmAnalyzer : DiagnosticAnalyzer {
         "Switch expressions over non-`[Flags]` enums name every member in arms joined by `or` with no catch-all arm, and `==` or `is` chains over one enum value end in no fallback branch once two tests or all members but one are named.",
         Link());
 
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [s_closed, s_covered, s_fallback];
-
-    public override void Initialize(AnalysisContext context) {
-        context.EnableConcurrentExecution();
-        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
-        context.RegisterCompilationStartAction(static start => {
-            Generated generated = Generated.For(start.Compilation);
-            INamedTypeSymbol? flags = WellKnownTypeProvider.GetOrCreate(start.Compilation).GetOrCreateTypeByMetadataName("System.FlagsAttribute");
-            INamedTypeSymbol? Owned(ITypeSymbol type, CancellationToken token) {
+    protected override void Start(CompilationStartAnalysisContext start) {
+        Generated generated = Generated.For(start.Compilation);
+        INamedTypeSymbol? flags = WellKnownTypeProvider.GetOrCreate(start.Compilation).GetOrCreateTypeByMetadataName("System.FlagsAttribute");
+        INamedTypeSymbol? Owned(ITypeSymbol type, CancellationToken token) {
+            token.ThrowIfCancellationRequested();
+            return type switch {
+                INamedTypeSymbol { IsTupleType: true } tuple => tuple.TupleElements.Select(element => Owned(element.Type, token)).FirstOrDefault(static owner => owner is not null),
+                INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable => Owned(nullable.TypeArguments[0], token),
+                INamedTypeSymbol named when generated.Closed(named) is not null => named,
+                _ => null,
+            };
+        }
+        (INamedTypeSymbol Owner, Func<IOperation, bool> Case)? Union(IOperation subject, CancellationToken token) =>
+            Stripped(subject) switch {
+                IMemberReferenceOperation { Instance.Type: INamedTypeSymbol owner, Member: var member } when generated.KeyMember(owner, member) =>
+                    (owner, static test => test is IConstantPatternOperation or IRelationalPatternOperation || (test is not IPatternOperation && test.ConstantValue.HasValue)),
+                IPropertyReferenceOperation { Instance.Type: INamedTypeSymbol owner, Property.Type.SpecialType: SpecialType.System_Object }
+                    when generated.AdHoc is { } adHoc && generated.Closed(owner) is { AttributeClass: { } union } mark && Derives(union, adHoc)
+                        && union.TypeArguments.AddRange(mark.ConstructorArguments.Select(static held => held.Value).OfType<ITypeSymbol>()) is { IsEmpty: false } cases =>
+                    (owner, test => test is IPatternOperation { NarrowedType: var narrowed } && cases.Any(held => SymbolEqualityComparer.Default.Equals(held, narrowed))),
+                _ when subject.Type is { } type && Owned(type, token) is { } owner => (owner, test =>
+                    (test is IPatternOperation { NarrowedType: var narrowed } && ((!Same(narrowed, owner) && Derives(narrowed, owner)) || Among(narrowed, owner.UnionCaseTypes)))
+                    || (test is IFieldReferenceOperation { Field: { IsStatic: true, Type: var item } } && Same(item, owner))),
+                _ => null,
+            };
+        static IEnumerable<object?> Constants(IOperation test, CancellationToken token) {
+            token.ThrowIfCancellationRequested();
+            IEnumerable<object?> found = test switch {
+                IConstantPatternOperation { Value.ConstantValue: { HasValue: true } constant } => [constant.Value],
+                IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.Or } either => Constants(either.RightPattern, token).Concat(Constants(either.LeftPattern, token)),
+                _ => [],
+            };
+            foreach (object? constant in found) yield return constant;
+        }
+        INamedTypeSymbol? Exhaustible(ITypeSymbol? type) =>
+            type is INamedTypeSymbol { TypeKind: TypeKind.Enum } subject && Sourced(subject) && (flags is null || Marked(subject, flags) is null) ? subject : null;
+        static ImmutableArray<IFieldSymbol> Unnamed(INamedTypeSymbol subject, IReadOnlyCollection<object?> named) =>
+            [.. subject.GetMembers().OfType<IFieldSymbol>().Where(member => member.HasConstantValue && !named.Contains(member.ConstantValue))];
+        static string Listed(INamedTypeSymbol subject, ImmutableArray<IFieldSymbol> unnamed) => string.Join(", ", unnamed.Select(member => $"`{subject.Name}.{member.Name}`"));
+        IEnumerable<Diagnostic> Enumerated(IOperation operation, ImmutableArray<(IOperation Arm, IOperation? Test, IOperation? Guard)> arms, CancellationToken token) {
+            if (operation is not ISwitchExpressionOperation { Value.Type: var type } || Exhaustible(type) is not { } subject) return [];
+            ImmutableHashSet<object?> named = [.. arms.Where(static arm => arm.Guard is null).Select(static arm => arm.Test).OfType<IOperation>().SelectMany(test => Constants(test, token))];
+            ImmutableArray<IFieldSymbol> unnamed = Unnamed(subject, named);
+            DiagnosticDescriptor rule = unnamed.IsEmpty ? s_covered : s_fallback;
+            return named.IsEmpty ? [] : arms.Where(arm => CatchesAll(arm, token) || (arm is { Guard: null, Test: INegatedPatternOperation { Pattern: var excluded } } && Constants(excluded, token).Any()))
+                .Select(arm => Diagnostic.Create(rule, arm.Arm.Syntax.GetLocation(), subject.Name, Listed(subject, unnamed)));
+        }
+        IEnumerable<Diagnostic> Chained(IConditionalOperation top, CancellationToken token) {
+            if (Tested(top.Condition) is not ( { } opened, _) || Exhaustible(opened.Type) is not { } subject) return [];
+            if ((top.Parent is IConditionalOperation outer && outer.WhenFalse == top && Tested(outer.Condition, opened) is not null)
+                || (Sibling(top, -1) is IConditionalOperation { WhenFalse: null } previous && Exits(previous.WhenTrue) && Tested(previous.Condition, opened) is not null)) return [];
+            HashSet<object?> named = [];
+            int tests = 0;
+            IOperation? fallback = top;
+            for (; fallback is IConditionalOperation link && Tested(link.Condition, opened) is (_, var more); fallback = link.WhenFalse ?? (Exits(link.WhenTrue) ? Sibling(link, 1) : null)) {
                 token.ThrowIfCancellationRequested();
-                return type switch {
-                    INamedTypeSymbol { IsTupleType: true } tuple => tuple.TupleElements.Select(element => Owned(element.Type, token)).FirstOrDefault(static owner => owner is not null),
-                    INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable => Owned(nullable.TypeArguments[0], token),
-                    INamedTypeSymbol named when generated.Closed(named) is not null => named,
-                    _ => null,
-                };
+                named.UnionWith(more);
+                tests++;
             }
-            (INamedTypeSymbol Owner, Func<IOperation, bool> Case)? Union(IOperation subject, CancellationToken token) =>
-                Stripped(subject) switch {
-                    IMemberReferenceOperation { Instance.Type: INamedTypeSymbol owner, Member: var member } when generated.KeyMember(owner, member) =>
-                        (owner, static test => test is IConstantPatternOperation or IRelationalPatternOperation || (test is not IPatternOperation && test.ConstantValue.HasValue)),
-                    IPropertyReferenceOperation { Instance.Type: INamedTypeSymbol owner, Property.Type.SpecialType: SpecialType.System_Object }
-                        when generated.AdHoc is { } adHoc && generated.Closed(owner) is { AttributeClass: { } union } mark && Derives(union, adHoc)
-                            && union.TypeArguments.AddRange(mark.ConstructorArguments.Select(static held => held.Value).OfType<ITypeSymbol>()) is { IsEmpty: false } cases =>
-                        (owner, test => test is IPatternOperation { NarrowedType: var narrowed } && cases.Any(held => SymbolEqualityComparer.Default.Equals(held, narrowed))),
-                    _ when subject.Type is { } type && Owned(type, token) is { } owner => (owner, test =>
-                        (test is IPatternOperation { NarrowedType: var narrowed } && ((!Same(narrowed, owner) && Derives(narrowed, owner)) || Among(narrowed, owner.UnionCaseTypes)))
-                        || (test is IFieldReferenceOperation { Field: { IsStatic: true, Type: var item } } && Same(item, owner))),
-                    _ => null,
-                };
-            static IEnumerable<object?> Constants(IOperation test, CancellationToken token) {
-                token.ThrowIfCancellationRequested();
-                IEnumerable<object?> found = test switch {
-                    IConstantPatternOperation { Value.ConstantValue: { HasValue: true } constant } => [constant.Value],
-                    IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.Or } either => Constants(either.RightPattern, token).Concat(Constants(either.LeftPattern, token)),
-                    _ => [],
-                };
-                foreach (object? constant in found) yield return constant;
-            }
-            INamedTypeSymbol? Exhaustible(ITypeSymbol? type) =>
-                type is INamedTypeSymbol { TypeKind: TypeKind.Enum } subject && Sourced(subject) && (flags is null || Marked(subject, flags) is null) ? subject : null;
-            static ImmutableArray<IFieldSymbol> Unnamed(INamedTypeSymbol subject, IReadOnlyCollection<object?> named) =>
-                [.. subject.GetMembers().OfType<IFieldSymbol>().Where(member => member.HasConstantValue && !named.Contains(member.ConstantValue))];
-            static string Listed(INamedTypeSymbol subject, ImmutableArray<IFieldSymbol> unnamed) => string.Join(", ", unnamed.Select(member => $"`{subject.Name}.{member.Name}`"));
-            IEnumerable<Diagnostic> Enumerated(IOperation operation, ImmutableArray<(IOperation Arm, IOperation? Test, IOperation? Guard)> arms, CancellationToken token) {
-                if (operation is not ISwitchExpressionOperation { Value.Type: var type } || Exhaustible(type) is not { } subject) return [];
-                ImmutableHashSet<object?> named = [.. arms.Where(static arm => arm.Guard is null).Select(static arm => arm.Test).OfType<IOperation>().SelectMany(test => Constants(test, token))];
-                ImmutableArray<IFieldSymbol> unnamed = Unnamed(subject, named);
-                DiagnosticDescriptor rule = unnamed.IsEmpty ? s_covered : s_fallback;
-                return named.IsEmpty ? [] : arms.Where(arm => CatchesAll(arm, token) || (arm is { Guard: null, Test: INegatedPatternOperation { Pattern: var excluded } } && Constants(excluded, token).Any()))
-                    .Select(arm => Diagnostic.Create(rule, arm.Arm.Syntax.GetLocation(), subject.Name, Listed(subject, unnamed)));
-            }
-            IEnumerable<Diagnostic> Chained(IConditionalOperation top, CancellationToken token) {
-                if (Tested(top.Condition) is not ( { } opened, _) || Exhaustible(opened.Type) is not { } subject) return [];
-                if ((top.Parent is IConditionalOperation outer && outer.WhenFalse == top && Tested(outer.Condition, opened) is not null)
-                    || (Sibling(top, -1) is IConditionalOperation { WhenFalse: null } previous && Exits(previous.WhenTrue) && Tested(previous.Condition, opened) is not null)) return [];
-                HashSet<object?> named = [];
-                int tests = 0;
-                IOperation? fallback = top;
-                for (; fallback is IConditionalOperation link && Tested(link.Condition, opened) is (_, var more); fallback = link.WhenFalse ?? (Exits(link.WhenTrue) ? Sibling(link, 1) : null)) {
-                    token.ThrowIfCancellationRequested();
-                    named.UnionWith(more);
-                    tests++;
-                }
-                ImmutableArray<IFieldSymbol> unnamed = Unnamed(subject, named);
-                return fallback is null || unnamed.IsEmpty || tests < 2 ? []
-                    : [Diagnostic.Create(s_fallback, fallback.Syntax.GetLocation(), subject.Name, Listed(subject, unnamed))];
-            }
-            Report<IConditionalOperation>(start, [OperationKind.Conditional], (conditional, analysis) => Chained(conditional, analysis.CancellationToken));
-            Report<IOperation>(start, [OperationKind.SwitchExpression, OperationKind.Switch], (operation, analysis) => {
-                if (Dispatch(operation) is not ( { } subject, var arms)) return [];
-                IEnumerable<Diagnostic> enumerated = Enumerated(operation, arms, analysis.CancellationToken);
-                return Union(subject, analysis.CancellationToken) is ( { } owner, var names)
-                    && arms.Any(arm => !CatchesAll(arm, analysis.CancellationToken) && ((arm.Test is { } test && test.DescendantsAndSelf().Any(names)) || (arm.Guard is { } guard && guard.DescendantsAndSelf().Any(names))))
-                    ? enumerated.Concat(arms.Where(arm => CatchesAll(arm, analysis.CancellationToken)).Select(arm => Diagnostic.Create(s_closed, arm.Arm.Syntax.GetLocation(), owner.Name)))
-                    : enumerated;
-            });
+            ImmutableArray<IFieldSymbol> unnamed = Unnamed(subject, named);
+            return fallback is null || unnamed.IsEmpty || tests < 2 ? []
+                : [Diagnostic.Create(s_fallback, fallback.Syntax.GetLocation(), subject.Name, Listed(subject, unnamed))];
+        }
+        Report<IConditionalOperation>(start, [OperationKind.Conditional], (conditional, analysis) => Chained(conditional, analysis.CancellationToken));
+        Report<IOperation>(start, [OperationKind.SwitchExpression, OperationKind.Switch], (operation, analysis) => {
+            if (Dispatch(operation) is not ( { } subject, var arms)) return [];
+            IEnumerable<Diagnostic> enumerated = Enumerated(operation, arms, analysis.CancellationToken);
+            return Union(subject, analysis.CancellationToken) is ( { } owner, var names)
+                && arms.Any(arm => !CatchesAll(arm, analysis.CancellationToken) && ((arm.Test is { } test && test.DescendantsAndSelf().Any(names)) || (arm.Guard is { } guard && guard.DescendantsAndSelf().Any(names))))
+                ? enumerated.Concat(arms.Where(arm => CatchesAll(arm, analysis.CancellationToken)).Select(arm => Diagnostic.Create(s_closed, arm.Arm.Syntax.GetLocation(), owner.Name)))
+                : enumerated;
         });
     }
 

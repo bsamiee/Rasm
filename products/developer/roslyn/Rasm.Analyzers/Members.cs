@@ -11,7 +11,7 @@ namespace Rasm.Analyzers;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class AmbientClockAnalyzer : DiagnosticAnalyzer {
+public sealed class AmbientClockAnalyzer() : RasmAnalyzer(s_clock, s_system) {
 
     // --- [RULES]
 
@@ -50,27 +50,21 @@ public sealed class AmbientClockAnalyzer : DiagnosticAnalyzer {
         ("M:System.Threading.Thread.Sleep(System.TimeSpan)", "await `Task.Delay(delay, timeProvider)`"),
     ];
 
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [s_clock, s_system];
-
-    public override void Initialize(AnalysisContext context) {
-        context.EnableConcurrentExecution();
-        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
-        context.RegisterCompilationStartAction(static start => {
-            ImmutableArray<(ISymbol Symbol, string Remedy)> readings = [.. from row in s_readings from symbol in Declared(start.Compilation, row.Id) select (symbol, row.Remedy)];
-            ISymbol? system = start.Compilation.GetEntryPoint(start.CancellationToken) is null ? Declared(start.Compilation, "P:System.TimeProvider.System").FirstOrDefault() : null;
-            Report<IOperation>(start, [OperationKind.Invocation, OperationKind.PropertyReference, OperationKind.FieldReference, OperationKind.MethodReference, OperationKind.ObjectCreation], (operation, _) =>
-                Target(operation) is not { } member || Inside<INameOfOperation>(operation) ? []
-                : Same(member, system) && operation.Syntax.Parent is MemberAccessExpressionSyntax receiving && receiving.Expression == operation.Syntax
-                    ? [Diagnostic.Create(s_system, operation.Syntax.GetLocation(), operation.Syntax)]
-                : readings.FirstOrDefault(row => Same(row.Symbol, member) || Same(row.Symbol, member.ContainingType)) is { Symbol: not null } row
-                    ? [Diagnostic.Create(s_clock, operation.Syntax.GetLocation(), operation.Syntax, row.Remedy)]
-                : []);
-        });
+    protected override void Start(CompilationStartAnalysisContext start) {
+        ImmutableArray<(ISymbol Symbol, string Remedy)> readings = [.. from row in s_readings from symbol in Declared(start.Compilation, row.Id) select (symbol, row.Remedy)];
+        ISymbol? system = start.Compilation.GetEntryPoint(start.CancellationToken) is null ? Declared(start.Compilation, "P:System.TimeProvider.System").FirstOrDefault() : null;
+        Report<IOperation>(start, [OperationKind.Invocation, OperationKind.PropertyReference, OperationKind.FieldReference, OperationKind.MethodReference, OperationKind.ObjectCreation], (operation, _) =>
+            Target(operation) is not { } member || Inside<INameOfOperation>(operation) ? []
+            : Same(member, system) && operation.Syntax.Parent is MemberAccessExpressionSyntax receiving && receiving.Expression == operation.Syntax
+                ? [Diagnostic.Create(s_system, operation.Syntax.GetLocation(), operation.Syntax)]
+            : readings.FirstOrDefault(row => Same(row.Symbol, member) || Same(row.Symbol, member.ContainingType)) is { Symbol: not null } row
+                ? [Diagnostic.Create(s_clock, operation.Syntax.GetLocation(), operation.Syntax, row.Remedy)]
+            : []);
     }
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class RuntimeBindingAnalyzer : DiagnosticAnalyzer {
+public sealed class RuntimeBindingAnalyzer() : RasmAnalyzer(s_rule) {
 
     // --- [RULES]
 
@@ -92,30 +86,24 @@ public sealed class RuntimeBindingAnalyzer : DiagnosticAnalyzer {
         ("System.Type", ["InvokeMember"], "call it directly"),
     ];
 
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [s_rule];
-
-    public override void Initialize(AnalysisContext context) {
-        context.EnableConcurrentExecution();
-        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
-        context.RegisterCompilationStartAction(static start => {
-            WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(start.Compilation);
-            ImmutableArray<(ISymbol Member, string Remedy)> bindings = [
-                .. from row in s_bindings
-                from member in Members(types.GetOrCreateTypeByMetadataName(row.Owner), row.Members)
-                where member.Parameters.Any(static parameter => parameter.Type.SpecialType is SpecialType.System_String)
-                select (member, row.Remedy),
-            ];
-            if (bindings.IsEmpty) return;
-            Report<IOperation>(start, [OperationKind.Invocation, OperationKind.MethodReference], (operation, _) =>
-                Target(operation) is { } member && bindings.FirstOrDefault(row => Same(row.Member, member)) is { Member: not null } row
-                    ? [Diagnostic.Create(s_rule, operation.Syntax.GetLocation(), operation.Syntax, row.Remedy)]
-                    : []);
-        });
+    protected override void Start(CompilationStartAnalysisContext start) {
+        WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(start.Compilation);
+        ImmutableArray<(ISymbol Member, string Remedy)> bindings = [
+            .. from row in s_bindings
+            from member in Members(types.GetOrCreateTypeByMetadataName(row.Owner), row.Members)
+            where member.Parameters.Any(static parameter => parameter.Type.SpecialType is SpecialType.System_String)
+            select (member, row.Remedy),
+        ];
+        if (bindings.IsEmpty) return;
+        Report<IOperation>(start, [OperationKind.Invocation, OperationKind.MethodReference], (operation, _) =>
+            Target(operation) is { } member && bindings.FirstOrDefault(row => Same(row.Member, member)) is { Member: not null } row
+                ? [Diagnostic.Create(s_rule, operation.Syntax.GetLocation(), operation.Syntax, row.Remedy)]
+                : []);
     }
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class TrySiblingAnalyzer : DiagnosticAnalyzer {
+public sealed class TrySiblingAnalyzer() : RasmAnalyzer(s_rule) {
 
     // --- [RULES]
 
@@ -129,35 +117,29 @@ public sealed class TrySiblingAnalyzer : DiagnosticAnalyzer {
         "A member of a `RASM3110.types` type whose declaring type offers a `Try` sibling taking the same arguments and an `out` of its result throws on the input the sibling refuses, the sibling turns that input into a value the caller handles.",
         Link());
 
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [s_rule];
-
-    public override void Initialize(AnalysisContext context) {
-        context.EnableConcurrentExecution();
-        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
-        context.RegisterCompilationStartAction(static start => {
-            ImmutableArray<INamedTypeSymbol> types = [.. Option(start.Options.AnalyzerConfigOptionsProvider, "RASM3110.types").SelectMany(id => Declared(start.Compilation, id)).OfType<INamedTypeSymbol>()];
-            if (types.IsEmpty) return;
-            static IMethodSymbol? Sibling(IMethodSymbol method, string name) =>
-                method.ContainingType.GetMembers(name).OfType<IMethodSymbol>().Where(tried => tried.Arity == method.Arity && tried.IsStatic == method.IsStatic)
-                    .Select(tried => tried.IsGenericMethod ? tried.Construct([.. method.TypeArguments]) : tried)
-                    .FirstOrDefault(tried => tried is { ReturnType.SpecialType: SpecialType.System_Boolean } && tried.Parameters.Length == method.Parameters.Length + 1
-                        && tried.Parameters[method.Parameters.Length] is { RefKind: RefKind.Out } result && SymbolEqualityComparer.Default.Equals(result.Type, method.ReturnType)
-                        && method.Parameters.Zip(tried.Parameters, static (held, other) => other.RefKind is RefKind.None && SymbolEqualityComparer.Default.Equals(held.Type, other.Type)).All(static same => same));
-            Report<IOperation>(start, [OperationKind.Invocation, OperationKind.PropertyReference], (operation, _) =>
-                !Among(Target(operation)?.ContainingType, types) ? []
-                : (operation switch {
-                    IInvocationOperation { TargetMethod: { ReturnsVoid: false } method } when !method.Name.StartsWith("Try", StringComparison.Ordinal) => Sibling(method.ReducedFrom ?? method, $"Try{method.Name}"),
-                    IPropertyReferenceOperation { Property: { IsIndexer: true, GetMethod: { } getter } } read when !Written(read) => Sibling(getter, "TryGetValue"),
-                    _ => null,
-                }) is { } sibling
-                    ? [Diagnostic.Create(s_rule, operation.Syntax.GetLocation(), operation.Syntax, sibling.Name)]
-                    : []);
-        });
+    protected override void Start(CompilationStartAnalysisContext start) {
+        ImmutableArray<INamedTypeSymbol> types = [.. Option(start.Options.AnalyzerConfigOptionsProvider, "RASM3110.types").SelectMany(id => Declared(start.Compilation, id)).OfType<INamedTypeSymbol>()];
+        if (types.IsEmpty) return;
+        static IMethodSymbol? Sibling(IMethodSymbol method, string name) =>
+            method.ContainingType.GetMembers(name).OfType<IMethodSymbol>().Where(tried => tried.Arity == method.Arity && tried.IsStatic == method.IsStatic)
+                .Select(tried => tried.IsGenericMethod ? tried.Construct([.. method.TypeArguments]) : tried)
+                .FirstOrDefault(tried => tried is { ReturnType.SpecialType: SpecialType.System_Boolean } && tried.Parameters.Length == method.Parameters.Length + 1
+                    && tried.Parameters[method.Parameters.Length] is { RefKind: RefKind.Out } result && SymbolEqualityComparer.Default.Equals(result.Type, method.ReturnType)
+                    && method.Parameters.Zip(tried.Parameters, static (held, other) => other.RefKind is RefKind.None && SymbolEqualityComparer.Default.Equals(held.Type, other.Type)).All(static same => same));
+        Report<IOperation>(start, [OperationKind.Invocation, OperationKind.PropertyReference], (operation, _) =>
+            !Among(Target(operation)?.ContainingType, types) ? []
+            : (operation switch {
+                IInvocationOperation { TargetMethod: { ReturnsVoid: false } method } when !method.Name.StartsWith("Try", StringComparison.Ordinal) => Sibling(method.ReducedFrom ?? method, $"Try{method.Name}"),
+                IPropertyReferenceOperation { Property: { IsIndexer: true, GetMethod: { } getter } } read when !Written(read) => Sibling(getter, "TryGetValue"),
+                _ => null,
+            }) is { } sibling
+                ? [Diagnostic.Create(s_rule, operation.Syntax.GetLocation(), operation.Syntax, sibling.Name)]
+                : []);
     }
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class PlatformMemberAnalyzer : DiagnosticAnalyzer {
+public sealed class PlatformMemberAnalyzer() : RasmAnalyzer(s_names, s_defect) {
 
     // --- [RULES]
 
@@ -191,26 +173,20 @@ public sealed class PlatformMemberAnalyzer : DiagnosticAnalyzer {
             "call `NSWorkspace.SharedWorkspace.NotificationCenter.AddObserver(NSWorkspace.DisplayOptionsDidChangeNotification, handler)`"),
     ];
 
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [s_names, s_defect];
-
-    public override void Initialize(AnalysisContext context) {
-        context.EnableConcurrentExecution();
-        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
-        context.RegisterCompilationStartAction(static start => {
-            WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(start.Compilation);
-            ImmutableArray<IMethodSymbol> names = Members(types.GetOrCreateTypeByMetadataName("System.IO.Path"), "GetInvalidFileNameChars", "GetInvalidPathChars");
-            ImmutableArray<(ISymbol Member, string Fact, string Remedy)> defects = [.. from row in s_defects from member in Declared(start.Compilation, row.Id) select (member, row.Fact, row.Remedy)];
-            Report<IOperation>(start, [OperationKind.Invocation, OperationKind.MethodReference], (operation, _) =>
-                Target(operation) is not { } member ? []
-                : Among(member, names) ? [Diagnostic.Create(s_names, operation.Syntax.GetLocation(), operation.Syntax)]
-                : defects.FirstOrDefault(row => Same(row.Member, member)) is { Member: not null } row ? [Diagnostic.Create(s_defect, operation.Syntax.GetLocation(), operation.Syntax, row.Fact, row.Remedy)]
-                : []);
-        });
+    protected override void Start(CompilationStartAnalysisContext start) {
+        WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(start.Compilation);
+        ImmutableArray<IMethodSymbol> names = Members(types.GetOrCreateTypeByMetadataName("System.IO.Path"), "GetInvalidFileNameChars", "GetInvalidPathChars");
+        ImmutableArray<(ISymbol Member, string Fact, string Remedy)> defects = [.. from row in s_defects from member in Declared(start.Compilation, row.Id) select (member, row.Fact, row.Remedy)];
+        Report<IOperation>(start, [OperationKind.Invocation, OperationKind.MethodReference], (operation, _) =>
+            Target(operation) is not { } member ? []
+            : Among(member, names) ? [Diagnostic.Create(s_names, operation.Syntax.GetLocation(), operation.Syntax)]
+            : defects.FirstOrDefault(row => Same(row.Member, member)) is { Member: not null } row ? [Diagnostic.Create(s_defect, operation.Syntax.GetLocation(), operation.Syntax, row.Fact, row.Remedy)]
+            : []);
     }
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class EncodedHandoffAnalyzer : DiagnosticAnalyzer {
+public sealed class EncodedHandoffAnalyzer() : RasmAnalyzer(s_rule) {
 
     // --- [RULES]
 
@@ -235,25 +211,19 @@ public sealed class EncodedHandoffAnalyzer : DiagnosticAnalyzer {
         ("System.Drawing.Bitmap", WellKnownMemberNames.InstanceConstructorName),
     ];
 
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [s_rule];
-
-    public override void Initialize(AnalysisContext context) {
-        context.EnableConcurrentExecution();
-        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
-        context.RegisterCompilationStartAction(static start => {
-            WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(start.Compilation);
-            INamedTypeSymbol? stream = types.GetOrCreateTypeByMetadataName("System.IO.Stream");
-            ImmutableArray<IMethodSymbol> encoders = [.. s_encoders.SelectMany(row => Members(types.GetOrCreateTypeByMetadataName(row.Type), row.Member))];
-            ImmutableArray<IMethodSymbol> decoders = [.. s_decoders.SelectMany(row => Members(types.GetOrCreateTypeByMetadataName(row.Type), row.Member))
-                .Where(method => method.MethodKind is not MethodKind.Constructor
-                    || method.Parameters.Any(parameter => Same(parameter.Type, stream) || parameter.Type is IArrayTypeSymbol { ElementType.SpecialType: SpecialType.System_Byte }))];
-            if (encoders.IsEmpty || decoders.IsEmpty) return;
-            ControlFlow flow = ControlFlow.For(start.Compilation);
-            Report<IOperation>(start, [OperationKind.Invocation, OperationKind.ObjectCreation], (operation, analysis) =>
-                Target(operation) is IMethodSymbol decoder && Among(decoder, decoders) && Encoded(operation, encoders, flow, analysis.CancellationToken) is { } encoder
-                    ? [Diagnostic.Create(s_rule, operation.Syntax.GetLocation(), Label(decoder), Label(encoder.TargetMethod))]
-                    : []);
-        });
+    protected override void Start(CompilationStartAnalysisContext start) {
+        WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(start.Compilation);
+        INamedTypeSymbol? stream = types.GetOrCreateTypeByMetadataName("System.IO.Stream");
+        ImmutableArray<IMethodSymbol> encoders = [.. s_encoders.SelectMany(row => Members(types.GetOrCreateTypeByMetadataName(row.Type), row.Member))];
+        ImmutableArray<IMethodSymbol> decoders = [.. s_decoders.SelectMany(row => Members(types.GetOrCreateTypeByMetadataName(row.Type), row.Member))
+            .Where(method => method.MethodKind is not MethodKind.Constructor
+                || method.Parameters.Any(parameter => Same(parameter.Type, stream) || parameter.Type is IArrayTypeSymbol { ElementType.SpecialType: SpecialType.System_Byte }))];
+        if (encoders.IsEmpty || decoders.IsEmpty) return;
+        ControlFlow flow = ControlFlow.For(start.Compilation);
+        Report<IOperation>(start, [OperationKind.Invocation, OperationKind.ObjectCreation], (operation, analysis) =>
+            Target(operation) is IMethodSymbol decoder && Among(decoder, decoders) && Encoded(operation, encoders, flow, analysis.CancellationToken) is { } encoder
+                ? [Diagnostic.Create(s_rule, operation.Syntax.GetLocation(), Label(decoder), Label(encoder.TargetMethod))]
+                : []);
         static IInvocationOperation? Encoded(IOperation decode, ImmutableArray<IMethodSymbol> encoders, ControlFlow flow, CancellationToken token) {
             HashSet<ISymbol> carriers = [with(SymbolEqualityComparer.Default)];
             return ControlFlow.Trace(decode.ChildOperations.OfType<IArgumentOperation>().Select(static argument => ControlFlow.At(argument.Value)), current => {

@@ -13,7 +13,7 @@ namespace Rasm.Analyzers;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class CapturedWriteAnalyzer : DiagnosticAnalyzer {
+public sealed class CapturedWriteAnalyzer() : RasmAnalyzer(s_rule) {
 
     private static readonly DiagnosticDescriptor s_rule = new(
         "RASM3104",
@@ -36,16 +36,8 @@ public sealed class CapturedWriteAnalyzer : DiagnosticAnalyzer {
         "System.Collections.Immutable.ImmutableSortedSet`1+Builder", "System.Collections.Immutable.ImmutableDictionary`2+Builder", "System.Collections.Immutable.ImmutableSortedDictionary`2+Builder",
     ];
 
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [s_rule];
-
-    public override void Initialize(AnalysisContext context) {
-        context.EnableConcurrentExecution();
-        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
-        context.RegisterCompilationStartAction(Start);
-    }
-
-    private static void Start(CompilationStartAnalysisContext context) {
-        Compilation compilation = context.Compilation;
+    protected override void Start(CompilationStartAnalysisContext start) {
+        Compilation compilation = start.Compilation;
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         ControlFlow flow = ControlFlow.For(compilation);
         LanguageExtTypes package = LanguageExtTypes.For(compilation);
@@ -81,7 +73,7 @@ public sealed class CapturedWriteAnalyzer : DiagnosticAnalyzer {
             IMethodSymbol method = Definition(call.TargetMethod);
             return switches.Contains(method) || (calls.Contains(method) && !call.Arguments.Where(static argument => !argument.IsImplicit).Skip(2).Any());
         }
-        context.RegisterOperationBlockAction(block => {
+        start.RegisterOperationBlockAction(block => {
             if (block.OwningSymbol is IMethodSymbol { MethodKind: MethodKind.AnonymousFunction or MethodKind.LocalFunction }) return;
             CancellationToken token = block.CancellationToken;
             ImmutableArray<IOperation> nodes = [.. block.OperationBlocks.SelectMany(static root => root.DescendantsAndSelf())

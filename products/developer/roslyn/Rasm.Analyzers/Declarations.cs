@@ -15,7 +15,7 @@ namespace Rasm.Analyzers;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class SingleReaderAnalyzer : DiagnosticAnalyzer {
+public sealed class SingleReaderAnalyzer() : RasmAnalyzer(s_rule, s_forwarded, s_folded) {
 
     // --- [RULES]
 
@@ -56,23 +56,17 @@ public sealed class SingleReaderAnalyzer : DiagnosticAnalyzer {
 
     private static readonly Regex s_word = new("[A-Z]?[a-z0-9]+|[A-Z]+(?![a-z])", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [s_rule, s_forwarded, s_folded];
+    protected override GeneratedCodeAnalysisFlags GeneratedCode => GeneratedCodeAnalysisFlags.Analyze;
 
-    public override void Initialize(AnalysisContext context) {
-        context.EnableConcurrentExecution();
-        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.Analyze);
-        context.RegisterCompilationStartAction(Start);
-    }
-
-    private static void Start(CompilationStartAnalysisContext context) {
-        WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(context.Compilation);
-        ImmutableArray<INamedTypeSymbol> cells = Cells(context.Compilation);
+    protected override void Start(CompilationStartAnalysisContext start) {
+        WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(start.Compilation);
+        ImmutableArray<INamedTypeSymbol> cells = Cells(start.Compilation);
         ImmutableArray<INamedTypeSymbol> sets = [.. s_sets.Select(types.GetOrCreateTypeByMetadataName).OfType<INamedTypeSymbol>()];
         ImmutableArray<IMethodSymbol> contains = [
             .. sets.SelectMany(static set => Members(set, "Contains")),
             .. Members(types.GetOrCreateTypeByMetadataName("System.Collections.Generic.ICollection`1"), "Contains"),
             .. Members(types.GetOrCreateTypeByMetadataName("System.Collections.Generic.IReadOnlySet`1"), "Contains"),
-            .. Declared(context.Compilation, "T:System.Linq.Enumerable", "T:System.MemoryExtensions").OfType<INamedTypeSymbol>()
+            .. Declared(start.Compilation, "T:System.Linq.Enumerable", "T:System.MemoryExtensions").OfType<INamedTypeSymbol>()
                 .SelectMany(static owner => Members(owner, "Contains")).Where(static method => method.Parameters.Length is 2),
         ];
         ImmutableArray<IMethodSymbol> factories = [
@@ -190,7 +184,7 @@ public sealed class SingleReaderAnalyzer : DiagnosticAnalyzer {
             };
         static bool Free(SyntaxNode moved, ImmutableHashSet<string> bound, ImmutableHashSet<string> local) =>
             !Referenced(moved).Any(used => !bound.Contains(used.Identifier.ValueText) && local.Contains(used.Identifier.ValueText));
-        bool closed = Marked(context.Compilation.Assembly, types.GetOrCreateTypeByMetadataName(typeof(InternalsVisibleToAttribute).FullName)) is null;
+        bool closed = Marked(start.Compilation.Assembly, types.GetOrCreateTypeByMetadataName(typeof(InternalsVisibleToAttribute).FullName)) is null;
         bool Hidden(ISymbol symbol) =>
             Containers(symbol).TakeWhile(static held => held is not INamespaceSymbol).Any(held => held.DeclaredAccessibility is Accessibility.Private
                 || (closed && held.DeclaredAccessibility is Accessibility.Internal or Accessibility.ProtectedAndInternal));
@@ -205,7 +199,7 @@ public sealed class SingleReaderAnalyzer : DiagnosticAnalyzer {
                     && !owner.GetMembers().OfType<IFieldSymbol>().Any(field => Same(field.AssociatedSymbol, property)),
                 IMethodSymbol method => method is { MethodKind: MethodKind.Ordinary, IsAsync: false, IsPartialDefinition: false, PartialDefinitionPart: null, ExplicitInterfaceImplementations.IsEmpty: true }
                     && method.Parameters.All(static parameter => parameter.RefKind is RefKind.None && parameter.GetAttributes().IsEmpty)
-                    && !Same(method, context.Compilation.GetEntryPoint(context.CancellationToken)),
+                    && !Same(method, start.Compilation.GetEntryPoint(start.CancellationToken)),
                 _ => false,
             };
         ConcurrentDictionary<ISymbol, IOperation> values = new(SymbolEqualityComparer.Default);
@@ -214,7 +208,7 @@ public sealed class SingleReaderAnalyzer : DiagnosticAnalyzer {
         ConcurrentDictionary<ISymbol, byte> pinned = new(SymbolEqualityComparer.Default);
         ConcurrentDictionary<IPropertySymbol, IOperation> forwards = new(SymbolEqualityComparer.Default);
         ConcurrentBag<(IPropertyReferenceOperation Read, INamedTypeSymbol Reader)> uses = [];
-        context.RegisterOperationBlockAction(block => {
+        start.RegisterOperationBlockAction(block => {
             ISymbol owner = Member(block.OwningSymbol);
             if (block.IsGeneratedCode || block.OperationBlocks is not { Length: 1 } blocks) return;
             if (owner.DeclaredAccessibility is not Accessibility.Private && block.OwningSymbol is not IMethodSymbol { MethodKind: MethodKind.PropertySet }) values[owner] = blocks[0];
@@ -222,7 +216,7 @@ public sealed class SingleReaderAnalyzer : DiagnosticAnalyzer {
             if (block.OwningSymbol is IMethodSymbol { MethodKind: MethodKind.PropertyGet } && owner is IPropertySymbol property && Forwarding(property, value, cells, block.CancellationToken)) forwards[property] = value;
             else if (Candidate(owner) && owner.DeclaringSyntaxReferences is { Length: 1 } declared && Shaped(declared[0].GetSyntax(block.CancellationToken))) values[owner] = value;
         });
-        context.RegisterOperationAction(
+        start.RegisterOperationAction(
             analysis => {
                 if (analysis.Operation is INameOfOperation name) {
                     SymbolInfo info = analysis.Operation.SemanticModel!.GetSymbolInfo(name.Argument.Syntax, analysis.CancellationToken);
@@ -246,7 +240,7 @@ public sealed class SingleReaderAnalyzer : DiagnosticAnalyzer {
             OperationKind.Invocation,
             OperationKind.MethodReference,
             OperationKind.NameOf);
-        Complete(context, (end, models) => {
+        Complete(start, (end, models) => {
             ImmutableHashSet<ISymbol> candidates = ImmutableHashSet.CreateRange(SymbolEqualityComparer.Default,
                 values.Keys.Where(member => reads.TryGetValue(member, out Tally read) && read.Count is 1));
             bool Passed(IOperation value, IOperation? instance, ImmutableArray<IArgumentOperation> arguments) {
@@ -479,7 +473,7 @@ public sealed class SingleReaderAnalyzer : DiagnosticAnalyzer {
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class ValueFactoryOverloadAnalyzer : DiagnosticAnalyzer {
+public sealed class ValueFactoryOverloadAnalyzer() : RasmAnalyzer(s_rule) {
 
     // --- [RULES]
 
@@ -493,12 +487,8 @@ public sealed class ValueFactoryOverloadAnalyzer : DiagnosticAnalyzer {
         "Overload sets take a method type parameter at one position as a value or as a parameterless delegate returning it, never both when each overload holds a delegate over that type parameter.",
         Link());
 
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [s_rule];
-
-    public override void Initialize(AnalysisContext context) {
-        context.EnableConcurrentExecution();
-        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
-        context.RegisterSymbolAction(static analysis => {
+    protected override void Start(CompilationStartAnalysisContext start) =>
+        start.RegisterSymbolAction(static analysis => {
             INamedTypeSymbol type = (INamedTypeSymbol)analysis.Symbol;
             ImmutableArray<ImmutableArray<IMethodSymbol>> sets = [.. type.GetMembers().OfType<IMethodSymbol>()
                 .Where(static method => !method.TypeParameters.IsEmpty && !method.IsImplicitlyDeclared && !method.IsOverride && method.ExplicitInterfaceImplementations.IsEmpty)
@@ -514,7 +504,6 @@ public sealed class ValueFactoryOverloadAnalyzer : DiagnosticAnalyzer {
                 analysis.ReportDiagnostic(Diagnostic.Create(s_rule, value.Locations[0], [factory.Locations[0]], Label(value), held.Name, made.Name));
             }
         }, SymbolKind.NamedType);
-    }
 
     private static bool Delegates(IParameterSymbol parameter, ITypeParameterSymbol held) =>
         parameter.Type is INamedTypeSymbol { DelegateInvokeMethod: { } invoke }

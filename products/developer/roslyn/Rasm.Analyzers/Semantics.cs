@@ -204,3 +204,19 @@ internal static class Semantics {
             _ => null,
         };
 }
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+public abstract class RasmAnalyzer(params DiagnosticDescriptor[] rules) : DiagnosticAnalyzer {
+    public sealed override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } = [.. rules];
+
+    protected virtual GeneratedCodeAnalysisFlags GeneratedCode => GeneratedCodeAnalysisFlags.None;
+
+    public sealed override void Initialize(AnalysisContext context) {
+        context.EnableConcurrentExecution();
+        context.ConfigureGeneratedCodeAnalysis(GeneratedCode);
+        context.RegisterCompilationStartAction(Start);
+    }
+
+    protected abstract void Start(CompilationStartAnalysisContext start);
+}
