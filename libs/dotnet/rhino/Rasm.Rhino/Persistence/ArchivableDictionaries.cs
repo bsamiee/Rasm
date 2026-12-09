@@ -187,7 +187,7 @@ public static class ArchivableDictionaries {
     public static IO<Unit> Remove<T>(DictionaryOwner owner, DictionaryCodec<T> codec) =>
         owner.Edit(target => (Seq(codec.Name) + Earlier(codec).ToSeq()).Iter(name => ignore(target.Remove(name))));
 
-    public static IO<Unit> Rewrite(RhinoDoc doc) =>
+    internal static IO<Unit> Rewrite(RhinoDoc doc) =>
         from pending in IO.lift(() => Rewrites(doc).ToHashMap())
         from written in Products.Each(toSeq(pending.AsIterable()).Map(row => row.Value.Bind(_ => IO.lift(() => Rewrites(doc).Remove(row.Key)))))
         select unit;

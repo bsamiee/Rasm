@@ -157,7 +157,7 @@ public static class Rows {
 
     // --- [STAGES]
 
-    public static Stage<T> Staged<T>(RhinoDoc doc, TableKind<T> kind, Seq<RowEdit<T>> edits) where T : ModelComponent =>
+    private static Stage<T> Staged<T>(RhinoDoc doc, TableKind<T> kind, Seq<RowEdit<T>> edits) where T : ModelComponent =>
         new(
             Copy: live => use(() => kind.Copy(live)),
             Unchanged: (live, staged) => Satisfied(edits, live) || (edits.ForAll(edit => edit.Holds.ForAll(holds => holds(live))) && kind.Unchanged.Exists(same => same(live, staged))),

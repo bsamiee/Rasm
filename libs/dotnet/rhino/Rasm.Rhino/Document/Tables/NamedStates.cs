@@ -158,7 +158,7 @@ public sealed class NamedTable(string name, IEqualityComparer<string> comparer) 
 
     // --- [CAPABILITIES]
 
-    public static HostEvent<Option<uint>> DocumentProperties { get; } =
+    private static HostEvent<Option<uint>> DocumentProperties { get; } =
         ReadModel.Marks(Documents.PropertiesChanged.Documents());
 
     public IEqualityComparer<string> Comparer => comparer;
@@ -255,7 +255,7 @@ public sealed class NamedTable(string name, IEqualityComparer<string> comparer) 
                          select unit).Bracket()
         select written;
 
-    public IO<NamedWrite> Imported<T>(
+    internal IO<NamedWrite> Imported<T>(
         RhinoDoc doc, InputPath path, Option<Seq<StateName>> names, Func<File3dm, IEnumerable<T>> rows, Func<T, string> entry, Func<T, Transform, IO<NamedWrite>> write) =>
         Archives.Read(new ArchiveSource.Located(path, File3dm.TableTypeFilter.Settings, File3dm.ObjectTypeFilter.None), read =>
             from stored in IO.lift(() => Conversions.Rows(rows(read.Model)))
@@ -269,7 +269,7 @@ public sealed class NamedTable(string name, IEqualityComparer<string> comparer) 
     internal static Func<RhinoDoc, InputPath, Option<Seq<StateName>>, IO<NamedWrite>> Whole(Func<RhinoDoc, InputPath, IO<NamedWrite>> import) =>
         (doc, path, names) => IO.lift(() => Fault.Unless(names.IsNone, RhinoReason.Unsupported, names)).Bind(_ => import(doc, path));
 
-    public static Fin<double> Dilation(Transform xform) =>
+    internal static Fin<double> Dilation(Transform xform) =>
         Fault.Unless(xform.DecomposeSimilarity(out _, out double dilation, out _, RhinoMath.SqrtEpsilon) is not TransformSimilarityType.NotSimilarity, RhinoReason.Invalid, xform)
             .Map(_ => Math.Abs(dilation));
 }

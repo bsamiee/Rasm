@@ -30,7 +30,7 @@ public static class AttributeEdits {
 
     // --- [STAGES]
 
-    public static Stage<ObjectAttributes> Stage(RhinoDoc doc, RhinoObject target, bool quiet) =>
+    private static Stage<ObjectAttributes> Stage(RhinoDoc doc, RhinoObject target, bool quiet) =>
         new(
             Copy: static live => Products.Of(() => live.Duplicate()),
             Unchanged: static (_, _) => false,

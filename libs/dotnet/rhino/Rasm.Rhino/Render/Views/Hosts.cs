@@ -96,7 +96,7 @@ internal sealed class DefinedContentSection : EtoContentUISection3, ICollapsible
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal static class RenderPanelInstances {
+file static class RenderPanelInstances {
 
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod)]
     [return: UnsafeAccessorType("Rhino.Render.RenderPanelData, RhinoCommon")]

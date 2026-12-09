@@ -323,7 +323,7 @@ public sealed record WidgetStyleSheet(HashMap<(WidgetRole Role, Option<uint> Ser
 
     public static WidgetStyleSheet Empty { get; } = new(HashMap<(WidgetRole, Option<uint>), WidgetStyle>());
 
-    public static WidgetStyleSheet Base =>
+    internal static WidgetStyleSheet Base =>
         new(toHashMap(
             toSeq(WidgetRole.Items).Map(static role => Row(role, role.Style()))
             + Seq(Row(WidgetRole.Marquee, 1u, new WidgetStyle {
@@ -335,7 +335,7 @@ public sealed record WidgetStyleSheet(HashMap<(WidgetRole Role, Option<uint> Ser
             + Seq(nameof(GumballSettings.XAxisColor), nameof(GumballSettings.YAxisColor), nameof(GumballSettings.ZAxisColor)).Map(static (member, index) =>
                 Row(WidgetRole.Axis, (uint)index, new WidgetStyle { Stroke = Some<WidgetPaint>(Setting(typeof(GumballSettings), member, Legible(3d))) }))));
 
-    public WidgetStyle this[WidgetRole role, Option<uint> series] =>
+    internal WidgetStyle this[WidgetRole role, Option<uint> series] =>
         new WidgetStyle { Preview = Styles.Find((WidgetRole.Preview, Option<uint>.None)).Bind(static preview => preview.Stroke) }
             .Combine(Styles.Find((role, Option<uint>.None)).IfNone(WidgetStyle.Empty))
             .Combine(series.Bind(held => Styles.Find((role, Some(held)))).IfNone(WidgetStyle.Empty));

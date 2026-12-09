@@ -7,17 +7,17 @@ namespace Rasm.Rhino.Render.Views;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed class ProviderId<T>(Guid id) where T : class {
+internal sealed class ProviderId<T>(Guid id) where T : class {
     public Guid Id { get; } = id;
 }
 
-public static class Provider {
+internal static class Provider {
     public static readonly ProviderId<RhinoSettings> RhinoSettings = new(ProviderIds.RhinoSettings);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class SectionModels {
+internal static class SectionModels {
     public static IO<TResult> Read<T, TResult>(ICollapsibleSection section, ProviderId<T> provider, Func<T, IO<TResult>> read) where T : class =>
         Model(section).Bind(model => GetData(model, provider, forWrite: false)).Bind(read);
 

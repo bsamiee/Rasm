@@ -57,7 +57,7 @@ public static class Channels {
                select Copied(cpu, rect, components, order);
     }
 
-    public static Fin<Memory2D<float>> Widened(Seq<(Memory2D<float> Native, int Width)> parts) =>
+    internal static Fin<Memory2D<float>> Widened(Seq<(Memory2D<float> Native, int Width)> parts) =>
         from found in Fault.Unless(!parts.IsEmpty, RhinoReason.Missing, parts.Count)
         from aligned in Fault.Unless(
             parts.ForAll(part => (part.Native.Height, part.Width) == (parts[0].Native.Height, parts[0].Width)),

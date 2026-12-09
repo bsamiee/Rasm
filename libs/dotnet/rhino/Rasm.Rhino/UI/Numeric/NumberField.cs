@@ -82,7 +82,7 @@ internal sealed class DocumentUnits : ViewModel;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class NumberFields {
+internal static class NumberFields {
 
     // --- [SCALARS]
 

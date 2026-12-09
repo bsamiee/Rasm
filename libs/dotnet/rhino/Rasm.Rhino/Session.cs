@@ -47,7 +47,7 @@ public static class Session {
 
     public static ILogger Logger => Read(static bound => bound.Logger.Value.ThrowIfFail());
 
-    public static EnvIO Scope => Read(static bound => bound.Scope);
+    private static EnvIO Scope => Read(static bound => bound.Scope);
 
     internal static Fin<NativeSession> Native =>
         s_state.Value.Match(Some: static bound => bound.Native, None: static Fin<NativeSession> () => Fault.Of(RhinoReason.Missing, typeof(NativeSession)));

@@ -16,7 +16,7 @@ namespace Rasm.Rhino.UI.Inputs;
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record Thumbnail {
-    public void Paint(Graphics graphics, RectangleF bounds, Color color) =>
+    internal void Paint(Graphics graphics, RectangleF bounds, Color color) =>
         Switch(
             (Graphics: graphics, Bounds: bounds, Color: color),
             raster: static (at, raster) => Fitted(at.Graphics, raster.Pixels, at.Bounds),
@@ -29,7 +29,7 @@ public abstract partial record Thumbnail {
                 else Plotted(at.Graphics, at.Bounds, at.Color, hatching.Extent, hatching.Lines.Map(static line => (Closed: false, Points: Seq(line.From, line.To))));
             });
 
-    public IO<Unit> Release => IO.lift(() => (this as Raster)?.Pixels.Dispose());
+    internal IO<Unit> Release => IO.lift(() => (this as Raster)?.Pixels.Dispose());
 
     private static void Fitted(Graphics graphics, Image image, RectangleF bounds) {
         float scale = float.Min(bounds.Width / image.Width, bounds.Height / image.Height);
@@ -56,7 +56,7 @@ public abstract partial record Thumbnail {
 }
 
 [SmartEnum]
-public sealed partial class ImageZoom {
+internal sealed partial class ImageZoom {
     public static readonly ImageZoom Fit = new(new CommandAppearance("image-fit", "Fit") { Icon = Some(new IconResource(Assets.Rhino.Assembly, ResourceIds.Svg_ZoomExtentsSvg)) }, Keys.D0,
         static (image, viewport) => image.Width > 0 && image.Height > 0
             ? float.Min((float)viewport.Width / image.Width, (float)viewport.Height / image.Height) switch { var scale => Size.Round(new SizeF(image.Width * scale, image.Height * scale)) }

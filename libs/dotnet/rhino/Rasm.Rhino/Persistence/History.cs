@@ -15,12 +15,6 @@ public sealed record HistoryEntry(long Serial, ValueDiff Diff, Instant At);
 
 public sealed record ValueHistory(Seq<HistoryEntry> Done, Seq<HistoryEntry> Undone) {
 
-    // --- [ARCHIVES]
-
-    public const uint TypeCode = 0x4849_5354u;
-
-    public static DictionaryCodec<HashMap<Guid, ValueHistory>> Codec { get; } = ArchivableDictionaries.Json<HashMap<Guid, ValueHistory>>(nameof(ValueHistory), 2);
-
     // --- [TRANSITIONS]
 
     public static ValueHistory Empty { get; } = new([], []);
@@ -57,7 +51,7 @@ public abstract partial record HistoryScope {
     public IO<Atom<HashMap<Guid, ValueHistory>>> Histories =>
         Switch(applicationScope: static scope => IO.pure(scope.Registry), documentScope: static scope => Of(scope.Doc));
 
-    public static IO<Atom<HashMap<Guid, ValueHistory>>> Of(RhinoDoc doc) =>
+    internal static IO<Atom<HashMap<Guid, ValueHistory>>> Of(RhinoDoc doc) =>
         IO.lift(() => doc.RuntimeData.GetValue(typeof(ValueHistory), static _ => Atom(HashMap<Guid, ValueHistory>())));
 
     public sealed record ApplicationScope(Atom<HashMap<Guid, ValueHistory>> Registry) : HistoryScope;
@@ -65,7 +59,7 @@ public abstract partial record HistoryScope {
 }
 
 public sealed record HistoryFrame(HistoryLimits Limits, TimeProvider Clock)
-    : ArchiveFrame<HashMap<Guid, ValueHistory>>(ValueHistory.TypeCode, ValueHistory.Codec, HashMap<Guid, ValueHistory>(), Histories, Restored) {
+    : ArchiveFrame<HashMap<Guid, ValueHistory>>(0x4849_5354u, ArchivableDictionaries.Json<HashMap<Guid, ValueHistory>>(nameof(ValueHistory), 2), HashMap<Guid, ValueHistory>(), Histories, Restored) {
 
     // --- [STATE]
 

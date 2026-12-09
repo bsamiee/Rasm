@@ -27,7 +27,7 @@ public sealed record EffectDefinition<TState>(TState Default, [property: Support
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class PipelineProgress(PostEffectPipeline pipeline) : IProgress<int>, IDisposable {
+file sealed class PipelineProgress(PostEffectPipeline pipeline) : IProgress<int>, IDisposable {
     private readonly Lock _gate = new();
     private Option<IProgress<int>> _open = Some<IProgress<int>>(pipeline);
 

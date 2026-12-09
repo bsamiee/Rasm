@@ -26,11 +26,11 @@ public abstract partial record RenderStart {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class ExecutionControl(Func<Guid, IO<bool>> ready) : PostEffectExecutionControl {
+file sealed class ExecutionControl(Func<Guid, IO<bool>> ready) : PostEffectExecutionControl {
     public override bool ReadyToExecutePostEffect(Guid pep_id) => Session.Run(ready(pep_id), failed: false);
 }
 
-internal sealed class AsyncContext : AsyncRenderContext {
+file sealed class AsyncContext : AsyncRenderContext {
     private readonly CancellationTokenSource _cancellation = new();
     private readonly Ref<Option<Owned<RenderWork>>> _works = Ref(Option<Owned<RenderWork>>.None);
 
@@ -70,7 +70,7 @@ internal sealed class AsyncContext : AsyncRenderContext {
     }
 }
 
-internal sealed class BatchPipeline : RenderPipeline {
+file sealed class BatchPipeline : RenderPipeline {
     private readonly RhinoDoc _document;
     private readonly RunMode _mode;
     private readonly RenderEngine _engine;

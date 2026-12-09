@@ -66,7 +66,7 @@ public sealed record Accepts<T> {
     public Option<Func<Error, IO<T>>> Refused { get; init; }
 }
 
-public sealed record Route<T>(GetResult Result, IO<T> Then) {
+internal sealed record Route<T>(GetResult Result, IO<T> Then) {
     public IO<Unit> Enable { get; init; } = IO.pure(unit);
 }
 
