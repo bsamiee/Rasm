@@ -1,6 +1,5 @@
 using System.Runtime.CompilerServices;
 using QuikGraph;
-using QuikGraph.Algorithms;
 using Rasm.Drafting;
 using Rasm.Rhino.Blocks;
 using Rasm.Rhino.Document.Tables;

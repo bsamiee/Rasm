@@ -36,7 +36,7 @@ public sealed record DisplayModeRule(Func<RhinoObject, bool> Applies, Option<Vie
     internal static IO<Unit> SetDisplayModeOverride(ObjectAttributes staged, Guid slot, Guid mode) =>
         DisplayModes.With(mode, description =>
             from allowed in IO.lift(() => Assignable(description))
-            from written in Products.Accepted(() => staged.SetDisplayModeOverride(description, slot))
+            from written in IO.lift(() => { staged.SetDisplayModeOverride(description, slot); })
             select written);
 
     private static Fin<Unit> Assignable(DisplayModeDescription mode) => Fault.Unless(mode.AllowObjectAssignment, RhinoReason.Unsupported, mode.EnglishName);
