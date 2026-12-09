@@ -181,15 +181,15 @@ CGError SLSGetCursorScale(SLSConnectionID connection, float* scale);
 const char* _Nullable SLSCursorNameForSystemCursor(int cursor);
 CGError SLSGetGlobalCursorDataSize(SLSConnectionID connection, int* length);
 CGError SLSGetGlobalCursorData(
-    SLSConnectionID connection, void* _Nullable data, int* length, int* _Nullable rowBytes, CGRect* bounds, CGPoint* hotSpot, int* _Nullable depth, int* _Nullable components, int* _Nullable bits);
+    SLSConnectionID connection, void* _Nullable data, int* length, int* _Nullable row_bytes, CGRect* bounds, CGPoint* hot_spot, int* _Nullable depth, int* _Nullable components, int* _Nullable bits);
 CGError SLSGetSystemDefinedCursorDataSize(SLSConnectionID connection, int cursor, int* length);
 CGError SLSGetSystemDefinedCursorData(SLSConnectionID connection,
                                       int cursor,
                                       void* _Nullable data,
                                       int* length,
-                                      int* _Nullable rowBytes,
+                                      int* _Nullable row_bytes,
                                       CGRect* bounds,
-                                      CGPoint* hotSpot,
+                                      CGPoint* hot_spot,
                                       int* _Nullable depth,
                                       int* _Nullable components,
                                       int* _Nullable bits);

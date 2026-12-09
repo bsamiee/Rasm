@@ -1,39 +1,39 @@
 module SPI [system] {
     module AppKit {
-        header "AppKit.h"
+        header "app_kit.h"
         export *
     }
     module CoreGraphics {
-        header "CoreGraphics.h"
+        header "core_graphics.h"
         export *
     }
     module DiskArbitration {
-        header "DiskArbitration.h"
+        header "disk_arbitration.h"
         export *
     }
     module HIServices {
-        header "HIServices.h"
+        header "hi_services.h"
         export *
     }
     module IOKit {
-        header "IOKit.h"
+        header "io_kit.h"
         export *
     }
     module LaunchServices {
-        header "LaunchServices.h"
+        header "launch_services.h"
         export *
     }
     module Quarantine {
-        header "Quarantine.h"
+        header "quarantine.h"
         export *
     }
     module SkyLight {
-        header "SkyLight.h"
+        header "sky_light.h"
         link framework "SkyLight"
         export *
     }
     module TCC {
-        header "TCC.h"
+        header "tcc.h"
         link framework "TCC"
         export *
     }
