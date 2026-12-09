@@ -125,7 +125,7 @@ struct Event {
             .value = value,
             .previous = previous,
             .index = index,
-            .flag = static_cast<std::uint8_t>(flag),
+            .flag = flag,
         };
     }
 

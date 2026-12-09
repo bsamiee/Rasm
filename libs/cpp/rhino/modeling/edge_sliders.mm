@@ -111,13 +111,13 @@ extern "C" rasm_rhino_status rasm_rhino_modeling_edge_slider_create(const void* 
 extern "C" void rasm_rhino_modeling_edge_slider_destroy(rasm_rhino_edge_slider* slider) noexcept { const std::unique_ptr<rasm_rhino_edge_slider> adopted{slider}; }
 
 extern "C" rasm_rhino_status
-rasm_rhino_modeling_edge_slider_pick_read(const rasm_rhino_edge_slider* slider, rasm_rhino_point point, uint8_t across, uint8_t absolute, rasm_rhino_edge_slider_pick* pick) noexcept {
-    return status_of(point_of(point).and_then(std::bind_front(read_pick, std::cref(*slider), across != 0U, absolute != 0U)), *pick);
+rasm_rhino_modeling_edge_slider_pick_read(const rasm_rhino_edge_slider* slider, rasm_rhino_point point, bool across, bool absolute, rasm_rhino_edge_slider_pick* pick) noexcept {
+    return status_of(point_of(point).and_then(std::bind_front(read_pick, std::cref(*slider), across, absolute)), *pick);
 }
 
 extern "C" rasm_rhino_status
-rasm_rhino_modeling_edge_slider_slide(rasm_rhino_edge_slider* slider, uint8_t across, uint8_t absolute, double amount, double smoothness, void* _Nullable* _Nonnull slid) noexcept {
-    return status_of(build_from(std::bind_front(slide_edges, std::ref(*slider), across != 0U, absolute != 0U), valid(amount), valid(smoothness)), *slid);
+rasm_rhino_modeling_edge_slider_slide(rasm_rhino_edge_slider* slider, bool across, bool absolute, double amount, double smoothness, void* _Nullable* _Nonnull slid) noexcept {
+    return status_of(build_from(std::bind_front(slide_edges, std::ref(*slider), across, absolute), valid(amount), valid(smoothness)), *slid);
 }
 
 }

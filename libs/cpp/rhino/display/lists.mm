@@ -356,7 +356,6 @@ auto check(const Rows& rows) -> std::expected<void, Refusal> {
                require(rows.alternate == 0U || rows.styles.size() == pair * std::size_t{rows.alternate}, Refusal::invalid),
                flag_set_of(rows.presence),
                either(rows.components.size(), rows.frame, plane_components),
-               require(std::isfinite(rows.refresh) && rows.refresh >= 0.0, Refusal::invalid),
                positive(rows.scale));
 }
 
@@ -444,7 +443,6 @@ auto copy_pools(const rasm_rhino_display_list& list) -> std::expected<Rows, Refu
             rows.longest_transition = std::ranges::fold_left(rows.styles | std::views::transform(&rasm_rhino_style::states) | std::views::join,
                                                              0.0,
                                                              [](double held, const rasm_rhino_state_style& surface) { return std::max(held, surface.transition.seconds); });
-            rows.refresh = list.refresh;
             rows.scale = list.scale;
             rows.singular = list.singular;
             rows.plural = list.plural;

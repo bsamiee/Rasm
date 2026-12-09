@@ -115,7 +115,7 @@ typedef struct rasm_rhino_event {
     uint32_t value;
     uint32_t previous;
     int32_t index;
-    uint8_t flag;
+    bool flag;
 } rasm_rhino_event;
 
 typedef struct rasm_rhino_event_watcher_callbacks {

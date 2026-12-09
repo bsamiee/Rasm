@@ -59,9 +59,8 @@ rasm_rhino_modeling_cylindrical_faces_merge(const void* brep, int32_t face0, int
 [[gnu::nothrow]] void rasm_rhino_modeling_edge_slider_destroy(rasm_rhino_edge_slider* slider);
 
 [[gnu::nothrow]] rasm_rhino_status
-rasm_rhino_modeling_edge_slider_pick_read(const rasm_rhino_edge_slider* slider, rasm_rhino_point point, uint8_t across, uint8_t absolute, rasm_rhino_edge_slider_pick* pick);
+rasm_rhino_modeling_edge_slider_pick_read(const rasm_rhino_edge_slider* slider, rasm_rhino_point point, bool across, bool absolute, rasm_rhino_edge_slider_pick* pick);
 
-[[gnu::nothrow]] rasm_rhino_status
-rasm_rhino_modeling_edge_slider_slide(rasm_rhino_edge_slider* slider, uint8_t across, uint8_t absolute, double amount, double smoothness, void* _Nullable* _Nonnull slid);
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_modeling_edge_slider_slide(rasm_rhino_edge_slider* slider, bool across, bool absolute, double amount, double smoothness, void* _Nullable* _Nonnull slid);
 
 RASM_RHINO_END

@@ -689,7 +689,6 @@ typedef struct rasm_rhino_span {
 
 typedef struct rasm_rhino_display_list {
     rasm_rhino_span pools[rasm_rhino_display_pool_geometries + 1];
-    double refresh;
     double scale;
     rasm_rhino_range singular;
     rasm_rhino_range plural;

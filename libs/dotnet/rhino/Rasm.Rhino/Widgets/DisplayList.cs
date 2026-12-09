@@ -186,7 +186,7 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, rasm_r
         return first;
     }
 
-    public IO<Unit> Lowered(Widget widget, WidgetPresence presence, WidgetHost host, rasm_rhino_presence_flags stated, double refresh) =>
+    public IO<Unit> Lowered(Widget widget, WidgetPresence presence, WidgetHost host, rasm_rhino_presence_flags stated) =>
         from expanded in IO.lift(() => Lay(widget, WidgetStyleSheet.Base.Combine(widget.StyleSheet), presence.StyleSheet, panel: false))
         from built in toSeq(_lowering.Parts.SelectMany(static laid => laid.Part.Primitives).OfType<Primitive.Built>().Distinct())
             .TraverseM(held => held.Build.Bind(geometry => IO.lift(() => _lowering.Built[held] = geometry))).As()
@@ -195,7 +195,7 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, rasm_r
                 .Bind(handle => IO.lift(() => _lowering.Images[pixels] = handle))).As()
         from environments in Styles.Environments(toSeq(_lowering.Requests.Keys).Map(static request => request.Style))
         from tables in IO.lift(Resolve(environments))
-        from written in IO.lift(() => Write(widget.Frame, presence, host, stated, refresh, environments.First, tables))
+        from written in IO.lift(() => Write(widget.Frame, presence, host, stated, environments.First, tables))
         from verified in _lowering.Faults.Count is 0 ? IO.pure(written) : IO.fail<Unit>(Error.Many(toSeq(_lowering.Faults)))
         select verified;
 
@@ -329,7 +329,7 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, rasm_r
     // --- [ROWS]
 
     private Unit Write(
-        Option<Property<Plane>> frame, WidgetPresence presence, WidgetHost host, rasm_rhino_presence_flags stated, double refresh, StyleEnvironment first, Seq<(rasm_rhino_style First, rasm_rhino_style Alternate)> tables) {
+        Option<Property<Plane>> frame, WidgetPresence presence, WidgetHost host, rasm_rhino_presence_flags stated, StyleEnvironment first, Seq<(rasm_rhino_style First, rasm_rhino_style Alternate)> tables) {
         for (int position = 0; position < _lowering.Declarations.Count; position++) {
             bool locked = presence.Locked.Exists(held => held == position);
             _components.Add(_lowering.Declarations[position].Measure.Components, component => Lowered(component, locked));
@@ -347,7 +347,6 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, rasm_r
             objectHost: static held => (held.Singular, held.Plural),
             phantom: static held => (held.Singular, held.Plural));
         _header = new rasm_rhino_display_list {
-            refresh = refresh,
             scale = double.Max(presence.Scale, 0.25d),
             singular = Lowered(singular),
             plural = Lowered(plural),
@@ -366,7 +365,9 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, rasm_r
         new() {
             range = new Interval(component.Range.Low, component.Range.High),
             soft = component.Visible,
-            increment = component.Range.Step.IfNone(() => component.Range.Stepped(component.Range.Low, 1d) - component.Range.Low),
+            increment = component.Range.Scale == NumberScale.Logarithmic
+                ? component.Range.Stepped(component.Range.Low, 1d) / component.Range.Low
+                : component.Range.Step.IfNone(() => component.Range.Stepped(component.Range.Low, 1d) - component.Range.Low),
             origin = component.Range.Origin.IfNone(component.Range.Low),
             rest = Lowered(component.Range.Rest.Map(static rest => (Scalar)rest).ToSeq()),
             format = Lowered(component.Format, component.Range.Decimals.IfNone(-1)),

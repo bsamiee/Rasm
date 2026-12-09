@@ -3,7 +3,6 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
-using AppKit;
 using Rasm.Rhino.Commands;
 using Rasm.Rhino.Display;
 using Rasm.Rhino.Document;
@@ -13,7 +12,6 @@ using Rasm.Rhino.Objects;
 using Rasm.Rhino.UI.Inputs;
 using Rasm.Rhino.UI.Rows;
 using Rasm.Rhino.UI.Styling;
-using Rasm.Rhino.Viewport;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -166,25 +164,12 @@ internal abstract unsafe class WidgetPeer : IDisposable {
 
     // --- [HOSTS]
 
-    internal static IO<double> Refresh(WidgetHost host) =>
-        from views in IO.lift(() => Viewed(host).Bind(static doc => toSeq(doc.Views)))
-        from frames in views.TraverseM(Viewports.Frame).As()
-        from main in IO.lift(Conversions.Required(NSScreen.MainScreen))
-        let rates = frames.Choose(static frame => Optional(Eto.Forms.Screen.FromRectangle(frame)?.ControlObject as NSScreen)).Map(static screen => (double)screen.MaximumFramesPerSecond)
-        select 1d / (rates.IsEmpty ? main.MaximumFramesPerSecond : rates.Fold(0d, Math.Max));
-
     internal static IO<UnitsAndTolerances> Tolerances(WidgetHost host) =>
         IO.lift(() => host.Switch(
                 overlay: static held => held.Document.Match(Some: static doc => doc, None: static () => Conversions.Required(RhinoDoc.ActiveDoc)),
                 objectHost: static held => held.Document,
                 phantom: static held => held.Document)
             .Map(Space.Model.Read));
-
-    private static Seq<RhinoDoc> Viewed(WidgetHost host) =>
-        host.Switch(
-            overlay: static held => held.Document.Match(Some: static doc => Seq(doc), None: static () => Conversions.Rows(RhinoDoc.OpenDocuments())),
-            objectHost: static held => Seq(held.Document),
-            phantom: static held => Seq(held.Document));
 
     // --- [LIFECYCLE]
 
@@ -199,7 +184,6 @@ internal sealed unsafe class WidgetPeer<T>(
     Func<ShownWidget, IO<rasm_rhino_handle>> attach,
     Option<Func<T, IO<RhinoObject>>> shell,
     EnvIO scope,
-    double rate,
     AtomHashMap<DisplayImage.Pixels, rasm_rhino_handle> images) : WidgetPeer where T : notnull {
 
     // --- [STATE]
@@ -207,7 +191,6 @@ internal sealed unsafe class WidgetPeer<T>(
     private readonly Ref<Option<Owned<rasm_rhino_handle>>> _attached = Ref(Option<Owned<rasm_rhino_handle>>.None);
     private DisplayList _accepted = new(images);
     private DisplayList _candidate = new(images);
-    private double _refresh = rate;
     private Option<Accepted> _shown;
     private Option<T> _pressed;
     private rasm_rhino_handle _handle;
@@ -317,8 +300,6 @@ internal sealed unsafe class WidgetPeer<T>(
 
     internal IO<Unit> Refreshed =>
         (from next in binding.Read
-         from interval in Refresh(host)
-         from kept in IO.lift(() => _refresh = interval)
          from at in Current
          from installed in Lowered(next, _pressed.IsSome, _pressed.IsSome ? at.Refused : None, Changed)
          select unit).OnUiThread();
@@ -341,7 +322,7 @@ internal sealed unsafe class WidgetPeer<T>(
              return new Declarations<T>(next, tolerances, held, refusal, _candidate.Values, _candidate.Declared);
          })
          from widget in IO.lift(() => lower(fresh))
-         from lowered in _candidate.Lowered(widget, presence, host, Stated(fresh), _refresh)
+         from lowered in _candidate.Lowered(widget, presence, host, Stated(fresh))
          select fresh).Scoped(scope);
 
     private rasm_rhino_presence_flags Stated(Declarations<T> fresh) => binding.Follows || fresh.Reads ? rasm_rhino_presence_flags.follows : default;
@@ -409,9 +390,8 @@ public static unsafe class Hosts {
         Option<Func<T, IO<RhinoObject>>> shell) where T : notnull =>
         from owned in Products.Owned(
             from scope in IO.env
-            from refresh in WidgetPeer.Refresh(host)
             from initial in binding.Read
-            from peer in IO.lift(() => new WidgetPeer<T>(binding, lower, host, attach, shell, scope, refresh, AtomHashMap<DisplayImage.Pixels, rasm_rhino_handle>()))
+            from peer in IO.lift(() => new WidgetPeer<T>(binding, lower, host, attach, shell, scope, AtomHashMap<DisplayImage.Pixels, rasm_rhino_handle>()))
             from widget in peer.Added(initial)
             from hosted in peer.Attached
             from changed in binding.Changed.Traverse(signal => signal.Attach(_ => peer.Refreshed)).As()
@@ -454,7 +434,7 @@ public static unsafe class Hosts {
                         associated = ids,
                         associated_count = (nuint)held.Associated.Count,
                         document = held.Document.RuntimeSerialNumber,
-                        follows = Convert.ToByte(held.Follows),
+                        follows = held.Follows,
                     };
                     return NativeMethods.rasm_rhino_widgets_object_add(session, list.Handle, &row, attached);
                 }

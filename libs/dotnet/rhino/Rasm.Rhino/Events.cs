@@ -334,7 +334,7 @@ public static class Subscriptions {
     public static EventFamily<ViewEvent> Views =>
         new EventFamily<ViewEvent>(nameof(Views), None, [])
             .On(rasm_rhino_event_kind.display_mode_settings_changed, static raised => Some(new ViewEvent.DisplayModeSettingsChanged(raised.id)))
-            .On(rasm_rhino_event_kind.before_post_read_view_update, static raised => from document in raised.Document select new ViewEvent.BeforePostReadViewUpdate(document, raised.flag is not 0));
+            .On(rasm_rhino_event_kind.before_post_read_view_update, static raised => from document in raised.Document select new ViewEvent.BeforePostReadViewUpdate(document, raised.flag));
 
     [SupportedOSPlatform("macos")]
     public static EventFamily<RuiFileEvent> RuiFiles =>
@@ -353,7 +353,7 @@ public static class Subscriptions {
             .On(rasm_rhino_event_kind.target_doc_changed, static raised => Some(new ApplicationEvent.TargetDocumentChanged(raised.Document)))
             .On(rasm_rhino_event_kind.alias_table, static raised =>
                 from change in toSeq(AliasChange.Items).Find(item => item.Lowered == (rasm_rhino_alias_event)raised.value)
-                select new ApplicationEvent.AliasesChanged(change, raised.index, raised.Texts is [var name, var macro] ? Some(new CommandAlias(name, macro, raised.flag is not 0)) : None));
+                select new ApplicationEvent.AliasesChanged(change, raised.index, raised.Texts is [var name, var macro] ? Some(new CommandAlias(name, macro, raised.flag)) : None));
 
     [SupportedOSPlatform("macos")]
     public static EventFamily<ContentEvent> Contents =>
@@ -364,8 +364,8 @@ public static class Subscriptions {
             .On(rasm_rhino_event_kind.content_tags_changing, static raised => Some(new ContentEvent.TagsChanging(raised.id, raised.Document)))
             .On(rasm_rhino_event_kind.content_tags_changed, static raised => Some(new ContentEvent.TagsChanged(raised.id, raised.Document)))
             .On(rasm_rhino_event_kind.content_selection, static raised => Some(new ContentEvent.Selected(raised.Ids.Take(raised.Split), raised.Ids.Skip(raised.Split), raised.id)))
-            .On(rasm_rhino_event_kind.content_auto_deletion, static raised => from document in raised.Document select new ContentEvent.AutoDeletion(raised.id, document, raised.flag is not 0))
-            .On(rasm_rhino_event_kind.content_added_by_user, static raised => from document in raised.Document select new ContentEvent.AddedByUser(raised.Ids, document, raised.flag is not 0))
+            .On(rasm_rhino_event_kind.content_auto_deletion, static raised => from document in raised.Document select new ContentEvent.AutoDeletion(raised.id, document, raised.flag))
+            .On(rasm_rhino_event_kind.content_added_by_user, static raised => from document in raised.Document select new ContentEvent.AddedByUser(raised.Ids, document, raised.flag))
             .On(rasm_rhino_event_kind.content_filter_changed, static raised => from document in raised.Document select new ContentEvent.FilterChanged(document, raised.Ids))
             .On(rasm_rhino_event_kind.content_blossom_begin, static raised => Some(new ContentEvent.BlossomBegan(raised.id, raised.Document)))
             .On(rasm_rhino_event_kind.content_blossom_end, static raised => Some(new ContentEvent.BlossomEnded(Conversions.Present(raised.id), raised.Document)))
@@ -386,8 +386,8 @@ public static class Subscriptions {
                 from setting in toSeq(RenderSetting.Items).Find(item => item.Lowered == (rasm_rhino_rendering_info)raised.value)
                 select new RenderingEvent.SettingsChanged(document, setting))
             .On(rasm_rhino_event_kind.rhino_settings_changed, static raised => from document in raised.Document select new RenderingEvent.RhinoSettingsChanged(document))
-            .On(rasm_rhino_event_kind.rendering_finished, static raised => Some(new RenderingEvent.Finished(raised.id, raised.Document, raised.flag is not 0)))
-            .On(rasm_rhino_event_kind.render_engine_state_changed, static raised => Some(new RenderingEvent.EngineStateChanged(raised.flag is not 0)))
+            .On(rasm_rhino_event_kind.rendering_finished, static raised => Some(new RenderingEvent.Finished(raised.id, raised.Document, raised.flag)))
+            .On(rasm_rhino_event_kind.render_engine_state_changed, static raised => Some(new RenderingEvent.EngineStateChanged(raised.flag)))
             .On(rasm_rhino_event_kind.asynchronous_baking_completed, static _ => Some(new RenderingEvent.BakingCompleted()))
             .On(rasm_rhino_event_kind.post_effect_param_changed, static _ => Some(new RenderingEvent.PostEffectParameterChanged()))
             .On(Inline<RhinoDoc.TextureMappingEventArgs>(static handler => RhinoDoc.TextureMappingEvent += handler, static handler => RhinoDoc.TextureMappingEvent -= handler)
@@ -406,7 +406,7 @@ public static class Subscriptions {
     public static HostQuestion<LayerDeletion, Seq<Layer>> LayerDeletions(bool headless) =>
         new(nameof(LayerDeletions), answer => Registered(rasm_rhino_event_kind.delete_layer_check, headless ? Headless : default, None, nameof(LayerDeletions), raised =>
             raised.Document.Match(
-                document => answer(new LayerDeletion(document, raised.Layers.Choose(index => Optional(document.Layers.FindIndex(index))), raised.flag is not 0))
+                document => answer(new LayerDeletion(document, raised.Layers.Choose(index => Optional(document.Layers.FindIndex(index))), raised.flag))
                     .Map(allowed => raised.Allow(allowed.Map(static layer => layer.Index))),
                 static () => IO.pure(unit))));
 

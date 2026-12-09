@@ -200,11 +200,11 @@ internal sealed unsafe class EdgeSlider : IDisposable {
     public void Dispose() => NativeMethods.rasm_rhino_modeling_edge_slider_destroy((rasm_rhino_edge_slider*)Interlocked.Exchange(ref _slider, 0));
 
     public IO<Option<(Point3d At, EdgeSlide Slide)>> Pick(EdgeSlide slide, Point3d point) =>
-        Native.Find<rasm_rhino_edge_slider_pick>(point, (_, pick) => NativeMethods.rasm_rhino_modeling_edge_slider_pick_read((rasm_rhino_edge_slider*)_slider, point, Convert.ToByte(slide.Across), Convert.ToByte(slide.Absolute), pick))
+        Native.Find<rasm_rhino_edge_slider_pick>(point, (_, pick) => NativeMethods.rasm_rhino_modeling_edge_slider_pick_read((rasm_rhino_edge_slider*)_slider, point, slide.Across, slide.Absolute, pick))
             .Map(found => found.Map(pick => (At: pick.point, Slide: slide with { Amount = pick.amount })));
 
     public IO<TGeometry> Slide<TGeometry>(EdgeSlide slide) where TGeometry : GeometryBase =>
-        Native.Made<TGeometry>(slide, (_, made) => NativeMethods.rasm_rhino_modeling_edge_slider_slide((rasm_rhino_edge_slider*)_slider, Convert.ToByte(slide.Across), Convert.ToByte(slide.Absolute), slide.Amount, slide.Smoothness, (void**)made));
+        Native.Made<TGeometry>(slide, (_, made) => NativeMethods.rasm_rhino_modeling_edge_slider_slide((rasm_rhino_edge_slider*)_slider, slide.Across, slide.Absolute, slide.Amount, slide.Smoothness, (void**)made));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

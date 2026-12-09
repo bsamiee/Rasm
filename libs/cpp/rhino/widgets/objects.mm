@@ -528,7 +528,7 @@ auto attach(rasm_rhino_session& session, rasm_rhino_handle list, const rasm_rhin
                     .grips = session.grips->id(),
                     .object = ON_nil_uuid,
                     .document = document.RuntimeSerialNumber(),
-                    .follows = object_host.follows != 0U,
+                    .follows = object_host.follows,
                     .hosted = true,
                 });
                 return std::invoke(insert, document, binding, *session.widgets).transform([&binding](const ON_UUID& object) -> std::unique_ptr<display::Host> {
@@ -580,7 +580,7 @@ extern "C" rasm_rhino_status rasm_rhino_widgets_object_add(rasm_rhino_session* s
 }
 
 extern "C" rasm_rhino_status rasm_rhino_widgets_phantom_object_add(rasm_rhino_session* session, rasm_rhino_handle list, uint32_t document, rasm_rhino_handle* host) noexcept {
-    return status_of(attach(*session, list, rasm_rhino_object_host{.associated = nullptr, .associated_count = 0U, .document = document, .follows = 0U}, Defined_phantom_object::insert), *host);
+    return status_of(attach(*session, list, rasm_rhino_object_host{.associated = nullptr, .associated_count = 0U, .document = document, .follows = false}, Defined_phantom_object::insert), *host);
 }
 
 }

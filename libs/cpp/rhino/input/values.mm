@@ -450,7 +450,7 @@ auto increment_of(const display::Reader& reader, std::uint32_t component) -> dou
             std::array<ON_3dVector, 2> tangents{};
             sample(owner, rows.rails[ruler.rail], std::array{value, value + tick}, points, tangents);
             if (points[0].IsValid() && points[1].IsValid() && ON_2dPoint{placed * points[0]}.DistanceTo(ON_2dPoint{placed * points[1]}) >= 1.0) {
-                return tick;
+                return magic_enum::enum_flags_test(row.flags, rasm_rhino_component_flags_logarithmic) ? (row.range.t0 + tick) / row.range.t0 : tick;
             }
         }
     }
@@ -630,14 +630,19 @@ auto limit_of(const display::List& list, display::Evaluation& evaluation, const 
         .value_or(std::bit_cast<ON_Interval>(rows.components[component].range));
 }
 
+auto steps_of(const rasm_rhino_component& component, double increment, double value) -> std::optional<double> {
+    const bool logarithmic = magic_enum::enum_flags_test(component.flags, rasm_rhino_component_flags_logarithmic);
+    const double steps = logarithmic ? std::log(value / component.origin) / std::log(increment) : (value - component.origin) / increment;
+    return std::isfinite(increment) && increment > (logarithmic ? 1.0 : 0.0) && std::isfinite(steps) ? std::optional{steps} : std::nullopt;
+}
+
 auto round_to(const rasm_rhino_component& component, double increment, double value, double steps) -> double {
-    const double ratio = (component.range.t0 + increment) / component.range.t0;
-    return !(increment > 0.0) || !std::isfinite(increment) ? value
-           : magic_enum::enum_flags_test(component.flags, rasm_rhino_component_flags_logarithmic)
-               ? (std::isnormal(std::log(ratio)) && component.origin > 0.0 && value > 0.0
-                      ? component.origin * std::pow(ratio, std::round((std::log(value / component.origin) / std::log(ratio)) + steps))
-                      : value)
-               : component.origin + (std::round(((value - component.origin) / increment) + steps) * increment);
+    return steps_of(component, increment, value)
+        .transform([&component, increment, steps](double held) {
+            const double count = std::round(held + steps);
+            return magic_enum::enum_flags_test(component.flags, rasm_rhino_component_flags_logarithmic) ? component.origin * std::pow(increment, count) : component.origin + (count * increment);
+        })
+        .value_or(value);
 }
 
 // --- [MAGNETS]
@@ -749,7 +754,7 @@ auto settle(display::List& list, Hold& held, Settlement settlement) -> void {
     }
     const auto step = [&rows](std::uint32_t component, double value) {
         const rasm_rhino_component& row = rows.components[component];
-        return row.increment > 0.0 ? std::lround((value - row.origin) / row.increment) : std::lround(value);
+        return steps_of(row, row.increment, value).transform([](double count) { return std::lround(count); }).value_or(std::lround(value));
     };
     const id<NSHapticFeedbackPerformer> performer = NSHapticFeedbackManager.defaultPerformer;
     if (held.drag && settlement.capture && (!held.drag->capture || held.drag->capture->name != settlement.capture->name)) {
@@ -952,9 +957,10 @@ auto increments_across(const display::List& list, std::uint32_t component) -> do
     const rasm_rhino_component& row = list.rows.components[component];
     const auto soft = std::bit_cast<ON_Interval>(row.soft);
     const ON_Interval shown = soft.IsInterval() ? soft : std::bit_cast<ON_Interval>(row.range);
-    const double across = magic_enum::enum_flags_test(row.flags, rasm_rhino_component_flags_logarithmic) ? std::log(shown.Max() / shown.Min()) / std::log((row.range.t0 + row.increment) / row.range.t0)
-                                                                                                         : (shown.Max() - shown.Min()) / row.increment;
-    return std::isfinite(across) && across > 0.0 ? across : 0.0;
+    return std::max(steps_of(row, row.increment, shown.Max())
+                        .and_then([&row, &shown](double high) { return steps_of(row, row.increment, shown.Min()).transform([high](double low) { return high - low; }); })
+                        .value_or(0.0),
+                    0.0);
 }
 
 auto rest_of(const display::List& list, std::uint32_t component) -> std::optional<double> {

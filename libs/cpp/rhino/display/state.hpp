@@ -133,7 +133,6 @@ struct Rows {
     std::vector<Part_facts> facts;
     std::size_t stack;
     double longest_transition;
-    double refresh;
     double scale;
     rasm_rhino_range singular;
     rasm_rhino_range plural;

@@ -13,7 +13,7 @@ typedef struct rasm_rhino_object_host {
     const rasm_rhino_uuid* _Nullable associated;
     size_t associated_count;
     uint32_t document;
-    uint8_t follows;
+    bool follows;
 } rasm_rhino_object_host;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
