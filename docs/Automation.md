@@ -83,11 +83,11 @@ Key files:
 
 TypeScript holds the protocol and the tools:
 
-| [INDEX] | [PACKAGE]                 | [FOLDER]                                | [HOLDS]                                                   |
-| :-----: | :------------------------ | :-------------------------------------- | :-------------------------------------------------------- |
-|  [01]   | `@rasm/macos-automation`  | `libs/typescript/macos/automation`      | Swift client, wire shapes, catalog, map, and descriptions |
-|  [02]   | `@rasm/darwin`            | `libs/typescript/macos/darwin`          | Core Foundation, launchd, log, host, keychain, processes  |
-|  [03]   | `@rasm/mcp`               | `libs/typescript/ai/mcp`       | MCP server: handles, notices, early answers, stored state |
+| [INDEX] | [PACKAGE]                | [FOLDER]                              | [HOLDS]                                                   |
+| :-----: | :----------------------- | :------------------------------------ | :-------------------------------------------------------- |
+|  [01]   | `@rasm/macos-automation` | `libs/typescript/macos/automation`    | Swift client, wire shapes, catalog, map, and descriptions |
+|  [02]   | `@rasm/darwin`           | `libs/typescript/macos/darwin`        | Core Foundation, launchd, log, host, keychain, processes  |
+|  [03]   | `@rasm/mcp`              | `libs/typescript/ai/mcp`              | MCP server: handles, notices, early answers, stored state |
 |  [04]   | `@rasm/automation-tools` | `libs/typescript/ai/automation-tools` | Six application tools (listed below)                      |
 
 Key files in `libs/typescript/macos/automation`:
@@ -95,7 +95,7 @@ Key files in `libs/typescript/macos/automation`:
 - `action.ts`, `capture.ts`, `errors.ts`, `application/{event,installation,instance}.ts`, and `interface/element.ts` declare Swift wire shapes
 - `application/catalog.ts` lists the installed applications a server offers and resolves a name to one
 - `interface/description.ts` defines the plug-in interface description contract, builds and merges toolbar sources, and composes the tree
-- `interface/map.ts` remembers each application's menus and dialogs between runs
+- `interface/map.ts` remembers each application's containers other than web areas and toolbars between runs
 
 Key files in `libs/typescript/ai/mcp`:
 - `server.ts` (`Server`) gives every tool call a handle, holds notices per handle, and returns calls early after `answer-within` (50s default)
@@ -151,6 +151,7 @@ Handles keep each agent's state apart:
 
 Target and attachment decide what an agent hears:
 - Target is the app `inspect`, `act`, `execute_script`, and `view` act on; `view` of a document captures every application showing it
+- `view` of `all` without a target captures every display, menu bar and Dock included
 - `applications open` sets the target
 - Attached applications are every unclaimed app a call names (`open`, single-app `list`, `close`, `diagnostics`)
 - Attachments last for the handle's life, by bundle, through target changes, quits, crashes, and relaunches by any route
