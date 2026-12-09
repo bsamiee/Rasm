@@ -301,13 +301,13 @@ let package = Package(
 
         // --- [SYSTEM]
 
-        .package(url: "https://github.com/apple/swift-configuration", from: "1.5.2", traits: [.defaults, "PropertyList", "Reloading", "Logging"]),
+        .package(url: "https://github.com/apple/swift-configuration", from: "1.6.0", traits: [.defaults, "PropertyList", "Reloading", "Logging"]),
         .package(url: "https://github.com/swift-server/swift-service-lifecycle", from: "2.13.0"),
-        .package(url: "https://github.com/swiftlang/swift-subprocess", from: "1.0.2"),
+        .package(url: "https://github.com/swiftlang/swift-subprocess", from: "1.0.3"),
 
         // --- [OBSERVABILITY]
 
-        .package(url: "https://github.com/apple/swift-distributed-tracing", from: "1.7.4"),
+        .package(url: "https://github.com/apple/swift-distributed-tracing", from: "1.8.0"),
         .package(url: "https://github.com/apple/swift-log", from: "1.17.2"),
         .package(url: "https://github.com/apple/swift-metrics", from: "2.13.1"),
         .package(url: "https://github.com/swift-otel/swift-otel", from: "1.6.1", traits: ["OTLPHTTP"]),
@@ -316,7 +316,7 @@ let package = Package(
 
         // --- [DISTRIBUTION]
 
-        .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.11.0-beta.1"),
+        .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.11.0-beta.2"),
 
         // --- [TESTING]
 
