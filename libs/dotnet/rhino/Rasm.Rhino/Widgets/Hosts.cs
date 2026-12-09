@@ -44,7 +44,7 @@ public sealed record ShownWidget(IO<BoundingBox> Bounds) {
     internal rasm_rhino_handle Handle { get; init; }
 
     [SupportedOSPlatform("macos27.0")]
-    public unsafe IO<Unit> Draw(DisplayPipeline pipeline) =>
+    internal unsafe IO<Unit> Draw(DisplayPipeline pipeline) =>
         IO.lift(() => Native.Invoke<Unit>(pipeline.Viewport.Id, (session, _) => NativeMethods.rasm_rhino_display_list_draw(session, Handle, (void*)Interop.NativeNonConstPointer(pipeline))));
 }
 
@@ -376,8 +376,14 @@ public static unsafe class Hosts {
         Hosted(binding, fresh => definition(fresh.State), host, shown => Attached(shown, host), None).Map(static held => held.Widget);
 
     [SupportedOSPlatform("macos27.0")]
-    public static IO<ShownWidget> Lower<T>(WidgetBinding<T> binding, Func<WidgetState<T>, Widget> definition, RhinoDoc doc) where T : notnull =>
-        Hosted(binding, fresh => definition(fresh.State), new WidgetHost.Overlay { Document = Some(doc) }, static shown => IO.pure(shown.Handle), None).Map(static held => held.Widget);
+    public static IO<T> Preview<T>(RhinoDoc doc, Point3d seed, Func<Point3d, Widget> preview, Func<Seq<PointHandler>, IO<T>> prompt) =>
+        (from cursor in atomIO(seed)
+         from shown in Hosted(new WidgetBinding<Point3d>(cursor.ValueIO, static _ => IO.pure(unit)) { Changed = Some(Subscriptions.Changed(cursor).Signal) },
+             fresh => preview(fresh.State.Value), new WidgetHost.Overlay { Document = Some(doc) }, static shown => IO.pure(shown.Handle), None)
+         from step in prompt([
+             PointHandler.MouseMove(args => writeIO(cursor, args.Point).Map(static _ => unit)),
+             PointHandler.DynamicDraw(args => shown.Widget.Draw(args.Display))])
+         select step).Bracket();
 
     [SupportedOSPlatform("macos27.0")]
     public static IO<Unit> Focus(RhinoDoc doc) =>
