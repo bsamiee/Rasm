@@ -114,12 +114,12 @@ internal sealed record ChainState(Seq<ChainEntry> Entries, ValueSet Values) {
     // --- [DOCUMENTS]
 
     internal static IO<ChainState> Read(RhinoDoc doc) =>
-        EffectList.State<DarkroomEffect, ChainState>(new EffectSource.Document(doc)).Map(static state => state with { Frame = None });
+        EffectList.State<DarkroomEffect, ChainState>(doc).Map(static state => state with { Frame = None });
 
     internal IO<ChainState> Restored(RhinoDoc doc) =>
         from prior in Read(doc)
         from committed in when(this != prior, Commits.Commit(doc, nameof(Restored), new RedrawPolicy.AllViews(Deferred: true),
-            EffectList.Tune<DarkroomEffect, ChainState>(new EffectSource.Document(doc), this)).Map(static _ => unit)).As()
+            EffectList.Tune<DarkroomEffect, ChainState>(doc, this)).Map(static _ => unit)).As()
         select this;
 }
 

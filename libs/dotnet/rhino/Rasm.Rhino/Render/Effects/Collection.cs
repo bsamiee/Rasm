@@ -17,16 +17,6 @@ namespace Rasm.Rhino.Render.Effects;
 // --- [MODELS] --------------------------------------------------------------------------
 
 [RegularUnion]
-public abstract partial record EffectSource {
-    public sealed record Document(RhinoDoc Doc) : EffectSource {
-        public HostEvent<Unit> Changed =>
-            Documents.PropertiesChanged.Documents().In(Doc.RuntimeSerialNumber).Choose(static _ => Some(unit));
-    }
-
-    public sealed record Section(EtoPostEffectCollapsibleSection Host) : EffectSource;
-}
-
-[RegularUnion]
 public abstract partial record EffectEntry {
     private EffectEntry(Guid id) => Id = id;
 
@@ -59,10 +49,11 @@ public static class EffectList {
             var selected => held.Map(data => EffectEntry.Of(data, selected)).Strict(),
         }));
 
-    public static IO<Seq<EffectEntry>> Read(EffectSource source) =>
-        source.Switch(
-            document: static held => RenderSettingsSource.Read(held.Doc, static scope => Read(scope.Settings)),
-            section: static held => IO.lift(() => Listed(held.Host).Map(EffectEntry.Of).Strict()));
+    public static IO<Seq<EffectEntry>> Read(RenderSettingsSource source) => RenderSettingsSource.Read(source, static scope => Read(scope.Settings));
+
+    public static IO<Seq<EffectEntry>> Read(EtoPostEffectCollapsibleSection section) => IO.lift(() => Listed(section).Map(EffectEntry.Of).Strict());
+
+    public static HostEvent<Unit> Changed(RhinoDoc doc) => Documents.PropertiesChanged.Documents().In(doc.RuntimeSerialNumber).Choose(static _ => Some(unit));
 
     // --- [STATE]
 
@@ -71,26 +62,30 @@ public static class EffectList {
             Some: data => Recalled(ContentField.Unwrapped<string>(() => data.GetParameter(StateKey), StateKey), @default),
             None: () => IO.pure(@default)));
 
-    public static IO<TState> State<TEffect, TState>(EffectSource source) where TEffect : DefinedEffect<TEffect, TState>, IDefined<EffectDefinition<TState>>, new() where TState : notnull =>
-        source.Switch(
-            (Effect: typeof(TEffect).GUID, TEffect.Definition.Default),
-            document: static (wanted, held) => RenderSettingsSource.Read(held.Doc, scope => State(scope.Settings, wanted.Effect, wanted.Default)),
-            section: static (wanted, held) => IO.lift(() => Listed(held.Host).Find(listed => listed.Id == wanted.Effect).ToFin(Fault.Of(RhinoReason.Missing, wanted.Effect)))
-                .Bind(listed => Recalled(IO.lift(() => {
-                    object? value = null;
-                    return listed.GetParam(StateKey, ref value) ? Optional(value as string) : None;
-                }), wanted.Default)));
+    public static IO<TState> State<TEffect, TState>(RenderSettingsSource source) where TEffect : DefinedEffect<TEffect, TState>, IDefined<EffectDefinition<TState>>, new() where TState : notnull =>
+        RenderSettingsSource.Read(source, static scope => State(scope.Settings, typeof(TEffect).GUID, TEffect.Definition.Default));
+
+    public static IO<TState> State<TEffect, TState>(EtoPostEffectCollapsibleSection section) where TEffect : DefinedEffect<TEffect, TState>, IDefined<EffectDefinition<TState>>, new() where TState : notnull =>
+        IO.lift(() => Listed(section).Find(static listed => listed.Id == typeof(TEffect).GUID).ToFin(Fault.Of(RhinoReason.Missing, typeof(TEffect).GUID)))
+            .Bind(static listed => Recalled(IO.lift(() => {
+                object? value = null;
+                return listed.GetParam(StateKey, ref value) ? Optional(value as string) : None;
+            }), TEffect.Definition.Default));
 
     public static Fin<TState> State<TEffect, TState>(Rimage image) where TEffect : DefinedEffect<TEffect, TState>, IDefined<EffectDefinition<TState>>, new() where TState : notnull =>
         image.State.Find(typeof(TEffect).GUID).Bind(static fields => fields.Find(StateKey)).Match(Some: Decoded<TState>, None: static () => TEffect.Definition.Default);
 
-    public static IO<Unit> Tune<TEffect, TState>(EffectSource source, TState state) where TEffect : DefinedEffect<TEffect, TState>, IDefined<EffectDefinition<TState>>, new() where TState : notnull =>
-        source.Switch(
-            (Effect: typeof(TEffect).GUID, Text: Encoded(state)),
-            document: static (tuned, held) => RenderSettingsSource.Edit(held.Doc, scope => Edit(scope.Settings, [Tuned(tuned.Effect, tuned.Text)])),
-            section: static (tuned, held) => SectionModels.Write(held.Host, new ProviderId<IDisposable>(ProviderIds.RdkRenderingPostEffects), _ =>
-                IO.lift(() => Listed(held.Host).Find(listed => listed.Id == tuned.Effect).ToFin(Fault.Of(RhinoReason.Missing, tuned.Effect)))
-                    .Bind(listed => Products.Accepted(() => listed.SetParam(StateKey, tuned.Text)))));
+    public static IO<Unit> Tune<TEffect, TState>(RenderSettingsSource source, TState state) where TEffect : DefinedEffect<TEffect, TState>, IDefined<EffectDefinition<TState>>, new() where TState : notnull =>
+        Tuned(typeof(TEffect).GUID, state) switch {
+            var tuned => RenderSettingsSource.Edit(source, scope => Edit(scope.Settings, [tuned])),
+        };
+
+    public static IO<Unit> Tune<TEffect, TState>(EtoPostEffectCollapsibleSection section, TState state) where TEffect : DefinedEffect<TEffect, TState>, IDefined<EffectDefinition<TState>>, new() where TState : notnull =>
+        Encoded(state) switch {
+            var text => SectionModels.Write(section, new ProviderId<IDisposable>(ProviderIds.RdkRenderingPostEffects), _ =>
+                IO.lift(() => Listed(section).Find(static listed => listed.Id == typeof(TEffect).GUID).ToFin(Fault.Of(RhinoReason.Missing, typeof(TEffect).GUID)))
+                    .Bind(listed => Products.Accepted(() => listed.SetParam(StateKey, text)))),
+        };
 
     // --- [EDITS]
 

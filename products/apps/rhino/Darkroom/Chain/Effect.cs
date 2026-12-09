@@ -29,8 +29,8 @@ internal sealed record ChainFrame(ChainState State, ChainScene Scene, Seq<GuideR
     private static readonly AtomHashMap<Guid, ChainFrame> s_frames = AtomHashMap<Guid, ChainFrame>();
 
     public IO<T> Within<T>(RhinoDoc doc, Func<Guid, IO<T>> body) =>
-        Scoped(key => (EffectList.Tune<DarkroomEffect, ChainState>(new EffectSource.Document(doc), State with { Frame = Some(key) }).OnUiThread() >> body(key))
-            .Finally(EffectList.Tune<DarkroomEffect, ChainState>(new EffectSource.Document(doc), State).OnUiThread().Uninterruptible()));
+        Scoped(key => (EffectList.Tune<DarkroomEffect, ChainState>(doc, State with { Frame = Some(key) }).OnUiThread() >> body(key))
+            .Finally(EffectList.Tune<DarkroomEffect, ChainState>(doc, State).OnUiThread().Uninterruptible()));
 
     internal IO<T> Scoped<T>(Func<Guid, IO<T>> body) =>
         (from key in use(IO.lift(() => {
