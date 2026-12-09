@@ -43,28 +43,25 @@ internal static class Projection {
     internal static Option<InputEvent> Keyed(Option<Mount> mount, KeyEventArgs args) =>
         Modifiers(args.Modifiers) switch {
             var modifiers => mount.Bind(held => InputEvent.Keyed(held, args.KeyData.ToShortcutString(), modifiers))
-                | Acted(args.Key, modifiers).Map(act => (InputEvent)new InputEvent.Perform(act, new Target.Focused()) { Modifiers = modifiers }),
-        };
-
-    private static Option<Act> Acted(Keys key, KeyModifiers modifiers) =>
-        (key, modifiers) switch {
-            (Keys.Tab, { Shift: true }) => Act.Previous,
-            (Keys.Tab, _) => Act.Next,
-            (Keys.Home, { Primary: true }) => Act.Top,
-            (Keys.End, { Primary: true }) => Act.Bottom,
-            (Keys.A, { Primary: true }) => Act.SelectAll,
-            (Keys.Enter, _) => Act.Confirm,
-            (Keys.Space, _) => Act.Press,
-            (Keys.Escape, _) => Act.Cancel,
-            (Keys.Left, _) => Act.Left,
-            (Keys.Right, _) => Act.Right,
-            (Keys.Up, _) => Act.Up,
-            (Keys.Down, _) => Act.Down,
-            (Keys.PageUp, _) => Act.PageUp,
-            (Keys.PageDown, _) => Act.PageDown,
-            (Keys.Home, _) => Act.Home,
-            (Keys.End, _) => Act.End,
-            (Keys.Delete or Keys.Backspace, _) => Act.Delete,
-            _ => None,
+                | Optional((args.Key, modifiers) switch {
+                    (Keys.Tab, { Shift: true }) => Act.Previous,
+                    (Keys.Tab, _) => Act.Next,
+                    (Keys.Home, { Primary: true }) => Act.Top,
+                    (Keys.End, { Primary: true }) => Act.Bottom,
+                    (Keys.A, { Primary: true }) => Act.SelectAll,
+                    (Keys.Enter, _) => Act.Confirm,
+                    (Keys.Space, _) => Act.Press,
+                    (Keys.Escape, _) => Act.Cancel,
+                    (Keys.Left, _) => Act.Left,
+                    (Keys.Right, _) => Act.Right,
+                    (Keys.Up, _) => Act.Up,
+                    (Keys.Down, _) => Act.Down,
+                    (Keys.PageUp, _) => Act.PageUp,
+                    (Keys.PageDown, _) => Act.PageDown,
+                    (Keys.Home, _) => Act.Home,
+                    (Keys.End, _) => Act.End,
+                    (Keys.Delete or Keys.Backspace, _) => Act.Delete,
+                    _ => null,
+                }).Map(act => (InputEvent)new InputEvent.Perform(act, new Target.Focused()) { Modifiers = modifiers }),
         };
 }

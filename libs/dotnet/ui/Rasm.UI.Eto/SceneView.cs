@@ -77,15 +77,6 @@ public sealed class SceneView : Drawable {
             _format = new SKImageInfo(0, 0, (data.TranslateArgbToData(Colors.Red.ToArgb()) & 0xFF) is 0xFF ? SKColorType.Rgba8888 : SKColorType.Bgra8888,
                 data.PremultipliedAlpha ? SKAlphaType.Premul : SKAlphaType.Unpremul, SKColorSpace.CreateSrgb());
         _backing = new Backing(_format);
-        _host = new SceneHost(new SceneBackend(_format, static info => SKSurface.Create(info) is { } made ? made : Fault.Of(UIReason.Refused, info),
-            damage => IO.lift(() => {
-                damage.Iter(rect => Invalidate(new Rectangle(rect.Left, rect.Top, rect.Width, rect.Height), invalidateChildren: false));
-                return _popups.Values.ToSeq().Iter(static held => held.Surface.Invalidate());
-            }),
-            tick => IO.lift(() => {
-                _ticking = tick;
-                return fun((bool animating) => IO.lift(() => Animated(animating)));
-            })) { Applied = Applied }, clock, embedded);
         _controls = new PlacedControls<Placed>(
             (slot, element) => slot.Entry.Match(Some: text => IO.lift<Control>(() => Entry(slot.Path, text)), None: () => Slotted(slot, element)).Map(control => {
                 PixelLayout inner = new();
@@ -105,6 +96,25 @@ public sealed class SceneView : Drawable {
                 placed.Clip.Dispose();
                 return unit;
             }));
+        _host = new SceneHost(new SceneBackend(_format, static info => SKSurface.Create(info) is { } made ? made : Fault.Of(UIReason.Refused, info),
+            damage => IO.lift(() => {
+                damage.Iter(rect => Invalidate(new Rectangle(rect.Left, rect.Top, rect.Width, rect.Height), invalidateChildren: false));
+                return _popups.Values.ToSeq().Iter(static held => held.Surface.Invalidate());
+            }),
+            tick => IO.lift(() => {
+                _ticking = tick;
+                return fun((bool animating) => IO.lift(() => Animated(animating)));
+            })) {
+            Applied = mount => from next in _controls.Reconciled(mount)
+                               from shown in IO.lift(() => {
+                                   _controls = next;
+                                   Cursor = Projection.Pointer(mount.Cursor);
+                                   ToolTip = mount.Help.ValueUnsafe();
+                                   _popups = Reopened(mount);
+                                   return unit;
+                               })
+                               select shown,
+        }, clock, embedded);
         _frames = new UITimer((_, _) => Run(_ticking.Map(tick => _host.Now.Bind(tick)).IfNone(IO.pure(unit)))) { Interval = frame.TotalSeconds };
         Content = _layout;
         CanFocus = true;
@@ -139,17 +149,6 @@ public sealed class SceneView : Drawable {
         if (!animating && _frames.Started) _frames.Stop();
         return unit;
     }
-
-    private IO<Unit> Applied(Mount mount) =>
-        from next in _controls.Reconciled(mount)
-        from shown in IO.lift(() => {
-            _controls = next;
-            Cursor = Projection.Pointer(mount.Cursor);
-            ToolTip = mount.Help.ValueUnsafe();
-            _popups = Reopened(mount);
-            return unit;
-        })
-        select shown;
 
     // --- [CONTROLS]
 
