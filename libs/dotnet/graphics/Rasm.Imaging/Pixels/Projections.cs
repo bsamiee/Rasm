@@ -43,7 +43,7 @@ public sealed partial class FrameQuad {
     // --- [MAPPING]
 
     public Matrix4x4 Homography { get; }
-    public Matrix4x4 Inverse { get; }
+    internal Matrix4x4 Inverse { get; }
 }
 
 public sealed record PanoramaView(Angle Heading, Angle Elevation, Angle Roll) {
