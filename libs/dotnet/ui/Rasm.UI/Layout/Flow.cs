@@ -58,12 +58,10 @@ internal static partial class Layouts {
 
     // --- [BUILD]
 
-    internal static LayoutNode Built(LayoutPass pass, Cascade cascade, Seq<Key> path, View node, Option<LayoutNode> held) =>
-        held.Filter(kept => kept.View.Equals(node) && kept.Cascade.Equals(cascade)).IfNone(() => Created(pass, cascade, path, node, held));
-
     internal static Option<LayoutNode> Held(LayoutPass pass, Seq<LayoutNode> earlier, Seq<Key> path) => pass.Prior.Find(path) | earlier.Find(member => member.Path == path);
 
-    private static LayoutNode Created(LayoutPass pass, Cascade cascade, Seq<Key> path, View node, Option<LayoutNode> prior) {
+    internal static LayoutNode Built(LayoutPass pass, Cascade cascade, Seq<Key> path, View node, Option<LayoutNode> prior) {
+        if (prior.Case is LayoutNode kept && kept.View.Equals(node) && kept.Cascade.Equals(cascade)) return kept;
         Cascade pushed = node.Sheet.Styles.IsEmpty ? cascade : cascade with { Sheet = cascade.Sheet.Combine(node.Sheet) };
         RoleStyle style = (node.Role | (node.States.IsEmpty ? None : Some(cascade.Enclosing.Role)))
             .Map(role => pushed.Resolve(role, node.Role.IsNone || node.Painting.Inherits ? node.States.Union(cascade.Enclosing.States) : node.States))

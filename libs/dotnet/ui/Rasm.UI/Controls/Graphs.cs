@@ -254,13 +254,11 @@ public sealed record Graph<TNode>(Seq<TNode> Nodes, Func<TNode, Key> Key, Func<T
     }
 
     private Seq<Slot> Slots(Node node, SKRect box) =>
-        node.Inputs.Map((port, index) => Slotted(node.Key, box, port, output: false, index, node.Inputs.Count, Rows(node)))
-        + node.Outputs.Map((port, index) => Slotted(node.Key, box, port, output: true, index, node.Outputs.Count, Rows(node)));
-
-    private Slot Slotted(Key node, SKRect box, Port port, bool output, int index, int count, int rows) {
-        Vector2 placed = Flow.Cross.With(Flow.With(Vector2.Zero, output ? 1f : 0f), Flow == PhysicalAxis.Horizontal ? (index + 1.5f) / rows : (index + 0.5f) / count);
-        return new Slot(new Socket(node, port.Key), port, output, placed, new Vector2(Along(PhysicalAxis.Horizontal, box.Left, box.Right, placed.X), Along(PhysicalAxis.Vertical, box.Top, box.Bottom, 1f - placed.Y)));
-    }
+        Seq((Ports: node.Inputs, Output: false), (Ports: node.Outputs, Output: true)).Bind(side => side.Ports.Map((port, index) =>
+            Flow.Cross.With(Flow.With(Vector2.Zero, side.Output ? 1f : 0f), Flow == PhysicalAxis.Horizontal ? (index + 1.5f) / Rows(node) : (index + 0.5f) / side.Ports.Count) switch {
+                var placed => new Slot(new Socket(node.Key, port.Key), port, side.Output, placed,
+                    new Vector2(Along(PhysicalAxis.Horizontal, box.Left, box.Right, placed.X), Along(PhysicalAxis.Vertical, box.Top, box.Bottom, 1f - placed.Y))),
+            }));
 
     private int Rows(Node node) => Flow == PhysicalAxis.Horizontal ? 1 + int.Max(node.Inputs.Count, node.Outputs.Count) : 1;
 

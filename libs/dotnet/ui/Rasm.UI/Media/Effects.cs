@@ -111,7 +111,9 @@ public sealed partial class FilterFunction {
     public static readonly FilterFunction Saturate = new(NonNegative, Matrixed(static amount => (Matrix4x4.Lerp(s_luminance, Matrix4x4.Identity, amount), Vector3.Zero)));
     public static readonly FilterFunction Brightness = new(NonNegative, Matrixed(static amount => (Matrix4x4.CreateScale(amount), Vector3.Zero)));
     public static readonly FilterFunction Contrast = new(NonNegative, Matrixed(static amount => (Matrix4x4.CreateScale(amount), new Vector3(0.5f - (0.5f * amount)))));
-    public static readonly FilterFunction HueRotate = new(float.IsFinite, Matrixed(static amount => (HueRotated(float.DegreesToRadians(amount)), Vector3.Zero)));
+    public static readonly FilterFunction HueRotate = new(float.IsFinite, Matrixed(static amount => (MathF.SinCos(float.DegreesToRadians(amount)) switch {
+        var (sin, cos) => Matrix4x4.Lerp(s_luminance, Matrix4x4.Identity, cos) + (s_hueRotation * sin),
+    }, Vector3.Zero)));
     public static readonly FilterFunction Invert = new(NonNegative, Matrixed(static amount => float.Min(amount, 1f) switch { var held => (Matrix4x4.CreateScale(1f - (2f * held)), new Vector3(held)) }));
     public static readonly FilterFunction Sepia = new(NonNegative, Matrixed(static amount => (Toward(s_sepiaMatrix, amount), Vector3.Zero)));
 
@@ -126,11 +128,6 @@ public sealed partial class FilterFunction {
     private static Matrix4x4 Rows(Vector3 red, Vector3 green, Vector3 blue) => new(red.X, red.Y, red.Z, 0f, green.X, green.Y, green.Z, 0f, blue.X, blue.Y, blue.Z, 0f, 0f, 0f, 0f, 1f);
 
     private static Matrix4x4 Toward(Matrix4x4 full, float amount) => Matrix4x4.Lerp(full, Matrix4x4.Identity, 1f - float.Min(amount, 1f));
-
-    private static Matrix4x4 HueRotated(float radians) {
-        (float sin, float cos) = MathF.SinCos(radians);
-        return Matrix4x4.Lerp(s_luminance, Matrix4x4.Identity, cos) + (s_hueRotation * sin);
-    }
 
     private static Func<float, SKImageFilter?, SKColorSpace, SKImageFilter> Matrixed(Func<float, (Matrix4x4 Rows, Vector3 Offset)> matrix) =>
         (amount, input, target) => {
