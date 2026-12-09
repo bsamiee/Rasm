@@ -19,7 +19,7 @@
 
     <PropertyGroup Label="Background Library">
         <_BackgroundLibrary>rasm-background</_BackgroundLibrary>
-        <_BackgroundMember>tests/support/cpp/rhino/background/</_BackgroundMember>
+        <_BackgroundMember>tests/support/cpp/background/</_BackgroundMember>
     </PropertyGroup>
 
     <!-- [ITEM_DEFINITIONS] ────────────────────────────────────────────────────────── -->
