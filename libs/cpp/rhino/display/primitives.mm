@@ -28,10 +28,6 @@ namespace rasm::rhino::display {
 
 namespace {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-static_assert(sizeof(rasm_rhino_sweep) == sizeof(std::array<std::uint64_t, 6>));
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Head {
@@ -84,6 +80,9 @@ private:
 public:
     // --- [CURVES]
 
+    explicit Recorder(const ON_Xform& unit)
+        : unit_{unit} {}
+
     auto AddArc(const ON_Arc& arc, const UUID&) -> void override { add(std::make_unique<ON_ArcCurve>(arc), ON_Arrowhead::arrow_type::None); }
 
     auto AddCircle(const ON_Circle& circle, const UUID&) -> void override { add(std::make_unique<ON_ArcCurve>(circle), ON_Arrowhead::arrow_type::None); }
@@ -111,9 +110,13 @@ public:
 
 private:
     auto add(std::unique_ptr<ON_Curve> curve, ON_Arrowhead::arrow_type head) -> void {
-        strokes_.push_back(Stroke{.curve = std::move(curve), .heads = {ON_Arrowhead::arrow_type::None, head}, .inked = !ON_Color{attribute_.m_col}.IsUnset()});
+        std::unique_ptr<ON_Curve> placed = unit_.IsSimilarity() != 0 ? std::move(curve) : std::unique_ptr<ON_Curve>{curve->NurbsCurve()};
+        if (placed && placed->Transform(unit_)) {
+            strokes_.push_back(Stroke{.curve = std::move(placed), .heads = {ON_Arrowhead::arrow_type::None, head}, .inked = !ON_Color{attribute_.m_col}.IsUnset()});
+        }
     }
 
+    ON_Xform unit_;
     std::vector<Stroke> strokes_;
 
 public:
@@ -221,9 +224,8 @@ auto curve_through(ON_3dPointArray points, int degree, rasm_rhino_path_flags fla
     const bool closed = magic_enum::enum_flags_test(flags, rasm_rhino_path_flags_closed);
     const int count = points.Count();
     if (degree <= 1) {
-        const ON_3dPoint first = points[0];
         if (closed) {
-            points.Append(first);
+            points.Append(points[0]);
         }
         return std::make_unique<ON_PolylineCurve>(points);
     }
@@ -236,39 +238,20 @@ auto curve_through(ON_3dPointArray points, int degree, rasm_rhino_path_flags fla
     return made ? std::unique_ptr<ON_Curve>{std::move(curve)} : nullptr;
 }
 
-auto stroke_of(std::unique_ptr<ON_Curve> curve, std::array<ON_Arrowhead::arrow_type, 2> heads) -> std::vector<Stroke> {
+auto stroke_of(std::unique_ptr<ON_Curve> curve, decltype(Stroke::heads) heads) -> std::vector<Stroke> {
     std::vector<Stroke> strokes;
     if (curve) {
         const bool open = !curve->IsClosed();
-        strokes.push_back(Stroke{.curve = std::move(curve), .heads = open ? heads : std::array<ON_Arrowhead::arrow_type, 2>{}});
+        strokes.push_back(Stroke{.curve = std::move(curve), .heads = open ? heads : decltype(heads){}});
     }
     return strokes;
 }
 
-auto heads_of(rasm_rhino_arrow_type start, rasm_rhino_arrow_type end) -> std::array<ON_Arrowhead::arrow_type, 2> {
+auto heads_of(rasm_rhino_arrow_type start, rasm_rhino_arrow_type end) -> decltype(Stroke::heads) {
     return {ON_Arrowhead::ArrowTypeFromUnsigned(static_cast<unsigned int>(start)), ON_Arrowhead::ArrowTypeFromUnsigned(static_cast<unsigned int>(end))};
 }
 
 // --- [FILLS]
-
-auto fill_of(const ON_Plane& plane, std::span<const Stroke> loops) -> std::optional<ON_Hatch> {
-    const ON_Xform local = ON_Xform::RotationTransformation(plane, ON_xy_plane);
-    ON_Hatch hatch;
-    hatch.SetPlane(plane);
-    for (const Stroke& stroke : loops) {
-        std::unique_ptr<ON_Curve> flat{stroke.curve->DuplicateCurve()};
-        if (!flat->Transform(local) || !flat->ChangeDimension(2)) {
-            return std::nullopt;
-        }
-        hatch.AddLoop(std::make_unique<ON_HatchLoop>(flat.release(), hatch.LoopCount() == 0 ? ON_HatchLoop::ltOuter : ON_HatchLoop::ltInner).release());
-    }
-    return hatch.LoopCount() > 0 ? std::optional{hatch} : std::nullopt;
-}
-
-auto boundary_fill_of(std::span<const Stroke> strokes) -> std::optional<ON_Hatch> {
-    ON_Plane plane;
-    return !strokes.empty() && strokes.front().curve->IsClosed() && strokes.front().curve->IsPlanar(&plane) ? fill_of(plane, strokes) : std::nullopt;
-}
 
 auto grade(const Reader& reader, rasm_rhino_range fill, ON_Hatch hatch) -> ON_Hatch {
     if (fill.count == 0U) {
@@ -282,6 +265,20 @@ auto grade(const Reader& reader, rasm_rhino_range fill, ON_Hatch hatch) -> ON_Ha
     hatch.SetGradientEndPoints(place_of(reader, gradient.from), place_of(reader, gradient.to));
     hatch.SetGradientRepeat(evaluate(reader, gradient.repeat));
     return hatch;
+}
+
+auto fill_of(const Reader& reader, rasm_rhino_range fill, const ON_Plane& plane, std::span<const Stroke> loops) -> std::optional<ON_Hatch> {
+    const ON_Xform local = ON_Xform::RotationTransformation(plane, ON_xy_plane);
+    ON_Hatch hatch;
+    hatch.SetPlane(plane);
+    for (const Stroke& stroke : loops) {
+        std::unique_ptr<ON_Curve> flat{stroke.curve->DuplicateCurve()};
+        if (!flat->Transform(local) || !flat->ChangeDimension(2)) {
+            return std::nullopt;
+        }
+        hatch.AddLoop(std::make_unique<ON_HatchLoop>(flat.release(), hatch.LoopCount() == 0 ? ON_HatchLoop::ltOuter : ON_HatchLoop::ltInner).release());
+    }
+    return hatch.LoopCount() > 0 ? std::optional{grade(reader, fill, hatch)} : std::nullopt;
 }
 
 // --- [SHAPES]
@@ -306,24 +303,16 @@ auto snaps_of(const rasm_rhino_shape& shape) noexcept -> eRhSnapGeom {
     unreachable_enumerator();
 }
 
-auto sweep_of(const rasm_rhino_sweep& sweep) -> std::optional<CRhinoWidgetGeometry::CSweep> {
-    if (std::bit_cast<std::array<std::uint64_t, 6>>(sweep) == std::array<std::uint64_t, 6>{}) {
-        return std::nullopt;
-    }
-    CRhinoWidgetGeometry::CSweep decoded;
-    decoded.angles = {.dHorzSweepSta = sweep.horizontal.t0, .dHorzSweepEnd = sweep.horizontal.t1, .dVertSweepSta = sweep.vertical.t0, .dVertSweepEnd = sweep.vertical.t1};
-    decoded.iNumLat = sweep.latitudes;
-    decoded.iNumLon = sweep.longitudes;
-    decoded.iHighlightLatMod = sweep.latitude_highlight;
-    decoded.iHighlightLonMod = sweep.longitude_highlight;
-    return decoded;
-}
-
 auto record_shape(const rasm_rhino_shape& shape) -> std::vector<Stroke> {
     const Shape_source source;
-    Recorder recorder;
-    const std::optional<CRhinoWidgetGeometry::CSweep> sweep = sweep_of(shape.sweep);
-    const CRhinoWidgetGeometry::CSweep* const swept = sweep ? &*sweep : nullptr;
+    Recorder recorder{std::bit_cast<ON_Xform>(shape.unit)};
+    CRhinoWidgetGeometry::CSweep sweep;
+    sweep.angles = {.dHorzSweepSta = shape.sweep.horizontal.t0, .dHorzSweepEnd = shape.sweep.horizontal.t1, .dVertSweepSta = shape.sweep.vertical.t0, .dVertSweepEnd = shape.sweep.vertical.t1};
+    sweep.iNumLat = shape.sweep.latitudes;
+    sweep.iNumLon = shape.sweep.longitudes;
+    sweep.iHighlightLatMod = shape.sweep.latitude_highlight;
+    sweep.iHighlightLonMod = shape.sweep.longitude_highlight;
+    const CRhinoWidgetGeometry::CSweep* const swept = identical(shape.sweep, rasm_rhino_sweep{}) ? nullptr : &sweep;
     const bool capped = magic_enum::enum_flags_test(shape.flags, rasm_rhino_shape_flags_capped);
     switch (shape.kind) {
     case rasm_rhino_shape_kind_box:
@@ -339,17 +328,7 @@ auto record_shape(const rasm_rhino_shape& shape) -> std::vector<Stroke> {
         source.AddCylinderToDrawCache(recorder, ON_Xform::IdentityTransformation, ON_nil_uuid, capped, swept);
         break;
     }
-    const auto unit = std::bit_cast<ON_Xform>(shape.unit);
-    std::vector<Stroke> strokes = std::move(recorder).take()
-                                  | std::views::as_rvalue
-                                  | std::views::transform([&unit, similar = unit.IsSimilarity() != 0](Stroke stroke) {
-                                        std::unique_ptr<ON_Curve> curve = similar ? std::move(stroke.curve) : std::unique_ptr<ON_Curve>{stroke.curve->NurbsCurve()};
-                                        stroke.curve = curve && curve->Transform(unit) ? std::move(curve) : nullptr;
-                                        return stroke;
-                                    })
-                                  | std::ranges::to<std::vector>();
-    std::erase_if(strokes, [](const Stroke& stroke) { return stroke.curve == nullptr; });
-    return strokes;
+    return std::move(recorder).take();
 }
 
 // --- [PICKING]
@@ -408,7 +387,7 @@ auto pick_geometry(const CRhinoPickContext& context, const Geometry& geometry, c
     double distance = 0.0;
     const auto hit = [&distance](bool picked) { return picked ? std::optional{distance} : std::nullopt; };
     if (built.form) {
-        return nearest_of(std::views::iota(0, built.form->m_E.Count()), [&](int edge) { return curve_hit(context, built.form->m_E[edge]); });
+        return nearest_of(built.form->m_E, [&context](const ON_BrepEdge& edge) { return curve_hit(context, edge); });
     }
     return geometry.visit(Overloaded{
         [&](const std::shared_ptr<const ON_PointCloud>& cloud) {
@@ -418,8 +397,8 @@ auto pick_geometry(const CRhinoPickContext& context, const Geometry& geometry, c
         [&](const std::shared_ptr<const ON_Mesh>& mesh) { return hit(context.PickMesh(mesh.get(), 1, nullptr, nullptr, nullptr, &depth, &distance, nullptr, nullptr)); },
         [&](const std::shared_ptr<const ON_SubD>& subd) {
             ON_SimpleArray<ON_SubDComponentPoint> points;
-            const unsigned int count = context.PickSubD(ON_SubDMeshFragmentIterator{*subd}, CRhinoSubDPickSettings::Defaults, points);
-            return nearest_of(std::views::iota(0U, count), [&points](unsigned int at) { return std::optional{points[static_cast<int>(at)].m_pick_point.m_distance}; });
+            context.PickSubD(ON_SubDMeshFragmentIterator{*subd}, CRhinoSubDPickSettings::Defaults, points);
+            return nearest_of(points, [](const ON_SubDComponentPoint& point) { return std::optional{point.m_pick_point.m_distance}; });
         },
         [&](const std::shared_ptr<const ON_Annotation>& annotation) { return hit(context.PickBox(annotation->BoundingBox())); },
         [&](const std::shared_ptr<const ON_TextDot>& dot) { return point_hit(context, dot->CenterPoint()); },
@@ -450,7 +429,8 @@ auto pick_geometry(const CRhinoPickContext& context, const Geometry& geometry, c
 // --- [BUILDS]
 
 auto outlined(const Reader& reader, const rasm_rhino_primitive& row, std::vector<Stroke> strokes) -> Primitive_cache {
-    std::optional<ON_Hatch> fill = boundary_fill_of(strokes).transform([&](const ON_Hatch& hatch) { return grade(reader, row.fill, hatch); });
+    ON_Plane plane;
+    std::optional<ON_Hatch> fill = !strokes.empty() && strokes.front().curve->IsClosed() && strokes.front().curve->IsPlanar(&plane) ? fill_of(reader, row.fill, plane, strokes) : std::nullopt;
     return Primitive_cache{.strokes = std::move(strokes), .fill = std::move(fill)};
 }
 
@@ -520,14 +500,14 @@ auto build_sector(const Reader& reader, const rasm_rhino_primitive& row) -> Prim
         reach(boundary->PointAtStart());
         loops = stroke_of(std::move(boundary), {});
     }
-    std::optional<ON_Hatch> fill = fill_of(plane, loops).transform([&](const ON_Hatch& hatch) { return grade(reader, row.fill, hatch); });
+    std::optional<ON_Hatch> fill = fill_of(reader, row.fill, plane, loops);
     return Primitive_cache{.strokes = std::move(loops), .fill = std::move(fill)};
 }
 
 auto build_path(const Reader& reader, const rasm_rhino_primitive& row) -> Primitive_cache {
     const rasm_rhino_path& path = row.data.path;
-    std::unique_ptr<ON_Curve> curve = path.places.count > 0U ? curve_of(reader, path.places, path.degree, path.flags) : curve_through(samples_of(reader, path), path.degree, path.flags);
-    return outlined(reader, row, stroke_of(std::move(curve), heads_of(path.start_arrow, path.end_arrow)));
+    return outlined(
+        reader, row, stroke_of(curve_through(path.places.count > 0U ? places_of(reader, path.places) : samples_of(reader, path), path.degree, path.flags), heads_of(path.start_arrow, path.end_arrow)));
 }
 
 auto build_label(const Reader& reader, const rasm_rhino_primitive& row) -> Primitive_cache {
@@ -567,37 +547,33 @@ auto cache_of(const Reader& reader, std::uint32_t primitive) -> Primitive_cache 
 // --- [HEADS]
 
 auto base_of(ON_Arrowhead::arrow_type type) -> double {
-    const double* points = nullptr;
-    const ON__UINT32 count = ON_Arrowhead::GetPoints(type, points);
+    ON_2dPointArray outline;
+    ON_Arrowhead::GetPoints(type, outline);
     const ON_Line axis{ON_3dPoint::Origin, ON_3dPoint{-1.0, 0.0, 0.0}};
-    return elements_of(points, 2UZ * count)
-        .transform([&axis](std::span<const double> outline) {
-            const std::size_t corners = outline.size() / 2U;
-            const auto corner = [outline](std::size_t at) { return ON_3dPoint{outline[2U * at], outline[(2U * at) + 1U], 0.0}; };
-            return -std::ranges::fold_left(std::views::iota(0UZ, corners), 0.0, [&](double nearest, std::size_t at) {
-                const ON_Line edge{corner(at), corner((at + 1U) % corners)};
-                double along = 0.0;
-                double across = 0.0;
-                return ON_Intersect(edge, axis, &along, &across) && along >= -ON_ZERO_TOLERANCE && along <= 1.0 + ON_ZERO_TOLERANCE ? std::min(nearest, edge.PointAt(along).x) : nearest;
-            });
-        })
-        .value_or(0.0);
+    return -std::ranges::fold_left(std::views::iota(0, outline.Count()), 0.0, [&](double nearest, int at) {
+        const ON_Line edge{ON_3dPoint{outline[at]}, ON_3dPoint{outline[(at + 1) % outline.Count()]}};
+        double along = 0.0;
+        double across = 0.0;
+        return ON_Intersect(edge, axis, &along, &across) && along >= -ON_ZERO_TOLERANCE && along <= 1.0 + ON_ZERO_TOLERANCE ? std::min(nearest, edge.PointAt(along).x) : nearest;
+    });
 }
 
-auto head_at(const CRhinoDisplayPipeline& pipeline, const ON_Curve& curve, ON_Arrowhead::arrow_type type, int end, double extent, double dpi) -> std::optional<Head> {
+auto head_at(const CRhinoDisplayPipeline& pipeline, const Stroke& stroke, unsigned int end, const Look& look) -> std::optional<Head> {
+    const ON_Arrowhead::arrow_type type = stroke.heads[end];
     if (type == ON_Arrowhead::arrow_type::None || type == ON_Arrowhead::arrow_type::UserBlock) {
         return std::nullopt;
     }
+    const ON_Curve& curve = *stroke.curve;
     const double parameter = curve.Domain()[end];
     const ON_Xform& placed = pipeline.ModelTransform();
     const ON_3dPoint point = placed * curve.PointAt(parameter);
-    ON_3dVector along = placed * (end == 0 ? -curve.TangentAt(parameter) : curve.TangentAt(parameter));
+    ON_3dVector along = placed * (end == 0U ? -curve.TangentAt(parameter) : curve.TangentAt(parameter));
     const double stretch = along.Length();
     double pixels = 0.0;
     if (!along.Unitize() || !pipeline.VP().GetWorldToScreenScale(point, &pixels) || pixels <= 0.0) {
         return std::nullopt;
     }
-    const double size = extent * dpi / pixels;
+    const double size = look.extent * look.dpi / pixels;
     ON_3dVector across = ON_CrossProduct(pipeline.VP().CameraZ(), along);
     if (!across.Unitize()) {
         across.PerpendicularTo(along);
@@ -606,7 +582,7 @@ auto head_at(const CRhinoDisplayPipeline& pipeline, const ON_Curve& curve, ON_Ar
     return Head{.xform = placed.Inverse() * ON_Xform{point, size * along, size * across, size * ON_CrossProduct(along, across)}, .trim = base_of(type) * size / stretch};
 }
 
-auto shaft_of(const ON_Curve& curve, const std::array<std::optional<Head>, 2>& heads) -> std::optional<ON_Interval> {
+auto shaft_of(const ON_Curve& curve, const decltype(Shaft::heads)& heads) -> std::optional<ON_Interval> {
     const double start = heads[0] ? heads[0]->trim : 0.0;
     const double end = heads[1] ? heads[1]->trim : 0.0;
     double length = 0.0;
@@ -619,12 +595,6 @@ auto shaft_of(const ON_Curve& curve, const std::array<std::optional<Head>, 2>& h
 }
 
 // --- [DRAWING]
-
-auto draw_lines(const CRhinoDisplayPipeline& pipeline, std::span<const ON_Line> lines, ON_Color color, float width) -> void {
-    if (CRhinoDisplayEngine* const engine = pipeline.Engine(); engine != nullptr && !lines.empty() && visible(color)) {
-        engine->DrawLinesNoClip(static_cast<int>(lines.size()), lines.data(), color, width);
-    }
-}
 
 auto pen_of(const Look& look) -> Pen {
     return Pen{
@@ -656,8 +626,8 @@ auto draw_fill(CRhinoDisplayPipeline& pipeline, const ON_Hatch& hatch, ON_Color 
         ON_3dPoint to;
         hatch.GetGradientColors(stops);
         hatch.GetGradientEndPoints(from, to);
-        for (const int stop : std::views::iota(0, stops.Count())) {
-            stops[stop].m_color = with_opacity(stops[stop].m_color, opacity);
+        for (ON_ColorStop& stop : stops) {
+            stop.m_color = with_opacity(stop.m_color, opacity);
         }
         pipeline.DrawHatch(hatch, 0.0F, stops.Count(), stops.Array(), from, to, hatch.GetGradientType(), static_cast<float>(hatch.GetGradientRepeat()), ON_Color::UnsetColor, &cache);
         return;
@@ -699,10 +669,7 @@ auto draw_cache(const Reader& reader, std::uint32_t primitive, const Look& look,
     }
     const std::vector<Shaft> shafts = built.strokes
                                       | std::views::transform([&](const Stroke& stroke) {
-                                            const std::array<std::optional<Head>, 2> heads{
-                                                head_at(pipeline, *stroke.curve, stroke.heads[0], 0, look.extent, look.dpi),
-                                                head_at(pipeline, *stroke.curve, stroke.heads[1], 1, look.extent, look.dpi),
-                                            };
+                                            const decltype(Shaft::heads) heads{head_at(pipeline, stroke, 0U, look), head_at(pipeline, stroke, 1U, look)};
                                             return Shaft{.heads = heads, .span = pen.dashed ? std::nullopt : shaft_of(*stroke.curve, heads)};
                                         })
                                       | std::ranges::to<std::vector>();
@@ -711,10 +678,13 @@ auto draw_cache(const Reader& reader, std::uint32_t primitive, const Look& look,
         const Marks& marks = marks_of(reader, primitive, look, view, pipeline);
         marked = {marks.lines, pen.dashed ? std::span<const ON_Line>{marks.dashes} : std::span<const ON_Line>{}};
     }
+    CRhinoDisplayEngine* const engine = pipeline.Engine();
     const auto ink = [&look](bool inked) { return with_opacity(inked ? look.ink : look.stroke, look.opacity); };
     const auto trace = [&](float width, std::invocable<bool> auto paint) {
-        for (const std::span<const ON_Line> lines : marked) {
-            draw_lines(pipeline, lines, paint(false), width);
+        if (const ON_Color color = paint(false); engine != nullptr && visible(color)) {
+            for (const std::span<const ON_Line> lines : marked | std::views::filter(std::not_fn(std::ranges::empty))) {
+                engine->DrawLinesNoClip(static_cast<int>(lines.size()), lines.data(), color, width);
+            }
         }
         for (const auto [stroke, shaft] : std::views::zip(pen.dashed ? std::span<Stroke>{} : std::span{built.strokes}, shafts)) {
             draw_shaft(pipeline, stroke, shaft, paint(stroke.inked), width);
@@ -865,8 +835,9 @@ auto draw(List& list, State& state, const Reader& reader, std::uint32_t primitiv
         draw_cache(reader, primitive, look, view, pipeline);
         return;
     case rasm_rhino_primitive_kind_label:
-        for (const Candidate& candidate : accepted_labels(reader, primitive)) {
-            if (std::ranges::any_of(indices_of(reader.row().primitives), [&reader](std::uint32_t sibling) { return reader.cache(sibling).fill.has_value(); })) {
+        for (const bool backed = std::ranges::any_of(indices_of(reader.row().primitives), [&reader](std::uint32_t sibling) { return reader.cache(sibling).fill.has_value(); });
+             const Candidate& candidate : accepted_labels(reader, primitive)) {
+            if (backed) {
                 write(pipeline, built.runs[candidate.run], candidate.anchor.at, candidate.anchor.angle, look);
             } else {
                 label(pipeline, built.runs[candidate.run], candidate.anchor, look, list.interaction.focused == reader.part());
@@ -911,13 +882,10 @@ auto draw(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> points, c
 auto bounds_of(const Reader& reader, std::uint32_t primitive) -> ON_BoundingBox {
     const rasm_rhino_primitive& row = reader.rows().primitives[primitive];
     const Primitive_cache& built = reader.cache(primitive);
-    const auto join = [](ON_BoundingBox held, const ON_BoundingBox& next) {
-        held.Union(next);
-        return held;
-    };
-    const auto drawn = [&built, &join](const ON_BoundingBox& stated) {
-        return std::ranges::fold_left(
-            built.strokes | std::views::transform([](const Stroke& stroke) { return stroke.curve->BoundingBox(); }), built.fill ? join(stated, built.fill->BoundingBox()) : stated, join);
+    const auto drawn = [&built](ON_BoundingBox box) {
+        std::ranges::for_each(built.fill, [&box](const ON_Hatch& hatch) { hatch.GetBoundingBox(box, true); });
+        std::ranges::for_each(built.strokes, [&box](const Stroke& stroke) { stroke.curve->GetBoundingBox(box, true); });
+        return box;
     };
     const auto at = [&](const rasm_rhino_place& place) {
         const ON_3dPoint point = place_of(reader, place);
@@ -997,8 +965,7 @@ auto snap(const Reader& reader, std::uint32_t primitive, const CRhinoObject& obj
     case rasm_rhino_primitive_kind_point:
         return snap_point(object, context, placed * place_of(reader, row.data.point), event);
     case rasm_rhino_primitive_kind_geometry: {
-        const int edges = built.form ? built.form->m_E.Count() : 0;
-        const bool edged = std::ranges::count_if(std::views::iota(0, edges), [&](int edge) { return snap_curve(object, context, built.form->m_E[edge], placed, event); }) != 0;
+        const bool edged = built.form && std::ranges::count_if(built.form->m_E, [&](const ON_BrepEdge& edge) { return snap_curve(object, context, edge, placed, event); }) != 0;
         return traced() || edged;
     }
     case rasm_rhino_primitive_kind_sector:
