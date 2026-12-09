@@ -188,8 +188,7 @@ internal sealed class TexturePool(IMTLDevice device) : IDisposable {
         Folded(table.Values.Length).Bind(extent => {
             using SpanOwner<Vector4> curve = SpanOwner<Vector4>.Allocate(extent.Width * extent.Height, AllocationMode.Clear);
             Span2D<float> channels = MemoryMarshal.Cast<Vector4, float>(curve.Span[..table.Values.Length]).AsSpan2D(table.Values.Length, 4);
-            for (int channel = 0; channel < 3; channel++)
-                table.Values.Channel(channel).CopyTo(channels.GetColumn(channel));
+            table.Values.Data.AsSpan2D(table.Values.Length, 3).CopyTo(channels[.., ..3]);
             return Written(curve.Span, extent.Width, extent.Height);
         });
 
@@ -223,7 +222,7 @@ internal sealed class TexturePool(IMTLDevice device) : IDisposable {
 
     internal static UInt128 Digest(TextureBinding.Curve table) =>
         Memoized(table.Values, static values => Hashed(static (digest, held) => digest.Integer(held.Length).Flag(held.HalfDomain).Floats(held.DomainMinimum).Floats(held.DomainMaximum)
-            .Bytes(MemoryMarshal.AsBytes(held.Channel(0))).Bytes(MemoryMarshal.AsBytes(held.Channel(1))).Bytes(MemoryMarshal.AsBytes(held.Channel(2))), values));
+            .Bytes(MemoryMarshal.AsBytes(held.Data)), values));
 
     private static readonly ConditionalWeakTable<object, StrongBox<UInt128>> s_memo = [];
 

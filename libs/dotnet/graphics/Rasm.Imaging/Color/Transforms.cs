@@ -14,14 +14,16 @@ namespace Rasm.Imaging.Color;
 
 public sealed class Lut1D {
     private readonly ReadOnlyMemory2D<float> _planes;
+    private readonly float[] _data;
 
     private Lut1D(ReadOnlySpan<float> rows, Vector3 domainMinimum, Vector3 domainMaximum, bool halfDomain) {
         float[] planar = GC.AllocateUninitializedArray<float>(rows.Length);
         new ReadOnlyTensorSpan<float>(rows, [3, rows.Length / 3], [1, 3]).FlattenTo(planar);
-        (_planes, DomainMinimum, DomainMaximum, HalfDomain) = (new ReadOnlyMemory2D<float>(planar, 3, rows.Length / 3), domainMinimum, domainMaximum, halfDomain);
+        (_planes, _data, DomainMinimum, DomainMaximum, HalfDomain) = (new ReadOnlyMemory2D<float>(planar, 3, rows.Length / 3), rows.ToArray(), domainMinimum, domainMaximum, halfDomain);
     }
 
     public int Length => _planes.Width;
+    public ReadOnlySpan<float> Data => _data;
     public Vector3 DomainMinimum { get; }
     public Vector3 DomainMaximum { get; }
     public bool HalfDomain { get; }

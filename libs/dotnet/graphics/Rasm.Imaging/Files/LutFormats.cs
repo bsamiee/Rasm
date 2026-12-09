@@ -151,7 +151,7 @@ public sealed partial class LutFormat {
             foreach (Lut3D lattice in parts.Lattice.ToSpan())
                 text = Bounded(text.Append(CultureInfo.InvariantCulture, $"{Lut3DSize} {lattice.Size}\n"), shaped ? Lut3DInputRange : None, lattice.DomainMinimum, lattice.DomainMaximum);
             foreach (Lut1D curve in parts.Curve.ToSpan())
-                text = Rows(text, Interleaved(curve.Channel(0), curve.Channel(1), curve.Channel(2)), 3);
+                text = Rows(text, curve.Data, 3);
             foreach (Lut3D lattice in parts.Lattice.ToSpan())
                 text = Rows(text, lattice.Data, 3);
             return text.ToString();
@@ -165,7 +165,7 @@ public sealed partial class LutFormat {
         let width = curve.Channel(0).SequenceEqual(curve.Channel(1)) && curve.Channel(1).SequenceEqual(curve.Channel(2)) ? 1 : 3
         select Rows(
             new StringBuilder().Append(CultureInfo.InvariantCulture, $"{Version} 1\n{From} {curve.DomainMinimum.X} {curve.DomainMaximum.X}\n{Length} {curve.Length}\n{Components} {width}\n{{\n"),
-            width is 1 ? curve.Channel(0) : Interleaved(curve.Channel(0), curve.Channel(1), curve.Channel(2)),
+            width is 1 ? curve.Channel(0) : curve.Data,
             width).Append("}\n").ToString();
 
     private static Fin<ColorTransform> ParseSpi3d(string text) =>
@@ -255,7 +255,7 @@ public sealed partial class LutFormat {
             foreach (Lut3D lattice in parts.Lattice.ToSpan())
                 text = Rows(text.Append(CultureInfo.InvariantCulture, $"\n{lattice.Size} {lattice.Size} {lattice.Size}\n"), lattice.Data, 3);
             foreach (Lut1D curve in parts.Lattice.IsNone ? parts.Curve.ToSpan() : [])
-                text = Rows(text.Append(CultureInfo.InvariantCulture, $"\n{curve.Length}\n"), Interleaved(curve.Channel(0), curve.Channel(1), curve.Channel(2)), 3);
+                text = Rows(text.Append(CultureInfo.InvariantCulture, $"\n{curve.Length}\n"), curve.Data, 3);
             return text.ToString();
         });
 

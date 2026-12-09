@@ -260,8 +260,7 @@ public abstract partial record ImageFile {
                 Span<Vector4> row = MemoryMarshal.Cast<RgbaVector, Vector4>(pixels.GetRowSpan(y));
                 Rgb.FromScaledVector4(row, colors.Span);
                 converter.Convert(colors.Span, matched.Span);
-                for (int x = 0; x < row.Length; x++)
-                    row[x] = new Vector4(matched.Span[x].ToScaledVector4().AsVector3(), row[x].W);
+                MemoryMarshal.Cast<Rgb, float>(matched.Span).AsSpan2D(row.Length, 3).CopyTo(MemoryMarshal.Cast<Vector4, float>(row).AsSpan2D(row.Length, 4)[.., ..3]);
             }
         });
 

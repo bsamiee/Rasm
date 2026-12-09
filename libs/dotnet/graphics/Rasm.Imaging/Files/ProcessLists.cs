@@ -423,7 +423,7 @@ public sealed partial class LutFormat {
             name,
             curve.Table.HalfDomain ? new XAttribute(HalfDomain, XmlConvert.ToString(value: true)) : null,
             curve.HueAdjust ? new XAttribute(HueAdjust, HueRestore) : null,
-            Grid([curve.Table.Length, 3], Interleaved(curve.Table.Channel(0), curve.Table.Channel(1), curve.Table.Channel(2))));
+            Grid([curve.Table.Length, 3], curve.Table.Data));
 
     private static XElement Matrix(Matrix4x4 matrix) =>
         (matrix.Translation == Vector3.Zero ? 3 : 4) switch {
