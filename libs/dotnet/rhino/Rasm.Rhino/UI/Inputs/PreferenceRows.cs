@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using Eto.Forms;
+using Rasm.Rhino.Document.Units;
 using Rasm.Rhino.Persistence;
 using Rasm.Rhino.UI.Numeric;
 using Rasm.Rhino.UI.Rows;
@@ -39,7 +40,7 @@ public static class PreferenceRows {
 
         public static Row Of(string label, Preference<double> preference, NumberRange range) => Row.Of(label, Values.Number(None, range, Ignored).Over(preference));
 
-        public static Row Of(string label, Preference<Length> preference, Length low, Length high) => Row.Of(label, Values.Distance(None, low, high, modelUnits: true, Ignored).Over(preference));
+        public static Row Of(string label, Preference<Length> preference, Length low, Length high) => Row.Of(label, Values.Distance(None, low, high, Space.Model, Ignored).Over(preference));
 
         public static Row Of(string label, Preference<Angle> preference) => Row.Of(label, Values.Turn(None, Ignored).Over(preference));
 

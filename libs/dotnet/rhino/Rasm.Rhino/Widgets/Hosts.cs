@@ -568,7 +568,7 @@ public static unsafe class Hosts {
                 Some(Quantities.From(held.Property.Values[held.At], held.Units.LengthUnit)),
                 Quantities.From(held.Component.Range.Low, held.Units.LengthUnit),
                 Quantities.From(held.Component.Range.High, held.Units.LengthUnit),
-                modelUnits: true,
+                Space.Model,
                 edit => Sent(held.Binding, held.Property, held.At, edit.Mapped(length => Quantities.As(length, held.Units.LengthUnit))))),
             angle: static (held, _) => Numbered(held.Binding, held.Property, held.Component, held.At),
             number: static (held, _) => Numbered(held.Binding, held.Property, held.Component, held.At),

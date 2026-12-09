@@ -1,5 +1,6 @@
 using Eto.Forms;
 using Rasm.Rhino.Document.Files;
+using Rasm.Rhino.Document.Units;
 using Rasm.Rhino.UI.Inputs;
 using Rasm.Rhino.UI.Rows;
 using Rhino;
@@ -93,12 +94,11 @@ public static class NumberFields {
 
     // --- [DISTANCES]
 
-    public static IO<Unit> Measured(NumericUpDownWithUnitParsing field, RhinoDoc doc, bool modelUnits) =>
+    public static IO<Unit> Measured(NumericUpDownWithUnitParsing field, RhinoDoc doc, Space space) =>
         from units in IO.lift(static () => new DocumentUnits())
         from bound in IO.lift(() => {
             field.DataContext = units;
-            if (modelUnits) field.UseViewModelUnits(units);
-            else field.UseViewPageUnits(units);
+            space.Switch((Field: field, Units: units), model: static held => held.Field.UseViewModelUnits(held.Units), page: static held => held.Field.UseViewPageUnits(held.Units));
             units.UnitsDistanceDisplayAndPrecisionFromDoc(doc);
         })
         from followed in Documents.PropertiesChanged.Documents().In(doc.RuntimeSerialNumber)

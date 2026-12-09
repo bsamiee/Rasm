@@ -1,4 +1,5 @@
 using Eto.Forms;
+using Rasm.Rhino.Document.Units;
 using Rasm.Rhino.UI.Numeric;
 using Rasm.Rhino.UI.Rows;
 using Rhino.UI;
@@ -9,7 +10,7 @@ namespace Rasm.Rhino.UI.Inputs;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record PointRow(Option<Point3d> Value, Func<Edit<Point3d>, IO<Unit>> Edited) : IRow<PointRow> {
-    public bool ModelUnits { get; init; } = true;
+    public Space Space { get; init; } = Space.Model;
 
     public RowShape Shape { get; init; } = RowShape.Inline;
 
@@ -18,7 +19,7 @@ public sealed record PointRow(Option<Point3d> Value, Func<Edit<Point3d>, IO<Unit
         from doc in scope.DocumentIO
         from fields in Seq(0, 1, 2).TraverseM(_ =>
             from field in use(static () => Values.Fielded(new NumericUpDownWithUnitParsing { UseDistanceDisplayMode = true }))
-            from measured in NumberFields.Measured(field, doc, first.ModelUnits)
+            from measured in NumberFields.Measured(field, doc, first.Space)
             from digits in Values.Digits(field)
             select field).As()
         let axes = fields.Map(static field => Values.Numeric(field)).Strict()

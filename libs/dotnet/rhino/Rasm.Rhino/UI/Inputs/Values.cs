@@ -273,18 +273,18 @@ public static class Values {
             }),
         };
 
-    public static ValueRow<NumericUpDownWithUnitParsing, Length> Distance(Option<Length> value, Length low, Length high, bool modelUnits, Func<Edit<Length>, IO<Unit>> edited) =>
+    public static ValueRow<NumericUpDownWithUnitParsing, Length> Distance(Option<Length> value, Length low, Length high, Space space, Func<Edit<Length>, IO<Unit>> edited) =>
         new(static () => Fielded(new NumericUpDownWithUnitParsing { UseDistanceDisplayMode = true }),
             (field, scope) =>
                 from doc in scope.DocumentIO
-                from measured in NumberFields.Measured(field, doc, modelUnits)
+                from measured in NumberFields.Measured(field, doc, space)
                 select Numeric(field).Convert(
-                    held => held.Map(number => Quantities.From(number, modelUnits ? doc.ModelUnits : doc.PageUnits)),
-                    held => held.Map(length => Quantities.As(length, modelUnits ? doc.ModelUnits : doc.PageUnits))),
+                    held => held.Map(number => Quantities.From(number, space.Read(doc).LengthUnit)),
+                    held => held.Map(length => Quantities.As(length, space.Read(doc).LengthUnit))),
             IO.pure(value), edited) {
             Previewing = Stepping,
             Shaped = (field, _, scope) => scope.DocumentIO.Bind(doc => IO.lift(() => {
-                (field.MinValue, field.MaxValue) = (Quantities.As(low, modelUnits ? doc.ModelUnits : doc.PageUnits), Quantities.As(high, modelUnits ? doc.ModelUnits : doc.PageUnits));
+                (field.MinValue, field.MaxValue) = (Quantities.As(low, space.Read(doc).LengthUnit), Quantities.As(high, space.Read(doc).LengthUnit));
             })),
             Attached = Digits,
             Changes = [Documents.PropertiesChanged.Choose(static _ => Some(unit))],
