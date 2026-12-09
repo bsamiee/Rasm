@@ -8,7 +8,6 @@ using Rasm.UI.Media;
 using Rasm.UI.Plotting;
 using Rasm.UI.Styling;
 using Rasm.UI.Typography;
-using SuperLinq;
 using Topten.RichTextKit;
 
 namespace Rasm.UI;
@@ -204,12 +203,4 @@ public abstract partial record Trigger {
     }
 
     public sealed record Secondary() : Trigger([Act.ShowMenu], atPointer: true);
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-internal static class Keys {
-    extension(Seq<Key> path) {
-        internal Option<int> Position(Key key) => Some(path.IndexOf(key)).Filter(static index => index >= 0);
-    }
 }

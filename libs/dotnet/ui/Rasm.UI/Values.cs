@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Numerics;
 using Rasm.UI.Motion;
 using SkiaSharp;
+using SuperLinq;
 
 namespace Rasm.UI;
 
@@ -93,5 +94,9 @@ internal static class Values {
 
     extension(SKMatrix matrix) {
         internal Option<SKMatrix> Inverse => matrix.TryInvert(out SKMatrix inverted) ? Some(inverted) : None;
+    }
+
+    extension(Seq<Key> path) {
+        internal Option<int> Position(Key key) => Some(path.IndexOf(key)).Filter(static index => index >= 0);
     }
 }
