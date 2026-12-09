@@ -121,6 +121,7 @@ Ecosystem details where a host or tool decides:
 - Swift modules live in root `Package.swift` and build via `.config/Rasm.xcworkspace` (`Rasm-Package`, `-c performance`, `-c asan`, `-c tsan`)
 - `.config/xcode.xcconfig` enables Xcode compilation caching capped by `CompilationCachingDiskSizeLimit` (`4G`); apps include `.config/app.xcconfig`
 - C++ packages use preset families `llvm`, `xcode`, and `unreal` via `.config/cmake/toolchains/`; `xcode` detects `RHINO_SDK_CPP_ROOT`
+- `http:rhino-sdk-cpp` installs the exact build `RhinoSdkVersion` names, a build RhinoCommon and the C++ SDK both publish
 - `Rasm.Rhino` and `Rasm.Metal` bind C headers via `.config/ClangSharp.targets`, and `.config/cmake/ports/oidn` patches OIDN Metal code
 - `mise install` builds ClangSharp from source with `.config/patches/ClangSharp.patch` (keyword enum members escaped, `flag_enum` as `[Flags]`)
 - On macOS, `libClangSharp` builds against `conda:clangdev` of ClangSharp's LLVM major and loads its `libclang`, as NuGet's build links Homebrew zstd

@@ -95,9 +95,9 @@
       },
       "RhinoCommon": {
         "type": "Direct",
-        "requested": "[9.2.26335.9001-rc, )",
-        "resolved": "9.2.26335.9001-rc",
-        "contentHash": "vR2Uu/IGRGqj+xs/ebeQqMT2g3qrmMmOwdnC0GBeoEeJG/73wdZ4CU0TvE9YuMKXrtc4hXCZBGXodzvLxFEsAw==",
+        "requested": "[9.2.26342.13001, )",
+        "resolved": "9.2.26342.13001",
+        "contentHash": "m0GukdAmvWPggQ4ESx1pyMuoD8xt4RsCy89hlYUO2/efMz/3O9j0tiGAEzggKQZ/gghQV6NTVbxaUcYg0VncGQ==",
         "dependencies": {
           "System.Drawing.Common": "8.0.0"
         }
@@ -343,11 +343,11 @@
       },
       "Grasshopper": {
         "type": "CentralTransitive",
-        "requested": "[9.2.26335.9001-rc, )",
-        "resolved": "9.2.26335.9001-rc",
-        "contentHash": "WQktA8sztB5+51Rs1c4gg6pQH0HrDx4VYcBZxUT0v3bHUZgMKvS7LxYpY8i8gIWXmyhCbdmXQrbc+bhO3vooaQ==",
+        "requested": "[9.2.26342.13001, )",
+        "resolved": "9.2.26342.13001",
+        "contentHash": "AffafjxdRt85/loL/sYjENJRhR8oboTFY4bCcG/M3CQmwrMQ2bc/tnP4iDOLj1sPGcNB7e1SfGY91uEKgpjCnA==",
         "dependencies": {
-          "RhinoCommon": "[9.2.26335.9001-rc]"
+          "RhinoCommon": "[9.2.26342.13001]"
         }
       },
       "HiraokaHyperTools.sqlite-vec": {

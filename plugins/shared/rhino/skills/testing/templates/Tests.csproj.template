@@ -16,7 +16,7 @@
         <Configuration>Interface</Configuration>
         <TestingPlatformCommandLineArguments>$(TestingPlatformCommandLineArguments) --report-trx --fail-skips on</TestingPlatformCommandLineArguments>
         <TestingPlatformCommandLineArguments Condition="'$(Configuration)' != 'Debug'">$(TestingPlatformCommandLineArguments) --hangdump --hangdump-timeout 10m --hangdump-type Mini --crashdump --crashdump-type Mini --crash-report-if-supported</TestingPlatformCommandLineArguments>
-        <RhinoSdkVersion>9.2.26335.9001-rc</RhinoSdkVersion>
+        <RhinoSdkVersion>9.2.26342.13001</RhinoSdkVersion>
         <RhinoInsideVersion>9.0.26322.17400-beta</RhinoInsideVersion>
         <RhinoMode>Interface</RhinoMode>
         <RhinoMode Condition="'$(Configuration)' == 'Headless'">Headless</RhinoMode>
