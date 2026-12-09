@@ -33,8 +33,6 @@ public abstract partial record DistanceField {
     public sealed record Box(Vector2 Half, float Roundness) : DistanceField;
 
     public sealed record Polygon : DistanceField {
-        private const int FewestSides = 3;
-
         private Polygon(Vector2 half, int sides, float inset, float roundness) => (Half, Sides, Inset, Roundness) = (half, sides, inset, roundness);
 
         public Vector2 Half { get; }
@@ -43,7 +41,7 @@ public abstract partial record DistanceField {
         public float Roundness { get; }
 
         public static Fin<Polygon> Validated(Vector2 half, int sides, float inset, float roundness) =>
-            Fault.Unless(sides >= FewestSides, ImagingReason.Degenerate, sides).Map(_ => new Polygon(half, sides, inset, roundness));
+            Fault.Unless(sides >= 3, ImagingReason.Degenerate, sides).Map(_ => new Polygon(half, sides, inset, roundness));
     }
 
     public sealed record Ring : DistanceField {

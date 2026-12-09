@@ -220,7 +220,6 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
         .Map(curve => Profile(curve.Function, curve.Parameters, created.Map(static at => at.UtcDateTime)));
 
     private IccProfile Profile(uint function, Seq<float> parameters, Option<DateTime> created) {
-        const int HeaderBytes = 128;
         static uint S15Fixed16(float value) => unchecked((uint)(int)double.Round(value * 65536d, MidpointRounding.ToEven));
         static Seq<uint> XyzNumber(Vector3 xyz) => [S15Fixed16(xyz.X), S15Fixed16(xyz.Y), S15Fixed16(xyz.Z)];
         static byte[] BigEndian(Seq<uint> words) {
@@ -248,7 +247,7 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
             ([IccProfileTag.RedTrc, IccProfileTag.GreenTrc, IccProfileTag.BlueTrc], Element(IccTypeSignature.ParametricCurve, [function << 16, .. parameters.Map(S15Fixed16)])),
         ];
         int count = elements.Bind(static element => element.Tags).Count;
-        int start = HeaderBytes + (sizeof(uint) * (1 + (3 * count)));
+        int start = 128 + (sizeof(uint) * (1 + (3 * count)));
         (Seq<uint> table, byte[] body) = elements.Fold(
             (Table: Seq<uint>(), Body: (byte[])[]),
             (layout, element) => (

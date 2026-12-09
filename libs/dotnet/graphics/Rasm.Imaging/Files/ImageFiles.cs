@@ -114,8 +114,6 @@ public abstract partial record ImageFile {
     }
 
     public sealed record Dng(PixelFrame Frame, Gamut Gamut, string CameraModel, Option<float> Exposure, Option<Length> FocalLength, Option<float> Aperture) : ImageFile {
-        private const Photometric LinearRaw = (Photometric)34892;
-        private const short D65 = 21;
         private static readonly float[] s_neutral = [1f, 1f, 1f];
         private static readonly Seq<TiffFieldInfo> s_optics = [
             new(TiffTag.EXIF_FNUMBER, 1, 1, TiffType.RATIONAL, FieldBit.Custom, okToChange: true, passCount: false, "FNumber"),
@@ -129,13 +127,13 @@ public abstract partial record ImageFile {
             let native = Gamut.FromXyz
             from written in Scanlines(stream, Frame, OutputDepth.Float32, alpha: false, metadata, [
                 (TiffTag.SUBFILETYPE, [0]),
-                (TiffTag.PHOTOMETRIC, [LinearRaw]),
+                (TiffTag.PHOTOMETRIC, [(Photometric)34892]),
                 (TiffTag.COMPRESSION, [Compression.NONE]),
                 (TiffTag.UNIQUECAMERAMODEL, [CameraModel]),
                 (TiffTag.DNGVERSION, [new byte[] { 1, 4, 0, 0 }]),
                 (TiffTag.DNGBACKWARDVERSION, [new byte[] { 1, 4, 0, 0 }]),
                 (TiffTag.COLORMATRIX1, [9, new[] { native.M11, native.M21, native.M31, native.M12, native.M22, native.M32, native.M13, native.M23, native.M33 }]),
-                (TiffTag.CALIBRATIONILLUMINANT1, [D65]),
+                (TiffTag.CALIBRATIONILLUMINANT1, [(short)21]),
                 (TiffTag.ASSHOTNEUTRAL, [3, s_neutral]),
                 .. Exposure.Map(static stops => (TiffTag.BASELINEEXPOSURE, new object[] { stops })).ToSeq(),
                 .. FocalLength.Map(static focal => (TiffTag.EXIF_FOCALLENGTH, new object[] { (float)focal.Millimeters })).ToSeq(),
@@ -256,11 +254,11 @@ public abstract partial record ImageFile {
 
     private static void Converted(SixLabors.ImageSharp.Image<RgbaVector> image, ColorProfileConverter converter) =>
         image.ProcessPixelRows(pixels => {
-            using SpanOwner<SixLabors.ImageSharp.ColorProfiles.Rgb> colors = SpanOwner<SixLabors.ImageSharp.ColorProfiles.Rgb>.Allocate(pixels.Width);
-            using SpanOwner<SixLabors.ImageSharp.ColorProfiles.Rgb> matched = SpanOwner<SixLabors.ImageSharp.ColorProfiles.Rgb>.Allocate(pixels.Width);
+            using SpanOwner<Rgb> colors = SpanOwner<Rgb>.Allocate(pixels.Width);
+            using SpanOwner<Rgb> matched = SpanOwner<Rgb>.Allocate(pixels.Width);
             for (int y = 0; y < pixels.Height; y++) {
                 Span<Vector4> row = MemoryMarshal.Cast<RgbaVector, Vector4>(pixels.GetRowSpan(y));
-                SixLabors.ImageSharp.ColorProfiles.Rgb.FromScaledVector4(row, colors.Span);
+                Rgb.FromScaledVector4(row, colors.Span);
                 converter.Convert(colors.Span, matched.Span);
                 for (int x = 0; x < row.Length; x++)
                     row[x] = new Vector4(matched.Span[x].ToScaledVector4().AsVector3(), row[x].W);

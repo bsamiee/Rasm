@@ -329,12 +329,11 @@ public sealed partial class LutFormat {
 
     private static Fin<ColorTransform> Volume(ReadOnlyMemory<byte> bytes) {
         const int Header = 148;
-        const uint SharedExponent = 67;
         ReadOnlySpan<byte> file = bytes.Span;
         (int height, int width, int depth, uint format) = file.Length < Header || !file.StartsWith("DDS "u8) || !file[84..].StartsWith("DX10"u8)
             ? (0, 0, 0, 0u)
             : (BinaryPrimitives.ReadInt32LittleEndian(file[12..]), BinaryPrimitives.ReadInt32LittleEndian(file[16..]), BinaryPrimitives.ReadInt32LittleEndian(file[24..]), BinaryPrimitives.ReadUInt32LittleEndian(file[128..]));
-        return Fault.Unless(width > 0 && width == height && width == depth && format is SharedExponent && file.Length >= Header + (sizeof(uint) * Cubed(width)), ImagingReason.Unsupported, (file.Length, width, height, depth, format))
+        return Fault.Unless(width > 0 && width == height && width == depth && format is 67 && file.Length >= Header + (sizeof(uint) * Cubed(width)), ImagingReason.Unsupported, (file.Length, width, height, depth, format))
             .Bind(_ => {
                 float[] samples = GC.AllocateUninitializedArray<float>(3 * (int)Cubed(width));
                 Span<Vector3> nodes = MemoryMarshal.Cast<float, Vector3>(samples.AsSpan());

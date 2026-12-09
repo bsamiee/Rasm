@@ -25,16 +25,13 @@ public sealed partial class TelevisionSystem {
     public static readonly TelevisionSystem Ntsc = new(lineRate: 4.5e6d / 286d, lines: 525, cycles: 455d / 2d, alternates: false);
     public static readonly TelevisionSystem Pal = new(lineRate: 15625d, lines: 625, cycles: (1135d / 4d) + (1d / 625d), alternates: true);
 
-    private const double ActiveSamples = 720d;
-    private const double SamplingRate = 13.5e6d;
-
     private readonly double _lineRate;
 
     public int Lines { get; }
     public double Cycles { get; }
     public bool Alternates { get; }
 
-    public double Subcarrier => Cycles * ActiveSamples * _lineRate / SamplingRate;
+    public double Subcarrier => Cycles * 720d * _lineRate / 13.5e6d;
 
     public long Frame(double seconds) => (long)double.Floor(seconds * _lineRate / Lines);
 

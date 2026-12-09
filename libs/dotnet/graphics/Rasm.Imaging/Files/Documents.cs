@@ -37,7 +37,6 @@ public abstract partial record ImageFile {
     public sealed record Document : ImageFile {
         private const TiffTag ImageSourceData = (TiffTag)37724;
         private static readonly uint s_signature = BinaryPrimitives.ReadUInt32BigEndian("8BIM"u8);
-        private static readonly uint s_passThrough = BinaryPrimitives.ReadUInt32BigEndian("pass"u8);
         private static readonly Encoding s_macRoman = CodePagesEncodingProvider.Instance.GetEncoding(10000) ?? throw new UnreachableException("Mac Roman missing from CodePagesEncodingProvider");
         private static readonly FrozenDictionary<OutputDepth, (uint Layers, uint Transparency)> s_keys = new Dictionary<OutputDepth, (uint Layers, uint Transparency)> {
             [OutputDepth.UInt8] = (BinaryPrimitives.ReadUInt32BigEndian("Layr"u8), BinaryPrimitives.ReadUInt32BigEndian("MTrn"u8)),
@@ -124,7 +123,7 @@ public abstract partial record ImageFile {
                     .. state.Document.Records(folder.Children, state.Token),
                     Record(
                         Rectangle.Empty, s_groupChannels, folder.Mode.Map(static mode => mode.BlendModeKey).IfNone(BlendingMode.Normal.BlendModeKey), folder.Opacity, folder.Visible, group: true,
-                        folder.Name, [folder.Open ? 1u : 2u, s_signature, folder.Mode.Map(static mode => mode.BlendModeKey).IfNone(s_passThrough)], None),
+                        folder.Name, [folder.Open ? 1u : 2u, s_signature, folder.Mode.Map(static mode => mode.BlendModeKey).IfNone(BinaryPrimitives.ReadUInt32BigEndian("pass"u8))], None),
                 ]));
 
         private Seq<(short Id, ReadOnlyMemory<byte> Data)> Channels(DocumentLayer.Raster raster, CancellationToken token) {
