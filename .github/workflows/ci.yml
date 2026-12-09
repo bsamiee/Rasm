@@ -193,7 +193,8 @@ jobs:
             - name: Allow taskport debugging on macOS
               if: ${{ matrix.xcode == true || matrix.cargo == 'darwin' }}
               run: sudo security authorizationdb write system.privilege.taskport allow
-            - name: Configure CMake preset family
+            - id: configure
+              name: Configure CMake preset family
               if: ${{ matrix.cmake != '' }}
               env:
                   FAMILY: ${{ matrix.cmake }}
@@ -319,6 +320,11 @@ jobs:
               with:
                   path: *graph
                   key: nx-${{ runner.os }}-${{ matrix.name }}-${{ hashFiles('.cache/nx/workspace-data/*.hash') }}
+            - name: Prune vcpkg archives no installed tree uses
+              if: ${{ !cancelled() && github.event_name == 'push' && steps.vcpkg.outcome == 'success' && steps.configure.outcome == 'success' }}
+              run: |-
+                  sed -n 's/^Abi: //p' .artifacts/cmake/*/vcpkg_installed/vcpkg/status .cache/vcpkg/functions/installed/vcpkg/status | sort -u > "${RUNNER_TEMP}/abis"
+                  find .cache/vcpkg/archives -name '*.zip' -print | while read -r archive; do grep -qxF "$(basename "${archive}" .zip)" "${RUNNER_TEMP}/abis" || rm "${archive}"; done
             - name: Save vcpkg binary and registry cache
               if: ${{ !cancelled() && github.event_name == 'push' && steps.vcpkg.outcome == 'success' && !endsWith(steps.vcpkg.outputs.cache-matched-key, hashFiles('.cache/vcpkg/archives/**')) }}
               uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
