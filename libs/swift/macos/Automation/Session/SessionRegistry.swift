@@ -18,7 +18,7 @@ package actor SessionRegistry {
     // --- [STATE]
 
     private static let geometryNotifications: Set<WindowNotification> = [.moved, .resized, .addedToSpace, .removedFromSpace]
-    private static let structuralNotifications: Set<WindowNotification> = [.created, .destroyed, .shown, .hidden, .activeSpaceChanged]
+    private static let structuralNotifications: Set<WindowNotification> = [.created, .destroyed, .shown, .hidden, .activeSpaceChanged, .appUnresponsive, .appResponsive]
 
     private var held: [ProcessInstance: ApplicationSession] = [:]
     private var reporting: Task<Void, Never>?
@@ -267,7 +267,7 @@ package actor SessionRegistry {
         of matching: @escaping @Sendable (NSRunningApplication) -> Bool,
         following updates: some AsyncSequence<Update, Never> & Sendable,
     ) -> some AsyncSequence<Result<OrderedDictionary<Instance, TrackedState>, ApplicationFailure>, Never> & Sendable {
-        let (output, delivery) = AsyncStream<Result<OrderedDictionary<Instance, TrackedState>, ApplicationFailure>>.makeStream()
+        let (output, delivery) = AsyncStream<Result<OrderedDictionary<Instance, TrackedState>, ApplicationFailure>>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let (recounts, recount) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let (relists, relist) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let (geometryEvents, geometryEvent) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -329,14 +329,33 @@ package actor SessionRegistry {
                 running.map { listed in
                     OrderedDictionary(
                         uniqueKeysWithValues: listed.instances.map { instance in
-                            let activity = InstanceState.Activity(
-                                status: instance.application.isFinishedLaunching ? .responding : .launching,
-                                active: instance.application.isActive,
-                                windows: listed.windows[instance.process.pid] ?? [],
-                                usage: nil,
-                                statusItems: counts.map { counts in counts[instance.process.pid, default: 0] },
-                            )
-                            return (instance, .running(activity))
+                            let read = Result { () throws(ApplicationFailure) -> InstanceState.Activity in
+                                let serial: ProcessSerialNumber? = ProcessSerialNumber(process: instance.process.pid)
+                                let pending: Duration? = try serial.flatMap { serial throws(ApplicationFailure) -> Duration? in try serial.pendingEventAge() }
+                                let thread: MainThread.Status?
+                                do throws(Errno) { thread = try pending.map { _ throws(Errno) -> MainThread.Status in try MainThread(of: instance.process).state } } catch {
+                                    throw ApplicationFailure(subject: instance.application.name, reason: .system(error))
+                                }
+                                let status: InstanceState.Activity.Status =
+                                    switch (thread, instance.application.isFinishedLaunching) {
+                                        case (let thread?, _): .unresponsive(thread: thread)
+                                        case (nil, true): .responding
+                                        case (nil, false): .launching
+                                    }
+                                return InstanceState.Activity(
+                                    status: status,
+                                    active: instance.application.isActive,
+                                    windows: listed.windows[instance.process.pid] ?? [],
+                                    usage: nil,
+                                    statusItems: counts.map { counts in counts[instance.process.pid, default: 0] },
+                                )
+                            }
+                            let state: InstanceState =
+                                switch read {
+                                    case .success(let activity): .running(activity)
+                                    case .failure(let failure): .failed(failure: failure)
+                                }
+                            return (instance, state)
                         }
                     )
                 }
@@ -349,11 +368,13 @@ package actor SessionRegistry {
         }
         let seed: (listed: Result<OrderedDictionary<Instance, InstanceState>, ApplicationFailure>, watched: OrderedDictionary<Instance, TrackedState>) = (.success([:]), [:])
         let held = merge(listed, activeUpdates).reductions(into: seed) { held, change in
-            held.watched.removeAll { _, watched in watched.state.is(\.exited) }
             switch change {
-                case .listed(let listing): held.listed = listing
+                case .listed(let listing):
+                    held.listed = listing
+                    held.watched.removeAll { instance, watched in watched.state.is(\.exited) && listing[case: \.success]?[instance] == nil }
                 case .watched(let instance, let state): held.watched[instance] = state
-                case .released(let instance): held.watched[instance] = nil
+                case .released(let instance) where held.watched[instance]?.state.is(\.exited) == false: held.watched[instance] = nil
+                case .released: break
             }
         }
         let projected = held.map { held in
