@@ -75,7 +75,7 @@ public sealed partial class BlendingMode {
 
     private BlendingMode(string key, ReadOnlySpan<byte> blendModeKey) : this(key, BinaryPrimitives.ReadUInt32BigEndian(blendModeKey)) { }
 
-    public uint BlendModeKey { get; }
+    internal uint BlendModeKey { get; }
 
     // --- [BUILDERS]
 

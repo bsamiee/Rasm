@@ -20,7 +20,7 @@ public static class StandardObserver {
         working.Configuration.Xyz.Observer.Tabulated.Map(row => (row.Wavelength, Vector3.Transform(row.Matching, working.FromXyz)));
 
     extension(Observer observer) {
-        public Arr<(float Wavelength, Vector3 Matching)> Tabulated =>
+        internal Arr<(float Wavelength, Vector3 Matching)> Tabulated =>
             [.. Functions(observer).OrderBy(static row => row.Key).Select(static row => ((float)row.Key, new Vector3((float)row.Value.x, (float)row.Value.y, (float)row.Value.z)))];
 
         public Arr<Vector2> Locus =>

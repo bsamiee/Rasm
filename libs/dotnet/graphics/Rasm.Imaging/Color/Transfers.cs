@@ -180,7 +180,7 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
         (CicpTransferCharacteristics.AribStdB67, Transfer.Hlg.High),
     ];
 
-    public Option<CicpProfile> Cicp =>
+    internal Option<CicpProfile> Cicp =>
         (Gamut.Cicp, s_characteristics.Find(row => (row.Function, Transfer) is (Transfer.Pq, Transfer.Pq) or (Transfer.Hlg, Transfer.Hlg) || row.Function == Transfer).Map(static row => row.Code))
             .Apply(static (primaries, transfer) => new CicpProfile {
                 ColorPrimaries = primaries, TransferCharacteristics = transfer, MatrixCoefficients = CicpMatrixCoefficients.Identity, FullRange = true,

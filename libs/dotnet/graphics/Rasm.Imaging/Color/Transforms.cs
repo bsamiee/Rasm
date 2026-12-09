@@ -30,7 +30,7 @@ public sealed class Lut1D {
          halfDomain ? unit : Luts.Checked(rows.Span, domainMinimum, domainMaximum))
             .Apply((_, _) => new Lut1D(rows.Span, domainMinimum, domainMaximum, halfDomain)).As();
 
-    public ReadOnlyRefEnumerable<float> Channel(int channel) => new ReadOnlySpan2D<float>(_data, Length, 3).GetColumn(channel);
+    internal ReadOnlyRefEnumerable<float> Channel(int channel) => new ReadOnlySpan2D<float>(_data, Length, 3).GetColumn(channel);
 }
 
 public sealed record MonotonicSpan(bool Rising, int Start, int End);
@@ -40,7 +40,7 @@ public sealed record CurveInversion {
 
     public Seq<MonotonicSpan> Channels { get; }
 
-    public static Fin<CurveInversion> Of(Lut1D table) =>
+    internal static Fin<CurveInversion> Of(Lut1D table) =>
         Fault.Unless(!table.HalfDomain, ImagingReason.Unsupported, nameof(table.HalfDomain))
             .Bind(_ => Seq(0, 1, 2).Traverse(channel => Monotonic(table.Channel(channel).ToArray(), channel)).As())
             .Map(static channels => new CurveInversion(channels));
@@ -84,7 +84,7 @@ public sealed partial class ExponentStyle {
 
     internal ExponentStyle Inverse => Items.First(item => (item.MonCurve, item.Mirror, item.PassThru, item.Forward) == (MonCurve, Mirror, PassThru, !Forward));
 
-    public static (Vector3 Knee, Vector3 Slope) Joint(Vector3 power, Vector3 offset) =>
+    internal static (Vector3 Knee, Vector3 Slope) Joint(Vector3 power, Vector3 offset) =>
         (offset / (power - Vector3.One)) switch { var knee => (knee, Vector3.Exp(power * Vector3.Log(knee * power / (Vector3.One + offset))) / knee) };
 }
 
@@ -97,7 +97,7 @@ public sealed partial class CdlStyle {
 
     public static Vector3 Luma { get; } = new((float)YbrConfiguration.Rec709.Kr, (float)YbrConfiguration.Rec709.Kg, (float)YbrConfiguration.Rec709.Kb);
 
-    public string Clf2Name { get; }
+    internal string Clf2Name { get; }
     public bool Forward { get; }
     public bool Clamps { get; }
 

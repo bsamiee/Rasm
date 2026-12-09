@@ -38,7 +38,7 @@ public sealed partial record Gamut : IConvertible<string> {
 
     public Configuration Configuration { get; }
     public Matrix4x4 ToXyz { get; }
-    public Matrix4x4 FromXyz { get; }
+    internal Matrix4x4 FromXyz { get; }
     public Vector3 Luminance { get; }
 
     public bool Equals([NotNullWhen(true)] Gamut? other) => other is not null && _primaries == other._primaries;
@@ -48,7 +48,7 @@ public sealed partial record Gamut : IConvertible<string> {
     public static Fin<Gamut> Of(Chromaticity red, Chromaticity green, Chromaticity blue, WhitePoint white) =>
         Validated(red, green, blue, white).Map(static stated => Known.Find(known => Vector256.Sum(Vector256.Abs(known._primaries - stated._primaries)) < 1e-3f).IfNone(stated));
 
-    public Fin<Gamut> Inset(Vector3 inset, Vector3 rotation) {
+    internal Fin<Gamut> Inset(Vector3 inset, Vector3 rotation) {
         RgbConfiguration rgb = Configuration.Rgb;
         Configuration own = new(rgb, new XyzConfiguration(rgb.WhitePoint));
         Chromaticity white = rgb.WhitePoint.Chromaticity;
@@ -109,8 +109,8 @@ public sealed partial record Gamut : IConvertible<string> {
         new(new(0.725, 0.301), new(0.221, 0.814), new(0.068, -0.076), s_d65, "Apple Wide Gamut") { Key = "apple-wide-gamut" },
     ];
 
-    public Option<string> InteropId { get; private init; }
-    public Option<CicpColorPrimaries> Cicp { get; private init; }
+    internal Option<string> InteropId { get; private init; }
+    internal Option<CicpColorPrimaries> Cicp { get; private init; }
     private Option<string> Key { get; init; }
 
     public string ToValue() => Key.IfNone(Configuration.Rgb.Name);
@@ -127,7 +127,7 @@ public sealed partial record Gamut : IConvertible<string> {
 
     // --- [CONVERSION]
 
-    public Matrix4x4 MatrixTo(Gamut target) => Columns(Configuration, ColourSpace.RgbLinear, target.Configuration, ColourSpace.RgbLinear);
+    internal Matrix4x4 MatrixTo(Gamut target) => Columns(Configuration, ColourSpace.RgbLinear, target.Configuration, ColourSpace.RgbLinear);
 
     public Matrix4x4 Adapting(WhitePoint source, Option<WhitePoint> destination = default, Option<ChromaticAdaptation> transform = default) =>
         ToXyz
@@ -144,7 +144,7 @@ public sealed partial record Gamut : IConvertible<string> {
     public static Matrix4x4 Columns(Func<Vector3, Vector3> image) =>
         Matrix4x4.Create(image(Vector3.UnitX).AsVector4(), image(Vector3.UnitY).AsVector4(), image(Vector3.UnitZ).AsVector4(), Vector4.UnitW);
 
-    public static Matrix4x4 Columns(Configuration source, ColourSpace from, Configuration target, ColourSpace to) =>
+    internal static Matrix4x4 Columns(Configuration source, ColourSpace from, Configuration target, ColourSpace to) =>
         Columns(basis => new Unicolour(source, from, basis.X, basis.Y, basis.Z).ConvertToConfiguration(target).GetRepresentation(to).Tuple switch {
             var (first, second, third) => new Vector3((float)first, (float)second, (float)third),
         });

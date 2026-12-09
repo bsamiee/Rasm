@@ -17,7 +17,7 @@ public sealed partial class FrameQuad {
     public Vector2 BottomRight { get; }
     public Vector2 BottomLeft { get; }
 
-    public bool Mirrored => Turn(BottomLeft, TopLeft, TopRight) < 0f;
+    internal bool Mirrored => Turn(BottomLeft, TopLeft, TopRight) < 0f;
 
     public static Fin<FrameQuad> Validated(Vector2 topLeft, Vector2 topRight, Vector2 bottomRight, Vector2 bottomLeft) =>
         (topLeft, topRight, bottomRight, bottomLeft) switch {

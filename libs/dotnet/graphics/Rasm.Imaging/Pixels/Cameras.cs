@@ -54,7 +54,7 @@ public sealed partial class LensDistortion {
 }
 
 public sealed record Camera(Matrix4x4 ViewToWorld, Projection Lens, Option<LensFocus> Focus) {
-    public Quaternion Orientation => Quaternion.Normalize(Quaternion.CreateFromRotationMatrix(ViewToWorld));
+    internal Quaternion Orientation => Quaternion.Normalize(Quaternion.CreateFromRotationMatrix(ViewToWorld));
     public Matrix4x4 WorldToView => Matrix4x4.CreateTranslation(-ViewToWorld.Translation) * Matrix4x4.Transpose(ViewToWorld with { Translation = Vector3.Zero });
     public Option<Projection.Rectilinear> Rectilinear => Lens is Projection.Rectilinear rectilinear ? Some(rectilinear) : None;
 }
