@@ -81,8 +81,6 @@ public abstract class DefinedCurveObject<TSelf, T> : CustomCurveObject
 
     protected DefinedCurveObject(Curve curve) : base(curve) { }
 
-    public Fin<T> State => TSelf.Definition.State(this);
-
     protected sealed override void OnTransform(Transform transform) => TSelf.Definition.Update(this, state => TSelf.Definition.Transformed(state, transform));
 
     protected sealed override void OnSpaceMorph(SpaceMorph morph) => TSelf.Definition.Morphed.Iter(morphed => TSelf.Definition.Update(this, state => morphed(state, morph)));
@@ -95,8 +93,6 @@ public abstract class DefinedMeshObject<TSelf, T> : CustomMeshObject
     protected DefinedMeshObject() { }
 
     protected DefinedMeshObject(Mesh mesh) : base(mesh) { }
-
-    public Fin<T> State => TSelf.Definition.State(this);
 
     protected sealed override void OnTransform(Transform transform) => TSelf.Definition.Update(this, state => TSelf.Definition.Transformed(state, transform));
 
@@ -111,8 +107,6 @@ public abstract class DefinedBrepObject<TSelf, T> : CustomBrepObject
 
     protected DefinedBrepObject(Brep brep) : base(brep) { }
 
-    public Fin<T> State => TSelf.Definition.State(this);
-
     protected sealed override void OnTransform(Transform transform) => TSelf.Definition.Update(this, state => TSelf.Definition.Transformed(state, transform));
 
     protected sealed override void OnSpaceMorph(SpaceMorph morph) => TSelf.Definition.Morphed.Iter(morphed => TSelf.Definition.Update(this, state => morphed(state, morph)));
@@ -125,8 +119,6 @@ public abstract class DefinedPointObject<TSelf, T> : CustomPointObject
     protected DefinedPointObject() { }
 
     protected DefinedPointObject(Point point) : base(point) { }
-
-    public Fin<T> State => TSelf.Definition.State(this);
 
     protected sealed override void OnTransform(Transform transform) => TSelf.Definition.Update(this, state => TSelf.Definition.Transformed(state, transform));
 

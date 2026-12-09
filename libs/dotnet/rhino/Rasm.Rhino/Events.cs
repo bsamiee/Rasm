@@ -522,12 +522,4 @@ public static class Mailboxes {
                 pending.Value = pending.Value.AddOrUpdate(key, value);
                 return first;
             }).Bind(first => when(first, Products.Replace(waiting, idle).Scoped(scope)).As()));
-
-    // --- [QUEUE]
-
-    public static IO<Func<TItem, IO<Unit>>> Queued<TItem>(Buffer<TItem> buffer, Func<TItem, IO<Unit>> consume, Func<Error, IO<Unit>> failed) =>
-        from conduit in use(IO.lift(() => Conduit.make(buffer)), static open => open.Complete())
-        from forked in conduit.Reduce(unit, (_, item) => IO.pure(item).Bind(consume).Catch(failed).As().Map(Reduced.Continue))
-            .Finally(conduit.Complete()).Fork()
-        select fun((TItem item) => conduit.Post(item) | @catch(Errors.SinkFull, failed));
 }

@@ -100,8 +100,6 @@ internal sealed class LanguageExtConverterFactory : JsonConverterFactory {
 }
 
 internal sealed class OptionJson<T> : JsonConverter<Option<T>> {
-    public override bool HandleNull => true;
-
     public override Option<T> Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
         reader.TokenType is JsonTokenType.Null ? Option<T>.None : Optional(JsonSerializer.Deserialize<T>(ref reader, options));
 
