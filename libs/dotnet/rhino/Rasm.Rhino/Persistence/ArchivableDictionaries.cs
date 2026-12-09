@@ -10,6 +10,7 @@ using Rhino;
 using Rhino.Collections;
 using Rhino.Runtime;
 using UnitsNet.Serialization.SystemTextJson;
+using UnitsNet.Serialization.SystemTextJson.Value;
 using Wacton.Unicolour;
 
 namespace Rasm.Rhino.Persistence;
@@ -224,7 +225,7 @@ public static class ArchivableDictionaries {
         TypeInfoResolver = new DefaultJsonTypeInfoResolver { Modifiers = { Stated } },
         IncludeFields = true,
         NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals,
-        Converters = { new JsonStringEnumConverter(), new AbbreviatedQuantityConverter(), new TypeConverterJson<Color>(), new LanguageExtConverterFactory(), new SeqConverterFactory(), new UnicolourJson() },
+        Converters = { new JsonStringEnumConverter(), new AbbreviatedQuantityConverter(new QuantityValueDecimalNotationConverter()), new TypeConverterJson<Color>(), new LanguageExtConverterFactory(), new SeqConverterFactory(), new UnicolourJson() },
     }.ConfigureForNodaTime(DateTimeZoneProviders.Tzdb);
 
     public static JsonTypeInfo<T> Info<T>() => (JsonTypeInfo<T>)Options.GetTypeInfo(typeof(T));
