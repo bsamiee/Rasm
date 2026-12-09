@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using Rasm.UI.Input;
 using Rasm.UI.Plotting;
 using Rasm.UI.Styling;
 
@@ -104,7 +105,7 @@ public sealed record Accessible : Monoid<Accessible> {
     public Option<AccessRole> Role { get; init; }
     public Option<string> Label { get; init; }
     public Option<string> Help { get; init; }
-    public Option<string> Shortcut { get; init; }
+    public Option<Shortcut> Shortcut { get; init; }
     public Option<AccessValue> Value { get; init; }
     public Option<bool> Expanded { get; init; }
     public Option<PhysicalAxis> Orientation { get; init; }

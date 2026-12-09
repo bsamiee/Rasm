@@ -1,6 +1,7 @@
 using System.Numerics;
 using Rasm.UI.Automation;
 using Rasm.UI.Controls.Primitives;
+using Rasm.UI.Input;
 using Rasm.UI.Layout;
 using Rasm.UI.Media;
 using Rasm.UI.Styling;
@@ -17,7 +18,7 @@ public sealed record CommandPresentation(Key Key, string Caption) {
 
     public Option<string> Help { get; init; }
     public Option<GlyphSource> Glyph { get; init; }
-    public Option<string> Shortcut { get; init; }
+    public Option<Shortcut> Shortcut { get; init; }
     public Option<string> Badge { get; init; }
 
     // --- [CONTENT]
@@ -52,7 +53,7 @@ public sealed record CommandPresentation(Key Key, string Caption) {
 
     internal View Item(HashSet<StyleState> state, Option<Part.Press> press, Seq<Span> caption, Seq<View> above = default) =>
         Button(state, AccessRole.MenuItem, StyleRole.ListRow, press,
-            Labeled(state, caption) + Shortcut.ToSeq().Bind(static shortcut => Seq<View>(new View.Box { Width = Sizing.Grow.Unit }, new View.Text([shortcut]) { Role = StyleRole.Keycap, Align = UnitPoint.Center })),
+            Labeled(state, caption) + Shortcut.ToSeq().Bind(static shortcut => Seq<View>(new View.Box { Width = Sizing.Grow.Unit }, new View.Text([shortcut.Spelled]) { Role = StyleRole.Keycap, Align = UnitPoint.Center })),
             above) with {
             Width = Sizing.Grow.Unit,
         };

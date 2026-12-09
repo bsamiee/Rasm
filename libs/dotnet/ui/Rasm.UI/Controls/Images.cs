@@ -196,7 +196,7 @@ public sealed record Gallery<TItem>(Seq<TItem> Items, Func<TItem, Key> Keyed, Fu
                     var label => new View.Overlay(new ImageTile(Tiles.Shown(entry.Key)).Drawn,
                     (Numbered ? Seq<View>(new View.Text([entry.Number.ToString(culture)]) { Role = StyleRole.OverlayCaption }) : [])
                     + Overlay(entry.Item).Add(new View.Text([label]) { Role = StyleRole.OverlayCaption, MaxLines = 1, Width = Sizing.Grow.Unit, Align = UnitPoint.Bottom })) {
-                        Accessible = new Accessible { Label = label, Shortcut = Numbered && entry.Number <= 9 ? Some(entry.Number.ToString(CultureInfo.InvariantCulture)) : None },
+                        Accessible = new Accessible { Label = label, Shortcut = Numbered && entry.Number <= 9 ? Some(new Shortcut(ConsoleKey.D0 + entry.Number, KeyModifiers.Empty)) : None },
                     },
                 },
             }, PhysicalAxis.Vertical, new Tracks([new Sizing.Fixed(TileSide)]) { AutoFill = true }, Realized) with {

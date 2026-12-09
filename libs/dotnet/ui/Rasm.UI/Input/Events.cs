@@ -16,6 +16,28 @@ public sealed record KeyModifiers(bool Primary, bool Alternate, bool Shift) {
     public static KeyModifiers Empty { get; } = new(Primary: false, Alternate: false, Shift: false);
 }
 
+public sealed record Shortcut(ConsoleKey Key, KeyModifiers Modifiers) {
+    internal string Spelled =>
+        (OperatingSystem.IsMacOS()
+            ? (Modifiers.Alternate ? "⌥" : "") + (Modifiers.Shift ? "⇧" : "") + (Modifiers.Primary ? "⌘" : "")
+            : (Modifiers.Primary ? "Ctrl+" : "") + (Modifiers.Alternate ? "Alt+" : "") + (Modifiers.Shift ? "Shift+" : ""))
+        + Key switch {
+            >= ConsoleKey.D0 and <= ConsoleKey.Z => char.ToString((char)Key),
+            ConsoleKey.OemMinus => "-",
+            ConsoleKey.OemPlus => "=",
+            ConsoleKey.OemComma => ",",
+            ConsoleKey.OemPeriod => ".",
+            ConsoleKey.Oem1 => ";",
+            ConsoleKey.Oem2 => "/",
+            ConsoleKey.Oem3 => "`",
+            ConsoleKey.Oem4 => "[",
+            ConsoleKey.Oem5 => "\\",
+            ConsoleKey.Oem6 => "]",
+            ConsoleKey.Oem7 => "'",
+            _ => Key.ToString(),
+        };
+}
+
 [SmartEnum]
 internal sealed partial class Granularity {
     public static readonly Granularity Step = new(static (step, _) => Some(step));
@@ -117,7 +139,27 @@ public abstract partial record InputEvent {
                 : Some<InputEvent>(new Hover(Some(sample.At)))))
         .Map(input => input with { Modifiers = modifiers });
 
-    public static Option<InputEvent> Keyed(Mount mount, string shortcut, KeyModifiers modifiers) =>
-        AutomationElement.Flattened(mount.Tree).Find(element => element.Accessible.Shortcut == Some(shortcut))
-            .Map(element => (InputEvent)new Perform(Act.Press, new Target.Element(element.Id)) { Modifiers = modifiers });
+    public static Option<InputEvent> Keyed(Option<Mount> mount, Shortcut stroke) =>
+        (mount.Bind(held => AutomationElement.Flattened(held.Tree).Find(element => element.Accessible.Shortcut == Some(stroke))).Map(static element => (InputEvent)new Perform(Act.Press, new Target.Element(element.Id)))
+            | ((stroke.Key, stroke.Modifiers) switch {
+                (ConsoleKey.Tab, { Shift: true }) => Act.Previous,
+                (ConsoleKey.Tab, _) => Act.Next,
+                (ConsoleKey.Home, { Primary: true }) => Act.Top,
+                (ConsoleKey.End, { Primary: true }) => Act.Bottom,
+                (ConsoleKey.A, { Primary: true }) => Act.SelectAll,
+                (ConsoleKey.Enter, _) => Act.Confirm,
+                (ConsoleKey.Spacebar, _) => Act.Press,
+                (ConsoleKey.Escape, _) => Act.Cancel,
+                (ConsoleKey.LeftArrow, _) => Act.Left,
+                (ConsoleKey.RightArrow, _) => Act.Right,
+                (ConsoleKey.UpArrow, _) => Act.Up,
+                (ConsoleKey.DownArrow, _) => Act.Down,
+                (ConsoleKey.PageUp, _) => Act.PageUp,
+                (ConsoleKey.PageDown, _) => Act.PageDown,
+                (ConsoleKey.Home, _) => Act.Home,
+                (ConsoleKey.End, _) => Act.End,
+                (ConsoleKey.Delete or ConsoleKey.Backspace, _) => Act.Delete,
+                _ => Option<Act>.None,
+            }).Map(static act => (InputEvent)new Perform(act, new Target.Focused())))
+        .Map(input => input with { Modifiers = stroke.Modifiers });
 }

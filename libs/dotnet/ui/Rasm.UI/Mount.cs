@@ -64,7 +64,7 @@ public sealed record Mount {
             var above => AutomationElement.Joined(Seq(
                     above.Choose(static element => element.Accessible.Help).Head
                     | Scene.Index.Find(path).Bind(static layout => layout.Preorder.Choose(static held => held.TextNode.Filter(static text => text.Typeset.Truncated).Map(static text => text.Typeset.Text.Content)).Head),
-                    above.Choose(static element => element.Accessible.Shortcut).Head)
+                    above.Choose(static element => element.Accessible.Shortcut).Head.Map(static shortcut => shortcut.Spelled))
                 .Somes()),
         });
 
