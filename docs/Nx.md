@@ -16,6 +16,7 @@ Plugin rules, globs, metadata, `targetDefaults`, and what Nx does with each:
 - Changed files matching a `createNodes` glob reconfigure their owner (`rasm` if unowned); deleted or renamed matches select every task
 - `@rasm/nx-typescript` adds edges for `workspace:<package>@<range>` aliases from `node_modules` links because Nx core matches manifest names alone
 - C++ projects join graph creation after `configure`; `check--cpp` fails when a project joins late so the next run selects its tasks
+- Stale CMake trees (an input vanished, changed, or newly globbed) warn with those paths and `nx run rasm:configure`, as an error stops it too
 - Root marker files (`Cargo.toml`, `uv.lock`, `Workspace.slnx`, `CMakePresets.json`, `package.json`, `pnpm-lock.yaml`) select every root task
 - Root tasks restore from cache unless their own inputs changed
 - Plugin `include` and `exclude` rows in `nx.json` filter graph creation alone; root `.gitignore` and `.nxignore` filter `nx affected`

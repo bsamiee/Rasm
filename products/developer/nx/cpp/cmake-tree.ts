@@ -7,7 +7,7 @@ import { hashArray } from '@nx/devkit';
 import { paths } from '@rasm/nx/paths';
 import { Platform } from '@rasm/nx/platform';
 import { run } from '@rasm/process/run';
-import { Array, Cause, Data, Effect, FileSystem, identity, Match, Option, type PlatformError, Predicate, Record, Schema, SchemaTransformation, String, Struct } from 'effect';
+import { Array, Cause, Data, Effect, FileSystem, identity, Match, Option, Order, type PlatformError, Predicate, Record, Schema, SchemaTransformation, String, Struct } from 'effect';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -295,6 +295,11 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
             const [{ paths: model, configurations }, files, { toolchains }, { entries }] = yield* Effect.all([read(Codemodel, kinds['codemodel-v2']), read(CMakeFiles, kinds['cmakeFiles-v1']), read(Toolchains, kinds['toolchains-v1']), read(Cache, kinds['cache-v2'])], { concurrency: 'unbounded' });
             const source = (at: string) => paths.relativize(workspaceRoot, resolve(model.source, at));
             const built = (at: string) => paths.relativize(workspaceRoot, resolve(model.build, at));
+            const recorded = Array.dedupe(files.inputs.filter(({ isGenerated, isCMake }) => isGenerated !== true && isCMake !== true).map(({ path }) => source(path)));
+            const globbed = (files.globsDependent ?? []).map(({ expression, recurse, relative, paths: matched }) => ({
+                glob: source(recurse === true ? join(dirname(expression), '**', basename(expression)) : expression),
+                matched: matched.map((path) => source(join(...Array.fromNullishOr(relative), path))),
+            }));
             const directories = configurations[0].directories.map((directory) => ({ root: source(directory.source), directory: built(directory.build), install: directory.hasInstallRule === true }));
             const projects = configurations[0].projects.flatMap(({ name, directoryIndexes }) => {
                 const owned = directoryIndexes.flatMap((at) => Array.fromNullishOr(directories[at]));
@@ -313,6 +318,34 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                 built,
                 projects,
                 files,
+                recorded,
+                globbed,
+                drift: Effect.fnUntraced(function* <E>(list: (globs: readonly string[]) => Effect.Effect<readonly (readonly string[])[], E>) {
+                    const configured = yield* fs.stat(join(located.reply, located.index));
+                    const inputs = new Set(recorded);
+                    const listed = globbed.filter(({ glob }) => paths.isContained(glob));
+                    const [held, found] = yield* Effect.all(
+                        [
+                            Effect.forEach(
+                                Array.dedupe([...recorded, ...globbed.flatMap(Struct.get('matched'))]),
+                                (at) =>
+                                    fs.stat(join(workspaceRoot, at)).pipe(
+                                        Effect.map(({ mtime }) => (inputs.has(at) && Option.exists(mtime, (edited) => Option.exists(configured.mtime, (written) => Order.isGreaterThan(Order.Date)(edited, written))) ? [{ change: 'changed', at } as const] : [])),
+                                        Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed([{ change: 'vanished', at } as const])),
+                                    ),
+                                { concurrency: 'unbounded' },
+                            ),
+                            list(listed.map(Struct.get('glob'))),
+                        ],
+                        { concurrency: 'unbounded' },
+                    );
+                    return [
+                        ...held.flat(),
+                        ...Array.zipWith(listed, found, ({ matched }, current) => Array.difference(current, matched))
+                            .flat()
+                            .map((at) => ({ change: 'added', at }) as const),
+                    ];
+                }),
                 targets: targets.filter(({ imported, backtrace = -1, backtraceGraph }) => imported !== true && backtraceGraph.nodes[backtrace]?.command !== undefined),
                 imported: targets.filter(({ imported }) => imported === true),
                 tidy: toolchains.flatMap(({ language }) =>

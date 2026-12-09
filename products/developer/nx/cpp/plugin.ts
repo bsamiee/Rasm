@@ -5,7 +5,7 @@ import { paths } from '@rasm/nx/paths';
 import type { Platform } from '@rasm/nx/platform';
 import { createPlugin } from '@rasm/nx/plugin';
 import { run } from '@rasm/process/run';
-import { Array, Effect, FileSystem, Option, Record, Schema, Struct } from 'effect';
+import { Array, Effect, FileSystem, Option, Predicate, Record, Schema, Struct } from 'effect';
 import { CMakeLists } from '#/cmake-lists';
 import { CMakeTree } from '#/cmake-tree';
 
@@ -113,22 +113,21 @@ const plugin = createPlugin({
                                         at: calledFrom(backtrace),
                                     }));
                                 });
-                                const inputs = Array.dedupe([...reply.files.inputs.filter(({ isGenerated, isCMake }) => isGenerated !== true && isCMake !== true).map(({ path }) => reply.source(path)), ...triplets]).filter((at) => held.has(at));
+                                const inputs = Array.dedupe([...reply.recorded, ...triplets]).filter((at) => held.has(at));
                                 const manifest = Option.filter(reply.manifest, (stated) => inputs.includes(stated.manifest));
                                 return {
                                     preset,
                                     folder,
                                     inputs,
                                     failed: reply.failed,
+                                    recorded: reply.recorded,
+                                    listed: reply.globbed.map(Struct.get('glob')).filter(paths.isContained),
+                                    drift: reply.failed === undefined ? yield* reply.drift(context.glob) : [],
                                     tidy: reply.tidy,
                                     cachePatterns: reply.cachePatterns,
                                     vcpkg: manifest,
                                     stamps: [record, join(reply.reply, reply.index), join(reply.folder, 'CMakeCache.txt'), ...Array.fromNullishOr(reply.failed), ...manifest.pipe(Option.map(Struct.get('configuration')), Option.toArray)],
-                                    globs: Array.dedupe(
-                                        (reply.files.globsDependent ?? [])
-                                            .filter((glob) => Array.isReadonlyArrayEmpty(glob.paths) || glob.paths.some((path) => inputs.includes(reply.source(join(...Array.fromNullishOr(glob.relative), path)))))
-                                            .map(({ expression, recurse }) => reply.source(recurse === true ? join(dirname(expression), '**', basename(expression)) : expression)),
-                                    ).filter((at) => paths.isContained(at) && !paths.ancestors(at).includes(folder)),
+                                    globs: Array.dedupe(reply.globbed.filter(({ matched }) => Array.isReadonlyArrayEmpty(matched) || matched.some((at) => inputs.includes(at))).map(Struct.get('glob'))).filter((at) => paths.isContained(at) && !paths.ancestors(at).includes(folder)),
                                     edges: linked.flatMap(({ from, other, at }): readonly RawProjectGraphDependency[] => {
                                         const target = other?.root ?? from;
                                         const sourceFile = at.find((each) => held.has(each));
@@ -374,15 +373,33 @@ const plugin = createPlugin({
                         };
                         return [root, Option.liftPredicate(project, () => rows.some(({ member }) => member.hasAbstractTargets) || targets.length > 0)] as const;
                     });
+                    const graphed = Record.getSomes(projects);
+                    const refresh = `nx run ${graphed[tree]?.name ?? named}:${configureTarget}`;
                     const unread = Array.difference(configures, readings.map(Struct.get('preset')));
+                    const stale = readings.filter(({ drift }) => Array.isReadonlyArrayNonEmpty(drift));
+                    const recorded = Array.dedupe(readings.flatMap(Struct.get('recorded')));
                     return {
-                        projects: Record.getSomes(projects),
+                        projects: graphed,
                         warnings: [
-                            ...emit(unread, (held) => [`${file}: no File API reply of configure presets ${held.join(', ')}, nx run-many -t ${configureTarget} writes it`]),
-                            ...readings.flatMap(({ preset, failed }) => Array.fromNullishOr(failed).map((error) => `${file}: configure preset ${preset} failed at ${error} and keeps its earlier projects, nx run-many -t ${configureTarget} prints the failure`)),
+                            ...emit(unread, (held) => [`${file}: no File API reply of configure presets ${held.join(', ')}, ${refresh} writes it`]),
+                            ...readings.flatMap(({ preset, failed }) => Array.fromNullishOr(failed).map((error) => `${file}: configure preset ${preset} failed at ${error} and keeps its earlier projects, ${refresh} prints the failure`)),
+                            ...emit(stale, (held) => {
+                                const drifted = Array.groupBy(
+                                    Array.dedupeWith(held.flatMap(Struct.get('drift')), (left, right) => left.change === right.change && left.at === right.at),
+                                    ({ change }): string => change,
+                                );
+                                const changes = Record.collect(drifted, (change, rows) => `${change} ${rows.map(Struct.get('at')).join(', ')}`).join('; ');
+                                return [`${file}: File API replies of configure presets ${held.map(Struct.get('preset')).join(', ')} predate their CMake inputs (${changes}), so the graph holds the projects and edges of an earlier configure, ${refresh} refreshes them`];
+                            }),
                         ],
-                        sources: Array.dedupe([...presets.tracked, listFile, ...readings.flatMap(Struct.get('inputs'))]),
-                        installed: Array.dedupe([...Array.difference(Array.dedupe([presets.user, ...presetFiles]), presets.tracked).map((at) => join(workspaceRoot, at)), ...configures.map((preset) => presets.record(preset)), ...readings.flatMap(Struct.get('stamps'))]),
+                        sources: Array.dedupe([...presets.tracked, listFile, ...readings.flatMap(Struct.get('inputs')), ...recorded.filter(paths.isContained)]),
+                        listings: Array.dedupe(readings.flatMap(Struct.get('listed'))),
+                        installed: Array.dedupe([
+                            ...Array.difference(Array.dedupe([presets.user, ...presetFiles]), presets.tracked).map((at) => join(workspaceRoot, at)),
+                            ...configures.map((preset) => presets.record(preset)),
+                            ...readings.flatMap(Struct.get('stamps')),
+                            ...recorded.filter(Predicate.not(paths.isContained)).map((at) => join(workspaceRoot, at)),
+                        ]),
                         environment: presets.environment,
                         edges: Array.dedupeWith(
                             readings.flatMap(Struct.get('edges')).toSorted((left, right) => Number(left.type !== DependencyType.static) - Number(right.type !== DependencyType.static)),
