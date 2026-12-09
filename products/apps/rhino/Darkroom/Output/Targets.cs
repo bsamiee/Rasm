@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Numerics;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 using Darkroom.Chain;
 using Darkroom.Queue;
@@ -187,15 +186,7 @@ internal sealed record OutputCapture(Lst<OutputTarget> Targets, OutputFolder Fol
 
     // --- [STATE]
 
-    private static readonly DictionaryCodec<OutputCapture> s_codec = ArchivableDictionaries.Json(nameof(OutputCapture), 7, Some(new RecordUpgrade<OutputCapture>(static stored =>
-        ArchivableDictionaries.Json<OutputCapture>("OutputBook", 6).Decode(stored)
-        | (from capture in ArchivableDictionaries.Json<JsonObject>("OutputBook", 5).Decode(stored)
-           from read in ArchivableDictionaries.Decoded(nameof(OutputCapture), () => {
-               foreach (JsonObject target in toSeq((capture[nameof(Targets)] as JsonArray)?.OfType<JsonObject>()))
-                   OutputTarget.Upgrade(target);
-               return capture.Deserialize<OutputCapture>(ArchivableDictionaries.Options);
-           })
-           select read))));
+    private static readonly DictionaryCodec<OutputCapture> s_codec = ArchivableDictionaries.Json<OutputCapture>(nameof(OutputCapture), 7);
 
     public static OutputCapture Empty { get; } = new([OutputTarget.Default], new OutputFolder.BesideDocument([]), new Stem.DocumentName(), Overwrite: false);
 
