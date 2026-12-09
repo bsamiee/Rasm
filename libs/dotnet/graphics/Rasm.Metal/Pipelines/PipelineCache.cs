@@ -525,6 +525,32 @@ internal static class ShaderCalls {
                     Tables = [PixelTable.Row([.. highlights.Bind(static highlight => Seq(new Vector4(highlight.Center, highlight.Sharpness, highlight.Intensity), new Vector4(highlight.Color, 0f))), Vector4.Zero])],
                 }, []),
             },
+            flare: static (extent, flare) => Kernel(
+                new PixelKernel<Flare_layer>(new Flare_layer {
+                    anchor = Anchored(flare.Anchor), streaks = flare.Starburst.Streaks.Parameters, iris = flare.Aperture.Parameters, field = flare.Field.Parameters, draws = flare.Draws.Parameters,
+                    frame = flare.Frame, hotspot_gain = Gain(flare.Hotspot.Exposure), hotspot_size = flare.Hotspot.Size, hotspot_band = flare.Hotspot.Band,
+                    starburst_gain = Gain(flare.Starburst.Exposure), starburst_length = flare.Starburst.Length, starburst_density = flare.Starburst.Density,
+                    starburst_sharpness = flare.Starburst.Sharpness, shimmer = flare.Starburst.Shimmer, bar_gain = Gain(flare.Bar.Exposure), bar_length = flare.Bar.Length,
+                    bar_thickness = flare.Bar.Thickness, bar_angle = (float)flare.Bar.Angle.Radians, ring_gain = Gain(flare.Ring.Exposure), ring_radius = flare.Ring.Radius,
+                    ring_width = flare.Ring.Width, ring_band = flare.Ring.Band, ring_magnification = flare.Ring.Magnification, ghost_gain = Gain(flare.Ghosts.Exposure),
+                    ghost_size = flare.Ghosts.Size, ghost_first = flare.Ghosts.First, ghost_last = flare.Ghosts.Last, ghost_variation = flare.Ghosts.Variation,
+                    ghost_softness = flare.Ghosts.Softness, ghost_count = flare.Ghosts.Count, fringe = flare.Fringe,
+                }) { Taps = flare.Ghosts.Exposure.IsSome ? 1L + int.Max(flare.Ghosts.Count, 0) : 1L },
+                [
+                    Table([.. flare.Hotspot.Colors.Samples, .. flare.Starburst.Colors.Samples, .. flare.Bar.Colors.Samples, .. flare.Ring.Colors.Samples, .. flare.Ghosts.Colors.Samples],
+                        flare.Encoding.Transfer),
+                    Visible(flare, extent),
+                ]),
+            rays: static (extent, rays) => Kernel(
+                new PixelKernel<Ray_march>(new Ray_march { anchor = Anchored(rays.Anchor), seed = rays.Seed.Parameters, reach = rays.Reach, jitter = rays.Jitter, gain = rays.Gain }) {
+                    Taps = (long)rays.Reach + 1L,
+                },
+                [
+                    rays.Occluders.Match(
+                        Some: PixelPass (depth) => new PixelPass.Kernel(new PixelKernel<Ray_occlusion>(new Ray_occlusion { anchor = Anchored(rays.Anchor) }), [rays.Light, depth], extent),
+                        None: () => rays.Light),
+                    Table(rays.Encoding, rays.Tint),
+                ]),
             normals: static (_, normals) => new Work.Kernel(Parameters.Of(new rasm_metal_normals_parameters { seed = normals.Seed.Parameters, has_lines = normals.Lines.IsSome.Flag, lines = normals.Lines.IfNone(0) }).Called(Named(normals))),
             tiled: static (_, tiled) => new Work.Kernel(Parameters.Of(bind => new rasm_metal_tiled_parameters {
                 tile = bind(new TextureBinding.Pass(tiled.Tile)), frame = tiled.Frame, has_seed = tiled.Seed.IsSome.Flag, seed = tiled.Seed.Map(static seed => seed.Parameters).IfNone(new rasm_metal_seed_parameters()),
@@ -638,6 +664,24 @@ internal static class ShaderCalls {
             ]);
     }
 
+    private static PixelPass Visible(ProceduralField.Flare flare, PixelExtent extent) =>
+        flare.Occluders.Match(
+            Some: depth => (float)((double)flare.Hotspot.Size * extent.ShortSide) switch {
+                var radius => new PixelPass.Measured(
+                    new PixelPass.Kernel(
+                        new PixelKernel<Flare_occlusion>(new Flare_occlusion { anchor = Anchored(flare.Anchor), radius = radius }), [depth],
+                        PixelExtent.Validated((2 * (int)float.Ceiling(radius)) + 2, (2 * (int)float.Ceiling(radius)) + 2).ThrowIfFail()),
+                    new Measurement.Luminance(FrameStatistic.MeanColor, flare.Encoding.Gamut)),
+            },
+            None: static () => s_seen);
+
+    private static Anchor_parameters Anchored(LightAnchor anchor) =>
+        anchor.Switch(
+            screen: static screen => new Anchor_parameters { position = screen.Position },
+            projected: static projected => new Anchor_parameters { camera = projected.Camera.Parameters, target = projected.Target, projected = 1u });
+
+    private static float Gain(Option<float> exposure) => exposure.Map(static held => float.Exp2(held)).IfNone(0f);
+
     private static Spot_parameters Spotted(SpotMarks spots) => new() { mark = ParameterMaps.Map(spots.Mark), cells = Celled(spots.Cells) };
 
     private static Cell_parameters Celled(PointCells cells) =>
@@ -653,6 +697,8 @@ internal static class ShaderCalls {
     private static readonly PixelExtent s_acesColumns = PixelExtent.Validated(363, 3).ThrowIfFail();
     private static readonly PixelExtent s_rampBins = PixelExtent.Validated(64, 64).ThrowIfFail();
     private static readonly PixelExtent s_rampBlocks = PixelExtent.Validated(8, 8).ThrowIfFail();
+    private static readonly PixelPass s_seen =
+        PixelFrame.Row([new Vector4(1f, 0f, 0f, 1f)]).Map(static PixelPass (row) => new PixelPass.Data(new ImageSource.Frame(row))).ThrowIfFail();
     private static readonly PixelTable s_quadrature = PixelTable.Row([.. Iris.Quadrature.Select(static node => new Vector4(node, 0f, 0f))]);
     private static readonly SortOrder s_descending = SortOrder.Keyed.Validated(0, @descending: true).ThrowIfFail();
     private static readonly rasm_metal_iris_parameters s_disc = Iris.Create(3, 0d, 1d, 0d, 1d).Parameters;

@@ -114,6 +114,8 @@ internal static class Fourier {
             depthMeters: static (_, depth) => Unsupported(depth),
             unitNormals: static (_, normals) => Unsupported(normals),
             referenceScene: static (_, scene) => Unsupported(scene),
+            flare: static (_, flare) => Unsupported(flare),
+            rays: static (_, rays) => Unsupported(rays),
             normals: static (_, normals) => Unsupported(normals),
             tiled: static (_, tiled) => Unsupported(tiled),
             spectral: static (state, spectral) => Speckled(state.Scope, spectral, state.Extent, state.Destination),

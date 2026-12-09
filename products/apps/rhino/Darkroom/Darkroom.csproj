@@ -87,7 +87,6 @@
     </ItemGroup>
 
     <ItemGroup Label="Metal">
-        <MetalHeader Include="$(MetalIncludeRoot)metal/shaders/optics/flares.h" />
         <MetalSource Include="@(MetalHeader->'%(RootDir)%(Directory)%(Filename).metal')" />
         <BindingHeader Include="@(MetalHeader)" MethodClassName="MetalTypes" IncludeDirectory="$(MetalIncludeRoot)" Using="Rasm.Metal.Interop" />
     </ItemGroup>
