@@ -141,26 +141,14 @@ inline auto channel_curve_sample(const device Channel_curve_parameters& paramete
                                         : channel_curve_linear(parameters, value);
 }
 
-inline auto monotonic_above(const device Channel_curve_parameters& parameters, const device Monotonic_span_parameters& span, const uint channel, const float value) -> uint {
-    uint low = uint(span.start);
-    uint high = uint(span.end) + 1U;
-    while (low < high) {
-        const uint middle = (low + high) / 2U;
-        const float entry = curve_entry(parameters, middle)[channel];
-        if (span.rising != 0U ? value <= entry : value >= entry) {
-            high = middle;
-        } else {
-            low = middle + 1U;
-        }
-    }
-    return low;
-}
-
 inline auto channel_curve_inverse(const device Channel_curve_parameters& parameters, const device Monotonic_span_parameters& span, const uint channel, const float value) -> float {
     const float first = curve_entry(parameters, uint(span.start))[channel];
     const float last = curve_entry(parameters, uint(span.end))[channel];
     const float bounded = metal::isnan(value) ? first : metal::clamp(value, metal::min(first, last), metal::max(first, last));
-    const uint above = monotonic_above(parameters, span, channel, bounded);
+    const uint above = partition_point(uint(span.start), uint(span.end) + 1U, [&](const uint index) {
+        const float entry = curve_entry(parameters, index)[channel];
+        return !(span.rising != 0U ? bounded <= entry : bounded >= entry);
+    });
     float position = float(span.start);
     if (above > uint(span.start)) {
         const float near = curve_entry(parameters, above - 1U)[channel];

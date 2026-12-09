@@ -92,6 +92,21 @@ inline auto unassociated(const float4 stored) -> float4 { return stored.a > 0.0F
 
 inline auto associated(const float4 straight) -> float4 { return straight.a > 0.0F && straight.a < 1.0F ? float4(straight.rgb * straight.a, straight.a) : straight; }
 
+template <typename Predicate>
+inline auto partition_point(const uint first, const uint last, const Predicate before) -> uint {
+    uint low = first;
+    uint high = last;
+    while (low < high) {
+        const uint middle = (low + high) / 2U;
+        if (before(middle)) {
+            low = middle + 1U;
+        } else {
+            high = middle;
+        }
+    }
+    return low;
+}
+
 template <typename Parameters>
 inline auto parameters_of(const device uchar* const record) -> const device Parameters& {
     return *reinterpret_cast<const device Parameters*>(record + sizeof(rasm_metal_step_header));

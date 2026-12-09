@@ -110,6 +110,13 @@ typedef struct Ramp_parameters {
     rasm_metal_table_texture opacity;
 } Ramp_parameters;
 
+#ifdef __METAL_VERSION__
+struct Zone_segment {
+    float3 near;
+    float curvature;
+};
+#endif
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
@@ -194,40 +201,25 @@ inline auto smooth_edge(const float low, const float high, const float x) -> flo
 
 inline auto zone_knot(const rasm_metal_table_texture zones, const uint row, const uint knot) -> float3 { return zones.read(uint2(3U + knot, row)).xyz; }
 
-inline auto zone_found(const rasm_metal_table_texture zones, const uint row, const uint count, const uint axis, const float t) -> int {
-    uint low = 0U;
-    uint high = count;
-    while (low < high) {
-        const uint middle = (low + high) / 2U;
-        if (zone_knot(zones, row, middle)[axis] <= t) {
-            low = middle + 1U;
-        } else {
-            high = middle;
-        }
-    }
-    return int(low) - 1;
+inline auto zone_segment(const rasm_metal_table_texture zones, const uint row, const uint count, const uint axis, const float t) -> Zone_segment {
+    const int found = int(partition_point(0U, count, [&](const uint knot) { return zone_knot(zones, row, knot)[axis] <= t; })) - 1;
+    const uint left = uint(metal::max(found, 0));
+    const uint right = uint(metal::min(found + 1, int(count) - 1));
+    const float3 near = zone_knot(zones, row, left);
+    const float3 far = zone_knot(zones, row, right);
+    return {near, left == right ? 0.0F : 0.5F * (far.z - near.z) / (far.x - near.x)};
 }
 
 inline auto zone_forward(const rasm_metal_table_texture zones, const uint row, const uint count, const float t) -> float {
-    const int found = zone_found(zones, row, count, 0U, t);
-    const uint left = uint(metal::max(found, 0));
-    const uint right = uint(metal::min(found + 1, int(count) - 1));
-    const float3 near = zone_knot(zones, row, left);
-    const float3 far = zone_knot(zones, row, right);
-    const float curvature = left == right ? 0.0F : 0.5F * (far.z - near.z) / (far.x - near.x);
-    const float z = t - near.x;
-    return near.y + z * (near.z + z * curvature);
+    const Zone_segment segment = zone_segment(zones, row, count, 0U, t);
+    const float z = t - segment.near.x;
+    return segment.near.y + z * (segment.near.z + z * segment.curvature);
 }
 
 inline auto zone_inverse(const rasm_metal_table_texture zones, const uint row, const uint count, const float t) -> float {
-    const int found = zone_found(zones, row, count, 1U, t);
-    const uint left = uint(metal::max(found, 0));
-    const uint right = uint(metal::min(found + 1, int(count) - 1));
-    const float3 near = zone_knot(zones, row, left);
-    const float3 far = zone_knot(zones, row, right);
-    const float curvature = left == right ? 0.0F : 0.5F * (far.z - near.z) / (far.x - near.x);
-    const float intercept = near.y - t;
-    return near.x + -2.0F * intercept / (near.z + metal::sqrt(near.z * near.z - 4.0F * curvature * intercept));
+    const Zone_segment segment = zone_segment(zones, row, count, 1U, t);
+    const float intercept = segment.near.y - t;
+    return segment.near.x + -2.0F * intercept / (segment.near.z + metal::sqrt(segment.near.z * segment.near.z - 4.0F * segment.curvature * intercept));
 }
 
 inline auto zone_gained(const rasm_metal_table_texture zones, const uint row, const uint count, const float4 header, const float t) -> float {
@@ -264,17 +256,8 @@ inline auto tone_applied(const float3 color, const device Tone_parameters& param
 inline auto curve_knot(const rasm_metal_table_texture curves, const uint row, const uint knot) -> float3 { return curves.read(uint2(1U + knot, row)).xyz; }
 
 inline auto curve_hermite(const rasm_metal_table_texture curves, const uint row, const uint count, const float t) -> float {
-    uint low = 0U;
-    uint high = count;
-    while (low < high) {
-        const uint middle = (low + high) / 2U;
-        if (curve_knot(curves, row, middle).x <= t) {
-            low = middle + 1U;
-        } else {
-            high = middle;
-        }
-    }
-    const uint segment = uint(metal::clamp(int(low) - 1, 0, int(count) - 2));
+    const uint above = partition_point(0U, count, [&](const uint knot) { return curve_knot(curves, row, knot).x <= t; });
+    const uint segment = uint(metal::clamp(int(above) - 1, 0, int(count) - 2));
     const float3 near = curve_knot(curves, row, segment);
     const float3 far = curve_knot(curves, row, segment + 1U);
     const float width = far.x - near.x;

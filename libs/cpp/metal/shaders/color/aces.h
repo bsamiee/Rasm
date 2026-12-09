@@ -215,17 +215,7 @@ inline auto aces_reach_m(const rasm_metal_table_texture tables, const float hue)
 }
 
 inline auto aces_cusp(const rasm_metal_table_texture tables, const float hue) -> float3 {
-    uint low = 0U;
-    uint high = tables.get_width();
-    while (low < high) {
-        const uint middle = (low + high) / 2U;
-        if (tables.read(uint2(middle, 0U)).x < hue) {
-            low = middle + 1U;
-        } else {
-            high = middle;
-        }
-    }
-    const uint upper = metal::clamp(low, 1U, aces_hues + 1U);
+    const uint upper = metal::clamp(partition_point(0U, tables.get_width(), [&](const uint entry) { return tables.read(uint2(entry, 0U)).x < hue; }), 1U, aces_hues + 1U);
     const float before = tables.read(uint2(upper - 1U, 0U)).x;
     return metal::mix(tables.read(uint2(upper - 1U, 2U)).xyz, tables.read(uint2(upper, 2U)).xyz, (hue - before) / (tables.read(uint2(upper, 0U)).x - before));
 }
@@ -467,10 +457,7 @@ inline auto aces_nominal_hue(const thread Aces_odt_parameters& parameters, const
         }
         floor = last;
     }
-    uint span = 0U;
-    while (span < length && counts[span] <= int(index)) {
-        ++span;
-    }
+    const uint span = partition_point(0U, length, [&](const uint at) { return counts[at] <= int(index); });
     const float start = span == 0U ? 0.0F : sorted[span - 1U];
     const float end = span == length ? float(aces_hues) : sorted[span];
     const int first = span == 0U ? 0 : counts[span - 1U];
