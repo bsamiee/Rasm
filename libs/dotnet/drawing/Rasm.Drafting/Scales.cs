@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using MathNet.Numerics;
 using UnitsNet;
 
 namespace Rasm.Drafting;
@@ -52,12 +53,9 @@ public sealed record ScaleSeries {
             .Filter(best => best.Error <= double.LogP1(tolerance))
             .Map(static best => best.Member);
 
-    private static ScaleSeries Imperial(Seq<DrawingScale> members, Func<DrawingScale, Length> paper, Func<DrawingScale, Length> model) {
-        int denominator = (int)(members.Map(paper) + members.Map(model)).Fold(BigInteger.One, static (lcm, side) => {
-            (_, BigInteger reduced) = QuantityValue.Reduce(side.Inches);
-            return lcm / BigInteger.GreatestCommonDivisor(lcm, reduced) * reduced;
-        });
-        return new(members, scale => Some((Paper: paper(scale), Model: model(scale))).Filter(sides => QuantityValue.IsInteger(sides.Paper.Inches * denominator) && QuantityValue.IsInteger(sides.Model.Inches * denominator))
-            .Map(sides => $"{sides.Paper.FeetInches.ToArchitecturalString(denominator)} = {sides.Model.FeetInches.ToArchitecturalString(denominator)}"));
-    }
+    private static ScaleSeries Imperial(Seq<DrawingScale> members, Func<DrawingScale, Length> paper, Func<DrawingScale, Length> model) =>
+        (int)Euclid.LeastCommonMultiple([.. (members.Map(paper) + members.Map(model)).Map(static side => QuantityValue.Reduce(side.Inches) switch { var (_, denominator) => denominator })]) switch {
+            var denominator => new(members, scale => Some((Paper: paper(scale), Model: model(scale))).Filter(sides => QuantityValue.IsInteger(sides.Paper.Inches * denominator) && QuantityValue.IsInteger(sides.Model.Inches * denominator))
+                .Map(sides => $"{sides.Paper.FeetInches.ToArchitecturalString(denominator)} = {sides.Model.FeetInches.ToArchitecturalString(denominator)}")),
+        };
 }
