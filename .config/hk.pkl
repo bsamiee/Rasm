@@ -94,11 +94,24 @@ steps {
       effect = "read"
     }
   }
+  local fileApps =
+    #"rg --files-with-matches --null '^#!.*\bdotnet\b|^#:' -- {{files}} | xargs -0 -r -n 1"#
   ["dotnet-file-apps"] {
     glob = "**/*.cs"
     check = new CommandSpec {
-      command =
-        #"rg --files-with-matches --null '^#!.*\bdotnet\b|^#:' -- {{files}} | xargs -0 -r -n 1 dotnet build --tl:off"#
+      command = "\(fileApps) dotnet build --tl:off"
+      effect = "write"
+    }
+  }
+  ["dotnet-file-app-style"] {
+    glob = "**/*.cs"
+    depends = List("dotnet-file-apps")
+    check = new CommandSpec {
+      command = "\(fileApps) dotnet format style --verify-no-changes"
+      effect = "read"
+    }
+    fix = new CommandSpec {
+      command = "\(fileApps) dotnet format style"
       effect = "write"
     }
   }

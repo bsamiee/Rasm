@@ -18,13 +18,10 @@ using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using Grasshopper;
 using Grasshopper2.UI;
-using LanguageExt;
-using LanguageExt.Common;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 using Rhino;
 using Rhino.PlugIns;
-using static LanguageExt.Prelude;
 
 namespace RhinoInstances;
 
@@ -114,7 +111,7 @@ internal sealed record Refused(string Text) : Expected(Text, 0);
 
 internal static class Program {
     private const string Server = "rhino-mcp-platform";
-    private static readonly Refused Unrouted = new($"no {Server} row in the .mcp.json of the plugin holding this script");
+    private static readonly Refused s_unrouted = new($"no {Server} row in the .mcp.json of the plugin holding this script");
 
     public static async Task<int> Main(string[] args) => args switch {
         [] or [nameof(Listing)] => await RunAsync().ConfigureAwait(false),
@@ -141,10 +138,10 @@ internal static class Program {
         from file in IO.lift(static () => Optional(AppContext.GetData("EntryPointFileDirectoryPath") as string)
             .Map(static scripts => Path.GetFullPath(Path.Combine(scripts, "..", "..", "..", ".mcp.json")))
             .Filter(File.Exists)
-            .ToFin(Unrouted))
+            .ToFin(s_unrouted))
         from text in IO.liftAsync(env => File.ReadAllTextAsync(file, env.Token))
         from rows in Wire.Read(text, Wire.Default.Rows)
-        from entry in IO.lift(Optional(rows.McpServers.GetValueOrDefault(Server)).ToFin(Unrouted))
+        from entry in IO.lift(Optional(rows.McpServers.GetValueOrDefault(Server)).ToFin(s_unrouted))
         from row in Wire.Read(entry.GetRawText(), Wire.Default.Row)
         select (Func<IClientTransport>)(() => new StdioClientTransport(new() { Name = Server, Command = row.Command, Arguments = row.Args, EnvironmentVariables = row.Env }));
 
