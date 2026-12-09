@@ -100,11 +100,11 @@ public static partial class RhinoProcess {
     private static partial IDisposable? Reserve() {
         FileStream lease = new(Path.Combine(Path.GetTempPath(), "rhino-test-host.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         try {
-            int major = SdkBuild.Major;
-            NSRunningApplication[] interactive = NSRunningApplication.GetRunningApplications(string.Create(CultureInfo.InvariantCulture, $"com.mcneel.rhinoceros.{major}"));
+            string bundle = NSBundle.FromPath(Option("RhinoApplication")).BundleIdentifier;
+            NSRunningApplication[] interactive = NSRunningApplication.GetRunningApplications(bundle);
             return interactive.Length is 0
                 ? lease
-                : throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"Interactive Rhino {major} is running (PID {string.Join(", ", interactive.Select(static app => app.ProcessIdentifier))}); the test host cannot share its Cloud Zoo lease."));
+                : throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"Interactive {bundle} is running (PID {string.Join(", ", interactive.Select(static app => app.ProcessIdentifier))}); the test host cannot share its Cloud Zoo lease."));
         } catch {
             lease.Dispose();
             throw;
