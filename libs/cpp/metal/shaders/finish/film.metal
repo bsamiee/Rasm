@@ -1,6 +1,7 @@
 #include "metal/shaders/finish/film.h"
 #include "metal/shaders/shared/fields.h"
 #include "metal/shaders/shared/hash.h"
+#include "metal/shaders/shared/iris.h"
 #include "metal/shaders/shared/noise.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -38,8 +39,33 @@ inline auto hairs(constant Damage_marks& marks, const uint field, const float2 o
 }
 
 inline auto spots(const Spot_parameters spot, const uint index, const float2 point, const float side, const rasm_metal_table_texture rule) -> float2 {
+    const Cell_parameters cells = spot.cells;
     const uint field = mark_shot(spot.mark.seed, index);
-    return mark_shown(spot.mark.likelihood, field) ? point_disc(spot.cells, point, side, field, spot.mark.white, rule) : float2(0.0F);
+    if (!mark_shown(spot.mark.likelihood, field)) {
+        return float2(0.0F);
+    }
+    const uint sites = branch(field, 0U);
+    const uint colors = branch(field, 1U);
+    const float width = 1.0F / (cells.spacing * side);
+    const float2 at = point / cells.spacing;
+    const int2 low = int2(metal::floor(at - width / 2.0F - cells.randomness - cells.largest));
+    const int2 high = int2(metal::floor(at + width / 2.0F + cells.largest));
+    float2 disc = float2(0.0F);
+    for (int line = low.y; line <= high.y; ++line) {
+        for (int column = low.x; column <= high.x; ++column) {
+            const int4 cell = int4(column, line, 0, 0);
+            const float4 draw = uniforms(cell, colors);
+            if (!(draw.x < cells.density)) {
+                continue;
+            }
+            const float2 drawn = cell_draw(cells, draw);
+            const float2 site = float2(column, line) + uniforms(cell, sites).xy * cells.randomness;
+            const float4 box = float4(at - width / 2.0F - site, at + width / 2.0F - site);
+            const float weight = drawn.x > 0.0F ? metal::min(iris_mass(cells.disc, drawn.x, cells.softness * drawn.x, box, rule) * drawn.y / (width * width), 1.0F) : 0.0F;
+            disc = float2(disc.x + weight * (1.0F - disc.x), metal::mix(disc.y, draw.x / cells.density < spot.mark.white ? 1.0F : 0.0F, weight));
+        }
+    }
+    return disc;
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

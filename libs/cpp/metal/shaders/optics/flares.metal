@@ -18,10 +18,6 @@ inline auto anchor_point(const Anchor_parameters anchor) -> Optional<Projected> 
     return {source.value, source.has_value && metal::all(metal::isfinite(source.value.point)) && !metal::isnan(source.value.depth)};
 }
 
-inline auto anchor_hidden(const metal::texture2d<float, metal::access::read> depth, const int2 pixel, const float source) -> bool {
-    return metal::all(pixel >= 0 && pixel < int2(uint2(depth.get_width(), depth.get_height()))) && depth.read(uint2(pixel)).r < source;
-}
-
 // --- [ELEMENTS]
 
 inline auto flare_color(const metal::texture2d<float, metal::access::read> table, const uint element, const float tone) -> float3 {
@@ -168,7 +164,8 @@ inline auto ray_marched(constant Ray_march& parameters, const metal::texture2d<f
                               constant Ray_occlusion& parameters [[buffer(0)]],
                               const uint2 position [[thread_position_in_grid]]) {
     const Optional<Projected> source = anchor_point(parameters.anchor);
-    output.write(source.has_value && anchor_hidden(depth, int2(position), source.value.depth) ? float4(0.0F) : light.read(position), position);
+    const bool hidden = source.has_value && metal::all(position < uint2(depth.get_width(), depth.get_height())) && depth.read(position).r < source.value.depth;
+    output.write(hidden ? float4(0.0F) : light.read(position), position);
 }
 
 [[kernel]] void ray_march(metal::texture2d<float, metal::access::write> output [[texture(0)]],

@@ -1,3 +1,4 @@
+#include "metal/shaders/finish/television.h"
 #include "metal/shaders/finish/video.h"
 #include "metal/shaders/shared/hash.h"
 #include "metal/shaders/shared/shader_types.h"
@@ -36,7 +37,7 @@ inline auto line_jitter(const metal::texture2d<float, metal::access::read> taps,
     const uint2 position = grid_position(within, origin);
     const uint field = seeded(parameters.seed);
     const float height = float(output.get_height());
-    const int line = int(ulong(position.y) * ulong(parameters.lines) / ulong(output.get_height()));
+    const int line = int(scanline(position.y, parameters.lines, output.get_height()));
     const float y = float(position.y) + 0.5F;
     const float crest = y - parameters.crest;
     const float wrinkle = parameters.wrinkle * metal::max(0.0F, 1.0F - metal::abs(crest - metal::floor(crest / height + 0.5F) * height) / parameters.wrinkle_band);

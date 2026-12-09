@@ -316,10 +316,8 @@ inline auto traced(const device uchar* const record, const Traced at, const floa
     }
     case coordinate_map_code_reprojection: {
         const device Reprojection_map_parameters& reprojection = parameters_of<Reprojection_map_parameters>(record);
-        const Optional<Window> from =
-            reprojection.output.kind == rasm_metal_projection_code_fitted ? fitted_window(reprojection.output, reprojection.output_window) : Optional<Window>{window_of(reprojection.output), true};
-        const Optional<Window> into =
-            reprojection.input.kind == rasm_metal_projection_code_fitted ? fitted_window(reprojection.input, reprojection.input_window) : Optional<Window>{window_of(reprojection.input), true};
+        const Optional<Window> from = lens_window(reprojection.output, reprojection.output_window);
+        const Optional<Window> into = lens_window(reprojection.input, reprojection.input_window);
         if (!from.has_value || !into.has_value) {
             return {at.point, 0.0F, map};
         }

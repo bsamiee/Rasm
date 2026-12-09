@@ -14,8 +14,8 @@
                           constant Fog_layer& parameters [[buffer(0)]],
                           const uint2 position [[thread_position_in_grid]]) {
     const Optional<Ray> sight = ray(parameters.lens, window_of(parameters.lens), float2(position) + 0.5F);
-    const float path =
-        sight.has_value ? extinction_path(depth.read(position).r / view_depth(parameters.lens, sight.value.direction), parameters.start, parameters.attenuation, parameters.cutoff) : 0.0F;
+    const float distance = depth.read(position).r / view_depth(parameters.lens, sight.value.direction);
+    const float path = sight.has_value && distance > parameters.start && distance <= parameters.cutoff ? (distance - parameters.start) / parameters.attenuation : 0.0F;
     if (path == 0.0F) {
         output.write(float4(0.0F), position);
         return;
@@ -25,7 +25,7 @@
         const float4 point = float4(transform(parameters.frame) * float3(float2(position), 1.0F), 0.0F, path);
         density = metal::max(1.0F + parameters.variation * (2.0F * noise_sample(parameters.noise, point, seeded(parameters.seed)).value - 1.0F), 0.0F);
     }
-    const float coverage = extinction(path, density);
+    const float coverage = metal::isinf(path) ? 1.0F : optical_coverage(path * density);
     const float4 medium = ramp_sample(colors, 0U, colors.get_width(), 0.0F, coverage);
     const float opacity = coverage * medium.a;
     output.write(float4(medium.rgb * opacity, opacity), position);

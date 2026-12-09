@@ -343,15 +343,9 @@ inline auto spot_coverage(const rasm_metal_spot_function_code spot, const float2
 
 // --- [MEDIA]
 
-inline auto extinction_path(const float distance, const float start, const float attenuation, const float cutoff) -> float {
-    return distance > start && distance <= cutoff ? (distance - start) / attenuation : 0.0F;
-}
-
 inline auto optical_coverage(const float optical_depth) -> float {
     const float half_depth = optical_depth / 2.0F;
     return metal::abs(half_depth) < 0.25F ? (2.0F * metal::precise::sinh(half_depth)) * metal::exp(-half_depth) : 1.0F - metal::exp(-optical_depth);
 }
-
-inline auto extinction(const float path, const float density) -> float { return metal::isinf(path) ? 1.0F : optical_coverage(path * density); }
 
 #endif
