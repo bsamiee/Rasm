@@ -4,7 +4,7 @@
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[stitchable]] half4 refractLayer(float2 position, SwiftUI::Layer layer, float4 lens, float radius, float feather, float bend, float dispersion, float frost) {
+[[stitchable]] half4 refract_layer(float2 position, SwiftUI::Layer layer, float4 lens, float radius, float feather, float bend, float dispersion, float frost) {
     const float2 local = position - lens.xy;
     const float2 offset = metal::abs(local);
     const float2 edges = offset - lens.zw;
@@ -23,8 +23,8 @@
         return layer.sample(position);
     }
 
-    const float rimWidth = metal::max(0.5F * metal::min(lens.z, lens.w), feather);
-    const float rim = metal::smoothstep(-rimWidth, 0.0F, distance);
+    const float rim_width = metal::max(0.5F * metal::min(lens.z, lens.w), feather);
+    const float rim = metal::smoothstep(-rim_width, 0.0F, distance);
     const float2 source = position + local * (bend * metal::mix(-0.8F, 1.0F, rim));
     float4 refracted = float4(layer.sample(source));
     if (rim > 0.0F && dispersion != 0.0F) {

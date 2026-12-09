@@ -27,7 +27,8 @@
         {
             "plugin": "@rasm/nx-swift",
             "options": {
-                "outputPath": ".artifacts/swift/{projectName}"
+                "outputPath": ".artifacts/swift/{projectName}",
+                "metalConfig": ".config/metal.cfg"
             }
         },
         "@rasm/nx-rust",

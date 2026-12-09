@@ -99,5 +99,6 @@
     <ItemGroup Label="Package Files">
         <None Include="@(BindingHeader->WithMetadataValue('MethodClassName', 'MetalTypes'))" Pack="true" PackagePath="include/metal/shaders/shared/" />
         <None Include="$(RepositoryRoot).config/ClangSharp.targets" Pack="true" PackagePath="buildTransitive/ClangSharp.targets" />
+        <None Include="$(MetalConfigFile)" Pack="true" PackagePath="buildTransitive/metal.cfg" />
     </ItemGroup>
 </Project>

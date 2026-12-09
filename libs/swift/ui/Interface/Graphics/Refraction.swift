@@ -39,7 +39,7 @@ private struct RefractionEffect: ViewModifier {
         let reach = (lens.highHalf + feather) * bend + max(dispersion, frost)
 
         content.layerEffect(
-            Self.library.refractLayer(
+            Self.library.refract_layer(
                 .float4(lens.x, lens.y, lens.z, lens.w),
                 .float(radius),
                 .float(feather),

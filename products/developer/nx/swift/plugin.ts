@@ -50,7 +50,7 @@ const SPARKLE_CREDENTIALS = ['SPARKLE_ED_PRIVATE_KEY', 'SPARKLE_FEED_BUCKET', 'R
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Options extends Schema.Opaque<Options>()(Schema.Struct(Struct.Record(['outputPath', 'exportOptions'], Schema.optionalKey(Schema.NonEmptyString)))) {}
+class Options extends Schema.Opaque<Options>()(Schema.Struct(Struct.Record(['outputPath', 'exportOptions', 'metalConfig'], Schema.optionalKey(Schema.NonEmptyString)))) {}
 
 const Strings = Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])));
 const PackageFiles = Schema.fromJsonString(Schema.Struct({ files: Strings }));
@@ -305,7 +305,7 @@ const base = createPlugin({
                       const workspaces = reported.filter((container) => extname(container.path) === '.xcworkspace' && container.projects.includes(containerPath));
                       return Predicate.isTupleOf(workspaces, 1) ? workspaces[0].path : containerPath;
                   };
-                  const extraInputs = Option.toArray(xcconfig).map((at) => normalizePath(relative(workspaceRoot, resolve(workspaceRoot, at))));
+                  const extraInputs = [...Option.toArray(xcconfig), ...Array.fromNullishOr(options.metalConfig)].map((at) => normalizePath(relative(workspaceRoot, resolve(workspaceRoot, at))));
                   const analyzedContainers = reported.map((container) => {
                       const { path, schemes } = container;
                       const listing = extname(path) === '.xcworkspace';

@@ -178,7 +178,7 @@ let userInterface: [Target] = [
             .product(name: "OrderedCollections", package: "swift-collections"),
         ],
         path: "libs/swift/ui/Interface",
-        resources: [.process("Graphics/Refraction.metal"), .process("Localizable.xcstrings")],
+        resources: [.process("Graphics/refraction.metal"), .process("Localizable.xcstrings")],
     ),
     .target(name: "Windowing", dependencies: ["Host"], path: "libs/swift/ui/Windowing"),
 ]
