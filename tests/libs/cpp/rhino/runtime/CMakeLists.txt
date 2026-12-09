@@ -11,20 +11,21 @@ find_package(magic_enum CONFIG REQUIRED)
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
-add_executable(rasm-rhino-runtime-tests pool.test.cpp)
+add_executable(rasm-rhino-runtime-tests handles_test.cpp)
 target_link_libraries(rasm-rhino-runtime-tests PRIVATE rasm-rhino-runtime Catch2::Catch2WithMain magic_enum::magic_enum)
 add_test(NAME rasm-rhino-runtime-tests COMMAND rasm-rhino-runtime-tests --warn NoAssertions)
 
+set(fuzzer rasm-rhino-runtime-handles-fuzzer)
 if("fuzzer-no-link" IN_LIST RASM_SANITIZERS)
-    add_executable(rasm-rhino-runtime-fuzz pool.fuzz.cpp)
-    target_link_options(rasm-rhino-runtime-fuzz PRIVATE -fsanitize=fuzzer)
+    add_executable(${fuzzer} handles_fuzzer.cpp)
+    target_link_options(${fuzzer} PRIVATE -fsanitize=fuzzer)
     add_test(
-        NAME rasm-rhino-runtime-fuzz
+        NAME ${fuzzer}
         COMMAND
-            rasm-rhino-runtime-fuzz -runs=100000 -max_len=64 -rss_limit_mb=0 -malloc_limit_mb=2048 -create_missing_dirs=1
-            "-artifact_prefix=${CMAKE_SOURCE_DIR}/.artifacts/crashes/rasm-rhino-runtime-fuzz-" "${CMAKE_CURRENT_BINARY_DIR}/corpus" "${CMAKE_CURRENT_SOURCE_DIR}/corpus"
+            ${fuzzer} -runs=100000 -max_len=64 -rss_limit_mb=0 -malloc_limit_mb=2048 -create_missing_dirs=1 "-artifact_prefix=${CMAKE_SOURCE_DIR}/.artifacts/crashes/${fuzzer}-"
+            "${CMAKE_CURRENT_BINARY_DIR}/${fuzzer}_corpus" "${CMAKE_CURRENT_SOURCE_DIR}/handles_fuzzer_seed_corpus"
     )
 else()
-    add_library(rasm-rhino-runtime-fuzz OBJECT pool.fuzz.cpp)
+    add_library(${fuzzer} OBJECT handles_fuzzer.cpp)
 endif()
-target_link_libraries(rasm-rhino-runtime-fuzz PRIVATE rasm-rhino-runtime magic_enum::magic_enum)
+target_link_libraries(${fuzzer} PRIVATE rasm-rhino-runtime magic_enum::magic_enum)
