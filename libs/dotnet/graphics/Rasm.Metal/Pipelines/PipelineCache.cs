@@ -526,6 +526,15 @@ internal static class ShaderCalls {
                     band = grid.Lattice.Band,
                 }),
                 [Table(grid.Encoding, grid.Line, grid.Cell, grid.Alternate)]),
+            shapeLayer: static shape => Kernel(
+                new PixelKernel<Shape_layer>(new Shape_layer {
+                    frame = shape.Frame, gate = s_shapeGate, seed = shape.Seed.Parameters, band = shape.Band, outline_offset = shape.OutlineOffset, outline_width = shape.OutlineWidth,
+                    roughness = shape.Roughness, inverted = shape.Inverted.Flag,
+                }),
+                [shape.Distances, Table(shape.Encoding, [.. shape.Outline.Cons(shape.Fill.ToSeq())])]),
+            bolt: static bolt => Kernel(
+                new PixelKernel<Bolt_field>(new Bolt_field { frame = bolt.Frame }),
+                [new PixelPass.Kernel(new PixelKernel<Bolt_path>(ParameterMaps.Map(bolt)), [], PixelExtent.Validated((1 << (int)Bolt_limit.levels) + 1, 1 + bolt.Branches).ThrowIfFail())]),
             glitchOffsets: static offsets => Kernel(new PixelKernel<Glitch_offsets>(ParameterMaps.Map(offsets)), []),
             glitchCorruption: static corruption => Kernel(new PixelKernel<Glitch_corruption>(ParameterMaps.Map(corruption)), [corruption.Planes]),
             videoSync: static sync => Kernel(new PixelKernel<Video_sync>(ParameterMaps.Map(sync)) {
@@ -539,6 +548,8 @@ internal static class ShaderCalls {
     private static readonly PixelExtent s_acesColumns = PixelExtent.Validated(363, 3).ThrowIfFail();
     private static readonly PixelExtent s_rampBins = PixelExtent.Validated(64, 64).ThrowIfFail();
     private static readonly PixelExtent s_rampBlocks = PixelExtent.Validated(8, 8).ThrowIfFail();
+    private static readonly rasm_metal_noise_source_parameters s_shapeGate =
+        new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Four, Octaves.Create(15f, 0.9f, 2f), 1.9f, Fractal.RidgedMultifractal, 0f, 74.5f)).Parameters;
 
     internal static PixelPass Lit(SignalLight light) =>
         new PixelPass.Point(new PixelPass.Kernel(new PixelKernel<Signal_color>(new Signal_color { color = new Vector4(light.Linear.AsVector3(), 1f) }), [], s_texel), light.Encoding);

@@ -126,6 +126,8 @@ internal static class Fourier {
             stripes: static (_, stripes) => Unsupported(stripes),
             cornerColors: static (_, corners) => Unsupported(corners),
             grid: static (_, grid) => Unsupported(grid),
+            shapeLayer: static (_, shape) => Unsupported(shape),
+            bolt: static (_, bolt) => Unsupported(bolt),
             glitchOffsets: static (_, offsets) => Unsupported(offsets),
             glitchCorruption: static (_, corruption) => Unsupported(corruption),
             videoSync: static (_, sync) => Unsupported(sync));

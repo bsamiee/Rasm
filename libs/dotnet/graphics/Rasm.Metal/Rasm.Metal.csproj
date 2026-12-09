@@ -74,13 +74,13 @@
         <MetalSource Include="$(MetalIncludeRoot)metal/shaders/color/composite.metal;$(MetalIncludeRoot)metal/shaders/color/transforms.metal" />
         <MetalSource Include="$(MetalIncludeRoot)metal/shaders/finish/glitch.metal;$(MetalIncludeRoot)metal/shaders/finish/quantization.metal;$(MetalIncludeRoot)metal/shaders/finish/video.metal" />
         <MetalSource Include="$(MetalIncludeRoot)metal/shaders/optics/filtering.metal;$(MetalIncludeRoot)metal/shaders/optics/warping.metal" />
-        <MetalSource Include="$(MetalIncludeRoot)metal/shaders/procedural/patterns.metal;$(MetalIncludeRoot)metal/shaders/procedural/procedural.metal" />
+        <MetalSource Include="$(MetalIncludeRoot)metal/shaders/procedural/patterns.metal;$(MetalIncludeRoot)metal/shaders/procedural/procedural.metal;$(MetalIncludeRoot)metal/shaders/procedural/shapes.metal" />
         <MetalSource Include="$(MetalIncludeRoot)metal/shaders/render/guides.metal;$(MetalIncludeRoot)metal/shaders/render/positional.metal;$(MetalIncludeRoot)metal/shaders/render/present.metal" />
         <MetalHeader Include="$(MetalIncludeRoot)metal/shaders/analysis/sorting.h;$(MetalIncludeRoot)metal/shaders/analysis/statistics.h;$(MetalIncludeRoot)metal/shaders/analysis/studio_lighting.h" />
         <MetalHeader Include="$(MetalIncludeRoot)metal/shaders/color/aces.h;$(MetalIncludeRoot)metal/shaders/color/blend.h;$(MetalIncludeRoot)metal/shaders/color/gamuts.h;$(MetalIncludeRoot)metal/shaders/color/grading.h;$(MetalIncludeRoot)metal/shaders/color/luts.h;$(MetalIncludeRoot)metal/shaders/color/tone.h;$(MetalIncludeRoot)metal/shaders/color/transfers.h" />
         <MetalHeader Include="$(MetalIncludeRoot)metal/shaders/finish/dither.h;$(MetalIncludeRoot)metal/shaders/finish/glitch.h;$(MetalIncludeRoot)metal/shaders/finish/television.h;$(MetalIncludeRoot)metal/shaders/finish/video.h" />
         <MetalHeader Include="$(MetalIncludeRoot)metal/shaders/optics/filtering.h;$(MetalIncludeRoot)metal/shaders/optics/maps.h" />
-        <MetalHeader Include="$(MetalIncludeRoot)metal/shaders/procedural/patterns.h" />
+        <MetalHeader Include="$(MetalIncludeRoot)metal/shaders/procedural/patterns.h;$(MetalIncludeRoot)metal/shaders/procedural/shapes.h" />
         <MetalHeader Include="$(MetalIncludeRoot)metal/shaders/render/guides.h;$(MetalIncludeRoot)metal/shaders/render/positional.h;$(MetalIncludeRoot)metal/shaders/render/present.h" />
         <BindingHeader Include="$(MetalIncludeRoot)metal/shaders/shared/*.h" MethodClassName="MetalTypes" Namespace="$(RootNamespace).Interop" IncludeDirectory="$(MetalIncludeRoot)" Access="Public" />
         <BindingHeader Include="@(MetalHeader)" MethodClassName="InternalMetalTypes" Namespace="$(RootNamespace).Shaders" IncludeDirectory="$(MetalIncludeRoot)" Using="Rasm.Metal.Interop" />

@@ -346,6 +346,9 @@ internal static partial class ParameterMaps {
 
     internal static partial Bright_pass_parameters Map(PositionalOperation.BrightPass source);
 
+    [MapProperty(nameof(ProceduralField.Bolt.BranchAngle), nameof(Bolt_path.spread))]
+    internal static partial Bolt_path Map(ProceduralField.Bolt source);
+
     [MapProperty(nameof(ProceduralField.GlitchOffsets.TearPeriod), nameof(Glitch_offsets.tear_period))]
     internal static partial Glitch_offsets Map(ProceduralField.GlitchOffsets source);
 

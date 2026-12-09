@@ -2,8 +2,6 @@ using System.Numerics;
 using Darkroom.Chain;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
-using Rasm.Metal;
-using Rasm.Metal.Interop;
 using UnitsNet;
 using Wacton.Unicolour;
 
@@ -54,9 +52,6 @@ internal sealed record ShapePrimitive(ShapeKind Kind, FieldPlacement Placement, 
 }
 
 internal sealed record ShapeStyle(Unicolour Outline, bool Inverted) {
-    private static readonly rasm_metal_noise_source_parameters s_gate =
-        new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Four, Octaves.Create(15f, 0.9f, 2f), 1.9f, Fractal.RidgedMultifractal, 0f, 74.5f)).Parameters;
-
     public Option<Unicolour> Fill { get; init; }
     public Option<ShortSideLength> OutlineWidth { get; init; }
     public Option<ShortSideLength> OutlineOffset { get; init; }
@@ -65,18 +60,15 @@ internal sealed record ShapeStyle(Unicolour Outline, bool Inverted) {
 
     public static ShapeStyle Default { get; } = new(new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d), Inverted: false) { Fill = new Unicolour(ColourSpace.Rgb, 1d, 1d, 1d) };
 
-    public Fin<PixelPass> Layer(DistanceField field, PassContext context, int seed) =>
+    public PixelPass Layer(DistanceField field, PassContext context, int seed) =>
         FieldPlacement.Default.Frame(context.Extent) switch {
             var frame => Layer(new PixelPass.Generated(context.Extent, new ProceduralField.Distance(field, frame)), frame, context, NoiseStream.Shapes.Seed(seed)),
         };
 
-    public Fin<PixelPass> Layer(PixelPass distances, Matrix3x2 frame, PassContext context, HashSeed seed) =>
-        RampTables.Table(RampTables.Lights(Outline.Cons(Fill.ToSeq()), context.Working), context).Map(PixelPass (colors) => new PixelPass.Kernel(
-            new PixelKernel<Shape_layer>(new Shape_layer {
-                frame = frame, gate = s_gate, seed = seed.Parameters, band = Feather.Map(feather => DistanceField.Band(feather, context.Extent)).IfNone(1f) / context.Extent.ShortSide,
-                outline_offset = OutlineOffset.Share, outline_width = OutlineWidth.Share, roughness = Roughness.Share, inverted = Inverted.Flag,
-            }),
-            [distances, colors], context.Extent));
+    public PixelPass Layer(PixelPass distances, Matrix3x2 frame, PassContext context, HashSeed seed) =>
+        new PixelPass.Generated(context.Extent, new ProceduralField.ShapeLayer(
+            distances, frame, Outline, Fill, context.Encoding, Feather.Map(feather => DistanceField.Band(feather, context.Extent)).IfNone(1f) / context.Extent.ShortSide,
+            OutlineOffset.Share, OutlineWidth.Share, Roughness.Share, Inverted, seed));
 }
 
 internal sealed record Shapes(ShapePrimitive First, ShapePrimitive Second, float Progress, ShapeStyle Style, GeneratedLayer Layer, int Seed) : IPixelStage<Shapes> {
@@ -91,29 +83,24 @@ internal sealed record Shapes(ShapePrimitive First, ShapePrimitive Second, float
         from field in state.Operation.Match(
             Some: operation => state.Second.Field(context.Extent).Map(second => operation.Join(first, second, state.Smoothing.Share, state.Progress)),
             None: () => first)
-        from layer in state.Style.Layer(field, context, state.Seed)
-        select Some(state.Layer.Over(input, layer));
+        select Some(state.Layer.Over(input, state.Style.Layer(field, context, state.Seed)));
 }
 
 internal sealed record Lightning(
     FieldPlacement Placement, ShortSideLength Length, ShortSideLength Thickness, int Depth, float Displacement, int Branches, float Reach, Angle Spread, float Taper, float Speed,
     ShapeStyle Style, GeneratedLayer Layer, int Seed, Timing Timing, Hold Hold) : IPixelStage<Lightning> {
     public static Lightning Default { get; } = new(
-        FieldPlacement.Default, ShortSideLength.Create(1f / 2f), ShortSideLength.Create(0.01f / (5f - (4.5f * 0.5f)) * ReferenceFrame.GreaterSide), (int)Bolt_limit.levels, 0.5f, 3, 0.4f,
+        FieldPlacement.Default, ShortSideLength.Create(1f / 2f), ShortSideLength.Create(0.01f / (5f - (4.5f * 0.5f)) * ReferenceFrame.GreaterSide), 5, 0.5f, 3, 0.4f,
         Angle.FromRadians(0.5d), 0.5f, 1f / 0.05f, ShapeStyle.Default, GeneratedLayer.Added with { Exposure = 3f }, 0, Timing.Default, Hold.Create(Duration.FromMilliseconds(50)));
 
     public static Fin<Option<PixelPass>> Pass(Lightning state, PixelPass input, PassContext context) =>
-        from vertices in PixelExtent.Validated((1 << (int)Bolt_limit.levels) + 1, 1 + state.Branches)
-        let seed = NoiseStream.Lightning.Seed(state.Seed)
-        let frame = state.Placement.Frame(context.Extent)
-        let path = new PixelPass.Kernel(
-            new PixelKernel<Bolt_path>(new Bolt_path {
-                length = state.Length, thickness = state.Thickness, displacement = state.Displacement, reach = state.Reach, spread = (float)state.Spread.Radians, taper = state.Taper,
-                clock = 2f * state.Speed * (float)state.Hold.Held(state.Timing.At(context)).TotalSeconds, depth = state.Depth, seed = seed.Parameters,
-            }),
-            [], vertices)
-        from layer in state.Style.Layer(new PixelPass.Kernel(new PixelKernel<Bolt_field>(new Bolt_field { frame = frame }), [path], context.Extent), frame, context, seed)
-        select Some(state.Layer.Over(input, layer));
+        (Frame: state.Placement.Frame(context.Extent), Seed: NoiseStream.Lightning.Seed(state.Seed)) switch {
+            var (frame, seed) => Some(state.Layer.Over(input, state.Style.Layer(
+                new PixelPass.Generated(context.Extent, new ProceduralField.Bolt(
+                    frame, state.Length, state.Thickness, state.Displacement, state.Reach, state.Spread, state.Taper,
+                    2f * state.Speed * (float)state.Hold.Held(state.Timing.At(context)).TotalSeconds, state.Depth, state.Branches, seed)),
+                frame, context, seed))),
+        };
 }
 
 internal sealed record Letterbox(ShapeStyle Style, GeneratedLayer Layer, int Seed) : IPixelStage<Letterbox> {
@@ -138,6 +125,6 @@ internal sealed record Letterbox(ShapeStyle Style, GeneratedLayer Layer, int See
             - new Vector2(state.Inset.Share);
         float small = float.Min(half.X, half.Y);
         DistanceField window = small <= 0f ? new DistanceField.Empty() : new DistanceField.Box(half, float.Min(state.Radius.Share, small) / small);
-        return state.Style.Layer(window, context, state.Seed).Map(layer => Some(state.Layer.Over(input, layer)));
+        return Some(state.Layer.Over(input, state.Style.Layer(window, context, state.Seed)));
     }
 }

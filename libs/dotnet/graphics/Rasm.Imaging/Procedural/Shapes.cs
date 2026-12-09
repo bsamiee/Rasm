@@ -1,6 +1,8 @@
 using System.Numerics;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using UnitsNet;
+using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Procedural;
 
@@ -96,3 +98,12 @@ public abstract partial record DistanceField {
 }
 
 public sealed record Extinction(float Start, float AttenuationLength, Option<float> Cutoff = default);
+
+public abstract partial record ProceduralField {
+    public sealed record ShapeLayer(
+        PixelPass Distances, Matrix3x2 Frame, Unicolour Outline, Option<Unicolour> Fill, ColorEncoding Encoding, float Band, float OutlineOffset, float OutlineWidth, float Roughness, bool Inverted,
+        HashSeed Seed) : ProceduralField;
+
+    public sealed record Bolt(
+        Matrix3x2 Frame, float Length, float Thickness, float Displacement, float Reach, Angle BranchAngle, float Taper, float Clock, int Depth, int Branches, HashSeed Seed) : ProceduralField;
+}
