@@ -161,42 +161,17 @@ public sealed class CatchAllArmAnalyzer : DiagnosticAnalyzer {
     private static bool Open(IPatternOperation pattern, CancellationToken cancellation) {
         static bool Whole(ITypeSymbol? matched, IPatternOperation tested) =>
             matched is null or { SpecialType: SpecialType.System_Object } || SymbolEqualityComparer.Default.Equals(matched, tested.InputType);
-        static bool Leaf(IPatternOperation tested) => tested switch {
+        cancellation.ThrowIfCancellationRequested();
+        return pattern switch {
+            IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.Or } either => Open(either.LeftPattern, cancellation) || Open(either.RightPattern, cancellation),
+            IBinaryPatternOperation both => Open(both.LeftPattern, cancellation) && Open(both.RightPattern, cancellation),
+            IRecursivePatternOperation recursive => Whole(recursive.MatchedType, recursive) && recursive.PropertySubpatterns.IsEmpty
+                && recursive.DeconstructionSubpatterns.All(child => Open(child, cancellation)),
             IDiscardPatternOperation => true,
             IDeclarationPatternOperation declaration => Whole(declaration.MatchedType, declaration),
             ITypePatternOperation type => Whole(type.MatchedType, type),
             INegatedPatternOperation { Pattern: IConstantPatternOperation { Value.ConstantValue: { HasValue: true, Value: null } } } => true,
             _ => false,
         };
-        if (pattern is not (IBinaryPatternOperation or IRecursivePatternOperation)) return Leaf(pattern);
-        Dictionary<IPatternOperation, bool> results = [];
-        Stack<(IPatternOperation Pattern, bool Expanded)> pending = new([(pattern, false)]);
-        while (pending.Count is > 0) {
-            cancellation.ThrowIfCancellationRequested();
-            (IPatternOperation held, bool expanded) = pending.Pop();
-            switch (held) {
-                case IBinaryPatternOperation binary when !expanded:
-                    pending.Push((held, true));
-                    pending.Push((binary.RightPattern, false));
-                    pending.Push((binary.LeftPattern, false));
-                    break;
-                case IBinaryPatternOperation binary:
-                    results[held] = binary.OperatorKind is BinaryOperatorKind.Or
-                        ? results[binary.LeftPattern] || results[binary.RightPattern]
-                        : results[binary.LeftPattern] && results[binary.RightPattern];
-                    break;
-                case IRecursivePatternOperation recursive when Whole(recursive.MatchedType, recursive) && recursive.PropertySubpatterns.IsEmpty && !expanded:
-                    pending.Push((held, true));
-                    foreach (IPatternOperation child in recursive.DeconstructionSubpatterns) pending.Push((child, false));
-                    break;
-                case IRecursivePatternOperation recursive:
-                    results[held] = Whole(recursive.MatchedType, recursive) && recursive.PropertySubpatterns.IsEmpty && recursive.DeconstructionSubpatterns.All(child => results[child]);
-                    break;
-                default:
-                    results[held] = Leaf(held);
-                    break;
-            }
-        }
-        return results[pattern];
     }
 }

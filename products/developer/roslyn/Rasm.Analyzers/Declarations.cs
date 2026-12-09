@@ -130,20 +130,15 @@ public sealed class SingleReaderAnalyzer : DiagnosticAnalyzer {
                 IArgumentOperation { Parameter.Ordinal: 0, Parent: IInvocationOperation { TargetMethod: { } method, Arguments.Length: 2 } } => Among(method, contains),
                 _ => false,
             };
-        static bool Targeted(IOperation value) {
-            Stack<IOperation> remaining = new([value]);
-            while (remaining.Count is not 0) {
-                IOperation current = Stripped(remaining.Pop());
-                if (current is ICollectionExpressionOperation or IDefaultValueOperation or IAnonymousFunctionOperation or IDelegateCreationOperation or IThrowOperation
+        static bool Targeted(IOperation value) =>
+            Stripped(value) switch {
+                ICollectionExpressionOperation or IDefaultValueOperation or IAnonymousFunctionOperation or IDelegateCreationOperation or IThrowOperation
                     or ILiteralOperation { ConstantValue: { HasValue: true, Value: null } } or IObjectCreationOperation { Syntax: ImplicitObjectCreationExpressionSyntax }
-                    or IConditionalOperation { WhenFalse: null }) return true;
-                foreach (IOperation child in current.ChildOperations.Where(child =>
-                    (current is IConditionalOperation conditional && (child == conditional.WhenTrue || child == conditional.WhenFalse))
-                    || (current is ISwitchExpressionOperation && child is ISwitchExpressionArmOperation)
-                    || (current is ISwitchExpressionArmOperation arm && child == arm.Value))) remaining.Push(child);
-            }
-            return false;
-        }
+                    or IConditionalOperation { WhenFalse: null } => true,
+                IConditionalOperation { WhenTrue: var chosen, WhenFalse: { } otherwise } => Targeted(chosen) || Targeted(otherwise),
+                ISwitchExpressionOperation switched => switched.Arms.Any(static arm => Targeted(arm.Value)),
+                _ => false,
+            };
         static bool Pure(IOperation value) =>
             !value.DescendantsAndSelf().Any(static held => held is IInvocationOperation or IObjectCreationOperation or ITypeParameterObjectCreationOperation or IAnonymousObjectCreationOperation
                 or IArrayCreationOperation or ICollectionExpressionOperation or IAssignmentOperation or IIncrementOrDecrementOperation or IAwaitOperation or IAnonymousFunctionOperation
