@@ -352,13 +352,6 @@ auto vacate(Overlay& overlay, display::Clock::time_point now) -> bool {
     return stage_of(overlay.gesture) != Stage::commanded;
 }
 
-auto commit_pending(const std::weak_ptr<Overlay>& weak, input::Now& clock) -> void {
-    const std::shared_ptr<Overlay> overlay = weak.lock();
-    if (std::optional<Stepping> stepping = overlay == nullptr ? std::nullopt : extract<Stepping>(overlay->gesture)) {
-        commit_steps(*overlay, *std::move(stepping), clock());
-    }
-}
-
 auto escape(Overlay& overlay, const display::List& focused, const CRhinoMouseEventArgs& mouse, display::Clock::time_point now) -> bool {
     if (stage_of(overlay.gesture) == Stage::held) {
         revert(overlay, std::exchange(overlay.gesture, std::monostate{}), now);
@@ -394,15 +387,13 @@ auto enter_value(const std::shared_ptr<Overlay>& overlay, CRhinoDoc& document, P
 auto binding_of(const rasm_rhino_overlay& overlay) -> std::expected<Binding, Refusal> {
     const auto viewport = std::bit_cast<ON_UUID>(overlay.viewport);
     return build_from(
-        [&overlay](double delay, unsigned int document, unsigned int bound) {
+        [&overlay](unsigned int document, unsigned int bound) {
             return Binding{
-                .commit_delay = std::chrono::duration<double>{delay},
                 .owner = std::bit_cast<ON_UUID>(overlay.owner),
                 .document = document,
                 .viewport = bound,
             };
         },
-        positive(overlay.commit_delay),
         overlay.document == CRhinoDoc::NullRuntimeSerialNumber ? std::expected<unsigned int, Refusal>{CRhinoDoc::NullRuntimeSerialNumber}
                                                                : document_of(overlay.document).and_then([](const CRhinoDoc& document) -> std::expected<unsigned int, Refusal> {
                                                                      return require(!document.IsHeadless(), Refusal::unsupported).transform([&document] { return document.RuntimeSerialNumber(); });
@@ -744,12 +735,9 @@ auto Defined_user_interface_object<Base>::step(const CRhinoMouseEventArgs& mouse
         input::move(*list, stepping->held, component, input::step_value(*list, component, list->values[component].current, whole), now);
         display::redraw(*list);
     }
-    if ((event.phase & NSEventPhaseEnded) != 0U) {
+    if ((event.phase & NSEventPhaseEnded) != 0U || (event.phase == NSEventPhaseNone && whole != 0.0)) {
         commit_steps(*overlay, *std::move(stepping), now);
         return;
-    }
-    if (event.phase == NSEventPhaseNone) {
-        stepping->commit.arm(overlay->binding.commit_delay, [weak = overlay->weak_from_this()] { commit_pending(weak, display::Clock::now); });
     }
     overlay->gesture = *std::move(stepping);
 }
@@ -1108,7 +1096,7 @@ extern "C" rasm_rhino_status rasm_rhino_ui_object_add(rasm_rhino_session* sessio
         const auto found = std::ranges::find_if(overlays, [&binding](const std::weak_ptr<Overlay>& held) {
             const std::shared_ptr<Overlay> other = held.lock();
             return !ON_UuidIsNil(other->binding.owner) && ON_UuidCompare(other->binding.owner, binding.owner) == 0 && other->binding.document == binding.document
-                   && other->binding.viewport == binding.viewport && other->binding.commit_delay == binding.commit_delay;
+                   && other->binding.viewport == binding.viewport;
         });
         const std::shared_ptr<Overlay> shared = found != overlays.end() ? found->lock() : overlays.emplace_back(std::make_shared<Overlay>(state, binding)).lock();
         return shared->attach(list).and_then([&] {

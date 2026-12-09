@@ -436,7 +436,6 @@ public static unsafe class Hosts {
             shown,
             overlay: static (list, held) => Native.Acquire((held.Owner, held.Viewport, held.Document.Map(static doc => doc.RuntimeSerialNumber)), (session, attached) => {
                 rasm_rhino_overlay row = new() {
-                    commit_delay = Duration.FromMilliseconds(250d).TotalSeconds,
                     viewport = held.Viewport.IfNone(Guid.Empty),
                     owner = held.Owner.IfNone(Guid.Empty),
                     document = held.Document.Map(static doc => doc.RuntimeSerialNumber).IfNone(0u),

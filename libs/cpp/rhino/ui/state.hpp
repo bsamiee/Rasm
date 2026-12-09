@@ -1,6 +1,5 @@
 #pragma once
 
-#include <chrono>
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -12,7 +11,6 @@
 #include "rhino/display/lists.h"
 #include "rhino/display/state.hpp"
 #include "rhino/input/drags.hpp"
-#include "rhino/runtime/main_thread.hpp"
 #include "rhino/runtime/runtime.h"
 #include "rhino/runtime/status.hpp"
 
@@ -37,7 +35,6 @@ public:
 // --- [BINDINGS]
 
 struct Binding {
-    std::chrono::duration<double> commit_delay;
     ON_UUID owner;
     unsigned int document;
     unsigned int viewport;
@@ -111,7 +108,6 @@ struct Stepping {
     rasm_rhino_handle list;
     input::Hold held;
     CRhinoMouseEventArgs mouse;
-    Timer commit{};
     double steps{};
 };
 
