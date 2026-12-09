@@ -179,7 +179,7 @@ const buildTableMetadata = ({
     codecs,
     parts: wanted.map(Struct.pick(['kind', 'name', 'digest', 'columns'])),
 });
-const recodeColumns = (sql: SqlClient.SqlClient, { columns, mergeTree }: Table, held: TableMetadata['codecs']) =>
+const recodeColumns = (sql: SqlClient.SqlClient, { columns, mergeTree }: Pick<Table, 'columns' | 'mergeTree'>, held: TableMetadata['codecs']) =>
     Array.filterMap(Record.values(columns), ({ name }) => {
         const codec = Record.get(mergeTree.codecs, name);
         return Equal.equals(codec, Record.get(held, name)) ? Result.failVoid : Result.succeed(sql`MODIFY COLUMN ${sql(name)} ${sql.literal(Option.match(codec, { onNone: () => 'REMOVE CODEC', onSome: (chain) => `CODEC(${chain.join(', ')})` }))}`);

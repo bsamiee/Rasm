@@ -27,7 +27,7 @@ type TableOptions<F extends Fields> = {
         readonly include?: readonly (keyof F & string)[];
         readonly method?: IndexMethod;
     }[];
-    readonly references?: readonly { readonly columns: Array.NonEmptyReadonlyArray<keyof F & string>; readonly table: Table; readonly onDelete?: Table['references'][number]['onDelete'] }[];
+    readonly references?: readonly { readonly columns: Array.NonEmptyReadonlyArray<keyof F & string>; readonly table: { readonly rename: (transform: Parameters<Table['rename']>[0]) => Pick<Table, 'name' | 'key'> }; readonly onDelete?: Table['references'][number]['onDelete'] }[];
     readonly search?: { readonly columns: Array.NonEmptyReadonlyArray<keyof F & string>; readonly tokenizer: 'trigram' | Words };
     readonly withoutRowid?: true;
     readonly tenant?: { readonly column: NonNullKey<F>; readonly setting: string };

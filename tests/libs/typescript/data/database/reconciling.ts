@@ -205,8 +205,8 @@ const bounds: readonly { readonly field: keyof typeof valid; readonly accepted: 
     { field: 'step', accepted: 10, refused: 7 },
     { field: 'slug', accepted: 'straße', refused: 'Straße' },
     { field: 'shout', accepted: 'ÉTÉ', refused: 'Été' },
-    { field: 'count', accepted: 9_007_199_254_740_991, refused: 9_007_199_254_740_992 },
-    { field: 'count', accepted: -9_007_199_254_740_991, refused: -9_007_199_254_740_992 },
+    { field: 'count', accepted: Number.MAX_SAFE_INTEGER, refused: Number.MAX_SAFE_INTEGER + 1 },
+    { field: 'count', accepted: Number.MIN_SAFE_INTEGER, refused: Number.MIN_SAFE_INTEGER - 1 },
     { field: 'since', accepted: '2026-01-01T00:00:00.000Z', refused: '2025-12-31T23:59:59.999Z' },
     { field: 'wide', accepted: 7, refused: 8 },
     { field: 'wide', accepted: -7, refused: -8 },
@@ -254,7 +254,7 @@ const reconciling = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, st
             yield* Catalog.reconcile(declared([unions]));
             yield* store.command(sql`INSERT INTO unions ${sql.insert(row)}`);
             const textInReal = yield* Effect.flip(store.command(sql`INSERT INTO unions ${sql.insert({ ...row, id: 'b', real: 'not-a-number' })}`));
-            const unsafeWhole = yield* Effect.flip(store.command(sql`INSERT INTO unions ${sql.insert({ ...row, id: 'c', whole: 9_007_199_254_740_992 })}`));
+            const unsafeWhole = yield* Effect.flip(store.command(sql`INSERT INTO unions ${sql.insert({ ...row, id: 'c', whole: Number.MAX_SAFE_INTEGER + 1 })}`));
             assert.deepStrictEqual({ textInReal: textInReal._tag, unsafeWhole: store.fault(unsafeWhole), stored: yield* stored('unions') }, { textInReal: 'SqlError', unsafeWhole: store.check, stored: [row] });
         }),
     );

@@ -31,7 +31,7 @@ type Dialect = {
     readonly indexExpression?: (sql: SqlClient.SqlClient, expression: Statement.Fragment) => Statement.Fragment;
     readonly methods: readonly Table['indexes'][number]['method'][];
     readonly covering?: (sql: SqlClient.SqlClient, unique: boolean, include: readonly string[]) => { readonly keys: readonly Statement.Fragment[]; readonly clause: readonly Statement.Fragment[] };
-    readonly suffix?: (sql: SqlClient.SqlClient, table: Table) => Statement.Fragment;
+    readonly suffix?: (sql: SqlClient.SqlClient, table: Catalog['tables'][number]) => Statement.Fragment;
     readonly rename: (sql: SqlClient.SqlClient, from: string, to: Statement.Fragment) => Statement.Statement<object>;
     readonly fulltext?: (
         sql: SqlClient.SqlClient,
@@ -54,7 +54,7 @@ type Dialect = {
     ) => { readonly name: string; readonly parts: readonly string[]; readonly rule: Statement.Fragment; readonly text: (role: Statement.Fragment, target?: (name: string) => Statement.Fragment) => Statement.Statement<object> };
     readonly mergeTree?: true;
     readonly comment: (sql: SqlClient.SqlClient, name: string, identity: Identity) => { readonly inline?: Statement.Fragment; readonly trailing?: readonly Statement.Fragment[]; readonly statements?: (table: Statement.Fragment, column: Option.Option<string>) => readonly Statement.Statement<object>[] };
-    readonly refusals: (table: Table) => readonly ReconciliationError['findings'][number][];
+    readonly refusals: (table: Catalog['tables'][number]) => readonly ReconciliationError['findings'][number][];
 };
 type TableIndex = ReturnType<NonNullable<Dialect['fulltext']>>['indexes'][number] & { readonly declared: Option.Option<Table['indexes'][number]> };
 type CompiledTable = Effect.Success<ReturnType<typeof Reconciliation.ddl>>['tables'][number];

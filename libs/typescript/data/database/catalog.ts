@@ -12,7 +12,7 @@ type Planned = Effect.Success<ReturnType<Engine['Service']['plan']>>;
 // --- [MODELS] --------------------------------------------------------------------------
 
 class Catalog extends Data.Class<{
-    readonly tables: Array.NonEmptyReadonlyArray<Table>;
+    readonly tables: Array.NonEmptyReadonlyArray<Omit<Table, 'rename' | '~capabilities'> & { readonly rename: (transform: Parameters<Table['rename']>[0]) => Catalog['tables'][number] }>;
     readonly retired: readonly string[];
     readonly reader: Option.Option<string>;
     readonly timeouts: Option.Option<{ readonly lock: Duration.Duration; readonly transaction: Duration.Duration }>;
