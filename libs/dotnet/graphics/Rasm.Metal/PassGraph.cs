@@ -257,9 +257,9 @@ internal sealed class PassGraph(Func<ImageSource, UInt128> content) {
                 posterized: static (owner, posterized) => new Work.FusedChain(owner.Input, Straight([ShaderCalls.Posterized(posterized)])),
                 palette: static (owner, palette) => new Work.Palettized(owner.Input, palette, ShaderCalls.Palette(palette)),
                 jpeg: static (owner, jpeg) => new Work.Kernel(
-                    Parameters.Of(new JpegParameters {
-                        Quality = jpeg.Codec.Quality, Color = jpeg.Codec.Color.Code, Generations = jpeg.Generations, HasCoded = jpeg.Coded.IsSome.Flag,
-                        Width = (uint)jpeg.Coded.Map(static coded => coded.Width).IfNone(0), Height = (uint)jpeg.Coded.Map(static coded => coded.Height).IfNone(0),
+                    Parameters.Of(new Jpeg_parameters {
+                        quality = jpeg.Codec.Quality, color = jpeg.Codec.Color.Code, generations = jpeg.Generations, has_coded = jpeg.Coded.IsSome.Flag,
+                        width = (uint)jpeg.Coded.Map(static coded => coded.Width).IfNone(0), height = (uint)jpeg.Coded.Map(static coded => coded.Height).IfNone(0),
                     }).Called(ShaderCalls.Named(jpeg)) with { WorkUnits = 576L * long.Max(jpeg.Generations, 1) },
                     [owner.Input], [], None) {
                     Coded = jpeg.Coded.Map(coded => (coded, jpeg.Generations <= 0

@@ -8,12 +8,12 @@
 #define GRADIENT_CONSTANT static const
 #endif
 
-GRADIENT_CONSTANT float GradientScaleOne = 0.25F;
-GRADIENT_CONSTANT float GradientScaleTwo = 0.6616F;
-GRADIENT_CONSTANT float GradientScaleThree = 0.982F;
-GRADIENT_CONSTANT float GradientScaleFour = 0.8344F;
+GRADIENT_CONSTANT float rasm_metal_gradient_scale_one = 0.25F;
+GRADIENT_CONSTANT float rasm_metal_gradient_scale_two = 0.6616F;
+GRADIENT_CONSTANT float rasm_metal_gradient_scale_three = 0.982F;
+GRADIENT_CONSTANT float rasm_metal_gradient_scale_four = 0.8344F;
 
-GRADIENT_CONSTANT float LargestSlopeOne = 8.0F;
-GRADIENT_CONSTANT float LargestSlopeTwo = 3.0F;
-GRADIENT_CONSTANT float LargestSlopeThree = 2.0F;
-GRADIENT_CONSTANT float LargestSlopeFour = 3.0F;
+GRADIENT_CONSTANT float rasm_metal_largest_slope_one = 8.0F;
+GRADIENT_CONSTANT float rasm_metal_largest_slope_two = 3.0F;
+GRADIENT_CONSTANT float rasm_metal_largest_slope_three = 2.0F;
+GRADIENT_CONSTANT float rasm_metal_largest_slope_four = 3.0F;

@@ -1,8 +1,14 @@
+project(rasm-metal VERSION 0.1.0 DESCRIPTION "Metal, MetalFX, OIDN, and MPS native bridge through a C interface" LANGUAGES C)
+
+# --- [SHADERS] --------------------------------------------------------------------------
+
+file(GLOB_RECURSE shader_headers CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "shaders/*.h")
+add_library(rasm-metal-shaders INTERFACE)
+target_sources(rasm-metal-shaders INTERFACE FILE_SET HEADERS BASE_DIRS .. FILES ${shader_headers})
 if(NOT oidn IN_LIST VCPKG_MANIFEST_FEATURES)
     return()
 endif()
-
-project(rasm-metal VERSION 0.1.0 DESCRIPTION "Metal, MetalFX, OIDN, and MPS native bridge through a C interface" LANGUAGES C OBJCXX)
+enable_language(OBJCXX)
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 

@@ -5,20 +5,20 @@
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct GlitchOffsets {
-    packed_float2 Block;
-    packed_float2 Shift;
-    float Jitter;
-    float Density;
-    float Tear;
-    float TearPeriod;
-    SeedParameters Seed;
-} GlitchOffsets;
+typedef struct Glitch_offsets {
+    packed_float2 block;
+    packed_float2 shift;
+    float jitter;
+    float density;
+    float tear;
+    float tear_period;
+    rasm_metal_seed_parameters seed;
+} Glitch_offsets;
 
-typedef struct GlitchCorruption {
-    packed_float2 Block;
-    float Density;
-    float Luma;
-    float Chroma;
-    SeedParameters Seed;
-} GlitchCorruption;
+typedef struct Glitch_corruption {
+    packed_float2 block;
+    float density;
+    float luma;
+    float chroma;
+    rasm_metal_seed_parameters seed;
+} Glitch_corruption;

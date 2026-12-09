@@ -335,7 +335,7 @@ internal sealed class CommandStream(IMTLCommandBuffer first, TextureLease lease)
             MTLRegion.Create2D(column * wide, row * tall, nint.Min(wide, (nint)width - (column * wide)), nint.Min(tall, (nint)height - (row * tall)))));
     }
 
-    internal static Fin<Seq<(StepWindow Steps, long WorkUnits)>> Windows(nuint width, nuint height, int lag, long workUnits) {
+    internal static Fin<Seq<(rasm_metal_step_window Steps, long WorkUnits)>> Windows(nuint width, nuint height, int lag, long workUnits) {
         (long wide, long tall) = ((long)width, (long)height);
         long step = long.Min(tall, (wide + lag - 1) / lag) * long.Max(workUnits, 1L);
         long span = (WatchdogBudget - (wide * tall)) / step;
@@ -343,7 +343,7 @@ internal sealed class CommandStream(IMTLCommandBuffer first, TextureLease lease)
         return span < 1L
             ? Fault.Of(MetalReason.Timeout, (workUnits, lag, wide, tall))
             : toSeq(Range(0, (int)((steps + span - 1) / span))).Map(window => (window * span, long.Min(steps, (window + 1) * span)) switch {
-                var (start, end) => (new StepWindow { Start = (uint)start, End = (uint)end }, (step * (end - start)) + (start is 0L ? wide * tall : 0L)),
+                var (start, end) => (new rasm_metal_step_window { start = (uint)start, end = (uint)end }, (step * (end - start)) + (start is 0L ? wide * tall : 0L)),
             });
     }
 
@@ -662,7 +662,7 @@ internal sealed class CommandScope {
                     let height = codedExtent.IsSome ? PaddedLength(destination.Height, threads.Height) : destination.Height
                     from regions in CommandStream.Regions(width, height, work, threads)
                     select regions.Map(region => (
-                        Bound: Parameters.Of(new GridOrigin { X = (uint)region.Origin.X, Y = (uint)region.Origin.Y }).Bytes,
+                        Bound: Parameters.Of(new rasm_metal_grid_origin { x = (uint)region.Origin.X, y = (uint)region.Origin.Y }).Bytes,
                         Grid: new MTLSize(
                             nint.Min(region.Size.Width, (nint)destination.Width - region.Origin.X), nint.Min(region.Size.Height, (nint)destination.Height - region.Origin.Y), 1),
                         Group: threads,

@@ -2,6 +2,6 @@
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct DepthMeters {
-    float Meters;
-} DepthMeters;
+typedef struct Depth_meters {
+    float meters;
+} Depth_meters;

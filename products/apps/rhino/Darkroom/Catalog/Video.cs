@@ -143,17 +143,17 @@ internal sealed record AnalogVideo(
         let side = context.Extent.ShortSide
         from offsets in PixelExtent.Validated(1, height)
         let sync = new PixelPass.Kernel(
-            new PixelKernel<VideoSync>(new VideoSync {
-                Interlace = Interlace * side,
-                Jitter = (float)Jitter.Pixels(context.Extent),
-                Wrinkle = Wrinkle * side,
-                WrinkleBand = (float)WrinkleHeight.Pixels(context.Extent),
-                Switching = HeadSwitch * side,
-                SwitchBand = (float)HeadSwitchHeight.Pixels(context.Extent),
-                Crest = (float)((1d - Fraction((double)WrinkleRate * Now(context))) * height),
-                Bounce = (float)Bounce.Pixels(context.Extent),
-                Lines = Lines,
-                Seed = NoiseStream.VideoSync.Seed(Seed, Shot(context)).Parameters,
+            new PixelKernel<Video_sync>(new Video_sync {
+                interlace = Interlace * side,
+                jitter = (float)Jitter.Pixels(context.Extent),
+                wrinkle = Wrinkle * side,
+                wrinkle_band = (float)WrinkleHeight.Pixels(context.Extent),
+                switching = HeadSwitch * side,
+                switch_band = (float)HeadSwitchHeight.Pixels(context.Extent),
+                crest = (float)((1d - Fraction((double)WrinkleRate * Now(context))) * height),
+                bounce = (float)Bounce.Pixels(context.Extent),
+                lines = Lines,
+                seed = NoiseStream.VideoSync.Seed(Seed, Shot(context)).Parameters,
             }) { Taps = taps.Length, Tables = [table] },
             [], offsets)
         select input.Through(new CoordinateMap.Composed(

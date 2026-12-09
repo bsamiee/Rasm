@@ -4,8 +4,8 @@
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct PresentUniforms {
-    float Opacity;
-    uint32_t Flipped;
-    uint32_t SoftwareLinear;
-} PresentUniforms;
+typedef struct Present_uniforms {
+    float opacity;
+    uint32_t flipped;
+    uint32_t software_linear;
+} Present_uniforms;

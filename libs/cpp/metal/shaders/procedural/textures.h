@@ -6,21 +6,21 @@
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct NoiseLayer {
-    NoiseSourceParameters Noise;
-    NoiseSourceParameters WarpBasis;
-    packed_float3x2 Frame;
-    SeedParameters Seed;
-    uint32_t Colors;
-    float Warp;
-    uint32_t HasVortexShape;
-    int32_t Arms;
-    float Twist;
-    float Radius;
-    float Tunnel;
-    float Turns;
-    uint32_t HasEnvelope;
-    packed_float2 Envelope;
-    uint32_t HasExtinction;
-    float Extinction;
-} NoiseLayer;
+typedef struct Noise_layer {
+    rasm_metal_noise_source_parameters noise;
+    rasm_metal_noise_source_parameters warp_basis;
+    rasm_metal_packed_float3x2 frame;
+    rasm_metal_seed_parameters seed;
+    uint32_t colors;
+    float warp;
+    uint32_t has_vortex_shape;
+    int32_t arms;
+    float twist;
+    float radius;
+    float tunnel;
+    float turns;
+    uint32_t has_envelope;
+    packed_float2 envelope;
+    uint32_t has_extinction;
+    float extinction;
+} Noise_layer;

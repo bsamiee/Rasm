@@ -147,8 +147,8 @@ internal static class Sorting {
             spans: static (state, spans) => (
                 from keys in state.Scope.Scratch(state.Extent)
                 from _ in state.Scope.Dispatch(
-                    Parameters.Of(new SpansParameters {
-                        Axis = spans.Metric.Axis, Style = spans.Style.Parameters, Luminance = spans.Working.Luminance, Low = spans.Low, High = spans.High, Descending = spans.Direction.Descending.Flag,
+                    Parameters.Of(new Spans_parameters {
+                        axis = spans.Metric.Axis, style = spans.Style.Parameters, luminance = spans.Working.Luminance, low = spans.Low, high = spans.High, @descending = spans.Direction.Descending.Flag,
                     }).Called(ShaderCalls.Named(spans)),
                     keys, [state.Input])
                 from sorted in state.Scope.Execute(new SpanSort(state.Extent), [state.Input, keys], [state.Destination])

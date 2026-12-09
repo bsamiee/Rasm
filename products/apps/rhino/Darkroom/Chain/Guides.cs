@@ -23,7 +23,7 @@ internal static class GuideRoles {
         public PixelPass Measured(PixelPass plane, PixelExtent extent, Option<float> meters) =>
             role.Switch(
                 (Plane: plane, Extent: extent, Meters: meters),
-                depth: static held => held.Meters.Map(PixelPass (scale) => new PixelPass.Kernel(new PixelKernel<DepthMeters>(new DepthMeters { Meters = scale }), [held.Plane], held.Extent)).IfNone(held.Plane),
+                depth: static held => held.Meters.Map(PixelPass (scale) => new PixelPass.Kernel(new PixelKernel<Depth_meters>(new Depth_meters { meters = scale }), [held.Plane], held.Extent)).IfNone(held.Plane),
                 normal: static held => new PixelPass.Kernel(PixelKernel.Named(typeof(GuideRoles).Assembly, "unit_normals"), [held.Plane], held.Extent),
                 albedo: static held => held.Plane,
                 objectId: static held => held.Plane,

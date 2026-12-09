@@ -6,40 +6,40 @@
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct MarkParameters {
-    float Likelihood;
-    float White;
-    SeedParameters Seed;
-} MarkParameters;
+typedef struct Mark_parameters {
+    float likelihood;
+    float white;
+    rasm_metal_seed_parameters seed;
+} Mark_parameters;
 
-typedef struct SpotParameters {
-    MarkParameters Mark;
-    CellParameters Cells;
-} SpotParameters;
+typedef struct Spot_parameters {
+    Mark_parameters mark;
+    Cell_parameters cells;
+} Spot_parameters;
 
-typedef struct DamageMarks {
-    SpotParameters Specks;
-    SpotParameters Dirt;
-    SpotParameters Blotches;
-    MarkParameters Scratches;
-    float ScratchCount;
-    float ScratchWidth;
-    float ScratchDrift;
-    MarkParameters Hairs;
-    float HairShare;
-    float HairWidth;
-    float HairLength;
-    float HairCurl;
-    float HairDrift;
-    OctavesParameters StrandOctaves;
-    OctavesParameters SiteOctaves;
-    float SiteExponent;
-    float SiteRandomness;
-} DamageMarks;
+typedef struct Damage_marks {
+    Spot_parameters specks;
+    Spot_parameters dirt;
+    Spot_parameters blotches;
+    Mark_parameters scratches;
+    float scratch_count;
+    float scratch_width;
+    float scratch_drift;
+    Mark_parameters hairs;
+    float hair_share;
+    float hair_width;
+    float hair_length;
+    float hair_curl;
+    float hair_drift;
+    rasm_metal_octaves_parameters strand_octaves;
+    rasm_metal_octaves_parameters site_octaves;
+    float site_exponent;
+    float site_randomness;
+} Damage_marks;
 
-typedef struct FlickerGain {
-    float Depth;
-    float Position;
-    OctavesParameters Octaves;
-    SeedParameters Seed;
-} FlickerGain;
+typedef struct Flicker_gain {
+    float depth;
+    float position;
+    rasm_metal_octaves_parameters octaves;
+    rasm_metal_seed_parameters seed;
+} Flicker_gain;

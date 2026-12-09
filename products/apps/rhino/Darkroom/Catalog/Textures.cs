@@ -145,29 +145,29 @@ internal sealed record NoiseTexture(
         from table in RampTables.Table([.. colors.Samples, .. glow.ToSeq().Bind(static ramp => toSeq(ramp.Samples))], context)
         let time = state.Timing.At(context).TotalSeconds
         from noise in state.Noise.Parameters(time)
-        from warp in state.Warp is 0f ? default(NoiseSourceParameters) : (state.Noise with { Basis = state.WarpBasis }).Parameters(time)
+        from warp in state.Warp is 0f ? default(rasm_metal_noise_source_parameters) : (state.Noise with { Basis = state.WarpBasis }).Parameters(time)
         let vortex = state.VortexShape.IfNone(VortexField.Default)
         let turns = vortex.Spin * time
         let phase = (turns % 1d) + (double.FusedMultiplyAdd(vortex.Spin, time, -turns) % 1d)
         let envelope = state.Envelope.IfNone(FieldEnvelope.Default)
         select Some(state.Layer.Over(input, new PixelPass.Kernel(
-            new PixelKernel<NoiseLayer>(new NoiseLayer {
-                Noise = noise,
-                WarpBasis = warp,
-                Frame = state.Placement.Frame(context.Extent),
-                Seed = NoiseStream.NoiseTexture.Seed(state.Seed).Parameters,
-                Colors = (uint)colors.Samples.Length,
-                Warp = state.Warp,
-                HasVortexShape = state.VortexShape.IsSome.Flag,
-                Arms = vortex.Arms,
-                Twist = (float)vortex.Twist.Radians,
-                Radius = vortex.Radius,
-                Tunnel = vortex.Tunnel,
-                Turns = (float)(phase - double.Floor(phase)),
-                HasEnvelope = state.Envelope.IsSome.Flag,
-                Envelope = new Vector2(envelope.Width, envelope.Height),
-                HasExtinction = state.Extinction.IsSome.Flag,
-                Extinction = state.Extinction.IfNone(0f),
+            new PixelKernel<Noise_layer>(new Noise_layer {
+                noise = noise,
+                warp_basis = warp,
+                frame = state.Placement.Frame(context.Extent),
+                seed = NoiseStream.NoiseTexture.Seed(state.Seed).Parameters,
+                colors = (uint)colors.Samples.Length,
+                warp = state.Warp,
+                has_vortex_shape = state.VortexShape.IsSome.Flag,
+                arms = vortex.Arms,
+                twist = (float)vortex.Twist.Radians,
+                radius = vortex.Radius,
+                tunnel = vortex.Tunnel,
+                turns = (float)(phase - double.Floor(phase)),
+                has_envelope = state.Envelope.IsSome.Flag,
+                envelope = new Vector2(envelope.Width, envelope.Height),
+                has_extinction = state.Extinction.IsSome.Flag,
+                extinction = state.Extinction.IfNone(0f),
             }),
             [table], context.Extent)));
 }

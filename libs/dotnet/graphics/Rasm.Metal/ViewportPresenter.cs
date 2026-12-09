@@ -25,16 +25,16 @@ public sealed class ViewportPresenter(IMTLDevice device) : IDisposable {
     public Fin<Unit> Draw(IMTLRenderCommandEncoder encoder, PresentTarget target, IMTLTexture source, float opacity = 1f, bool flipY = false) =>
         PipelineCache.Cached(_pipelines, target, () => CreatePipeline(target)).Map(held => {
             using Lifetime<IMTLRenderPipelineState> pipeline = held;
-            PresentUniforms uniforms = new() {
-                Opacity = opacity,
-                Flipped = flipY.Flag,
-                SoftwareLinear = (!_supports32BitFloatFiltering && source.PixelFormat is MTLPixelFormat.R32Float or MTLPixelFormat.RG32Float or MTLPixelFormat.RGBA32Float).Flag,
+            Present_uniforms uniforms = new() {
+                opacity = opacity,
+                flipped = flipY.Flag,
+                software_linear = (!_supports32BitFloatFiltering && source.PixelFormat is MTLPixelFormat.R32Float or MTLPixelFormat.RG32Float or MTLPixelFormat.RGBA32Float).Flag,
             };
             encoder.SetRenderPipelineState(pipeline.Value);
             encoder.SetFragmentTexture(source, 0);
             unsafe {
-                encoder.SetVertexBytes((nint)(&uniforms), (nuint)sizeof(PresentUniforms), 0);
-                encoder.SetFragmentBytes((nint)(&uniforms), (nuint)sizeof(PresentUniforms), 0);
+                encoder.SetVertexBytes((nint)(&uniforms), (nuint)sizeof(Present_uniforms), 0);
+                encoder.SetFragmentBytes((nint)(&uniforms), (nuint)sizeof(Present_uniforms), 0);
             }
             encoder.DrawPrimitives(MTLPrimitiveType.Triangle, 0, 3);
             return unit;

@@ -112,7 +112,7 @@ internal static class Fourier {
             spread: static (state, spread) => spread.Function.Switch((state.Scope, state.Extent, state.Destination, Spread: spread),
                 veiling: static (held, veiling) => Blocked(
                     held.Scope, held.Extent, held.Destination,
-                    block => Parameters.Of(new SpreadVeilingParameters { DegreesPerPixel = (float)veiling.DegreesPerPixel, Block = block }).Called(ShaderCalls.Named(held.Spread, veiling)), []),
+                    block => Parameters.Of(new Spread_veiling_parameters { degrees_per_pixel = (float)veiling.DegreesPerPixel, block = block }).Called(ShaderCalls.Named(held.Spread, veiling)), []),
                 diffraction: static (held, diffraction) => Diffracted(held.Scope, diffraction, held.Extent, held.Destination),
                 bokeh: static (held, _) => Unsupported(held.Spread)),
             surface: static (_, surface) => Unsupported(surface),
@@ -130,7 +130,7 @@ internal static class Fourier {
          from normals in IO.lift(ShaderCalls.Generated(new ProceduralField.Normals(spectral.Seed, None)).ToFin(Fault.Of(ImagingReason.Unsupported, ShaderCalls.Named(spectral))))
          from drawn in scope.Dispatch(normals, draws, [])
          from shaped in scope.Dispatch(
-             new SpectralGain { Width = grid.Width, Height = grid.Height, Exponent = (float)spectral.Exponent, Scale = (float)spectral.Scale, Coverage = (float)spectral.Density }, gains, [])
+             new Spectral_gain { width = grid.Width, height = grid.Height, exponent = (float)spectral.Exponent, scale = (float)spectral.Scale, coverage = (float)spectral.Density }, gains, [])
          from speckled in scope.Execute(new SpectralNoise(extent, grid), [draws, gains], [destination])
          select speckled).Bracket();
 
@@ -143,10 +143,10 @@ internal static class Fourier {
             var framed when framed <= TexturePool.MaximumExtent => framed,
             _ => 2 * Length((int)double.Min(double.Ceiling(reach) + 2d, int.MaxValue / 4)),
         };
-        Parameters Lines(SpreadBlock block) =>
-            Parameters.Of(bind => new DiffractionLines {
-                Airy = (float)diffraction.Airy, Circumradius = (float)diffraction.Pupil.Circumradius, Block = block,
-                Matching = bind(new TextureBinding.Texels([.. rows.Map(row => new Vector4(row.Matching / total, row.Wavelength))], rows.Count)),
+        Parameters Lines(Spread_block block) =>
+            Parameters.Of(bind => new Diffraction_lines {
+                airy = (float)diffraction.Airy, circumradius = (float)diffraction.Pupil.Circumradius, block = block,
+                matching = bind(new TextureBinding.Texels([.. rows.Map(row => new Vector4(row.Matching / total, row.Wavelength))], rows.Count)),
             });
         return (
             from grid in IO.lift(PixelExtent.Validated(side, side))
@@ -158,13 +158,13 @@ internal static class Fourier {
             from swept in scope.Scratch(strip, 1)
             from sums in scope.Scratch(row, 1)
             from opened in scope.Dispatch(
-                Parameters.Of(bind => new DiffractionIrisParameters {
-                    Iris = diffraction.Pupil.Parameters, Side = side, Rule = bind(new TextureBinding.Texels([.. Iris.Quadrature.Select(static node => new Vector4(node, 0f, 0f))], Iris.Quadrature.Length)),
+                Parameters.Of(bind => new Diffraction_iris_parameters {
+                    iris = diffraction.Pupil.Parameters, side = side, rule = bind(new TextureBinding.Texels([.. Iris.Quadrature.Select(static node => new Vector4(node, 0f, 0f))], Iris.Quadrature.Length)),
                 }).Called(ShaderCalls.Named(diffraction, diffraction.Pupil)),
                 pupil, [])
             from transformed in scope.Execute(new PupilEnergy(side), [pupil], [energy])
             from drawn in scope.Dispatch(
-                Lines(new SpreadBlock { Width = extent.Width, Height = extent.Height }).Called(ShaderCalls.Named(default(DiffractionLines))) with {
+                Lines(new Spread_block { width = extent.Width, height = extent.Height }).Called(ShaderCalls.Named(default(Diffraction_lines))) with {
                     WorkUnits = (long)extent.Width * ((extent.Height + strip.Height - 1) / strip.Height),
                 },
                 swept, [energy])
@@ -173,11 +173,11 @@ internal static class Fourier {
             select spread).Bracket();
     }
 
-    private static IO<Unit> Blocked(CommandScope scope, PixelExtent spread, MPSImage destination, Func<SpreadBlock, KernelDispatch> dispatch, Seq<MPSImage> inputs) {
+    private static IO<Unit> Blocked(CommandScope scope, PixelExtent spread, MPSImage destination, Func<Spread_block, KernelDispatch> dispatch, Seq<MPSImage> inputs) {
         TensorImage layout = Layout(spread);
         int across = (spread.Width + layout.Extent.Width - 1) / layout.Extent.Width;
-        SpreadBlock Placed(int index) =>
-            new() { Width = spread.Width, Height = spread.Height, Left = index % across * layout.Extent.Width, Top = index / across * layout.Extent.Height };
+        Spread_block Placed(int index) =>
+            new() { width = spread.Width, height = spread.Height, left = index % across * layout.Extent.Width, top = index / across * layout.Extent.Height };
         return layout.Channels is 4
             ? scope.Dispatch(dispatch(Placed(0)), destination, inputs)
             : toSeq(Range(0, layout.Channels / 4)).TraverseM(index =>

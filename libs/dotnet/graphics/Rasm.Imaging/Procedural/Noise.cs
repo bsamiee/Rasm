@@ -108,8 +108,8 @@ public sealed partial class PerlinNoise {
     static partial void ValidateFactoryArguments(
         ref Fault<ImagingReason>? validationError, ref NoiseDimensions dimensions, ref Octaves octaves, ref float distortion, ref Fractal fractal, ref float offset, ref float gain) {
         double peak = dimensions.Map(
-            one: GradientNoise.GradientScaleOne * GradientNoise.LargestSlopeOne, two: GradientNoise.GradientScaleTwo * GradientNoise.LargestSlopeTwo,
-            three: GradientNoise.GradientScaleThree * GradientNoise.LargestSlopeThree, four: GradientNoise.GradientScaleFour * GradientNoise.LargestSlopeFour);
+            one: GradientNoise.rasm_metal_gradient_scale_one * GradientNoise.rasm_metal_largest_slope_one, two: GradientNoise.rasm_metal_gradient_scale_two * GradientNoise.rasm_metal_largest_slope_two,
+            three: GradientNoise.rasm_metal_gradient_scale_three * GradientNoise.rasm_metal_largest_slope_three, four: GradientNoise.rasm_metal_gradient_scale_four * GradientNoise.rasm_metal_largest_slope_four);
         validationError = float.IsFinite(offset) && float.IsFinite(gain) && double.Abs(distortion) * peak <= float.MaxValue && Bound(peak, octaves, fractal, offset) <= float.MaxValue
             ? null
             : Fault.Of(ImagingReason.Range, (dimensions, octaves, distortion, fractal, offset, gain));

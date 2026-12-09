@@ -45,17 +45,17 @@ internal sealed record Fog(NoiseSource Noise, float Variation, Length Start, flo
 
     private static Fin<PixelPass> Scattered(Fog state, ColorRamp colors, Projection lens, PixelPass depth, Length attenuation, PassContext context) =>
         from table in RampTables.Table(colors.Samples, context)
-        from noise in state.Variation is 0f ? default(NoiseSourceParameters) : state.Noise.Parameters(state.Timing.At(context).TotalSeconds)
+        from noise in state.Variation is 0f ? default(rasm_metal_noise_source_parameters) : state.Noise.Parameters(state.Timing.At(context).TotalSeconds)
         select (PixelPass)new PixelPass.Kernel(
-            new PixelKernel<FogLayer>(new FogLayer {
-                Lens = lens.Parameters,
-                Noise = noise,
-                Frame = FieldPlacement.Default.Frame(context.Extent),
-                Seed = NoiseStream.Fog.Seed(state.Seed).Parameters,
-                Start = (float)state.Start.Meters,
-                Attenuation = (float)attenuation.Meters,
-                Cutoff = state.Cutoff.Map(static cutoff => (float)cutoff.Meters).IfNone(float.PositiveInfinity),
-                Variation = state.Variation,
+            new PixelKernel<Fog_layer>(new Fog_layer {
+                lens = lens.Parameters,
+                noise = noise,
+                frame = FieldPlacement.Default.Frame(context.Extent),
+                seed = NoiseStream.Fog.Seed(state.Seed).Parameters,
+                start = (float)state.Start.Meters,
+                attenuation = (float)attenuation.Meters,
+                cutoff = state.Cutoff.Map(static cutoff => (float)cutoff.Meters).IfNone(float.PositiveInfinity),
+                variation = state.Variation,
             }),
             [table, depth], context.Extent);
 
@@ -82,22 +82,22 @@ internal sealed record Starfield(
         from clouds in RampTables.Of(state.NebulaColors, context.Working)
         from table in RampTables.Table([.. stars.Samples, .. clouds.Samples], context)
         let time = state.Timing.At(context).TotalSeconds
-        from nebula in state.NebulaDensity <= 0f ? default(NoiseSourceParameters) : state.Nebula.Parameters(time)
+        from nebula in state.NebulaDensity <= 0f ? default(rasm_metal_noise_source_parameters) : state.Nebula.Parameters(time)
         select Some(state.Layer.Over(input, new PixelPass.Kernel(
-            new PixelKernel<StarfieldLayer>(new StarfieldLayer {
-                Stars = state.Stars.Parameters,
-                Glint = new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Four, NoiseBasis.Perlin.Plain.Noise.Octaves, 0f, Fractal.Fbm, 0f, 1f)).Parameters,
-                Nebula = nebula,
-                Frame = state.Placement.Frame(context.Extent),
-                Seed = NoiseStream.Starfield.Seed(state.Seed).Parameters,
-                StarColors = (uint)stars.Samples.Length,
-                StarScale = state.StarScale,
-                StarRadius = state.StarRadius,
-                StarExposure = state.StarExposure,
-                Twinkle = state.Twinkle,
-                TwinklePhase = state.TwinkleRate * (float)time,
-                NebulaDensity = state.NebulaDensity,
-                NebulaExposure = state.NebulaExposure,
+            new PixelKernel<Starfield_layer>(new Starfield_layer {
+                stars = state.Stars.Parameters,
+                glint = new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Four, NoiseBasis.Perlin.Plain.Noise.Octaves, 0f, Fractal.Fbm, 0f, 1f)).Parameters,
+                nebula = nebula,
+                frame = state.Placement.Frame(context.Extent),
+                seed = NoiseStream.Starfield.Seed(state.Seed).Parameters,
+                star_colors = (uint)stars.Samples.Length,
+                star_scale = state.StarScale,
+                star_radius = state.StarRadius,
+                star_exposure = state.StarExposure,
+                twinkle = state.Twinkle,
+                twinkle_phase = state.TwinkleRate * (float)time,
+                nebula_density = state.NebulaDensity,
+                nebula_exposure = state.NebulaExposure,
             }),
             [table], context.Extent)));
 }

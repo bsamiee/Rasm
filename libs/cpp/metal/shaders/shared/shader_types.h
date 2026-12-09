@@ -3,16 +3,16 @@
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 #else
-#include <stdint.h>
+#include <stdint.h> // IWYU pragma: export
 #if __STDC_HOSTED__ && __has_include(<simd/packed.h>)
-#include <simd/packed.h>
+#include <simd/packed.h> // IWYU pragma: export
 #endif
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
-typedef metal::texture2d<float, metal::access::read> TableTexture;
+typedef metal::texture2d<float, metal::access::read> rasm_metal_table_texture;
 #else
 #if !__STDC_HOSTED__ || !__has_include(<simd/packed.h>)
 typedef struct packed_float2 {
@@ -34,57 +34,59 @@ typedef struct packed_float3 {
     float z;
 } packed_float3;
 
-typedef struct TableTexture {
-    uint64_t Handle;
-} TableTexture;
+typedef struct rasm_metal_table_texture {
+    uint64_t handle;
+} rasm_metal_table_texture;
 #endif
 
-typedef packed_float4 packed_quaternion;
+typedef packed_float4 rasm_metal_packed_quaternion;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct packed_float3x2 {
-    packed_float2 Rows[3];
-} packed_float3x2;
+typedef struct rasm_metal_packed_float3x2 {
+    packed_float2 rows[3];
+} rasm_metal_packed_float3x2;
 
-typedef struct packed_float4x4 {
-    packed_float4 Rows[4];
-} packed_float4x4;
+typedef struct rasm_metal_packed_float4x4 {
+    packed_float4 rows[4];
+} rasm_metal_packed_float4x4;
 
-typedef struct StepHeader {
-    uint32_t Stride;
-    uint32_t Reserved[3];
-} StepHeader;
+typedef struct rasm_metal_step_header {
+    uint32_t stride;
+    uint32_t reserved[3];
+} rasm_metal_step_header;
 
-typedef struct GridOrigin {
-    uint32_t X;
-    uint32_t Y;
-} GridOrigin;
+typedef struct rasm_metal_grid_origin {
+    uint32_t x;
+    uint32_t y;
+} rasm_metal_grid_origin;
 
-typedef struct StepWindow {
-    uint32_t Start;
-    uint32_t End;
-} StepWindow;
+typedef struct rasm_metal_step_window {
+    uint32_t start;
+    uint32_t end;
+} rasm_metal_step_window;
 
 #ifdef __METAL_VERSION__
 template <typename T>
 struct Optional {
-    T Value;
-    bool HasValue;
+    T value;
+    bool has_value;
 };
 
-static_assert(sizeof(TableTexture) == sizeof(uint64_t), "TableTexture size differs from MTLResourceID");
-static_assert(sizeof(StepHeader) == 16, "StepHeader size differs from parameters alignment");
+static_assert(sizeof(rasm_metal_table_texture) == sizeof(uint64_t), "rasm_metal_table_texture size differs from MTLResourceID");
+static_assert(sizeof(rasm_metal_step_header) == 16, "rasm_metal_step_header size differs from parameters alignment");
 #endif
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
-inline auto transform(const packed_float4x4 matrix) -> metal::float4x4 { return metal::float4x4(float4(matrix.Rows[0]), float4(matrix.Rows[1]), float4(matrix.Rows[2]), float4(matrix.Rows[3])); }
+inline auto transform(const rasm_metal_packed_float4x4 matrix) -> metal::float4x4 {
+    return metal::float4x4(float4(matrix.rows[0]), float4(matrix.rows[1]), float4(matrix.rows[2]), float4(matrix.rows[3]));
+}
 
-inline auto transform(const packed_float3x2 matrix) -> metal::float3x2 { return metal::float3x2(float2(matrix.Rows[0]), float2(matrix.Rows[1]), float2(matrix.Rows[2])); }
+inline auto transform(const rasm_metal_packed_float3x2 matrix) -> metal::float3x2 { return metal::float3x2(float2(matrix.rows[0]), float2(matrix.rows[1]), float2(matrix.rows[2])); }
 
-inline auto grid_position(const uint2 within, constant GridOrigin& origin) -> uint2 { return within + uint2(origin.X, origin.Y); }
+inline auto grid_position(const uint2 within, constant rasm_metal_grid_origin& origin) -> uint2 { return within + uint2(origin.x, origin.y); }
 
 inline auto unassociated(const float4 stored) -> float4 { return stored.a > 0.0F && stored.a < 1.0F ? float4(stored.rgb / stored.a, stored.a) : stored; }
 
@@ -92,13 +94,13 @@ inline auto associated(const float4 straight) -> float4 { return straight.a > 0.
 
 template <typename Parameters>
 inline auto parameters_of(const device uchar* const record) -> const device Parameters& {
-    return *reinterpret_cast<const device Parameters*>(record + sizeof(StepHeader));
+    return *reinterpret_cast<const device Parameters*>(record + sizeof(rasm_metal_step_header));
 }
 
-inline auto next_record(const device uchar* const record) -> const device uchar* { return record + reinterpret_cast<const device StepHeader*>(record)->Stride; }
+inline auto next_record(const device uchar* const record) -> const device uchar* { return record + reinterpret_cast<const device rasm_metal_step_header*>(record)->stride; }
 
 template <typename Parameters>
 inline auto records_after(const device Parameters& parameters) -> const device uchar* {
-    return reinterpret_cast<const device uchar*>(&parameters) + (sizeof(Parameters) + sizeof(StepHeader) - 1) / sizeof(StepHeader) * sizeof(StepHeader);
+    return reinterpret_cast<const device uchar*>(&parameters) + (sizeof(Parameters) + sizeof(rasm_metal_step_header) - 1) / sizeof(rasm_metal_step_header) * sizeof(rasm_metal_step_header);
 }
 #endif

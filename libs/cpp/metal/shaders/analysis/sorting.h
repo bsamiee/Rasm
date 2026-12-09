@@ -5,11 +5,11 @@
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct SpansParameters {
-    packed_float3 Axis;
-    GradingStyleParameters Style;
-    packed_float3 Luminance;
-    float Low;
-    float High;
-    uint32_t Descending;
-} SpansParameters;
+typedef struct Spans_parameters {
+    packed_float3 axis;
+    Grading_style_parameters style;
+    packed_float3 luminance;
+    float low;
+    float high;
+    uint32_t descending;
+} Spans_parameters;

@@ -20,7 +20,7 @@ internal sealed partial class GradientKind {
     public static readonly GradientKind Angular = new("angular");
     public static readonly GradientKind Box = new("box");
 
-    public GradientKindCode Code => Map(linear: GradientKindCode.Linear, radial: GradientKindCode.Radial, angular: GradientKindCode.Angular, box: GradientKindCode.Box);
+    public Gradient_kind_code Code => Map(linear: Gradient_kind_code.linear, radial: Gradient_kind_code.radial, angular: Gradient_kind_code.angular, box: Gradient_kind_code.box);
 }
 
 [SmartEnum<string>]
@@ -29,7 +29,7 @@ internal sealed partial class GridPattern {
     public static readonly GridPattern Checker = new("checker");
     public static readonly GridPattern Brick = new("brick");
 
-    public GridPatternCode Code => Map(lines: GridPatternCode.Lines, checker: GridPatternCode.Checker, brick: GridPatternCode.Brick);
+    public Grid_pattern_code Code => Map(lines: Grid_pattern_code.lines, checker: Grid_pattern_code.checker, brick: Grid_pattern_code.brick);
 }
 
 internal sealed record GradientFill(GradientKind Kind, FieldPlacement Placement, ShortSideLength Width, ShortSideLength Height, Seq<RampStop> Colors, GeneratedLayer Layer) : IPixelStage<GradientFill> {
@@ -39,7 +39,7 @@ internal sealed record GradientFill(GradientKind Kind, FieldPlacement Placement,
         from colors in RampTables.Integral(state.Colors, context.Working)
         from sums in RampBlocks.Summed(colors, None, context)
         select Some(state.Layer.Over(input, new PixelPass.Kernel(
-            new PixelKernel<RampGradient>(new RampGradient { Frame = state.Placement.Frame(context.Extent), Extent = new Vector2(state.Width, state.Height), Kind = state.Kind.Code }),
+            new PixelKernel<Ramp_gradient>(new Ramp_gradient { frame = state.Placement.Frame(context.Extent), extent = new Vector2(state.Width, state.Height), kind = state.Kind.Code }),
             sums, context.Extent)));
 }
 
@@ -71,9 +71,9 @@ internal sealed record Grid(
     public static Fin<Option<PixelPass>> Pass(Grid state, PixelPass input, PassContext context) =>
         from grid in Parameters(state, context.Extent)
         from colors in RampTables.Table(RampTables.Lights([state.LineColor, state.CellColor, state.AlternateColor], context.Working), context)
-        select Some(state.Layer.Over(input, new PixelPass.Kernel(new PixelKernel<GridLayer>(grid), [colors], context.Extent)));
+        select Some(state.Layer.Over(input, new PixelPass.Kernel(new PixelKernel<Grid_layer>(grid), [colors], context.Extent)));
 
-    private static Fin<GridLayer> Parameters(Grid state, PixelExtent extent) {
+    private static Fin<Grid_layer> Parameters(Grid state, PixelExtent extent) {
         BrickPattern lattice = new(
             state.Cell, state.Cell * state.Aspect, state.Offset, 2, 1f, 0, state.LineWidth.Share, state.Feather.Map(feather => DistanceField.Band(feather, extent)).IfNone(1f) / extent.ShortSide);
         Matrix3x2 frame = state.Placement.Frame(extent);
@@ -82,10 +82,10 @@ internal sealed record Grid(
             FitsCellIndices(new Vector3(frame.M12, frame.M22, frame.M32), last, lattice.RowHeight, 0f)
             && FitsCellIndices(new Vector3(frame.M11, frame.M21, frame.M31), last, lattice.BrickWidth, lattice.Offset),
             ImagingReason.Range, (lattice.RowHeight, lattice.BrickWidth, lattice.Offset, frame, extent))
-            .Map(_ => new GridLayer {
-                Frame = frame, Seed = NoiseStream.Grid.Seed(state.Seed).Parameters, Pattern = state.Pattern.Code,
-                RowHeight = lattice.RowHeight, BrickWidth = lattice.BrickWidth, Offset = lattice.Offset, OffsetFrequency = lattice.OffsetFrequency,
-                Squash = lattice.Squash, SquashFrequency = lattice.SquashFrequency, MortarSize = lattice.MortarSize, Band = lattice.Band,
+            .Map(_ => new Grid_layer {
+                frame = frame, seed = NoiseStream.Grid.Seed(state.Seed).Parameters, pattern = state.Pattern.Code,
+                row_height = lattice.RowHeight, brick_width = lattice.BrickWidth, offset = lattice.Offset, offset_frequency = lattice.OffsetFrequency,
+                squash = lattice.Squash, squash_frequency = lattice.SquashFrequency, mortar_size = lattice.MortarSize, band = lattice.Band,
             });
     }
 
@@ -119,8 +119,8 @@ internal sealed record Stripes(
         let travel = state.Speed * time
         let start = (state.Phase % 1f) + (travel % 1d) + (double.FusedMultiplyAdd(state.Speed, time, -travel) % 1d)
         select Some(state.Layer.Over(input, new PixelPass.Kernel(
-            new PixelKernel<StripeLayer>(new StripeLayer {
-                Frame = state.Placement.Frame(context.Extent), Bend = (float)state.Bend.Radians, Wavelength = state.Wavelength, Start = (float)(start - double.Floor(start)),
+            new PixelKernel<Stripe_layer>(new Stripe_layer {
+                frame = state.Placement.Frame(context.Extent), bend = (float)state.Bend.Radians, wavelength = state.Wavelength, start = (float)(start - double.Floor(start)),
             }),
             sums, context.Extent)));
 }
@@ -136,7 +136,7 @@ internal static class RampBlocks {
         from extent in PixelExtent.Validated(Bins, ramp.Samples.Length / Bins)
         from blocks in PixelExtent.Validated(Groups, extent.Height / Groups)
         let bins = new PixelPass.Kernel(
-            new PixelKernel<RampBins>(new RampBins { HasProfile = profile.IsSome.Flag, Profile = profile.Map(static wave => wave.Code).IfNone(default(WaveProfileCode)), Offset = ramp.Sampling.Offset }),
+            new PixelKernel<Ramp_bins>(new Ramp_bins { has_profile = profile.IsSome.Flag, profile = profile.Map(static wave => wave.Code).IfNone(default(rasm_metal_wave_profile_code)), offset = ramp.Sampling.Offset }),
             [table], extent)
         let within = new PixelPass.Filtered(bins, new ImageFilter.CumulativeSum(Axis: 1, Exclusive: true))
         let totals = new PixelPass.Kernel(PixelKernel.Named(typeof(RampBlocks).Assembly, "ramp_totals"), [bins, within], blocks)

@@ -42,10 +42,10 @@ internal sealed record ReferenceLighting {
         Seq<Highlight> highlights = Highlights + toSeq(Range(0, Dapples)).Map(_ => new Highlight(
             new Vector2(random.Uniform(-1d, 1d), random.Uniform(-1d, 1d)), random.Uniform(8d, 22d), random.Uniform(0.3d, 0.8d), Tint)).Strict();
         PixelTable table = PixelTable.Row([.. highlights.Bind(static highlight => Seq(new Vector4(highlight.Center, highlight.Sharpness, highlight.Intensity), new Vector4(highlight.Color, 0f))), Vector4.Zero]);
-        ReferenceScene parameters = new() {
-            Tint = Tint, Level = Level, Gradient = Gradient, Rim = Rim, Vignette = Vignette, Blinds = Blinds, Highlights = (uint)highlights.Count,
+        Reference_scene parameters = new() {
+            tint = Tint, level = Level, gradient = Gradient, rim = Rim, vignette = Vignette, blinds = Blinds, highlights = (uint)highlights.Count,
         };
-        return new PixelPass.Kernel(new PixelKernel<ReferenceScene>(parameters) { Taps = 1L + (2L * parameters.Highlights), Tables = [table] }, [], extent);
+        return new PixelPass.Kernel(new PixelKernel<Reference_scene>(parameters) { Taps = 1L + (2L * parameters.highlights), Tables = [table] }, [], extent);
     }
 }
 

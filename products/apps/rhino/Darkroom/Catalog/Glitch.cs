@@ -89,14 +89,14 @@ internal sealed record Glitch(
         };
 
     private PixelPass.Kernel Offsets(PassContext context) =>
-        new(new PixelKernel<GlitchOffsets>(new GlitchOffsets {
-            Block = Block(context.Extent),
-            Shift = new Vector2((float)BlockShift.Pixels(context.Extent), (float)BlockLift.Pixels(context.Extent)),
-            Jitter = SplitJitter,
-            Density = BlockDensity,
-            Tear = (float)Tear.Pixels(context.Extent),
-            TearPeriod = (float)TearPeriod.Pixels(context.Extent),
-            Seed = Field(context),
+        new(new PixelKernel<Glitch_offsets>(new Glitch_offsets {
+            block = Block(context.Extent),
+            shift = new Vector2((float)BlockShift.Pixels(context.Extent), (float)BlockLift.Pixels(context.Extent)),
+            jitter = SplitJitter,
+            density = BlockDensity,
+            tear = (float)Tear.Pixels(context.Extent),
+            tear_period = (float)TearPeriod.Pixels(context.Extent),
+            seed = Field(context),
         }),
             [], context.Extent);
 
@@ -111,16 +111,16 @@ internal sealed record Glitch(
     private CoordinateMap.Offsets Moved(PixelPass.Kernel plane) => new(plane, Matrix4x4.CreateScale(1f, 1f, 0f), Sampling.Nearest, (Wrap, Wrap));
 
     private PixelPass.Kernel Corrupted(PixelPass signal, PassContext context) =>
-        new(new PixelKernel<GlitchCorruption>(new GlitchCorruption {
-            Block = Block(context.Extent),
-            Density = BlockDensity,
-            Luma = LumaCorruption,
-            Chroma = ChromaCorruption,
-            Seed = Field(context),
+        new(new PixelKernel<Glitch_corruption>(new Glitch_corruption {
+            block = Block(context.Extent),
+            density = BlockDensity,
+            luma = LumaCorruption,
+            chroma = ChromaCorruption,
+            seed = Field(context),
         }),
             [signal], context.Extent);
 
     private Vector2 Block(PixelExtent extent) => new((float)BlockWidth.Pixels(extent), (float)BlockHeight.Pixels(extent));
 
-    private SeedParameters Field(PassContext context) => NoiseStream.Glitch.Seed(Seed, Hold.Period(Timing.At(context))).Parameters;
+    private rasm_metal_seed_parameters Field(PassContext context) => NoiseStream.Glitch.Seed(Seed, Hold.Period(Timing.At(context))).Parameters;
 }

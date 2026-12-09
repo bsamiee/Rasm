@@ -44,9 +44,9 @@
         <_PackedType Include="System.Numerics.Vector2" Declaration="packed_float2" />
         <_PackedType Include="System.Numerics.Vector3" Declaration="packed_float3" />
         <_PackedType Include="System.Numerics.Vector4" Declaration="packed_float4" />
-        <_PackedType Include="System.Numerics.Quaternion" Declaration="packed_quaternion" />
-        <_PackedType Include="System.Numerics.Matrix3x2" Declaration="packed_float3x2" />
-        <_PackedType Include="System.Numerics.Matrix4x4" Declaration="packed_float4x4" />
+        <_PackedType Include="System.Numerics.Quaternion" Declaration="rasm_metal_packed_quaternion" />
+        <_PackedType Include="System.Numerics.Matrix3x2" Declaration="rasm_metal_packed_float3x2" />
+        <_PackedType Include="System.Numerics.Matrix4x4" Declaration="rasm_metal_packed_float4x4" />
         <BindingRemap Include="@(_PackedType)" MethodClassName="MetalTypes" Condition="@(BindingHeader->AnyHaveMetadataValue('MethodClassName', 'MetalTypes'))" />
         <BindingRemap Include="@(_PackedType)" MethodClassName="InternalMetalTypes" Condition="@(BindingHeader->AnyHaveMetadataValue('MethodClassName', 'InternalMetalTypes'))" />
     </ItemGroup>

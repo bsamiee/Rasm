@@ -6,129 +6,129 @@
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct BloomDownsample {
-    uint32_t Weighted;
-} BloomDownsample;
+typedef struct Bloom_downsample {
+    uint32_t weighted;
+} Bloom_downsample;
 
-typedef struct BloomMerge {
-    float Fine;
-    float Coarse;
-} BloomMerge;
+typedef struct Bloom_merge {
+    float fine;
+    float coarse;
+} Bloom_merge;
 
-typedef struct GhostCopies {
-    int32_t Pass;
-    int32_t Iterations;
-    float Modulation;
-} GhostCopies;
+typedef struct Ghost_copies {
+    int32_t pass;
+    int32_t iterations;
+    float modulation;
+} Ghost_copies;
 
-typedef struct ToneStops {
-    float Spacing;
-    int32_t Slices;
-} ToneStops;
+typedef struct Tone_stops {
+    float spacing;
+    int32_t slices;
+} Tone_stops;
 
-typedef struct EdgeFold {
-    uint32_t Strongest;
-    uint32_t First;
-} EdgeFold;
+typedef struct Edge_fold {
+    uint32_t strongest;
+    uint32_t first;
+} Edge_fold;
 
-typedef struct EdgeSeeds {
-    float Threshold;
-} EdgeSeeds;
+typedef struct Edge_seeds {
+    float threshold;
+} Edge_seeds;
 
-typedef struct OutlineDisparity {
-    uint32_t Orthographic;
-} OutlineDisparity;
+typedef struct Outline_disparity {
+    uint32_t orthographic;
+} Outline_disparity;
 
-typedef struct OutlineClaim {
-    uint32_t First;
-} OutlineClaim;
+typedef struct Outline_claim {
+    uint32_t first;
+} Outline_claim;
 
-typedef struct JumpFlood {
-    int32_t Step;
-} JumpFlood;
+typedef struct Jump_flood {
+    int32_t step;
+} Jump_flood;
 
-typedef struct LocalToneParameters {
-    float Highlights;
-    float Shadows;
-    float Detail;
-    int32_t Pitch;
-    float MiddleGray;
-} LocalToneParameters;
+typedef struct Local_tone_parameters {
+    float highlights;
+    float shadows;
+    float detail;
+    int32_t pitch;
+    float middle_gray;
+} Local_tone_parameters;
 
-typedef struct KuwaharaQuadrantsParameters {
-    int32_t Reach;
-} KuwaharaQuadrantsParameters;
+typedef struct Kuwahara_quadrants_parameters {
+    int32_t reach;
+} Kuwahara_quadrants_parameters;
 
-typedef struct KuwaharaSectorsParameters {
-    float Radius;
-    float Sharpness;
-    float Eccentricity;
-} KuwaharaSectorsParameters;
+typedef struct Kuwahara_sectors_parameters {
+    float radius;
+    float sharpness;
+    float eccentricity;
+} Kuwahara_sectors_parameters;
 
-typedef struct EdgeResponseParameters {
-    uint32_t Strongest;
-    float Gain;
-} EdgeResponseParameters;
+typedef struct Edge_response_parameters {
+    uint32_t strongest;
+    float gain;
+} Edge_response_parameters;
 
-typedef struct LinesParameters {
-    float Width;
-    float Floor;
-} LinesParameters;
+typedef struct Lines_parameters {
+    float width;
+    float floor;
+} Lines_parameters;
 
-typedef struct OutlinesParameters {
-    float Alignment;
-    uint32_t First;
-    float Pixels;
-    uint32_t HasTaper;
-    float Near;
-    uint32_t HasWorld;
-    float Meters;
-    CameraParameters Camera;
-} OutlinesParameters;
+typedef struct Outlines_parameters {
+    float alignment;
+    uint32_t first;
+    float pixels;
+    uint32_t has_taper;
+    float near;
+    uint32_t has_world;
+    float meters;
+    rasm_metal_camera_parameters camera;
+} Outlines_parameters;
 
-typedef struct OutlinesIdentityParameters {
-    uint32_t First;
-} OutlinesIdentityParameters;
+typedef struct Outlines_identity_parameters {
+    uint32_t first;
+} Outlines_identity_parameters;
 
-typedef struct OutlinesCreaseParameters {
-    uint32_t First;
-    float Cosine;
-} OutlinesCreaseParameters;
+typedef struct Outlines_crease_parameters {
+    uint32_t first;
+    float cosine;
+} Outlines_crease_parameters;
 
-typedef struct OutlinesSilhouetteParameters {
-    uint32_t First;
-    float StepSquared;
-} OutlinesSilhouetteParameters;
+typedef struct Outlines_silhouette_parameters {
+    uint32_t first;
+    float step_squared;
+} Outlines_silhouette_parameters;
 
-typedef struct SpreadBlock {
-    int32_t Width;
-    int32_t Height;
-    int32_t Left;
-    int32_t Top;
-} SpreadBlock;
+typedef struct Spread_block {
+    int32_t width;
+    int32_t height;
+    int32_t left;
+    int32_t top;
+} Spread_block;
 
-typedef struct SpreadVeilingParameters {
-    float DegreesPerPixel;
-    SpreadBlock Block;
-} SpreadVeilingParameters;
+typedef struct Spread_veiling_parameters {
+    float degrees_per_pixel;
+    Spread_block block;
+} Spread_veiling_parameters;
 
-typedef struct DiffractionIrisParameters {
-    IrisParameters Iris;
-    int32_t Side;
-    TableTexture Rule;
-} DiffractionIrisParameters;
+typedef struct Diffraction_iris_parameters {
+    rasm_metal_iris_parameters iris;
+    int32_t side;
+    rasm_metal_table_texture rule;
+} Diffraction_iris_parameters;
 
-typedef struct DiffractionLines {
-    float Airy;
-    float Circumradius;
-    SpreadBlock Block;
-    TableTexture Matching;
-} DiffractionLines;
+typedef struct Diffraction_lines {
+    float airy;
+    float circumradius;
+    Spread_block block;
+    rasm_metal_table_texture matching;
+} Diffraction_lines;
 
-typedef struct SpectralGain {
-    int32_t Width;
-    int32_t Height;
-    float Exponent;
-    float Scale;
-    float Coverage;
-} SpectralGain;
+typedef struct Spectral_gain {
+    int32_t width;
+    int32_t height;
+    float exponent;
+    float scale;
+    float coverage;
+} Spectral_gain;

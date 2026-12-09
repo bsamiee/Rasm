@@ -16,7 +16,7 @@ internal sealed partial class Separation {
     public static readonly Separation Mono = new("mono");
     public static readonly Separation Process = new("process");
 
-    public SeparationCode Code => Map(mono: SeparationCode.Mono, process: SeparationCode.Process);
+    public Separation_code Code => Map(mono: Separation_code.mono, process: Separation_code.process);
 }
 
 [SmartEnum<string>]
@@ -31,8 +31,8 @@ internal sealed partial class MosaicCell {
                 NoiseDimensions.Two, NoiseBasis.Perlin.Plain.Noise.Octaves, VoronoiFeature.F1, state.Exponent, state.Randomness, 0f, out VoronoiNoise? noise, out Fault<ImagingReason>? fault)
             ? new NoiseBasis.Voronoi(noise)
             : Fin.Fail<NoiseBasis>(fault)).Map(PixelPass (sites) => new PixelPass.Kernel(
-            new PixelKernel<MosaicSites>(new MosaicSites {
-                Pitch = (float)state.Size.Pixels(context.Extent), Cells = sites.Parameters, Seed = NoiseStream.Mosaic.Seed(state.Seed, state.Hold.Period(state.Timing.At(context))).Parameters,
+            new PixelKernel<Mosaic_sites>(new Mosaic_sites {
+                pitch = (float)state.Size.Pixels(context.Extent), cells = sites.Parameters, seed = NoiseStream.Mosaic.Seed(state.Seed, state.Hold.Period(state.Timing.At(context))).Parameters,
             }),
             [input], context.Extent)));
 
@@ -46,7 +46,7 @@ internal sealed partial class GlyphColoring {
     public static readonly GlyphColoring Text = new("text");
     public static readonly GlyphColoring PerCell = new("per-cell");
 
-    public GlyphColoringCode Code => Map(input: GlyphColoringCode.Input, text: GlyphColoringCode.Text, perCell: GlyphColoringCode.PerCell);
+    public Glyph_coloring_code Code => Map(input: Glyph_coloring_code.input, text: Glyph_coloring_code.text, perCell: Glyph_coloring_code.per_cell);
 }
 
 [SmartEnum<string>]
@@ -87,9 +87,9 @@ internal sealed record Halftone(
         select state.Mode.Mixed(
             input,
             new PixelPass.Kernel(
-                new PixelKernel<HalftonePlates>(new HalftonePlates {
-                    Cyan = state.Cyan.Frame(pitch), Magenta = state.Magenta.Frame(pitch), Yellow = state.Yellow.Frame(pitch), Key = state.Key.Frame(pitch), Luminance = context.Working.Luminance,
-                    CrossOnset = state.CrossOnset, Spot = state.Shape.Code, Separation = state.Separation.Code,
+                new PixelKernel<Halftone_plates>(new Halftone_plates {
+                    cyan = state.Cyan.Frame(pitch), magenta = state.Magenta.Frame(pitch), yellow = state.Yellow.Frame(pitch), key = state.Key.Frame(pitch), luminance = context.Working.Luminance,
+                    cross_onset = state.CrossOnset, spot = state.Shape.Code, separation = state.Separation.Code,
                 }),
                 [input, inks], context.Extent),
             1f, []);
@@ -133,9 +133,9 @@ internal sealed record GlyphCells(
         select state.Mode.Mixed(
             input,
             new PixelPass.Kernel(
-                new PixelKernel<GlyphTiles>(new GlyphTiles {
-                    Luminance = context.Working.Luminance, Coloring = state.Coloring.Code, Saturation = state.Saturation, Jitter = state.Jitter, Columns = (uint)glyphs.Columns,
-                    Seed = NoiseStream.GlyphCells.Seed(state.Seed, state.Hold.Period(state.Timing.At(context))).Parameters,
+                new PixelKernel<Glyph_tiles>(new Glyph_tiles {
+                    luminance = context.Working.Luminance, coloring = state.Coloring.Code, saturation = state.Saturation, jitter = state.Jitter, columns = (uint)glyphs.Columns,
+                    seed = NoiseStream.GlyphCells.Seed(state.Seed, state.Hold.Period(state.Timing.At(context))).Parameters,
                 }),
                 [input, atlas, means, ranks, colors], context.Extent),
             1f, []);

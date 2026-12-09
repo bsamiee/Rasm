@@ -190,20 +190,25 @@ CustomChecks:
       Diagnostic:
           - BindName: enum
             Message: 'Unscoped enumeration outside a C declaration, declare an `enum class` over a stated underlying type'
-    # The C rule reads each name where C declares it, forward declarations included, so a C++ definition of a type an `extern "C"` block declares keeps its C name, a function body inside `extern "C"` holds C++, a specialization keeps its template's name, an unnamed type prints a name ending in a parenthesis, and a protocol forward declaration holds no member
+    # The C rule reads each name where C declares it, forward declarations included, so a C++ definition of a type an `extern "C"` block declares keeps its C name, a function body inside `extern "C"` holds C++, a specialization keeps its template's name, an unnamed type prints a name ending in a parenthesis, and a protocol forward declaration holds no member; a C unit also declares project types, as a Metal header's C view does, and each interface header meets the `extern "C"` rule in the C++ unit including it
     - Name: type-name
       Query: |-
-          let c anyOf(allOf(hasAncestor(linkageSpecDecl()), unless(hasAncestor(functionDecl()))), hasAncestor(translationUnitDecl(unless(has(typedefDecl(hasType(hasDeclaration(cxxRecordDecl()))))))))
+          let linked allOf(hasAncestor(linkageSpecDecl()), unless(hasAncestor(functionDecl())))
+          let unit hasAncestor(translationUnitDecl(unless(has(typedefDecl(hasType(hasDeclaration(cxxRecordDecl())))))))
+          let c anyOf(linked, unit)
           let named namedDecl(unless(isExpansionInSystemHeader()), unless(isImplicit()), unless(matchesName("[)]$")))
           let declared hasAncestor(translationUnitDecl(has(linkageSpecDecl(unless(isExpansionInSystemHeader()), has(tagDecl(declaresSameEntityAsBoundNode("type")))))))
           let prefixed matchesName("::[A-Z]{3,}([A-Z][a-z0-9]+)+$")
-          match namedDecl(named, anyOf(tagDecl(), typedefDecl()), c, unless(matchesName("::[a-z](_?[a-z0-9]+)*$"))).bind("c")
+          match namedDecl(named, anyOf(tagDecl(), typedefDecl()), linked, unless(matchesName("::[a-z](_?[a-z0-9]+)*$"))).bind("c")
+          match namedDecl(named, anyOf(tagDecl(), typedefDecl()), unit, unless(matchesName("::[A-Za-z](_?[a-z0-9]+)*$"))).bind("unit")
           match namedDecl(named, anyOf(tagDecl(isDefinition(), unless(cxxRecordDecl(isLambda()))), typedefDecl()), unless(classTemplateSpecializationDecl()), unless(isInstantiated()), unless(matchesName("::[A-Z](_?[a-z0-9]+)*$")), unless(c), decl().bind("type"), unless(declared)).bind("cpp")
           match objcImplementationDecl(unless(prefixed)).bind("objc")
           match objcProtocolDecl(unless(isExpansionInSystemHeader()), has(decl()), unless(prefixed)).bind("objc")
       Diagnostic:
           - BindName: c
-            Message: 'C type name off `snake_case`, rename it in `snake_case`'
+            Message: 'C interface type name off `snake_case`, rename it in `snake_case`'
+          - BindName: unit
+            Message: 'C type name off `snake_case` and `Leading_upper_snake_case`, rename an interface type in `snake_case` and a project type in `Leading_upper_snake_case`'
           - BindName: cpp
             Message: 'C++ type name off `Leading_upper_snake_case`, rename it in `Leading_upper_snake_case`'
           - BindName: objc

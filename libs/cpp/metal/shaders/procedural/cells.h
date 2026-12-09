@@ -7,41 +7,41 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum SeparationCode {
-    SeparationCodeMono,
-    SeparationCodeProcess,
-} SeparationCode;
+typedef enum Separation_code {
+    separation_code_mono,
+    separation_code_process,
+} Separation_code;
 
-typedef enum GlyphColoringCode {
-    GlyphColoringCodeInput,
-    GlyphColoringCodeText,
-    GlyphColoringCodePerCell,
-} GlyphColoringCode;
+typedef enum Glyph_coloring_code {
+    glyph_coloring_code_input,
+    glyph_coloring_code_text,
+    glyph_coloring_code_per_cell,
+} Glyph_coloring_code;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct MosaicSites {
-    float Pitch;
-    NoiseSourceParameters Cells;
-    SeedParameters Seed;
-} MosaicSites;
+typedef struct Mosaic_sites {
+    float pitch;
+    rasm_metal_noise_source_parameters cells;
+    rasm_metal_seed_parameters seed;
+} Mosaic_sites;
 
-typedef struct HalftonePlates {
-    packed_float3x2 Cyan;
-    packed_float3x2 Magenta;
-    packed_float3x2 Yellow;
-    packed_float3x2 Key;
-    packed_float3 Luminance;
-    float CrossOnset;
-    SpotFunctionCode Spot;
-    SeparationCode Separation;
-} HalftonePlates;
+typedef struct Halftone_plates {
+    rasm_metal_packed_float3x2 cyan;
+    rasm_metal_packed_float3x2 magenta;
+    rasm_metal_packed_float3x2 yellow;
+    rasm_metal_packed_float3x2 key;
+    packed_float3 luminance;
+    float cross_onset;
+    rasm_metal_spot_function_code spot;
+    Separation_code separation;
+} Halftone_plates;
 
-typedef struct GlyphTiles {
-    packed_float3 Luminance;
-    GlyphColoringCode Coloring;
-    float Saturation;
-    float Jitter;
-    uint32_t Columns;
-    SeedParameters Seed;
-} GlyphTiles;
+typedef struct Glyph_tiles {
+    packed_float3 luminance;
+    Glyph_coloring_code coloring;
+    float saturation;
+    float jitter;
+    uint32_t columns;
+    rasm_metal_seed_parameters seed;
+} Glyph_tiles;

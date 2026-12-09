@@ -5,101 +5,101 @@
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct WhiteLevelParameters {
-    float Value;
-    TableTexture Statistic;
-} WhiteLevelParameters;
+typedef struct White_level_parameters {
+    float value;
+    rasm_metal_table_texture statistic;
+} White_level_parameters;
 
-typedef struct ToneCurveParameters {
-    float PreserveHue;
-} ToneCurveParameters;
+typedef struct Tone_curve_parameters {
+    float preserve_hue;
+} Tone_curve_parameters;
 
-typedef struct ToneCurveSigmoidParameters {
-    ToneCurveParameters ToneCurve;
-    float White;
-    float Offset;
-    float Exponent;
-    float Skew;
-    float MiddleGray;
-} ToneCurveSigmoidParameters;
+typedef struct Tone_curve_sigmoid_parameters {
+    Tone_curve_parameters tone_curve;
+    float white;
+    float offset;
+    float exponent;
+    float skew;
+    float middle_gray;
+} Tone_curve_sigmoid_parameters;
 
-typedef struct ToneCurveSegmentedParameters {
-    ToneCurveParameters ToneCurve;
-    packed_float2 Toe;
-    float Shoulder;
-    float End;
-    float Top;
-    float Gamma;
-    float White;
-} ToneCurveSegmentedParameters;
+typedef struct Tone_curve_segmented_parameters {
+    Tone_curve_parameters tone_curve;
+    packed_float2 toe;
+    float shoulder;
+    float end;
+    float top;
+    float gamma;
+    float white;
+} Tone_curve_segmented_parameters;
 
-typedef struct ToneCurveDragoParameters {
-    ToneCurveParameters ToneCurve;
-    float Bias;
-    WhiteLevelParameters White;
-    float Scale;
-} ToneCurveDragoParameters;
+typedef struct Tone_curve_drago_parameters {
+    Tone_curve_parameters tone_curve;
+    float bias;
+    White_level_parameters white;
+    float scale;
+} Tone_curve_drago_parameters;
 
-typedef struct ToneCurveReinhardExtendedParameters {
-    ToneCurveParameters ToneCurve;
-    WhiteLevelParameters White;
-} ToneCurveReinhardExtendedParameters;
+typedef struct Tone_curve_reinhard_extended_parameters {
+    Tone_curve_parameters tone_curve;
+    White_level_parameters white;
+} Tone_curve_reinhard_extended_parameters;
 
-typedef struct ToneCurveHableParameters {
-    ToneCurveParameters ToneCurve;
-    float A;
-    float B;
-    float C;
-    float D;
-    float E;
-    float F;
-    WhiteLevelParameters White;
-} ToneCurveHableParameters;
+typedef struct Tone_curve_hable_parameters {
+    Tone_curve_parameters tone_curve;
+    float a;
+    float b;
+    float c;
+    float d;
+    float e;
+    float f;
+    White_level_parameters white;
+} Tone_curve_hable_parameters;
 
-typedef struct EetfParameters {
-    float Source;
-    float Peak;
-    float Black;
-    float KneeOffset;
-    DynamicRangeParameters Signal;
-} EetfParameters;
+typedef struct Eetf_parameters {
+    float source;
+    float peak;
+    float black;
+    float knee_offset;
+    Dynamic_range_parameters signal;
+} Eetf_parameters;
 
-typedef struct PhotoreceptorParameters {
-    float Intensity;
-    uint32_t HasContrast;
-    float Contrast;
-    float Light;
-    float Chromatic;
-    packed_float3 Luminance;
-    TableTexture LogMean;
-    TableTexture LogMaximum;
-    TableTexture LogMinimum;
-    TableTexture MeanColor;
-} PhotoreceptorParameters;
+typedef struct Photoreceptor_parameters {
+    float intensity;
+    uint32_t has_contrast;
+    float contrast;
+    float light;
+    float chromatic;
+    packed_float3 luminance;
+    rasm_metal_table_texture log_mean;
+    rasm_metal_table_texture log_maximum;
+    rasm_metal_table_texture log_minimum;
+    rasm_metal_table_texture mean_color;
+} Photoreceptor_parameters;
 
-typedef struct FilmParameters {
-    float PreExposure;
-    packed_float3 PreFilter;
-    packed_float3 Scale;
-    packed_float3 Rotation;
-    packed_float3 Multiplier;
-    packed_float2 LogRange;
-    packed_float2 Toe;
-    packed_float2 Shoulder;
-    float NegativeExposure;
-    float NegativeDensity;
-    packed_float3 Backlight;
-    float PrintExposure;
-    float PrintDensity;
-    uint32_t HasBlackPoint;
-    float BlackPoint;
-    packed_float3 PostFilter;
-    packed_float3 Weights;
-    float MidtoneSaturation;
-    packed_float2 MidtoneWindow;
-    packed_float4x4 Extension;
-    packed_float4x4 Back;
-} FilmParameters;
+typedef struct Film_parameters {
+    float pre_exposure;
+    packed_float3 pre_filter;
+    packed_float3 scale;
+    packed_float3 rotation;
+    packed_float3 multiplier;
+    packed_float2 log_range;
+    packed_float2 toe;
+    packed_float2 shoulder;
+    float negative_exposure;
+    float negative_density;
+    packed_float3 backlight;
+    float print_exposure;
+    float print_density;
+    uint32_t has_black_point;
+    float black_point;
+    packed_float3 post_filter;
+    packed_float3 weights;
+    float midtone_saturation;
+    packed_float2 midtone_window;
+    rasm_metal_packed_float4x4 extension;
+    rasm_metal_packed_float4x4 back;
+} Film_parameters;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -126,12 +126,12 @@ inline auto preserve_hue(const float3 input, const float3 mapped, const float pr
     return metal::select(metal::select(float3(placed.z), float3(placed.y), channels == order.y), float3(placed.x), channels == order.x);
 }
 
-inline auto tone_curve_graded(const float3 input, const float3 mapped, const device ToneCurveParameters& parameters) -> float3 {
-    return parameters.PreserveHue == 0.0F ? mapped : preserve_hue(input, mapped, parameters.PreserveHue);
+inline auto tone_curve_graded(const float3 input, const float3 mapped, const device Tone_curve_parameters& parameters) -> float3 {
+    return parameters.preserve_hue == 0.0F ? mapped : preserve_hue(input, mapped, parameters.preserve_hue);
 }
 
-inline auto white_level(const device WhiteLevelParameters& level) -> float {
-    const float white = metal::is_null_texture(level.Statistic) ? level.Value : level.Statistic.read(uint2(0U)).x;
+inline auto white_level(const device White_level_parameters& level) -> float {
+    const float white = metal::is_null_texture(level.statistic) ? level.value : level.statistic.read(uint2(0U)).x;
     return white > 0.0F ? white : 1.0F;
 }
 
@@ -159,61 +159,63 @@ inline auto segmented_curve(const float3 x, const float2 toe, const float slope,
            / segmented_raw(white, toe, slope, shoulder, end, top, gamma);
 }
 
-inline auto tone_curve_sigmoid_applied(const float3 color, const device ToneCurveSigmoidParameters& parameters) -> float3 {
-    const float ceiling = metal::log(parameters.MiddleGray / parameters.White) / parameters.Skew;
-    const float3 film = parameters.Exponent > 0.0F ? parameters.Exponent * metal::log((parameters.Offset + metal::max(color, 0.0F)) / (parameters.Offset + parameters.MiddleGray)) : float3(0.0F);
+inline auto tone_curve_sigmoid_applied(const float3 color, const device Tone_curve_sigmoid_parameters& parameters) -> float3 {
+    const float ceiling = metal::log(parameters.middle_gray / parameters.white) / parameters.skew;
+    const float3 film = parameters.exponent > 0.0F ? parameters.exponent * metal::log((parameters.offset + metal::max(color, 0.0F)) / (parameters.offset + parameters.middle_gray)) : float3(0.0F);
     const float3 paper = metal::log(1.0F - metal::exp(ceiling)) - film;
     const float3 mapped =
-        metal::min(parameters.White, parameters.MiddleGray * metal::exp(-parameters.Skew * (metal::max(ceiling, paper) + metal::log(1.0F + metal::exp(-metal::abs(ceiling - paper))))));
-    return tone_curve_graded(color, mapped, parameters.ToneCurve);
+        metal::min(parameters.white, parameters.middle_gray * metal::exp(-parameters.skew * (metal::max(ceiling, paper) + metal::log(1.0F + metal::exp(-metal::abs(ceiling - paper))))));
+    return tone_curve_graded(color, mapped, parameters.tone_curve);
 }
 
-inline auto tone_curve_segmented_applied(const float3 color, const device ToneCurveSegmentedParameters& parameters) -> float3 {
+inline auto tone_curve_segmented_applied(const float3 color, const device Tone_curve_segmented_parameters& parameters) -> float3 {
     return tone_curve_graded(
-        color, segmented_curve(color, float2(parameters.Toe), 1.0F, parameters.Shoulder, parameters.End, parameters.Top, parameters.Gamma, parameters.White), parameters.ToneCurve);
+        color, segmented_curve(color, float2(parameters.toe), 1.0F, parameters.shoulder, parameters.end, parameters.top, parameters.gamma, parameters.white), parameters.tone_curve);
 }
 
-inline auto tone_curve_drago_applied(const float3 color, const device ToneCurveDragoParameters& parameters) -> float3 {
-    const float white = white_level(parameters.White);
+inline auto tone_curve_drago_applied(const float3 color, const device Tone_curve_drago_parameters& parameters) -> float3 {
+    const float white = white_level(parameters.white);
     const float3 light = metal::max(color, 0.0F);
     const float3 mapped =
-        parameters.Scale * log1p_compensated(light) / (log1p_compensated(white) / M_LN10_F * metal::log(2.0F + 8.0F * metal::powr(light / white, metal::log(parameters.Bias) / metal::log(0.5F))));
-    return tone_curve_graded(color, mapped, parameters.ToneCurve);
+        parameters.scale * log1p_compensated(light) / (log1p_compensated(white) / M_LN10_F * metal::log(2.0F + 8.0F * metal::powr(light / white, metal::log(parameters.bias) / metal::log(0.5F))));
+    return tone_curve_graded(color, mapped, parameters.tone_curve);
 }
 
-inline auto tone_curve_reinhard_applied(const float3 color, const device ToneCurveParameters& parameters) -> float3 { return tone_curve_graded(color, color / (1.0F + metal::abs(color)), parameters); }
+inline auto tone_curve_reinhard_applied(const float3 color, const device Tone_curve_parameters& parameters) -> float3 {
+    return tone_curve_graded(color, color / (1.0F + metal::abs(color)), parameters);
+}
 
-inline auto tone_curve_reinhard_extended_applied(const float3 color, const device ToneCurveReinhardExtendedParameters& parameters) -> float3 {
-    const float white = white_level(parameters.White);
+inline auto tone_curve_reinhard_extended_applied(const float3 color, const device Tone_curve_reinhard_extended_parameters& parameters) -> float3 {
+    const float white = white_level(parameters.white);
     const float3 magnitude = metal::abs(color);
     const float3 compressed = color / (1.0F + magnitude);
-    return tone_curve_graded(color, metal::fma(compressed / white, magnitude / white, compressed), parameters.ToneCurve);
+    return tone_curve_graded(color, metal::fma(compressed / white, magnitude / white, compressed), parameters.tone_curve);
 }
 
 template <typename T>
-inline auto hable_raw(const device ToneCurveHableParameters& parameters, const T x) -> T {
-    return (x * (parameters.A * x + parameters.C * parameters.B) + parameters.D * parameters.E) / (x * (parameters.A * x + parameters.B) + parameters.D * parameters.F) - parameters.E / parameters.F;
+inline auto hable_raw(const device Tone_curve_hable_parameters& parameters, const T x) -> T {
+    return (x * (parameters.a * x + parameters.c * parameters.b) + parameters.d * parameters.e) / (x * (parameters.a * x + parameters.b) + parameters.d * parameters.f) - parameters.e / parameters.f;
 }
 
-inline auto tone_curve_hable_applied(const float3 color, const device ToneCurveHableParameters& parameters) -> float3 {
-    const float normalizer = hable_raw(parameters, white_level(parameters.White));
-    return tone_curve_graded(color, hable_raw(parameters, color) / (normalizer != 0.0F ? normalizer : 1.0F), parameters.ToneCurve);
+inline auto tone_curve_hable_applied(const float3 color, const device Tone_curve_hable_parameters& parameters) -> float3 {
+    const float normalizer = hable_raw(parameters, white_level(parameters.white));
+    return tone_curve_graded(color, hable_raw(parameters, color) / (normalizer != 0.0F ? normalizer : 1.0F), parameters.tone_curve);
 }
 
-inline auto eetf_applied(const float3 color, const device EetfParameters& parameters) -> float3 {
-    const float fitted = metal::min(parameters.Peak, parameters.Source) / parameters.Signal.White;
-    const float3 levels = pq_encoded(float3(parameters.Source / parameters.Signal.White, fitted, parameters.Black * fitted), parameters.Signal);
+inline auto eetf_applied(const float3 color, const device Eetf_parameters& parameters) -> float3 {
+    const float fitted = metal::min(parameters.peak, parameters.source) / parameters.signal.white;
+    const float3 levels = pq_encoded(float3(parameters.source / parameters.signal.white, fitted, parameters.black * fitted), parameters.signal);
     const float ceiling = levels.x;
     const float peak = levels.y / levels.x;
     const float floor = levels.z / levels.x;
-    const float start = (1.0F + parameters.KneeOffset) * peak - parameters.KneeOffset;
+    const float start = (1.0F + parameters.knee_offset) * peak - parameters.knee_offset;
     const float power = metal::min(1.0F / floor, 4.0F);
     const float gain = 1.0F / (1.0F + floor / peak * metal::powr(1.0F - peak, power));
-    const float3 code = metal::clamp(pq_encoded(color, parameters.Signal) / ceiling, 0.0F, 1.0F);
+    const float3 code = metal::clamp(pq_encoded(color, parameters.signal) / ceiling, 0.0F, 1.0F);
     const float3 t = (code - start) / (1.0F - start);
     const float3 rolled = (2.0F * t * t * t - 3.0F * t * t + 1.0F) * start + (t * t * t - 2.0F * t * t + t) * (1.0F - start) + (3.0F * t * t - 2.0F * t * t * t) * peak;
     const float3 knee = metal::select(code, rolled, code > start);
-    return pq_decoded(metal::clamp(gain * (knee + floor * metal::powr(1.0F - knee, power) - floor) + floor, floor, peak) * ceiling, parameters.Signal);
+    return pq_decoded(metal::clamp(gain * (knee + floor * metal::powr(1.0F - knee, power) - floor) + floor, floor, peak) * ceiling, parameters.signal);
 }
 
 inline auto negative_desaturation_applied(const float3 color) -> float3 {
@@ -233,48 +235,48 @@ inline auto pbr_neutral_applied(const float3 color) -> float3 {
     return peak < specular ? shifted : metal::mix(shifted * (compressed / peak), float3(compressed), 1.0F - 1.0F / (desaturation * (peak - compressed) + 1.0F));
 }
 
-inline auto photoreceptor_contrast(const device PhotoreceptorParameters& parameters) -> float {
-    const float mean = parameters.LogMean.read(uint2(0U)).x;
-    const float highest = parameters.LogMaximum.read(uint2(0U)).x;
-    const float lowest = parameters.LogMinimum.read(uint2(0U)).x;
+inline auto photoreceptor_contrast(const device Photoreceptor_parameters& parameters) -> float {
+    const float mean = parameters.log_mean.read(uint2(0U)).x;
+    const float highest = parameters.log_maximum.read(uint2(0U)).x;
+    const float lowest = parameters.log_minimum.read(uint2(0U)).x;
     return highest <= lowest ? 1.0F : 0.3F + 0.7F * metal::powr((highest - mean) / (highest - lowest), 1.4F);
 }
 
-inline auto photoreceptor_applied(const float3 color, const device PhotoreceptorParameters& parameters) -> float3 {
-    const float3 weights = float3(parameters.Luminance);
-    const float3 mean = parameters.MeanColor.read(uint2(0U)).rgb;
-    const float power = parameters.HasContrast != 0U ? parameters.Contrast : photoreceptor_contrast(parameters);
-    const float3 global = metal::mix(float3(metal::dot(weights, mean)), mean, parameters.Chromatic);
+inline auto photoreceptor_applied(const float3 color, const device Photoreceptor_parameters& parameters) -> float3 {
+    const float3 weights = float3(parameters.luminance);
+    const float3 mean = parameters.mean_color.read(uint2(0U)).rgb;
+    const float power = parameters.has_contrast != 0U ? parameters.contrast : photoreceptor_contrast(parameters);
+    const float3 global = metal::mix(float3(metal::dot(weights, mean)), mean, parameters.chromatic);
     const float3 total =
-        color + metal::powr(metal::exp(-parameters.Intensity) * metal::mix(global, metal::mix(float3(metal::dot(weights, color)), color, parameters.Chromatic), parameters.Light), power);
+        color + metal::powr(metal::exp(-parameters.intensity) * metal::mix(global, metal::mix(float3(metal::dot(weights, color)), color, parameters.chromatic), parameters.light), power);
     return metal::select(color / total, float3(0.0F), total == 0.0F);
 }
 
-inline auto film_transmitted(const device FilmParameters& parameters, const float3 stimulus, const float density) -> float3 {
-    const float2 range = float2(parameters.LogRange);
-    const float2 toe = float2(parameters.Toe);
-    const float2 shoulder = float2(parameters.Shoulder);
+inline auto film_transmitted(const device Film_parameters& parameters, const float3 stimulus, const float density) -> float3 {
+    const float2 range = float2(parameters.log_range);
+    const float2 toe = float2(parameters.toe);
+    const float2 shoulder = float2(parameters.shoulder);
     const float3 exposure = metal::clamp((metal::log2(stimulus + metal::exp2(range.x)) - range.x) / (range.y - range.x), 0.0F, 1.0F);
     return metal::exp2(-density * segmented_curve(exposure, toe, (shoulder.y - toe.y) / (shoulder.x - toe.x), shoulder.x, 1.0F, 1.0F, 1.0F, 1.0F));
 }
 
-inline auto film_applied(const float3 color, const device FilmParameters& parameters) -> float3 {
+inline auto film_applied(const float3 color, const device Film_parameters& parameters) -> float3 {
     constexpr float unlifted = 1e-4F;
-    const metal::float4x4 extension = transform(parameters.Extension);
-    const float3 weights = float3(parameters.Weights) / (parameters.Weights.x + parameters.Weights.y + parameters.Weights.z);
-    const float3 backlight = (extension * float4(float3(parameters.Backlight), 1.0F)).xyz * metal::exp2(parameters.PrintExposure);
-    const float3 cap = film_transmitted(parameters, backlight * metal::exp2(-parameters.NegativeDensity), parameters.PrintDensity);
+    const metal::float4x4 extension = transform(parameters.extension);
+    const float3 weights = float3(parameters.weights) / (parameters.weights.x + parameters.weights.y + parameters.weights.z);
+    const float3 backlight = (extension * float4(float3(parameters.backlight), 1.0F)).xyz * metal::exp2(parameters.print_exposure);
+    const float3 cap = film_transmitted(parameters, backlight * metal::exp2(-parameters.negative_density), parameters.print_density);
     const float black =
-        metal::min(parameters.HasBlackPoint != 0U ? parameters.BlackPoint / 1000.0F : metal::dot(film_transmitted(parameters, backlight, parameters.PrintDensity) / cap, weights), 0.999F);
-    const float3 negative = (extension * float4(color * float3(parameters.PreFilter) * metal::exp2(parameters.PreExposure), 1.0F)).xyz * metal::exp2(parameters.NegativeExposure);
-    const float3 printed = film_transmitted(parameters, backlight * film_transmitted(parameters, negative, parameters.NegativeDensity), parameters.PrintDensity) / cap;
+        metal::min(parameters.has_black_point != 0U ? parameters.black_point / 1000.0F : metal::dot(film_transmitted(parameters, backlight, parameters.print_density) / cap, weights), 0.999F);
+    const float3 negative = (extension * float4(color * float3(parameters.pre_filter) * metal::exp2(parameters.pre_exposure), 1.0F)).xyz * metal::exp2(parameters.negative_exposure);
+    const float3 printed = film_transmitted(parameters, backlight * film_transmitted(parameters, negative, parameters.negative_density), parameters.print_density) / cap;
     const float mono = metal::dot(printed, weights);
     const float3 offset = mono < unlifted ? printed : printed * (metal::clamp((mono - black) / (1.0F - black), 0.0F, 1.0F) / mono);
-    const float3 clipped = metal::clamp((transform(parameters.Back) * float4(offset, 1.0F)).xyz * float3(parameters.PostFilter), 0.0F, 1.0F);
+    const float3 clipped = metal::clamp((transform(parameters.back) * float4(offset, 1.0F)).xyz * float3(parameters.post_filter), 0.0F, 1.0F);
     const float most = metal::max3(clipped.r, clipped.g, clipped.b);
     const float least = metal::min3(clipped.r, clipped.g, clipped.b);
     return metal::mix(clipped,
-                      most - (most - clipped) * metal::fmin(parameters.MidtoneSaturation, most / (most - least)),
-                      metal::max(1.0F - metal::abs(metal::dot(clipped, weights) - parameters.MidtoneWindow.x) / parameters.MidtoneWindow.y, 0.0F));
+                      most - (most - clipped) * metal::fmin(parameters.midtone_saturation, most / (most - least)),
+                      metal::max(1.0F - metal::abs(metal::dot(clipped, weights) - parameters.midtone_window.x) / parameters.midtone_window.y, 0.0F));
 }
 #endif

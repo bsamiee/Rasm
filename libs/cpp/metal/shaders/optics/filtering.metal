@@ -30,7 +30,7 @@ namespace {
 
 inline auto extent_of(const Read texture) -> int2 { return int2(uint2(texture.get_width(), texture.get_height())); }
 
-inline auto clamped(const Read texture, const int2 point) -> float4 { return texel(texture, point, WrapModeCodeClamp, WrapModeCodeClamp); }
+inline auto clamped(const Read texture, const int2 point) -> float4 { return texel(texture, point, rasm_metal_wrap_mode_code_clamp, rasm_metal_wrap_mode_code_clamp); }
 
 inline auto upsampled(const Read coarse, const uint2 position) -> float4 {
     const int2 size = extent_of(coarse);
@@ -115,11 +115,11 @@ inline auto outline_distances(const int2 point, const float4 seeds) -> int2 {
     return metal::select(int2(INT_MAX), squared.xz + squared.yw, seeds.xz >= 0.0F);
 }
 
-inline auto contour_width(const constant OutlinesParameters& parameters, const Read taper, const float depth) -> float {
-    float width = parameters.Pixels;
-    if (parameters.HasWorld != 0) {
-        const ProjectionParameters lens = parameters.Camera.Lens;
-        const bool orthographic = lens.Kind == ProjectionCodeOrthographic;
+inline auto contour_width(const constant Outlines_parameters& parameters, const Read taper, const float depth) -> float {
+    float width = parameters.pixels;
+    if (parameters.has_world != 0) {
+        const rasm_metal_projection_parameters lens = parameters.camera.lens;
+        const bool orthographic = lens.kind == rasm_metal_projection_code_orthographic;
         const float distance = orthographic ? 1.0F : metal::abs(depth);
         if (metal::isinf(distance)) {
             return 0.0F;
@@ -127,12 +127,12 @@ inline auto contour_width(const constant OutlinesParameters& parameters, const R
         const float2 center = extent_of(lens) * 0.5F;
         const float unit = orthographic ? 0.0F : 1.0F;
         const float3 across = projection_point(lens, center + float2(1.0F, 0.0F), unit) - projection_point(lens, center, unit);
-        width = metal::min((parameters.Meters / distance) / metal::precise::length(across), width);
+        width = metal::min((parameters.meters / distance) / metal::precise::length(across), width);
     }
-    if (parameters.HasTaper == 0) {
+    if (parameters.has_taper == 0) {
         return width;
     }
-    const float stop = metal::clamp(parameters.Near / depth, 0.0F, 1.0F) * float(taper.get_width() - 1);
+    const float stop = metal::clamp(parameters.near / depth, 0.0F, 1.0F) * float(taper.get_width() - 1);
     const float4 scale = metal::mix(taper.read(uint2(uint(stop), 0)), taper.read(uint2(metal::min(uint(stop) + 1, taper.get_width() - 1), 0)), metal::fract(stop));
     return width * metal::max3(scale.r, scale.g, scale.b);
 }
@@ -141,21 +141,21 @@ inline auto contour_width(const constant OutlinesParameters& parameters, const R
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[[kernel]] void bloom_downsample(Write output [[texture(0)]], Read finer [[texture(1)]], constant BloomDownsample& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void bloom_downsample(Write output [[texture(0)]], Read finer [[texture(1)]], constant Bloom_downsample& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
     float4 sum = float4(0.0F);
     for (int down = -2; down <= 2; ++down) {
         for (int across = -2; across <= 2; ++across) {
             const float4 color = clamped(finer, 2 * int2(position) + int2(across, down));
-            const float4 tap = parameters.Weighted != 0 ? (1.0F / (1.0F + metal::max(0.0F, metal::max3(color.r, color.g, color.b)))) * float4(color.rgb, 1.0F) : color;
+            const float4 tap = parameters.weighted != 0 ? (1.0F / (1.0F + metal::max(0.0F, metal::max3(color.r, color.g, color.b)))) * float4(color.rgb, 1.0F) : color;
             sum += pyramid[across + 2] * pyramid[down + 2] * tap;
         }
     }
-    output.write(parameters.Weighted == 0 ? sum : sum.a > 0.0F ? float4(sum.rgb / sum.a, 0.0F) : float4(0.0F), position);
+    output.write(parameters.weighted == 0 ? sum : sum.a > 0.0F ? float4(sum.rgb / sum.a, 0.0F) : float4(0.0F), position);
 }
 
 [[kernel]] void
-bloom_merge(Write output [[texture(0)]], Read fine [[texture(1)]], Read coarse [[texture(2)]], constant BloomMerge& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
-    output.write(parameters.Fine * fine.read(position) + parameters.Coarse * upsampled(coarse, position), position);
+bloom_merge(Write output [[texture(0)]], Read fine [[texture(1)]], Read coarse [[texture(2)]], constant Bloom_merge& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
+    output.write(parameters.fine * fine.read(position) + parameters.coarse * upsampled(coarse, position), position);
 }
 
 [[kernel]] void ghost_sources(Write output [[texture(0)]], Sampled narrow [[texture(1)]], Sampled wide [[texture(2)]], const uint2 position [[thread_position_in_grid]]) {
@@ -165,15 +165,15 @@ bloom_merge(Write output [[texture(0)]], Read fine [[texture(1)]], Read coarse [
     output.write(ghost_copy(narrow, middle, offset, reach, 2.13F) + ghost_copy(wide, middle, offset, reach, -0.97F), position);
 }
 
-[[kernel]] void ghost_copies(Write output [[texture(0)]], Sampled prior [[texture(1)]], constant GhostCopies& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void ghost_copies(Write output [[texture(0)]], Sampled prior [[texture(1)]], constant Ghost_copies& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
     const float2 middle = float2(output.get_width(), output.get_height()) / 2.0F;
     const float2 offset = float2(position) + 0.5F - middle;
     const float reach = metal::length(offset / middle);
     float4 sum = prior.read(position);
     for (uint copy = 0; copy < 4; ++copy) {
-        const float remaining = float(parameters.Iterations - parameters.Pass) - (float(copy) + (parameters.Iterations % 2 == 1 ? 0.5F : 0.0F)) / 4.0F;
-        const float spread = 2.1F * remaining / float(parameters.Iterations);
-        const float3 tint = (1.0F - ghost_tints[copy] * parameters.Modulation) / 4.0F;
+        const float remaining = float(parameters.iterations - parameters.pass) - (float(copy) + (parameters.iterations % 2 == 1 ? 0.5F : 0.0F)) / 4.0F;
+        const float spread = 2.1F * remaining / float(parameters.iterations);
+        const float3 tint = (1.0F - ghost_tints[copy] * parameters.modulation) / 4.0F;
         const float3 color = ghost_copy(prior, middle, offset, reach, copy % 2 == 1 ? -0.99F / spread : spread).rgb;
         sum.rgb += metal::select(float3(0.0F), tint * color, tint != 0.0F);
     }
@@ -193,19 +193,19 @@ bloom_merge(Write output [[texture(0)]], Read fine [[texture(1)]], Read coarse [
                              Read source [[texture(1)]],
                              Read radii [[texture(2)]],
                              Read extremes [[texture(3)]],
-                             constant BokehGatherParameters& parameters [[buffer(0)]],
-                             constant GridOrigin& origin [[buffer(1)]],
+                             constant rasm_metal_bokeh_gather_parameters& parameters [[buffer(0)]],
+                             constant rasm_metal_grid_origin& origin [[buffer(1)]],
                              const uint2 within [[thread_position_in_grid]]) {
     const uint2 position = grid_position(within, origin);
     const float own = metal::abs(radii.read(position).r);
     const float near = metal::max(0.0F, -extremes.read(uint2(0, 0)).r);
-    const int2 reach = int2(metal::ceil(metal::min(metal::max(own, near), parameters.Cap) * parameters.Iris.Circumradius * float2(1.0F / parameters.Iris.Squeeze, 1.0F)));
+    const int2 reach = int2(metal::ceil(metal::min(metal::max(own, near), parameters.cap) * parameters.iris.circumradius * float2(1.0F / parameters.iris.squeeze, 1.0F)));
     float4 sum = float4(0.0F);
     float4 total = float4(0.0F);
     for (int down = -reach.y; down <= reach.y; ++down) {
         for (int across = -reach.x; across <= reach.x; ++across) {
             const int2 at = int2(position) + int2(across, down);
-            const float4 weights = iris_tap(parameters.Iris, parameters.Fringe, iris_outline(parameters.Iris, -float2(across, down)), metal::abs(metal::min(clamped(radii, at).r, own)));
+            const float4 weights = iris_tap(parameters.iris, parameters.fringe, iris_outline(parameters.iris, -float2(across, down)), metal::abs(metal::min(clamped(radii, at).r, own)));
             if (metal::any(weights > 0.0F)) {
                 sum += metal::select(float4(0.0F), weights * clamped(source, at), weights > 0.0F);
             }
@@ -219,10 +219,10 @@ bloom_merge(Write output [[texture(0)]], Read fine [[texture(1)]], Read coarse [
                            Read source [[texture(1)]],
                            Read levels [[texture(2)]],
                            Read range [[texture(3)]],
-                           constant ToneStops& parameters [[buffer(0)]],
+                           constant Tone_stops& parameters [[buffer(0)]],
                            const uint2 position [[thread_position_in_grid]]) {
     const float level = levels.read(position).r;
-    const float stop = metal::clamp((level - range.read(uint2(0, 0)).r) / parameters.Spacing, 0.0F, float(parameters.Slices - 2));
+    const float stop = metal::clamp((level - range.read(uint2(0, 0)).r) / parameters.spacing, 0.0F, float(parameters.slices - 2));
     output.write(float4(level, metal::max(source.read(position).a, 0.0F), stop, 0.0F), position);
 }
 
@@ -231,7 +231,7 @@ bloom_merge(Write output [[texture(0)]], Read fine [[texture(1)]], Read coarse [
                            Read stops [[texture(2)]],
                            metal::texture2d_array<float, metal::access::sample> slabs [[texture(3)]],
                            Sampled cells [[texture(4)]],
-                           constant LocalToneParameters& parameters [[buffer(0)]],
+                           constant Local_tone_parameters& parameters [[buffer(0)]],
                            const uint2 position [[thread_position_in_grid]]) {
     const float4 color = source.read(position);
     if (!(color.a > 0.0F)) {
@@ -240,25 +240,25 @@ bloom_merge(Write output [[texture(0)]], Read fine [[texture(1)]], Read coarse [
     }
     const float4 placed = stops.read(position);
     const int slice = int(metal::floor(placed.z));
-    const float2 at = (float2(position) + 0.5F) / float(parameters.Pitch);
+    const float2 at = (float2(position) + 0.5F) / float(parameters.pitch);
     const float2 graded = metal::mix(lattice(slabs, slice, at), lattice(slabs, slice + 1, at), placed.z - float(slice));
     const float2 smooth = cells.sample(linear_clamp, at).xy;
     const float2 local = graded.y > 0.0F ? graded : smooth;
-    const float gray = metal::log2(parameters.MiddleGray);
+    const float gray = metal::log2(parameters.middle_gray);
     const float level = metal::mix(local.x / local.y, smooth.x / smooth.y, 0.6F) - gray;
-    const float gain = metal::exp2(gray + level * (level > 0.0F ? parameters.Highlights : parameters.Shadows) + (placed.x - gray - level) * parameters.Detail - placed.x);
+    const float gain = metal::exp2(gray + level * (level > 0.0F ? parameters.highlights : parameters.shadows) + (placed.x - gray - level) * parameters.detail - placed.x);
     output.write(float4(color.rgb * gain, color.a), position);
 }
 
 [[kernel]] void kuwahara_quadrants(Write output [[texture(0)]],
                                    Read means [[texture(1)]],
                                    Read squares [[texture(2)]],
-                                   constant KuwaharaQuadrantsParameters& parameters [[buffer(0)]],
+                                   constant Kuwahara_quadrants_parameters& parameters [[buffer(0)]],
                                    const uint2 position [[thread_position_in_grid]]) {
     float4 chosen = float4(0.0F);
     float best = INFINITY;
     for (uint quadrant = 0; quadrant < 4; ++quadrant) {
-        const uint2 at = position + uint2(int2((quadrant & 1) != 0 ? parameters.Reach : 0, quadrant < 2 ? parameters.Reach : 0));
+        const uint2 at = position + uint2(int2((quadrant & 1) != 0 ? parameters.reach : 0, quadrant < 2 ? parameters.reach : 0));
         const float4 mean = means.read(at);
         const float3 spread = (squares.read(at) - mean * mean).rgb;
         const float sum = spread.r + spread.g + spread.b;
@@ -277,16 +277,16 @@ bloom_merge(Write output [[texture(0)]], Read fine [[texture(1)]], Read coarse [
 [[kernel]] void kuwahara_sectors(Write output [[texture(0)]],
                                  Read source [[texture(1)]],
                                  Read structure [[texture(2)]],
-                                 constant KuwaharaSectorsParameters& parameters [[buffer(0)]],
-                                 constant GridOrigin& origin [[buffer(1)]],
+                                 constant Kuwahara_sectors_parameters& parameters [[buffer(0)]],
+                                 constant rasm_metal_grid_origin& origin [[buffer(1)]],
                                  const uint2 within [[thread_position_in_grid]]) {
     const uint2 position = grid_position(within, origin);
     const float4 pixel = source.read(position);
-    if (parameters.Radius == 0.0F) {
+    if (parameters.radius == 0.0F) {
         output.write(pixel, position);
         return;
     }
-    const float overlap = 2.0F / parameters.Radius;
+    const float overlap = 2.0F / parameters.radius;
     metal::array<float4, 8> sums;
     metal::array<float4, 8> squares;
     const float envelope = (overlap + metal::cospi(1.5F / float(sums.size()))) / metal::pow(metal::sinpi(1.5F / float(sums.size())), 2.0F);
@@ -297,8 +297,8 @@ bloom_merge(Write output [[texture(0)]], Read fine [[texture(1)]], Read coarse [
     float cosine = 0.0F;
     const float sine = metal::sincos(angle, cosine);
     const float2 axis = float2(cosine, sine);
-    const float stretch = 1.0F + parameters.Eccentricity * (mean > 0.0F ? root / mean : 0.0F);
-    const float2 scale = float2(parameters.Radius * stretch, parameters.Radius / stretch);
+    const float stretch = 1.0F + parameters.eccentricity * (mean > 0.0F ? root / mean : 0.0F);
+    const float2 scale = float2(parameters.radius * stretch, parameters.radius / stretch);
     const int2 reach = int2(metal::ceil(float2(metal::length(scale * axis), metal::length(scale * axis.yx))));
     const float4 center = float4(pixel.rgb, 1.0F);
     for (uint sector = 0; sector < sums.size(); ++sector) {
@@ -342,7 +342,7 @@ bloom_merge(Write output [[texture(0)]], Read fine [[texture(1)]], Read coarse [
     float4 total = float4(0.0F);
     float weight = 0.0F;
     for (uint sector = 0; sector < sums.size(); ++sector) {
-        const float focus = metal::pow(least / deviations[sector], 16.0F * parameters.Sharpness * parameters.Sharpness);
+        const float focus = metal::pow(least / deviations[sector], 16.0F * parameters.sharpness * parameters.sharpness);
         total += sums[sector] * focus;
         weight += focus;
     }
@@ -350,61 +350,61 @@ bloom_merge(Write output [[texture(0)]], Read fine [[texture(1)]], Read coarse [
 }
 
 [[kernel]] void
-edge_fold(Write output [[texture(0)]], Read response [[texture(1)]], Read total [[texture(2)]], constant EdgeFold& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
+edge_fold(Write output [[texture(0)]], Read response [[texture(1)]], Read total [[texture(2)]], constant Edge_fold& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
     const float4 each = response.read(position);
-    const float4 held = parameters.First != 0 ? float4(0.0F) : total.read(position);
-    output.write(parameters.Strongest != 0 ? metal::max(held, each) : held + each * each, position);
+    const float4 held = parameters.first != 0 ? float4(0.0F) : total.read(position);
+    output.write(parameters.strongest != 0 ? metal::max(held, each) : held + each * each, position);
 }
 
-[[kernel]] void edge_response(Write output [[texture(0)]], Read total [[texture(1)]], constant EdgeResponseParameters& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void edge_response(Write output [[texture(0)]], Read total [[texture(1)]], constant Edge_response_parameters& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
     const float3 folded = total.read(position).rgb;
-    output.write(float4((parameters.Strongest != 0 ? folded : metal::sqrt(folded)) * parameters.Gain, 1.0F), position);
+    output.write(float4((parameters.strongest != 0 ? folded : metal::sqrt(folded)) * parameters.gain, 1.0F), position);
 }
 
-[[kernel]] void edge_seeds(Write output [[texture(0)]], Read source [[texture(1)]], constant EdgeSeeds& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void edge_seeds(Write output [[texture(0)]], Read source [[texture(1)]], constant Edge_seeds& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
     const float3 edges = source.read(position).rgb;
-    output.write(float4(metal::max3(edges.r, edges.g, edges.b) > parameters.Threshold ? 1.0F : 0.0F), position);
+    output.write(float4(metal::max3(edges.r, edges.g, edges.b) > parameters.threshold ? 1.0F : 0.0F), position);
 }
 
 [[kernel]] void lines(Write output [[texture(0)]],
                       Read distances [[texture(1)]],
                       Read line [[texture(2)]],
                       Read under [[texture(3)]],
-                      constant LinesParameters& parameters [[buffer(0)]],
+                      constant Lines_parameters& parameters [[buffer(0)]],
                       const uint2 position [[thread_position_in_grid]]) {
-    const float coverage = metal::clamp(parameters.Width / 2.0F - distances.read(position).r, 0.0F, 1.0F);
-    const float alpha = metal::max(coverage, parameters.Floor);
+    const float coverage = metal::clamp(parameters.width / 2.0F - distances.read(position).r, 0.0F, 1.0F);
+    const float alpha = metal::max(coverage, parameters.floor);
     output.write(float4(metal::mix(under.read(uint2(0, 0)).rgb, line.read(uint2(0, 0)).rgb, coverage) * alpha, alpha), position);
 }
 
-[[kernel]] void outline_disparity(Write output [[texture(0)]], Read guide [[texture(1)]], constant OutlineDisparity& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void outline_disparity(Write output [[texture(0)]], Read guide [[texture(1)]], constant Outline_disparity& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
     const float depth = guide.read(position).r;
-    output.write(float4(parameters.Orthographic != 0 ? (metal::isinf(depth) ? 0.0F : depth) : 1.0F / depth), position);
+    output.write(float4(parameters.orthographic != 0 ? (metal::isinf(depth) ? 0.0F : depth) : 1.0F / depth), position);
 }
 
 [[kernel]] void outlines_identity(Write output [[texture(0)]],
                                   Read guide [[texture(1)]],
                                   Read depth [[texture(2)]],
                                   Read prior [[texture(3)]],
-                                  constant OutlinesIdentityParameters& parameters [[buffer(0)]],
+                                  constant Outlines_identity_parameters& parameters [[buffer(0)]],
                                   const uint2 position [[thread_position_in_grid]]) {
-    output.write(marked(depth, prior, parameters.First, position, [=](const int2 own, const int2 partner, const uint) { return guide.read(uint2(own)).r != guide.read(uint2(partner)).r; }), position);
+    output.write(marked(depth, prior, parameters.first, position, [=](const int2 own, const int2 partner, const uint) { return guide.read(uint2(own)).r != guide.read(uint2(partner)).r; }), position);
 }
 
 [[kernel]] void outlines_crease(Write output [[texture(0)]],
                                 Read guide [[texture(1)]],
                                 Read depth [[texture(2)]],
                                 Read prior [[texture(3)]],
-                                constant OutlinesCreaseParameters& parameters [[buffer(0)]],
+                                constant Outlines_crease_parameters& parameters [[buffer(0)]],
                                 const uint2 position [[thread_position_in_grid]]) {
     output.write(marked(depth,
                         prior,
-                        parameters.First,
+                        parameters.first,
                         position,
                         [=](const int2 own, const int2 partner, const uint) {
                             const float3 first = guide.read(uint2(own)).rgb;
                             const float3 second = guide.read(uint2(partner)).rgb;
-                            return metal::dot(first, second) < parameters.Cosine * metal::sqrt(metal::dot(first, first) * metal::dot(second, second));
+                            return metal::dot(first, second) < parameters.cosine * metal::sqrt(metal::dot(first, first) * metal::dot(second, second));
                         }),
                  position);
 }
@@ -415,20 +415,20 @@ edge_fold(Write output [[texture(0)]], Read response [[texture(1)]], Read total 
                                     Read prior [[texture(3)]],
                                     Read across [[texture(4)]],
                                     Read down [[texture(5)]],
-                                    constant OutlinesSilhouetteParameters& parameters [[buffer(0)]],
+                                    constant Outlines_silhouette_parameters& parameters [[buffer(0)]],
                                     const uint2 position [[thread_position_in_grid]]) {
     const auto bent = [=](const int2 at, const uint side) {
         const float curvature = (side < 2 ? across : down).read(uint2(at)).r;
         const float level = disparity.read(uint2(at)).r;
-        return curvature * curvature > parameters.StepSquared * level * level;
+        return curvature * curvature > parameters.step_squared * level * level;
     };
-    output.write(marked(depth, prior, parameters.First, position, [=](const int2 own, const int2 partner, const uint side) { return bent(own, side) && bent(partner, side); }), position);
+    output.write(marked(depth, prior, parameters.first, position, [=](const int2 own, const int2 partner, const uint side) { return bent(own, side) && bent(partner, side); }), position);
 }
 
 [[kernel]] void
-outline_claim(Write output [[texture(0)]], Read marks [[texture(1)]], Read claims [[texture(2)]], constant OutlineClaim& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
+outline_claim(Write output [[texture(0)]], Read marks [[texture(1)]], Read claims [[texture(2)]], constant Outline_claim& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
     const float4 mark = marks.read(position);
-    const float claimed = parameters.First != 0 ? 0.0F : claims.read(position).w;
+    const float claimed = parameters.first != 0 ? 0.0F : claims.read(position).w;
     output.write(float4(claimed == 0.0F ? mark.x : 0.0F, claimed == 0.0F ? mark.y : 0.0F, mark.z, metal::max(claimed, metal::max(mark.x, mark.y))), position);
 }
 
@@ -438,14 +438,14 @@ outline_claim(Write output [[texture(0)]], Read marks [[texture(1)]], Read claim
     output.write(float4(claim.x > 0.0F ? seed : float2(-1.0F), claim.y > 0.0F ? seed : float2(-1.0F)), position);
 }
 
-[[kernel]] void jump_flood(Write output [[texture(0)]], Read labels [[texture(1)]], constant JumpFlood& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void jump_flood(Write output [[texture(0)]], Read labels [[texture(1)]], constant Jump_flood& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
     const int2 own = int2(position);
     const int2 size = extent_of(labels);
     float4 best = labels.read(position);
     int2 distance = outline_distances(own, best);
     for (int down = -1; down <= 1; ++down) {
         for (int across = -1; across <= 1; ++across) {
-            const int2 at = own + parameters.Step * int2(across, down);
+            const int2 at = own + parameters.step * int2(across, down);
             if ((across == 0 && down == 0) || metal::any(at < int2(0) || at >= size)) {
                 continue;
             }
@@ -465,54 +465,54 @@ outline_claim(Write output [[texture(0)]], Read marks [[texture(1)]], Read claim
                          Read light [[texture(3)]],
                          Read taper [[texture(4)]],
                          Read layer [[texture(5)]],
-                         constant OutlinesParameters& parameters [[buffer(0)]],
+                         constant Outlines_parameters& parameters [[buffer(0)]],
                          const uint2 position [[thread_position_in_grid]]) {
     const float4 seeds = labels.read(position);
     const int2 distances = outline_distances(int2(position), seeds);
     const bool inner = distances.x <= distances.y;
     const float2 seed = inner ? seeds.xy : seeds.zw;
     const int squared = inner ? distances.x : distances.y;
-    const float alignment = inner ? -parameters.Alignment : parameters.Alignment;
+    const float alignment = inner ? -parameters.alignment : parameters.alignment;
     const float cover = seed.x >= 0.0F ? contour_width(parameters, taper, claims.read(uint2(seed)).z) * (1.0F + alignment) / 2.0F - metal::sqrt(float(squared)) : 0.0F;
-    const float4 held = parameters.First != 0 ? float4(0.0F) : layer.read(position);
+    const float4 held = parameters.first != 0 ? float4(0.0F) : layer.read(position);
     output.write(held + (1.0F - held.a) * metal::clamp(cover, 0.0F, 1.0F) * float4(light.read(uint2(0, 0)).rgb, 1.0F), position);
 }
 
-[[kernel]] void spread_veiling(Write output [[texture(0)]], constant SpreadVeilingParameters& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
-    const int2 at = int2(position) + int2(parameters.Block.Left, parameters.Block.Top);
-    const int2 size = int2(parameters.Block.Width, parameters.Block.Height);
-    output.write(metal::all(at < size) ? float4(spencer(parameters.DegreesPerPixel * metal::length(float2(at - (size - 1) / 2)))) : float4(0.0F), position);
+[[kernel]] void spread_veiling(Write output [[texture(0)]], constant Spread_veiling_parameters& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
+    const int2 at = int2(position) + int2(parameters.block.left, parameters.block.top);
+    const int2 size = int2(parameters.block.width, parameters.block.height);
+    output.write(metal::all(at < size) ? float4(spencer(parameters.degrees_per_pixel * metal::length(float2(at - (size - 1) / 2)))) : float4(0.0F), position);
 }
 
-[[kernel]] void spread_bokeh(Write output [[texture(0)]], constant SpreadBokehParameters& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
-    const float2 outline = iris_outline(parameters.Iris, float2(int2(position) - int2(uint2(output.get_width(), output.get_height())) / 2));
-    const float4 radii = float4(parameters.Radii);
-    output.write(float4(iris_tap(parameters.Iris, parameters.Fringe, outline, radii.r).r,
-                        iris_tap(parameters.Iris, parameters.Fringe, outline, radii.g).g,
-                        iris_tap(parameters.Iris, parameters.Fringe, outline, radii.b).b,
-                        iris_tap(parameters.Iris, parameters.Fringe, outline, radii.a).a),
+[[kernel]] void spread_bokeh(Write output [[texture(0)]], constant rasm_metal_spread_bokeh_parameters& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
+    const float2 outline = iris_outline(parameters.iris, float2(int2(position) - int2(uint2(output.get_width(), output.get_height())) / 2));
+    const float4 radii = float4(parameters.radii);
+    output.write(float4(iris_tap(parameters.iris, parameters.fringe, outline, radii.r).r,
+                        iris_tap(parameters.iris, parameters.fringe, outline, radii.g).g,
+                        iris_tap(parameters.iris, parameters.fringe, outline, radii.b).b,
+                        iris_tap(parameters.iris, parameters.fringe, outline, radii.a).a),
                  position);
 }
 
-[[kernel]] void diffraction_iris(Write output [[texture(0)]], const device DiffractionIrisParameters& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
-    const float2 corner = float2(int2(position) - parameters.Side / 2);
+[[kernel]] void diffraction_iris(Write output [[texture(0)]], const device Diffraction_iris_parameters& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
+    const float2 corner = float2(int2(position) - parameters.side / 2);
     const float sign = (position.x + position.y) % 2 == 0 ? 1.0F : -1.0F;
-    output.write(float4(sign * iris_mass(parameters.Iris, float(parameters.Side) / (2.0F * parameters.Iris.Circumradius), 0.0F, float4(corner, corner + 1.0F), parameters.Rule)), position);
+    output.write(float4(sign * iris_mass(parameters.iris, float(parameters.side) / (2.0F * parameters.iris.circumradius), 0.0F, float4(corner, corner + 1.0F), parameters.rule)), position);
 }
 
 [[kernel]] void diffraction_lines(Write output [[texture(0)]],
                                   Read spectrum [[texture(1)]],
-                                  const device DiffractionLines& parameters [[buffer(0)]],
-                                  constant GridOrigin& origin [[buffer(1)]],
+                                  const device Diffraction_lines& parameters [[buffer(0)]],
+                                  constant rasm_metal_grid_origin& origin [[buffer(1)]],
                                   const uint2 within [[thread_position_in_grid]]) {
     const uint2 position = grid_position(within, origin);
     const int grid = int(spectrum.get_height());
-    const int2 center = (int2(parameters.Block.Width, parameters.Block.Height) - 1) / 2;
-    const float wavelength = parameters.Matching.read(uint2(position.x, 0)).w;
-    const float scale = 550.0F * 1.22F * parameters.Circumradius / parameters.Airy / wavelength;
+    const int2 center = (int2(parameters.block.width, parameters.block.height) - 1) / 2;
+    const float wavelength = parameters.matching.read(uint2(position.x, 0)).w;
+    const float scale = 550.0F * 1.22F * parameters.circumradius / parameters.airy / wavelength;
     float sum = 0.0F;
-    for (int down = int(position.y); down < parameters.Block.Height; down += int(output.get_height())) {
-        for (int across = 0; across < parameters.Block.Width; ++across) {
+    for (int down = int(position.y); down < parameters.block.height; down += int(output.get_height())) {
+        for (int across = 0; across < parameters.block.width; ++across) {
             sum += diffracted(spectrum, grid, scale, float2(int2(across, down) - center));
         }
     }
@@ -522,12 +522,12 @@ outline_claim(Write output [[texture(0)]], Read marks [[texture(1)]], Read claim
 [[kernel]] void diffraction(Write output [[texture(0)]],
                             Read spectrum [[texture(1)]],
                             Read sums [[texture(2)]],
-                            const device DiffractionLines& parameters [[buffer(0)]],
-                            constant GridOrigin& origin [[buffer(1)]],
+                            const device Diffraction_lines& parameters [[buffer(0)]],
+                            constant rasm_metal_grid_origin& origin [[buffer(1)]],
                             const uint2 within [[thread_position_in_grid]]) {
     const uint2 position = grid_position(within, origin);
-    const int2 at = int2(position) + int2(parameters.Block.Left, parameters.Block.Top);
-    const int2 size = int2(parameters.Block.Width, parameters.Block.Height);
+    const int2 at = int2(position) + int2(parameters.block.left, parameters.block.top);
+    const int2 size = int2(parameters.block.width, parameters.block.height);
     if (metal::any(at >= size)) {
         output.write(float4(0.0F), position);
         return;
@@ -535,25 +535,25 @@ outline_claim(Write output [[texture(0)]], Read marks [[texture(1)]], Read claim
     const int grid = int(spectrum.get_height());
     const int2 center = (size - 1) / 2;
     const float2 offset = float2(at - center);
-    const float spread = 550.0F * 1.22F * parameters.Circumradius / parameters.Airy;
+    const float spread = 550.0F * 1.22F * parameters.circumradius / parameters.airy;
     float3 sum = float3(0.0F);
-    for (uint row = 0; row < parameters.Matching.get_width(); ++row) {
+    for (uint row = 0; row < parameters.matching.get_width(); ++row) {
         const float normalization = sums.read(uint2(row, 0)).r;
         if (normalization > 0.0F) {
-            const float4 matching = parameters.Matching.read(uint2(row, 0));
+            const float4 matching = parameters.matching.read(uint2(row, 0));
             sum += matching.rgb * diffracted(spectrum, grid, spread / matching.w, offset) / normalization;
         }
     }
     output.write(float4(sum, metal::all(at == center) ? 1.0F : 0.0F), position);
 }
 
-[[kernel]] void spectral_gain(Write output [[texture(0)]], constant SpectralGain& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void spectral_gain(Write output [[texture(0)]], constant Spectral_gain& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
     const float2 frequency =
-        float2(float(position.x), position.y <= uint(parameters.Height / 2) ? float(position.y) : float(int(position.y) - parameters.Height)) / float2(parameters.Width, parameters.Height);
-    const float knee = 1.0F / parameters.Scale;
-    const float reference = metal::pow(1.0F / float(metal::max(parameters.Width, parameters.Height)), 2.0F) + knee * knee;
-    const float gain = metal::all(position == uint2(0)) ? 0.0F : metal::pow((metal::dot(frequency, frequency) + knee * knee) / reference, -parameters.Exponent / 4.0F);
-    output.write(float4(gain, parameters.Coverage, 0.0F, 0.0F), position);
+        float2(float(position.x), position.y <= uint(parameters.height / 2) ? float(position.y) : float(int(position.y) - parameters.height)) / float2(parameters.width, parameters.height);
+    const float knee = 1.0F / parameters.scale;
+    const float reference = metal::pow(1.0F / float(metal::max(parameters.width, parameters.height)), 2.0F) + knee * knee;
+    const float gain = metal::all(position == uint2(0)) ? 0.0F : metal::pow((metal::dot(frequency, frequency) + knee * knee) / reference, -parameters.exponent / 4.0F);
+    output.write(float4(gain, parameters.coverage, 0.0F, 0.0F), position);
 }
 
 [[kernel]] void exposure_half(Write output [[texture(0)]], Read source [[texture(1)]], const uint2 position [[thread_position_in_grid]]) { output.write(float4(source.read(uint2(0, 0)).r), position); }

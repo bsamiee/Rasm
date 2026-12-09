@@ -14,7 +14,7 @@ internal sealed record PointCells(ShortSideLength Spacing, float Density, float 
     private const float Randomness = 0.5f;
     private const float Largest = (1f - Randomness) / 2f;
 
-    private static readonly IrisParameters s_disc = Iris.Create(3, 0d, 1d, 0d, 1d).Parameters;
+    private static readonly rasm_metal_iris_parameters s_disc = Iris.Create(3, 0d, 1d, 0d, 1d).Parameters;
 
     public static PointCells Default { get; } = new(ShortSideLength.Create(0.01f * ReferenceFrame.GreaterSide), 0.5f, 2f * 0.2f, 0.5f, 1f, 0.5f);
 
@@ -24,8 +24,8 @@ internal sealed record PointCells(ShortSideLength Spacing, float Density, float 
 
     public static PixelTable Quadrature { get; } = PixelTable.Row([.. Iris.Quadrature.Select(static node => new Vector4(node, 0f, 0f))]);
 
-    public CellParameters Parameters =>
-        new() { Spacing = Spacing, Density = Density, Size = Size, Variation = Variation, Spread = Spread, Softness = Softness, Randomness = Randomness, Largest = Largest, Disc = s_disc };
+    public Cell_parameters Parameters =>
+        new() { spacing = Spacing, density = Density, size = Size, variation = Variation, spread = Spread, softness = Softness, randomness = Randomness, largest = Largest, disc = s_disc };
 }
 
 internal sealed record ParticleField(
@@ -118,40 +118,40 @@ internal sealed record ParticleField(
               from order in SortOrder.Keyed.Validated(0, @descending: true)
               let motes = new PixelPass.Sorted(
                   new PixelPass.Kernel(
-                      new PixelKernel<DustField>(new DustField { Particles = particles, Width = (uint)context.Extent.Width, Height = (uint)context.Extent.Height }) {
+                      new PixelKernel<Dust_field>(new Dust_field { particles = particles, width = (uint)context.Extent.Width, height = (uint)context.Extent.Height }) {
                           Taps = lattices.Count, Tables = [lattice],
                       },
                       [], extent),
                   order)
-              let layer = new PixelKernel<ParticleLayer>(new ParticleLayer { Particles = particles }) {
+              let layer = new PixelKernel<Particle_layer>(new Particle_layer { particles = particles }) {
                   Taps = (long)extent.Width * (context.Integration.Order + 1), Tables = [lattice, rule, PointCells.Quadrature],
               }
               select Some(state.Layer.Over(input, new PixelPass.Kernel(layer, [motes, table], context.Extent)));
 
-    private ParticleParameters Parameters(PassContext context) =>
+    private Particle_parameters Parameters(PassContext context) =>
         new() {
-            Wind = Basis.Parameters,
-            Glint = new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Four, NoiseBasis.Perlin.Plain.Noise.Octaves, 0f, Fractal.Fbm, 0f, 1f)).Parameters,
-            Cells = Cells.Parameters,
-            Iris = Aperture.Parameters,
-            Seed = NoiseStream.ParticleField.Seed(Seed).Parameters,
-            Velocity = Velocity,
-            Time = (float)Timing.At(context).TotalSeconds,
-            Shutter = (float)Shutter.TotalSeconds,
-            Depth = Depth,
-            Focal = (float)Focal,
-            Defocus = Defocus.Share,
-            Turbulence = Turbulence.Share,
-            Eddy = Eddy,
-            Evolution = Evolution,
-            Radiance = Radiance.Map(static exposure => float.Exp2(exposure)).IfNone(0f),
-            Incandescence = Incandescence,
-            Fade = Fade,
-            Fringe = Fringe,
-            Twinkle = Twinkle,
-            TwinkleRate = TwinkleRate,
-            Band = Band,
-            Covering = Covering.Flag,
+            wind = Basis.Parameters,
+            glint = new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Four, NoiseBasis.Perlin.Plain.Noise.Octaves, 0f, Fractal.Fbm, 0f, 1f)).Parameters,
+            cells = Cells.Parameters,
+            iris = Aperture.Parameters,
+            seed = NoiseStream.ParticleField.Seed(Seed).Parameters,
+            velocity = Velocity,
+            time = (float)Timing.At(context).TotalSeconds,
+            shutter = (float)Shutter.TotalSeconds,
+            depth = Depth,
+            focal = (float)Focal,
+            defocus = Defocus.Share,
+            turbulence = Turbulence.Share,
+            eddy = Eddy,
+            evolution = Evolution,
+            radiance = Radiance.Map(static exposure => float.Exp2(exposure)).IfNone(0f),
+            incandescence = Incandescence,
+            fade = Fade,
+            fringe = Fringe,
+            twinkle = Twinkle,
+            twinkle_rate = TwinkleRate,
+            band = Band,
+            covering = Covering.Flag,
         };
 
     private Seq<(Vector4 Window, Vector4 Travel, Vector4 Slice)> Lattice(int layer, PassContext context) {

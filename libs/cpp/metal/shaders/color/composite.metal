@@ -8,90 +8,90 @@ namespace {
 
 // --- [PORTER_DUFF]
 
-auto shares(const PixelAlphaCompositionModeCode mode, const float source, const float backdrop) -> float2 {
+auto shares(const Pixel_alpha_composition_mode_code mode, const float source, const float backdrop) -> float2 {
     switch (mode) {
-    case PixelAlphaCompositionModeCodeSrcOver:
+    case pixel_alpha_composition_mode_code_src_over:
         return float2(1.0F, 1.0F - source);
-    case PixelAlphaCompositionModeCodeSrc:
+    case pixel_alpha_composition_mode_code_src:
         return float2(1.0F, 0.0F);
-    case PixelAlphaCompositionModeCodeSrcAtop:
+    case pixel_alpha_composition_mode_code_src_atop:
         return float2(backdrop, 1.0F - source);
-    case PixelAlphaCompositionModeCodeSrcIn:
+    case pixel_alpha_composition_mode_code_src_in:
         return float2(backdrop, 0.0F);
-    case PixelAlphaCompositionModeCodeSrcOut:
+    case pixel_alpha_composition_mode_code_src_out:
         return float2(1.0F - backdrop, 0.0F);
-    case PixelAlphaCompositionModeCodeDest:
+    case pixel_alpha_composition_mode_code_dest:
         return float2(0.0F, 1.0F);
-    case PixelAlphaCompositionModeCodeDestAtop:
+    case pixel_alpha_composition_mode_code_dest_atop:
         return float2(1.0F - backdrop, source);
-    case PixelAlphaCompositionModeCodeDestOver:
+    case pixel_alpha_composition_mode_code_dest_over:
         return float2(1.0F - backdrop, 1.0F);
-    case PixelAlphaCompositionModeCodeDestIn:
+    case pixel_alpha_composition_mode_code_dest_in:
         return float2(0.0F, source);
-    case PixelAlphaCompositionModeCodeDestOut:
+    case pixel_alpha_composition_mode_code_dest_out:
         return float2(0.0F, 1.0F - source);
-    case PixelAlphaCompositionModeCodeClear:
+    case pixel_alpha_composition_mode_code_clear:
         return float2(0.0F);
-    case PixelAlphaCompositionModeCodeXor:
+    case pixel_alpha_composition_mode_code_xor:
         return float2(1.0F - backdrop, 1.0F - source);
-    case PixelAlphaCompositionModeCodePlus:
+    case pixel_alpha_composition_mode_code_plus:
         return float2(1.0F);
     }
 }
 
 // --- [MASKS]
 
-auto started(const MaskOperationCode operation) -> float {
+auto started(const Mask_operation_code operation) -> float {
     switch (operation) {
-    case MaskOperationCodeAdd:
+    case mask_operation_code_add:
         return 0.0F;
-    case MaskOperationCodeSubtract:
+    case mask_operation_code_subtract:
         return 1.0F;
-    case MaskOperationCodeMultiply:
+    case mask_operation_code_multiply:
         return 1.0F;
     }
 }
 
-auto joined(const MaskOperationCode operation, const float mask, const float key) -> float {
+auto joined(const Mask_operation_code operation, const float mask, const float key) -> float {
     switch (operation) {
-    case MaskOperationCodeAdd:
+    case mask_operation_code_add:
         return metal::max(mask, key);
-    case MaskOperationCodeSubtract:
+    case mask_operation_code_subtract:
         return metal::max(mask - key, 0.0F);
-    case MaskOperationCodeMultiply:
+    case mask_operation_code_multiply:
         return mask * key;
     }
 }
 
-auto keyed(const device MaskParameters& mask, const float4 stored) -> float {
-    switch (mask.Key) {
-    case MaskKeyCodeAlpha:
+auto keyed(const device Mask_parameters& mask, const float4 stored) -> float {
+    switch (mask.key) {
+    case mask_key_code_alpha:
         return metal::saturate(stored.a);
-    case MaskKeyCodeLightness:
-        return stored.a == 0.0F ? 0.0F : metal::saturate(metal::dot(float3(mask.Luminance), stored.rgb) * (stored.a > 0.0F && stored.a < 1.0F ? 1.0F : stored.a));
-    case MaskKeyCodeLuminance: {
+    case mask_key_code_lightness:
+        return stored.a == 0.0F ? 0.0F : metal::saturate(metal::dot(float3(mask.luminance), stored.rgb) * (stored.a > 0.0F && stored.a < 1.0F ? 1.0F : stored.a));
+    case mask_key_code_luminance: {
         const float4 straight = unassociated(stored);
-        const float level = metal::dot(float3(mask.Luminance), straight.rgb);
-        return straight.a > 0.0F && level >= mask.Levels.x && level <= mask.Levels.y ? 1.0F : 0.0F;
+        const float level = metal::dot(float3(mask.luminance), straight.rgb);
+        return straight.a > 0.0F && level >= mask.levels.x && level <= mask.levels.y ? 1.0F : 0.0F;
     }
-    case MaskKeyCodeClipping: {
+    case mask_key_code_clipping: {
         const float4 straight = unassociated(stored);
-        return straight.a > 0.0F && (metal::min3(straight.r, straight.g, straight.b) < mask.Levels.x || metal::max3(straight.r, straight.g, straight.b) >= mask.Levels.y) ? 1.0F : 0.0F;
+        return straight.a > 0.0F && (metal::min3(straight.r, straight.g, straight.b) < mask.levels.x || metal::max3(straight.r, straight.g, straight.b) >= mask.levels.y) ? 1.0F : 0.0F;
     }
     }
 }
 
-auto matte(const TableTexture texture, const float4 backdrop, const uint2 position) -> float4 {
+auto matte(const rasm_metal_table_texture texture, const float4 backdrop, const uint2 position) -> float4 {
     return metal::is_null_texture(texture) ? backdrop : position.x < texture.get_width() && position.y < texture.get_height() ? texture.read(position) : float4(0.0F);
 }
 
-auto weight(const device CompositedParameters& parameters, const float4 backdrop, const uint2 position) -> float {
+auto weight(const device Composited_parameters& parameters, const float4 backdrop, const uint2 position) -> float {
     const device uchar* record = records_after(parameters);
     float masked = 1.0F;
-    for (uint index = 0; index < parameters.Masks; ++index) {
-        const device MaskParameters& mask = parameters_of<MaskParameters>(record);
-        const float key = keyed(mask, matte(mask.Matte, backdrop, position));
-        masked = joined(mask.Operation, index == 0 ? started(mask.Operation) : masked, mask.Inverted != 0 ? 1.0F - key : key);
+    for (uint index = 0; index < parameters.masks; ++index) {
+        const device Mask_parameters& mask = parameters_of<Mask_parameters>(record);
+        const float key = keyed(mask, matte(mask.matte, backdrop, position));
+        masked = joined(mask.operation, index == 0 ? started(mask.operation) : masked, mask.inverted != 0 ? 1.0F - key : key);
         record = next_record(record);
     }
     return masked;
@@ -104,19 +104,19 @@ auto weight(const device CompositedParameters& parameters, const float4 backdrop
 [[kernel]] void composited(metal::texture2d<float, metal::access::write> output [[texture(0)]],
                            metal::texture2d<float, metal::access::read> backdrop [[texture(1)]],
                            metal::texture2d<float, metal::access::read> layer [[texture(2)]],
-                           const device CompositedParameters& parameters [[buffer(0)]],
-                           constant GridOrigin& origin [[buffer(1)]],
+                           const device Composited_parameters& parameters [[buffer(0)]],
+                           constant rasm_metal_grid_origin& origin [[buffer(1)]],
                            const uint2 within [[thread_position_in_grid]]) {
     const uint2 position = grid_position(within, origin);
     const float4 under = backdrop.read(position);
     const bool covered = position.x < layer.get_width() && position.y < layer.get_height();
     const float4 over = covered ? layer.read(position) : float4(0.0F);
-    const float coverage = over.a != 0.0F && parameters.Opacity != 0.0F ? parameters.Opacity * weight(parameters, under, position) : 0.0F;
-    const float amount = parameters.Mode == BlendingModeCodeDissolve && coverage != 0.0F ? (uniforms(int4(int2(position), 0, 0), 0U).x < coverage * over.a ? 1.0F / over.a : 0.0F) : coverage;
-    const float2 factors = shares(parameters.Alpha, amount == 0.0F ? 0.0F : amount * over.a, under.a);
+    const float coverage = over.a != 0.0F && parameters.opacity != 0.0F ? parameters.opacity * weight(parameters, under, position) : 0.0F;
+    const float amount = parameters.mode == blending_mode_code_dissolve && coverage != 0.0F ? (uniforms(int4(int2(position), 0, 0), 0U).x < coverage * over.a ? 1.0F / over.a : 0.0F) : coverage;
+    const float2 factors = shares(parameters.alpha, amount == 0.0F ? 0.0F : amount * over.a, under.a);
     const float source_factor = amount == 0.0F || factors.x == 0.0F ? 0.0F : amount * factors.x;
-    const bool overlap = source_factor != 0.0F && under.a != 0.0F && parameters.Mode != BlendingModeCodeNormal && parameters.Mode != BlendingModeCodeDissolve;
-    const float3 mixed = overlap ? over.a * blend(parameters.Mode, unassociated(under).rgb, unassociated(over).rgb) : float3(0.0F);
+    const bool overlap = source_factor != 0.0F && under.a != 0.0F && parameters.mode != blending_mode_code_normal && parameters.mode != blending_mode_code_dissolve;
+    const float3 mixed = overlap ? over.a * blend(parameters.mode, unassociated(under).rgb, unassociated(over).rgb) : float3(0.0F);
     const float3 source = !overlap ? over.rgb : under.a == 1.0F ? mixed : (1.0F - under.a) * over.rgb + under.a * mixed;
     const float3 color = source_factor != 0.0F ? source_factor * source : float3(0.0F);
     const bool has_destination = factors.y != 0.0F && under.a != 0.0F;

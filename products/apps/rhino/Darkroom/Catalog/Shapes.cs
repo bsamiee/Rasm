@@ -53,7 +53,7 @@ internal sealed record ShapePrimitive(ShapeKind Kind, FieldPlacement Placement, 
 }
 
 internal sealed record ShapeStyle(Unicolour Outline, bool Inverted) {
-    private static readonly NoiseSourceParameters s_gate =
+    private static readonly rasm_metal_noise_source_parameters s_gate =
         new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Four, Octaves.Create(15f, 0.9f, 2f), 1.9f, Fractal.RidgedMultifractal, 0f, 74.5f)).Parameters;
 
     public Option<Unicolour> Fill { get; init; }
@@ -71,9 +71,9 @@ internal sealed record ShapeStyle(Unicolour Outline, bool Inverted) {
 
     public Fin<PixelPass> Layer(PixelPass distances, Matrix3x2 frame, PassContext context, HashSeed seed) =>
         RampTables.Table(RampTables.Lights(Outline.Cons(Fill.ToSeq()), context.Working), context).Map(PixelPass (colors) => new PixelPass.Kernel(
-            new PixelKernel<ShapeLayer>(new ShapeLayer {
-                Frame = frame, Gate = s_gate, Seed = seed.Parameters, Band = Feather.Map(feather => DistanceField.Band(feather, context.Extent)).IfNone(1f) / context.Extent.ShortSide,
-                OutlineOffset = OutlineOffset.Share, OutlineWidth = OutlineWidth.Share, Roughness = Roughness.Share, Inverted = Inverted.Flag,
+            new PixelKernel<Shape_layer>(new Shape_layer {
+                frame = frame, gate = s_gate, seed = seed.Parameters, band = Feather.Map(feather => DistanceField.Band(feather, context.Extent)).IfNone(1f) / context.Extent.ShortSide,
+                outline_offset = OutlineOffset.Share, outline_width = OutlineWidth.Share, roughness = Roughness.Share, inverted = Inverted.Flag,
             }),
             [distances, colors], context.Extent));
 }
@@ -98,20 +98,20 @@ internal sealed record Lightning(
     FieldPlacement Placement, ShortSideLength Length, ShortSideLength Thickness, int Depth, float Displacement, int Branches, float Reach, Angle Spread, float Taper, float Speed,
     ShapeStyle Style, GeneratedLayer Layer, int Seed, Timing Timing, Hold Hold) : IPixelStage<Lightning> {
     public static Lightning Default { get; } = new(
-        FieldPlacement.Default, ShortSideLength.Create(1f / 2f), ShortSideLength.Create(0.01f / (5f - (4.5f * 0.5f)) * ReferenceFrame.GreaterSide), (int)BoltLimit.Levels, 0.5f, 3, 0.4f,
+        FieldPlacement.Default, ShortSideLength.Create(1f / 2f), ShortSideLength.Create(0.01f / (5f - (4.5f * 0.5f)) * ReferenceFrame.GreaterSide), (int)Bolt_limit.levels, 0.5f, 3, 0.4f,
         Angle.FromRadians(0.5d), 0.5f, 1f / 0.05f, ShapeStyle.Default, GeneratedLayer.Added with { Exposure = 3f }, 0, Timing.Default, Hold.Create(Duration.FromMilliseconds(50)));
 
     public static Fin<Option<PixelPass>> Pass(Lightning state, PixelPass input, PassContext context) =>
-        from vertices in PixelExtent.Validated((1 << (int)BoltLimit.Levels) + 1, 1 + state.Branches)
+        from vertices in PixelExtent.Validated((1 << (int)Bolt_limit.levels) + 1, 1 + state.Branches)
         let seed = NoiseStream.Lightning.Seed(state.Seed)
         let frame = state.Placement.Frame(context.Extent)
         let path = new PixelPass.Kernel(
-            new PixelKernel<BoltPath>(new BoltPath {
-                Length = state.Length, Thickness = state.Thickness, Displacement = state.Displacement, Reach = state.Reach, Spread = (float)state.Spread.Radians, Taper = state.Taper,
-                Clock = 2f * state.Speed * (float)state.Hold.Held(state.Timing.At(context)).TotalSeconds, Depth = state.Depth, Seed = seed.Parameters,
+            new PixelKernel<Bolt_path>(new Bolt_path {
+                length = state.Length, thickness = state.Thickness, displacement = state.Displacement, reach = state.Reach, spread = (float)state.Spread.Radians, taper = state.Taper,
+                clock = 2f * state.Speed * (float)state.Hold.Held(state.Timing.At(context)).TotalSeconds, depth = state.Depth, seed = seed.Parameters,
             }),
             [], vertices)
-        from layer in state.Style.Layer(new PixelPass.Kernel(new PixelKernel<BoltField>(new BoltField { Frame = frame }), [path], context.Extent), frame, context, seed)
+        from layer in state.Style.Layer(new PixelPass.Kernel(new PixelKernel<Bolt_field>(new Bolt_field { frame = frame }), [path], context.Extent), frame, context, seed)
         select Some(state.Layer.Over(input, layer));
 }
 

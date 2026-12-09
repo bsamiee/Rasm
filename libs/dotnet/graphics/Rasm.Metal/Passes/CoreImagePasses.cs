@@ -35,14 +35,14 @@ internal static class CoreImagePasses {
              None: () => Nearest(scope, input, entries, destination))
          select written).Bracket();
 
-    internal static IO<(MPSImage Colors, MPSImage Means)> ClusterMeans(CommandScope scope, MPSImage input, PixelExtent extent, SampleRegion region, int count, bool stored) =>
+    internal static IO<(MPSImage Colors, MPSImage Means)> ClusterMeans(CommandScope scope, MPSImage input, PixelExtent extent, Sample_region region, int count, bool stored) =>
         from strip in IO.lift(PixelExtent.Validated(count, 1))
         from colors in scope.Scratch(extent)
         from levels in scope.Scratch(extent)
         from seeds in scope.Scratch(strip)
         from means in scope.Scratch(strip)
-        from covered in scope.Dispatch(new ColorSamples { Region = region, Stored = stored.Flag }, colors, [input])
-        from levelled in scope.Dispatch(Statistics.Luminance(region, None) with { Stored = stored.Flag }, levels, [input])
+        from covered in scope.Dispatch(new Color_samples { region = region, stored = stored.Flag }, colors, [input])
+        from levelled in scope.Dispatch(Statistics.Luminance(region, None) with { stored = stored.Flag }, levels, [input])
         from picked in scope.Execute(new LevelPicks(extent, count), [colors, levels], [seeds])
         from clustered in Cluster(scope, colors, extent, seeds, count, means)
         select ((MPSImage)colors, (MPSImage)means);

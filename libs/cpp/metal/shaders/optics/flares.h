@@ -8,60 +8,60 @@
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct AnchorParameters {
-    CameraParameters Camera;
-    packed_float4 Target;
-    packed_float2 Position;
-    uint32_t Projected;
-} AnchorParameters;
+typedef struct Anchor_parameters {
+    rasm_metal_camera_parameters camera;
+    packed_float4 target;
+    packed_float2 position;
+    uint32_t projected;
+} Anchor_parameters;
 
-typedef struct FlareLayer {
-    AnchorParameters Anchor;
-    NoiseSourceParameters Streaks;
-    IrisParameters Iris;
-    SeedParameters Field;
-    SeedParameters Draws;
-    packed_float3x2 Frame;
-    float HotspotGain;
-    float HotspotSize;
-    float HotspotBand;
-    float StarburstGain;
-    float StarburstLength;
-    float StarburstDensity;
-    float StarburstSharpness;
-    float Shimmer;
-    float BarGain;
-    float BarLength;
-    float BarThickness;
-    float BarAngle;
-    float RingGain;
-    float RingRadius;
-    float RingWidth;
-    float RingBand;
-    float RingMagnification;
-    float GhostGain;
-    float GhostSize;
-    float GhostFirst;
-    float GhostLast;
-    float GhostVariation;
-    float GhostSoftness;
-    int32_t GhostCount;
-    float Fringe;
-} FlareLayer;
+typedef struct Flare_layer {
+    Anchor_parameters anchor;
+    rasm_metal_noise_source_parameters streaks;
+    rasm_metal_iris_parameters iris;
+    rasm_metal_seed_parameters field;
+    rasm_metal_seed_parameters draws;
+    rasm_metal_packed_float3x2 frame;
+    float hotspot_gain;
+    float hotspot_size;
+    float hotspot_band;
+    float starburst_gain;
+    float starburst_length;
+    float starburst_density;
+    float starburst_sharpness;
+    float shimmer;
+    float bar_gain;
+    float bar_length;
+    float bar_thickness;
+    float bar_angle;
+    float ring_gain;
+    float ring_radius;
+    float ring_width;
+    float ring_band;
+    float ring_magnification;
+    float ghost_gain;
+    float ghost_size;
+    float ghost_first;
+    float ghost_last;
+    float ghost_variation;
+    float ghost_softness;
+    int32_t ghost_count;
+    float fringe;
+} Flare_layer;
 
-typedef struct FlareOcclusion {
-    AnchorParameters Anchor;
-    float Radius;
-} FlareOcclusion;
+typedef struct Flare_occlusion {
+    Anchor_parameters anchor;
+    float radius;
+} Flare_occlusion;
 
-typedef struct RayOcclusion {
-    AnchorParameters Anchor;
-} RayOcclusion;
+typedef struct Ray_occlusion {
+    Anchor_parameters anchor;
+} Ray_occlusion;
 
-typedef struct RayMarch {
-    AnchorParameters Anchor;
-    SeedParameters Seed;
-    float Reach;
-    float Jitter;
-    float Gain;
-} RayMarch;
+typedef struct Ray_march {
+    Anchor_parameters anchor;
+    rasm_metal_seed_parameters seed;
+    float reach;
+    float jitter;
+    float gain;
+} Ray_march;
