@@ -110,7 +110,7 @@ const Notices = {
                             Event.InstanceEvent.fields.change.matchOrElse(
                                 change,
                                 {
-                                    opened: (opening) => Option.filter(notify(false, { row }), () => narrated && WINDOWED(opening.kind) && !stated(opening.container, sequence)),
+                                    opened: (opening) => Option.filter(notify(true, { row }), () => WINDOWED(opening.kind) && !stated(opening.container, sequence)),
                                     closed: (closing) => {
                                         const drives = ({ holds }: Target) =>
                                             holds.some((each) =>
