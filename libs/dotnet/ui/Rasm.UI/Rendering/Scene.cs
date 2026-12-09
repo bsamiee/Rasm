@@ -65,7 +65,7 @@ internal sealed record Scene {
             || Order.Exists(static layout => layout.View is View.Image { Source.Info: var info } && (info.ColorType is SKColorType.RgbaF16 or SKColorType.RgbaF32 || info.ColorSpace is { IsSrgb: false }));
     }
 
-    internal Host Host { get; }
+    private Host Host { get; }
     internal Shaping Shaping { get; }
     internal Slot<OutlineKey, Outline> Outlines { get; }
     internal LayoutNode Layout { get; }
@@ -74,7 +74,7 @@ internal sealed record Scene {
     internal HashMap<Seq<Key>, LayoutNode> Index { get; }
     internal HashMap<Seq<Key>, Place> Places { get; }
     internal HashMap<Seq<Key>, LayoutNode> Fragments { get; private init; }
-    internal HashMap<Seq<Key>, float> Offsets { get; }
+    private HashMap<Seq<Key>, float> Offsets { get; }
     internal Seq<LayoutNode> Order { get; }
     internal Seq<LayoutNode> Timed { get; }
     internal Seq<Seq<Key>> Highlighted { get; }

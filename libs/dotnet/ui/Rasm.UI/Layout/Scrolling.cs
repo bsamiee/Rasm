@@ -56,14 +56,14 @@ internal static partial class Layouts {
 
     internal static bool IsHandle(LayoutNode layout) => layout.Path.Last.Exists(static last => last is Key.Handle);
 
-    internal static Seq<LayoutNode> Panes(LayoutNode owner) => owner.Children.Filter(static child => !IsHandle(child));
+    private static Seq<LayoutNode> Panes(LayoutNode owner) => owner.Children.Filter(static child => !IsHandle(child));
 
     internal static Seq<Key> Stored(LayoutNode scroll, View.Scroll node) => node.Follows.IfNone(scroll.Path);
 
-    internal static float Offset(HashMap<Seq<Key>, float> offsets, LayoutNode scroll, View.Scroll node, Overflow overflow) =>
+    private static float Offset(HashMap<Seq<Key>, float> offsets, LayoutNode scroll, View.Scroll node, Overflow overflow) =>
         overflow.Clamped(offsets.Find(Stored(scroll, node)).IfNone(node.KeepsEnd ? float.PositiveInfinity : 0f));
 
-    internal static float Rescaled(float value, float span, float onto) => span > 0f ? value * onto / span : 0f;
+    private static float Rescaled(float value, float span, float onto) => span > 0f ? value * onto / span : 0f;
 
     private static LayoutNode Scrolled(AvailableSpace available, View.Scroll scroll) {
         Seq<LayoutNode> panes = available.Layout.Members.Filter(static member => !IsHandle(member)).Map(content => scroll.Axis == available.Along

@@ -32,16 +32,16 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
 
     internal static Gutter Empty { get; } = new(Vector2.Zero, Vector2.Zero);
 
-    internal static Gutter Of(LayoutNode plot) => Outside(plot.Data, plot.ContentBox);
+    private static Gutter Of(LayoutNode plot) => Outside(plot.Data, plot.ContentBox);
 
-    internal static Gutter Outside(SKRect data, SKRect reach) =>
+    private static Gutter Outside(SKRect data, SKRect reach) =>
         new(Vector2.Max(Vector2.Zero, (Vector2)data.Location - (Vector2)reach.Location), Vector2.Max(Vector2.Zero, new Vector2(reach.Right - data.Right, reach.Bottom - data.Bottom)));
 
-    internal Gutter Max(Gutter other) => new(Vector2.Max(Start, other.Start), Vector2.Max(End, other.End));
+    private Gutter Max(Gutter other) => new(Vector2.Max(Start, other.Start), Vector2.Max(End, other.End));
 
-    internal Gutter Along(PhysicalAxis axis) => new(axis.With(Vector2.Zero, axis.Of(Start)), axis.With(Vector2.Zero, axis.Of(End)));
+    private Gutter Along(PhysicalAxis axis) => new(axis.With(Vector2.Zero, axis.Of(Start)), axis.With(Vector2.Zero, axis.Of(End)));
 
-    internal SKRect Inside(SKRect box) => SKRect.Create(box.Left + Start.X, box.Top + Start.Y, float.Max(0f, box.Width - Start.X - End.X), float.Max(0f, box.Height - Start.Y - End.Y));
+    private SKRect Inside(SKRect box) => SKRect.Create(box.Left + Start.X, box.Top + Start.Y, float.Max(0f, box.Width - Start.X - End.X), float.Max(0f, box.Height - Start.Y - End.Y));
 
     // --- [PLOTS]
 

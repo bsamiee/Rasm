@@ -51,7 +51,7 @@ internal sealed record RoleStyle {
     internal TextFace Face { get; }
     internal TimingCurve Transition { get; }
     internal bool Dimmed { get; }
-    internal bool UnderGlass { get; }
+    private bool UnderGlass { get; }
     internal float Overhang { get; }
 
     // --- [CHANNELS]

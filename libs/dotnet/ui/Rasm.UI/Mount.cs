@@ -35,13 +35,13 @@ public sealed record Mount {
     internal Scene Scene { get; init; }
     internal Seq<Seq<Key>> Hover { get; init; }
     internal Option<Nearest> Nearest { get; init; }
-    internal HashMap<Seq<Key>, Option<SKPoint>> Opened { get; init; }
+    private HashMap<Seq<Key>, Option<SKPoint>> Opened { get; init; }
     internal HashMap<Seq<Key>, AutomationElement> Elements { get; private init; }
     internal Seq<Seq<AutomationElement>> Stops { get; private init; }
     internal Routing Routing { get; init; }
     internal Animations Animations { get; init; } = Animations.Idle;
     internal Timers Timers { get; init; } = Timers.Idle;
-    internal HashMap<Seq<Key>, Focus> Returns { get; init; }
+    private HashMap<Seq<Key>, Focus> Returns { get; init; }
     internal Duration LastTick { get; init; }
 
     // --- [DERIVED]

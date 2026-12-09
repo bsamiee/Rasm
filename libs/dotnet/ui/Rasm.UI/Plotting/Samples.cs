@@ -41,9 +41,9 @@ public sealed class Samples(ReadOnlyMemory<float> values) : IInterpolated<Sample
 
     internal float Across(AxisRange domain, int index) => domain.From + (index * Slot(domain));
 
-    internal float Position(AxisRange domain, float across) => (across - domain.From) / Slot(domain);
+    private float Position(AxisRange domain, float across) => (across - domain.From) / Slot(domain);
 
-    internal Option<Datum> DatumAt(AxisRange domain, int index) => At(index).Filter(float.IsFinite).Map(value => new Datum(index, new Vector2(Across(domain, index), value)));
+    private Option<Datum> DatumAt(AxisRange domain, int index) => At(index).Filter(float.IsFinite).Map(value => new Datum(index, new Vector2(Across(domain, index), value)));
 
     internal Seq<Datum> Data(AxisRange domain) => toSeq(Range(0, Values.Length)).Choose(index => DatumAt(domain, index));
 

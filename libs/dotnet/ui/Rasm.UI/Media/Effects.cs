@@ -18,10 +18,10 @@ internal sealed record RuntimeEffect {
     private RuntimeEffect(SKRuntimeEffect program, HashMap<string, ColorValue> colors, HashMap<string, Metric> floats, HashMap<string, Material> children) =>
         (Program, Colors, Floats, Children) = (program, colors, floats, children);
 
-    internal SKRuntimeEffect Program { get; }
-    internal HashMap<string, ColorValue> Colors { get; }
-    internal HashMap<string, Metric> Floats { get; }
-    internal HashMap<string, Material> Children { get; }
+    private SKRuntimeEffect Program { get; }
+    private HashMap<string, ColorValue> Colors { get; }
+    private HashMap<string, Metric> Floats { get; }
+    private HashMap<string, Material> Children { get; }
 
     internal Seq<GlyphSource> Arts => Children.Values.ToSeq().Bind(static child => child.Arts);
 

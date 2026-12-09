@@ -44,7 +44,7 @@ internal static partial class Layouts {
                 Sizes(lazy.Across, perLine), cells);
         }
 
-        internal Seq<(float Start, float Extent)> Tracked(LayoutNode layout, PhysicalAxis along, float space) {
+        private Seq<(float Start, float Extent)> Tracked(LayoutNode layout, PhysicalAxis along, float space) {
             if (along != Axis) {
                 HashMap<int, float> widths = toHashMap(Cells.Filter(static cell => cell.Across is 1).GroupBy(static cell => cell.Track).Select(track => (track.Key, Widest(toSeq(track).Map(static cell => cell.Layout), along))));
                 return Started(layout, Sizing.Shared(Tracks, Tracks.Map((_, track) => widths.Find(track).IfNone(0f)), space - (Gap(layout) * float.Max(0, Tracks.Count - 1))));

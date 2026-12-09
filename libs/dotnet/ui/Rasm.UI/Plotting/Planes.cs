@@ -96,7 +96,7 @@ public abstract partial record PlotPlane : IInterpolated<PlotPlane> {
             Some: held => Dimension(along).Match(Some: axis => axis.Spans(held), None: () => [(held.Low, held.High)]),
             None: static () => [(0f, 1f)]);
 
-    internal static Seq<Vector2> Walked(Vector2 from, Vector2 to, int count) => toSeq(Range(0, count)).Map(step => Vector2.Lerp(from, to, step / (float)count));
+    private static Seq<Vector2> Walked(Vector2 from, Vector2 to, int count) => toSeq(Range(0, count)).Map(step => Vector2.Lerp(from, to, step / (float)count));
 
     internal static Seq<Vector2> Densified(Seq<Vector2> fractions, bool closed, int density) =>
         toSeq((closed ? fractions + fractions.Take(1) : fractions).Window(2)

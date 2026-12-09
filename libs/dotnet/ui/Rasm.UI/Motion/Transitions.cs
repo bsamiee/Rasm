@@ -66,8 +66,8 @@ internal sealed record Animations {
     internal HashMap<Seq<Key>, Morph<Decomposition>> Transforms { get; init; }
     internal HashMap<Seq<Key>, Morph<PlotPlane>> Planes { get; init; }
     internal HashMap<Seq<Key>, Morph<Figure>> Figures { get; init; }
-    internal HashMap<Seq<Key>, ExitTransition> Exiting { get; init; }
-    internal HashMap<Seq<Key>, ExitTransition> Departing { get; init; }
+    private HashMap<Seq<Key>, ExitTransition> Exiting { get; init; }
+    private HashMap<Seq<Key>, ExitTransition> Departing { get; init; }
 
     // --- [CHANNELS]
 
