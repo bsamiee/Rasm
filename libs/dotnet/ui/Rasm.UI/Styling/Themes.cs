@@ -151,19 +151,16 @@ public sealed partial class Theme {
         (Fault.Unless(face.Family.IsSome, UIReason.Missing, face.Family),
          Fault.Unless(float.IsFinite(fontSize) && fontSize > 0f && float.IsFinite(seeds.Control) && seeds.Control > 0f && seeds.Corner.ForAll(static corner => float.IsFinite(corner) && corner >= 0f),
              UIReason.Range, (fontSize, seeds.Control, seeds.Corner)))
-            .Apply((_, _) => (Stated(seeds, stated), configuration.IfNone(Configuration.Default)) switch {
+            .Apply((_, _) => (seeds with {
+                Background = stated.Find(Token.Canvas).Map(static color => color.ToUnicolour()).IfNone(seeds.Background),
+                Foreground = stated.Find(Token.CanvasText).Map(static color => color.ToUnicolour()).IfNone(seeds.Foreground),
+                Accent = stated.Find(Token.AccentColor).Map(static color => color.ToUnicolour()).IfNone(seeds.Accent),
+            }, configuration.IfNone(Configuration.Default)) switch {
                 var (held, gamut) => new Theme(
                     Derived(held, states.Contains(StyleState.IncreaseContrast), gamut).Union(stated, Merge: static (_, _, over) => over),
                     held.Dark ? states.TryAdd(StyleState.Dark) : states.Remove(StyleState.Dark),
                     held, face, fontSize, gamut),
             }).As();
-
-    private static Seeds Stated(Seeds seeds, HashMap<Token, SKColorF> stated) =>
-        seeds with {
-            Background = stated.Find(Token.Canvas).Map(static color => color.ToUnicolour()).IfNone(seeds.Background),
-            Foreground = stated.Find(Token.CanvasText).Map(static color => color.ToUnicolour()).IfNone(seeds.Foreground),
-            Accent = stated.Find(Token.AccentColor).Map(static color => color.ToUnicolour()).IfNone(seeds.Accent),
-        };
 
     private static HashMap<Token, SKColorF> Derived(Seeds seeds, bool increased, Configuration gamut) {
         SKColorF ground = seeds.Background.Mapped(gamut);

@@ -57,18 +57,15 @@ public sealed record Tabs(Seq<Key> Items, Option<Key> Value, Func<Key, string> L
         } switch {
             var choice => choice.Drawn(
                 shown,
-                key => Tab(choice, key, iconic),
+                key => new View.Flex(PhysicalAxis.Horizontal, Faced(key, iconic) + choice.Dismiss(key).Filter(_ => !iconic).ToSeq()) {
+                    Role = StyleRole.Tab,
+                    Accessible = new Accessible { Role = AccessRole.Tab, Label = Label(key) },
+                },
                 tabs => new View.Flex(Axis,
                     tabs + (hidden.IsEmpty ? [] : Seq(Overflow(hidden, new Part.Choice(hidden.Filter(Enabled), Value, Selected), key => new View.Flex(PhysicalAxis.Horizontal, Faced(key, iconic: false)))))) {
                     Role = StyleRole.TabList,
                     Accessible = new Accessible { Role = AccessRole.TabList, Orientation = Axis },
                 }),
-        };
-
-    private View.Flex Tab(Part.Choice choice, Key key, bool iconic) =>
-        new(PhysicalAxis.Horizontal, Faced(key, iconic) + choice.Dismiss(key).Filter(_ => !iconic).ToSeq()) {
-            Role = StyleRole.Tab,
-            Accessible = new Accessible { Role = AccessRole.Tab, Label = Label(key) },
         };
 
     private Seq<View> Faced(Key key, bool iconic) =>

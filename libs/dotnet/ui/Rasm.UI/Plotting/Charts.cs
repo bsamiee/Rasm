@@ -184,19 +184,16 @@ public abstract partial record Legend {
         private static View Stacked(Seq<View> rows) => new View.Flex(PhysicalAxis.Vertical, rows) { Role = StyleRole.Panel };
 
         private static View.Flex Row(Plotted plotted, int ordinal, bool shown) {
-            View key = new View.Plot(PlotPlane.Cartesian.Unit, [new View.Mark(Keyed(plotted.Figure)) { Role = plotted.Role | Some(StyleRole.Series), Series = ColorAxis.Series(None, (uint)ordinal, plotted.Color, plotted.Value) }]) { Role = StyleRole.Legend };
+            View key = new View.Plot(PlotPlane.Cartesian.Unit, [new View.Mark(plotted.Figure.SwitchPartially(
+                @default: static held => held.Continuous ? s_line : s_area,
+                grid: static _ => s_line,
+                points: static points => new Figure.Points([new Vector2(0.5f)]) { Marker = points.Marker },
+                label: static _ => s_line)) { Role = plotted.Role | Some(StyleRole.Series), Series = ColorAxis.Series(None, (uint)ordinal, plotted.Color, plotted.Value) }]) { Role = StyleRole.Legend };
             return new View.Flex(PhysicalAxis.Horizontal, [shown ? key : key.WithState(StyleState.Disabled), new View.Text([plotted.Label]) { Role = StyleRole.Label }]) {
                 Baseline = Baseline.Cap,
                 Accessible = new Accessible { Label = plotted.Label },
             };
         }
-
-        private static Figure Keyed(Figure figure) =>
-            figure.SwitchPartially(
-                @default: static held => held.Continuous ? s_line : s_area,
-                grid: static _ => s_line,
-                points: static points => new Figure.Points([new Vector2(0.5f)]) { Marker = points.Marker },
-                label: static _ => s_line);
     }
 
     public sealed record Ramp(ColorAxis Axis) : Legend {
@@ -240,7 +237,10 @@ public sealed record Chart(PlotPlane Plane, Seq<Plotted> Series) {
             string title = culture.TextInfo.Listed(Series.Map(static plotted => plotted.Label));
             Seq<View> marks = arranged.Map((plotted, index) => Marked(plotted, index, visible.Holds(plotted.Key))).Strict();
             HashMap<Key, Plotted> keyed = toHashMap(arranged.Map(static plotted => (plotted.Key, plotted)));
-            View plot = new View.Plot(Plane, Layered(arranged.Map(static plotted => plotted.Key), marks) + arranged.Choose(Pinned) + Brush.Map(brush => brush.Drawn(Plane)).ToSeq()) {
+            Seq<View> layered = Selected.Match(
+                Some: selected => Seq(new Part.Choice(arranged.Map(static plotted => plotted.Key), Selection, selected).Drawn(marks, members => new View.Plot(Plane, members).Grown)),
+                None: () => marks);
+            View plot = new View.Plot(Plane, layered + arranged.Choose(Pinned) + Brush.Map(brush => brush.Drawn(Plane)).ToSeq()) {
                 Role = StyleRole.Well,
                 Width = Sizing.Grow.Unit,
                 Guides = Guides,
@@ -259,11 +259,6 @@ public sealed record Chart(PlotPlane Plane, Seq<Plotted> Series) {
         View mark = new View.Mark(plotted.Figure) { Key = plotted.Key, Role = plotted.Role | Some(StyleRole.Series), Series = ColorAxis.Series(Color, (uint)ordinal, plotted.Color, plotted.Value) };
         return shown && ColorAxis.Shows(Color, plotted.Value) ? mark : mark.WithState(StyleState.Disabled);
     }
-
-    private Seq<View> Layered(Seq<Key> keys, Seq<View> marks) =>
-        Selected.Match(
-            Some: selected => Seq(new Part.Choice(keys, Selection, selected).Drawn(marks, members => new View.Plot(Plane, members).Grown)),
-            None: () => marks);
 
     private static Option<View> Pinned(Plotted plotted) =>
         plotted.LabelAt.Map(at => (View)new View.Pin(at, new View.Text([plotted.Label]) { Role = StyleRole.Label }) { Align = UnitPoint.Center });

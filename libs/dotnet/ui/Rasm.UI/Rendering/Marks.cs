@@ -99,7 +99,13 @@ internal static class Marks {
         Seq<(SKPoint At, float Degrees, float Diameter, Option<float> Value, float Opacity)> placed) {
         float scale = key.Pen.Density;
         float diameter = placed.Map(static sprite => sprite.Diameter).Max(0f);
-        Option<SKImage> sheet = pass.Cache.Sprites.GetOrAdd((layout, marker, diameter, scale), () => Sheet(pass, layout, marker, diameter, scale));
+        Option<SKImage> sheet = pass.Cache.Sprites.GetOrAdd((layout, marker, diameter, scale), () => pass.Cache.Rasterized(new SKSize(diameter, diameter), scale, SKColorType.RgbaF16, canvas => _ = marker.Match(
+            Some: shown => pass.Cache.Art(layout, shown.Art).Iter(media => media.Draw(canvas, media.Fitted(SKRect.Create(diameter, diameter)), pass.Cache.Tint(media, shown.Art, static () => Some((SKColorF)SKColors.White)))),
+            None: () => {
+                using SKPaint disc = new() { IsAntialias = true, Color = SKColors.White };
+                canvas.DrawCircle(diameter / 2f, diameter / 2f, diameter / 2f, disc);
+                return unit;
+            })));
         sheet.Iter(image => canvas.DrawPicture(pass.Cache.Atlases.GetOrAdd((key, marker, color), () => {
             using SKPictureRecorder recorder = new();
             recorder.BeginRecording(Reach(placed.Map(static sprite => sprite.At), diameter)).DrawAtlas(image,
@@ -123,15 +129,6 @@ internal static class Marks {
          from ramp in layout.Style.Cascaded.Scale
          from mapped in Resolved(layout, ramp)(fraction)
          select mapped).IfNone(color);
-
-    private static Option<SKImage> Sheet(Painter.Pass pass, LayoutNode layout, Option<Marker> marker, float diameter, float scale) =>
-        pass.Cache.Rasterized(new SKSize(diameter, diameter), scale, SKColorType.RgbaF16, canvas => _ = marker.Match(
-            Some: shown => pass.Cache.Art(layout, shown.Art).Iter(media => media.Draw(canvas, media.Fitted(SKRect.Create(diameter, diameter)), pass.Cache.Tint(media, shown.Art, static () => Some((SKColorF)SKColors.White)))),
-            None: () => {
-                using SKPaint disc = new() { IsAntialias = true, Color = SKColors.White };
-                canvas.DrawCircle(diameter / 2f, diameter / 2f, diameter / 2f, disc);
-                return unit;
-            }));
 
     // --- [FIELDS]
 

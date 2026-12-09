@@ -52,7 +52,13 @@ public sealed record CurveEditor(PlotPlane.Cartesian Plane, Seq<Vector2> Points,
     public Option<Func<Edit<Selection>, IO<Unit>>> Selected { get; init; }
 
     public View Drawn =>
-        new Handles<Seq<Vector2>>(Points, Knots, Edited) { Selection = Selection, Selected = Selected }.Drawn(Plane,
+        new Handles<Seq<Vector2>>(Points, Points<Seq<Vector2>>.Listed(
+            static knots => knots,
+            static knot => knot,
+            static (_, to) => Some(to),
+            static (_, knots) => Some((knots.Map(static held => held.Item), knots.Map(static held => held.Key))),
+            (_, at) => Some(at with { Y = Plane.Y.Constrained(Fit(at.X)) }),
+            order: Some<Comparison<Vector2>>(static (left, right) => left.X.CompareTo(right.X))), Edited) { Selection = Selection, Selected = Selected }.Drawn(Plane,
             Background
             + Underlay.Map(underlay => (View)new View.Mark(new Figure.Curve(Plane.X.Domain, underlay) { Fill = new Floor.Baseline(0f) }) { Role = StyleRole.Trace }).ToSeq()
             + Seq<View>(new View.Mark(new Figure.Grid(PhysicalAxis.Horizontal)) { Role = StyleRole.Grid }, new View.Mark(new Figure.Grid(PhysicalAxis.Vertical)) { Role = StyleRole.Grid })
@@ -62,15 +68,6 @@ public sealed record CurveEditor(PlotPlane.Cartesian Plane, Seq<Vector2> Points,
             Role = StyleRole.Well,
             Aspect = Factor.Unit,
         };
-
-    private Points<Seq<Vector2>> Knots =>
-        Points<Seq<Vector2>>.Listed(
-            static knots => knots,
-            static knot => knot,
-            static (_, to) => Some(to),
-            static (_, knots) => Some((knots.Map(static held => held.Item), knots.Map(static held => held.Key))),
-            (_, at) => Some(at with { Y = Plane.Y.Constrained(Fit(at.X)) }),
-            order: Some<Comparison<Vector2>>(static (left, right) => left.X.CompareTo(right.X)));
 }
 
 public sealed record Slider(PhysicalAxis Along, AxisRange Domain, Seq<float> Value, Func<Edit<Seq<float>>, IO<Unit>> Edited) {
@@ -210,7 +207,8 @@ public sealed record ColorPicker(Unicolour Value, Func<Edit<Unicolour>, IO<Unit>
                 ? Seq(Tracked(AxisRange.Unit, alpha, at => Colored(hue, saturation, brightness, at),
                     Spread(new ColorValue.Fixed(Colored(hue, saturation, brightness, 0d)), new ColorValue.Fixed(Colored(hue, saturation, brightness, 1d)), PhysicalAxis.Horizontal), culture))
                 : [])
-            + Seq(new TextField(Swatch.Hex(Value), edit => Edit.Typed(edit, Parsed, Edited)).Drawn)) {
+            + Seq(new TextField(Swatch.Hex(Value), edit => Edit.Typed(edit, static text => Try.lift(() => Optional(Css.FromName(text)).IfNone(() => new Unicolour(text))).Run()
+                .MapFail(error => Fault.Of(UIReason.Unreadable, text, inner: error)), Edited)).Drawn)) {
             Width = Sizing.Grow.Unit,
         };
     }
@@ -229,10 +227,6 @@ public sealed record ColorPicker(Unicolour Value, Func<Edit<Unicolour>, IO<Unit>
         }.Drawn(culture) with {
             Sheet = s_unspanned,
         };
-
-    private static Fin<Unicolour> Parsed(string text) =>
-        Try.lift(() => Optional(Css.FromName(text)).IfNone(() => new Unicolour(text))).Run()
-            .MapFail(error => Fault.Of(UIReason.Unreadable, text, inner: error));
 
     private static Unicolour Colored(double hue, double saturation, double brightness, double alpha) => new(ColourSpace.Hsb, hue, saturation, brightness, alpha);
 

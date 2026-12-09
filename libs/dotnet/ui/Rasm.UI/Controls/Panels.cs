@@ -140,7 +140,15 @@ public sealed record Split(PhysicalAxis Along, Seq<(View Content, Factor Weight)
             });
             View panes = new View.Flex(Along, shared.Intersperse(View.Divider(Along)).Strict()).Grown;
             return Panes.Count > 1
-                ? Divided(new Handles<Seq<Factor>>(Panes.Map(static pane => pane.Weight), Weighted(total), Edited),
+                ? Divided(new Handles<Seq<Factor>>(Panes.Map(static pane => pane.Weight), Points<Seq<Factor>>.Listed(
+                    weights => weights.Map(static weight => (double)(float)weight).Scan(0d, static (sum, weight) => sum + weight).Tail.Init.Map(at => (float)(at / total)),
+                    edge => Along.With(new Vector2(0.5f), edge),
+                    (_, to) => Some(Along.Of(to)),
+                    (_, edges) => toSeq((Seq(0f) + edges.Map(static held => held.Item)).Add(1f).AsIterable().Window(2).Select(pair => Factor.Validated((float)((pair[1] - pair[0]) * total))))
+                        .Traverse(static weight => weight).As().ToOption().Map(weights => (weights, edges.Map(static held => held.Key))),
+                    static (_, _) => None) with {
+                    Removed = static (_, _) => None,
+                }, Edited),
                     new PlotPlane.Track(Along, new Axis.Linear(Along.Map(horizontal: AxisRange.Unit, vertical: new AxisRange(1f, 0f)))), panes)
                 : panes;
         }
@@ -152,17 +160,6 @@ public sealed record Split(PhysicalAxis Along, Seq<(View Content, Factor Weight)
             BackgroundCursor = CursorShape.Default,
             Handle = (_, at) => new View.Pin(plane.Along.Cross.With(at, 0f), new View.Box()) { Span = plane.Along.Cross.With(Vector2.Zero, 1f) },
         }).Drawn(plane, [content]);
-
-    private Points<Seq<Factor>> Weighted(double total) =>
-        Points<Seq<Factor>>.Listed(
-            weights => weights.Map(static weight => (double)(float)weight).Scan(0d, static (sum, weight) => sum + weight).Tail.Init.Map(at => (float)(at / total)),
-            edge => Along.With(new Vector2(0.5f), edge),
-            (_, to) => Some(Along.Of(to)),
-            (_, edges) => toSeq((Seq(0f) + edges.Map(static held => held.Item)).Add(1f).AsIterable().Window(2).Select(pair => Factor.Validated((float)((pair[1] - pair[0]) * total))))
-                .Traverse(static weight => weight).As().ToOption().Map(weights => (weights, edges.Map(static held => held.Key))),
-            static (_, _) => None) with {
-            Removed = static (_, _) => None,
-        };
 }
 
 public sealed record Board<TItem>(Seq<TItem> Items, Func<TItem, Key> Keyed, Func<TItem, View> Face, int Columns) where TItem : notnull {
@@ -173,13 +170,10 @@ public sealed record Board<TItem>(Seq<TItem> Items, Func<TItem, Key> Keyed, Func
 
     public Fin<View> Drawn =>
         toSeq(SuperEnumerable.Generate(Columns, static count => count / 2).TakeWhile(static count => count > 0))
-            .Traverse(Arranged).As()
+            .Traverse(count => Items.Traverse(item => Placed(item, count)).As().Map(tiles => Choice.Match(
+                Some: choice => choice(Items.Map(Keyed)).Drawn(tiles, members => Gridded(members, count)),
+                None: () => Gridded(tiles, count)))).As()
             .Map(static alternatives => (View)new View.Choice(PhysicalAxis.Horizontal, alternatives) { Width = Sizing.Grow.Unit });
-
-    private Fin<View> Arranged(int count) =>
-        Items.Traverse(item => Placed(item, count)).As().Map(tiles => Choice.Match(
-            Some: choice => choice(Items.Map(Keyed)).Drawn(tiles, members => Gridded(members, count)),
-            None: () => Gridded(tiles, count)));
 
     private Fin<View> Placed(TItem item, int count) {
         (int columns, int rows) = (int.Clamp(Span(item), 1, count), int.Max(1, Rows(item)));

@@ -159,10 +159,7 @@ public sealed record Document(string Text) {
     private const string Bullet = "•";
 
     private View.Flex Stacked(ContainerBlock container, CultureInfo culture) =>
-        new(PhysicalAxis.Vertical, toSeq(container.AsEnumerable()).Choose(block => Drawn(block, culture))) { Role = StyleRole.Stack, Width = Sizing.Grow.Unit };
-
-    private Option<View> Drawn(Block block, CultureInfo culture) =>
-        block switch {
+        new(PhysicalAxis.Vertical, toSeq(container.AsEnumerable()).Choose(block => block switch {
             HeadingBlock heading => new View.Text(Inlines(heading.Inline)) { Role = heading.Level > 1 ? StyleRole.Headline : StyleRole.Title, Accessible = new Accessible { Role = AccessRole.Heading } },
             ParagraphBlock paragraph => new View.Text(Inlines(paragraph.Inline)) { Width = Sizing.Grow.Unit },
             CodeBlock code => Fenced(code),
@@ -174,7 +171,7 @@ public sealed record Document(string Text) {
             Table table => Tabled(table, culture),
             ContainerBlock container => Stacked(container, culture),
             _ => Option<View>.None,
-        };
+        })) { Role = StyleRole.Stack, Width = Sizing.Grow.Unit };
 
     private View.Flex Fenced(CodeBlock code) {
         Option<string> language = Optional(code as FencedCodeBlock).Bind(static fenced => Optional(fenced.Info)).Filter(static info => info.Length > 0);

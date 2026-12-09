@@ -127,7 +127,12 @@ internal sealed record Animations {
         };
 
     internal Animations Restyled(Scene prior, Scene next, Duration now) =>
-        ReferenceEquals(prior, next) ? this : (Reduced(next) && !Reduced(prior) ? Snapped : this) with { Departing = Departed(prior, next, now) };
+        ReferenceEquals(prior, next) ? this : (Reduced(next) && !Reduced(prior) ? (this with {
+            Transitions = Transitions.Map(static open => open with { From = open.From with { Frame = open.To.Frame } }).Filter(static open => open.From != open.To),
+            Transforms = [],
+            Planes = [],
+            Figures = [],
+        }) : this) with { Departing = Departed(prior, next, now) };
 
     internal Animations Pruned(Scene scene) =>
         this with {
@@ -136,14 +141,6 @@ internal sealed record Animations {
             Planes = Kept(Planes, scene, s_plotted),
             Figures = Kept(Figures, scene, s_traced),
             Departing = Departing.Filter((path, _) => scene.Index.ContainsKey(path)),
-        };
-
-    private Animations Snapped =>
-        this with {
-            Transitions = Transitions.Map(static open => open with { From = open.From with { Frame = open.To.Frame } }).Filter(static open => open.From != open.To),
-            Transforms = [],
-            Planes = [],
-            Figures = [],
         };
 
     private Option<Morph<Tween>> Transited(Scene prior, LayoutNode layout, Duration now, bool settled) {

@@ -52,16 +52,14 @@ internal sealed record RuntimeEffect {
         HashSet<string> bindable = toHashSet(s_implicit + stated);
         Seq<string> stray = stated.Filter(name => !program.Uniforms.Contains(name, StringComparer.Ordinal)) + children.Keys.ToSeq().Filter(name => !program.Children.Contains(name, StringComparer.Ordinal));
         Seq<string> unbound = toSeq(program.Uniforms).Filter(name => !bindable.Contains(name)) + toSeq(program.Children).Filter(name => !children.ContainsKey(name));
-        return (Fault.Unless(stray.IsEmpty, UIReason.Missing, stray), Fault.Unless(unbound.IsEmpty, UIReason.Missing, unbound), Typed(program, colors, floats))
-            .Apply(static (_, _, _) => unit).As();
-    }
-
-    private static Fin<Unit> Typed(SKRuntimeEffect program, HashMap<string, ColorValue> colors, HashMap<string, Metric> floats) =>
-        Try.lift(() => {
+        Fin<Unit> typed = Try.lift(() => {
             using SKRuntimeEffectUniforms probed = new(program);
             WriteUniforms(probed, colors.Map(static _ => new SKColorF()), floats.Map(static _ => 0f), SKSize.Empty, 0f, Corners.Square.Clockwise, SKPoint.Empty);
             return unit;
         }).Run().MapFail(error => Fault.Of(UIReason.Refused, toSeq(colors.Keys.Concat(floats.Keys)), inner: error));
+        return (Fault.Unless(stray.IsEmpty, UIReason.Missing, stray), Fault.Unless(unbound.IsEmpty, UIReason.Missing, unbound), typed)
+            .Apply(static (_, _, _) => unit).As();
+    }
 
     // --- [BINDING]
 

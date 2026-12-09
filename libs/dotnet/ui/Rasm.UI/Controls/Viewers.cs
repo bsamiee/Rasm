@@ -67,8 +67,17 @@ public sealed record Viewer<TEntity>(PlotPlane View, Part.Viewport Navigation, S
         Part.Choice chosen = Choice(layers.Bind(static layer => layer.Members).Map(static member => member.Key));
         Func<View, Key, View> highlighted = (face, key) => chosen.Highlighted.Contains(key) ? face.WithState(StyleState.Highlighted) : face;
         View entities = Tool is Tool.Select ? chosen.Drawn(member => Entities(View, layers, member)) : Entities(View, layers, highlighted);
-        Option<Axis> ruled = Ruled;
-        View plot = new View.Plot(View, Seq(entities) + Tooled(ruled, culture).ToSeq()) {
+        Option<Axis> ruled = from across in View.Dimension(PhysicalAxis.Horizontal)
+                             from range in AxisRange.Validated(0f, Distance(View.Value(new SKPoint(0f, 0.5f)), View.Value(new SKPoint(1f, 0.5f)))).ToOption()
+                             select (Axis)new Axis.Linear(range) { Unit = DistanceUnit | across.Unit, Places = across.Places };
+        View plot = new View.Plot(View, Seq(entities) + Tool.Switch(
+            (Viewer: this, Ruled: ruled, Culture: culture),
+            select: static (_, _) => Option<View>.None,
+            pan: static (_, _) => Option<View>.None,
+            measure: static (held, measure) => Some(new Handles<Seq<Vector2>>(measure.Points, Points<Seq<Vector2>>.Indexed(Lens.identity<Seq<Vector2>>()), measure.Edited)
+                .Drawn(held.Viewer.View, held.Viewer.Measured(measure, held.Ruled, held.Culture))),
+            region: static (held, region) => Some(region.Brush.Drawn(held.Viewer.View)),
+            image: static (held, image) => Some(image.Operation.Drawn(held.Viewer.View, held.Viewer.Extent))).ToSeq()) {
             Role = Role,
             Sheet = ColorAxis.Sheet(Color),
             Hovered = Hovered,
@@ -114,16 +123,6 @@ public sealed record Viewer<TEntity>(PlotPlane View, Part.Viewport Navigation, S
             .Map(entity => (View)new View.Pin(held.Datum.Value, new View.Flex(PhysicalAxis.Vertical, [tip(entity)]) { Role = StyleRole.Tooltip }) { Align = UnitPoint.Bottom }))).Grown;
     }
 
-    private Option<View> Tooled(Option<Axis> ruled, CultureInfo culture) =>
-        Tool.Switch(
-            (Viewer: this, Ruled: ruled, Culture: culture),
-            select: static (_, _) => Option<View>.None,
-            pan: static (_, _) => Option<View>.None,
-            measure: static (held, measure) => Some(new Handles<Seq<Vector2>>(measure.Points, Points<Seq<Vector2>>.Indexed(Lens.identity<Seq<Vector2>>()), measure.Edited)
-                .Drawn(held.Viewer.View, held.Viewer.Measured(measure, held.Ruled, held.Culture))),
-            region: static (held, region) => Some(region.Brush.Drawn(held.Viewer.View)),
-            image: static (held, image) => Some(image.Operation.Drawn(held.Viewer.View, held.Viewer.Extent)));
-
     private Seq<View> Measured(Tool.Measure measure, Option<Axis> ruled, CultureInfo culture) =>
         Seq<View>(new View.Mark(new Figure.Path(measure.Points) { Closed = measure.Closed }) { Role = StyleRole.Crosshair })
         + (from axis in ruled.ToSeq()
@@ -157,7 +156,11 @@ public sealed record Viewer<TEntity>(PlotPlane View, Part.Viewport Navigation, S
         Minimap
             ? Some<View>(Navigation.Overview(View, [Entities(Navigation.Rest, layers, drawn)]) with {
                 Sheet = ColorAxis.Sheet(Color),
-                Accessible = new Accessible { Role = AccessRole.Image, Label = Spoken(View, culture) },
+                Accessible = new Accessible {
+                    Role = AccessRole.Image,
+                    Label = culture.TextInfo.Listed(Seq<Func<AxisRange, float>>(static range => range.From, static range => range.To)
+                        .Map(edge => View.Spoken(View.Dimensions.Fold(Vector2.Zero, (at, held) => held.Along.With(at, edge(held.Axis.Domain))), culture))),
+                },
             })
             : None;
 
@@ -179,14 +182,5 @@ public sealed record Viewer<TEntity>(PlotPlane View, Part.Viewport Navigation, S
         }
     }
 
-    private Option<Axis> Ruled =>
-        from across in View.Dimension(PhysicalAxis.Horizontal)
-        from range in AxisRange.Validated(0f, Distance(View.Value(new SKPoint(0f, 0.5f)), View.Value(new SKPoint(1f, 0.5f)))).ToOption()
-        select (Axis)new Axis.Linear(range) { Unit = DistanceUnit | across.Unit, Places = across.Places };
-
     private Vector2 Extent => Navigation.Rest.Dimensions.Fold(Vector2.One, static (extent, held) => held.Along.With(extent, MathF.Abs(held.Axis.Domain.Span)));
-
-    private static string Spoken(PlotPlane plane, CultureInfo culture) =>
-        culture.TextInfo.Listed(Seq<Func<AxisRange, float>>(static range => range.From, static range => range.To)
-            .Map(edge => plane.Spoken(plane.Dimensions.Fold(Vector2.Zero, (at, held) => held.Along.With(at, edge(held.Axis.Domain))), culture)));
 }

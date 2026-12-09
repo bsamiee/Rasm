@@ -129,7 +129,12 @@ public abstract record Part {
 
         internal override Option<Reply> Began(Gesture gesture, HitTarget aim) =>
             from press in Optional(gesture as Gesture.Press)
-            from session in Item(aim.Hit, aim.Owner.Layout).Map(key => Pressing(key, aim)) || (Value is Selection.Many ? Some(Enclosing(aim)) : None)
+            from session in Item(aim.Hit, aim.Owner.Layout).Map(key => Session(Reorder.IsSome ? CursorShape.Grab : CursorShape.Default) with {
+                Step = (start, gesture) => gesture is Gesture.Press press ? Some(Pressed(start, key, press, aim)) : None,
+                Lifted = state => aim.Owner.Layout.View.Lift.Map(lift => Moving(state.Value, key) switch {
+                    var moving => (new Transfer.Keys(Paths(aim.Owner.Layout, moving)), lift.Payload(moving)),
+                }),
+            }) || (Value is Selection.Many ? Some(Enclosing(aim)) : None)
             from reply in session.Began(press)
             select reply;
 
@@ -137,7 +142,15 @@ public abstract record Part {
             gesture is Gesture.Perform perform
                 ? perform.Act.SwitchPartially(
                     (Choice: this, Aim: aim, perform.Modifiers),
-                    @default: static (held, act) => act.Toward.Bind(toward => held.Choice.Reached(held.Aim, toward)).Bind(key => held.Choice.Stepping(start => start.Navigated(held.Choice.Items, key, held.Modifiers.Shift))),
+                    @default: static (held, act) => act.Toward.Bind(toward => toward.Granularity.Switch(
+                        (held.Choice, held.Aim, Toward: toward),
+                        step: static held => held.Choice.Value.Lead.Match(
+                            Some: lead => held.Choice.Framed(held.Aim) switch {
+                                var tiles => tiles.Find(tile => tile.Item == lead).Bind(origin => Routing.Toward(origin.Frame, tiles.Filter(tile => tile.Item != lead), held.Toward)),
+                            },
+                            None: () => held.Choice.Items.Head),
+                        page: static _ => Option<Key>.None,
+                        end: static held => held.Toward.Sign < 0 ? held.Choice.Items.Head : held.Choice.Items.Last)).Bind(key => held.Choice.Stepping(start => start.Navigated(held.Choice.Items, key, held.Modifiers.Shift))),
                     press: Activated,
                     confirm: Activated,
                     showMenu: static held =>
@@ -167,14 +180,6 @@ public abstract record Part {
                 Preview = static held => held.Outline,
             };
 
-        private Session<(Selection Value, Seq<Key> Order, Option<Figure> Outline)> Pressing(Key key, HitTarget aim) =>
-            Session(Reorder.IsSome ? CursorShape.Grab : CursorShape.Default) with {
-                Step = (start, gesture) => gesture is Gesture.Press press ? Some(Pressed(start, key, press, aim)) : None,
-                Lifted = state => aim.Owner.Layout.View.Lift.Map(lift => Moving(state.Value, key) switch {
-                    var moving => (new Transfer.Keys(Paths(aim.Owner.Layout, moving)), lift.Payload(moving)),
-                }),
-            };
-
         private (Selection Value, Seq<Key> Order, Option<Figure> Outline) Pressed((Selection Value, Seq<Key> Order, Option<Figure> Outline) start, Key key, Gesture.Press press, HitTarget aim) =>
             start.Value.Pressed(Items, key, press.Modifiers, press.Clicked) switch {
                 var selection when press.Dragged.IsNone || (aim.Owner.Layout.View.Lift.IsSome && !aim.Scene.Covers(press.At)) => start with { Value = selection, Order = Items },
@@ -196,17 +201,6 @@ public abstract record Part {
 
         private static Option<Reply> Activated((Choice Choice, HitTarget Aim, KeyModifiers Modifiers) held) =>
             held.Choice.Item(held.Aim.Hit, held.Aim.Owner.Layout).Bind(key => held.Choice.Stepping(start => start.Pressed(held.Choice.Items, key, held.Modifiers, clicked: true)));
-
-        private Option<Key> Reached(HitTarget aim, Bearing toward) =>
-            toward.Granularity.Switch(
-                (Choice: this, Aim: aim, Toward: toward),
-                step: static held => held.Choice.Value.Lead.Match(
-                    Some: lead => held.Choice.Framed(held.Aim) switch {
-                        var tiles => tiles.Find(tile => tile.Item == lead).Bind(origin => Routing.Toward(origin.Frame, tiles.Filter(tile => tile.Item != lead), held.Toward)),
-                    },
-                    None: () => held.Choice.Items.Head),
-                page: static _ => Option<Key>.None,
-                end: static held => held.Toward.Sign < 0 ? held.Choice.Items.Head : held.Choice.Items.Last);
 
         // --- [READS]
 
@@ -421,14 +415,11 @@ public abstract record Part {
         internal override Option<Reply> Began(Gesture gesture, HitTarget aim) =>
             from press in Optional(gesture as Gesture.Press)
             from frame in aim.Frame
-            from reply in Tracing(frame).Began(press)
-            select reply;
-
-        private Session<Seq<PointerSample>> Tracing(PlotFrame frame) =>
-            new([], [Receiver<Seq<PointerSample>>.Of(static points => points, edit => Some(Edited(edit)))], CursorShape.Crosshair) {
+            from reply in new Session<Seq<PointerSample>>([], [Receiver<Seq<PointerSample>>.Of(static points => points, edit => Some(Edited(edit)))], CursorShape.Crosshair) {
                 Step = (_, gesture) => gesture is Gesture.Press press ? Some(press.Trail.Choose(sample => frame.At(sample.At).Map(at => sample with { At = at }))) : None,
                 Released = points => Closed && points is [var first, _, _, ..] ? points.Add(first) : points,
-            };
+            }.Began(press)
+            select reply;
     }
 
     public sealed record Selecting(Func<Edit<TextRange>, IO<Unit>> Edited) : Part {

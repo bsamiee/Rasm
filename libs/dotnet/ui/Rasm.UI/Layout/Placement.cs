@@ -126,19 +126,17 @@ internal sealed record Place(SKPoint Origin, SKRect Clip, Option<PlotFrame> Plot
     internal Place Within(LayoutNode parent, LayoutNode child, HashMap<Seq<Key>, float> offsets) {
         SKRect frame = Absolute(parent.Frame, Origin);
         SKPoint origin = frame.Location + Scrolled(parent, child, offsets);
-        return new Place(origin + Stuck(parent, child, Clip, origin), parent.View.Clips(child.View) ? SKRect.Intersect(Clip, frame) : Clip, Plotted(parent)) { Transform = Transform }.Turned(child);
+        SKPoint stuck = child.View.Sticks.Map(axis => {
+            float start = axis.Of(origin + child.Frame.Location);
+            float limit = toSeq(parent.Children.SkipWhile(sibling => !ReferenceEquals(sibling, child)).Skip(1)).Find(sibling => sibling.View.Sticks == Some(axis))
+                .Map(next => axis.Of(origin + next.Frame.Location)).IfNone(() => axis.Of(origin) + axis.End(parent.ContentBox));
+            return (SKPoint)axis.With(Vector2.Zero, float.Clamp(axis.Of(Clip.Location), start, float.Max(start, limit - axis.Of(child.Frame.Size))) - start);
+        }).IfNone(SKPoint.Empty);
+        return new Place(origin + stuck, parent.View.Clips(child.View) ? SKRect.Intersect(Clip, frame) : Clip, Plotted(parent)) { Transform = Transform }.Turned(child);
     }
 
     private Place Turned(LayoutNode layout) =>
         layout.View.Transform.Map(turn => this with { Transform = Transform.PreConcat(((SKMatrix44)layout.Turned(turn, Absolute(layout.Frame, Origin).Location)).Matrix) }).IfNone(this);
-
-    private static SKPoint Stuck(LayoutNode parent, LayoutNode child, SKRect clip, SKPoint origin) =>
-        child.View.Sticks.Map(axis => {
-            float start = axis.Of(origin + child.Frame.Location);
-            float limit = toSeq(parent.Children.SkipWhile(sibling => !ReferenceEquals(sibling, child)).Skip(1)).Find(sibling => sibling.View.Sticks == Some(axis))
-                .Map(next => axis.Of(origin + next.Frame.Location)).IfNone(() => axis.Of(origin) + axis.End(parent.ContentBox));
-            return (SKPoint)axis.With(Vector2.Zero, float.Clamp(axis.Of(clip.Location), start, float.Max(start, limit - axis.Of(child.Frame.Size))) - start);
-        }).IfNone(SKPoint.Empty);
 }
 
 internal sealed record PlacedNode(LayoutNode Layout, Place Place) {

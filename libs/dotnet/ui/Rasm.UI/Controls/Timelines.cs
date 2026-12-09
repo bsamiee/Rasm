@@ -59,7 +59,10 @@ public sealed record Timeline<TItem>(PlotPlane.Track Plane, Seq<Lane<TItem>> Lan
             Option<Part.Viewport> navigation = Navigation.Map(static viewport => viewport with { Free = [PhysicalAxis.Horizontal] });
             Seq<View> ruled = [
                 new View.Flex(PhysicalAxis.Horizontal, Corner) { Sticks = PhysicalAxis.Vertical },
-                new View.Flex(PhysicalAxis.Vertical, Overview(navigation).ToSeq() + Seq<View>(Ruler(navigation)) + Previewing.ToSeq()) { Width = Sizing.Grow.Unit, Sticks = PhysicalAxis.Vertical },
+                new View.Flex(PhysicalAxis.Vertical, navigation.Map(viewport => (View)(viewport.Overview(Plane, Playhead.Map(Needle).ToSeq()) with {
+                    Role = StyleRole.Lane,
+                    Width = Sizing.Grow.Unit,
+                })).ToSeq() + Seq<View>(Ruler(navigation)) + Previewing.ToSeq()) { Width = Sizing.Grow.Unit, Sticks = PhysicalAxis.Vertical },
             ];
             return new View.Scroll(PhysicalAxis.Vertical, new View.Grid(
                 new Tracks([Sizing.Fit.Content, Sizing.Grow.Unit]),
@@ -84,12 +87,6 @@ public sealed record Timeline<TItem>(PlotPlane.Track Plane, Seq<Lane<TItem>> Lan
         };
     }
 
-    private Option<View> Overview(Option<Part.Viewport> navigation) =>
-        navigation.Map(viewport => (View)(viewport.Overview(Plane, Playhead.Map(Needle).ToSeq()) with {
-            Role = StyleRole.Lane,
-            Width = Sizing.Grow.Unit,
-        }));
-
     private Option<View> Previewing =>
         from span in Preview
         from previewed in Previewed
@@ -108,7 +105,11 @@ public sealed record Timeline<TItem>(PlotPlane.Track Plane, Seq<Lane<TItem>> Lan
         Seq<View> under = Playhead.Map(Needle).ToSeq();
         return new View.Plot(Plane, lane.Locked
             ? under + placed.Filter(static held => held.Handle is 0).Map(held => (View)faces[held.Point.Key])
-            : Seq(new Handles<Seq<TItem>>(lane.Items, Handled(slots), edit => Edited(edit.Map(items => lane with { Items = items }).As())) {
+            : Seq(new Handles<Seq<TItem>>(lane.Items, new Points<Seq<TItem>>(items => Placed(items).Map(static held => held.Point), (items, targets, _) =>
+                toHashMap(targets.Map(target => (Slot: slots[target.Key], target.At)).GroupBy(static target => target.Slot.Item).Select(static group => (group.Key, Moves: toSeq(group)))) switch {
+                    var grouped => (items.Map((item, index) => grouped.Find(index)
+                        .Map(moves => Timed.Set(moves.Fold(Timed.Get(item), static (timing, move) => timing.Moved(move.Slot.Handle, move.At.X)), item)).IfNone(item)), HashMap<Key, Option<Key>>()),
+                }), edit => Edited(edit.Map(items => lane with { Items = items }).As())) {
                 Selection = new Selection.Many(toHashSet(placed.Filter(held => held.Handle is 0 && Selection.Holds(Keyed(lane.Items[held.Item]))).Map(static held => held.Point.Key))),
                 Selected = Some<Func<Edit<Selection>, IO<Unit>>>(edit => Selected(edit.Map(held => held.Renamed(toHashMap(placed.Map(point => (point.Point.Key, Some(Keyed(lane.Items[point.Item]))))))).As())),
                 Marquee = Marquee.Box,
@@ -153,13 +154,6 @@ public sealed record Timeline<TItem>(PlotPlane.Track Plane, Seq<Lane<TItem>> Lan
             : new View.Pin(point.At, new View.Box()) { Role = StyleRole.Grip, Align = UnitPoint.Center };
 
     // --- [HANDLES]
-
-    private Points<Seq<TItem>> Handled(HashMap<Key, (int Item, int Handle)> slots) =>
-        new(items => Placed(items).Map(static held => held.Point), (items, targets, _) =>
-            toHashMap(targets.Map(target => (Slot: slots[target.Key], target.At)).GroupBy(static target => target.Slot.Item).Select(static group => (group.Key, Moves: toSeq(group)))) switch {
-                var grouped => (items.Map((item, index) => grouped.Find(index)
-                    .Map(moves => Timed.Set(moves.Fold(Timed.Get(item), static (timing, move) => timing.Moved(move.Slot.Handle, move.At.X)), item)).IfNone(item)), HashMap<Key, Option<Key>>()),
-            });
 
     private Seq<(HandlePoint Point, int Item, int Handle)> Placed(Seq<TItem> items) =>
         items.Map((item, index) => Timed.Get(item).Switch<Seq<float>>(clip: static clip => [clip.Span.Mid, clip.Span.From, clip.Span.To], point: static point => [point.At])

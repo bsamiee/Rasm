@@ -30,10 +30,14 @@ internal static partial class Layouts {
         Placed(pass, Placed(pass, layout, PhysicalAxis.Horizontal, frame.Left, frame.Width), PhysicalAxis.Vertical, frame.Top, frame.Height);
 
     internal static Fin<LayoutNode> Unique(LayoutNode layout, HashMap<Seq<Key>, LayoutNode> prior) =>
-        Repeated(layout, prior) switch {
-            var repeated when repeated.IsEmpty => layout,
-            var repeated => Error.Many(repeated.Map(static path => (Error)Fault.Of(UIReason.Repeated, path))),
-        };
+        toSeq(SuperEnumerable.TraverseDepthFirst((Layout: layout, Reused: Reused(layout, prior)), held => held.Reused ? []
+            : (held.Layout.Members + held.Layout.Layers).Map(member => (Layout: member, Reused: Reused(member, prior)))))
+            .Filter(static held => !held.Reused)
+            .Bind(static held => toSeq((held.Layout.Children + held.Layout.Layers).IndexBy(static member => member.Path)))
+            .Filter(static entry => entry.index > 0).Map(static entry => entry.item.Path) switch {
+                var repeated when repeated.IsEmpty => layout,
+                var repeated => Error.Many(repeated.Map(static path => (Error)Fault.Of(UIReason.Repeated, path))),
+            };
 
     internal static SKSize Preferred(LayoutPass pass, LayoutNode layout, SKSize offered) {
         LayoutNode wide = Placed(pass, layout, PhysicalAxis.Horizontal, 0f, float.Min(Basis(layout, PhysicalAxis.Horizontal, offered.Width), offered.Width));
@@ -41,13 +45,6 @@ internal static partial class Layouts {
     }
 
     private static bool Reused(LayoutNode layout, HashMap<Seq<Key>, LayoutNode> prior) => prior.Find(layout.Path).Exists(held => ReferenceEquals(held, layout));
-
-    private static Seq<Seq<Key>> Repeated(LayoutNode layout, HashMap<Seq<Key>, LayoutNode> prior) =>
-        toSeq(SuperEnumerable.TraverseDepthFirst((Layout: layout, Reused: Reused(layout, prior)), held => held.Reused ? []
-            : (held.Layout.Members + held.Layout.Layers).Map(member => (Layout: member, Reused: Reused(member, prior)))))
-            .Filter(static held => !held.Reused)
-            .Bind(static held => toSeq((held.Layout.Children + held.Layout.Layers).IndexBy(static member => member.Path)))
-            .Filter(static entry => entry.index > 0).Map(static entry => entry.item.Path);
 
     // --- [QUERIES]
 
@@ -79,9 +76,18 @@ internal static partial class Layouts {
                 : cascade.Background,
         };
         Seq<LayoutNode> earlier = prior.Map(static held => held.Members + held.Layers).IfNone([]);
-        Seq<LayoutNode> members = Members(node).Map(member => path.Add(member.Segment) switch {
-            var at => Built(pass, inner, at, member.View, Held(pass, earlier, at)),
-        }).Strict();
+        Seq<LayoutNode> members = node.SwitchPartially(
+            @default: static held => Segments(held.Inner.ToSeq()),
+            flex: static flex => Segments(flex.Children),
+            grid: static grid => Segments(grid.Rows.Flatten()),
+            lazy: static lazy => lazy.Items.Choose(key => lazy.Realized.Find(key).Map(realized => (Segment: key, View: realized with { Role = realized.Role | Some(lazy.Rows) }))),
+            overlay: static overlay => Segments(overlay.Base.Cons(overlay.Above)),
+            layer: static layer => (layer.Modal ? Seq<(Key Segment, View View)>((LayerStack.s_scrim, new View.Box { Role = StyleRole.Scrim })) : []) + Segments([layer.Content]),
+            choice: static choice => Segments(choice.Alternatives),
+            scroll: static scroll => Segments([scroll.Content]).Add((new Key.Handle(), new View.Box { Key = new Key.Handle(), Role = StyleRole.Scrollbar })),
+            plot: static plot => Segments(plot.Children)).Map(member => path.Add(member.Segment) switch {
+                var at => Built(pass, inner, at, member.View, Held(pass, earlier, at)),
+            }).Strict();
         LayoutNode.Box box = new() { Path = path, View = node, Cascade = cascade, Inner = inner, Style = inner.Enclosing, Members = members.Filter(static member => member.View is not View.Layer) };
         LayoutNode built = node.SwitchPartially(
             (Pass: pass, Box: box with { Children = box.Members }),
@@ -91,7 +97,9 @@ internal static partial class Layouts {
             text: static (held, text) => (LayoutNode)TextNode(held.Pass, held.Box, text)) with {
             Layers = members.Filter(static member => member.View is View.Layer),
         };
-        float width = IntrinsicWidth(built);
+        float width = (from aspect in Aspect(built.View)
+                       from height in Sized(built.View, PhysicalAxis.Vertical).Definite
+                       select height * (float)aspect).IfNone(() => Boxed(built, PhysicalAxis.Horizontal, float.PositiveInfinity, least: false));
         return built with { Intrinsic = new SKSize(width, IntrinsicHeight(built, width)) };
     }
 
@@ -100,26 +108,9 @@ internal static partial class Layouts {
         return new LayoutNode.Text(set) { Path = box.Path, View = box.View, Cascade = box.Cascade, Inner = box.Inner, Style = box.Style };
     }
 
-    private static Seq<(Key Segment, View View)> Members(View node) =>
-        node.SwitchPartially(
-            @default: static held => Segments(held.Inner.ToSeq()),
-            flex: static flex => Segments(flex.Children),
-            grid: static grid => Segments(grid.Rows.Flatten()),
-            lazy: static lazy => lazy.Items.Choose(key => lazy.Realized.Find(key).Map(realized => (Segment: key, View: realized with { Role = realized.Role | Some(lazy.Rows) }))),
-            overlay: static overlay => Segments(overlay.Base.Cons(overlay.Above)),
-            layer: static layer => (layer.Modal ? Seq<(Key Segment, View View)>((LayerStack.s_scrim, new View.Box { Role = StyleRole.Scrim })) : []) + Segments([layer.Content]),
-            choice: static choice => Segments(choice.Alternatives),
-            scroll: static scroll => Segments([scroll.Content]).Add((new Key.Handle(), new View.Box { Key = new Key.Handle(), Role = StyleRole.Scrollbar })),
-            plot: static plot => Segments(plot.Children));
-
     private static Seq<(Key Segment, View View)> Segments(Seq<View> nodes) => nodes.Map(static (node, index) => (Segment: node.Key.IfNone(() => new Key.Ordinal((uint)index)), View: node));
 
     // --- [FITS]
-
-    private static float IntrinsicWidth(LayoutNode layout) =>
-        (from aspect in Aspect(layout.View)
-         from height in Sized(layout.View, PhysicalAxis.Vertical).Definite
-         select height * (float)aspect).IfNone(() => Boxed(layout, PhysicalAxis.Horizontal, float.PositiveInfinity, least: false));
 
     private static float IntrinsicHeight(LayoutNode layout, float width) => Aspect(layout.View).Map(aspect => width / (float)aspect).IfNone(() => Boxed(layout, PhysicalAxis.Vertical, width, least: false));
 
@@ -245,7 +236,13 @@ internal static partial class Layouts {
                 var lattice => Shown(held.Layout, Gutter.Shared(held, Gutter.Shared(held, lattice.Arranged(held), PhysicalAxis.Vertical, index => lattice.Cells[index].Line), PhysicalAxis.Horizontal, index => lattice.Cells[index].Track)),
             },
             lazy: static (held, lazy) => Shown(held.Layout, Lattice.Of(held.Layout, lazy).Arranged(held)),
-            overlay: static (held, _) => Shown(held.Layout, Overlaid(held)),
+            overlay: static (held, _) => Shown(held.Layout, held.Layout.Members.Match(
+                Empty: static () => Seq<LayoutNode>(),
+                Tail: (baseNode, above) => held.Layout.ContentBox switch {
+                    var box => SKMatrix.CreateScaleTranslation(box.Width, box.Height, box.Left, box.Top) switch {
+                        var placed => Filled(held, baseNode).Cons(Pins(held, box, above, at => placed.MapPoint(at), Layered)),
+                    },
+                })),
             choice: static (held, choice) => Chosen(held, choice),
             scroll: static (held, scroll) => Scrolled(held, scroll),
             plot: static (held, plot) => Gutter.Empty.Plot(held, plot));
@@ -308,15 +305,6 @@ internal static partial class Layouts {
                 available,
                 horizontal: static held => Shown(held.Layout, held.Layout.Members.Map(member => Filled(held, member))),
                 vertical: static held => held.Layout with { Children = held.Layout.Children.Map(child => Filled(held, child)) });
-
-    private static Seq<LayoutNode> Overlaid(AvailableSpace available) =>
-        available.Layout.Members.Match(
-            Empty: static () => Seq<LayoutNode>(),
-            Tail: (baseNode, above) => available.Layout.ContentBox switch {
-                var box => SKMatrix.CreateScaleTranslation(box.Width, box.Height, box.Left, box.Top) switch {
-                    var placed => Filled(available, baseNode).Cons(Pins(available, box, above, at => placed.MapPoint(at), Layered)),
-                },
-            });
 
     internal static Seq<LayoutNode> Pins(AvailableSpace available, SKRect box, Seq<LayoutNode> members, Func<Vector2, SKPoint> at, Func<AvailableSpace, LayoutNode, LayoutNode> unpinned) =>
         members.Map(member => member.View.Pinned.Match(

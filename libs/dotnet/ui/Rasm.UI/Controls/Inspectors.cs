@@ -113,7 +113,10 @@ public abstract record Field {
 
         public override View Drawn(CultureInfo culture) =>
             new View.Flex(PhysicalAxis.Horizontal,
-                Components.Map((component, index) => Coupled(component, index) switch {
+                Components.Map((component, index) => (component with {
+                    ReadOnly = component.ReadOnly || ReadOnly,
+                    Edited = Linked.Exists(static linked => linked.Value == Some(value: true)) ? edit => Scaled(index, edit) : component.Edited,
+                }) switch {
                     var held => (View)new View.Flex(PhysicalAxis.Horizontal, [held.Caption([held.Label]), held.Drawn(culture)]) {
                         Key = held.Key,
                         Width = Sizing.Grow.Unit,
@@ -128,11 +131,6 @@ public abstract record Field {
 
         internal override Option<string> Readout(CultureInfo culture) =>
             Components.Choose(component => component.Readout(culture)) switch { var said => said.IsEmpty ? None : Some(string.Join(' ', said)) };
-
-        private Number Coupled(Number component, int index) =>
-            (component with { ReadOnly = component.ReadOnly || ReadOnly }) switch {
-                var held => Linked.Exists(static linked => linked.Value == Some(value: true)) ? held with { Edited = edit => Scaled(index, edit) } : held,
-            };
 
         private IO<Unit> Scaled(int index, Edit<float> edit) =>
             Components.Map((component, at) => component.ReadOnly ? Option<IO<Unit>>.None : at == index
@@ -291,7 +289,17 @@ public sealed record Inspector(Seq<Field> Fields) {
 
     private Seq<View> Cells(Field field, Search query, CultureInfo culture) =>
         (field is Field.Group group
-            ? Seq(Grouped(group, query, culture))
+            ? Seq(new Disclosure(
+                new View.Flex(PhysicalAxis.Horizontal, Seq<View>(new View.Text(query.Marked(group.Label, culture)) { MaxLines = 1, Width = Sizing.Grow.Unit }) + Decor(group)) {
+                    Width = Sizing.Grow.Unit,
+                    Accessible = new Accessible { Help = group.Help },
+                },
+                Grid(group.ReadOnly ? group.Fields.Map(static field => field with { ReadOnly = true }) : group.Fields, query, culture),
+                group.Expanded) {
+                Edited = group.Edited,
+            }.Drawn with {
+                Key = group.Key,
+            })
             : (field.Caption(query.Marked(field.Label, culture)), field.Drawn(culture)) switch {
                 var (caption, control) => Seq(
                     caption with { Accessible = caption.Accessible.Combine(new Accessible { Help = field.Help }) },
@@ -302,19 +310,6 @@ public sealed record Inspector(Seq<Field> Fields) {
                     }),
             })
         .Map(cell => field.Enabled ? cell : cell.WithState(StyleState.Disabled));
-
-    private View Grouped(Field.Group group, Search query, CultureInfo culture) =>
-        new Disclosure(
-            new View.Flex(PhysicalAxis.Horizontal, Seq<View>(new View.Text(query.Marked(group.Label, culture)) { MaxLines = 1, Width = Sizing.Grow.Unit }) + Decor(group)) {
-                Width = Sizing.Grow.Unit,
-                Accessible = new Accessible { Help = group.Help },
-            },
-            Grid(group.ReadOnly ? group.Fields.Map(static field => field with { ReadOnly = true }) : group.Fields, query, culture),
-            group.Expanded) {
-            Edited = group.Edited,
-        }.Drawn with {
-            Key = group.Key,
-        };
 
     private Seq<View> Decor(Field field) =>
         (field.Overridden ? Seq<View>(new View.Box { Role = StyleRole.Indicator }) : [])

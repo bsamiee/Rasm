@@ -56,7 +56,7 @@ public sealed partial class Metric {
     public static readonly Metric Reach = new(0f, inherited: false, Dense);
     public static readonly Metric Inset = new(0f, inherited: false, Dense);
     public static readonly Metric Gap = new(0f, inherited: false, Dense);
-    public static readonly Metric Radius = new(0f, inherited: false, Rounded);
+    public static readonly Metric Radius = new(0f, inherited: false, static (theme, compact) => theme.Rounding * compact);
     public static readonly Metric Smoothing = new(0f, inherited: false, Unscaled);
     public static readonly Metric Stroke = new(1f, inherited: false, Unscaled);
     public static readonly Metric Icon = new(16f, inherited: true, Dense);
@@ -75,8 +75,6 @@ public sealed partial class Metric {
     internal partial float Scale(Theme theme, float compact);
 
     private static float Dense(Theme theme, float compact) => theme.Density * compact;
-
-    private static float Rounded(Theme theme, float compact) => theme.Rounding * compact;
 
     private static float Unscaled(Theme _, float __) => 1f;
 }

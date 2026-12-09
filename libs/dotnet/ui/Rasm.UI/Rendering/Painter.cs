@@ -150,7 +150,13 @@ internal static class Painter {
         bool filled = role && layout.View.Painting.AcceptsBackground && pass.Outlined(layout, local, 0f).Exists(shape => Background(canvas, pass, layout, context, local, shape));
         Seq<(Shadow Shadow, SKColorF Color)> casts = role && !filled ? Shadows(layout.Cascade.Theme, style) : [];
         if (!casts.IsEmpty) canvas.SaveLayer(new SKCanvasSaveLayerRec { Paint = pass.Cache.Cast(casts), Flags = pass.Cache.Precision });
-        Content(canvas, pass, layout, context, layout.Inner.Background);
+        layout.Switch(
+            (Canvas: canvas, Pass: pass, Context: context, Under: layout.Inner.Background),
+            box: static (held, box) => Contained(held.Canvas, held.Pass, box, held.Context, held.Under),
+            text: static (held, text) => {
+                if (text.View is View.Text { Edited.IsSome: true }) held.Canvas.DrawRect(SKRect.Create(text.Frame.Size), s_clearPaint);
+                else DrawText(held.Canvas, held.Pass, text, held.Context, held.Under);
+            });
         if (layout.Children.IsEmpty) return;
         Context inner = context with { Plot = pass.Animations.Planes.Find(layout.Path).Map(plane => plane.At(pass.Now).In(layout.Data)) | layout.Plotted(SKPoint.Empty) | context.Plot };
         Option<SKPaint> fade = EdgeFade(pass, layout, local);
@@ -266,15 +272,6 @@ internal static class Painter {
         select pass.Cache.FadeMask((viewport.Location, (SKPoint)scroll.Axis.With(viewport.Location, scroll.Axis.Of(viewport.Location) + length), hidden.Before, hidden.After, float.Min(fade, length / 2f) / length));
 
     // --- [CONTENT]
-
-    private static void Content(SKCanvas canvas, Pass pass, LayoutNode layout, Context context, SKColorF under) =>
-        layout.Switch(
-            (Canvas: canvas, Pass: pass, Context: context, Under: under),
-            box: static (held, box) => Contained(held.Canvas, held.Pass, box, held.Context, held.Under),
-            text: static (held, text) => {
-                if (text.View is View.Text { Edited.IsSome: true }) held.Canvas.DrawRect(SKRect.Create(text.Frame.Size), s_clearPaint);
-                else DrawText(held.Canvas, held.Pass, text, held.Context, held.Under);
-            });
 
     private static void Contained(SKCanvas canvas, Pass pass, LayoutNode.Box layout, Context context, SKColorF under) =>
         layout.View.SwitchPartially(

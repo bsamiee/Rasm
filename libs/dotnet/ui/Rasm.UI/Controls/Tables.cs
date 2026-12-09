@@ -101,7 +101,12 @@ public sealed record Table<TRow>(Content<Seq<TRow>> Rows, Func<TRow, Key> Keyed,
         View Lined(Row<Either<IGrouping<Key, TRow>, TRow>> row) {
             Seq<View> lead = Children.IsSome || Group.IsSome ? row.Lead(Expanded.Map(expanded => expanded(Edit.Of(EditPhase.Commit, Open.SymmetricExcept([row.Key]))))) : [];
             View line = new View.Flex(PhysicalAxis.Horizontal, row.Item.Match(
-                Left: group => lead.Add(GroupFace.Match(Some: face => face(group.Key, toSeq(group)), None: () => Grouped(group, culture))),
+                Left: group => lead.Add(GroupFace.Match(Some: face => face(group.Key, toSeq(group)), None: () => new View.Flex(PhysicalAxis.Horizontal, [
+                    new View.Text([group.Key.Identifier]) { MaxLines = 1, Align = UnitPoint.Center },
+                    new View.Text([group.Count().ToString(culture)]) { Role = StyleRole.Badge, Align = UnitPoint.Center },
+                ]) {
+                    Width = Sizing.Grow.Unit,
+                })),
                 Right: datum => Gutter(numbers.Find(row.Key), count, culture) + shown.Map((column, index) => Cell(column, datum, index is 0 ? lead : [], culture)))) {
                 Key = row.Key,
             }.Grown;
@@ -125,14 +130,6 @@ public sealed record Table<TRow>(Content<Seq<TRow>> Rows, Func<TRow, Key> Keyed,
             KeepsEnd = KeepsEnd,
         }.Grown;
     }
-
-    private static View.Flex Grouped(IGrouping<Key, TRow> group, CultureInfo culture) =>
-        new(PhysicalAxis.Horizontal, [
-            new View.Text([group.Key.Identifier]) { MaxLines = 1, Align = UnitPoint.Center },
-            new View.Text([group.Count().ToString(culture)]) { Role = StyleRole.Badge, Align = UnitPoint.Center },
-        ]) {
-            Width = Sizing.Grow.Unit,
-        };
 
     private Seq<View> Gutter(Option<int> number, int count, CultureInfo culture) =>
         Numbered ? [CodeView.Number(number, count, culture) with { Role = StyleRole.Gutter, Height = Sizing.Grow.Unit, Sticks = PhysicalAxis.Horizontal }] : [];

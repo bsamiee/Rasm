@@ -121,23 +121,22 @@ public sealed record Handles<TValue>(TValue Value, Points<TValue> Points, Func<E
         Option<PlaneAxis> track = plane.Dimensions is [var only] ? Some(only) : None;
         return new View.Overlay(
             new View.Plot(plane, background.Map(node => Modified(node, modified))) { Key = s_background }.Grown,
-            [new View.Plot(plane, Points.Read(Value).Map(point => HandleNode(Modified(Handle(point.Key, point.At), modified), point, plane, track))) { Key = s_layer }.Grown]) {
+            [new View.Plot(plane, Points.Read(Value).Map(point => Modified(Handle(point.Key, point.At), modified) switch {
+                var node => node with {
+                    Key = point.Key,
+                    Role = node.Role | Some(StyleRole.Handle),
+                    Accessible = node.Accessible.Combine(new Accessible {
+                        Role = track.IsSome ? AccessRole.Slider : AccessRole.Handle,
+                        Value = track.Match(
+                            Some: axis => (AccessValue)new AccessValue.Ranged(axis.Axis, axis.Along.Of(point.At)),
+                            None: () => new AccessValue.Point(plane, point.At)),
+                        Orientation = track.Map(static axis => axis.Along),
+                    }),
+                },
+            })) { Key = s_layer }.Grown]) {
             Part = this,
         };
     }
-
-    private static View HandleNode(View node, HandlePoint point, PlotPlane plane, Option<PlaneAxis> track) =>
-        node with {
-            Key = point.Key,
-            Role = node.Role | Some(StyleRole.Handle),
-            Accessible = node.Accessible.Combine(new Accessible {
-                Role = track.IsSome ? AccessRole.Slider : AccessRole.Handle,
-                Value = track.Match(
-                    Some: axis => (AccessValue)new AccessValue.Ranged(axis.Axis, axis.Along.Of(point.At)),
-                    None: () => new AccessValue.Point(plane, point.At)),
-                Orientation = track.Map(static axis => axis.Along),
-            }),
-        };
 
     private static View Modified(View node, bool modified) => modified ? node.WithState(StyleState.Modified) : node;
 
@@ -168,7 +167,10 @@ public sealed record Handles<TValue>(TValue Value, Points<TValue> Points, Func<E
                 increment: static state => state.Handles.Incrementing(state.Aim, state.Frame, state.Modifiers, 1),
                 decrement: static state => state.Handles.Incrementing(state.Aim, state.Frame, state.Modifiers, -1),
                 reset: static state => state.Handles.Stepped(start => state.Handles.Rest.Map(rest => start with { Value = rest })),
-                delete: static state => state.Handles.Stepped(start => state.Handles.Points.Removed(start.Value, state.Handles.Deleted(state.Aim)).Map(start.Rebuilt)),
+                delete: static state => state.Handles.Stepped(start => state.Handles.Points.Removed(start.Value, state.Handles.Keys(state.Handles.Value).Filter(state.Handles.Selection.Holds) switch {
+                    { IsEmpty: true } => state.Handles.Aimed(state.Aim).Map(static point => point.Key).ToSeq(),
+                    var selection => selection,
+                }).Map(start.Rebuilt)),
                 selectAll: static state => state.Handles.Selected.Bind(_ => state.Handles.Stepped(start => Some(start with { Selection = start.Selection.All(state.Handles.Keys(start.Value)) }))))));
 
     private Session<State> Session(CursorShape cursor) =>
@@ -238,15 +240,12 @@ public sealed record Handles<TValue>(TValue Value, Points<TValue> Points, Func<E
             Step = (start, gesture) => gesture.SwitchPartially(
                 (Handles: this, Start: start, Point: point, Frame: frame, Notch: Extent(aim, point.Key)),
                 @default: static (_, _) => Option<State>.None,
-                scroll: static (held, scroll) => Some(held.Handles.Notched(held.Start, held.Point, scroll, held.Frame, held.Notch)),
+                scroll: static (held, scroll) => Some(Notches(scroll.Delta, held.Notch, held.Frame.Plane.Dimensions.Count > 1) switch {
+                    var steps when steps == Vector2.Zero => held.Start,
+                    var steps => held.Handles.Moved(held.Start, [held.Point with { At = Stepped(held.Frame, held.Point.At, steps, held.Notch) }], scroll.Modifiers),
+                }),
                 rotate: static (held, rotate) => held.Frame.Plane.Rotated(held.Point.At, rotate.Rotation).Map(to => held.Handles.Moved(held.Start, [held.Point with { At = to }], rotate.Modifiers))),
         });
-
-    private State Notched(State start, HandlePoint point, Gesture.Scroll scroll, PlotFrame frame, float notch) =>
-        Notches(scroll.Delta, notch, frame.Plane.Dimensions.Count > 1) switch {
-            var steps when steps == Vector2.Zero => start,
-            var steps => Moved(start, [point with { At = Stepped(frame, point.At, steps, notch) }], scroll.Modifiers),
-        };
 
     private static Vector2 Notches(Vector2 travel, float notch, bool planar) =>
         new Vector2(MathF.Truncate(travel.X / notch), MathF.Truncate(travel.Y / notch)) switch {
@@ -265,10 +264,7 @@ public sealed record Handles<TValue>(TValue Value, Points<TValue> Points, Func<E
     private Option<Reply> Incrementing(HitTarget aim, PlotFrame frame, KeyModifiers modifiers, int sign) =>
         Aimed(aim).Bind(point => Stepped(start =>
             Points.Incremented(start.Value, point.Key, sign).Map(value => start with { Value = value })
-            || Some(Moved(start, [point with { At = Incremented(aim, frame, point, sign) }], modifiers))));
-
-    private static Vector2 Incremented(HitTarget aim, PlotFrame frame, HandlePoint point, int sign) =>
-        frame.Plane.Dimensions.Head.Map(first => frame.Stepped(point.At, first.Along, sign, Extent(aim, point.Key))).IfNone(point.At);
+            || Some(Moved(start, [point with { At = frame.Plane.Dimensions.Head.Map(first => frame.Stepped(point.At, first.Along, sign, Extent(aim, point.Key))).IfNone(point.At) }], modifiers))));
 
     private static Vector2 Navigated(HitTarget aim, PlotFrame frame, Bearing toward, HandlePoint point) =>
         toward.Granularity.Distance(Extent(aim, point.Key), aim.Owner.Layout.Styled(StyleRole.Grid).Metrics[Metric.Spacing]).Match(
@@ -308,12 +304,6 @@ public sealed record Handles<TValue>(TValue Value, Points<TValue> Points, Func<E
         Seq<HandlePoint> points = Points.Read(Value);
         return (HitKey(aim) || Selection.Lead || (points is [var only] ? Some(only.Key) : None)).Bind(key => points.Find(point => point.Key == key));
     }
-
-    private Seq<Key> Deleted(HitTarget aim) =>
-        Keys(Value).Filter(Selection.Holds) switch {
-            { IsEmpty: true } => Aimed(aim).Map(static point => point.Key).ToSeq(),
-            var selection => selection,
-        };
 
     private Option<Key> Nearest(TValue value, Vector2 target, PlotFrame frame) {
         Seq<HandlePoint> read = Points.Read(value);

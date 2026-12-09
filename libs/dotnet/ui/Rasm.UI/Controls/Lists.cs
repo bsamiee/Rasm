@@ -156,14 +156,7 @@ public sealed record Log<TEntry>(Seq<TEntry> Entries, Func<TEntry, Key> Keyed, F
         View listed = Row<(TEntry Entry, int Count)>.Drawn(rows, Choice, row => Line(row.Item.Entry, row.Item.Count, query, culture), Realized, Wrap) with {
             Lift = Lift.Text(key => keyed.Find(key).Map(entry => string.Join(' ', Stamp.Map(pattern => Stamped(pattern, entry, culture)).ToSeq() + Source(entry).ToSeq() + Seq(Message(entry))))),
         };
-        Seq<View> bar = Levels.Map(levels => Leveled(levels, culture)).IfNone([]) + Filter.Map(static field => field.Drawn).ToSeq();
-        return new View.Flex(PhysicalAxis.Vertical,
-            (bar.IsEmpty ? [] : Seq<View>(new View.Flex(PhysicalAxis.Horizontal, bar) { Role = StyleRole.Toolbar, Width = Sizing.Grow.Unit, Accessible = new Accessible { Role = AccessRole.Toolbar } }))
-            .Add(new View.Scroll(PhysicalAxis.Vertical, listed) { KeepsEnd = Follows }.Grown)).Grown;
-    }
-
-    private Seq<View> Leveled(Levels levels, CultureInfo culture) =>
-        toSeq(Entries.GroupBy(Level).OrderBy(static group => group.Key)).Map(group => new Toggle(levels.Shown.Contains(group.Key),
+        Seq<View> bar = Levels.Map(levels => toSeq(Entries.GroupBy(Level).OrderBy(static group => group.Key)).Map(group => new Toggle(levels.Shown.Contains(group.Key),
             edit => levels.Edited(edit.Map(shown => shown ? levels.Shown.TryAdd(group.Key) : levels.Shown.Remove(group.Key)).As())) {
             Kind = ToggleKind.Button,
             Content = [
@@ -171,7 +164,11 @@ public sealed record Log<TEntry>(Seq<TEntry> Entries, Func<TEntry, Key> Keyed, F
                 new View.Text([levels.Named(group.Key)]),
                 new View.Text([group.Count().ToString(culture)]) { Role = StyleRole.Caption },
             ],
-        }.Drawn);
+        }.Drawn)).IfNone([]) + Filter.Map(static field => field.Drawn).ToSeq();
+        return new View.Flex(PhysicalAxis.Vertical,
+            (bar.IsEmpty ? [] : Seq<View>(new View.Flex(PhysicalAxis.Horizontal, bar) { Role = StyleRole.Toolbar, Width = Sizing.Grow.Unit, Accessible = new Accessible { Role = AccessRole.Toolbar } }))
+            .Add(new View.Scroll(PhysicalAxis.Vertical, listed) { KeepsEnd = Follows }.Grown)).Grown;
+    }
 
     private View.Flex Line(TEntry entry, int count, Search query, CultureInfo culture) {
         HashSet<StyleState> signal = Signal(Level(entry));

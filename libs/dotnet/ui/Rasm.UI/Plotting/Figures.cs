@@ -62,7 +62,12 @@ public sealed partial class Interpolation {
     private Option<PhysicalAxis> Bump { get; init; }
 
     internal Seq<SKPoint> Traced(Seq<SKPoint> knots, double[] at, float density) =>
-        (Spline.Filter(_ => knots.Count >= 3).Map(held => Splined(knots, at, density, held)) | Bump.Filter(_ => knots.Count >= 2).Map(along => Bumped(knots, density, along))).IfNone(knots);
+        (Spline.Filter(_ => knots.Count >= 3).Map(held => Splined(knots, at, density, held)) | Bump.Filter(_ => knots.Count >= 2).Map(along => Tabulated(knots, density, (index, step) => {
+            (Vector2 from, Vector2 to) = ((Vector2)knots[index], (Vector2)knots[index + 1]);
+            float middle = (along.Of(from) + along.Of(to)) / 2f;
+            float rest = 1f - step;
+            return (SKPoint)((rest * rest * rest * from) + (3f * rest * rest * step * along.With(from, middle)) + (3f * rest * step * step * along.With(to, middle)) + (step * step * step * to));
+        }))).IfNone(knots);
 
     internal void Edges(SKPathBuilder path, Seq<SKPoint> knots, double[] at, float density, bool closed) {
         if (Spline.Case is Func<double[], double[], CubicSpline> spline && knots.Count >= 3) {
@@ -96,14 +101,6 @@ public sealed partial class Interpolation {
 
     private static (CubicSpline Across, CubicSpline Up) Curves(Seq<SKPoint> knots, double[] at, Func<double[], double[], CubicSpline> spline) =>
         (spline(at, [.. knots.Map(static knot => (double)knot.X)]), spline(at, [.. knots.Map(static knot => (double)knot.Y)]));
-
-    private static Seq<SKPoint> Bumped(Seq<SKPoint> knots, float density, PhysicalAxis along) =>
-        Tabulated(knots, density, (index, step) => {
-            (Vector2 from, Vector2 to) = ((Vector2)knots[index], (Vector2)knots[index + 1]);
-            float middle = (along.Of(from) + along.Of(to)) / 2f;
-            float rest = 1f - step;
-            return (SKPoint)((rest * rest * rest * from) + (3f * rest * rest * step * along.With(from, middle)) + (3f * rest * step * step * along.With(to, middle)) + (step * step * step * to));
-        });
 
     private static Seq<SKPoint> Tabulated(Seq<SKPoint> knots, float density, Func<int, float, SKPoint> at) =>
         toSeq(from index in Enumerable.Range(0, knots.Count - 1)

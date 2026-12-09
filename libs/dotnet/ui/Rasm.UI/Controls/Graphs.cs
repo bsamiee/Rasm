@@ -88,14 +88,23 @@ public sealed record Graph<TNode>(Seq<TNode> Nodes, Func<TNode, Key> Key, Func<T
             HashMap<Key, View.Pin> faces = toHashMap(nodes.Map(node => (node.Key, Faced(node, boxes[node.Key], ports[node.Key], slots, keys))));
             Seq<(Group Group, SKRect Box)> groups = Groups.Choose(group => group.Framed(boxes, Row.Y).Map(box => (group, box))).Strict();
             Part.Viewport navigation = Navigation with { Rest = Fitted(toSeq(boxes.Values) + groups.Map(static group => group.Box)).IfNone(Navigation.Rest) };
+            Points<HashMap<Key, Vector2>> points = new(held => keys.Choose(key => held.Find(key).Map(at => new HandlePoint(key, at))),
+                (held, targets, _) => (Moved.IsSome ? targets.Fold(held, static (moved, target) => moved.AddOrUpdate(target.Key, target.At)) : held, []));
             View canvas = new View.Plot(View, [
-                new Handles<HashMap<Key, Vector2>>(positions, Positions(keys), Moved.IfNone(static _ => unitIO)) {
+                new Handles<HashMap<Key, Vector2>>(positions, points, Moved.IfNone(static _ => unitIO)) {
                     Selection = Selection,
                     Selected = Selected,
                     Marquee = Marquee,
                     Snaps = Snaps,
                     Handle = (key, at) => faces[key] with { At = at },
-                }.Drawn(View, s_gridlines + groups.Map<View>(static group => Framed(group.Group, group.Box)) + Wires.Choose(wire => Connection(wire, slots))) with {
+                }.Drawn(View, s_gridlines + groups.Map<View>(static group => new View.Pin(new Vector2(group.Box.Left, group.Box.Top),
+                    new View.Flex(PhysicalAxis.Vertical, [new View.Text([group.Group.Title]) { Role = StyleRole.Caption, MaxLines = 1 }]) {
+                        Role = StyleRole.Group,
+                        Accessible = new Accessible { Role = AccessRole.Group, Label = group.Group.Title },
+                    }) {
+                    Key = group.Group.Key,
+                    Span = new Vector2(group.Box.Width, group.Box.Height),
+                }) + Wires.Choose(wire => Connection(wire, slots))) with {
                     Drop = Wired.Map(wired => new Drop((transfer, _, _) => Detached(transfer, slots, wired))),
                 },
             ]) {
@@ -103,29 +112,19 @@ public sealed record Graph<TNode>(Seq<TNode> Nodes, Func<TNode, Key> Key, Func<T
                 Part = navigation,
                 Accessible = new Accessible { Role = AccessRole.Group },
             }.Grown;
-            return new View.Overlay(canvas, Seq(navigation.Zooms(View) with { Align = new UnitPoint(Fraction.MaxValue, Fraction.MinValue) }) + (Minimap ? Seq<View>(Mapped(navigation, boxes, keys)) : [])).Grown;
+            Seq<View> minimap = Minimap
+                ? [new View.Flex(PhysicalAxis.Horizontal, [
+                    navigation.Overview(View, keys.Choose(key => boxes.Find(key).Bind(static box => Figure.Region.Spanning(box.Left, box.Right, box.Top, box.Bottom))
+                        .Map(region => (View)new View.Mark(region) { Role = StyleRole.Card, States = Selection.Holds(key) ? [StyleState.Selected] : [] }))),
+                ]) {
+                    Role = StyleRole.Hud,
+                    Accessible = new Accessible { Role = AccessRole.Group },
+                    Align = new UnitPoint(Fraction.MaxValue, Fraction.MaxValue),
+                }]
+                : [];
+            return new View.Overlay(canvas, Seq(navigation.Zooms(View) with { Align = new UnitPoint(Fraction.MaxValue, Fraction.MinValue) }) + minimap).Grown;
         }
     }
-
-    private View.Flex Mapped(Part.Viewport navigation, HashMap<Key, SKRect> boxes, Seq<Key> keys) =>
-        new(PhysicalAxis.Horizontal, [
-            navigation.Overview(View, keys.Choose(key => boxes.Find(key).Bind(static box => Figure.Region.Spanning(box.Left, box.Right, box.Top, box.Bottom))
-                .Map(region => (View)new View.Mark(region) { Role = StyleRole.Card, States = Selection.Holds(key) ? [StyleState.Selected] : [] }))),
-        ]) {
-            Role = StyleRole.Hud,
-            Accessible = new Accessible { Role = AccessRole.Group },
-            Align = new UnitPoint(Fraction.MaxValue, Fraction.MaxValue),
-        };
-
-    private static View.Pin Framed(Group group, SKRect box) =>
-        new(new Vector2(box.Left, box.Top),
-            new View.Flex(PhysicalAxis.Vertical, [new View.Text([group.Title]) { Role = StyleRole.Caption, MaxLines = 1 }]) {
-                Role = StyleRole.Group,
-                Accessible = new Accessible { Role = AccessRole.Group, Label = group.Title },
-            }) {
-            Key = group.Key,
-            Span = new Vector2(box.Width, box.Height),
-        };
 
     // --- [FACES]
 
@@ -172,7 +171,10 @@ public sealed record Graph<TNode>(Seq<TNode> Nodes, Func<TNode, Key> Key, Func<T
             },
             members => new View.Flex(PhysicalAxis.Horizontal, members) {
                 Key = slot.Socket.Node,
-                Lift = Wired.Map(_ => Lifted(slot, slots)),
+                Lift = Wired.Map(_ => Lift.Of(ports => new Transfer.Keys(ports.Map(port => Seq(slot.Socket.Node, port)))) with {
+                    Preview = slots.Find(Attached(slot.Socket, slots).Head.Map(static wire => wire.From).IfNone(slot.Socket))
+                        .Map(start => (Func<Vector2, View>)(pointer => Line(start.Anchor, pointer, slot.Port.Type, []))),
+                }),
                 Drop = Wired.Map(wired => new Drop((transfer, _, _) =>
                     from source in Source(transfer)
                     from wires in Rewired(source, slot.Socket, slots)
@@ -196,12 +198,6 @@ public sealed record Graph<TNode>(Seq<TNode> Nodes, Func<TNode, Key> Key, Func<T
             Role = StyleRole.Wire,
             Series = type,
             States = marks,
-        };
-
-    private Lift Lifted(Slot slot, HashMap<Socket, Slot> slots) =>
-        Lift.Of(ports => new Transfer.Keys(ports.Map(port => Seq(slot.Socket.Node, port)))) with {
-            Preview = slots.Find(Attached(slot.Socket, slots).Head.Map(static wire => wire.From).IfNone(slot.Socket))
-                .Map(start => (Func<Vector2, View>)(pointer => Line(start.Anchor, pointer, slot.Port.Type, []))),
         };
 
     private Seq<Wire> Attached(Socket socket, HashMap<Socket, Slot> slots) => slots.Find(socket).Exists(static slot => !slot.Output) ? Wires.Filter(wire => wire.To == socket) : [];
@@ -230,12 +226,6 @@ public sealed record Graph<TNode>(Seq<TNode> Nodes, Func<TNode, Key> Key, Func<T
         select new Socket(node, port);
 
     // --- [LAYOUT]
-
-    private Points<HashMap<Key, Vector2>> Positions(Seq<Key> keys) =>
-        new(positions => keys.Choose(key => positions.Find(key).Map(at => new HandlePoint(key, at))),
-            (positions, targets, _) => (
-                Moved.IsSome ? targets.Fold(positions, static (held, target) => held.AddOrUpdate(target.Key, target.At)) : positions,
-                []));
 
     private HashMap<Key, Vector2> Layered(Seq<Node> nodes, Seq<Key> keys) {
         HashMap<Key, int> ranks = Ranks(keys);

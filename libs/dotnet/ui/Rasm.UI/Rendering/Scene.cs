@@ -117,7 +117,11 @@ internal sealed record Scene {
         .IfNone(Unchanged);
 
     internal SceneChange Reveal(Seq<Key> path) =>
-        (Frame(path) | Reserved(path)).Map(target => path.Inits.Rev().Tail.Choose(Scroller).Fold(
+        (Frame(path) | (from key in path.Last
+                        from lazy in Placed(path.Init)
+                        from node in Optional(lazy.Layout.View as View.Lazy)
+                        from reserved in Layouts.Reserved(lazy.Layout, node, key)
+                        select Place.Absolute(reserved, lazy.Frame.Location))).Map(target => path.Inits.Rev().Tail.Choose(Scroller).Fold(
                 (Offsets, Target: target, Moved: Seq<Seq<Key>>()),
                 (held, scroller) => Placed(scroller.Owner).Map(owner => scroller.Revealing(Place.Absolute(owner.Layout.ContentBox, owner.Frame.Location), held.Target))
                     .Filter(static moved => moved.CompareTo(0f) is not 0).Match(
@@ -166,13 +170,6 @@ internal sealed record Scene {
             var now => held.Was.ToSeq() + now.ToSeq(),
         }));
     }
-
-    private Option<SKRect> Reserved(Seq<Key> path) =>
-        from key in path.Last
-        from lazy in Placed(path.Init)
-        from node in Optional(lazy.Layout.View as View.Lazy)
-        from reserved in Layouts.Reserved(lazy.Layout, node, key)
-        select Place.Absolute(reserved, lazy.Frame.Location);
 
     private static LayoutNode Fragmented(LayoutPass pass, LayoutNode plot, View overlay, Option<LayoutNode> held) =>
         Layouts.WithCorners(Layouts.Framed(pass, Layouts.Built(pass, plot.Inner, plot.Path.Add(s_overlaid), overlay, held), SKRect.Create(plot.Frame.Size)), None);

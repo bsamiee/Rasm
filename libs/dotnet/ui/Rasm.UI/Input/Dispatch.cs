@@ -19,13 +19,32 @@ internal static class Dispatch {
         internal Mount Dispatched(InputEvent input) =>
             input.Switch(
                 mount,
-                pointer: static (held, pointer) => held.Stroked(pointer),
+                pointer: static (held, pointer) => pointer.Stroke.Value.Match(
+                    Some: sample => held.Pointed(Some(sample.At), pointer.Modifiers).Then(pointed => pointer.Stroke.Phase.Switch(
+                        (Mount: pointed, Pointer: pointer, Sample: sample),
+                        begin: static held => held.Mount.Uncaptured().Then(next => next.Pressed(held.Sample, held.Pointer)),
+                        preview: static held => held.Mount.Moved(held.Sample, held.Pointer.Modifiers, ended: false),
+                        step: static held => held.Mount.Moved(held.Sample, held.Pointer.Modifiers, ended: false),
+                        commit: static held => held.Mount.Moved(held.Sample, held.Pointer.Modifiers, ended: true),
+                        cancel: static held => held.Mount.Cancel())),
+                    None: () => held.Cancel()),
                 hover: static (held, hover) => held.Pointed(hover.At, hover.Modifiers),
                 scroll: static (held, scroll) => held.Streamed(scroll, scroll.At, scroll.Delta.Map(delta => (Gesture)new Gesture.Scroll(scroll.At, delta)).As()),
                 magnify: static (held, magnify) => held.Streamed(magnify, magnify.At, magnify.Amount.Map(amount => (Gesture)new Gesture.Magnify(magnify.At, amount)).As()),
                 rotate: static (held, rotate) => held.Streamed(rotate, rotate.At, rotate.Radians.Map(radians => (Gesture)new Gesture.Rotate(rotate.At, radians)).As()),
                 drop: static (held, drop) => held.Pointed(Some(drop.At), drop.Modifiers).Then(next => next.Dropped(drop)),
-                perform: static (held, perform) => perform.Act == Act.Cancel && held.Routing.Capture.IsSome ? held.Uncaptured() : held.Targeted(perform));
+                perform: static (held, perform) => perform.Act == Act.Cancel && held.Routing.Capture.IsSome ? held.Uncaptured() : perform.Target.Switch(
+                    (Mount: held, Perform: perform, Gesture: new Gesture.Perform(perform.Act) { Modifiers = perform.Modifiers }),
+                    focused: static (held, _) => held.Mount.Bubbled(held.Gesture),
+                    at: static (held, at) => held.Mount.Scene.Hit(at.Point) switch {
+                        var hits => held.Mount.Chained(held.Mount.Scene.Chain(hits), hits.Head, held.Perform.Act, Some(at.Point), (next, owner, over) => next.Performed(owner, over, held.Gesture)),
+                    },
+                    element: static (held, element) => held.Mount.Addressed(held.Gesture, element.Id),
+                    surface: static (held, _) => held.Perform.Act.SwitchPartially(
+                        held.Mount,
+                        @default: static (next, _) => next.Unhandled,
+                        next: static next => next.Traversing(None, 1, cycles: true),
+                        previous: static next => next.Traversing(None, -1, cycles: true))));
 
         internal Mount Cancel() => mount.Uncaptured().Then(static next => next.Unlatched());
 
@@ -44,17 +63,6 @@ internal static class Dispatch {
         private Mount Replied(Reply reply, Func<Option<Track>, Routing> routed) => (mount with { Routing = routed(reply.Track) }).WithEffects(reply.Effects).Handled;
 
         // --- [POINTER]
-
-        private Mount Stroked(InputEvent.Pointer pointer) =>
-            pointer.Stroke.Value.Match(
-                Some: sample => mount.Pointed(Some(sample.At), pointer.Modifiers).Then(pointed => pointer.Stroke.Phase.Switch(
-                    (Mount: pointed, Pointer: pointer, Sample: sample),
-                    begin: static held => held.Mount.Uncaptured().Then(next => next.Pressed(held.Sample, held.Pointer)),
-                    preview: static held => held.Mount.Moved(held.Sample, held.Pointer.Modifiers, ended: false),
-                    step: static held => held.Mount.Moved(held.Sample, held.Pointer.Modifiers, ended: false),
-                    commit: static held => held.Mount.Moved(held.Sample, held.Pointer.Modifiers, ended: true),
-                    cancel: static held => held.Mount.Cancel())),
-                None: () => mount.Cancel());
 
         private Mount Pressed(PointerSample sample, InputEvent.Pointer pointer) =>
             mount.Dismissible.Rev().TakeWhile(held => !mount.Within(held, sample.At)) switch {
@@ -153,12 +161,11 @@ internal static class Dispatch {
                 None: () => mount.Routing.Capture.IsSome ? mount.Unhandled : mount.Unlatched());
 
         private Mount Sampled(Gesture increment, Func<Gesture, Mount> streamed) =>
-            mount.Routing.Capture.IsSome ? mount.Routing.Part.Map(part => mount.Wheeled(part, increment)).IfNone(mount.Unhandled) : streamed(increment);
-
-        private Mount Wheeled(PointerCapture.Part part, Gesture increment) =>
-            Optional(increment as Gesture.Scroll).Map(scroll => part.Press with { Scrolled = part.Press.Scrolled + scroll.Delta })
-                .Map(press => mount.Tracked(part with { Press = press }, part.Track.Moved(press)))
-                .IfNone(() => mount.Unhandled.Handled);
+            mount.Routing.Capture.IsSome
+                ? mount.Routing.Part.Map(part => Optional(increment as Gesture.Scroll).Map(scroll => part.Press with { Scrolled = part.Press.Scrolled + scroll.Delta })
+                    .Map(press => mount.Tracked(part with { Press = press }, part.Track.Moved(press)))
+                    .IfNone(() => mount.Unhandled.Handled)).IfNone(mount.Unhandled)
+                : streamed(increment);
 
         private Mount Latching(Seq<Seq<Key>> hits, Gesture increment) =>
             mount.Routing.Latch.Match(
@@ -226,20 +233,6 @@ internal static class Dispatch {
 
         // --- [ACTIONS]
 
-        private Mount Targeted(InputEvent.Perform perform) =>
-            perform.Target.Switch(
-                (Mount: mount, Perform: perform, Gesture: new Gesture.Perform(perform.Act) { Modifiers = perform.Modifiers }),
-                focused: static (held, _) => held.Mount.Bubbled(held.Gesture),
-                at: static (held, at) => held.Mount.Scene.Hit(at.Point) switch {
-                    var hits => held.Mount.Chained(held.Mount.Scene.Chain(hits), hits.Head, held.Perform.Act, Some(at.Point), (next, owner, over) => next.Performed(owner, over, held.Gesture)),
-                },
-                element: static (held, element) => held.Mount.Addressed(held.Gesture, element.Id),
-                surface: static (held, _) => held.Perform.Act.SwitchPartially(
-                    held.Mount,
-                    @default: static (next, _) => next.Unhandled,
-                    next: static next => next.Traversing(None, 1, cycles: true),
-                    previous: static next => next.Traversing(None, -1, cycles: true)));
-
         private Mount Addressed(Gesture.Perform gesture, Seq<Key> target) =>
             gesture.Act.SwitchPartially(
                     (Mount: mount, Target: target),
@@ -255,7 +248,30 @@ internal static class Dispatch {
             select mount.Changed(mount.Scene.Adjust(scroller.Owner, _ => value));
 
         private Mount Bubbled(Gesture.Perform gesture) =>
-            mount.Walked(gesture.Act).IfNone(() => mount.Routing.Focus.Match(
+            (from toward in gesture.Act.Toward
+             where toward.Along == PhysicalAxis.Horizontal
+             from focus in mount.Focused
+             from layout in mount.Scene.Index.Find(focus)
+             from plot in Optional(layout.View as View.Plot)
+             where plot.Crosshair.IsSome
+             let was = mount.Nearest.Filter(near => near.Plot == focus).Map(static near => near.Data).IfNone([])
+             let read = layout.Preorder.Choose(held =>
+                 from series in held.View.Key
+                 from figure in held.View.Traced
+                 let data = figure.Data
+                 let last = data.Count - 1
+                 let current = was.Find(series)
+                 let at = int.Clamp(toward.Granularity.Distance(1f, int.Max(1, data.Filter(point => plot.Plane.Contains(PhysicalAxis.Horizontal, None, point.Value.X)).Count)).Match(
+                     Some: stride => current.Map(point => point.Index + (toward.Sign * (int)stride)).IfNone(toward.Sign > 0 ? 0 : last),
+                     None: () => toward.Sign > 0 ? last : 0), 0, int.Max(0, last))
+                 from datum in data.Find(point => point.Index == at)
+                 from spoken in AutomationElement.Joined(held.View.Accessible.Label.ToSeq().Add(plot.Plane.Spoken(datum.Value, mount.Host.Culture)))
+                 select (Series: series, Datum: datum, Spoken: spoken))
+             where !read.IsEmpty
+             select mount with {
+                 Nearest = Some(new Nearest(focus, toHashMap(read.Map(static held => (held.Series, held.Datum))))),
+                 Output = new Output([], [new AccessibilityNotice.Announced(mount.Host.Culture.TextInfo.Listed(read.Map(static held => held.Spoken)), Interrupts: false)], Some(Seq<IO<Unit>>())),
+             }).IfNone(() => mount.Routing.Focus.Match(
                     Some: focus => mount.Chained(mount.Scene.Owners(focus.Element).Map(owner => (Owner: owner, Hit: focus.Element)), Some(focus.Element), gesture.Act, None, (next, owner, over) => next.Performed(owner, over, gesture)),
                     None: () => mount.Unhandled)
                 .Otherwise(next => next.Defaulted(gesture.Act)));
@@ -291,47 +307,16 @@ internal static class Dispatch {
         // --- [LAYERS]
 
         private Mount Chained(Seq<(PartOwner Owner, Seq<Key> Hit)> chain, Option<Seq<Key>> over, Act act, Option<SKPoint> at, Func<Mount, PartOwner, Seq<Key>, Mount> ask) =>
-            over.Bind(target => mount.Anchored(target, act)).Match(
+            over.Bind(target => (from prefix in target.Inits.Rev()
+                                 where mount.Scene.Index.Find(prefix).Exists(static layout => !layout.Style.States.Contains(StyleState.Disabled))
+                                 from held in mount.Scene.Anchoring(prefix)
+                                 where held.Acts.Exists(opens => opens == act)
+                                 select (Layer: held, Depth: prefix.Count)).Head).Match(
                 Some: anchored => mount.FirstHandled(chain.TakeWhile(link => link.Owner.Path.Count > anchored.Depth), ask).Otherwise(next => next.Toggled(anchored.Layer, at)),
                 None: () => mount.FirstHandled(chain, ask));
-
-        private Option<(PlacedLayer Layer, int Depth)> Anchored(Seq<Key> over, Act act) =>
-            (from prefix in over.Inits.Rev()
-             where mount.Scene.Index.Find(prefix).Exists(static layout => !layout.Style.States.Contains(StyleState.Disabled))
-             from held in mount.Scene.Anchoring(prefix)
-             where held.Acts.Exists(opens => opens == act)
-             select (Layer: held, Depth: prefix.Count)).Head;
 
         private bool Within(PlacedLayer held, SKPoint at) =>
             mount.Scene.Frame(held.Layout.Path).Exists(frame => frame.Contains(at))
             || ((held.Acts.IsEmpty || held.Acts.Exists(static act => act == Act.Press)) && held.Anchor.Bind(mount.Scene.Frame).Exists(frame => frame.Contains(at)));
-
-        // --- [DATUM]
-
-        private Option<Mount> Walked(Act act) =>
-            from toward in act.Toward
-            where toward.Along == PhysicalAxis.Horizontal
-            from focus in mount.Focused
-            from layout in mount.Scene.Index.Find(focus)
-            from plot in Optional(layout.View as View.Plot)
-            where plot.Crosshair.IsSome
-            let was = mount.Nearest.Filter(near => near.Plot == focus).Map(static near => near.Data).IfNone([])
-            let read = layout.Preorder.Choose(held =>
-                from series in held.View.Key
-                from figure in held.View.Traced
-                let data = figure.Data
-                let last = data.Count - 1
-                let current = was.Find(series)
-                let at = int.Clamp(toward.Granularity.Distance(1f, int.Max(1, data.Filter(point => plot.Plane.Contains(PhysicalAxis.Horizontal, None, point.Value.X)).Count)).Match(
-                    Some: stride => current.Map(point => point.Index + (toward.Sign * (int)stride)).IfNone(toward.Sign > 0 ? 0 : last),
-                    None: () => toward.Sign > 0 ? last : 0), 0, int.Max(0, last))
-                from datum in data.Find(point => point.Index == at)
-                from spoken in AutomationElement.Joined(held.View.Accessible.Label.ToSeq().Add(plot.Plane.Spoken(datum.Value, mount.Host.Culture)))
-                select (Series: series, Datum: datum, Spoken: spoken))
-            where !read.IsEmpty
-            select mount with {
-                Nearest = Some(new Nearest(focus, toHashMap(read.Map(static held => (held.Series, held.Datum))))),
-                Output = new Output([], [new AccessibilityNotice.Announced(mount.Host.Culture.TextInfo.Listed(read.Map(static held => held.Spoken)), Interrupts: false)], Some(Seq<IO<Unit>>())),
-            };
     }
 }
