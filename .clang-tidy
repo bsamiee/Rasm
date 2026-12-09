@@ -89,7 +89,7 @@ CheckOptions:
     bugprone-unhandled-self-assignment.WarnOnlyIfThisHasSuspiciousField: false
     bugprone-unsafe-functions.CustomFunctions: '^::memcpy$,,>copies object bytes, copy through std::ranges::copy or std::bit_cast;^::memset$,,>writes object bytes, value-initialize or fill through std::ranges::fill;^::strlen$,,>scans for a terminator, measure through std::string_view'
     # A set value replaces the list, so it repeats the built-in types beside `std::optional` and `std::unique_ptr`
-    bugprone-unused-return-value.CheckedReturnTypes: '^::std::error_code$;^::std::error_condition$;^::std::errc$;^::std::expected$;^::std::optional$;^::std::unique_ptr$'
+    bugprone-unused-return-value.CheckedReturnTypes: '^::std::error_code$;^::std::error_condition$;^::std::errc$;^::std::expected$;^::boost::system::error_code$;^::std::optional$;^::std::unique_ptr$'
     cert-err33-c.AllowCastToVoid: false
     clang-analyzer-core.CallAndMessage:ArgPointeeInitializedness: true
     clang-analyzer-cplusplus.Move:WarnOn: All
@@ -262,7 +262,7 @@ CustomChecks:
     - Name: discarded-result
       Query: |-
           let called callExpr(callee(functionDecl(unless(isImplicit()), unless(returns(hasCanonicalType(anyOf(qualType(voidType()), qualType(referenceType()))))), unless(hasAnyOverloadedOperatorName("=", "++", "--")), unless(isExpansionInSystemHeader())))).bind("call")
-          let outcome functionDecl(returns(hasCanonicalType(hasDeclaration(namedDecl(hasAnyName("::std::error_code", "::std::error_condition", "::std::errc", "::std::expected", "::std::optional", "::std::unique_ptr"))))))
+          let outcome functionDecl(returns(hasCanonicalType(hasDeclaration(namedDecl(hasAnyName("::std::error_code", "::std::error_condition", "::std::errc", "::std::expected", "::boost::system::error_code", "::std::optional", "::std::unique_ptr"))))))
           let result callExpr(called, unless(callee(outcome)))
           let discarded expr(ignoringImplicit(anyOf(result, explicitCastExpr(hasCastKind("CK_ToVoid"), hasSourceExpression(ignoringImplicit(result))))))
           match compoundStmt(unless(hasParent(stmtExpr())), forEach(discarded))
