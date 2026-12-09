@@ -393,7 +393,7 @@ internal static class Styles {
 
     // --- [ENVIRONMENTS]
 
-    private static readonly Atom<HashMap<(double Blur, double Alpha, double Corner), rasm_rhino_handle>> s_shadows = Atom(HashMap<(double, double, double), rasm_rhino_handle>());
+    private static readonly Atom<HashMap<((double Blur, double Alpha, double Corner) Shape, double Scale), rasm_rhino_handle>> s_shadows = Atom(HashMap<((double, double, double), double), rasm_rhino_handle>());
 
     internal static IO<(StyleEnvironment First, StyleEnvironment Alternate)> Environments(Seq<WidgetStyle> styles) =>
         from palette in RhinoTheme.HostPalette
@@ -401,30 +401,29 @@ internal static class Styles {
         from panel in IO.lift(palette.Find(WidgetStyleSheet.PanelBackground).ToFin(Fault.Of(RhinoReason.Missing, WidgetStyleSheet.PanelBackground)))
         from other in IO.lift(() => RhinoTheme.ToUnicolour(AppearanceSettings.GetDefaultState(darkMode: !ColorModifier.IsDark(view)).ViewportBackgroundColor))
         from accessibility in IHostPlatform.Current.Accessibility
-        from host in IO.lift(static () => (ModelAidSettings.MousePickboxRadius, Face: AppearanceSettings.DefaultFontFaceName, Ease: Eased()))
+        from host in IO.lift(static () => (ModelAidSettings.MousePickboxRadius, Face: AppearanceSettings.DefaultFontFaceName, Ease: Eased(), Scale: NSScreen.Screens.Max(static screen => screen.BackingScaleFactor)))
         from shadows in accessibility.ReduceTransparency
             ? IO.pure(HashMap<(double, double, double), rasm_rhino_handle>())
             : styles.Choose(static style => style.Shadow.Map(shadow => (shadow.Blur, shadow.Alpha, Corner: CornerOf(style))))
                 .Distinct()
-                .Traverse(static key => Shadowed(key))
+                .Traverse(key => Shadowed(key, host.Scale))
                 .As()
                 .Map(static held => toHashMap(held))
         select new StyleEnvironment(palette, view, panel, accessibility, shadows, host.MousePickboxRadius, host.Face, host.Ease) switch {
             var first => (first, first with { View = other }),
         };
 
-    private static IO<((double Blur, double Alpha, double Corner) Key, rasm_rhino_handle Image)> Shadowed((double Blur, double Alpha, double Corner) key) =>
-        s_shadows.Value.Find(key).Match(
+    private static IO<((double Blur, double Alpha, double Corner) Key, rasm_rhino_handle Image)> Shadowed((double Blur, double Alpha, double Corner) key, double scale) =>
+        s_shadows.Value.Find((key, scale)).Match(
             Some: image => IO.pure((key, image)),
-            None: () => (from shape in Blurred(key.Blur, key.Alpha, key.Corner)
+            None: () => (from shape in Blurred(key.Blur, key.Alpha, key.Corner, scale)
                          from image in shape.Acquire()
-                         from held in IO.lift(() => s_shadows.Swap(known => known.AddOrUpdate(key, image)))
-                         from forgotten in Products.Released(IO.lift(() => ignore(s_shadows.Swap(known => known.Remove(key)))))
+                         from held in IO.lift(() => s_shadows.Swap(known => known.AddOrUpdate((key, scale), image)))
+                         from forgotten in Products.Released(IO.lift(() => ignore(s_shadows.Swap(known => known.Remove((key, scale))))))
                          select (key, image)).Scoped());
 
-    private static IO<DisplayImage> Blurred(double blur, double alpha, double corner) =>
+    private static IO<DisplayImage> Blurred(double blur, double alpha, double corner, double scale) =>
         IO.lift(() => {
-            double scale = NSScreen.Screens.Max(static screen => screen.BackingScaleFactor);
             int slice = (int)double.Ceiling((blur + corner) * scale);
             int side = (2 * slice) + 1;
             NFloat round = (NFloat)(corner * scale);
