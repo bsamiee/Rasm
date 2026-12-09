@@ -70,9 +70,9 @@
       },
       "Rasm.Analyzers": {
         "type": "Direct",
-        "requested": "[0.1.0-alpha.1, )",
-        "resolved": "0.1.0-alpha.1",
-        "contentHash": "wMQFxum4orO8bz4X1QdFWgquduQmqhH76B7BLMd2JKbGSAkrhnSOM3BQwUzOCMKssolYK3qD92lbfyGhZcsm5Q=="
+        "requested": "[0.1.1, )",
+        "resolved": "0.1.1",
+        "contentHash": "PN1D/qyujez+fEsWEivNotrkKodet9R6mx2v0UnlkZo6HLFXJKzOqJOAWSoCb0l5E2kwLMCr7tuTQpgV4g7dyA=="
       },
       "Roslynator.Analyzers": {
         "type": "Direct",
