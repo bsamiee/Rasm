@@ -260,6 +260,46 @@ public static class Gizmos {
         joins.Fold(Widget.Empty, static (held, join) => held + new Part(new Primitive.Path(join.From, join.To)) { Role = WidgetRole.Line })
         + nodes.Fold(Widget.Empty, static (held, node) => held + Handles.Free(node));
 
+    // --- [DIMENSIONS]
+
+    public static Widget Radius(Property<double> radius, Plane plane) =>
+        new Part(new Primitive.Path(plane.Origin, Place.On(plane, radius, 0d)) { Start = DimensionStyle.ArrowType.Dot, End = DimensionStyle.ArrowType.SolidTriangle }) {
+            Role = WidgetRole.Line, Readout = Some<Readout>(radius),
+        }
+        + Handles.Slide(radius, plane);
+
+    public static Widget Distance(Property<double> length, Plane along) =>
+        new Part(new Primitive.Path(along.Origin, Place.On(along, length, 0d)) { Start = DimensionStyle.ArrowType.SolidTriangle, End = DimensionStyle.ArrowType.SolidTriangle }) {
+            Role = WidgetRole.Line, Readout = Some<Readout>(length),
+        }
+        + Handles.Slide(length, along);
+
+    // --- [RULERS]
+
+    public static Widget Along(Property<double> value, Rail rail, Seq<Graduation> graduations) => Ruled(Handles.Grip(new Motion.Along(value, rail)), rail, graduations);
+
+    public static Widget Dial(Property<double> angle, Plane plane, double radius, DimensionStyle.AngleDisplayFormat display) =>
+        new Rail(new ArcCurve(new Circle(plane, radius)), 0d, Math.Tau) switch {
+            var rail => Handles.Grip(new Motion.Along(angle, rail)) switch {
+                var grip =>
+                    Ruled(grip, rail, Graduation.Angular(display))
+                    + new Part(new Primitive.Sector(plane, 0d, 0.35d * radius, 0d, angle)) { Role = WidgetRole.Sweep, Group = Some(grip) }
+                    + new Part(new Primitive.Path(plane.Origin, plane.PointAt(radius, 0d)), new Primitive.Path(plane.Origin, Place.Polar(plane, radius, angle))) {
+                        Role = WidgetRole.Guide, Group = Some(grip),
+                    },
+            },
+        };
+
+    private static Widget Ruled(Part grip, Rail rail, Seq<Graduation> graduations) =>
+        Handles.Engaged(grip) switch {
+            var engaged =>
+                new Part(new Primitive.Ruler(rail, graduations) { Labeled = false }) {
+                    Role = WidgetRole.Tick, Group = Some(grip), Shown = Some(1d - engaged), Style = new WidgetStyle { Opacity = Some<Scalar>(0.3d) },
+                }
+                + new Part(new Primitive.Ruler(rail, graduations)) { Role = WidgetRole.Tick, Group = Some(grip), Shown = Some(engaged) }
+                + Handles.Ring(grip),
+        };
+
     // --- [GUMBALLS]
 
     private static readonly Seq<(Axes Axis, Axes Across, Plane Normal)> s_arms = [
