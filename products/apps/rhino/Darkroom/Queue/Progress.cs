@@ -159,13 +159,11 @@ internal static partial class SafeNativeMethods {
 
     // --- [LAYOUTS]
 
-    [StructLayout(LayoutKind.Sequential)]
     private readonly struct TimeValue {
         public readonly CLong Seconds;
         public readonly int Microseconds;
     }
 
-    [StructLayout(LayoutKind.Sequential)]
     private readonly struct ResourceUsage {
         public readonly TimeValue UserTime;
         public readonly TimeValue SystemTime;

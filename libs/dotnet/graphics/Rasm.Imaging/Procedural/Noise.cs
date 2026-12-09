@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Numerics;
-using System.Runtime.InteropServices;
 using System.Text.Json.Serialization;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
@@ -11,7 +10,6 @@ namespace Rasm.Imaging.Procedural;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[StructLayout(LayoutKind.Sequential)]
 public readonly record struct HashSeed(int Seed, uint Period, uint Stream);
 
 [ComplexValueObject]
