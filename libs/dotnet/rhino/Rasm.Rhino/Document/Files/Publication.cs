@@ -14,23 +14,25 @@ public static class FilePublication {
     public static IO<Unit> Write(OutputPath path, bool overwrite, Func<FileStream, IO<Unit>> encode) =>
         Faulted(path, RhinoReason.Unwritable,
             from staged in IO.lift(() => Path.Join(Directory.CreateDirectory(path.Folder).FullName, $"{Path.GetRandomFileName()}.tmp"))
-            from published in (Encoded(staged, encode) >> Published(staged, path, overwrite)).Finally(IO.lift(() => File.Delete(staged)))
+            from published in (Encoded(staged, encode) >> Publish(staged, path, overwrite)).Finally(IO.lift(() => File.Delete(staged)))
             select published).Uninterruptible();
 
-    internal static IO<T> Faulted<T>(string path, RhinoReason reason, IO<T> access) =>
-        access.MapFail(error => error.HasException<IOException>() || error.HasException<UnauthorizedAccessException>() ? Fault.Of(reason, path, inner: error) : error);
-
-    private static IO<Unit> Published(string staged, OutputPath path, bool overwrite) =>
-        cancelToken.Bind(token => IO.lift(() => {
+    public static IO<Unit> Publish(string staged, OutputPath path, bool overwrite) =>
+        Faulted(path, RhinoReason.Unwritable, cancelToken.Bind(token => IO.lift(() => {
             token.ThrowIfCancellationRequested();
             if (overwrite || OperatingSystem.IsWindows())
                 File.Move(staged, path, overwrite);
-            else
+            else {
                 UnixMarshal.ThrowExceptionForLastErrorIf(Syscall.link(staged, path));
+                File.Delete(staged);
+            }
             return unit;
         })).MapFail(error => !overwrite && error.Exception.Case is UnixIOException { ErrorCode: Errno.EEXIST } or IOException { HResult: unchecked((int)0x80070050) or unchecked((int)0x800700B7) }
             ? Fault.Of(RhinoReason.Taken, path, inner: error)
-            : error);
+            : error));
+
+    internal static IO<T> Faulted<T>(string path, RhinoReason reason, IO<T> access) =>
+        access.MapFail(error => error.HasException<IOException>() || error.HasException<UnauthorizedAccessException>() ? Fault.Of(reason, path, inner: error) : error);
 
     private static IO<Unit> Encoded(string staged, Func<FileStream, IO<Unit>> encode) =>
         IO.lift(() => new FileStream(staged, new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.ReadWrite, Share = FileShare.None, Options = FileOptions.Asynchronous }))

@@ -58,7 +58,7 @@ internal sealed record FramePublication(SequenceNumber Frame, Guid Stage, Seq<st
          from paths in IO.lift(Paths)
          from matched in IO.lift(Fault.Unless(rendered.Receipts.Map(static receipt => receipt.Destination) == Destinations, DarkroomReason.Unsaved, Frame))
          from prepared in IO.lift(paths.Zip(rendered.Receipts).Traverse(row => Placement(row.First, row.Second, overwrite)).As())
-         from placed in prepared.Somes().TraverseM(row => Publish(row.Staged, row.Destination, overwrite)).As()
+         from placed in prepared.Somes().TraverseM(row => FilePublication.Publish(row.Staged, row.Destination, overwrite)).As()
          from cleared in Clear()
          select rendered.Elapsed).Uninterruptible();
 
@@ -87,16 +87,4 @@ internal sealed record FramePublication(SequenceNumber Frame, Guid Stage, Seq<st
                 var staged => Fault.Unless(receipt.Owns(staged), DarkroomReason.Missing, (string)staged).Map(_ => Some((staged, destination))),
             },
         };
-
-    private static IO<Unit> Publish(OutputPath staged, OutputPath destination, bool overwrite) =>
-        IO.lift(() => {
-            if (overwrite)
-                File.Move(staged, destination, overwrite: true);
-            else {
-                UnixMarshal.ThrowExceptionForLastErrorIf(Syscall.link(staged, destination));
-                File.Delete(staged);
-            }
-        }).MapFail(error => error.Exception.Case is UnixIOException { ErrorCode: Errno.EEXIST }
-            ? Fault.Of(RhinoReason.Taken, (string)destination, inner: error)
-            : Fault.Of(RhinoReason.Unwritable, (string)destination, inner: error));
 }
