@@ -71,7 +71,8 @@
     </PropertyGroup>
 
     <PropertyGroup Label="Rhino">
-        <RhinoSdkVersion>9.2.26342.13001</RhinoSdkVersion>
+        <RhinoSdkLine>[9.2.26342.13001, 9.3)</RhinoSdkLine>
+        <RhinoSdkVersion>$(RhinoSdkLine.TrimStart(`[`).Split(`,`)[0])</RhinoSdkVersion>
         <RhinoSdkBuild>$(RhinoSdkVersion.Split(`-`)[0])</RhinoSdkBuild>
         <RhinoSdkMajor>$(RhinoSdkBuild.Split(`.`)[0])</RhinoSdkMajor>
     </PropertyGroup>

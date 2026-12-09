@@ -97,7 +97,7 @@
       },
       "RhinoCommon": {
         "type": "Direct",
-        "requested": "[9.2.26342.13001, )",
+        "requested": "[9.2.26342.13001, 9.3.0)",
         "resolved": "9.2.26342.13001",
         "contentHash": "m0GukdAmvWPggQ4ESx1pyMuoD8xt4RsCy89hlYUO2/efMz/3O9j0tiGAEzggKQZ/gghQV6NTVbxaUcYg0VncGQ==",
         "dependencies": {

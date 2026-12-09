@@ -121,7 +121,7 @@ Ecosystem details where a host or tool decides:
 - Swift modules live in root `Package.swift` and build via `.config/Rasm.xcworkspace` (`Rasm-Package`, `-c performance`, `-c asan`, `-c tsan`)
 - `.config/xcode.xcconfig` enables Xcode compilation caching capped by `CompilationCachingDiskSizeLimit` (`4G`); apps include `.config/app.xcconfig`
 - C++ packages use preset families `llvm`, `xcode`, and `unreal` via `.config/cmake/toolchains/`; `xcode` detects `RHINO_SDK_CPP_ROOT`
-- `http:rhino-sdk-cpp` installs the exact build `RhinoSdkVersion` names, a build RhinoCommon and the C++ SDK both publish
+- `http:rhino-sdk-cpp` installs the exact build the lower bound of `RhinoSdkLine` names, a build RhinoCommon and the C++ SDK both publish
 - `Rasm.Rhino` and `Rasm.Metal` bind C headers via `.config/ClangSharp.targets`, and `.config/cmake/ports/oidn` patches OIDN Metal code
 - `mise install` builds ClangSharp from source with `.config/patches/ClangSharp.patch`
 - `.config/patches/ClangSharp.patch` escapes keyword enum members, strips enum names from members in any case, and binds `flag_enum` as `[Flags]`
@@ -181,7 +181,7 @@ Suites mirror source paths under `tests/`, leaving out nested tool roots that st
 Host prerequisites:
 - Blender suites run built ZIPs inside the pinned `http:blender` binary from `.config/mise/mise.lock`
 - Close interactive Rhino before licensed suites (`RhinoCore` owns main thread); pass `-c headless` for windowless Rhino cases
-- Match Rhino major and build version to `RhinoSdkVersion` in [Directory.Build.props](Directory.Build.props)
+- Match Rhino major and build to the `RhinoSdkLine` lower bound in [Directory.Build.props](Directory.Build.props), which `rasm:upgrade--dotnet` moves
 - Set `CYCLES_METAL_PROFILING=1` on `Darkroom.Tests:test-host` to assert Metal path-tracing dispatches, and leave it unset during timing runs
 - Use `docs/Python.md` for locked pytest environments, Blender profiles, and Python benchmark comparison
 

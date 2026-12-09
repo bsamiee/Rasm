@@ -3,7 +3,7 @@
 [env]
 # --- [PATH]
 
-_.path = ['''/Applications/Rhino {{ read_file(path=config_root ~ "/Directory.Build.props") | regex_replace(pattern="(?s).*<RhinoSdkVersion>([0-9]+)[.].*", rep="$1") }}.app/Contents/Resources/bin''']
+_.path = ['''/Applications/Rhino {{ read_file(path=config_root ~ "/Directory.Build.props") | regex_replace(pattern="(?s).*<RhinoSdkLine>\\[([0-9]+)[.].*", rep="$1") }}.app/Contents/Resources/bin''']
 
 # --- [CONTAINERS]
 

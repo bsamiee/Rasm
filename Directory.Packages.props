@@ -42,7 +42,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Rhino">
-        <PackageVersion Include="Grasshopper;Grasshopper2;RhinoCommon"                      Version="$(RhinoSdkVersion)" />                  <!-- Rhino SDK reference assemblies for Rhino and both Grasshopper generations -->
+        <PackageVersion Include="Grasshopper;Grasshopper2;RhinoCommon"                      Version="$(RhinoSdkLine)" />                     <!-- Rhino SDK reference assemblies for Rhino and both Grasshopper generations -->
         <PackageVersion Include="Krafs.Publicizer"                                        Version="2.3.2" />                               <!-- Compile access to internal and private members of a referenced assembly -->
         <PackageVersion Include="Rhino.Inside"                                            Version="9.0.26322.17400-beta" />                <!-- Resolver and runtime bootstrap loading RhinoCommon and RhinoCore from the installed Rhino on macOS and Windows -->
         <PackageVersion Include="Rhino3dm"                                                Version="9.2.0-beta.2" />                        <!-- openNURBS geometry access for reading and writing 3dm files -->
