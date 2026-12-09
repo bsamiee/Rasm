@@ -17,7 +17,6 @@
         "*.gltf": "json",
         "*.idms": "xml",
         "*.ips": "jsonl",
-        "*.metal": "cpp",
         "*.rhw": "xml",
         "*.rui": "xml",
         "*.uplugin": "json",
@@ -103,9 +102,14 @@
         "swiftlint.yml": "*.entitlements, *.plist, *.xcconfig, *.xctestplan, swift-format.json"
     },
 
+    // --- [CLANGD] ----------------------------------------------------------------------
+
+    "clangd.path": "${workspaceFolder}/.cache/mise-vscode/clangd",
+
     // --- [CMAKE] -----------------------------------------------------------------------
 
     "cmake.allowUnsupportedPresetsVersions": true,
+    "cmake.cmakePath": "${workspaceFolder}/.cache/mise-vscode/cmake",
     "cmake.configureOnEdit": false,
     "cmake.configureOnOpen": false,
 
@@ -172,6 +176,12 @@
 
     // --- [MISE] ------------------------------------------------------------------------
 
+    "mise.configureExtensionsSymLinksFolder": ".cache/mise-vscode",
+    "mise.configureExtensionsUseSymLinks": true,
+    "mise.customBinaryExtensions": [
+        { "binName": "clangd", "extensionId": "llvm-vs-code-extensions.vscode-clangd", "toolSources": ["conda:clang-tools", "github:llvm/llvm-project"], "vscodeSetting": { "key": "clangd.path" } },
+        { "extensionId": "ms-vscode.cmake-tools", "toolSources": ["cmake"], "vscodeSetting": { "key": "cmake.cmakePath" } }
+    ],
     "mise.enableCodeLens": false,
     "mise.enableConfigDiagnostics": false,
 

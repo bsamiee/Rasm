@@ -10,11 +10,6 @@ If:
 CompileFlags:
     CompilationDatabase: .artifacts/cmake/xcode-lint
 ---
-If:
-    PathMatch: .*\.metal
-CompileFlags:
-    Add: [-xc++]
----
 # --- [DIAGNOSTICS] ----------------------------------------------------------------------
 
 Diagnostics:
