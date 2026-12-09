@@ -77,8 +77,34 @@ public sealed class SceneView : Drawable {
             _format = new SKImageInfo(0, 0, (data.TranslateArgbToData(Colors.Red.ToArgb()) & 0xFF) is 0xFF ? SKColorType.Rgba8888 : SKColorType.Bgra8888,
                 data.PremultipliedAlpha ? SKAlphaType.Premul : SKAlphaType.Unpremul, SKColorSpace.CreateSrgb());
         _backing = new Backing(_format);
-        _host = new SceneHost(new SceneBackend(_format, static info => SKSurface.Create(info) is { } made ? made : Fault.Of(UIReason.Refused, info), Invalidated, Linked) { Applied = Applied }, clock, embedded);
-        _controls = new PlacedControls<Placed>(Added, Moved, Removed);
+        _host = new SceneHost(new SceneBackend(_format, static info => SKSurface.Create(info) is { } made ? made : Fault.Of(UIReason.Refused, info),
+            damage => IO.lift(() => {
+                damage.Iter(rect => Invalidate(new Rectangle(rect.Left, rect.Top, rect.Width, rect.Height), invalidateChildren: false));
+                return _popups.Values.ToSeq().Iter(static held => held.Surface.Invalidate());
+            }),
+            tick => IO.lift(() => {
+                _ticking = tick;
+                return fun((bool animating) => IO.lift(() => Animated(animating)));
+            })) { Applied = Applied }, clock, embedded);
+        _controls = new PlacedControls<Placed>(
+            (slot, element) => slot.Entry.Match(Some: text => IO.lift<Control>(() => Entry(slot.Path, text)), None: () => Slotted(slot, element)).Map(control => {
+                PixelLayout inner = new();
+                inner.Add(control, slot.ControlRect.Left, slot.ControlRect.Top);
+                Placed placed = new(new Panel { Content = inner }, inner, control);
+                _layout.Add(placed.Clip, slot.ClipRect.Left, slot.ClipRect.Top);
+                return Sized(placed, slot);
+            }),
+            (placed, slot) => IO.lift(() => {
+                _layout.Move(placed.Clip, slot.ClipRect.Left, slot.ClipRect.Top);
+                placed.Inner.Move(placed.Control, slot.ControlRect.Left, slot.ControlRect.Top);
+                (from text in slot.Entry from box in Optional(placed.Control as TextBox) where !string.Equals(box.Text, text.Content, StringComparison.Ordinal) select (Box: box, text.Content)).Iter(static held => held.Box.Text = held.Content);
+                return Sized(placed, slot);
+            }),
+            placed => IO.lift(() => {
+                _layout.Remove(placed.Clip);
+                placed.Clip.Dispose();
+                return unit;
+            }));
         _frames = new UITimer((_, _) => Run(_ticking.Map(tick => _host.Now.Bind(tick)).IfNone(IO.pure(unit)))) { Interval = frame.TotalSeconds };
         Content = _layout;
         CanFocus = true;
@@ -108,18 +134,6 @@ public sealed class SceneView : Drawable {
 
     // --- [BACKEND]
 
-    private IO<Unit> Invalidated(Seq<SKRectI> damage) =>
-        IO.lift(() => {
-            damage.Iter(rect => Invalidate(new Rectangle(rect.Left, rect.Top, rect.Width, rect.Height), invalidateChildren: false));
-            return _popups.Values.ToSeq().Iter(static held => held.Surface.Invalidate());
-        });
-
-    private IO<Func<bool, IO<Unit>>> Linked(Func<Duration, IO<Unit>> tick) =>
-        IO.lift(() => {
-            _ticking = tick;
-            return fun((bool animating) => IO.lift(() => Animated(animating)));
-        });
-
     private Unit Animated(bool animating) {
         if (animating && !_frames.Started) _frames.Start();
         if (!animating && _frames.Started) _frames.Stop();
@@ -138,30 +152,6 @@ public sealed class SceneView : Drawable {
         select shown;
 
     // --- [CONTROLS]
-
-    private IO<Placed> Added(Hosted.Slot slot, Option<AutomationElement> element) =>
-        slot.Entry.Match(Some: text => IO.lift<Control>(() => Entry(slot.Path, text)), None: () => Slotted(slot, element)).Map(control => {
-            PixelLayout inner = new();
-            inner.Add(control, slot.ControlRect.Left, slot.ControlRect.Top);
-            Placed placed = new(new Panel { Content = inner }, inner, control);
-            _layout.Add(placed.Clip, slot.ClipRect.Left, slot.ClipRect.Top);
-            return Sized(placed, slot);
-        });
-
-    private IO<Placed> Moved(Placed placed, Hosted.Slot slot) =>
-        IO.lift(() => {
-            _layout.Move(placed.Clip, slot.ClipRect.Left, slot.ClipRect.Top);
-            placed.Inner.Move(placed.Control, slot.ControlRect.Left, slot.ControlRect.Top);
-            (from text in slot.Entry from box in Optional(placed.Control as TextBox) where !string.Equals(box.Text, text.Content, StringComparison.Ordinal) select (Box: box, text.Content)).Iter(static held => held.Box.Text = held.Content);
-            return Sized(placed, slot);
-        });
-
-    private IO<Unit> Removed(Placed placed) =>
-        IO.lift(() => {
-            _layout.Remove(placed.Clip);
-            placed.Clip.Dispose();
-            return unit;
-        });
 
     private static Placed Sized(Placed placed, Hosted.Slot slot) {
         placed.Clip.Size = new Size(slot.ClipRect.Width, slot.ClipRect.Height);

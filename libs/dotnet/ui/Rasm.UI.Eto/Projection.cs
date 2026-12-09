@@ -17,17 +17,14 @@ internal static class Projection {
     internal static Fin<Styling.Theme> Themed() {
         Font font = SystemFonts.Default();
         return Styling.Theme.Validated(new Seeds(Tone(SystemColors.WindowBackground), Tone(SystemColors.ControlText), Tone(SystemColors.Highlight)),
-            new TextFace { Family = font.FamilyName }, font.Size, Chrome());
+            new TextFace { Family = font.FamilyName }, font.Size, toHashMap(Seq<(Token Token, Color Color)>(
+                (Token.Canvas, SystemColors.WindowBackground), (Token.CanvasText, SystemColors.ControlText),
+                (Token.AccentColor, SystemColors.Highlight), (Token.AccentColorText, SystemColors.HighlightText),
+                (Token.Highlight, SystemColors.Selection), (Token.HighlightText, SystemColors.SelectionText),
+                (Token.ButtonFace, SystemColors.Control), (Token.ButtonText, SystemColors.ControlText),
+                (Token.Field, SystemColors.ControlBackground), (Token.FieldText, SystemColors.ControlText))
+                .Map(static held => (held.Token, new SKColorF(held.Color.R, held.Color.G, held.Color.B, held.Color.A)))));
     }
-
-    private static HashMap<Token, SKColorF> Chrome() =>
-        toHashMap(Seq<(Token Token, Color Color)>(
-            (Token.Canvas, SystemColors.WindowBackground), (Token.CanvasText, SystemColors.ControlText),
-            (Token.AccentColor, SystemColors.Highlight), (Token.AccentColorText, SystemColors.HighlightText),
-            (Token.Highlight, SystemColors.Selection), (Token.HighlightText, SystemColors.SelectionText),
-            (Token.ButtonFace, SystemColors.Control), (Token.ButtonText, SystemColors.ControlText),
-            (Token.Field, SystemColors.ControlBackground), (Token.FieldText, SystemColors.ControlText))
-            .Map(static held => (held.Token, new SKColorF(held.Color.R, held.Color.G, held.Color.B, held.Color.A))));
 
     private static Unicolour Tone(Color color) => new(ColourSpace.Rgb, color.R, color.G, color.B, color.A);
 
