@@ -3,21 +3,11 @@ using Darkroom.Chain;
 using MathNet.Numerics;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
-using Rasm.Metal;
-using Rasm.Metal.Interop;
 using UnitsNet;
 
 namespace Darkroom.Catalog;
 
 // --- [MODELS] --------------------------------------------------------------------------
-
-internal sealed record VortexField(int Arms, Angle Twist, ShortSideLength Radius, float Tunnel, float Spin) {
-    public static VortexField Default { get; } = new(1, Angle.FromRadians(2.8d), ShortSideLength.Create(0.5f), 0.6f, 1f / float.Tau);
-}
-
-internal sealed record FieldEnvelope(ShortSideLength Width, ShortSideLength Height) {
-    public static FieldEnvelope Default { get; } = new(ShortSideLength.Create(1f), ShortSideLength.Create(1f));
-}
 
 internal sealed record NoiseTexture(
     NoiseSource Noise, FieldPlacement Placement, float Warp, NoiseBasis WarpBasis, Seq<RampStop> Colors, GeneratedLayer Layer, int Seed, Timing Timing) : IPixelStage<NoiseTexture> {
@@ -141,34 +131,7 @@ internal sealed record NoiseTexture(
         (nameof(Vortex), static _ => Vortex), (nameof(Smoke), static _ => Smoke), (nameof(Mist), static _ => Mist)];
 
     public static Fin<Option<PixelPass>> Pass(NoiseTexture state, PixelPass input, PassContext context) =>
-        from colors in RampTables.Of(state.Colors, context.Working)
-        let glow = state.Incandescence.Map(emission => emission.Glow(context.Working))
-        from table in RampTables.Table([.. colors.Samples, .. glow.ToSeq().Bind(static ramp => toSeq(ramp.Samples))], context)
-        let time = state.Timing.At(context).TotalSeconds
-        from noise in state.Noise.Parameters(time)
-        from warp in state.Warp is 0f ? default(rasm_metal_noise_source_parameters) : (state.Noise with { Basis = state.WarpBasis }).Parameters(time)
-        let vortex = state.VortexShape.IfNone(VortexField.Default)
-        let turns = vortex.Spin * time
-        let phase = (turns % 1d) + (double.FusedMultiplyAdd(vortex.Spin, time, -turns) % 1d)
-        let envelope = state.Envelope.IfNone(FieldEnvelope.Default)
-        select Some(state.Layer.Over(input, new PixelPass.Kernel(
-            new PixelKernel<Noise_layer>(new Noise_layer {
-                noise = noise,
-                warp_basis = warp,
-                frame = state.Placement.Frame(context.Extent),
-                seed = NoiseStream.NoiseTexture.Seed(state.Seed).Parameters,
-                colors = (uint)colors.Samples.Length,
-                warp = state.Warp,
-                has_vortex_shape = state.VortexShape.IsSome.Flag,
-                arms = vortex.Arms,
-                twist = (float)vortex.Twist.Radians,
-                radius = vortex.Radius,
-                tunnel = vortex.Tunnel,
-                turns = (float)(phase - double.Floor(phase)),
-                has_envelope = state.Envelope.IsSome.Flag,
-                envelope = new Vector2(envelope.Width, envelope.Height),
-                has_extinction = state.Extinction.IsSome.Flag,
-                extinction = state.Extinction.IfNone(0f),
-            }),
-            [table], context.Extent)));
+        RampTables.Of(state.Colors, context.Working).Map(colors => Some(state.Layer.Over(input, new PixelPass.Generated(context.Extent, new ProceduralField.NoiseLayer(
+            state.Noise, state.WarpBasis, state.Warp, state.Timing.At(context).TotalSeconds, state.Placement.Frame(context.Extent), NoiseStream.NoiseTexture.Seed(state.Seed), colors,
+            state.Incandescence.Map(emission => emission.Glow(context.Working)), context.Encoding, state.VortexShape, state.Envelope, state.Extinction)))));
 }

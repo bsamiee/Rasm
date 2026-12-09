@@ -104,6 +104,8 @@ internal static class Fourier {
 
     internal static IO<Unit> Generated(CommandScope scope, PixelPass.Generated pass, MPSImage destination) =>
         pass.Field.Switch((Scope: scope, pass.Extent, Destination: destination),
+            fog: static (_, fog) => Unsupported(fog),
+            starfield: static (_, starfield) => Unsupported(starfield),
             depthMeters: static (_, depth) => Unsupported(depth),
             unitNormals: static (_, normals) => Unsupported(normals),
             referenceScene: static (_, scene) => Unsupported(scene),
@@ -122,6 +124,7 @@ internal static class Fourier {
             glyphs: static (_, glyphs) => Unsupported(glyphs),
             noise: static (_, noise) => Unsupported(noise),
             stMap: static (_, stMap) => Unsupported(stMap),
+            noiseLayer: static (_, layer) => Unsupported(layer),
             rampGradient: static (_, gradient) => Unsupported(gradient),
             stripes: static (_, stripes) => Unsupported(stripes),
             cornerColors: static (_, corners) => Unsupported(corners),

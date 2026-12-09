@@ -1,7 +1,9 @@
 using System.Globalization;
 using System.Numerics;
 using System.Text.Json.Serialization;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
+using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Warping;
 using UnitsNet;
@@ -194,6 +196,14 @@ public abstract partial record NoiseBasis {
     }
 }
 
+public sealed record VortexField(int Arms, Angle Twist, ShortSideLength Radius, float Tunnel, float Spin) {
+    public static VortexField Default { get; } = new(1, Angle.FromRadians(2.8d), ShortSideLength.Create(0.5f), 0.6f, 1f / float.Tau);
+}
+
+public sealed record FieldEnvelope(ShortSideLength Width, ShortSideLength Height) {
+    public static FieldEnvelope Default { get; } = new(ShortSideLength.Create(1f), ShortSideLength.Create(1f));
+}
+
 public sealed record NoiseSource(NoiseBasis Basis, ShortSideLength ScaleX, ShortSideLength ScaleY, float DriftX, float DriftY, float Evolution) {
     public static NoiseSource Default { get; } = new(NoiseBasis.Perlin.Default, ShortSideLength.Create(1f), ShortSideLength.Create(1f), 0f, 0f, 0f);
 }
@@ -238,4 +248,8 @@ public abstract partial record ProceduralField {
     public sealed record Noise(NoiseSource Source, Matrix3x2 Frame, double Time, HashSeed Seed) : ProceduralField;
 
     public sealed record STMap(CoordinateMap Map, PixelExtent Source) : ProceduralField;
+
+    public sealed record NoiseLayer(
+        NoiseSource Source, NoiseBasis WarpBasis, float Warp, double Time, Matrix3x2 Frame, HashSeed Seed, ColorRamp Colors, Option<ColorRamp> Glow, ColorEncoding Encoding,
+        Option<VortexField> Vortex, Option<FieldEnvelope> Envelope, Option<float> Extinction) : ProceduralField;
 }

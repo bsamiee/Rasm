@@ -476,6 +476,20 @@ internal static class ShaderCalls {
 
     internal static Option<Work.Kernel> Generated(PixelPass.Generated generated) =>
         generated.Field.Switch(
+            fog: static fog => Kernel(
+                new PixelKernel<Fog_layer>(new Fog_layer {
+                    lens = fog.Lens.Parameters, noise = fog.Variation is 0f ? default : fog.Source.Parameters(fog.Time).ThrowIfFail(), frame = fog.Frame, seed = fog.Seed.Parameters,
+                    start = fog.Extinction.Start, attenuation = fog.Extinction.AttenuationLength, cutoff = fog.Extinction.Cutoff.IfNone(float.PositiveInfinity), variation = fog.Variation,
+                }),
+                [Table(fog.Colors.Samples.AsSpan(), fog.Encoding.Transfer), fog.Depth]),
+            starfield: static starfield => Kernel(
+                new PixelKernel<Starfield_layer>(new Starfield_layer {
+                    stars = starfield.Stars.Parameters, glint = s_glint, nebula = starfield.NebulaDensity <= 0f ? default : starfield.Nebula.Parameters(starfield.Time).ThrowIfFail(),
+                    frame = starfield.Frame, seed = starfield.Seed.Parameters, star_colors = (uint)starfield.StarColors.Samples.Length, star_scale = starfield.StarScale,
+                    star_radius = starfield.StarRadius, star_exposure = starfield.StarExposure, twinkle = starfield.Twinkle, twinkle_phase = starfield.TwinkleRate * (float)starfield.Time,
+                    nebula_density = starfield.NebulaDensity, nebula_exposure = starfield.NebulaExposure,
+                }),
+                [Table([.. starfield.StarColors.Samples, .. starfield.NebulaColors.Samples], starfield.Encoding.Transfer)]),
             depthMeters: static depth => Kernel(new PixelKernel<Depth_meters>(new Depth_meters { meters = depth.Meters }), [depth.Distances]),
             unitNormals: static normals => new Work.Kernel(Parameters.Empty.Called(Named(normals)), [normals.Sums]),
             referenceScene: static scene => scene.Highlights switch {
@@ -512,6 +526,20 @@ internal static class ShaderCalls {
                 Parameters.Of(new rasm_metal_noise_parameters { source = noise.Source.Parameters(noise.Time).ThrowIfFail(), frame = noise.Frame, seed = noise.Seed.Parameters }).Called(Named(noise))),
             stMap: static stMap => new Work.Kernel(Parameters.Of(new St_map_parameters { width = (uint)stMap.Source.Width, height = (uint)stMap.Source.Height }).Record(Mapped(Parameters.Empty, stMap.Map))
                 .Called(Named(stMap)) with { WorkUnits = WorkUnitsOf(stMap.Map) }),
+            noiseLayer: static layer => (Vortex: layer.Vortex.IfNone(VortexField.Default), Envelope: layer.Envelope.IfNone(FieldEnvelope.Default), Turns: layer.Vortex.IfNone(VortexField.Default).Spin * layer.Time) switch {
+                var (vortex, envelope, turns) => ((turns % 1d) + (double.FusedMultiplyAdd(vortex.Spin, layer.Time, -turns) % 1d)) switch {
+                    var phase => Kernel(
+                        new PixelKernel<Noise_layer>(new Noise_layer {
+                            noise = layer.Source.Parameters(layer.Time).ThrowIfFail(),
+                            warp_basis = layer.Warp is 0f ? default : (layer.Source with { Basis = layer.WarpBasis }).Parameters(layer.Time).ThrowIfFail(),
+                            frame = layer.Frame, seed = layer.Seed.Parameters, colors = (uint)layer.Colors.Samples.Length, warp = layer.Warp, has_vortex_shape = layer.Vortex.IsSome.Flag,
+                            arms = vortex.Arms, twist = (float)vortex.Twist.Radians, radius = vortex.Radius, tunnel = vortex.Tunnel, turns = (float)(phase - double.Floor(phase)),
+                            has_envelope = layer.Envelope.IsSome.Flag, envelope = new Vector2(envelope.Width, envelope.Height), has_extinction = layer.Extinction.IsSome.Flag,
+                            extinction = layer.Extinction.IfNone(0f),
+                        }),
+                        [Table([.. layer.Colors.Samples, .. layer.Glow.ToSeq().Bind(static ramp => toSeq(ramp.Samples))], layer.Encoding.Transfer)]),
+                },
+            },
             rampGradient: static gradient => Kernel(
                 new PixelKernel<Ramp_gradient>(new Ramp_gradient { frame = gradient.Frame, extent = gradient.Extent, kind = gradient.Kind.Code }), Summed(gradient.Colors, gradient.Encoding, None)),
             stripes: static stripes => Kernel(
@@ -548,6 +576,8 @@ internal static class ShaderCalls {
     private static readonly PixelExtent s_acesColumns = PixelExtent.Validated(363, 3).ThrowIfFail();
     private static readonly PixelExtent s_rampBins = PixelExtent.Validated(64, 64).ThrowIfFail();
     private static readonly PixelExtent s_rampBlocks = PixelExtent.Validated(8, 8).ThrowIfFail();
+    private static readonly rasm_metal_noise_source_parameters s_glint =
+        new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Four, NoiseBasis.Perlin.Plain.Noise.Octaves, 0f, Fractal.Fbm, 0f, 1f)).Parameters;
     private static readonly rasm_metal_noise_source_parameters s_shapeGate =
         new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Four, Octaves.Create(15f, 0.9f, 2f), 1.9f, Fractal.RidgedMultifractal, 0f, 74.5f)).Parameters;
 

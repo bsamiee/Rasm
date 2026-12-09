@@ -6,8 +6,6 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Tone;
 using Rasm.Imaging.Warping;
-using Rasm.Metal;
-using Rasm.Metal.Interop;
 using Wacton.Unicolour;
 
 namespace Darkroom.Catalog;
@@ -36,29 +34,14 @@ internal sealed record Fog(NoiseSource Noise, float Variation, Length Start, flo
 
     public static Fin<Option<PixelPass>> Pass(Fog state, PixelPass input, PassContext context) =>
         from colors in RampTables.Of(state.Colors, context.Working)
-        from layer in state.Attenuation.Match(
-            Some: attenuation => (from camera in context.Camera
-                                  from depth in context.Guide(GuideRole.Depth)
-                                  select (camera.Lens, Depth: depth))
-                .Traverse(view => Scattered(state, colors, view.Lens, view.Depth, attenuation, context)).As(),
+        from layer in state.Attenuation.Match<Fin<Option<PixelPass>>>(
+            Some: attenuation => from camera in context.Camera
+                                 from depth in context.Guide(GuideRole.Depth)
+                                 select (PixelPass)new PixelPass.Generated(context.Extent, new ProceduralField.Fog(
+                                     camera.Lens, depth, colors, context.Encoding, state.Noise, state.Variation, state.Timing.At(context).TotalSeconds, FieldPlacement.Default.Frame(context.Extent),
+                                     NoiseStream.Fog.Seed(state.Seed), new Extinction((float)state.Start.Meters, (float)attenuation.Meters, state.Cutoff.Map(static cutoff => (float)cutoff.Meters)))),
             None: () => Veil(colors, context).Map(static veil => Some(veil)))
         select layer.Map(PixelPass (held) => state.Layer.Over(input, Diffused(state, input, held, context), state.Amount));
-
-    private static Fin<PixelPass> Scattered(Fog state, ColorRamp colors, Projection lens, PixelPass depth, Length attenuation, PassContext context) =>
-        from table in RampTables.Table(colors.Samples, context)
-        from noise in state.Variation is 0f ? default(rasm_metal_noise_source_parameters) : state.Noise.Parameters(state.Timing.At(context).TotalSeconds)
-        select (PixelPass)new PixelPass.Kernel(
-            new PixelKernel<Fog_layer>(new Fog_layer {
-                lens = lens.Parameters,
-                noise = noise,
-                frame = FieldPlacement.Default.Frame(context.Extent),
-                seed = NoiseStream.Fog.Seed(state.Seed).Parameters,
-                start = (float)state.Start.Meters,
-                attenuation = (float)attenuation.Meters,
-                cutoff = state.Cutoff.Map(static cutoff => (float)cutoff.Meters).IfNone(float.PositiveInfinity),
-                variation = state.Variation,
-            }),
-            [table, depth], context.Extent);
 
     private static Fin<PixelPass> Veil(ColorRamp colors, PassContext context) =>
         RampTables.Associated([colors.Samples[^1]], context).Map(PixelPass (texel) => new PixelPass.Filtered(texel, new ImageFilter.Scale(context.Extent, Sampling.Nearest)));
@@ -81,24 +64,7 @@ internal sealed record Starfield(
     public static Fin<Option<PixelPass>> Pass(Starfield state, PixelPass input, PassContext context) =>
         from stars in RampTables.Of(state.StarColors, context.Working)
         from clouds in RampTables.Of(state.NebulaColors, context.Working)
-        from table in RampTables.Table([.. stars.Samples, .. clouds.Samples], context)
-        let time = state.Timing.At(context).TotalSeconds
-        from nebula in state.NebulaDensity <= 0f ? default(rasm_metal_noise_source_parameters) : state.Nebula.Parameters(time)
-        select Some(state.Layer.Over(input, new PixelPass.Kernel(
-            new PixelKernel<Starfield_layer>(new Starfield_layer {
-                stars = state.Stars.Parameters,
-                glint = new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Four, NoiseBasis.Perlin.Plain.Noise.Octaves, 0f, Fractal.Fbm, 0f, 1f)).Parameters,
-                nebula = nebula,
-                frame = state.Placement.Frame(context.Extent),
-                seed = NoiseStream.Starfield.Seed(state.Seed).Parameters,
-                star_colors = (uint)stars.Samples.Length,
-                star_scale = state.StarScale,
-                star_radius = state.StarRadius,
-                star_exposure = state.StarExposure,
-                twinkle = state.Twinkle,
-                twinkle_phase = state.TwinkleRate * (float)time,
-                nebula_density = state.NebulaDensity,
-                nebula_exposure = state.NebulaExposure,
-            }),
-            [table], context.Extent)));
+        select Some(state.Layer.Over(input, new PixelPass.Generated(context.Extent, new ProceduralField.Starfield(
+            state.Stars, stars, state.StarScale, state.StarRadius, state.StarExposure, state.Twinkle, state.TwinkleRate, state.Nebula, clouds, state.NebulaDensity, state.NebulaExposure,
+            context.Encoding, state.Timing.At(context).TotalSeconds, state.Placement.Frame(context.Extent), NoiseStream.Starfield.Seed(state.Seed)))));
 }
