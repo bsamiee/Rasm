@@ -72,8 +72,6 @@ Checks:
     - -cppcoreguidelines-pro-type-const-cast
     # Unused parameters stay unnamed, as neither `[[maybe_unused]]` nor a comment names them
     - -readability-named-parameter
-    # C interface masks are enumerations holding combinations of their flags, and ClangSharp refuses the `flag_enum` attribute exempting them
-    - -clang-analyzer-optin.core.EnumCastOutOfRange
 WarningsAsErrors: '*'
 # Clang verifies no borrow through `std::expected` or a range adaptor, and a compile command of an older compiler cannot turn the group off
 ExtraArgs: [-Wno-lifetime-safety-lifetimebound-violation]
