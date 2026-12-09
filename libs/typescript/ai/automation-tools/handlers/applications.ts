@@ -25,7 +25,11 @@ const Opens = Context.Reference<{ readonly latest: number }>('@rasm/automation-t
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const aimed = ({ held }: Target) => Option.match(held, { onNone: () => ({}), onSome: ({ instance }) => ({ target: instance }) });
+const aimed = ({ held }: Target, rows: readonly Instance[]) =>
+    held.pipe(
+        Option.filter(({ instance }) => Record.has(Instance.running(rows), instance)),
+        Option.match({ onNone: () => ({}), onSome: ({ instance }) => ({ target: instance }) }),
+    );
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Applications = {
@@ -109,7 +113,7 @@ const Applications = {
                         const [dictionary, mapped, instances, target] = yield* Effect.all([server.dictionary({ url: row.url }).pipe(Effect.result, Effect.when(Effect.succeed(Option.isNone(row.drivenBy)))), Effect.result(maps.read(row.identifier)), SubscriptionRef.get(server.running), handle.get(Target)]);
                         const opening = Option.flatMap(dictionary, Result.getSuccess).pipe(Option.flatMap(Struct.get('open')));
                         return {
-                            ...aimed(target),
+                            ...aimed(target, instances),
                             installation: row,
                             ...Option.match(opening, { onNone: () => ({}), onSome: ({ parameters }) => ({ opening: parameters }) }),
                             maps: mapped.pipe(Result.getOrElse(Record.empty<string, InterfaceMap>), Record.map(Struct.get('coverage'))),
@@ -140,7 +144,7 @@ const Applications = {
                         const listed = new Set(shown.map(({ row }) => row.url.href));
                         const top = entries.filter(({ url }) => !Array.unfold(new URL('..', url), (at) => (at.pathname === '/' ? Option.none() : Option.some([at.href, new URL('..', at)] as const))).some((href) => Record.has(bundles, href)));
                         return {
-                            ...aimed(target),
+                            ...aimed(target, instances),
                             applications: shown.map(({ row, opens, matched }) => ({
                                 name: row.name,
                                 url: row.url,
