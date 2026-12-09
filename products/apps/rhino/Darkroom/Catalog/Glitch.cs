@@ -4,10 +4,9 @@ using Rasm.Imaging.Files;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Warping;
-using Rasm.Metal;
-using Rasm.Metal.Interop;
 using UnitsNet;
 
 namespace Darkroom.Catalog;
@@ -89,19 +88,12 @@ internal sealed record Glitch(
             (false, false, _) => None,
         };
 
-    private PixelPass.Kernel Offsets(PassContext context) =>
-        new(new PixelKernel<Glitch_offsets>(new Glitch_offsets {
-            block = Block(context.Extent),
-            shift = new Vector2((float)BlockShift.Pixels(context.Extent), (float)BlockLift.Pixels(context.Extent)),
-            jitter = SplitJitter,
-            density = BlockDensity,
-            tear = (float)Tear.Pixels(context.Extent),
-            tear_period = (float)TearPeriod.Pixels(context.Extent),
-            seed = Field(context),
-        }),
-            [], context.Extent);
+    private PixelPass.Generated Offsets(PassContext context) =>
+        new(context.Extent, new ProceduralField.GlitchOffsets(
+            Block(context.Extent), new Vector2((float)BlockShift.Pixels(context.Extent), (float)BlockLift.Pixels(context.Extent)), SplitJitter, BlockDensity,
+            (float)Tear.Pixels(context.Extent), (float)TearPeriod.Pixels(context.Extent), Field(context)));
 
-    private WarpSample Sample(PixelPass.Kernel plane, double share, Vector4 gains) =>
+    private WarpSample Sample(PixelPass.Generated plane, double share, Vector4 gains) =>
         (Reach: (float)(share * Split * plane.Extent.ShortSide), Along: float.SinCos((float)SplitDirection.Radians.ToDouble())) switch {
             var (reach, along) => new CoordinateMap.Offsets(
                 plane, new Matrix4x4(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, -reach * along.Cos, reach * along.Sin, 0f, 0f, 0f, 0f, 0f, 1f), Sampling.Linear, (Wrap, Wrap)) switch {
@@ -109,19 +101,12 @@ internal sealed record Glitch(
                 },
         };
 
-    private CoordinateMap.Offsets Moved(PixelPass.Kernel plane) => new(plane, Matrix4x4.CreateScale(1f, 1f, 0f), Sampling.Nearest, (Wrap, Wrap));
+    private CoordinateMap.Offsets Moved(PixelPass.Generated plane) => new(plane, Matrix4x4.CreateScale(1f, 1f, 0f), Sampling.Nearest, (Wrap, Wrap));
 
-    private PixelPass.Kernel Corrupted(PixelPass signal, PassContext context) =>
-        new(new PixelKernel<Glitch_corruption>(new Glitch_corruption {
-            block = Block(context.Extent),
-            density = BlockDensity,
-            luma = LumaCorruption,
-            chroma = ChromaCorruption,
-            seed = Field(context),
-        }),
-            [signal], context.Extent);
+    private PixelPass.Generated Corrupted(PixelPass signal, PassContext context) =>
+        new(context.Extent, new ProceduralField.GlitchCorruption(signal, Block(context.Extent), BlockDensity, LumaCorruption, ChromaCorruption, Field(context)));
 
     private Vector2 Block(PixelExtent extent) => new((float)BlockWidth.Pixels(extent), (float)BlockHeight.Pixels(extent));
 
-    private rasm_metal_seed_parameters Field(PassContext context) => NoiseStream.Glitch.Seed(Seed, Hold.Period(Timing.At(context))).Parameters;
+    private HashSeed Field(PassContext context) => NoiseStream.Glitch.Seed(Seed, Hold.Period(Timing.At(context)));
 }

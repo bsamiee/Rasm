@@ -510,7 +510,12 @@ internal static class ShaderCalls {
             noise: static noise => new Work.Kernel(
                 Parameters.Of(new rasm_metal_noise_parameters { source = noise.Source.Parameters(noise.Time).ThrowIfFail(), frame = noise.Frame, seed = noise.Seed.Parameters }).Called(Named(noise))),
             stMap: static stMap => new Work.Kernel(Parameters.Of(new St_map_parameters { width = (uint)stMap.Source.Width, height = (uint)stMap.Source.Height }).Record(Mapped(Parameters.Empty, stMap.Map))
-                .Called(Named(stMap)) with { WorkUnits = WorkUnitsOf(stMap.Map) }));
+                .Called(Named(stMap)) with { WorkUnits = WorkUnitsOf(stMap.Map) }),
+            glitchOffsets: static offsets => Kernel(new PixelKernel<Glitch_offsets>(ParameterMaps.Map(offsets)), []),
+            glitchCorruption: static corruption => Kernel(new PixelKernel<Glitch_corruption>(ParameterMaps.Map(corruption)), [corruption.Planes]),
+            videoSync: static sync => Kernel(new PixelKernel<Video_sync>(ParameterMaps.Map(sync)) {
+                Taps = sync.JitterTaps.Length, Tables = [PixelTable.Row([.. sync.JitterTaps.Select(static tap => new Vector4((float)tap, 0f, 0f, 0f))])],
+            }, []));
 
     // --- [TABLES]
 

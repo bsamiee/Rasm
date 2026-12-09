@@ -5,7 +5,6 @@ using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Warping;
-using Rasm.Metal;
 using Wacton.Unicolour;
 
 namespace Darkroom.Catalog;
@@ -138,24 +137,13 @@ internal sealed record AnalogVideo(
 
     private Fin<PixelPass> Synced(PixelPass input, PassContext context) =>
         from taps in Gaussian.Kernel(Jitter.IsSome ? JitterPeriod.Pixels(context.Extent) * Lines / context.Extent.Height : 0d, 2d)
-        let table = PixelTable.Row(toSeq(taps).Map(static tap => new Vector4((float)tap, 0f, 0f, 0f)).AsSpan())
         let height = context.Extent.Height
         let side = context.Extent.ShortSide
         from offsets in PixelExtent.Validated(1, height)
-        let sync = new PixelPass.Kernel(
-            new PixelKernel<Video_sync>(new Video_sync {
-                interlace = Interlace * side,
-                jitter = (float)Jitter.Pixels(context.Extent),
-                wrinkle = Wrinkle * side,
-                wrinkle_band = (float)WrinkleHeight.Pixels(context.Extent),
-                switching = HeadSwitch * side,
-                switch_band = (float)HeadSwitchHeight.Pixels(context.Extent),
-                crest = (float)((1d - Fraction((double)WrinkleRate * Now(context))) * height),
-                bounce = (float)Bounce.Pixels(context.Extent),
-                lines = Lines,
-                seed = NoiseStream.VideoSync.Seed(Seed, Shot(context)).Parameters,
-            }) { Taps = taps.Length, Tables = [table] },
-            [], offsets)
+        let sync = new PixelPass.Generated(offsets, new ProceduralField.VideoSync(
+            Lines, Interlace * side, (float)Jitter.Pixels(context.Extent), taps, Wrinkle * side, (float)WrinkleHeight.Pixels(context.Extent), HeadSwitch * side,
+            (float)HeadSwitchHeight.Pixels(context.Extent), (float)((1d - Fraction((double)WrinkleRate * Now(context))) * height), (float)Bounce.Pixels(context.Extent),
+            NoiseStream.VideoSync.Seed(Seed, Shot(context))))
         select input.Through(new CoordinateMap.Composed(
             new CoordinateMap.Composed(
                 new CoordinateMap.Planar(Matrix3x2.CreateTranslation(0f, (float)(Fraction((double)RollRate * Now(context)) * height)), Sampling.Linear, (WrapMode.Periodic, WrapMode.Periodic)),

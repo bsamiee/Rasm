@@ -121,7 +121,10 @@ internal static class Fourier {
             surface: static (_, surface) => Unsupported(surface),
             glyphs: static (_, glyphs) => Unsupported(glyphs),
             noise: static (_, noise) => Unsupported(noise),
-            stMap: static (_, stMap) => Unsupported(stMap));
+            stMap: static (_, stMap) => Unsupported(stMap),
+            glitchOffsets: static (_, offsets) => Unsupported(offsets),
+            glitchCorruption: static (_, corruption) => Unsupported(corruption),
+            videoSync: static (_, sync) => Unsupported(sync));
 
     private static IO<Unit> Unsupported(ProceduralField field) => IO.fail<Unit>(Fault.Of(ImagingReason.Unsupported, ShaderCalls.Named(field)));
 

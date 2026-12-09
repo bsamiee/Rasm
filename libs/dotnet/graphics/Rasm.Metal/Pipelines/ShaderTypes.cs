@@ -338,6 +338,15 @@ internal static partial class ParameterMaps {
 
     internal static partial Bright_pass_parameters Map(PositionalOperation.BrightPass source);
 
+    [MapProperty(nameof(ProceduralField.GlitchOffsets.TearPeriod), nameof(Glitch_offsets.tear_period))]
+    internal static partial Glitch_offsets Map(ProceduralField.GlitchOffsets source);
+
+    internal static partial Glitch_corruption Map(ProceduralField.GlitchCorruption source);
+
+    [MapProperty(nameof(ProceduralField.VideoSync.WrinkleBand), nameof(Video_sync.wrinkle_band))]
+    [MapProperty(nameof(ProceduralField.VideoSync.SwitchBand), nameof(Video_sync.switch_band))]
+    internal static partial Video_sync Map(ProceduralField.VideoSync source);
+
     [MapperIgnoreTarget(nameof(Reference_scene.highlights), Justification = "Counted from ProceduralField.ReferenceScene in ShaderCalls")]
     internal static partial Reference_scene Map(ReferenceLighting source);
 
