@@ -37,7 +37,7 @@ public sealed class Fixtures : INotifyTestLifecycleAsync {
 
     public async ValueTask OnTestFinishedAsync(IXunitTest test) =>
         await (from settles in IO.lift(() => _scopes.Remove(test, out Atom<Seq<Func<TestResult, IO<Unit>>>>? scope) ? scope.Value : [])
-               from parts in settles.Map<K<IO, Unit>>(static settle => settle(TestContext.Current.TestState?.Result ?? TestResult.NotRun)).PartitionFallible().As()
+               from parts in settles.Map<K<IO, Unit>>(static settle => settle(TestContext.Current.TestState?.Result ?? TestResult.NotRun)).Kind().PartitionFallible().As()
                from settled in unless(parts.Fails.IsEmpty, IO.fail<Unit>(Error.Many(parts.Fails)))
                select settled).RunAsync(CancellationToken.None).ConfigureAwait(false);
 

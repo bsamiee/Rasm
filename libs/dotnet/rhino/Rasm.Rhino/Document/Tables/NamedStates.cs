@@ -109,10 +109,7 @@ public sealed class NamedChange {
         from journal in atomIO(new NamedJournal([], []))
         from committed in toSeq(changes.Segment(static (current, previous, _) => !current.Table.Batches || !previous.Table.Batches))
             .TraverseM(segment => Applied(doc, tables, toSeq(segment), journal)).As()
-            .Catch(error => Products.Each(Seq(
-                    IO.lift(() => NamedWrite.All(journal.Value.Writes)).Bind(static writes => writes.Revert),
-                    IO.lift(() => journal.Value.Records).Bind(records => records.TraverseM(_ => Commits.Step(doc, doc.Undo)).As()).Map(unit)))
-                >> IO.fail<Seq<Committed<Seq<NamedEvent>>>>(error))
+            .Catch(error => Reverted(doc, journal) >> IO.fail<Seq<Committed<Seq<NamedEvent>>>>(error))
             .Finally(IO.lift(() => NamedWrite.All(journal.Value.Writes)).Bind(static writes => writes.Release))
         select committed;
 
@@ -130,6 +127,11 @@ public sealed class NamedChange {
         from noted in IO.lift(() => journal.Swap(held => held with { Records = held.Records + record.ToSeq() }))
         from after in NamedTable.Read(doc, tables)
         select new Committed<Seq<NamedEvent>>(NamedEvent.Between(before, after), record);
+
+    private static IO<Seq<Unit>> Reverted(RhinoDoc doc, Atom<NamedJournal> journal) =>
+        Products.Each(Seq(
+            IO.lift(() => NamedWrite.All(journal.Value.Writes)).Bind(static writes => writes.Revert),
+            IO.lift(() => journal.Value.Records).Bind(records => records.TraverseM(_ => Commits.Step(doc, doc.Undo)).As()).Map(unit)));
 
     private static IO<Option<uint>> Commanded<T>(RhinoDoc doc, IO<T> body) =>
         from prior in IO.lift(() => toHashSet(doc.GetUndoRecords().Select(static entry => entry.SerialNumber)))

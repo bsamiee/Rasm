@@ -90,7 +90,7 @@ public static class Products {
         items.Map(element).Strict().Traverse(static answer => answer).As();
 
     public static IO<Seq<T>> Each<T>(Seq<IO<T>> effects) =>
-        effects.Map<K<IO, T>>(static effect => effect).PartitionFallible().As()
+        effects.Map<K<IO, T>>(static effect => effect).Kind().PartitionFallible().As()
             .Bind(static outcome => outcome.Fails.IsEmpty ? IO.pure(outcome.Succs) : IO.fail<Seq<T>>(Error.Many(outcome.Fails)));
 
     // --- [RELEASES]

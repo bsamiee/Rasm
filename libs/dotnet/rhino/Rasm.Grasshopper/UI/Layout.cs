@@ -180,25 +180,25 @@ public static class Placements {
 
     public static IO<bool> Arrange(Document document, Seq<Guid> objects, Seq<ObjectPlacement> placements) =>
         IO.lift(() => {
-                Seq<IDocumentObject> rows = Rows(document, toHashSet(objects.Choose(id => Optional(document.Objects.Find(id))).Bind(item => Movable(document, item))))
-                    .Filter(static row => row.Attributes.Snappable).Strict();
-                HashMap<Guid, IDocumentObject> lookup = toHashMap(rows.Map(static row => (row.InstanceId, row)));
-                Memo<Seq<Seq<IDocumentObject>>> layers = memo(() =>
-                    WireGraph.Of(document.Objects.Connectivity).Layers().Map(layer => layer.Choose(id => lookup.Find(id))).Filter(static layer => !layer.IsEmpty).Strict());
-                Memo<Seq<WireLevel>> levels = memo(() => toSeq(document.Objects.AllWires).Choose(wire =>
-                    from outlet in Optional(document.Objects.FindParameter(wire.Source)?.Attributes as IParameterAttributes).Filter(static ends => ends.HasOutlet)
-                    from inlet in Optional(document.Objects.FindParameter(wire.Target)?.Attributes as IParameterAttributes).Filter(static ends => ends.HasInlet)
-                    from source in lookup.Find(Connectivity.GetConnectiveId(document, wire.Source))
-                    from target in lookup.Find(Connectivity.GetConnectiveId(document, wire.Target))
-                    where source.InstanceId != target.InstanceId
-                    select new WireLevel(source.InstanceId, target.InstanceId, outlet.Outlet.Y - source.Attributes.Pivot.Y - (inlet.Inlet.Y - target.Attributes.Pivot.Y))).Strict());
-                HashMap<Guid, float> x = Along(LayoutAxis.Horizontal, memo(static () => Seq<WireLevel>()));
-                HashMap<Guid, float> y = Along(LayoutAxis.Vertical, levels);
-                return rows.Map(row => (Object: row, Pivot: new PointF(x[row.InstanceId], y[row.InstanceId]))).Filter(static move => move.Pivot != move.Object.Attributes.Pivot).Strict();
+            Seq<IDocumentObject> rows = Rows(document, toHashSet(objects.Choose(id => Optional(document.Objects.Find(id))).Bind(item => Movable(document, item))))
+                .Filter(static row => row.Attributes.Snappable).Strict();
+            HashMap<Guid, IDocumentObject> lookup = toHashMap(rows.Map(static row => (row.InstanceId, row)));
+            Memo<Seq<Seq<IDocumentObject>>> layers = memo(() =>
+                WireGraph.Of(document.Objects.Connectivity).Layers().Map(layer => layer.Choose(id => lookup.Find(id))).Filter(static layer => !layer.IsEmpty).Strict());
+            Memo<Seq<WireLevel>> levels = memo(() => toSeq(document.Objects.AllWires).Choose(wire =>
+                from outlet in Optional(document.Objects.FindParameter(wire.Source)?.Attributes as IParameterAttributes).Filter(static ends => ends.HasOutlet)
+                from inlet in Optional(document.Objects.FindParameter(wire.Target)?.Attributes as IParameterAttributes).Filter(static ends => ends.HasInlet)
+                from source in lookup.Find(Connectivity.GetConnectiveId(document, wire.Source))
+                from target in lookup.Find(Connectivity.GetConnectiveId(document, wire.Target))
+                where source.InstanceId != target.InstanceId
+                select new WireLevel(source.InstanceId, target.InstanceId, outlet.Outlet.Y - source.Attributes.Pivot.Y - (inlet.Inlet.Y - target.Attributes.Pivot.Y))).Strict());
+            HashMap<Guid, float> x = Along(LayoutAxis.Horizontal, memo(static () => Seq<WireLevel>()));
+            HashMap<Guid, float> y = Along(LayoutAxis.Vertical, levels);
+            return rows.Map(row => (Object: row, Pivot: new PointF(x[row.InstanceId], y[row.InstanceId]))).Filter(static move => move.Pivot != move.Object.Attributes.Pivot).Strict();
 
-                HashMap<Guid, float> Along(LayoutAxis axis, Memo<Seq<WireLevel>> wired) =>
-                    new Arrangement(axis, rows, toHashMap(rows.Map(static row => (row.InstanceId, new Variable()))), SnappingSettings.Current, layers, wired).Solved(placements);
-            })
+            HashMap<Guid, float> Along(LayoutAxis axis, Memo<Seq<WireLevel>> wired) =>
+                new Arrangement(axis, rows, toHashMap(rows.Map(static row => (row.InstanceId, new Variable()))), SnappingSettings.Current, layers, wired).Solved(placements);
+        })
             .Bind(changed => changed.IsEmpty
                 ? IO.pure(value: false)
                 : DocumentEdits.Commit(document, Named(placements is [var single] ? single.Verb : "Arrange", changed.Count), actions => IO.lift(() => {
@@ -265,7 +265,7 @@ public static class Placements {
                     p.Snaps.Snap(row.Attributes.Pivot.X, row.Attributes.Pivot.Y, out double x, out double y, out _);
                     return new Rule(Constraint.Equal(held.Pivots[row.InstanceId], held.Axis.Coordinate(new PointF((float)x, (float)y)), Strength.Strong), []);
                 }))).Strict();
-            AdjacencyGraph<Guid, SEquatableEdge<Guid>> linked = rules.Bind(static rule => toSeq(rule.Linked.Window(2, static pair => new SEquatableEdge<Guid>(pair[0], pair[1])))).ToAdjacencyGraph<Guid, SEquatableEdge<Guid>>(allowParallelEdges: false);
+            AdjacencyGraph<Guid, SEquatableEdge<Guid>> linked = rules.Bind(static rule => toSeq(rule.Linked.Window(2, static pair => new SEquatableEdge<Guid>(pair[0], pair[1])))).ToAdjacencyGraph();
             linked.AddVertexRange(Rows.Map(static row => row.InstanceId));
             IOrderedEnumerable<IDocumentObject> ordered = Rows.OrderBy(row => Axis.Coordinate(row.Attributes.Pivot));
             HashMap<Guid, double> strengths = toHashMap(
