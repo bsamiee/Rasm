@@ -31,9 +31,9 @@ inline constexpr std::uint32_t hold_inputs = 1U << std::to_underlying(rasm_rhino
 
 struct Geometric {
     display::Geometry geometry;
-    double offset;
-    int wire_density;
-    int face;
+    double offset{};
+    int wire_density{-1};
+    int face{-1};
 };
 
 struct Construction_plane {};

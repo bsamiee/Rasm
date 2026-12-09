@@ -272,7 +272,7 @@ auto motion_constraint_of(const display::Reader& reader, const rasm_rhino_motion
                                                                  : spanned(origin);
     case rasm_rhino_motion_kind_along: {
         std::shared_ptr<const ON_Curve> rail = rail_of(reader, reader.rows().rails[motion.rail]);
-        return rail ? Constraint{Geometric{.geometry = std::move(rail), .offset = 0.0, .wire_density = -1, .face = -1}} : Constraint{std::monostate{}};
+        return rail ? Constraint{Geometric{.geometry = std::move(rail)}} : Constraint{std::monostate{}};
     }
     }
     unreachable_enumerator();
