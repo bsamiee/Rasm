@@ -899,6 +899,17 @@ checksum_source = "mise-versions"
 url = "https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.2_build/ghidra_12.2_PUBLIC_20261016.zip"
 url_api = "https://api.github.com/repos/NationalSecurityAgency/ghidra/releases/assets/665189215"
 
+[[tools."github:computer-graphics-tools/metal-analyzer"]]
+version = "0.1.26"
+backend = "github:computer-graphics-tools/metal-analyzer"
+specifiers = ["latest"]
+
+[tools."github:computer-graphics-tools/metal-analyzer"."platforms.macos-arm64"]
+checksum = "sha256:c7bc3979f6f10462beb3987839083b68625227bfd8ca16ced84d173f5646cb27"
+checksum_source = "mise-versions"
+url = "https://github.com/computer-graphics-tools/metal-analyzer/releases/download/0.1.26/metal-analyzer-aarch64-apple-darwin.tar.gz"
+url_api = "https://api.github.com/repos/computer-graphics-tools/metal-analyzer/releases/assets/647403573"
+
 [[tools."github:docker/buildx"]]
 version = "0.39.1"
 backend = "github:docker/buildx"

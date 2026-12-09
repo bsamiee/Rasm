@@ -284,6 +284,10 @@ uv                            = "latest"
 "github:vadimcn/codelldb"          = { bin_path = "extension/adapter", format = "zip", os = ["macos"], version = "latest" }
 "github:viewizard/dncdbg"          = { matching_regex = '^dncdbg-[\d.]+-(linux|macos|windows)-(arm64|x64)\.(tar\.gz|zip)$', version = "latest" }
 
+# --- [EDITOR]
+
+"github:computer-graphics-tools/metal-analyzer" = { os = ["macos"], version = "latest" }
+
 # --- [CONTAINERS]
 
 colima                                    = { os = ["macos"], version = "latest" }

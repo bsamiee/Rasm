@@ -172,6 +172,10 @@
         "project.xcproj": "swift"
     },
 
+    // --- [METAL] -----------------------------------------------------------------------
+
+    "metal-analyzer.compiler.extraFlags": ["--config", ".config/metal.cfg"],
+
     // --- [MISE] ------------------------------------------------------------------------
 
     "mise.configureExtensionsSymLinksFolder": ".cache/mise-vscode",
