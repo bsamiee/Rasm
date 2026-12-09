@@ -378,10 +378,13 @@ CustomChecks:
       Diagnostic:
           - BindName: operation
             Message: 'Atomic operation stating no order, name its `std::memory_order`'
+    # A name in code binds through a declaration that names it, and a name read from host data (a class a bundle's Info.plist declares) has no such form
     - Name: runtime-binding
       Query: |-
-          match callExpr(callee(functionDecl(hasAnyName("::dlopen", "::dlmopen", "::dlsym", "::dlvsym", "::LoadLibraryA", "::LoadLibraryW", "::LoadLibraryExA", "::LoadLibraryExW", "::GetProcAddress", "::NSClassFromString", "::NSSelectorFromString", "::NSProtocolFromString", "::objc_getClass", "::objc_getMetaClass", "::objc_getProtocol", "::objc_getRequiredClass", "::objc_lookUpClass", "::sel_getUid", "::sel_registerName", "::CFBundleGetDataPointerForName", "::CFBundleGetDataPointersForNames", "::CFBundleGetFunctionPointerForName", "::CFBundleGetFunctionPointersForNames")))).bind("binding")
-          match objcMessageExpr(hasAnySelector("valueForKey:", "valueForKeyPath:", "setValue:forKey:", "setValue:forKeyPath:")).bind("binding")
+          let literal ignoringParenImpCasts(anyOf(stringLiteral(), objcStringLiteral(), declRefExpr(to(varDecl(hasInitializer(ignoringParenImpCasts(anyOf(stringLiteral(), objcStringLiteral()))))))))
+          match callExpr(callee(functionDecl(hasAnyName("::dlopen", "::dlmopen", "::dlsym", "::dlvsym", "::LoadLibraryA", "::LoadLibraryW", "::LoadLibraryExA", "::LoadLibraryExW", "::GetProcAddress", "::NSClassFromString", "::NSSelectorFromString", "::NSProtocolFromString", "::objc_getClass", "::objc_getMetaClass", "::objc_getProtocol", "::objc_getRequiredClass", "::objc_lookUpClass", "::sel_getUid", "::sel_registerName", "::CFBundleGetDataPointerForName", "::CFBundleGetDataPointersForNames", "::CFBundleGetFunctionPointerForName", "::CFBundleGetFunctionPointersForNames"))), hasAnyArgument(literal)).bind("binding")
+          match objcMessageExpr(hasAnySelector("valueForKey:", "valueForKeyPath:"), hasArgument(0, literal)).bind("binding")
+          match objcMessageExpr(hasAnySelector("setValue:forKey:", "setValue:forKeyPath:"), hasArgument(1, literal)).bind("binding")
       Diagnostic:
           - BindName: binding
             Message: 'Symbol bound by name at run time, name it in code'
