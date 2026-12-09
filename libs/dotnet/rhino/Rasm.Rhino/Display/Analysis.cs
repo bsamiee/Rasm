@@ -85,21 +85,22 @@ public abstract partial record AnalysisDefinition {
 
     // --- [DEFINITIONS]
 
-    private AnalysisDefinition(LocalizeStringPair name, VisualAnalysisMode.AnalysisStyle style) => (Name, Style) = (name, style);
+    private AnalysisDefinition(LocalizeStringPair name) => Name = name;
 
     public LocalizeStringPair Name { get; }
-    public VisualAnalysisMode.AnalysisStyle Style { get; }
+    public VisualAnalysisMode.AnalysisStyle Style =>
+        Map(falseColor: VisualAnalysisMode.AnalysisStyle.FalseColor, texture: VisualAnalysisMode.AnalysisStyle.Texture, wireframe: VisualAnalysisMode.AnalysisStyle.Wireframe);
     public Option<Func<RhinoObject, bool>> Supports { get; init; }
     public Option<bool> ShowIsoCurves { get; init; }
     public Option<Func<bool, IO<Unit>>> UserInterface { get; init; }
 
     // --- [STYLES]
 
-    public sealed record FalseColor(LocalizeStringPair Name, VertexMeasure Measure, Func<FalseColorScale> Scale) : AnalysisDefinition(Name, VisualAnalysisMode.AnalysisStyle.FalseColor);
+    public sealed record FalseColor(LocalizeStringPair Name, VertexMeasure Measure, Func<FalseColorScale> Scale) : AnalysisDefinition(Name);
 
-    public sealed record Texture(LocalizeStringPair Name, Func<RhinoObject, Action<DisplayPipelineAttributes>> SetUp) : AnalysisDefinition(Name, VisualAnalysisMode.AnalysisStyle.Texture);
+    public sealed record Texture(LocalizeStringPair Name, Func<RhinoObject, Action<DisplayPipelineAttributes>> SetUp) : AnalysisDefinition(Name);
 
-    public sealed record Wireframe(LocalizeStringPair Name) : AnalysisDefinition(Name, VisualAnalysisMode.AnalysisStyle.Wireframe) {
+    public sealed record Wireframe(LocalizeStringPair Name) : AnalysisDefinition(Name) {
         public Option<Action<RhinoObject, DisplayPipeline>> DrawObject { get; init; }
         public Option<Action<RhinoObject, GeometryBase, DisplayPipeline>> DrawGeometry { get; init; }
     }
