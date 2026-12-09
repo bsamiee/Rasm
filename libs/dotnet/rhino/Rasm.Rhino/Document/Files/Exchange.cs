@@ -103,11 +103,11 @@ public static class Exchange {
     public static IO<Committed<Unit>> Import<TOptions>(
         RhinoDoc doc, InputPath path, RedrawPolicy redraw, Func<string, RhinoDoc, TOptions, bool> reader, Func<FileReadOptions, TOptions> options,
         [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) =>
-        Recorded(doc, path, redraw, Using(static () => new FileReadOptions { ImportMode = true, BatchMode = true }, fileOptions => Products.Accepted(() => reader(path, doc, options(fileOptions)), member, line)));
+        Recorded(doc, path, redraw, use(static () => new FileReadOptions { ImportMode = true, BatchMode = true }).Bind(fileOptions => Products.Accepted(() => reader(path, doc, options(fileOptions)), member, line)).Bracket());
 
     public static IO<Committed<Unit>> ReadFile(InputPath path, RedrawPolicy redraw, Action<FileReadOptions> mode) =>
         Documents.With(new DocumentSource.Active(), active => Recorded(active, path, redraw,
-            Using(static () => new FileReadOptions { BatchMode = true }, fileOptions => IO.lift(() => mode(fileOptions)) >> Products.Accepted(() => RhinoDoc.ReadFile(path, fileOptions)))));
+            use(static () => new FileReadOptions { BatchMode = true }).Bind(fileOptions => IO.lift(() => mode(fileOptions)) >> Products.Accepted(() => RhinoDoc.ReadFile(path, fileOptions))).Bracket()));
 
     // --- [WRITES]
 
@@ -137,10 +137,7 @@ public static class Exchange {
         Commits.Commit(doc, Path.GetFileName(path), redraw, read);
 
     private static IO<Unit> Written(RhinoDoc doc, OutputPath path, Func<FileWriteOptions, IO<Unit>> write) =>
-        IO.lift(() => Writable(doc, path)) >> Using(static () => new FileWriteOptions { SuppressAllInput = true, SuppressDialogBoxes = true }, write);
-
-    private static IO<Unit> Using<TOptions>(Func<TOptions> acquire, Func<TOptions, IO<Unit>> call) where TOptions : IDisposable =>
-        use(acquire).Bind(call).Bracket();
+        IO.lift(() => Writable(doc, path)) >> use(static () => new FileWriteOptions { SuppressAllInput = true, SuppressDialogBoxes = true }).Bind(write).Bracket();
 
     private static Fin<Unit> Writable(RhinoDoc doc, string target) =>
         Fault.Unless(!doc.IsReadOnly || !string.Equals(target, doc.Path, StringComparison.OrdinalIgnoreCase), RhinoReason.Unwritable, target);

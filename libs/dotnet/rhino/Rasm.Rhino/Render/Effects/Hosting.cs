@@ -78,7 +78,7 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
          from guides in TSelf.Definition.Channels(state).Filter(static channel => channel is not RenderWindow.StandardChannels.RGBA).Distinct().TraverseM(channel => OpenGuide(pipeline, channel)).As()
          from progress in use(() => new PipelineProgress(pipeline))
          from buffer in use(TSelf.Definition.Encode(state, new EffectFrame(
-             rect, Channels.Extent(pipeline), pipeline.IsRendering, source, target, guides.Somes().ToFrozenDictionary(static guide => guide.Channel, static guide => guide.Texture), progress)))
+             rect, new Rectangle(default, pipeline.Dimensions()), pipeline.IsRendering, source, target, guides.Somes().ToFrozenDictionary(static guide => guide.Channel, static guide => guide.Texture), progress)))
          from completed in IO.lift(Complete(buffer))
          from committed in IO.lift(write.Commit)
          select unit).Bracket();

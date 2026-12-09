@@ -15,8 +15,6 @@ public static class Channels {
 
     // --- [IDENTITY]
 
-    public static Rectangle Extent(PostEffectPipeline pipeline) => new(default, pipeline.Dimensions());
-
     public static Guid[] Required(Seq<RenderWindow.StandardChannels> channels) =>
         [.. RenderWindow.StandardChannels.RGBA.Cons(channels).Distinct().Map(RenderWindow.ChannelId)];
 

@@ -29,19 +29,13 @@ internal static class ViewRegistration {
 
     // --- [PAGES]
 
-    public static IO<Unit> OptionsDialogPages(ICollection<OptionsDialogPage> pages) => Pages(PageDialog.Options, None, pages);
-
-    public static IO<Unit> DocumentPropertiesDialogPages(RhinoDoc doc, ICollection<OptionsDialogPage> pages) => Pages(PageDialog.DocumentProperties, Some(doc), pages);
-
-    public static IO<Option<OptionsDialogPage>> RenderOptionsDialogPage(View.Page row, RhinoDoc doc) => Tree(row, Some(doc));
-
     public static IO<Unit> ObjectPropertiesPages(ObjectPropertiesPageCollection collection) =>
         Each<View.PropertiesPage>(row => IO.lift(() => collection.Add(new DefinedPropertiesPage(row))));
 
-    private static IO<Unit> Pages(PageDialog dialog, Option<RhinoDoc> document, ICollection<OptionsDialogPage> pages) =>
+    internal static IO<Unit> Pages(PageDialog dialog, Option<RhinoDoc> document, ICollection<OptionsDialogPage> pages) =>
         Each<View.Page>(row => when(row.Kind == dialog, Tree(row, document).Bind(page => IO.lift(() => page.Iter(pages.Add)))).As());
 
-    private static IO<Option<OptionsDialogPage>> Tree(View.Page row, Option<RhinoDoc> document) =>
+    internal static IO<Option<OptionsDialogPage>> Tree(View.Page row, Option<RhinoDoc> document) =>
         from scope in RowScope.Open(document, new CommitMode.Immediate())
         from shown in scope.Holds(row.Visible)
         from page in shown

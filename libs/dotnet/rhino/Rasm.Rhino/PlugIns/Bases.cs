@@ -92,8 +92,8 @@ internal sealed class PlugInBody {
     public PlugInMembers Members =>
         (_definition.LocalName.Map(static english => LocalText.Of(english).Local).ValueUnsafe(), LoadTime, Load, () => Commands(), static () => Session.Run(Session.Close), static () => Session.Run(HostDialogs.ResetMessageBoxes(ViewCatalog.Current)),
             _definition.Published.ValueUnsafe(), _definition.Help.IsSome, DisplayHelp,
-            static pages => Session.Run(ViewRegistration.OptionsDialogPages(pages)),
-            static (doc, pages) => Session.Run(ViewRegistration.DocumentPropertiesDialogPages(doc, pages)),
+            static pages => Session.Run(ViewRegistration.Pages(PageDialog.Options, None, pages)),
+            static (doc, pages) => Session.Run(ViewRegistration.Pages(PageDialog.DocumentProperties, Some(doc), pages)),
             static collection => Session.Run(ViewRegistration.ObjectPropertiesPages(collection)),
             options => Session.Run(
                 from saved in IO.lift(() => Optional(options.RhinoDoc).Filter(_ => !options.WriteGeometryOnly && options.WriteUserData && !options.WriteSelectedObjectsOnly))
@@ -249,7 +249,7 @@ public static partial class PlugInShell {
             Rendered(host, TDefinition.Definition));
 
     private static RenderMembers Rendered(RenderPlugIn host, RendererDefinition definition) =>
-        (doc => Session.Run(definition.RenderPage.Map(row => ViewRegistration.RenderOptionsDialogPage(row, doc)).IfNone(IO.pure(Option<OptionsDialogPage>.None)), Option<OptionsDialogPage>.None).ValueUnsafe(),
+        (doc => Session.Run(definition.RenderPage.Map(row => ViewRegistration.Tree(row, Some(doc))).IfNone(IO.pure(Option<OptionsDialogPage>.None)), Option<OptionsDialogPage>.None).ValueUnsafe(),
             (doc, mode, fastPreview) => Session.Run(Batches.Render(doc, mode, definition.Engine, new RenderStart.Full(fastPreview)), Result.Failure),
             (doc, mode, fastPreview, view, rect, inWindow) => Session.Run(Batches.Render(doc, mode, definition.Engine, new RenderStart.Region(fastPreview, view, rect, inWindow)), Result.Failure),
             definition.Features.Contains,
