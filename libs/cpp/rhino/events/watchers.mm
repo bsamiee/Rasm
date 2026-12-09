@@ -13,7 +13,6 @@
 #include <optional>
 #include <ranges>
 #include <span>
-#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -28,23 +27,6 @@
 #include "rhino/runtime/status.hpp"
 
 namespace rasm::rhino::events {
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-namespace {
-
-template <typename Notification>
-class Concrete final : public Notification {
-public:
-    using Notification::Notification;
-
-    auto Notify(const Notification::CParameters&) -> void override {}
-};
-
-template <typename Notification>
-concept Headless_aware = std::constructible_from<Concrete<Notification>, ON_UUID, bool, bool>;
-
-}
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -94,10 +76,19 @@ constexpr auto content_kinds = Correspondence{
 
 namespace {
 
+template <typename Notification>
+class Concrete final : public Notification {
+public:
+    using Notification::Notification;
+
+    auto Notify(const Notification::CParameters&) -> void override {}
+};
+
 struct Watch {
     ON_UUID product;
     rasm_rhino_event_kind kind;
-    rasm_rhino_headless_flags headless;
+    bool headless_documents;
+    bool headless_application;
 
     friend auto operator==(const Watch&, const Watch&) -> bool = default;
 };
@@ -138,14 +129,6 @@ struct Event {
         };
     }
 
-    // --- [DECODING]
-
-    static auto instances(const std::same_as<CRhRdkContentArray> auto&... contents) -> std::vector<rasm_rhino_uuid> {
-        std::vector<rasm_rhino_uuid> ids;
-        (ids.append_range(contents | std::views::transform([](const CRhRdkContent* content) { return std::bit_cast<rasm_rhino_uuid>(content->InstanceId()); })), ...);
-        return ids;
-    }
-
     // --- [CLASSIC]
 
     static auto of() -> Event { return {}; }
@@ -156,14 +139,16 @@ struct Event {
         return {.document = doc.RuntimeSerialNumber(), .serial = object.RuntimeSerialNumber(), .value = static_cast<std::uint32_t>(mesh_type)};
     }
 
-    static auto of(rasm_rhino_alias_event event, int alias_index) -> Event { return {.value = static_cast<std::uint32_t>(event), .index = alias_index}; }
-
-    static auto of(rasm_rhino_alias_event event, int alias_index, const CRhinoCommandAlias& old_settings) -> Event {
+    static auto of(rasm_rhino_alias_event event, int alias_index, std::optional<const CRhinoCommandAlias&> old_settings) -> Event {
         return {
-            .text = std::array{utf16_of(old_settings.m_alias), utf16_of(old_settings.m_macro)} | std::views::join_with(std::uint16_t{0}) | std::ranges::to<std::vector>(),
+            .text = old_settings
+                        .transform([](const CRhinoCommandAlias& settings) {
+                            return std::array{utf16_of(settings.m_alias), utf16_of(settings.m_macro)} | std::views::join_with(std::uint16_t{0}) | std::ranges::to<std::vector>();
+                        })
+                        .value_or(std::vector<std::uint16_t>{}),
             .value = static_cast<std::uint32_t>(event),
             .index = alias_index,
-            .flag = old_settings.IsInstant(),
+            .flag = old_settings.transform(&CRhinoCommandAlias::IsInstant).value_or(false),
         };
     }
 
@@ -202,41 +187,38 @@ struct Event {
 
     // --- [RENDERING]
 
+    static auto instances(const std::same_as<CRhRdkContentArray> auto&... contents) -> std::vector<rasm_rhino_uuid> {
+        return std::array{std::span{contents}...}
+               | std::views::join
+               | std::views::transform([](const CRhRdkContent* content) { return std::bit_cast<rasm_rhino_uuid>(content->InstanceId()); })
+               | std::ranges::to<std::vector>();
+    }
+
     static auto of(bool busy) -> Event { return {.flag = busy}; }
 
     static auto of(rasm_rhino_content_kind kind) -> Event { return {.value = static_cast<std::uint32_t>(kind)}; }
 
-    static auto of(const CRhinoObject& object) -> Event { return {.document = object.DocumentRuntimeSerialNumber(), .serial = object.RuntimeSerialNumber()}; }
-
-    static auto of(const CRhinoObject& object, const IRhRdkDecal& decal) -> Event {
-        return {.document = object.DocumentRuntimeSerialNumber(), .serial = object.RuntimeSerialNumber(), .value = decal.CRC()};
-    }
-
-    static auto of(const CRhinoObject& object, RDK_DECAL_CRC previous) -> Event {
-        return {.document = object.DocumentRuntimeSerialNumber(), .serial = object.RuntimeSerialNumber(), .previous = previous};
-    }
-
-    static auto of(const CRhinoObject& object, const IRhRdkDecal& decal, RDK_DECAL_CRC previous) -> Event {
-        return {.document = object.DocumentRuntimeSerialNumber(), .serial = object.RuntimeSerialNumber(), .value = decal.CRC(), .previous = previous};
+    static auto of(const CRhinoObject& object, std::optional<const IRhRdkDecal&> decal = std::nullopt, RDK_DECAL_CRC previous = 0U) -> Event {
+        return {.document = object.DocumentRuntimeSerialNumber(), .serial = object.RuntimeSerialNumber(), .value = decal.transform(&IRhRdkDecal::CRC).value_or(0U), .previous = previous};
     }
 
     static auto of(const CRhRdkDocument& rdk_document) -> Event { return {.document = rdk_document.RhinoDocSerial()}; }
 
-    template <typename Enumerator>
-        requires std::is_enum_v<Enumerator>
-    static auto of(const CRhRdkDocument& rdk_document, Enumerator enumerator) -> Event {
-        return {.document = rdk_document.RhinoDocSerial(), .value = static_cast<std::uint32_t>(enumerator)};
-    }
+    static auto of(const CRhRdkDocument& rdk_document, rasm_rhino_rendering_info info) -> Event { return {.document = rdk_document.RhinoDocSerial(), .value = static_cast<std::uint32_t>(info)}; }
 
-    static auto of(const CRhRdkDocument& rdk_document, rasm_rhino_render_mesh_change change, const CRhinoObject& object) -> Event {
-        return {.document = rdk_document.RhinoDocSerial(), .serial = object.RuntimeSerialNumber(), .value = static_cast<std::uint32_t>(change)};
+    static auto of(const CRhRdkDocument& rdk_document, rasm_rhino_render_mesh_change change, std::optional<const CRhinoObject&> object) -> Event {
+        return {
+            .document = rdk_document.RhinoDocSerial(),
+            .serial = object.transform([](const CRhinoObject& changed) { return changed.RuntimeSerialNumber(); }).value_or(0U),
+            .value = static_cast<std::uint32_t>(change),
+        };
     }
 
     static auto of(const CRhRdkDocument& rdk_document, const CRhRdkUuidCollection& excluded) -> Event {
         CRhRdkUuidCollection walked{excluded};
         walked.ResetIterator();
         Event event{.document = rdk_document.RhinoDocSerial()};
-        for (UUID next{}; std::cmp_less(event.ids.size(), walked.Count()) && walked.Next(next);) {
+        for (UUID next{}; walked.Next(next);) {
             event.ids.push_back(std::bit_cast<rasm_rhino_uuid>(next));
         }
         return event;
@@ -254,14 +236,16 @@ struct Event {
         };
     }
 
-    static auto of(const CRhRdkContent& content) -> Event { return {.id = std::bit_cast<rasm_rhino_uuid>(content.InstanceId()), .document = CRhinoDoc::RuntimeSerialNumber(content.DocumentAssoc())}; }
+    static auto of(std::optional<const CRhRdkContent&> content) -> Event {
+        return content
+            .transform([](const CRhRdkContent& held) -> Event { return {.id = std::bit_cast<rasm_rhino_uuid>(held.InstanceId()), .document = CRhinoDoc::RuntimeSerialNumber(held.DocumentAssoc())}; })
+            .value_or(Event{});
+    }
 
     static auto of(const CRhRdkContent& content, const UUID& group, const UUID& previous) -> Event {
-        return {
-            .ids = {std::bit_cast<rasm_rhino_uuid>(group), std::bit_cast<rasm_rhino_uuid>(previous)},
-            .id = std::bit_cast<rasm_rhino_uuid>(content.InstanceId()),
-            .document = CRhinoDoc::RuntimeSerialNumber(content.DocumentAssoc()),
-        };
+        Event event = of(content);
+        event.ids = {std::bit_cast<rasm_rhino_uuid>(group), std::bit_cast<rasm_rhino_uuid>(previous)};
+        return event;
     }
 
     static auto of(const CRhRdkContentArray& selected, const CRhRdkContentArray& editable, const UUID& editor) -> Event {
@@ -407,11 +391,8 @@ public:
     }
 
     auto AliasTableEvent(alias_event event, const CRhinoAppAliasList&, int alias_index, const CRhinoCommandAlias* old_settings) -> void override {
-        const std::optional<rasm_rhino_alias_event> encoded = alias_events.encode(event);
-        if (encoded && old_settings != nullptr) {
-            deliver(rasm_rhino_event_kind_alias_table, *encoded, alias_index, *old_settings);
-        } else if (encoded) {
-            deliver(rasm_rhino_event_kind_alias_table, *encoded, alias_index);
+        if (const std::optional<rasm_rhino_alias_event> encoded = alias_events.encode(event)) {
+            deliver(rasm_rhino_event_kind_alias_table, *encoded, alias_index, borrowed(old_settings));
         }
     }
 
@@ -471,13 +452,7 @@ public:
 
     auto OnContentBlossomBegin(const CRhRdkBasicMaterial& material) -> void override { notify(rasm_rhino_event_kind_content_blossom_begin, material); }
 
-    auto OnContentBlossomEnd(const CRhRdkBasicMaterial* blossom) -> void override {
-        if (blossom != nullptr) {
-            deliver(rasm_rhino_event_kind_content_blossom_end, *blossom);
-        } else {
-            deliver(rasm_rhino_event_kind_content_blossom_end);
-        }
-    }
+    auto OnContentBlossomEnd(const CRhRdkBasicMaterial* blossom) -> void override { deliver(rasm_rhino_event_kind_content_blossom_end, borrowed(blossom)); }
 
     auto OnContentGroupIdChanged(const CRhRdkContent& content, const UUID& group, const UUID& previous) -> void override {
         deliver(rasm_rhino_event_kind_content_group_id_changed, content, group, previous);
@@ -514,17 +489,14 @@ public:
     auto OnUserDataTransformed(const CRhinoObject& obj) -> void override { deliver(rasm_rhino_event_kind_user_data_transformed, obj); }
 
     auto OnCustomRenderMeshesChanged(const CRhRdkDocument& rdk_document, const CRhinoObject* object, eCRMChanged crmc) -> void override {
-        const std::optional<rasm_rhino_render_mesh_change> encoded = render_mesh_changes.encode(crmc);
-        if (encoded && object != nullptr) {
-            deliver(rasm_rhino_event_kind_custom_render_meshes_changed, rdk_document, *encoded, *object);
-        } else if (encoded) {
-            deliver(rasm_rhino_event_kind_custom_render_meshes_changed, rdk_document, *encoded);
+        if (const std::optional<rasm_rhino_render_mesh_change> encoded = render_mesh_changes.encode(crmc)) {
+            deliver(rasm_rhino_event_kind_custom_render_meshes_changed, rdk_document, *encoded, borrowed(object));
         }
     }
 
     auto OnDecalAdded(const CRhinoObject& obj, const IRhRdkDecal& decal) -> void override { deliver(rasm_rhino_event_kind_decal_changed, obj, decal); }
 
-    auto OnDecalDeleted(const CRhinoObject& obj, RDK_DECAL_CRC old_decal_crc) -> void override { deliver(rasm_rhino_event_kind_decal_changed, obj, old_decal_crc); }
+    auto OnDecalDeleted(const CRhinoObject& obj, RDK_DECAL_CRC old_decal_crc) -> void override { deliver(rasm_rhino_event_kind_decal_changed, obj, std::nullopt, old_decal_crc); }
 
     auto OnDecalModified(const CRhinoObject& obj, const IRhRdkDecal& decal, RDK_DECAL_CRC old_decal_crc) -> void override { deliver(rasm_rhino_event_kind_decal_changed, obj, decal, old_decal_crc); }
 
@@ -594,8 +566,7 @@ namespace {
 // --- [STARTS]
 
 auto start_event_watcher(const Watch& watch) -> std::expected<std::unique_ptr<Watcher>, Refusal> {
-    auto made = std::make_unique<Event_watcher>(
-        watch, magic_enum::enum_flags_test(watch.headless, rasm_rhino_headless_flags_documents), magic_enum::enum_flags_test(watch.headless, rasm_rhino_headless_flags_application));
+    auto made = std::make_unique<Event_watcher>(watch, watch.headless_documents, watch.headless_application);
     made->Register();
     return made;
 }
@@ -603,15 +574,10 @@ auto start_event_watcher(const Watch& watch) -> std::expected<std::unique_ptr<Wa
 template <typename Notification, const ON_UUID*... Identity>
 auto start_notification_watcher(const Watch& watch) -> std::expected<std::unique_ptr<Watcher>, Refusal> {
     std::unique_ptr<Notification_watcher<Notification>> made = [&watch] {
-        if constexpr (sizeof...(Identity) != 0U) {
-            return std::make_unique<Notification_watcher<Notification>>(watch, watch.product, *Identity...);
-        } else if constexpr (Headless_aware<Notification>) {
-            return std::make_unique<Notification_watcher<Notification>>(watch,
-                                                                        watch.product,
-                                                                        magic_enum::enum_flags_test(watch.headless, rasm_rhino_headless_flags_documents),
-                                                                        magic_enum::enum_flags_test(watch.headless, rasm_rhino_headless_flags_application));
+        if constexpr (std::constructible_from<Concrete<Notification>, ON_UUID, bool, bool>) {
+            return std::make_unique<Notification_watcher<Notification>>(watch, watch.product, watch.headless_documents, watch.headless_application);
         } else {
-            return std::make_unique<Notification_watcher<Notification>>(watch, watch.product);
+            return std::make_unique<Notification_watcher<Notification>>(watch, watch.product, *Identity...);
         }
     }();
     return require(made->Register(), Refusal::declined).transform([&made] -> std::unique_ptr<Watcher> { return std::move(made); });
@@ -701,7 +667,12 @@ State::~State() {
 auto State::watch(rasm_rhino_event_kind kind, rasm_rhino_headless_flags headless, const ON_UUID& subject, rasm_rhino_event_watcher_callbacks callbacks) -> std::expected<rasm_rhino_handle, Refusal> {
     return flag_set_of(headless)
         .and_then([this, kind](rasm_rhino_headless_flags flags) -> std::expected<std::size_t, Refusal> {
-            const Watch watch{.product = product_, .kind = kind, .headless = flags};
+            const Watch watch{
+                .product = product_,
+                .kind = kind,
+                .headless_documents = magic_enum::enum_flags_test(flags, rasm_rhino_headless_flags_documents),
+                .headless_application = magic_enum::enum_flags_test(flags, rasm_rhino_headless_flags_application),
+            };
             const auto idle = std::ranges::find_if(*watchers, [&watch](const std::unique_ptr<Watcher>& watcher) { return watcher->idle_for(watch); });
             if (idle != watchers->end()) {
                 return static_cast<std::size_t>(idle - watchers->begin());
