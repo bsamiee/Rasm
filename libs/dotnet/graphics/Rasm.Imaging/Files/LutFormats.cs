@@ -213,7 +213,11 @@ public sealed partial class LutFormat {
         select Rows(Rows(new StringBuilder(), Quantized(Ramp(lattice.Size, 0f, 1f), mesh), lattice.Size), codes.Codes, 3).ToString();
 
     private static Fin<ColorTransform> ParseCsp(string text) =>
-        from scan in Scan.Of(Unmarked(text), [CspLut, Csp1D, Csp3D])
+        from scan in Scan.Of(
+            text.IndexOf(MetadataBegin, StringComparison.OrdinalIgnoreCase) is var begin and >= 0 && text.IndexOf(MetadataEnd, begin, StringComparison.OrdinalIgnoreCase) is var end and >= 0
+                ? string.Concat(text.AsSpan(0, begin), new string('\n', System.MemoryExtensions.Count(text.AsSpan(begin, end - begin), '\n')), text.AsSpan(end + MetadataEnd.Length))
+                : text,
+            [CspLut, Csp1D, Csp3D])
         let cube = scan.Keywords.ContainsKey(Csp3D)
         from _ in Fault.Unless(scan.Keywords.ContainsKey(CspLut) && scan.Keywords.ContainsKey(Csp1D) != cube, ImagingReason.Malformed, CspLut)
         from prelut in Prelut(scan)
@@ -228,7 +232,12 @@ public sealed partial class LutFormat {
                Across(prelut.Channels, static held => held.Inputs[0] + ((1f - held.Outputs[0]) * (held.Inputs[1] - held.Inputs[0]) / (held.Outputs[1] - held.Outputs[0]))))
             : s_unitDomain
         from body in cube ? Lattice(shape.Edge, rows, domain) : Curve(rows, domain)
-        from shaper in linear || prelut.Channels.ForAll(static held => held.Inputs.AsSpan().SequenceEqual(held.Outputs)) ? Option<ColorTransform>.None : Splined(prelut.Channels).Map(Some)
+        from shaper in linear || prelut.Channels.ForAll(static held => held.Inputs.AsSpan().SequenceEqual(held.Outputs))
+            ? Option<ColorTransform>.None
+            : prelut.Channels.Map(static held => Sampled(held.Inputs, held.Outputs)).Strict() switch {
+                var curves => Lut1D.From(Interleaved(curves[0], curves[1], curves[2]), Across(prelut.Channels, static held => held.Inputs[0]), Across(prelut.Channels, static held => held.Inputs[^1]))
+                    .Map(static curve => Some<ColorTransform>(new ColorTransform.ChannelCurve(curve))),
+            }
         select ColorTransform.Of([.. shaper.ToSeq(), body]);
 
     private static Option<string> RenderCsp(ColorTransform table, string name) =>
@@ -260,12 +269,6 @@ public sealed partial class LutFormat {
             (channels, next) = (channels.Add((inputs, outputs)), next + (count < 2 ? 1 : 3));
         }
         return (channels, next);
-    }
-
-    private static Fin<ColorTransform> Splined(Seq<(float[] Inputs, float[] Outputs)> channels) {
-        float[][] curves = [.. channels.Map(static held => Sampled(held.Inputs, held.Outputs))];
-        return Lut1D.From(Interleaved(curves[0], curves[1], curves[2]), Across(channels, static held => held.Inputs[0]), Across(channels, static held => held.Inputs[^1]))
-            .Map(static curve => (ColorTransform)new ColorTransform.ChannelCurve(curve));
     }
 
     private static float[] Sampled(float[] inputs, float[] outputs) {
@@ -350,11 +353,6 @@ public sealed partial class LutFormat {
             ramped = float.Abs(mesh[at] - (at * mesh[^1] / (mesh.Length - 1))) <= 1f;
         return ramped;
     }
-
-    private static string Unmarked(string text) =>
-        text.IndexOf(MetadataBegin, StringComparison.OrdinalIgnoreCase) is var begin and >= 0 && text.IndexOf(MetadataEnd, begin, StringComparison.OrdinalIgnoreCase) is var end and >= 0
-            ? string.Concat(text.AsSpan(0, begin), new string('\n', System.MemoryExtensions.Count(text.AsSpan(begin, end - begin), '\n')), text.AsSpan(end + MetadataEnd.Length))
-            : text;
 
     private static float[] Ramp(int length, float low, float high) {
         float[] positions = GC.AllocateUninitializedArray<float>(length);
