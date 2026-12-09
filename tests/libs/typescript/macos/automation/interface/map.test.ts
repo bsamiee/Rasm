@@ -329,7 +329,7 @@ it.effect(
 );
 
 it.effect(
-    'writes each changed container as its change folds, a re-read included, and leaves the opener unwritten when a reopening finds its link held',
+    'writes each container whose remembered content changed as its change folds, leaves a re-read showing nothing new unwritten, and leaves the opener unwritten when a reopening finds its link held',
     Effect.fnUntraced(function* () {
         const [opened, observed] = yield* Effect.all([store, newDocument]);
         const again = observed.map((read) => ({ ...read, at: DateTime.add(read.at, { minutes: 1 }) }));
@@ -351,10 +351,10 @@ it.effect(
             { first: between.first, reread: between.reread, closed },
             {
                 first: { layout: [{ last: instant(0) }], dialog: [{ last: instant(1) }] },
-                reread: { layout: [{ last: instant(1) }], dialog: [{ last: instant(2) }] },
-                closed: { layout: [{ last: instant(1) }], dialog: [{ last: instant(3) }] },
+                reread: { layout: [{ last: instant(0) }], dialog: [{ last: instant(1) }] },
+                closed: { layout: [{ last: instant(0) }], dialog: [{ last: instant(3) }] },
             },
-            'each change reaches the store as it folds, with the map open and after its close',
+            'each change reaches the store as it folds, with the map open and after its close, and a re-read showing nothing new reaches none',
         );
         assert.deepStrictEqual(between.opener?.controls[NEW]?.opens, Option.some(DIALOG), 'the opener links the dialog it opened');
         assert.strictEqual(between.held, between.opener, 'a reopening whose opener already links it leaves the opener as it was');

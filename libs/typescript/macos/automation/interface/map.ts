@@ -30,10 +30,12 @@ const HISTORY = { builds: 8, openers: 4 } as const;
 const RETIREMENT = { misses: 3, revisions: 2 } as const;
 const STATIC = Struct.keys(Struct.omit(Element.ControlDescriptor.fields, ['label', 'options', 'opens']));
 const ALIKE = ['parent', 'role', 'kind', 'help'] as const;
+const VOLATILE = ['last', 'missed'] as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const PROVEN = Action.Outcome.fields.outcomes.value.success.fields.proof.pick(['accepted', 'change', 'value', 'scrollLimit']);
+const Remembered = Element.Observation.fields.kind.pick(['window', 'dialog', 'panel', 'sheet', 'popover', 'drawer', 'prompt', 'menuBar', 'statusItem', 'menu']);
 const Stats = Schema.Struct({
     seen: Schema.Natural,
     missed: Schema.Natural,
@@ -48,7 +50,8 @@ const Stats = Schema.Struct({
 const entry = <Atoms extends Schema.Top>(atoms: Atoms) =>
     Schema.Struct({
         container: Schema.Struct({
-            ...Struct.pick(Element.Observation.fields, ['kind', 'title', 'modal', 'layer', 'size', 'default', 'cancel', 'close']),
+            kind: Remembered,
+            ...Struct.pick(Element.Observation.fields, ['title', 'modal', 'layer', 'size', 'default', 'cancel', 'close']),
             openers: Schema.Array(Schema.Struct({ ...Element.Opener.fields, stats: Stats })),
             stats: Stats,
             scopes: Schema.Array(Schema.Struct({ at: Schema.DateTimeUtcFromString, atoms })),
@@ -220,7 +223,10 @@ class InterfaceMap extends Data.Class<{ readonly application: typeof application
     static readonly empty = new InterfaceMap({ application: { builds: [], options: {}, cursors: {} }, containers: {} });
 
     observe(read: typeof Element.Observation.Type, user: Pick<UserInfo<string>, 'username' | 'homedir'>): readonly [readonly Change[], InterfaceMap] {
-        const { build, container, opened } = read;
+        const { build, container, opened, kind } = read;
+        if (!Schema.is(Remembered)(kind)) {
+            return [[], this];
+        }
         const { username, homedir } = user;
         const texts = Array.sort(Array.dedupe([...read.documents.flatMap((path) => [path, basename(path), basename(path, extname(path))]), homedir, username].filter(String.isNonEmpty)), Order.mapInput(Order.flip(Order.Number), String.length));
         const pattern = Array.isReadonlyArrayNonEmpty(texts) ? new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])(?:${texts.map(RegExp.escape).join('|')})(?![\\p{L}\\p{M}\\p{N}])`, 'gu') : undefined;
@@ -314,7 +320,8 @@ class InterfaceMap extends Data.Class<{ readonly application: typeof application
         }));
         const kept: Container = {
             container: {
-                ...Struct.pick(read, ['kind', 'modal', 'layer', 'size', 'default', 'cancel', 'close']),
+                kind,
+                ...Struct.pick(read, ['modal', 'layer', 'size', 'default', 'cancel', 'close']),
                 title: Option.map(read.title, hide),
                 openers: Array.take(
                     Array.dedupeWith([...Option.toArray(lead), ...last.openers], (left, right) => left.container === right.container && left.control === right.control),
@@ -444,7 +451,9 @@ class Session {
     #change<A>(step: (map: InterfaceMap) => readonly [A, InterfaceMap]) {
         return SynchronizedRef.modifyEffect(this.#state, (map) => {
             const [value, next] = step(map);
-            const rows = Array.filterMap(Record.toEntries(next.containers), ([locator, body]) => (body === map.containers[locator] ? Result.failVoid : Result.succeed({ bundle: this.#bundle, language: this.#language, locator, body })));
+            const rows = Array.filterMap(Record.toEntries(next.containers), ([locator, body]) =>
+                Option.exists(Record.get(map.containers, locator), (held) => held === body || Equal.equals(lasting(held), lasting(body))) ? Result.failVoid : Result.succeed({ bundle: this.#bundle, language: this.#language, locator, body }),
+            );
             const writes = [...(next.application === map.application ? [] : [Table.upsert(applications, [{ bundle: this.#bundle, language: this.#language, body: next.application }])]), ...(Array.isReadonlyArrayNonEmpty(rows) ? [Table.upsert(containers, rows)] : [])];
             return this.#sql.withTransaction(Effect.all(writes)).pipe(Effect.when(Effect.succeed(Array.isReadonlyArrayNonEmpty(writes))), Effect.as([value, next] as const), Effect.provideContext(this.#services));
         });
@@ -488,6 +497,10 @@ class Session {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const conditionSubject = Element.Condition.matchOrElse({ value: ({ _tag, at }) => ({ _tag, at }) }, ({ _tag }) => ({ _tag }));
+const lasting = ({ container, controls }: Container) => ({
+    container: { ...container, stats: Struct.omit(container.stats, VOLATILE), scopes: container.scopes.map(Struct.get('atoms')) },
+    controls: Record.map(controls, (control) => ({ ...control, stats: Struct.omit(control.stats, VOLATILE) })),
+});
 const describedControls = Optic.id<InterfaceDescription>()
     .key('containers')
     .forEach((container) => container.key('controls'));
