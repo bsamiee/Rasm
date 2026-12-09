@@ -45,7 +45,13 @@ internal static class Marks {
             (Canvas: canvas, Pass: pass, Layout: layout, Context: context, Key: new MarkKey(figure, frame, context.Pen(layout.Style)), Lead: context.Lead(layout)),
             @default: static (held, _) => Traced(held.Canvas, held.Pass, held.Layout, held.Context, held.Key, held.Lead),
             points: static (held, points) => Points(held.Canvas, held.Pass, held.Layout, held.Context, held.Key, points, held.Lead),
-            field: static (held, field) => Field(held.Canvas, held.Pass, held.Layout, held.Key, field, held.Lead));
+            field: static (held, field) => held.Pass.Cache.Fields.GetOrAdd((held.Key, held.Lead), () => Ramp(held.Layout.Style.Cascaded.Scale.Match(
+                    Some: scale => Resolved(held.Layout, scale),
+                    None: () => fraction => held.Lead.Map(color => color.WithAlpha(color.Alpha * (float)fraction))))
+                .Map(ramp => FieldPaint(ramp, field, held.Key.Frame))).Iter(paint => {
+                    if (held.Key.Frame.Plane.Separable) held.Canvas.DrawPath(held.Pass.Cache.Interiors.GetOrAdd(held.Key, () => Outline.Of(path => field.Interior(path, held.Key.Frame, held.Key.Pen))).Path, paint);
+                    else held.Pass.Cache.Meshes.GetOrAdd(held.Key, () => Meshes(field, held.Key.Frame)).Iter(vertices => held.Canvas.DrawVertices(vertices, SKBlendMode.Modulate, paint));
+                }));
 
     private static void Points(SKCanvas canvas, Painter.Pass pass, LayoutNode layout, Context context, MarkKey key, Figure.Points points, Option<SKColorF> lead) {
         if (points is not { Marker.IsNone: true, Sizes.IsNone: true, Values.IsNone: true, Opacity.IsNone: true }) {
@@ -131,15 +137,6 @@ internal static class Marks {
          select mapped).IfNone(color);
 
     // --- [FIELDS]
-
-    private static void Field(SKCanvas canvas, Painter.Pass pass, LayoutNode layout, MarkKey key, Figure.Field field, Option<SKColorF> lead) =>
-        pass.Cache.Fields.GetOrAdd((key, lead), () => Ramp(layout.Style.Cascaded.Scale.Match(
-                Some: scale => Resolved(layout, scale),
-                None: () => fraction => lead.Map(color => color.WithAlpha(color.Alpha * (float)fraction))))
-            .Map(ramp => FieldPaint(ramp, field, key.Frame))).Iter(paint => {
-                if (key.Frame.Plane.Separable) canvas.DrawPath(pass.Cache.Interiors.GetOrAdd(key, () => Outline.Of(path => field.Interior(path, key.Frame, key.Pen))).Path, paint);
-                else pass.Cache.Meshes.GetOrAdd(key, () => Meshes(field, key.Frame)).Iter(vertices => canvas.DrawVertices(vertices, SKBlendMode.Modulate, paint));
-            });
 
     private static SKPaint FieldPaint(SKImage ramp, Figure.Field field, PlotFrame frame) {
         using SKImage owned = ramp;

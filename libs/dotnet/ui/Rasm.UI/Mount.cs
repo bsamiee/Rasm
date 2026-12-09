@@ -287,11 +287,9 @@ public sealed record Mount {
     internal Mount Refocused(Option<Focus> next) =>
         next.Map(static focus => focus.Element) == Focused ? Unhandled : (this with { Routing = Routing with { Focus = next } }).Unhandled;
 
-    internal Option<Seq<Key>> Element(Seq<Key> owner, Seq<Key> over) => over.Inits.Rev().TakeWhile(prefix => prefix.Count >= owner.Count).Find(Elements.ContainsKey) | Entry(owner);
-
-    private Option<Seq<Key>> Entry(Seq<Key> stop) =>
-        Scene.Index.Find(stop).Bind(layout => (layout.Lead.ToSeq() + layout.Preorder.Map(static held => held.Path))
-            .Find(entry => Elements.ContainsKey(entry) && Scene.Owner(entry).Exists(owner => owner.Path == stop)));
+    internal Option<Seq<Key>> Element(Seq<Key> owner, Seq<Key> over) => over.Inits.Rev().TakeWhile(prefix => prefix.Count >= owner.Count).Find(Elements.ContainsKey)
+        | Scene.Index.Find(owner).Bind(layout => (layout.Lead.ToSeq() + layout.Preorder.Map(static held => held.Path))
+            .Find(entry => Elements.ContainsKey(entry) && Scene.Owner(entry).Exists(held => held.Path == owner)));
 
     // --- [LOOKUPS]
 

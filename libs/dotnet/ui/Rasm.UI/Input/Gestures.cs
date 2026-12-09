@@ -90,19 +90,19 @@ internal sealed record Session<TState>(TState Start, Seq<Receiver<TState>> Recei
 
     private Seq<(Receiver<TState> Receiver, int Index)> Indexed => Receivers.Map(static (receiver, index) => (Receiver: receiver, Index: index));
 
-    private Track Tracked =>
-        new(gesture => Step(Start, gesture).Match(Some: state => Continued(state, Drags(gesture)), None: () => Continued(Last, Dragging)), gesture => Finished(Released(Step(Start, gesture).IfNone(Last))),
-            () => Indexed.Filter(held => Opened.Contains(held.Index)).Choose(static held => held.Receiver.Emit(Edit.Cancel<TState>()))) {
-            Cursor = Dragging && Cursor == CursorShape.Grab ? CursorShape.Grabbing : Cursor,
-            Detent = Detent(Last),
-            Preview = Preview(Last),
-            Lifted = Dragging ? Lifted(Last) : None,
-        };
-
     private Reply Continued(TState state, bool dragging) {
         Seq<(int Index, IO<Unit> Effect)> moved = Indexed.Filter(held => !held.Receiver.Same(Last, state))
             .Choose(held => held.Receiver.Emit(Edit.Of(Opened.Contains(held.Index) ? EditPhase.Preview : EditPhase.Begin, state)).Map(effect => (held.Index, effect)));
-        return new(moved.Map(static held => held.Effect), Some((this with { Last = state, Dragging = dragging, Opened = Opened.Union(moved.Map(static held => held.Index)) }).Tracked));
+        return new(moved.Map(static held => held.Effect), Some((this with { Last = state, Dragging = dragging, Opened = Opened.Union(moved.Map(static held => held.Index)) }) switch {
+            var next => new Track(gesture => next.Step(next.Start, gesture).Match(Some: held => next.Continued(held, Drags(gesture)), None: () => next.Continued(next.Last, next.Dragging)),
+                gesture => next.Finished(next.Released(next.Step(next.Start, gesture).IfNone(next.Last))),
+                () => next.Indexed.Filter(held => next.Opened.Contains(held.Index)).Choose(static held => held.Receiver.Emit(Edit.Cancel<TState>()))) {
+                Cursor = next.Dragging && next.Cursor == CursorShape.Grab ? CursorShape.Grabbing : next.Cursor,
+                Detent = next.Detent(next.Last),
+                Preview = next.Preview(next.Last),
+                Lifted = next.Dragging ? next.Lifted(next.Last) : None,
+            },
+        }));
     }
 
     private Seq<IO<Unit>> Finished(TState state) =>

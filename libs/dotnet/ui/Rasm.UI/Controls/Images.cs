@@ -191,7 +191,15 @@ public sealed record Gallery<TItem>(Seq<TItem> Items, Func<TItem, Key> Keyed, Fu
         Seq<(Key Key, TItem Item, int Number)> entries = Items.Map((item, index) => (Key: Keyed(item), Item: item, Number: index + 1)).Strict();
         HashMap<Key, (Key Key, TItem Item, int Number)> keyed = toHashMap(entries.Map(static entry => (entry.Key, entry)));
         return new View.Scroll(PhysicalAxis.Vertical, (Choice(entries.Map(static entry => entry.Key)).Drawn(
-            key => TileView(keyed[key], culture), PhysicalAxis.Vertical, new Tracks([new Sizing.Fixed(TileSide)]) { AutoFill = true }, Realized) with {
+            key => keyed[key] switch {
+                var entry => Label(entry.Item) switch {
+                    var label => new View.Overlay(new ImageTile(Tiles.Shown(entry.Key)).Drawn,
+                    (Numbered ? Seq<View>(new View.Text([entry.Number.ToString(culture)]) { Role = StyleRole.OverlayCaption }) : [])
+                    + Overlay(entry.Item).Add(new View.Text([label]) { Role = StyleRole.OverlayCaption, MaxLines = 1, Width = Sizing.Grow.Unit, Align = UnitPoint.Bottom })) {
+                        Accessible = new Accessible { Label = label, Shortcut = Numbered && entry.Number <= 9 ? Some(entry.Number.ToString(CultureInfo.InvariantCulture)) : None },
+                    },
+                },
+            }, PhysicalAxis.Vertical, new Tracks([new Sizing.Fixed(TileSide)]) { AutoFill = true }, Realized) with {
             Extent = TileSide / (float)Aspect,
             Lift = File.Map(file => Lift.Of(keys => new Transfer.Files(keys.Choose(key => keyed.Find(key)).Choose(entry => file(entry.Item))))),
             Drop = Dropped.Map(static dropped => Drop.Of<Transfer.Files>((files, target, placement) => dropped(files.Paths, target, placement))),
@@ -205,13 +213,4 @@ public sealed record Gallery<TItem>(Seq<TItem> Items, Func<TItem, Key> Keyed, Fu
         Tiles.Requested(
             Items.Map(item => (Key: Keyed(item), Item: item)).Filter(entry => Realized.Contains(entry.Key)),
             SKRectI.Ceiling(SKRect.Create(TileSide * scale, TileSide / (float)Aspect * scale)).Size);
-
-    private View.Overlay TileView((Key Key, TItem Item, int Number) entry, CultureInfo culture) =>
-        Label(entry.Item) switch {
-            var label => new(new ImageTile(Tiles.Shown(entry.Key)).Drawn,
-            (Numbered ? Seq<View>(new View.Text([entry.Number.ToString(culture)]) { Role = StyleRole.OverlayCaption }) : [])
-            + Overlay(entry.Item).Add(new View.Text([label]) { Role = StyleRole.OverlayCaption, MaxLines = 1, Width = Sizing.Grow.Unit, Align = UnitPoint.Bottom })) {
-                Accessible = new Accessible { Label = label, Shortcut = Numbered && entry.Number <= 9 ? Some(entry.Number.ToString(CultureInfo.InvariantCulture)) : None },
-            },
-        };
 }

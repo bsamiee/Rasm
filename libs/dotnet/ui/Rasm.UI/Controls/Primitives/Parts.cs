@@ -130,7 +130,14 @@ public abstract record Part {
         internal override Option<Reply> Began(Gesture gesture, HitTarget aim) =>
             from press in Optional(gesture as Gesture.Press)
             from session in Item(aim.Hit, aim.Owner.Layout).Map(key => Session(Reorder.IsSome ? CursorShape.Grab : CursorShape.Default) with {
-                Step = (start, gesture) => gesture is Gesture.Press press ? Some(Pressed(start, key, press, aim)) : None,
+                Step = (start, gesture) => Optional(gesture as Gesture.Press).Map(press => start.Value.Pressed(Items, key, press.Modifiers, press.Clicked) switch {
+                    var selection => start with {
+                        Value = selection,
+                        Order = Reorder.IsSome && press.Dragged.IsSome && (aim.Owner.Layout.View.Lift.IsNone || aim.Scene.Covers(press.At))
+                            ? Ordered(Moving(selection, key), Framed(aim).Find(tile => tile.Frame.Contains(press.At)).Map(static tile => tile.Item))
+                            : Items,
+                    },
+                }),
                 Lifted = state => aim.Owner.Layout.View.Lift.Map(lift => Moving(state.Value, key) switch {
                     var moving => (new Transfer.Keys(Paths(aim.Owner.Layout, moving)), lift.Payload(moving)),
                 }),
@@ -178,12 +185,6 @@ public abstract record Part {
                 + Reorder.Map(static reorder => Receiver<(Selection Value, Seq<Key> Order, Option<Figure> Outline)>.Of(static held => held.Order, edit => Some(reorder(edit)))).ToSeq(),
                 cursor) {
                 Preview = static held => held.Outline,
-            };
-
-        private (Selection Value, Seq<Key> Order, Option<Figure> Outline) Pressed((Selection Value, Seq<Key> Order, Option<Figure> Outline) start, Key key, Gesture.Press press, HitTarget aim) =>
-            start.Value.Pressed(Items, key, press.Modifiers, press.Clicked) switch {
-                var selection when press.Dragged.IsNone || (aim.Owner.Layout.View.Lift.IsSome && !aim.Scene.Covers(press.At)) => start with { Value = selection, Order = Items },
-                var selection => start with { Value = selection, Order = Reorder.IsSome ? Ordered(Moving(selection, key), Framed(aim).Find(tile => tile.Frame.Contains(press.At)).Map(static tile => tile.Item)) : Items },
             };
 
         private Session<(Selection Value, Seq<Key> Order, Option<Figure> Outline)> Enclosing(HitTarget aim) =>
@@ -423,7 +424,15 @@ public abstract record Part {
         internal override Option<Reply> Began(Gesture gesture, HitTarget aim) =>
             from press in Optional(gesture as Gesture.Press)
             from text in aim.Owner.Layout.TextNode
-            from reply in (Spanning(text) with { Step = (_, next) => next is Gesture.Press moved ? Some(Spanned(text, aim.Owner.Bounds.Location, moved)) : None }).Began(press)
+            from reply in (Spanning(text) with {
+                Step = (_, next) => Optional(next as Gesture.Press).Map(moved => (Caret(text, aim.Owner.Bounds.Location, moved.From), Caret(text, aim.Owner.Bounds.Location, moved.At), moved.Clicks) switch {
+                    (var start, var end, <= 1) => new TextRange(start, end),
+                    (var start, var end, 2) => toSeq(text.Typeset.Source.WordBoundaryIndicies) switch {
+                        var stops => new TextRange(stops.Filter(stop => stop <= int.Min(start, end)).Last.IfNone(0), stops.Find(stop => stop > int.Max(start, end)).IfNone(text.Typeset.Source.Length)),
+                    },
+                    _ => Whole(text),
+                }),
+            }).Began(press)
             select reply;
 
         internal override Option<Reply> Performed(Gesture gesture, HitTarget aim) =>
@@ -436,21 +445,9 @@ public abstract record Part {
         private Session<TextRange> Spanning(LayoutNode.Text text) =>
             new(text.Typeset.Text.Selected.IfNone(new TextRange(0)), [Receiver<TextRange>.Of(static range => range, edit => Some(Edited(edit)))], CursorShape.Text);
 
-        private static TextRange Spanned(LayoutNode.Text text, SKPoint origin, Gesture.Press press) =>
-            (Caret(text, origin, press.From), Caret(text, origin, press.At), press.Clicks) switch {
-                (var from, var to, <= 1) => new TextRange(from, to),
-                (var from, var to, 2) => Worded(text.Typeset.Source, int.Min(from, to), int.Max(from, to)),
-                _ => Whole(text),
-            };
-
         private static TextRange Whole(LayoutNode.Text text) => new(0, text.Typeset.Source.Length);
 
         private static int Caret(LayoutNode.Text text, SKPoint origin, SKPoint at) =>
             text.Typeset.HitTest(new SKPoint(at.X - origin.X - text.Origin.X, at.Y - origin.Y - text.Origin.Y)).ClosestCodePointIndex;
-
-        private static TextRange Worded(TextBlock block, int low, int high) =>
-            toSeq(block.WordBoundaryIndicies) switch {
-                var stops => new(stops.Filter(stop => stop <= low).Last.IfNone(0), stops.Find(stop => stop > high).IfNone(block.Length)),
-            };
     }
 }

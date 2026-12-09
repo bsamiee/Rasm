@@ -87,7 +87,18 @@ public sealed record Graph<TNode>(Seq<TNode> Nodes, Func<TNode, Key> Key, Func<T
             HashMap<Socket, Slot> slots = toHashMap(toSeq(ports.Values).Flatten().Map(static slot => (slot.Socket, slot)));
             HashMap<Key, View.Pin> faces = toHashMap(nodes.Map(node => (node.Key, Faced(node, boxes[node.Key], ports[node.Key], slots, keys))));
             Seq<(Group Group, SKRect Box)> groups = Groups.Choose(group => group.Framed(boxes, Row.Y).Map(box => (group, box))).Strict();
-            Part.Viewport navigation = Navigation with { Rest = Fitted(toSeq(boxes.Values) + groups.Map(static group => group.Box)).IfNone(Navigation.Rest) };
+            Part.Viewport navigation = Navigation with {
+                Rest = (from content in Group.Enclosing(toSeq(boxes.Values) + groups.Map(static held => held.Box), Row.Y)
+                        from across in View.Dimension(PhysicalAxis.Horizontal)
+                        from up in View.Dimension(PhysicalAxis.Vertical)
+                        from ratio in View.Proportion.Map(static held => (float)held)
+                        let width = float.Max(content.Width, content.Height * ratio)
+                        from x in Spanned(across.Domain, content.MidX, width)
+                        from y in Spanned(up.Domain, content.MidY, width / ratio)
+                        from fitted in View.WithDomain(PhysicalAxis.Horizontal, x)
+                        from plane in fitted.WithDomain(PhysicalAxis.Vertical, y)
+                        select plane).IfNone(Navigation.Rest),
+            };
             Points<HashMap<Key, Vector2>> points = new(held => keys.Choose(key => held.Find(key).Map(at => new HandlePoint(key, at))),
                 (held, targets, _) => (Moved.IsSome ? targets.Fold(held, static (moved, target) => moved.AddOrUpdate(target.Key, target.At)) : held, []));
             View canvas = new View.Plot(View, [
@@ -257,18 +268,6 @@ public sealed record Graph<TNode>(Seq<TNode> Nodes, Func<TNode, Key> Key, Func<T
     private int Rows(Node node) => Flow == PhysicalAxis.Horizontal ? 1 + int.Max(node.Inputs.Count, node.Outputs.Count) : 1;
 
     private Vector2 Size(Node node) => Row with { Y = Row.Y * Rows(node) };
-
-    private Option<PlotPlane> Fitted(Seq<SKRect> boxes) =>
-        from content in Group.Enclosing(boxes, Row.Y)
-        from across in View.Dimension(PhysicalAxis.Horizontal)
-        from up in View.Dimension(PhysicalAxis.Vertical)
-        from ratio in View.Proportion.Map(static held => (float)held)
-        let width = float.Max(content.Width, content.Height * ratio)
-        from x in Spanned(across.Domain, content.MidX, width)
-        from y in Spanned(up.Domain, content.MidY, width / ratio)
-        from fitted in View.WithDomain(PhysicalAxis.Horizontal, x)
-        from plane in fitted.WithDomain(PhysicalAxis.Vertical, y)
-        select plane;
 
     private static Option<AxisRange> Spanned(AxisRange domain, float middle, float span) =>
         (MathF.CopySign(span, domain.Span) / 2f) switch { var half => AxisRange.Validated(middle - half, middle + half).ToOption() };
