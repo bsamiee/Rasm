@@ -136,7 +136,7 @@ public static class Fields {
             new PanelField.Entry(query.Value, query.Entry(static (_, text) => text)) { Placeholder = Some(caption) },
             new PanelField.List(chosen.Property(
                 caption,
-                Measures.Choice(items.Filter(item => item.Equals(chosen.Value) || label(item).Contains(query.Value, StringComparison.OrdinalIgnoreCase)), label),
+                Measure.Choice(items.Filter(item => item.Equals(chosen.Value) || label(item).Contains(query.Value, StringComparison.OrdinalIgnoreCase)), label),
                 static held => held,
                 static (_, held) => held)));
 
@@ -166,9 +166,9 @@ public static class Fields {
     public static PanelRow Date(WidgetState<DateOnly> date, string caption, CultureInfo culture) =>
         date.Property(
             caption,
-            Measures.Choice(toSeq(Enumerable.Range(1, DateTime.DaysInMonth(date.Value.Year, date.Value.Month))), day => day.ToString(culture))
-                .Zip(Measures.Choice(toSeq(Enumerable.Range(1, 12)), culture.DateTimeFormat.GetAbbreviatedMonthName))
-                .Zip(Measures.Count(new NumberRange(DateOnly.MinValue.Year, DateOnly.MaxValue.Year)))
+            Measure.Choice(toSeq(Enumerable.Range(1, DateTime.DaysInMonth(date.Value.Year, date.Value.Month))), day => day.ToString(culture))
+                .Zip(Measure.Choice(toSeq(Enumerable.Range(1, 12)), culture.DateTimeFormat.GetAbbreviatedMonthName))
+                .Zip(Measure.Count(new NumberRange(DateOnly.MinValue.Year, DateOnly.MaxValue.Year)))
                 .Map(static held => Dated(held.Second, held.First.Second, held.First.First), static day => ((day.Day, day.Month), day.Year)),
             static held => held,
             static (_, held) => held) switch {
@@ -198,7 +198,7 @@ public static class Fields {
     public static Seq<PanelRow> Table<TRow>(
         WidgetState<Seq<TRow>> rows, WidgetState<int> sorted, string caption, Seq<(string Caption, Func<TRow, IComparable> Key, Func<WidgetState<TRow>, PanelField> Cell)> columns) =>
         rows.Items(static held => held, static (_, held) => held).Zip(rows.Value) switch {
-            var paired => new PanelRow(Segments(sorted.Property(caption, Measures.Choice(columns.Map(static (_, index) => index), index => columns[index].Caption), static held => held, static (_, held) => held)))
+            var paired => new PanelRow(Segments(sorted.Property(caption, Measure.Choice(columns.Map(static (_, index) => index), index => columns[index].Caption), static held => held, static (_, held) => held)))
                 .Cons(columns.At(sorted.Value).Match(Some: column => toSeq(paired.OrderBy(row => column.Key(row.Second))), None: () => paired)
                     .Map(row => new PanelRow(columns.Map(column => column.Cell(row.First))))),
         };

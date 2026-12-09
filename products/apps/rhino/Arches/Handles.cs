@@ -20,22 +20,22 @@ internal static class ArchHandles {
         Arch kind = arch.Value.Choice.Type;
         WidgetState<ArchState> fitted = arch.Zoom(static held => held, (_, next) =>
             next.Form == ArchForm.Body ? next.Intrados(tolerances).Fits(next.Span.Baseline.Length, next.Body.Rings).Map(_ => next) : next);
-        Property<Arch> type = fitted.Property(nameof(ArchChoice.Type), Measures.Choice(toSeq(Arch.Items), static held => held.Caption), static held => held.Choice.Type,
+        Property<Arch> type = fitted.Property(nameof(ArchChoice.Type), Measure.Choice(toSeq(Arch.Items), static held => held.Caption), static held => held.Choice.Type,
             static (held, picked) => held with { Choice = ArchChoice.First(picked) });
-        Property<Point3d> start = fitted.Property(nameof(ArchSpan.Start), Measures.Point, static held => held.Span.Start,
+        Property<Point3d> start = fitted.Property(nameof(ArchSpan.Start), Measure.Point, static held => held.Span.Start,
             static (held, at) => ArchSpan.Validated(at, held.Span.End, held.Span.Normal).Map(span => held with { Span = span }));
-        Property<Point3d> end = fitted.Property(nameof(ArchSpan.End), Measures.Point, static held => held.Span.End,
+        Property<Point3d> end = fitted.Property(nameof(ArchSpan.End), Measure.Point, static held => held.Span.End,
             static (held, at) => ArchSpan.Validated(held.Span.Start, at, held.Span.Normal).Map(span => held with { Span = span }));
-        Property<double> rise = fitted.Property(nameof(ArchState.Rise), Measures.Length(arch.Value.Rises(tolerances.Absolute) switch { var rises => Lengths(resolution, rises.T0, rises.T1) }),
+        Property<double> rise = fitted.Property(nameof(ArchState.Rise), Measure.Length(arch.Value.Rises(tolerances.Absolute) switch { var rises => Lengths(resolution, rises.T0, rises.T1) }),
             static held => double.Abs(held.Rise), (held, value) => held.Risen(tolerances, double.CopySign(value, held.Rise)));
-        Property<ArchForm> form = fitted.Property(nameof(ArchState.Form), Measures.Choice(toSeq(ArchForm.Items), static held => held.Key), static held => held.Form, static (held, chosen) => held with { Form = chosen });
+        Property<ArchForm> form = fitted.Property(nameof(ArchState.Form), Measure.Choice(toSeq(ArchForm.Items), static held => held.Key), static held => held.Form, static (held, chosen) => held with { Form = chosen });
         Option<Property<ArchCrown>> crown = toSeq(kind.Crowns) switch {
-            { Count: > 1 } crowns => Some(fitted.Property(nameof(ArchChoice.Crown), Measures.Choice(crowns, static held => held.Key), static held => held.Choice.Crown,
+            { Count: > 1 } crowns => Some(fitted.Property(nameof(ArchChoice.Crown), Measure.Choice(crowns, static held => held.Key), static held => held.Choice.Crown,
                 static (held, chosen) => ArchChoice.Validated(held.Choice.Type, chosen, held.Choice.Lobes).Map(choice => held with { Choice = choice }))),
             _ => None,
         };
         Option<Property<int>> lobes = toSeq(kind.Lobes) switch {
-            { Count: > 1 } counts => Some(fitted.Property(nameof(ArchChoice.Lobes), Measures.Choice(counts, static count => count.ToString(LocalText.Culture)), static held => held.Choice.Lobes,
+            { Count: > 1 } counts => Some(fitted.Property(nameof(ArchChoice.Lobes), Measure.Choice(counts, static count => count.ToString(LocalText.Culture)), static held => held.Choice.Lobes,
                 static (held, chosen) => ArchChoice.Validated(held.Choice.Type, held.Choice.Crown, chosen).Map(choice => held with { Choice = choice }))),
             _ => None,
         };
@@ -57,19 +57,19 @@ internal static class ArchHandles {
     public static Part Built(Tolerances tolerances, ArchState arch) => new(new Primitive.Built(arch.Form.Geometry(tolerances, arch))) { Role = WidgetRole.Preview };
 
     private static Widget Body(WidgetState<ArchBody> state, Option<Error> refused, double resolution, Plane frame, Plane side, Motion atCrown, Seq<PanelRow> rows) {
-        Property<int> voussoirs = state.Property(nameof(ArchBody.Voussoirs), Measures.Count(new NumberRange(1d, 99d) { Step = state.Value.Keystone.IsSome ? 2d : 1d, Origin = 1d }), static body => body.Voussoirs,
+        Property<int> voussoirs = state.Property(nameof(ArchBody.Voussoirs), Measure.Count(new NumberRange(1d, 99d) { Step = state.Value.Keystone.IsSome ? 2d : 1d, Origin = 1d }), static body => body.Voussoirs,
             static (body, count) => ArchBody.Validated(body.Ring, body.Depth, count, body.Keystone));
-        Property<double> ring = state.Property(nameof(ArchBody.Ring), Measures.Length(Lengths(resolution, resolution, double.MaxValue)), static body => body.Ring,
+        Property<double> ring = state.Property(nameof(ArchBody.Ring), Measure.Length(Lengths(resolution, resolution, double.MaxValue)), static body => body.Ring,
             static (body, value) => ArchBody.Validated(value, body.Depth, body.Voussoirs, body.Keystone));
-        Property<double> depth = state.Property(nameof(ArchBody.Depth), Measures.Length(Lengths(resolution, double.MinValue, double.MaxValue)), static body => body.Depth,
+        Property<double> depth = state.Property(nameof(ArchBody.Depth), Measure.Length(Lengths(resolution, double.MinValue, double.MaxValue)), static body => body.Depth,
             static (body, value) => ArchBody.Validated(body.Ring, value, body.Voussoirs, body.Keystone));
-        Property<bool> keyed = state.Property(nameof(Keystone), Measures.Flag(LabelPair.NoYes.Off, LabelPair.NoYes.On), static body => body.Keystone.IsSome,
+        Property<bool> keyed = state.Property(nameof(Keystone), Measure.Flag(LabelPair.NoYes.Off, LabelPair.NoYes.On), static body => body.Keystone.IsSome,
             static (body, held) => ArchBody.Validated(body.Ring, body.Depth, body.Voussoirs, held ? body.Keystone | Some(Keystone.Create(1d, 0d)) : None));
         Option<WidgetState<Keystone>> keystone = state.Maybe(static body => body.Keystone, static (body, held) => ArchBody.Validated(body.Ring, body.Depth, body.Voussoirs, held));
-        Option<Property<double>> projection = keystone.Map(held => held.Property(nameof(Keystone.Projection), Measures.Length(Lengths(resolution, 0d, double.MaxValue)), static stone => stone.Projection,
+        Option<Property<double>> projection = keystone.Map(held => held.Property(nameof(Keystone.Projection), Measure.Length(Lengths(resolution, 0d, double.MaxValue)), static stone => stone.Projection,
             static (stone, value) => Keystone.Validated(stone.Width, value)));
         Option<Property<double>> width = keystone.Map(static held => held.Property(nameof(Keystone.Width),
-            Measures.Number(new NumberRange(0.5d, 2d) { Scale = NumberScale.Logarithmic, Rest = 1d }, new ValueFormat.Number { Suffix = "×" }), static stone => stone.Width,
+            Measure.Number(new NumberRange(0.5d, 2d) { Scale = NumberScale.Logarithmic, Rest = 1d }, new ValueFormat.Number { Suffix = "×" }), static stone => stone.Width,
             static (stone, value) => Keystone.Validated(value, stone.Projection)));
         return (Handles.Ring(Grip(refused, new Motion.Translate(ring, side, Axes.Y)) with { Step = Some<Property>(voussoirs) })
                 + Handles.Ring(Grip(refused, new Motion.Translate(depth, frame, Axes.Z)))).Under(atCrown)

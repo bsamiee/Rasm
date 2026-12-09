@@ -245,7 +245,7 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, rasm_r
     // --- [LAYING]
 
     private static readonly Measure<(double First, double Second)> s_cell =
-        Measures.Number(new NumberRange(0d, double.MaxValue), new ValueFormat.Number()) switch {
+        Measure.Number(new NumberRange(0d, double.MaxValue), new ValueFormat.Number()) switch {
             var side => side.Zip(side),
         };
 

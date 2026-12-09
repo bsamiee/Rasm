@@ -59,26 +59,7 @@ public sealed record MeasureComponent(NumberRange Range, ValueFormat Format) {
     private static double Times(double value, double factor) => double.Clamp(value * factor, double.MinValue, double.MaxValue);
 }
 
-public abstract record Measure(Seq<MeasureComponent> Components);
-
-public sealed record Measure<T>(Seq<MeasureComponent> Components, Func<ReadOnlySpan<double>, T> Read, Action<T, Span<double>> Write) : Measure(Components) {
-    public Measure<TResult> Map<TResult>(Func<T, TResult> to, Func<TResult, T> from) =>
-        new(Components, values => to(Read(values)), (value, values) => Write(from(value), values));
-
-    public Measure<(T First, TOther Second)> Zip<TOther>(Measure<TOther> other) =>
-        new(Components + other.Components,
-            values => (Read(values[..Components.Count]), other.Read(values[Components.Count..])),
-            (pair, values) => {
-                Write(pair.First, values[..Components.Count]);
-                other.Write(pair.Second, values[Components.Count..]);
-            });
-
-    public Measure<T> Each(Func<MeasureComponent, MeasureComponent> change) => this with { Components = Components.Map(change) };
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class Measures {
+public abstract record Measure(Seq<MeasureComponent> Components) {
 
     // --- [RANGES]
 
@@ -126,4 +107,19 @@ public static class Measures {
         Angle(new NumberRange(0d, Math.Tau), DimensionStyle.AngleDisplayFormat.DecimalDegrees).Zip(Number(s_unit, s_percent)).Zip(Number(s_unit, s_percent)).Zip(Number(s_unit, s_percent))
             .Map(static held => new Unicolour(ColourSpace.Hsb, double.RadiansToDegrees(held.First.First.First), held.First.First.Second, held.First.Second, held.Second),
                 static color => (((double.DegreesToRadians(color.Hsb.H), color.Hsb.S), color.Hsb.B), color.Alpha.A));
+}
+
+public sealed record Measure<T>(Seq<MeasureComponent> Components, Func<ReadOnlySpan<double>, T> Read, Action<T, Span<double>> Write) : Measure(Components) {
+    public Measure<TResult> Map<TResult>(Func<T, TResult> to, Func<TResult, T> from) =>
+        new(Components, values => to(Read(values)), (value, values) => Write(from(value), values));
+
+    public Measure<(T First, TOther Second)> Zip<TOther>(Measure<TOther> other) =>
+        new(Components + other.Components,
+            values => (Read(values[..Components.Count]), other.Read(values[Components.Count..])),
+            (pair, values) => {
+                Write(pair.First, values[..Components.Count]);
+                other.Write(pair.Second, values[Components.Count..]);
+            });
+
+    public Measure<T> Each(Func<MeasureComponent, MeasureComponent> change) => this with { Components = Components.Map(change) };
 }
