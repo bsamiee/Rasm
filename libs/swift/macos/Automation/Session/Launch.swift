@@ -34,7 +34,19 @@ extension NSWorkspace {
         for document in documents where document.isFileURL {
             do { _ = try document.checkResourceIsReachable() } catch { throw ApplicationFailure(subject: document.path(percentEncoded: false), reason: .foundation(error as NSError)) }
         }
-        let running = try instances(of: installation.runs)
+        let executing = { () throws(ApplicationFailure) -> [ProcessInstance] in
+            do throws(Errno) {
+                let canonical: FilePath? = try installation.executable.map { executable throws(Errno) in FilePath(try executable.canonical().path(percentEncoded: false)) }
+                return try canonical.map { canonical throws(Errno) in try ProcessInstance.all { path in path == canonical } } ?? []
+            } catch {
+                throw ApplicationFailure(subject: installation.executable?.path(percentEncoded: false) ?? installation.name, reason: .system(error))
+            }
+        }
+        let listed = try instances(of: installation.runs)
+        let registering: [Instance] = try executing().filter { process in !listed.contains { instance in instance.process == process } }.compactMap { process in
+            NSRunningApplication(processIdentifier: process.pid).flatMap { application in installation.runs(application) ? Instance(application: application, process: process) : nil }
+        }
+        let running: [Instance] = listed + registering
         if !newInstance, !running.isEmpty, !arguments.isEmpty || !environment.isEmpty { throw ApplicationFailure(subject: installation.name, reason: .alreadyRunning) }
         let before: Set<pid_t> = Set(running.map(\.process.pid))
         let creates: Bool = newInstance || running.isEmpty
@@ -69,16 +81,9 @@ extension NSWorkspace {
                 } catch {
                     throw ApplicationFailure(subject: installation.url.path(percentEncoded: false), reason: .foundation(error as NSError))
                 }
-                let executable: URL? = opened.processIdentifier == -1 ? installation.executable : nil
-                let executing: [ProcessInstance]
-                do throws(Errno) {
-                    let canonical: FilePath? = try executable.map { executable throws(Errno) in FilePath(try executable.canonical().path(percentEncoded: false)) }
-                    executing = try canonical.map { canonical throws(Errno) in try ProcessInstance.all { path in path == canonical } } ?? []
-                } catch {
-                    throw ApplicationFailure(subject: installation.executable?.path(percentEncoded: false) ?? installation.name, reason: .system(error))
-                }
-                let freshProcesses: [ProcessInstance] = executing.filter { process in !before.contains(process.pid) }
-                let candidates: [ProcessInstance] = freshProcesses.isEmpty ? executing : freshProcesses
+                let opening: [ProcessInstance] = try opened.processIdentifier == -1 ? executing() : []
+                let freshProcesses: [ProcessInstance] = opening.filter { process in !before.contains(process.pid) }
+                let candidates: [ProcessInstance] = freshProcesses.isEmpty ? opening : freshProcesses
                 let found: Instance? = candidates.max { first, second in first.started < second.started }.flatMap { process in
                     NSRunningApplication(processIdentifier: process.pid).map { application in Instance(application: application, process: process) }
                 }
