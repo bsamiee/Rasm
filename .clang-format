@@ -49,6 +49,7 @@ InsertBraces: true
 QualifierAlignment: Custom
 QualifierOrder: [friend, static, inline, constexpr, const, volatile, type]
 NumericLiteralCase: { ExponentLetter: Lower, HexDigit: Upper, Prefix: Lower, Suffix: Upper }
+RemoveParentheses: ReturnStatement
 RemoveSemicolon: true
 
 # --- [MACROS]
