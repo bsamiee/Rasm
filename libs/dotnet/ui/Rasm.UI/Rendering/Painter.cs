@@ -266,8 +266,6 @@ internal static class Painter {
         Elevated(canvas, pass, ring.Layout, SKRect.Create(ring.Frame.Size), Shadows(ring.Layout.Cascade.Theme, ring.Style), []);
     }
 
-    // --- [FADE]
-
     // --- [CONTENT]
 
     private static void Contained(SKCanvas canvas, Pass pass, LayoutNode.Box layout, Context context, SKColorF under) =>
