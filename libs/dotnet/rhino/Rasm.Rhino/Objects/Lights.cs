@@ -164,7 +164,7 @@ public static class Lights {
         (from settings in use(() => doc.RenderSettings)
          from flow in use(() => settings.LinearWorkflow)
          from effects in use(Products.Of(() => settings.PostEffects))
-         from held in Products.Many(() => effects, required: false).Bind(static rows => rows.TraverseM(static row => use(IO.pure(row))).As())
+         from held in Products.Acquired(Products.Many(() => effects, required: false))
          select Some(flow.PostProcessGamma).Filter(_ => held.Exists(static data => data.Id == PostEffectUuids.Gamma && data.On && data.Shown))).Bracket();
 
     // --- [STAGES]

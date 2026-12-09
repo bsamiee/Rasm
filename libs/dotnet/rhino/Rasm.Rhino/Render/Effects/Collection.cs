@@ -166,10 +166,10 @@ public static class EffectList {
 
     private static IO<T> Within<T>(RenderSettings settings, Func<PostEffectCollection, Seq<PostEffectData>, IO<T>> body) =>
         (from effects in use(Products.Of(() => settings.PostEffects))
-         from held in Products.Many(() => effects, required: false).Bind(static rows => rows.TraverseM(static row => use(IO.pure(row))).As())
+         from held in Products.Acquired(Products.Many(() => effects, required: false))
          from value in body(effects, held)
          select value).Bracket();
 
     private static IO<PostEffectData> Found(PostEffectCollection effects, Guid id) =>
-        Products.Many(() => effects, required: false).Bind(static rows => rows.TraverseM(static row => use(IO.pure(row))).As()).Bind(held => IO.lift(held.Find(data => data.Id == id).ToFin(Fault.Of(RhinoReason.Missing, id))));
+        Products.Acquired(Products.Many(() => effects, required: false)).Bind(held => IO.lift(held.Find(data => data.Id == id).ToFin(Fault.Of(RhinoReason.Missing, id))));
 }

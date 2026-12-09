@@ -85,8 +85,7 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
 
     [SupportedOSPlatform("macos27.0")]
     private static IO<Option<(RenderWindow.StandardChannels Channel, IMTLTexture Texture)>> OpenGuide(PostEffectPipeline pipeline, RenderWindow.StandardChannels channel) =>
-        from found in Products.Maybe(() => pipeline.GetChannelForRead(RenderWindow.ChannelId(channel)))
-        from guide in found.Traverse(static opened => use(IO.pure(opened))).As()
+        from guide in Products.Acquired(Products.Maybe(() => pipeline.GetChannelForRead(RenderWindow.ChannelId(channel))))
         from texture in guide.Traverse(static opened => use(IO.lift(() => Channels.Texture(opened)))).As()
         select texture.Map(bound => (channel, bound));
 
