@@ -594,6 +594,8 @@ const base = createPlugin({
                           const launched = Predicate.isTupleOf(launches, 1) ? { defaultConfiguration: launches[0].toLowerCase() } : {};
                           const builds = schemes.map((scheme) => invoke('build', scheme.name, ...destination));
                           const analyzes = schemes.map((scheme) => invoke('analyze', scheme.name, ...destination));
+                          const shaders = Array.dedupe(packages.flatMap(({ buildMembers: held }) => held.filter((member) => 'resources' in member).flatMap(({ resources }) => resources))).filter((at) => extname(at) === '.metal');
+                          const shaderAnalyses = Array.fromNullishOr(options.metalConfig).flatMap((config) => Array.match(shaders, { onEmpty: Array.empty, onNonEmpty: (held): readonly Array.NonEmptyReadonlyArray<string>[] => [['xcrun', '-sdk', 'macosx', 'metal', '--config', config, '--analyze', ...held]] }));
                           const archives = schemes.flatMap(({ name: scheme, archive, launch }) => Array.fromNullishOr(archive).map((held) => ({ scheme, launch, ...held })));
                           const archived = Array.cartesianWith(Array.fromNullishOr(resolvedOutput), archives, (at, { scheme, configuration, feed }) => {
                               const archive = join(at, 'archives', scheme, `${scheme}.xcarchive`);
@@ -679,8 +681,8 @@ const base = createPlugin({
                                                 ...ranBase,
                                                 inputs: buildInputs,
                                                 ...(Array.isReadonlyArrayNonEmpty(compiling) && { dependsOn: compiling }),
-                                                options: { runs: analyzes },
-                                                configurations: Record.mapEntries(configured, (added, variant) => [variant.toLowerCase(), { runs: analyzes.map((argv) => [...argv, ...added]) }]),
+                                                options: { runs: [...analyzes, ...shaderAnalyses] },
+                                                configurations: Record.mapEntries(configured, (added, variant) => [variant.toLowerCase(), { runs: [...analyzes.map((argv) => [...argv, ...added]), ...shaderAnalyses] }]),
                                                 ...launched,
                                                 metadata: { description: 'Builds and analyzes each shared scheme for the architecture of this Mac alone', help: { command: 'xcodebuild analyze -help', example: { args: ['-quiet'] } } },
                                             },

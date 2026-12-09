@@ -47,6 +47,7 @@ const test = it
                 testPackages: [],
                 environment: [],
                 runtime: [],
+                checks: [],
                 releases: null,
                 ...node,
             })),

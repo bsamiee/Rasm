@@ -73,12 +73,12 @@ typedef struct CompositedParameters {
 } CompositedParameters;
 
 typedef struct MaskParameters {
+    TableTexture Matte;
     MaskOperationCode Operation;
     uint32_t Inverted;
     MaskKeyCode Key;
-    TableTexture Matte;
-    packed_float3 Luminance;
     packed_float2 Levels;
+    packed_float3 Luminance;
 } MaskParameters;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

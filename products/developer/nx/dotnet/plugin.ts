@@ -34,7 +34,7 @@ class Node extends Schema.Opaque<Node>()(
     Schema.Struct({
         ...Struct.Record(['file', 'name', 'language', 'platform', 'assetsFile', 'testResults'], Schema.String),
         ...Struct.Record(['test', 'packable', 'publishable', 'versioned'], Schema.Boolean),
-        ...Struct.Record(['frameworks', 'benchmarks', 'inputs', 'testInputs', 'bases', 'locks', 'restored', 'platforms', 'implicit', 'testPackages', 'environment', 'runtime'], Schema.Array(Schema.String)),
+        ...Struct.Record(['frameworks', 'benchmarks', 'inputs', 'testInputs', 'bases', 'locks', 'restored', 'platforms', 'implicit', 'testPackages', 'environment', 'runtime', 'checks'], Schema.Array(Schema.String)),
         projectType: Schema.Literals(['application', 'library']),
         testHost: Schema.NullOr(Schema.String),
         evaluated: Mode,
@@ -377,16 +377,19 @@ const plugin = createPlugin({
                                                 },
                                                 ...Record.collect(
                                                     {
-                                                        check: { formats: [['style', '--verify-no-changes']], settings: { cache: true }, description: `Verifies code style formatting of ${node.name}` },
-                                                        fix: { formats: [['style'], ['analyzers']], settings: { parallelism: false }, description: `Applies dotnet format style and analyzer fixes to ${node.name}` },
+                                                        check: { formats: [['style', '--verify-no-changes']], targets: node.checks, settings: { cache: true }, description: `Verifies code style formatting of ${node.name}${node.checks.length > 0 ? ` and runs ${node.checks.join(', ')}` : ''}` },
+                                                        fix: { formats: [['style'], ['analyzers']], targets: [], settings: { parallelism: false }, description: `Applies dotnet format style and analyzer fixes to ${node.name}` },
                                                     },
-                                                    (verb, { formats, settings, description }) => ({
+                                                    (verb, { formats, targets, settings, description }) => ({
                                                         verb,
                                                         merge: true,
                                                         target: {
                                                             executor: context.nxExecutor('run'),
                                                             options: {
-                                                                commands: formats.flatMap((stated) => selections.map((selection): Array.NonEmptyReadonlyArray<string> => ['dotnet', 'format', ...stated, node.file, ...selection])),
+                                                                commands: [
+                                                                    ...formats.flatMap((stated) => selections.map((selection): Array.NonEmptyReadonlyArray<string> => ['dotnet', 'format', ...stated, node.file, ...selection])),
+                                                                    ...targets.map((stated): Array.NonEmptyReadonlyArray<string> => ['dotnet', 'msbuild', node.file, `-target:${stated}`]),
+                                                                ],
                                                                 ...UndefinedOr.map(options.formatTempDir, (directory) => ({ directories: [directory], env: { TMPDIR: directory } })),
                                                             },
                                                             ...settings,
