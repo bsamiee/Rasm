@@ -30,10 +30,10 @@ typedef enum VoronoiFeatureCode {
     VoronoiFeatureCodeNSphereRadius,
 } VoronoiFeatureCode;
 
-typedef enum WaveFormCode {
-    WaveFormCodeBands,
-    WaveFormCodeRings,
-} WaveFormCode;
+typedef enum WaveTypeCode {
+    WaveTypeCodeBands,
+    WaveTypeCodeRings,
+} WaveTypeCode;
 
 typedef enum WaveProfileCode {
     WaveProfileCodeSine,
@@ -534,11 +534,11 @@ inline auto wave_level(const WaveProfileCode profile, const float periods) -> fl
     }
 }
 
-inline auto wave_periods(const WaveFormCode form, const float4 point) -> float {
-    switch (form) {
-    case WaveFormCodeBands:
+inline auto wave_periods(const WaveTypeCode type, const float4 point) -> float {
+    switch (type) {
+    case WaveTypeCodeBands:
         return point.x;
-    case WaveFormCodeRings:
+    case WaveTypeCodeRings:
         return metal::length(point.xy);
     }
 }
@@ -568,7 +568,7 @@ inline auto basis_sample(const NoiseSourceParameters source, const float4 point,
         return NoiseSample{(turned.x + turned.y + turned.z) / 3.0F, point};
     }
     case NoiseBasisCodeWave: {
-        const float travel = wave_periods(static_cast<WaveFormCode>(source.Variant), point);
+        const float travel = wave_periods(static_cast<WaveTypeCode>(source.Variant), point);
         const float phase = (travel - metal::rint(travel)) - (point.z - metal::rint(point.z)) + source.First / (2.0F * M_PI_F);
         return NoiseSample{wave_sample(source.Profile, source.Dimensions, phase, float4(point.xy, 0.0F, 0.0F), source.Distortion, source.Octaves, source.Second, field), point};
     }
@@ -579,7 +579,7 @@ inline auto basis_sample(const NoiseSourceParameters source, const float4 point,
 
 inline auto noise_sample(const NoiseSourceParameters source, const float4 point, const uint field) -> NoiseSample {
     const bool wave = source.Basis == NoiseBasisCodeWave;
-    const bool bands = wave && source.Variant == WaveFormCodeBands && source.Distortion == 0.0F;
+    const bool bands = wave && source.Variant == WaveTypeCodeBands && source.Distortion == 0.0F;
     const float4 origin = float4(bands ? 0.0F : source.DriftX, source.DriftY, 0.0F, 0.0F);
     const float4 phase = float4(bands ? -source.DriftX : 0.0F, 0.0F, source.Evolution, 0.0F);
     const float4 site = (point - origin) / float4(source.ScaleX, source.ScaleY, source.ScaleX, 1.0F) + phase;

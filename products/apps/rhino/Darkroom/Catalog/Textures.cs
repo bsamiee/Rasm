@@ -30,7 +30,7 @@ internal sealed record NoiseTexture(
 
     public static NoiseTexture Default { get; } = new(
         NoiseSource.Default with { ScaleX = ShortSideLength.Create(1f / 5f), ScaleY = ShortSideLength.Create(1f / 5f) }, FieldPlacement.Default, 0f,
-        new NoiseBasis.Wave(WaveNoise.Create(NoiseDimensions.Three, Octaves.Create(2f, 0.186957f, 2f), 14.9f, WaveForm.Bands, WaveProfile.Sine, Angle.FromRadians(-3d), 1.3f)),
+        new NoiseBasis.Wave(WaveNoise.Create(NoiseDimensions.Three, Octaves.Create(2f, 0.186957f, 2f), 14.9f, WaveType.Bands, WaveProfile.Sine, Angle.FromRadians(-3d), 1.3f)),
         Presets.Grayscale, GeneratedLayer.Default, 0, Timing.Default);
 
     public static NoiseTexture TurbulentNoise { get; } = Default with { Noise = Default.Noise with { Evolution = 0.3f } };
@@ -59,7 +59,7 @@ internal sealed record NoiseTexture(
     public static NoiseTexture Waves { get; } = Default with {
         Noise = NoiseSource.Default with {
             Basis = NoiseBasis.Wave.Default.Noise switch {
-                var wave => new NoiseBasis.Wave(WaveNoise.Create(wave.Dimensions, wave.Octaves, 4f, wave.Form, wave.Profile, wave.Phase, 2f)),
+                var wave => new NoiseBasis.Wave(WaveNoise.Create(wave.Dimensions, wave.Octaves, 4f, wave.WaveType, wave.Profile, wave.Phase, 2f)),
             },
             ScaleX = ShortSideLength.Create(float.Tau / 20f),
             ScaleY = ShortSideLength.Create(float.Tau / 20f),

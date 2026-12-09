@@ -59,9 +59,9 @@ public sealed partial class WaveProfile {
 }
 
 [SmartEnum<string>]
-public sealed partial class WaveForm {
-    public static readonly WaveForm Bands = new("bands");
-    public static readonly WaveForm Rings = new("rings");
+public sealed partial class WaveType {
+    public static readonly WaveType Bands = new("bands");
+    public static readonly WaveType Rings = new("rings");
 }
 
 [ComplexValueObject]
@@ -150,13 +150,13 @@ public sealed partial class WaveNoise {
     public NoiseDimensions Dimensions { get; }
     public Octaves Octaves { get; }
     public float Distortion { get; }
-    public WaveForm Form { get; }
+    public WaveType WaveType { get; }
     public WaveProfile Profile { get; }
     public Angle Phase { get; }
     public float DetailScale { get; }
 
     static partial void ValidateFactoryArguments(
-        ref Fault<ImagingReason>? validationError, ref NoiseDimensions dimensions, ref Octaves octaves, ref float distortion, ref WaveForm form, ref WaveProfile profile, ref Angle phase, ref float detailScale) =>
+        ref Fault<ImagingReason>? validationError, ref NoiseDimensions dimensions, ref Octaves octaves, ref float distortion, ref WaveType waveType, ref WaveProfile profile, ref Angle phase, ref float detailScale) =>
         validationError = distortion is >= -1000f and <= 1000f && detailScale is >= -1000f and <= 1000f && phase.Radians.ToDouble() is >= -1000d and <= 1000d
             ? null
             : Fault.Of(ImagingReason.Range, (distortion, phase, detailScale));
@@ -186,7 +186,7 @@ public abstract partial record NoiseBasis {
     public sealed record Magic(MagicNoise Noise) : NoiseBasis;
 
     public sealed record Wave(WaveNoise Noise) : NoiseBasis {
-        public static Wave Default { get; } = new(WaveNoise.Create(NoiseDimensions.Three, Perlin.Default.Noise.Octaves, 0f, WaveForm.Bands, WaveProfile.Sine, Angle.Zero, 1f));
+        public static Wave Default { get; } = new(WaveNoise.Create(NoiseDimensions.Three, Perlin.Default.Noise.Octaves, 0f, WaveType.Bands, WaveProfile.Sine, Angle.Zero, 1f));
     }
 
     public sealed record White(NoiseDimensions Dimensions) : NoiseBasis {

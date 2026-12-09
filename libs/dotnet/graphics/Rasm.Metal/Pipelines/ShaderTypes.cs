@@ -83,8 +83,8 @@ public static class ShaderTypes {
             f1: VoronoiFeatureCode.F1, f2: VoronoiFeatureCode.F2, distanceToEdge: VoronoiFeatureCode.DistanceToEdge, nSphereRadius: VoronoiFeatureCode.NSphereRadius);
     }
 
-    extension(WaveForm item) {
-        internal WaveFormCode Code => item.Map(bands: WaveFormCode.Bands, rings: WaveFormCode.Rings);
+    extension(WaveType item) {
+        internal WaveTypeCode Code => item.Map(bands: WaveTypeCode.Bands, rings: WaveTypeCode.Rings);
     }
 
     extension(WaveProfile item) {
@@ -163,7 +163,7 @@ public static class ShaderTypes {
         public Fin<NoiseSourceParameters> Parameters(double time) {
             NoiseSourceParameters basis = source.Basis.Parameters;
             bool wave = source.Basis is NoiseBasis.Wave;
-            bool rings = source.Basis is NoiseBasis.Wave { Noise.Form: var form } && form == WaveForm.Rings;
+            bool rings = source.Basis is NoiseBasis.Wave { Noise.WaveType: var waveType } && waveType == WaveType.Rings;
             bool bands = wave && !rings && basis.Distortion is 0f;
             bool usesY = rings || (basis.Dimensions > 1 && !bands);
             float scaleX = source.ScaleX;
@@ -220,7 +220,7 @@ public static class ShaderTypes {
                     First = (float)wave.Noise.Phase.Radians,
                     Second = wave.Noise.DetailScale,
                     Dimensions = wave.Noise.Dimensions.Key,
-                    Variant = (uint)wave.Noise.Form.Code,
+                    Variant = (uint)wave.Noise.WaveType.Code,
                     Profile = wave.Noise.Profile.Code,
                 },
                 white: static (parameters, white) => parameters with { Dimensions = white.Dimensions.Key });
