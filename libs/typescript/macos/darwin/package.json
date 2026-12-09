@@ -117,7 +117,7 @@
                 ],
                 "outputs": [
                     "{projectRoot}/sdk.ts",
-                    "{projectRoot}/*.dylib"
+                    "{projectRoot}/libDocumentRecognition.dylib"
                 ],
                 "metadata": {
                     "description": "Builds the DocumentRecognition dynamic library, compiles sdk.mm against the macOS SDK and that library, writes the layouts, constants, names, os_log encoding, node:ffi signatures, and image install names it prints to sdk.ts, and copies the library beside it"
