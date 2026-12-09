@@ -43,19 +43,13 @@ public sealed record RowRule(Func<RowScope, IO<bool>> Holds) {
     public static RowRule Over<T>(Func<RowScope, Preference<T>> store, Func<T, bool> holds) =>
         new(scope => store(scope).Read.Map(holds)) { Changes = scope => [new HostEvent<T>(nameof(RowRule), store(scope).Changed).Choose(static _ => Some(unit))] };
 
-    public static RowRule operator &(RowRule left, RowRule right) => BitwiseAnd(left, right);
-
-    public static RowRule operator |(RowRule left, RowRule right) => BitwiseOr(left, right);
-
-    public static RowRule operator !(RowRule rule) => LogicalNot(rule);
-
-    public static RowRule BitwiseAnd(RowRule left, RowRule right) =>
+    public static RowRule operator &(RowRule left, RowRule right) =>
         new(scope => left.Holds(scope).Bind(held => held ? right.Holds(scope) : IO.pure(value: false))) { Changes = scope => left.Changes(scope) + right.Changes(scope) };
 
-    public static RowRule BitwiseOr(RowRule left, RowRule right) =>
+    public static RowRule operator |(RowRule left, RowRule right) =>
         new(scope => left.Holds(scope).Bind(held => held ? IO.pure(value: true) : right.Holds(scope))) { Changes = scope => left.Changes(scope) + right.Changes(scope) };
 
-    public static RowRule LogicalNot(RowRule rule) => rule with { Holds = scope => rule.Holds(scope).Map(static held => !held) };
+    public static RowRule operator !(RowRule rule) => rule with { Holds = scope => rule.Holds(scope).Map(static held => !held) };
 }
 
 public sealed record ControlRows(Func<RowScope, IO<Seq<Row>>> Read) {

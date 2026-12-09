@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using QuikGraph;
 using QuikGraph.Algorithms;
 using Rasm.Drafting;
+using Rasm.Rhino.Blocks;
 using Rasm.Rhino.Document.Tables;
 using Rasm.Rhino.Document.Units;
 using Rasm.Rhino.Persistence;
@@ -33,8 +34,8 @@ public static class DimensionStyles {
     internal static IO<Seq<RowSpec<DimensionStyle>>> Ordered(RhinoDoc doc, Seq<DimensionStyleSpec> specs) =>
         from edges in specs.TraverseM(spec => Source(doc, specs, spec)).As()
         let dependents = edges.Somes().ToLookup(static edge => edge.Source)
-        select toSeq(specs.ToBidirectionalGraph(spec => dependents[spec], allowParallelEdges: false).SourceFirstBidirectionalTopologicalSort())
-            .Map(spec => new RowSpec<DimensionStyle>(spec.Name, spec.Source.Map(source => Copied(Rows.Find(doc.DimStyles, source))).ToSeq() + spec.Edits))
+        from order in IO.lift(specs.ToBidirectionalGraph(spec => dependents[spec], allowParallelEdges: false).Condensed.SourceFirst)
+        select order.Map(spec => new RowSpec<DimensionStyle>(spec.Name, spec.Source.Map(source => Copied(Rows.Find(doc.DimStyles, source))).ToSeq() + spec.Edits))
             .Strict();
 
     private static IO<Option<SEquatableEdge<DimensionStyleSpec>>> Source(RhinoDoc doc, Seq<DimensionStyleSpec> specs, DimensionStyleSpec dependent) =>

@@ -116,9 +116,9 @@ public static class DisplayModes {
                 .Bind(copy => Edited(copy, mode.Edits)).Map(edited => edited.Since(source)).Bracket();
 
     private static IO<ModeTable> Edited(Guid id, Seq<Action<DisplayModeDescription>> edits) =>
-        from updated in With(id, staged => IO.lift(() => {
+        from updated in With(id, staged => Products.Accepted(() => {
             edits.Iter(edit => edit(staged));
-            DisplayModeDescription.UpdateDisplayMode(staged, bSave: false);
+            return DisplayModeDescription.UpdateDisplayMode(staged, bSave: false);
         }))
         from edited in Keys(id)
         select edited;
