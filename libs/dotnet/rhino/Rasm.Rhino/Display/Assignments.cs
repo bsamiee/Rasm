@@ -15,13 +15,9 @@ namespace Rasm.Rhino.Display;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record DisplayModeRule(Func<RhinoObject, bool> Applies, Option<ViewportTarget> Viewport, Guid Mode);
-
 internal sealed record RuledObject(Guid Id, HashMap<Guid, Option<Guid>> Writes, HashMap<Guid, Guid> Mark);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class DisplayModeRules {
+public sealed record DisplayModeRule(Func<RhinoObject, bool> Applies, Option<ViewportTarget> Viewport, Guid Mode) {
 
     // --- [OVERRIDES]
 
@@ -47,7 +43,7 @@ public static class DisplayModeRules {
 
     // --- [MARKS]
 
-    private static readonly DictionaryCodec<HashMap<Guid, Guid>> s_mark = ArchivableDictionaries.Json<HashMap<Guid, Guid>>(nameof(DisplayModeRules), 1);
+    private static readonly DictionaryCodec<HashMap<Guid, Guid>> s_mark = ArchivableDictionaries.Json<HashMap<Guid, Guid>>(nameof(DisplayModeRule), 1);
 
     private static IO<HashMap<Guid, Guid>> Marked(ObjectAttributes attributes) =>
         IO.lift(() => attributes.HasUserData).Bind(held => held

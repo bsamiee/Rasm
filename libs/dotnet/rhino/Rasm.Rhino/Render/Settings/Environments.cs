@@ -47,7 +47,7 @@ public static class Environments {
                 .Rows(Seq(new Vector3d(light.Location), light.Direction, light.Length, light.Width, light.AttenuationVector), static (held, axis) => held.Number(axis.X).Number(axis.Y).Number(axis.Z))
                 .Rows(Seq(light.Intensity, light.PowerWatts, light.SpotAngleRadians, light.HotSpot, light.ShadowIntensity), static (held, scalar) => held.Number(scalar)))),
         }).Strict())
-        from sky in RenderSettingsSources.Read(doc, static scope =>
+        from sky in RenderSettingsSource.Read(doc, static scope =>
             (from sun in use(() => scope.Settings.Sun)
              from skylight in use(() => scope.Settings.Skylight)
              from environment in IO.lift(() => Optional(scope.Settings.RenderEnvironment(RenderSettings.EnvironmentUsage.Skylighting, RenderSettings.EnvironmentPurpose.ForRendering))

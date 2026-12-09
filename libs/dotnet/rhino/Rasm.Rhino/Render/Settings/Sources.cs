@@ -14,6 +14,9 @@ public sealed record RenderSettingsScope(RenderSettings Settings, LengthUnit Uni
 
 [RegularUnion]
 public abstract partial record RenderSettingsSource {
+
+    // --- [CASES]
+
     public Option<RhinoDoc> Document => Switch(live: static live => Some(live.Doc), section: static section => Some(section.Doc), archive: static _ => None, detached: static _ => None);
 
     public sealed record Live(RhinoDoc Doc) : RenderSettingsSource;
@@ -23,11 +26,6 @@ public abstract partial record RenderSettingsSource {
     public sealed record Archive(File3dm File) : RenderSettingsSource;
 
     public sealed record Detached(RenderSettingsScope Scope) : RenderSettingsSource;
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class RenderSettingsSources {
 
     // --- [SCOPES]
 

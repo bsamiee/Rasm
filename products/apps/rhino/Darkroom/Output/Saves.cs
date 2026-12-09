@@ -148,7 +148,7 @@ internal sealed record SaveSource(RenderWindow Rendering, ChainScene Scene, Over
         select placed;
 
     public static IO<FileMetadata> Metadata(RhinoDoc doc, TimeProvider clock) =>
-        from density in RenderSettingsSources.Read(new RenderSettingsSource.Live(doc), static scope => IO.lift(() => scope.Settings.ImageDpi))
+        from density in RenderSettingsSource.Read(new RenderSettingsSource.Live(doc), static scope => IO.lift(() => scope.Settings.ImageDpi))
         from created in IO.lift(() => clock.ToZonedClock().GetCurrentZonedDateTime().ToDateTimeOffset())
         select new FileMetadata(Session.PlugIn.Name, created, density,
             toMap(Seq(("Version", Session.PlugIn.Version), ("Id", Session.PlugIn.Id.ToString("D", CultureInfo.InvariantCulture)))));

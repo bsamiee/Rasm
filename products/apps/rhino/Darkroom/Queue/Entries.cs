@@ -47,9 +47,9 @@ internal sealed record QueueState(Seq<QueuedEntry> Entries) {
     public static QueueState Empty { get; } = new([]);
 
     public static IO<QueueState> Read(RhinoDoc doc) =>
-        ArchivableDictionaries.Read(RenderSettingsSources.Dictionary(new RenderSettingsSource.Live(doc)), s_codec).Map(static held => held.IfNone(Empty));
+        ArchivableDictionaries.Read(RenderSettingsSource.Dictionary(new RenderSettingsSource.Live(doc)), s_codec).Map(static held => held.IfNone(Empty));
 
-    public IO<Unit> Written(RhinoDoc doc) => ArchivableDictionaries.Write(RenderSettingsSources.Dictionary(new RenderSettingsSource.Live(doc)), s_codec, this);
+    public IO<Unit> Written(RhinoDoc doc) => ArchivableDictionaries.Write(RenderSettingsSource.Dictionary(new RenderSettingsSource.Live(doc)), s_codec, this);
 }
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]

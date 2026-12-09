@@ -61,7 +61,7 @@ public static class EffectList {
 
     public static IO<Seq<EffectEntry>> Read(EffectSource source) =>
         source.Switch(
-            document: static held => RenderSettingsSources.Read(held.Doc, static scope => Read(scope.Settings)),
+            document: static held => RenderSettingsSource.Read(held.Doc, static scope => Read(scope.Settings)),
             section: static held => IO.lift(() => Listed(held.Host).Map(EffectEntry.Of).Strict()));
 
     // --- [STATE]
@@ -74,7 +74,7 @@ public static class EffectList {
     public static IO<TState> State<TEffect, TState>(EffectSource source) where TEffect : DefinedEffect<TEffect, TState>, IDefined<EffectDefinition<TState>>, new() where TState : notnull =>
         source.Switch(
             (Effect: typeof(TEffect).GUID, TEffect.Definition.Default),
-            document: static (wanted, held) => RenderSettingsSources.Read(held.Doc, scope => State(scope.Settings, wanted.Effect, wanted.Default)),
+            document: static (wanted, held) => RenderSettingsSource.Read(held.Doc, scope => State(scope.Settings, wanted.Effect, wanted.Default)),
             section: static (wanted, held) => IO.lift(() => Listed(held.Host).Find(listed => listed.Id == wanted.Effect).ToFin(Fault.Of(RhinoReason.Missing, wanted.Effect)))
                 .Bind(listed => Recalled(IO.lift(() => {
                     object? value = null;
@@ -87,7 +87,7 @@ public static class EffectList {
     public static IO<Unit> Tune<TEffect, TState>(EffectSource source, TState state) where TEffect : DefinedEffect<TEffect, TState>, IDefined<EffectDefinition<TState>>, new() where TState : notnull =>
         source.Switch(
             (Effect: typeof(TEffect).GUID, Text: Encoded(state)),
-            document: static (tuned, held) => RenderSettingsSources.Edit(held.Doc, scope => Edit(scope.Settings, [Tuned(tuned.Effect, tuned.Text)])),
+            document: static (tuned, held) => RenderSettingsSource.Edit(held.Doc, scope => Edit(scope.Settings, [Tuned(tuned.Effect, tuned.Text)])),
             section: static (tuned, held) => SectionModels.Write(held.Host, new ProviderId<IDisposable>(ProviderIds.RdkRenderingPostEffects), _ =>
                 IO.lift(() => Listed(held.Host).Find(listed => listed.Id == tuned.Effect).ToFin(Fault.Of(RhinoReason.Missing, tuned.Effect)))
                     .Bind(listed => Products.Accepted(() => listed.SetParam(StateKey, tuned.Text)))));
@@ -137,7 +137,7 @@ public static class EffectList {
         from running in IO.lift(static () => toSeq(s_running.Values).Strict())
         from tuned in when(!running.IsEmpty,
             from stored in IO.lift(static () => Conversions.Rows(RhinoDoc.OpenDocuments())).Bind(static documents => Products.Each(documents.Map(static doc =>
-                RenderSettingsSources.Read(doc, static scope => Within(scope.Settings, static (_, held) =>
+                RenderSettingsSource.Read(doc, static scope => Within(scope.Settings, static (_, held) =>
                         held.Traverse(static data => ContentField.Unwrapped<string>(() => data.GetParameter(StateKey), StateKey).Map(text => text.Map(stored => (data.Id, stored)))).As()
                             .Map(static rows => toHashMap(rows.Somes()))))
                     .Map(states => (doc.RuntimeSerialNumber, States: states)))))

@@ -25,12 +25,32 @@ public enum DisplayPixelFormat {
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record Overlay(BoundingBox Bounds, Action<DisplayPipeline> Draw) {
+
+    // --- [IMAGES]
+
     [SupportedOSPlatform("macos27.0")]
     public static unsafe IO<Overlay> Image(DisplayImage image, Func<DisplayPipeline, Rectangle> destination) =>
         from handle in image.Acquire()
         from reported in IO.lift(static () => Ref(value: false))
-        select new Overlay(BoundingBox.Empty, pipeline => Overlays.Drawn(reported, Native.Invoke<Unit>(pipeline.Viewport.Id, (session, _) =>
+        select new Overlay(BoundingBox.Empty, pipeline => Drawn(reported, Native.Invoke<Unit>(pipeline.Viewport.Id, (session, _) =>
             NativeMethods.rasm_rhino_display_image_draw(session, (void*)Interop.NativeNonConstPointer(pipeline), handle, destination(pipeline))), unit));
+
+    // --- [OVERLAYS]
+
+    public static IO<Unit> Show(Atom<Seq<Overlay>> overlays, Func<Action<DrawEventArgs>, ConduitChannel> stage, ConduitBinding binding, RedrawPolicy redraw) =>
+        from enabled in Conduits.Enable(
+            new ConduitDefinition(Seq(
+                ConduitChannel.BoundingBox(_ => Conversions.Present(overlays.Value.Fold(BoundingBox.Empty, static (box, overlay) => BoundingBox.Union(box, overlay.Bounds)))),
+                stage(args => overlays.Value.Iter(overlay => overlay.Draw(args.Display))))) { Binding = binding },
+            redraw)
+        from redrawn in Subscriptions.Changed(overlays).Attach(_ =>
+            binding.Documents.Bind(docs => Products.Each(docs.Map(doc => Commits.WithinRedraw(doc, redraw, IO.pure(unit))))).Map(unit))
+        select unit;
+
+    // --- [DRAWING]
+
+    internal static T Drawn<T>(LanguageExt.Ref<bool> reported, Fin<T> step, T skipped, [CallerMemberName] string member = "") =>
+        step.IfFail(error => Session.Run(reported.Exchange(static _ => true).Bind(prior => prior ? IO.pure(skipped) : IO.fail<T>(error)), skipped, member));
 }
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
@@ -223,7 +243,7 @@ public sealed record RenderState(Action<DisplayPipeline, Action<DisplayPipeline>
         Ref(value: false) switch {
             var reported => new((pipeline, draw) => {
                 pipeline.Flush();
-                Option<nint> prior = Overlays.Drawn(reported, Native.Invoke<nint>(pipeline.Viewport.Id, (_, held) => {
+                Option<nint> prior = Overlay.Drawn(reported, Native.Invoke<nint>(pipeline.Viewport.Id, (_, held) => {
                     using SimpleArrayGeometryPointer? listed = lights.Map(static list => new SimpleArrayGeometryPointer(list)).ValueUnsafe();
                     return NativeMethods.rasm_rhino_display_frame_push(
                         (void*)Interop.NativeNonConstPointer(pipeline),
@@ -236,30 +256,8 @@ public sealed record RenderState(Action<DisplayPipeline, Action<DisplayPipeline>
                     draw(pipeline);
                 } finally {
                     pipeline.Flush();
-                    prior.Iter(held => Overlays.Drawn(reported, Native.Invoke<Unit>(pipeline.Viewport.Id, (_, _) => NativeMethods.rasm_rhino_display_frame_pop((void*)Interop.NativeNonConstPointer(pipeline), (rasm_rhino_prior_frame*)held)), unit, member));
+                    prior.Iter(held => Overlay.Drawn(reported, Native.Invoke<Unit>(pipeline.Viewport.Id, (_, _) => NativeMethods.rasm_rhino_display_frame_pop((void*)Interop.NativeNonConstPointer(pipeline), (rasm_rhino_prior_frame*)held)), unit, member));
                 }
             }),
         };
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class Overlays {
-
-    // --- [OVERLAYS]
-
-    public static IO<Unit> Show(Atom<Seq<Overlay>> overlays, Func<Action<DrawEventArgs>, ConduitChannel> stage, ConduitBinding binding, RedrawPolicy redraw) =>
-        from enabled in Conduits.Enable(
-            new ConduitDefinition(Seq(
-                ConduitChannel.BoundingBox(_ => Conversions.Present(overlays.Value.Fold(BoundingBox.Empty, static (box, overlay) => BoundingBox.Union(box, overlay.Bounds)))),
-                stage(args => overlays.Value.Iter(overlay => overlay.Draw(args.Display))))) { Binding = binding },
-            redraw)
-        from redrawn in Subscriptions.Changed(overlays).Attach(_ =>
-            binding.Documents.Bind(docs => Products.Each(docs.Map(doc => Commits.WithinRedraw(doc, redraw, IO.pure(unit))))).Map(unit))
-        select unit;
-
-    // --- [DRAWING]
-
-    internal static T Drawn<T>(LanguageExt.Ref<bool> reported, Fin<T> step, T skipped, [CallerMemberName] string member = "") =>
-        step.IfFail(error => Session.Run(reported.Exchange(static _ => true).Bind(prior => prior ? IO.pure(skipped) : IO.fail<T>(error)), skipped, member));
 }

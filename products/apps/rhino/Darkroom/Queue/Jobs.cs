@@ -42,7 +42,7 @@ internal sealed record QueueJob(int RhinoVersion, string Copy, Seq<QueueJob.Entr
     // --- [INBOUND]
 
     internal IO<RenderBatch> Batch(RhinoDoc doc) =>
-        from settings in use(RenderSettingsSources.Snapshot(doc))
+        from settings in use(RenderSettingsSource.Snapshot(doc))
         from entries in IO.lift(Entries.Map(static (entry, index) => (Entry: entry, Index: index))
             .Traverse(held => Planned(held.Entry, settings).MapFail(error => Fault.Of(DarkroomReason.Unplanned, held.Entry.Queued.Label, held.Index, error)))
             .As()

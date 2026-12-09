@@ -22,10 +22,10 @@ public record CyclesSetting<T>([CallerMemberName] string Key = "") where T : not
 
 public sealed record CyclesDocumentSetting<T>([CallerMemberName] string Key = "") : CyclesSetting<T>(Key) where T : notnull {
     public IO<Option<T>> Effective(RenderSettingsSource source) =>
-        RenderSettingsSources.Read(source, scope => IO.lift(() => ArchivableDictionaries.Find<T>(scope.Settings.UserDictionary, Key)))
+        RenderSettingsSource.Read(source, scope => IO.lift(() => ArchivableDictionaries.Find<T>(scope.Settings.UserDictionary, Key)))
             .Bind(stored => stored.Match(Some: static held => IO.pure(Some(held)), None: () => Applied));
 
-    public Preference<T> Stored(RenderSettingsSource source, T fallback) => Preference.Dictionary(RenderSettingsSources.Dictionary(source), Key, fallback);
+    public Preference<T> Stored(RenderSettingsSource source, T fallback) => Preference.Dictionary(RenderSettingsSource.Dictionary(source), Key, fallback);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

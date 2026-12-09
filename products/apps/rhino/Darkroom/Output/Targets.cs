@@ -214,7 +214,7 @@ internal sealed record OutputCapture(Lst<OutputTarget> Targets, OutputFolder Fol
     // --- [ARCHIVES]
 
     public static IO<OutputCapture> Read(RhinoDoc doc) =>
-        ArchivableDictionaries.Read(RenderSettingsSources.Dictionary(new RenderSettingsSource.Live(doc)), s_codec).Map(static stored => stored.IfNone(Empty));
+        ArchivableDictionaries.Read(RenderSettingsSource.Dictionary(new RenderSettingsSource.Live(doc)), s_codec).Map(static stored => stored.IfNone(Empty));
 
-    public IO<Unit> Written(RhinoDoc doc) => ArchivableDictionaries.Write(RenderSettingsSources.Dictionary(new RenderSettingsSource.Live(doc)), s_codec, this);
+    public IO<Unit> Written(RhinoDoc doc) => ArchivableDictionaries.Write(RenderSettingsSource.Dictionary(new RenderSettingsSource.Live(doc)), s_codec, this);
 }

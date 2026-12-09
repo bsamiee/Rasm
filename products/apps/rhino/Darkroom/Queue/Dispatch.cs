@@ -126,7 +126,7 @@ internal static partial class Dispatch {
             from placements in placed
             from extent in SaveSource.Extent(doc)
             let size = new Size(extent.Width, extent.Height)
-            from region in RenderSettingsSources.Read(new RenderSettingsSource.Live(doc), scope =>
+            from region in RenderSettingsSource.Read(new RenderSettingsSource.Live(doc), scope =>
                 (from frame in use(() => scope.Settings.SafeFrame)
                  select request.Region.Framed(frame, size).Map(area =>
                      new RenderRegion((double)area.Left / size.Width, (double)area.Top / size.Height, (double)area.Right / size.Width, (double)area.Bottom / size.Height))).Bracket())
@@ -148,7 +148,7 @@ internal static partial class Dispatch {
             scope => (from context in QueueContext.Open
                       from queue in QueueState.Read(doc)
                       from capture in OutputCapture.Read(doc)
-                      from settings in Products.Acquired(RenderSettingsSources.Snapshot(doc))
+                      from settings in Products.Acquired(RenderSettingsSource.Snapshot(doc))
                       from saved in IO.lift(() => Conversions.Present(doc.Path))
                       from plan in IO.lift(QueuePlan.Of(capture, saved, settings, toSeq(queue.Entries).Filter(static entry => entry.Renders)))
                       from stamp in IO.lift(() => context.Clock.ToZonedClock().GetCurrentLocalDateTime())
