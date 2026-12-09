@@ -130,39 +130,39 @@ public sealed record ConduitDefinition(Seq<ConduitChannel> Channels) {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class BoundingBoxConduit(Func<CalculateBoundingBoxEventArgs, Option<BoundingBox>> box) : DisplayConduit {
+file sealed class BoundingBoxConduit(Func<CalculateBoundingBoxEventArgs, Option<BoundingBox>> box) : DisplayConduit {
     protected override void CalculateBoundingBox(CalculateBoundingBoxEventArgs e) => box(e).Iter(e.IncludeBoundingBox);
 }
 
-internal sealed class ZoomExtentsConduit(Func<CalculateBoundingBoxEventArgs, Option<BoundingBox>> box) : DisplayConduit {
+file sealed class ZoomExtentsConduit(Func<CalculateBoundingBoxEventArgs, Option<BoundingBox>> box) : DisplayConduit {
     protected override void CalculateBoundingBoxZoomExtents(CalculateBoundingBoxEventArgs e) => box(e).Iter(e.IncludeBoundingBox);
 }
 
-internal sealed class CullingConduit(Func<CullObjectEventArgs, bool> culled) : DisplayConduit {
+file sealed class CullingConduit(Func<CullObjectEventArgs, bool> culled) : DisplayConduit {
     protected override void ObjectCulling(CullObjectEventArgs e) => e.CullObject |= culled(e);
 }
 
-internal sealed class PreDrawObjectsConduit(Action<DrawEventArgs> draw) : DisplayConduit {
+file sealed class PreDrawObjectsConduit(Action<DrawEventArgs> draw) : DisplayConduit {
     protected override void PreDrawObjects(DrawEventArgs e) => draw(e);
 }
 
-internal sealed class PreDrawObjectConduit(Func<DrawObjectEventArgs, bool> drawn) : DisplayConduit {
+file sealed class PreDrawObjectConduit(Func<DrawObjectEventArgs, bool> drawn) : DisplayConduit {
     protected override void PreDrawObject(DrawObjectEventArgs e) => e.DrawObject &= drawn(e);
 }
 
-internal sealed class PostDrawObjectsConduit(Action<DrawEventArgs> draw) : DisplayConduit {
+file sealed class PostDrawObjectsConduit(Action<DrawEventArgs> draw) : DisplayConduit {
     protected override void PostDrawObjects(DrawEventArgs e) => draw(e);
 }
 
-internal sealed class ForegroundConduit(Action<DrawEventArgs> draw) : DisplayConduit {
+file sealed class ForegroundConduit(Action<DrawEventArgs> draw) : DisplayConduit {
     protected override void DrawForeground(DrawEventArgs e) => draw(e);
 }
 
-internal sealed class OverlayConduit(Action<DrawEventArgs> draw) : DisplayConduit {
+file sealed class OverlayConduit(Action<DrawEventArgs> draw) : DisplayConduit {
     protected override void DrawOverlay(DrawEventArgs e) => draw(e);
 }
 
-internal sealed class FrameBufferConduit(Action<Size, ReadOnlySpan<byte>> read) : DisplayConduit {
+file sealed class FrameBufferConduit(Action<Size, ReadOnlySpan<byte>> read) : DisplayConduit {
     private byte[] _frame = [];
 
     protected override void PostProcessFrameBuffer(PostProcessFrameBufferEventArgs e) {
