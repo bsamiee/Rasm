@@ -100,7 +100,7 @@ public static partial class RhinoProcess {
             NSRunningApplication[] interactive = NSRunningApplication.GetRunningApplications(bundle);
             return interactive.Length is 0
                 ? lease
-                : throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"Interactive {bundle} is running (PID {string.Join(", ", interactive.Select(static app => app.ProcessIdentifier))}); the test host cannot share its Cloud Zoo lease."));
+                : throw new InvalidOperationException($"Interactive {bundle} is running (PID {string.Join(", ", interactive.Select(static app => app.ProcessIdentifier))}); the test host cannot share its Cloud Zoo lease.");
         } catch {
             lease.Dispose();
             throw;
