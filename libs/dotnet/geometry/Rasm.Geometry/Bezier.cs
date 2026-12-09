@@ -125,5 +125,5 @@ public sealed partial class BezierVolume {
     public static Fin<BezierVolume> Validated(int uDegree, int vDegree, int wDegree, Seq<Vector3D<double>> controls) =>
         (Fault.Unless(uDegree >= 1 && vDegree >= 1 && wDegree >= 1, GeometryRule.Range, (uDegree, vDegree, wDegree)),
          Fault.Unless(controls.Count == ((Int128)uDegree + 1) * (vDegree + 1L) * (wDegree + 1L), GeometryRule.Count, controls.Count))
-            .Apply((_, _) => new BezierVolume(uDegree, vDegree, wDegree, LanguageExt.Seq.createRange(controls).Strict())).As();
+            .Apply((_, _) => new BezierVolume(uDegree, vDegree, wDegree, controls.Strict())).As();
 }
