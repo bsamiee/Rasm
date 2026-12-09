@@ -85,7 +85,7 @@ public abstract partial record RowPlan<TRow, TSpec> {
     public sealed record Order(Seq<string> Keys, Action<RhinoDoc, Seq<int>> Sort) : RowPlan<TRow, TSpec>;
 }
 
-public sealed record RowChanges<T>(Seq<T> Written, Seq<ComponentIdentity> Removed) where T : ModelComponent;
+public sealed record RowChanges<T>(Seq<T> Written, Seq<ComponentIdentity> Removed);
 
 [SmartEnum]
 public sealed partial class Prune {

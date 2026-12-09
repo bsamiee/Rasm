@@ -113,7 +113,7 @@ public static class Linetypes {
     public static IO<Seq<RowSpec<Linetype>>> ReadFile(InputPath path) =>
         Products.Acquired(Products.Many(() => Linetype.ReadFromFile(path))).Map(static rows => rows.Map(static row => StyleTables.Copied(Kind, row)).Strict());
 
-    public static IO<Committed<ReconciledStyles>> Import(RhinoDoc doc, InputPath path, string name, RedrawPolicy redraw) =>
+    public static IO<Committed<RowChanges<ComponentIdentity>>> Import(RhinoDoc doc, InputPath path, string name, RedrawPolicy redraw) =>
         ReadFile(path).Bind(rows => StyleTables.Reconcile(doc, new StyleSpec { Linetypes = rows }, name, redraw)).Bracket();
 
     // --- [PREVIEW]

@@ -72,7 +72,7 @@ public static class HatchPatterns {
     public static IO<Seq<RowSpec<HatchPattern>>> ReadFile(InputPath path) =>
         Products.Acquired(Products.Many(() => HatchPattern.ReadFromFile(path, quiet: true))).Map(static rows => rows.Map(static row => StyleTables.Copied(Kind, row)).Strict());
 
-    public static IO<Committed<ReconciledStyles>> Import(RhinoDoc doc, InputPath path, string name, RedrawPolicy redraw) =>
+    public static IO<Committed<RowChanges<ComponentIdentity>>> Import(RhinoDoc doc, InputPath path, string name, RedrawPolicy redraw) =>
         ReadFile(path).Bind(rows => StyleTables.Reconcile(doc, new StyleSpec { HatchPatterns = rows }, name, redraw)).Bracket();
 
     // --- [CURRENT]

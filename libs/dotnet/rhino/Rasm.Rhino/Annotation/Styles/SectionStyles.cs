@@ -92,6 +92,6 @@ public static class SectionStyles {
                 var row => row with { Edits = row.Edits + hatch.ToSeq() + boundary.ToSeq() },
             }).As();
 
-    public static IO<Committed<ReconciledStyles>> Import(RhinoDoc doc, InputPath path, string name, RedrawPolicy redraw) =>
+    public static IO<Committed<RowChanges<ComponentIdentity>>> Import(RhinoDoc doc, InputPath path, string name, RedrawPolicy redraw) =>
         ReadFile(doc, path).Bind(spec => StyleTables.Reconcile(doc, spec, name, redraw)).Bracket();
 }

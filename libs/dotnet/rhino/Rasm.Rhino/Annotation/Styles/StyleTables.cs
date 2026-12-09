@@ -37,8 +37,6 @@ public sealed record StylePlan(
     Seq<RowPlan<SectionStyle, RowSpec<SectionStyle>>> SectionStyles,
     Seq<RowPlan<DimensionStyle, RowSpec<DimensionStyle>>> DimensionStyles);
 
-public sealed record ReconciledStyles(Seq<ComponentIdentity> Written, Seq<ComponentIdentity> Removed);
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class StyleTables {
@@ -67,7 +65,7 @@ public static class StyleTables {
         from dimensionStyles in Rows.Plan(doc, DimensionStyles.Kind, ordered, spec.Prune)
         select new StylePlan(hatchPatterns, linetypes, sectionStyles, dimensionStyles);
 
-    public static IO<Committed<ReconciledStyles>> Reconcile(RhinoDoc doc, StyleSpec spec, string name, RedrawPolicy redraw) =>
+    public static IO<Committed<RowChanges<ComponentIdentity>>> Reconcile(RhinoDoc doc, StyleSpec spec, string name, RedrawPolicy redraw) =>
         from plan in Plan(doc, spec)
         let tables = Seq(
             Applied(doc, HatchPatterns.Kind, plan.HatchPatterns),
@@ -81,7 +79,7 @@ public static class StyleTables {
             from dimensionStyle in spec.CurrentDimensionStyle.Traverse(address => DimensionStyles.SetCurrent(doc, address)).As()
             from reassigned in spec.Reassign
             from removed in tables.Rev().TraverseM(static table => table.Removed).As()
-            select new ReconciledStyles(written.Flatten().Strict(), removed.Flatten().Strict()))
+            select new RowChanges<ComponentIdentity>(written.Flatten().Strict(), removed.Flatten().Strict()))
         select committed;
 
     private static (IO<Seq<ComponentIdentity>> Written, IO<Seq<ComponentIdentity>> Removed) Applied<T>(RhinoDoc doc, TableKind<T> kind, Seq<RowPlan<T, RowSpec<T>>> plan) where T : ModelComponent =>
