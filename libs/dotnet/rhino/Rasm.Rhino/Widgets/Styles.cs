@@ -132,15 +132,7 @@ public abstract partial record WidgetPaint {
     public static WidgetPaint Of(Property<Unicolour> color) => new Hsv(color[0], color[1], color[2], color[3]);
 }
 
-public sealed record GradientStop {
-    public GradientStop(Scalar position, ColorBinding color) => (Position, Color) = (position, color);
-
-    public GradientStop(Scalar position, WidgetPaint.Hsv color) => (Position, Color) = (position, color);
-
-    public Scalar Position { get; }
-
-    public Either<ColorBinding, WidgetPaint.Hsv> Color { get; }
-
+public sealed record GradientStop(Scalar Position, Either<ColorBinding, WidgetPaint.Hsv> Color) {
     public Option<StateEdit> Removed { get; init; }
 }
 
