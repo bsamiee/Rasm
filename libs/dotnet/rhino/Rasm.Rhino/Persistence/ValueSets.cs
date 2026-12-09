@@ -162,14 +162,14 @@ public sealed record BindingGroup(Seq<ValueBinding> Bindings) {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class ValueSetConverter : JsonConverter<ValueSet> {
+internal sealed class ValueSetConverter : JsonConverter<ValueSet> {
     public override ValueSet Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
         ValueSet.Keyed([], JsonSerializer.Deserialize(ref reader, ValueSetContext.Default.JsonObject));
 
     public override void Write(Utf8JsonWriter writer, ValueSet value, JsonSerializerOptions options) => value.Tree.WriteTo(writer, options);
 }
 
-public sealed class ValueDiffConverter : JsonConverter<ValueDiff> {
+internal sealed class ValueDiffConverter : JsonConverter<ValueDiff> {
     public override ValueDiff Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
         JsonSerializer.Deserialize<ValueSet[]>(ref reader, options) is [var before, var after]
             ? before.Diff(after)
@@ -182,4 +182,4 @@ public sealed class ValueDiffConverter : JsonConverter<ValueDiff> {
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Strict, WriteIndented = true)]
 [JsonSerializable(typeof(ValueSet))]
 [JsonSerializable(typeof(JsonObject))]
-public sealed partial class ValueSetContext : JsonSerializerContext;
+internal sealed partial class ValueSetContext : JsonSerializerContext;
