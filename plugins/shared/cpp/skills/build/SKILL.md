@@ -98,7 +98,7 @@ Hidden bases hold each family's facts, and visible presets combine them:
             "generator": "Ninja",
             "binaryDir": "${sourceDir}/build/${presetName}",
             "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
-            "errors": { "author": true, "unusedCli": true, "nonTargetDirective": true },
+            "errors": { "author": true, "unusedCli": true },
             "cacheVariables": {
                 "CMAKE_C_STANDARD": "23",
                 "CMAKE_CXX_STANDARD": "26",
@@ -146,7 +146,7 @@ Hidden bases hold each family's facts, and visible presets combine them:
 - `cmake --build` reconfigures after edits to CMake files and toolchains, never presets, which reach a tree through `cmake --preset` alone
 - `$env{<name>}` reads `environment` before the process, and `$penv{<name>}` reads the process alone, so `$penv{<NAME>}` extends a caller's value
 - `errors.uninitialized` reports reads inside the configuration files of packages as errors of the project
-- `errors.nonTargetDirective` fails a configure at each folder-wide command (`add_compile_options`, `link_libraries`), which every target there takes
+- `errors.author` fails a configure at each folder-wide command (`add_compile_options`), as `nonTargetDirective` sits inside the author category
 
 ## [03]-[TOOLCHAINS]
 
