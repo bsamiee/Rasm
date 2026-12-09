@@ -42,19 +42,18 @@ public sealed class LiveModel<TState> where TState : notnull {
 }
 
 public sealed class ReadModel<TState>(Seq<HostEvent<Option<uint>>> marks, Func<RhinoDoc, IO<TState>> read) where TState : notnull {
-    private string Label { get; } = string.Join(" | ", marks.Map(static mark => mark.Label));
-
-    public IO<Unit> Attach =>
-        Subscriptions.Merged(marks).Coalesced(static serial => serial, static _ => unit).Attach(Refresh);
+    private readonly HostEvent<Option<uint>> _marked = Subscriptions.Merged(marks);
+    private readonly Ref<bool> _attached = Ref(value: false);
 
     public IO<LiveModel<TState>> Watch(RhinoDoc doc) =>
+        from attached in _attached.Exchange(static _ => true).Bind(prior => unless(prior, _marked.Coalesced(static serial => serial, static _ => unit).Attach(Refresh).Scoped()).As())
         from found in Held(doc)
         from live in found.Match(Some: IO.pure, None: () => Registered(doc))
         from shown in live.Show(read(doc))
         select live;
 
     public HostEvent<Transition<TState>> Changed(RhinoDoc doc) =>
-        new(Label, deliver => Watch(doc).Bind(live => live.Changed.Attach(deliver)));
+        new(_marked.Label, deliver => Watch(doc).Bind(live => live.Changed.Attach(deliver)));
 
     private IO<Option<LiveModel<TState>>> Held(RhinoDoc doc) => IO.lift(() => Optional(doc.RuntimeData.TryGetValue<LiveModel<TState>>(this)));
 
